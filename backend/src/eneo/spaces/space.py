@@ -122,6 +122,17 @@ class Space:
     def _get_member_ids(self):
         return self.members.keys()
 
+    def changes_security_level(
+        self, classification: Optional[SecurityClassification]
+    ) -> bool:
+        """Whether moving to ``classification`` changes the level. Resending the
+        current classification, or naming another one at the same level, does not,
+        so it must not remove any link."""
+        current = self.security_classification
+        return (current.security_level if current else None) != (
+            classification.security_level if classification else None
+        )
+
     def is_personal(self):
         return self.user_id is not None
 

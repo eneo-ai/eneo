@@ -519,6 +519,9 @@ class SpaceService:
                 else space.security_classification,
             )
 
+        level_changed = is_provided(
+            security_classification
+        ) and space.changes_security_level(space_security_classification)
         space.update(
             name=name,
             description=description,
@@ -555,7 +558,7 @@ class SpaceService:
                 else NOT_PROVIDED,
                 minimum_security_level=(
                     space.security_classification.security_level
-                    if classification_changed
+                    if level_changed
                     and space.security_classification
                     and space.security_classification.security_enabled
                     else None
@@ -587,6 +590,14 @@ class SpaceService:
                 security_classification_id
             )
         )
+        # The same rule as the update: the same level removes nothing.
+        changes_level = space.changes_security_level(security_classification)
+
+        def removes(resource_classification: "SecurityClassification | None") -> bool:
+            return changes_level and security_classification.is_greater_than(
+                resource_classification
+            )
+
         current_completion_models = space.completion_models
         current_embedding_models = space.embedding_models
         current_transcription_models = space.transcription_models
@@ -595,24 +606,22 @@ class SpaceService:
         remaining_completion_model_ids = [
             cm.id
             for cm in space.completion_models
-            if not security_classification.is_greater_than(cm.security_classification)
+            if not removes(cm.security_classification)
         ]
         remaining_embedding_model_ids = [
             em.id
             for em in space.embedding_models
-            if not security_classification.is_greater_than(em.security_classification)
+            if not removes(em.security_classification)
         ]
         remaining_transcription_model_ids = [
             tm.id
             for tm in space.transcription_models
-            if not security_classification.is_greater_than(tm.security_classification)
+            if not removes(tm.security_classification)
         ]
         remaining_mcp_server_ids = [
             server.id
             for server in space.mcp_servers
-            if not security_classification.is_greater_than(
-                server.security_classification
-            )
+            if not removes(server.security_classification)
         ]
 
         affected_completion_models: list["CompletionModel"] = [
