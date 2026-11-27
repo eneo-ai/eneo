@@ -221,6 +221,10 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
         child_tool_offers.append(names)
         assert current_assistant_delegation() is None
         assert CONSULT_ASSISTANT_TOOL not in names
+        # A specialist's question comes from the coordinating assistant, not
+        # from a person: it is told the date, and no time of sending.
+        assert "[Local time: " not in str(messages)
+        assert "Current date: " in prompt
         if "Use the IT inventory." in prompt:
             if messages[-1]["role"] != "tool":
                 return respond(

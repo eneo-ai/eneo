@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from typing_extensions import TypedDict
+
 # Named here rather than through strftime, which follows the process locale.
 _WEEKDAYS = (
     "Monday",
@@ -46,6 +48,23 @@ def _utc_offset(offset: timedelta) -> str:
 
 def _weekday_and_date(day: date) -> str:
     return f"{_WEEKDAYS[day.weekday()]} {day.isoformat()}"
+
+
+class StatedContext(TypedDict):
+    """What one turn told the model about the present, for showing the reader.
+
+    The reader of an answer can open this next to it, so a wrong clock or the
+    wrong zone is theirs to see rather than the model's to hide.
+    """
+
+    at: str
+    """The instant, ISO 8601 with the zone's offset."""
+    date: str
+    time: str | None
+    """HH:MM, or None for a turn that was told the date alone."""
+    iso_week: int
+    time_zone: str
+    utc_offset: str
 
 
 @dataclass(frozen=True)
@@ -73,17 +92,31 @@ class AmbientContext:
         same for every request of that day and a provider's prompt cache keeps
         the conversation that follows it.
         """
-        now = self.now
-        offset = now.utcoffset()
-        assert offset is not None
-        zone = getattr(now.tzinfo, "key", None) or now.tzname() or "UTC"
         return (
-            f"Current date: {_weekday_and_date(now.date())}, "
-            f"ISO week {now.isocalendar().week}. "
-            f"Local time zone: {zone} ({_utc_offset(offset)}). "
+            f"Current date: {_weekday_and_date(self.today)}, "
+            f"ISO week {self._iso_week}. "
+            f"Local time zone: {self._zone} ({self._offset}). "
             "Your training data may end well before this date; treat this date "
             "as the present."
         )
+
+    @property
+    def _zone(self) -> str:
+        return getattr(self.now.tzinfo, "key", None) or self.now.tzname() or "UTC"
+
+    @property
+    def _offset(self) -> str:
+        offset = self.now.utcoffset()
+        assert offset is not None
+        return _utc_offset(offset)
+
+    @property
+    def _iso_week(self) -> int:
+        return self.now.isocalendar().week
+
+    @property
+    def _clock(self) -> str:
+        return f"{self.now.hour:02d}:{self.now.minute:02d}"
 
     @property
     def today(self) -> date:
@@ -109,7 +142,22 @@ class AmbientContext:
         conversation. Minute precision belongs here and never in the system
         prompt, which would then differ on every request.
         """
-        clock = f"{self.now.hour:02d}:{self.now.minute:02d}"
         if state_day:
-            return f"[Sent {_weekday_and_date(self.today)}, local time {clock}]"
-        return f"[Local time: {clock}]"
+            return f"[Sent {_weekday_and_date(self.today)}, local time {self._clock}]"
+        return f"[Local time: {self._clock}]"
+
+    def stated(self, *, with_time: bool) -> StatedContext:
+        """The facts the prompt lines above state, as values.
+
+        ``with_time`` is whether the turn carried ``time_tail`` as well as
+        ``date_line``. Every value here is one the model was given, and every
+        value the model was given is here.
+        """
+        return StatedContext(
+            at=self.now.isoformat(timespec="seconds"),
+            date=self.today.isoformat(),
+            time=self._clock if with_time else None,
+            iso_week=self._iso_week,
+            time_zone=self._zone,
+            utc_offset=self._offset,
+        )

@@ -60,6 +60,15 @@ export type CompletionModelInfo = {
   reasoning?: boolean | null;
 } & Record<string, unknown>;
 
+/**
+ * What a turn told the model about the present, value for value: the instant
+ * (`at`), the local `date` and `time` in `time_zone` (time is null for a turn
+ * told the date alone), the ISO week and the offset as stated ("UTC+01:00").
+ * The reader can open it next to the answer, so a wrong clock or zone is
+ * theirs to see.
+ */
+export type StatedContext = Schema<"StatedContext">;
+
 /** `data-session` part: v3's replacement for the v2 first_chunk metadata. */
 export type SessionData = {
   session_id: string;
@@ -69,6 +78,8 @@ export type SessionData = {
   mcp_tool_references?: Schema<"McpToolReferencePublic">[];
   /** The assistant that authored the answer, including directed and historical replies. */
   answering_assistant?: { id: string; handle: string } | null;
+  /** Absent for a turn that stated nothing. */
+  stated_context?: StatedContext | null;
 };
 
 export type TokenUsageData = {
@@ -173,6 +184,8 @@ export type EneoMessageMetadata = {
   answeringAssistant?: { id: string; handle: string } | null;
   /** When the message was created (ISO 8601), for the timestamp under answers. */
   createdAt?: string | null;
+  /** A saved answer's stated context; a live answer has it in its session data. */
+  statedContext?: StatedContext | null;
   /** A saved answer's rating by the conversation's owner. */
   feedback?: AnswerRating;
 };

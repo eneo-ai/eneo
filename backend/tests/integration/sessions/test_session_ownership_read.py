@@ -7,12 +7,14 @@ helper-run conversation does not exist (404).
 """
 
 import re
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from httpx import AsyncClient
 
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.database.tables.help_assistant_runs_table import HelpAssistantRuns
 from eneo.database.tables.sessions_table import Sessions
 from eneo.main.models import ModelId
@@ -170,6 +172,36 @@ async def test_the_owner_reads_the_turns_only_for_a_response_that_returns_them(
         (204, 1),
     )
     assert await _stored(db_container, session_id) is None
+
+
+async def test_what_a_turn_told_the_model_about_the_present_comes_with_its_history(
+    client, db_container, admin_user, owner_token
+) -> None:
+    space_id = await _space(client, owner_token)
+    assistant_id = await _assistant(client, owner_token, space_id)
+    session_id = await _conversation(
+        db_container, admin_user, assistant_id=assistant_id, turns=2
+    )
+    stated = AmbientContext.at(
+        timezone="Europe/Stockholm",
+        instant=datetime(2026, 11, 27, 13, 32, tzinfo=UTC),
+    ).stated(with_time=True)
+    async with db_container() as container:
+        sessions = container.session_service()
+        turns = (await sessions.get_session_by_uuid(session_id)).questions
+        told = next(turn for turn in turns if turn.question == "question 0")
+        await sessions.record_stated_context(told.id, stated)
+
+    history = await client.get(
+        f"/api/v1/conversations/{session_id}/", headers=_auth(owner_token)
+    )
+
+    assert history.status_code == 200, history.text
+    # A turn nothing was recorded for says so, rather than claiming a date.
+    assert {
+        message["question"]: message["stated_context"]
+        for message in history.json()["messages"]
+    } == {"question 0": dict(stated), "question 1": None}
 
 
 async def test_another_user_is_refused_and_changes_nothing(

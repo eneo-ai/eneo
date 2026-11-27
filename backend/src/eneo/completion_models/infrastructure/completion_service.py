@@ -460,6 +460,7 @@ class CompletionService:
         question_may_contain_uploads: bool = False,
         state_date: bool = True,
         state_turn_times: bool = False,
+        ambient: AmbientContext | None = None,
     ) -> CompletionModelResponse:
         if files is None:
             files = []
@@ -623,7 +624,9 @@ class CompletionService:
                 url_only_prompt_file_ids={file.id for file in referenced_prompt_files},
                 # Read once per turn: the rounds of a tool loop share this
                 # context, so the date cannot change under a running answer.
-                ambient=self._ambient_context() if state_date else None,
+                # A caller that shows the reader what was stated passes the
+                # context it shows, so the two cannot differ.
+                ambient=(ambient or self._ambient_context()) if state_date else None,
                 # Only where a person's message enters: elsewhere the input is
                 # material to process, and a time on its last line would be
                 # read as part of it.

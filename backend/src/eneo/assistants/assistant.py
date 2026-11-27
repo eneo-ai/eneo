@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     )
     from eneo.assistants.references import ReferencesService
     from eneo.collections.domain.collection import Collection
+    from eneo.completion_models.domain.ambient_context import AmbientContext
     from eneo.completion_models.domain.skill_activation import SkillActivationRuntime
     from eneo.document_templates.domain import DocumentTemplateReference
     from eneo.integration.domain.entities.integration_knowledge import (
@@ -589,6 +590,7 @@ class Assistant(Entity):
         document_template: "DocumentTemplateReference | None" = None,
         rerank: "RerankSpec | None" = None,
         question_may_contain_uploads: bool = False,
+        ambient: "AmbientContext | None" = None,
     ) -> tuple["CompletionModelResponse", DatastoreResult]:
         # Overrides come from the orchestrating service (personal assistant
         # governance). When set, they take precedence over the values stored on
@@ -698,7 +700,11 @@ class Assistant(Entity):
             inline_file_text=self.inline_file_text,
             knowledge_catalog=knowledge_catalog,
             url_only_prompt_file_ids=url_only_prompt_file_ids,
-            state_turn_times=True,
+            # A turn a person sent comes with the moment it was sent. A
+            # specialist's focused question from another assistant does not,
+            # and is told the date alone.
+            ambient=ambient,
+            state_turn_times=ambient is not None,
             document_template=document_template,
         )
 

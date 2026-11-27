@@ -87,6 +87,29 @@ def test_a_stored_time_without_a_zone_is_read_as_utc():
     assert ambient.local_date(datetime(2026, 11, 2, 23, 30)) == date(2026, 11, 3)
 
 
+def test_what_was_stated_can_be_shown_to_the_reader_value_for_value():
+    ambient = _stockholm(datetime(2026, 11, 27, 13, 32, 10, tzinfo=timezone.utc))
+
+    assert ambient.stated(with_time=True) == {
+        "at": "2026-11-27T14:32:10+01:00",
+        "date": "2026-11-27",
+        "time": "14:32",
+        "iso_week": 48,
+        "time_zone": "Europe/Stockholm",
+        "utc_offset": "UTC+01:00",
+    }
+    # Every value shown is one of the lines the model was given.
+    assert "Friday 2026-11-27, ISO week 48" in ambient.date_line()
+    assert "Europe/Stockholm (UTC+01:00)" in ambient.date_line()
+    assert ambient.time_tail() == "[Local time: 14:32]"
+
+
+def test_a_turn_told_the_date_alone_shows_no_time():
+    ambient = _stockholm(datetime(2026, 11, 27, 13, 32, tzinfo=timezone.utc))
+
+    assert ambient.stated(with_time=False)["time"] is None
+
+
 def test_a_datetime_without_a_zone_is_refused():
     with pytest.raises(ValueError, match="timezone-aware"):
         AmbientContext(now=datetime(2026, 11, 27, 12, 0))

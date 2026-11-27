@@ -285,7 +285,7 @@ async def _ui_message_chunks(
     yield {"type": "start", "messageId": str(response.question_id or uuid4())}
 
     model = _model_public(response.completion_model)
-    yield {
+    session_data: dict[str, Any] = {
         "type": "data-session",
         "data": {
             "session_id": str(response.session.id),
@@ -321,6 +321,11 @@ async def _ui_message_chunks(
             ),
         },
     }
+    # What this turn told the model about the present, for the reader to see.
+    # Absent for a turn that stated nothing.
+    if response.stated_context is not None:
+        session_data["data"]["stated_context"] = dict(response.stated_context)
+    yield session_data
 
     # Pre-retrieved references (RAG happens before generation starts).
     seen_source_ids: set[str] = set()

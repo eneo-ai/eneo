@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from pydantic import TypeAdapter
 from sqlalchemy.orm import selectinload, undefer
 
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.data_retention.derivations import copy_session_valid, readable_sessions
 from eneo.database.database import AsyncSession
 from eneo.database.repositories.base import BaseRepositoryDelegate
@@ -86,6 +87,20 @@ class QuestionRepository:
             sa.update(Questions)
             .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
             .values(consultations=[item.storage_record() for item in consultations])
+        )
+
+    async def set_stated_context(
+        self,
+        *,
+        question_id: UUID,
+        tenant_id: UUID,
+        stated_context: StatedContext,
+    ) -> None:
+        """Keep what the turn told the model about the present."""
+        await self.session.execute(
+            sa.update(Questions)
+            .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
+            .values(stated_context=dict(stated_context))
         )
 
     async def _hydrate_questions(

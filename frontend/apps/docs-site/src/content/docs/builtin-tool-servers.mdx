@@ -193,9 +193,23 @@ than the turn before it ends with `[Sent Tuesday 2026-11-03]`, taken from the
 time the question was stored, so a conversation picked up three weeks later
 shows the model how old its first half is. A conversation held within one day
 carries no date line at all. One static instruction in the system prompt
-explains the lines; nothing is saved with the question. Apps, services and
-analysis get neither: their input is material to process, and a time on its
-last line would be read as part of it.
+explains the lines. The stored question keeps the text the user wrote, so the
+lines never show in the chat. They are saved in one place: an assistant with
+extended logging keeps the request as it was sent to the model, and that copy
+includes them. Apps, services and analysis get neither: their input is
+material to process, and a time on its last line would be read as part of it.
+
+What a chat turn tells the model is also shown to the reader. The turn's
+instant is the moment the question was stored, and the same values (date,
+local time, ISO week, zone) ride on the `data-session` part of the chat
+stream as `stated_context`. The activity panel shows them above an answer's
+steps, the way a tool call shows its arguments, and says what the reader's own
+device shows when that differs. The same values are saved with the question
+(`questions.stated_context`) and returned with the conversation history, so
+they are still there after a reload. A turn from before they were recorded
+has none, and the panel then shows nothing rather than a date the model was
+never given. Widget visitors do not receive them. A specialist consulted by another
+assistant is told the date alone: its question does not come from a person.
 
 All of it is rendered from a type that holds the instant and nothing else
 (`completion_models/domain/ambient_context.py`). That is deliberate. Whatever

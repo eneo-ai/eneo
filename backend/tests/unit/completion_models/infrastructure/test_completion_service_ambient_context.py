@@ -116,6 +116,16 @@ async def test_message_times_are_stated_only_when_the_caller_asks_for_them():
     assert (await _given_to_builder(state_turn_times=True))["turn_times"] is True
 
 
+async def test_a_context_the_caller_shows_the_reader_is_the_one_stated():
+    shown = AmbientContext.at(
+        timezone="Europe/Stockholm",
+        instant=datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc),
+    )
+
+    assert await _ambient_given_to_builder(ambient=shown) is shown
+    assert await _ambient_given_to_builder(ambient=shown, state_date=False) is None
+
+
 async def test_nothing_about_the_asker_or_the_organisation_is_stated():
     # A widget visitor acts through a synthetic user whose name and role are
     # internal labels; none of it, nor the tenant, may reach the prompt.
