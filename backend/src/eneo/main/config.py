@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     Field,
@@ -327,6 +328,11 @@ class Settings(BaseSettings):
     def is_development(self) -> bool:
         """Local development or test: verbose errors and developer tools."""
         return self.environment.strip().lower() in _DEVELOPMENT_ENVIRONMENTS
+
+    # The deployment's time zone, as an IANA name. A date Eneo writes on its
+    # own is the date there, not the UTC date: the bundled tool runtime is
+    # sent this zone and dates the document templates it fills in it.
+    default_timezone: str = "Europe/Stockholm"
 
     # Explicit opt-in for the development-only SharePoint fixture API. Runtime
     # environment checks provide a second guard so fixture data cannot be
@@ -1001,6 +1007,22 @@ class Settings(BaseSettings):
                 f"{JWT_EXPIRY_TIME_MAXIMUM_MINUTES} minutes (30 days)"
             )
         return v
+
+    @field_validator("default_timezone")
+    @classmethod
+    def validate_default_timezone(cls, v: str) -> str:
+        """Refused at startup: a zone that cannot be resolved would fail on
+        first use, and the tool runtime drops one it does not know, which
+        leaves its dates in UTC without a word."""
+        zone = v.strip()
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise ValueError(
+                "DEFAULT_TIMEZONE must be an IANA time zone name "
+                "(for example: Europe/Stockholm)"
+            ) from None
+        return zone
 
     @field_validator("url_signing_key")
     @classmethod

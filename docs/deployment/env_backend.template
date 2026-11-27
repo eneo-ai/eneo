@@ -457,6 +457,12 @@ EXPORT_MAX_AGE_HOURS=24
 # runs on a different port or behind an internal service URL.
 # INTERNAL_MCP_BASE_URL=http://localhost:8000
 
+# [OPTIONAL] The deployment's time zone, as an IANA name. A date Eneo writes
+# on its own, such as the date in a Word template, is the date there.
+# Defaults to Europe/Stockholm; the backend refuses to start with a name it
+# cannot resolve.
+# DEFAULT_TIMEZONE=Europe/Stockholm
+
 # Bundled tool runtime (part of the standard stack, see TOOL_RUNTIME.md).
 # docker-compose.yml passes TOOL_RUNTIME_URL, TOOL_RUNTIME_TOKEN and
 # FILE_REFERENCE_BASE_URL to the backend and worker from the deployment .env

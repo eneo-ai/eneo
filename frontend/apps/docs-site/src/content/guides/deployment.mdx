@@ -321,6 +321,7 @@ value and a comment.
     | `URL_SIGNING_KEY` | empty | URL signing key. Generate: `openssl rand -hex 32` |
     | `PUBLIC_ORIGIN` | empty | External URL, e.g. `https://eneo.example.com`. Used to build the OIDC redirect URI `{PUBLIC_ORIGIN}/login/callback` |
     | `FILE_REFERENCE_BASE_URL` | `http://backend:8000` in the reference `docker-compose.yml`; unset elsewhere (falls back to `PUBLIC_ORIGIN`) | Base URL written into the signed file links handed to MCP tools and the bundled tool runtime. With the reference Compose file, set it in the deployment `.env`, not in `env_backend.env`. See [Signed file references](#signed-file-references). |
+    | `DEFAULT_TIMEZONE` | unset (`Europe/Stockholm`) | The deployment's time zone, as an IANA name. A date Eneo writes on its own, such as the date in a Word template, is the date there. The backend refuses to start with a name it cannot resolve |
     | `API_PREFIX` | `/api/v1` | Prefix for all API routes |
     | `API_KEY_HEADER_NAME` | `X-API-Key` | Header that carries API keys (including `ENEO_SUPER_API_KEY`) |
 

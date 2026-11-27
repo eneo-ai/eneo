@@ -200,6 +200,26 @@ def test_url_signing_key_accepts_thirty_two_bytes() -> None:
     assert settings.url_signing_key == "k" * 32
 
 
+def test_default_timezone_is_swedish_time_unless_configured() -> None:
+    assert Settings.model_fields["default_timezone"].default == "Europe/Stockholm"
+
+    settings = Settings.model_validate(
+        {**get_settings().model_dump(), "default_timezone": " America/New_York "}
+    )
+
+    assert settings.default_timezone == "America/New_York"
+
+
+@pytest.mark.parametrize(
+    "zone", ["", "   ", "Europe/Ingenstans", "Europe", "+01:00", "../etc/passwd"]
+)
+def test_default_timezone_rejects_what_is_not_an_iana_zone(zone: str) -> None:
+    with pytest.raises(ValidationError, match="DEFAULT_TIMEZONE"):
+        Settings.model_validate(
+            {**get_settings().model_dump(), "default_timezone": zone}
+        )
+
+
 def test_settings_validation_errors_never_echo_values() -> None:
     secret = "a-secret-that-must-not-be-printed-anywhere"
     with pytest.raises(ValidationError) as exc_info:

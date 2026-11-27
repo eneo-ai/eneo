@@ -6,6 +6,7 @@
 // added to the numbering part first (numbering.ts).
 import { PatchType, TextRun, patchDocument, type IPatch } from "docx";
 import { ToolError } from "../../../../errors";
+import { localDate } from "../../../../time-zone";
 import { parseMarkdown, type Block } from "../../markdown/parse";
 import type { DocumentSpec } from "../../ports";
 import { listNeeds, renderBlocks, titleParagraph } from "../docx";
@@ -31,15 +32,21 @@ type MarkdownDocument = Extract<DocumentSpec, { kind: "markdown" }>;
 export type Fill = { placeholder: Placeholder; value: string };
 export type Filled = { buffer: Buffer; placeholders: string[] };
 
-/** Names the template may use for values a document carries itself. */
-const AUTO_VALUES: Record<string, (document: MarkdownDocument, organisation: string) => string> = {
+/**
+ * Names the template may use for values a document carries itself. `today` is the date
+ * (YYYY-MM-DD) in the deployment's time zone, read once so the date and the year agree.
+ */
+const AUTO_VALUES: Record<
+  string,
+  (document: MarkdownDocument, organisation: string, today: string) => string
+> = {
   title: (document) => document.title,
   titel: (document) => document.title,
   rubrik: (document) => document.title,
-  date: () => new Date().toISOString().slice(0, 10),
-  datum: () => new Date().toISOString().slice(0, 10),
-  year: () => String(new Date().getFullYear()),
-  år: () => String(new Date().getFullYear()),
+  date: (_, __, today) => today,
+  datum: (_, __, today) => today,
+  year: (_, __, today) => today.slice(0, 4),
+  år: (_, __, today) => today.slice(0, 4),
   organisation: (_, organisation) => organisation,
   organization: (_, organisation) => organisation,
   organisationen: (_, organisation) => organisation,
@@ -250,16 +257,18 @@ async function setCoreProperties(
  * Renders a Markdown document into a Word template. The document goes where the template
  * says (a rich content control with a content tag, a {{content}} paragraph, or the whole
  * body); the template's other placeholders take the document's own values (title, date,
- * organisation) and `fields`, which must then cover the rest.
+ * organisation) and `fields`, which must then cover the rest. The date and the year are
+ * those of `timeZone` (an IANA name) at the time of the call, and of UTC without one.
  */
 export async function renderIntoTemplate(
   template: Buffer,
   document: MarkdownDocument,
-  options: { images: DocumentImages; organisationName?: string },
+  options: { images: DocumentImages; organisationName?: string; timeZone?: string },
 ): Promise<Buffer> {
   const zip = await openWordTemplate(template);
   const inspection = await inspectTemplate(zip);
   const organisation = options.organisationName ?? "Eneo";
+  const today = localDate(options.timeZone);
   const blocks = parseMarkdown(document.content);
   const startsWithTitle = blocks[0]?.type === "heading" && blocks[0].level === 1;
   const others = fillable(inspection).filter(
@@ -268,7 +277,7 @@ export async function renderIntoTemplate(
   const values = new Map<string, string>();
   for (const placeholder of others) {
     const auto = AUTO_VALUES[placeholder.name.toLowerCase()];
-    if (auto) values.set(placeholder.name, auto(document, organisation));
+    if (auto) values.set(placeholder.name, auto(document, organisation, today));
   }
   for (const [name, value] of Object.entries(document.fields ?? {})) values.set(name.trim(), value);
   if (document.fields) requireValues(others, values);

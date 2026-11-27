@@ -162,6 +162,13 @@ need to.
 backend process caches the runtime's tool catalog; see
 [Upgrading the runtime](#upgrading-the-runtime).
 
+`DEFAULT_TIMEZONE` on the backend and worker (an IANA name, default
+`Europe/Stockholm`, set in `env_backend.env`) is the time zone of the date and
+year the runtime writes into a document template. The backend sends it with
+every call in `X-Eneo-Time-Zone`; the runtime has no time zone setting of its
+own and falls back to UTC when a call carries none, as from a backend older
+than the runtime.
+
 ## Isolation checklist
 
 The runtime is one container shared by every tenant and conversation, so the

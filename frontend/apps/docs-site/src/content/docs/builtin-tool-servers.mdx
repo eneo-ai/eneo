@@ -200,8 +200,8 @@ independently operated one, in the backend's data:
 - Its address comes from `TOOL_RUNTIME_URL` and its bearer from
   `TOOL_RUNTIME_TOKEN` at connect time; the client refuses to connect to any
   other endpoint, so no credential is stored and the connection fields are
-  read-only. Bundled calls carry `X-Eneo-File-Origin`, `X-Eneo-Tool-Views` and
-  opaque user and tenant IDs.
+  read-only. Bundled calls carry `X-Eneo-File-Origin`, `X-Eneo-Tool-Views`,
+  `X-Eneo-Time-Zone` and opaque user and tenant IDs.
 - Tool definitions and views follow the running runtime: the backend caches
   the live catalog per process (`BUNDLED_CATALOG_TTL_SECONDS`), stores a
   changed catalog without review while keeping the administrator's per-tool
