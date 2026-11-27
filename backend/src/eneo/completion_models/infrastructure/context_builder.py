@@ -15,6 +15,7 @@ from eneo.ai_models.completion_models.completion_model import (
     MessageToolCall,
     function_definition_to_tool,
 )
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
 )
@@ -404,9 +405,11 @@ class _Prompt:
         model_name: str = "",
         has_tools: bool = False,
         has_file_references: bool = False,
+        date_line: str | None = None,
     ):
         super().__init__()
         self.prompt: str | None = None
+        self.date_line: str | None = date_line
         self.knowledge: str | None = None
         self.knowledge_catalog: str | None = None
         self.attachments: str | None = None
@@ -435,6 +438,11 @@ class _Prompt:
         # without tools to pass a url to, hence the has_tools gate.
         if self.has_file_references and self.has_tools:
             components.append(ATTACHED_FILE_REFERENCES_INSTRUCTION)
+
+        # Last of the instructions and ahead of the data blocks: it changes
+        # once a day, so the text before it stays byte-identical across days.
+        if self.date_line:
+            components.append(self.date_line)
 
         # Add references prompt if knowledge exists, but only for version 2
         if self.knowledge and self.version == 2:
@@ -860,6 +868,7 @@ class ContextBuilder:
         inline_file_text: bool = True,
         knowledge_catalog: str = "",
         url_only_prompt_file_ids: Collection[UUID] = (),
+        ambient: AmbientContext | None = None,
     ) -> Context:
         if files is None:
             files = []
@@ -932,6 +941,7 @@ class ContextBuilder:
             model_name=model_name,
             has_tools=bool(tool_dicts),
             has_file_references=bool(file_reference_urls),
+            date_line=ambient.date_line() if ambient is not None else None,
         )
         _prompt.add_prompt(
             prompt=prompt,

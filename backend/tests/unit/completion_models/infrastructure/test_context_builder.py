@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.infrastructure import context_builder
 from eneo.completion_models.infrastructure.context_builder import (
     ContextBuilder,
@@ -232,6 +233,62 @@ def test_replayed_tool_result_is_unchanged_without_a_minted_url():
     messages, _ = ContextBuilder()._build_messages(session, max_tokens=10_000)
 
     assert messages[0].tool_calls[0].result == result
+
+
+def test_date_line_follows_the_instructions_and_precedes_the_data():
+    from eneo.completion_models.infrastructure.context_builder import _Prompt
+    from eneo.completion_models.infrastructure.static_prompts import (
+        TOOL_DELIVERABLE_INSTRUCTION,
+    )
+
+    prompt = _Prompt(has_tools=True, date_line="Current date: Friday 2026-11-27.")
+    prompt.prompt = "Du svarar på frågor om bygglov."
+    prompt.knowledge = '"""source_id: a5477f85\nBygglov krävs för altan."""'
+
+    text = str(prompt)
+
+    assert (
+        text.index("Du svarar på frågor om bygglov.")
+        < text.index(TOOL_DELIVERABLE_INSTRUCTION)
+        < text.index("Current date: Friday 2026-11-27.")
+        < text.index("source_id: a5477f85")
+    )
+
+
+def test_build_context_states_the_date_and_counts_it():
+    ambient = AmbientContext.at(
+        timezone="Europe/Stockholm",
+        instant=datetime(2026, 11, 27, 13, 32, tzinfo=timezone.utc),
+    )
+
+    def build(**kwargs):
+        return ContextBuilder().build_context(
+            input_str="Vilken dag är det?",
+            max_tokens=100_000,
+            model_name="gpt-4o",
+            prompt="Du är en assistent.",
+            **kwargs,
+        )
+
+    without, stated = build(), build(ambient=ambient)
+
+    assert without.prompt == "Du är en assistent."
+    assert stated.prompt == f"Du är en assistent.\n\n{ambient.date_line()}"
+    assert stated.input == "Vilken dag är det?"
+    assert stated.token_count > without.token_count
+
+
+def test_date_is_stated_even_when_the_assistant_has_no_prompt():
+    ambient = AmbientContext.at(
+        timezone="Europe/Stockholm",
+        instant=datetime(2026, 11, 27, 13, 32, tzinfo=timezone.utc),
+    )
+
+    context = ContextBuilder().build_context(
+        input_str="hej", max_tokens=100_000, model_name="gpt-4o", ambient=ambient
+    )
+
+    assert context.prompt == ambient.date_line()
 
 
 @pytest.mark.parametrize("has_files", [False, True])

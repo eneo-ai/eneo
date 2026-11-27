@@ -175,6 +175,27 @@ Image edits with reference images fit the same rule: the bytes come from the
 content store through `file_references.py`, and the call is still one provider
 request.
 
+### Worked example: today's date
+
+Today's date is **not a tool at all**. A model assumes the present is the
+moment its training data ends, so it does not know that it should ask, and a
+tool that is never called helps nobody. Eneo states the date in the system
+prompt of every completion instead: weekday, date, ISO week and the time zone
+set in `DEFAULT_TIMEZONE` (default `Europe/Stockholm`). The line holds nothing
+finer than the day, so the system prompt is the same for every request of that
+day and a provider's prompt cache keeps the conversation that follows it.
+Title generation leaves the date out.
+
+The line is rendered from a type that holds the instant and nothing else
+(`completion_models/domain/ambient_context.py`). That is deliberate. Whatever
+is in a prompt can be coaxed out of the model by whoever is chatting, passed
+by the model into an external tool call, and is read by the model provider.
+An assistant published as a widget answers anonymous visitors, so a fact
+about the user, the space or the organisation needs a decision per audience
+before it joins the date, and is never read off the acting user: a visitor or
+a service key acts through a synthetic user whose name and role are internal
+labels.
+
 ## Bundled isolated providers
 
 The tool runtime is a separate Bun service in `tool-runtime/`, released as its
