@@ -291,6 +291,176 @@ def test_date_is_stated_even_when_the_assistant_has_no_prompt():
     assert context.prompt == ambient.date_line()
 
 
+_NOW = datetime(2026, 11, 27, 13, 32, tzinfo=timezone.utc)  # 14:32 in Stockholm
+
+
+def _sent(text: str, at: datetime | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        question=text,
+        answer=f"svar på {text}",
+        files=[],
+        generated_files=[],
+        tool_calls=[],
+        created_at=at,
+    )
+
+
+def _chat(*turns: SimpleNamespace, turn_times: bool = True, **kwargs):
+    return ContextBuilder().build_context(
+        input_str="och nu?",
+        max_tokens=100_000,
+        model_name="gpt-4o",
+        session=SimpleNamespace(questions=list(turns)),
+        ambient=AmbientContext.at(timezone="Europe/Stockholm", instant=_NOW),
+        turn_times=turn_times,
+        **kwargs,
+    )
+
+
+def _questions(context) -> list[str]:
+    return [message.question for message in context.messages]
+
+
+def test_a_conversation_held_today_states_only_the_time_of_the_new_message():
+    from eneo.completion_models.infrastructure.static_prompts import (
+        TURN_TIME_INSTRUCTION,
+    )
+
+    context = _chat(
+        _sent("första", _NOW - timedelta(hours=3)),
+        _sent("andra", _NOW - timedelta(minutes=5)),
+    )
+
+    assert _questions(context) == ["första", "andra"]
+    assert context.input == "och nu?\n\n[Local time: 14:32]"
+    assert context.prompt.index(TURN_TIME_INSTRUCTION) < context.prompt.index(
+        "Current date: Friday 2026-11-27"
+    )
+
+
+def test_a_resumed_conversation_dates_the_first_turn_of_each_day():
+    context = _chat(
+        _sent("mötet är i morgon", datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)),
+        _sent("var då?", datetime(2026, 11, 3, 9, 5, tzinfo=timezone.utc)),
+        _sent("något nytt?", datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)),
+    )
+
+    assert _questions(context) == [
+        "mötet är i morgon\n\n[Sent Tuesday 2026-11-03]",
+        "var då?",
+        "något nytt?\n\n[Sent Tuesday 2026-11-10]",
+    ]
+    assert context.input == "och nu?\n\n[Sent Friday 2026-11-27, local time 14:32]"
+
+
+def test_a_turn_sent_earlier_today_is_dated_when_it_follows_an_older_day():
+    context = _chat(
+        _sent("gammal", datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)),
+        _sent("ny", _NOW - timedelta(hours=1)),
+    )
+
+    assert _questions(context) == [
+        "gammal\n\n[Sent Tuesday 2026-11-03]",
+        "ny\n\n[Sent Friday 2026-11-27]",
+    ]
+    assert context.input == "och nu?\n\n[Local time: 14:32]"
+
+
+def test_a_turn_is_dated_by_the_local_day_not_the_utc_day():
+    # 23:30 UTC on the 2nd is half past midnight on the 3rd in Stockholm.
+    context = _chat(_sent("sent", datetime(2026, 11, 2, 23, 30, tzinfo=timezone.utc)))
+
+    assert _questions(context) == ["sent\n\n[Sent Tuesday 2026-11-03]"]
+
+
+def test_a_turn_stored_without_a_time_takes_the_day_of_the_turn_before():
+    context = _chat(
+        _sent("daterad", datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)),
+        _sent("odaterad", None),
+    )
+
+    assert _questions(context) == [
+        "daterad\n\n[Sent Tuesday 2026-11-03]",
+        "odaterad",
+    ]
+    assert context.input == "och nu?\n\n[Sent Friday 2026-11-27, local time 14:32]"
+
+
+def _replayed_under_pressure(turns: list[SimpleNamespace]):
+    ambient = AmbientContext.at(timezone="Europe/Stockholm", instant=_NOW)
+    session = SimpleNamespace(questions=turns)
+    return ContextBuilder()._build_messages(
+        session,
+        max_tokens=0,
+        model_name="gpt-4o",
+        ambient=ambient,
+        turn_days=context_builder._turn_days(session, ambient),
+    )
+
+
+def test_the_oldest_turn_left_is_dated_when_older_turns_were_dropped_for_space():
+    old = datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
+
+    messages, tokens = _replayed_under_pressure(
+        [_sent(f"fråga {index}", old) for index in range(6)]
+    )
+
+    assert [message.question for message in messages] == [
+        "fråga 2\n\n[Sent Tuesday 2026-11-03]",
+        "fråga 3",
+        "fråga 4",
+        "fråga 5",
+    ]
+    assert tokens == sum(
+        context_builder._turn_tokens(
+            question=message.question,
+            answer=message.answer,
+            images=[],
+            tool_calls=[],
+            model_name="gpt-4o",
+        )
+        for message in messages
+    )
+
+
+def test_todays_turns_stay_undated_when_an_older_day_was_dropped_for_space():
+    old = datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
+
+    messages, _ = _replayed_under_pressure(
+        [_sent("gammal 1", old), _sent("gammal 2", old)]
+        + [_sent(f"idag {index}", _NOW - timedelta(hours=1)) for index in range(4)]
+    )
+
+    assert [message.question for message in messages] == [
+        "idag 0",
+        "idag 1",
+        "idag 2",
+        "idag 3",
+    ]
+
+
+def test_the_lines_that_state_when_a_message_was_sent_are_counted():
+    turns = [_sent("gammal", datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc))]
+
+    assert _chat(*turns).token_count > _chat(*turns, turn_times=False).token_count
+
+
+def test_material_to_process_carries_no_time_of_its_own():
+    from eneo.completion_models.infrastructure.static_prompts import (
+        TURN_TIME_INSTRUCTION,
+    )
+
+    context = _chat(
+        _sent("gammal", datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)),
+        turn_times=False,
+    )
+
+    assert _questions(context) == ["gammal"]
+    assert context.input == "och nu?"
+    assert TURN_TIME_INSTRUCTION not in context.prompt
+    assert "Current date: Friday 2026-11-27" in context.prompt
+
+
 @pytest.mark.parametrize("has_files", [False, True])
 def test_deliverable_defaults_apply_with_tools_even_without_new_attachments(has_files):
     from eneo.completion_models.infrastructure.context_builder import _Prompt

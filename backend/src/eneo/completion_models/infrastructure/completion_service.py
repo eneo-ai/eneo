@@ -459,6 +459,7 @@ class CompletionService:
         document_template: "DocumentTemplateReference | None" = None,
         question_may_contain_uploads: bool = False,
         state_date: bool = True,
+        state_turn_times: bool = False,
     ) -> CompletionModelResponse:
         if files is None:
             files = []
@@ -623,6 +624,10 @@ class CompletionService:
                 # Read once per turn: the rounds of a tool loop share this
                 # context, so the date cannot change under a running answer.
                 ambient=self._ambient_context() if state_date else None,
+                # Only where a person's message enters: elsewhere the input is
+                # material to process, and a time on its last line would be
+                # read as part of it.
+                turn_times=state_turn_times,
             )
 
             if extended_logging:

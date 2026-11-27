@@ -1,7 +1,8 @@
 """``get_response`` tells the context builder what the present is.
 
-Every caller gets the date unless it opts out, and what is stated never
-depends on who is asking.
+Every caller gets the date unless it opts out, a chat turn can also ask for
+the time each message was sent, and what is stated never depends on who is
+asking.
 """
 
 from __future__ import annotations
@@ -72,9 +73,9 @@ def _model() -> CompletionModel:
     )
 
 
-async def _ambient_given_to_builder(
+async def _given_to_builder(
     *, zone: str = "Europe/Stockholm", user=None, tenant=None, **kwargs
-) -> AmbientContext | None:
+) -> dict:
     builder = _RecordingContextBuilder()
     service = CompletionService(
         context_builder=builder,
@@ -90,7 +91,11 @@ async def _ambient_given_to_builder(
         model=model, text_input="hi", stream=True, **kwargs
     )
     _ = [chunk async for chunk in response.completion]
-    return builder.kwargs["ambient"]
+    return builder.kwargs
+
+
+async def _ambient_given_to_builder(**kwargs) -> AmbientContext | None:
+    return (await _given_to_builder(**kwargs))["ambient"]
 
 
 async def test_a_completion_states_the_present_in_the_configured_zone():
@@ -104,6 +109,11 @@ async def test_a_completion_states_the_present_in_the_configured_zone():
 
 async def test_a_caller_can_leave_the_date_out():
     assert await _ambient_given_to_builder(state_date=False) is None
+
+
+async def test_message_times_are_stated_only_when_the_caller_asks_for_them():
+    assert (await _given_to_builder())["turn_times"] is False
+    assert (await _given_to_builder(state_turn_times=True))["turn_times"] is True
 
 
 async def test_nothing_about_the_asker_or_the_organisation_is_stated():

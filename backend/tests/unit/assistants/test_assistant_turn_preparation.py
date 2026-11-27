@@ -308,6 +308,7 @@ async def test_ordinary_ask_keeps_answer_usage_and_one_history_write(
     messages = str(turn.requests[0]["messages"])
     assert "Use the procurement policy." in messages
     assert "Check the purchase" in messages
+    assert "[Local time: " in messages
     writes = turn.history.complete_question_with_answer.call_args_list
     assert len(writes) == 1
     assert writes[0].kwargs["answer"] == response.answer
@@ -401,6 +402,7 @@ async def test_widget_ask_preserves_retrieval_limit_and_adds_instructions_per_tu
     messages = str(turn.requests[0]["messages"])
     assert "Use the procurement policy." in messages
     assert "Keep the widget answer brief." in messages
+    assert "[Local time: " in messages
     assert turn.assistant.get_prompt_text() == "Use the procurement policy."
     assert turn.history.complete_question_with_answer.call_count == 1
 

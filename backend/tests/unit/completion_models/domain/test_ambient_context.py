@@ -1,7 +1,7 @@
 """The date Eneo states to a model, and the limit on what else it may state."""
 
 from dataclasses import fields
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -56,6 +56,35 @@ def test_line_is_the_same_for_every_moment_of_a_day():
     evening = _line(datetime(2026, 11, 27, 21, 59, 59, tzinfo=timezone.utc))
 
     assert morning == evening
+
+
+def _stockholm(instant: datetime) -> AmbientContext:
+    return AmbientContext.at(timezone="Europe/Stockholm", instant=instant)
+
+
+def test_the_message_being_answered_ends_with_the_local_time():
+    ambient = _stockholm(datetime(2026, 11, 27, 8, 5, tzinfo=timezone.utc))
+
+    assert ambient.time_tail() == "[Local time: 09:05]"
+    assert (
+        ambient.time_tail(state_day=True)
+        == "[Sent Friday 2026-11-27, local time 09:05]"
+    )
+
+
+def test_an_earlier_message_is_marked_with_the_local_day_it_was_sent():
+    ambient = _stockholm(datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc))
+    late_on_the_second_in_utc = datetime(2026, 11, 2, 23, 30, tzinfo=timezone.utc)
+
+    day = ambient.local_date(late_on_the_second_in_utc)
+
+    assert ambient.sent_marker(day) == "[Sent Tuesday 2026-11-03]"
+
+
+def test_a_stored_time_without_a_zone_is_read_as_utc():
+    ambient = _stockholm(datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc))
+
+    assert ambient.local_date(datetime(2026, 11, 2, 23, 30)) == date(2026, 11, 3)
 
 
 def test_a_datetime_without_a_zone_is_refused():

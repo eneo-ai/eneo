@@ -698,6 +698,7 @@ class Assistant(Entity):
             inline_file_text=self.inline_file_text,
             knowledge_catalog=knowledge_catalog,
             url_only_prompt_file_ids=url_only_prompt_file_ids,
+            state_turn_times=True,
             document_template=document_template,
         )
 

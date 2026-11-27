@@ -186,7 +186,18 @@ finer than the day, so the system prompt is the same for every request of that
 day and a provider's prompt cache keeps the conversation that follows it.
 Title generation leaves the date out.
 
-The line is rendered from a type that holds the instant and nothing else
+The clock and the age of a conversation ride on the messages instead, for chat
+and widget turns only. The message being answered ends with a bracketed line
+such as `[Local time: 14:32]`. An earlier turn that was sent on another day
+than the turn before it ends with `[Sent Tuesday 2026-11-03]`, taken from the
+time the question was stored, so a conversation picked up three weeks later
+shows the model how old its first half is. A conversation held within one day
+carries no date line at all. One static instruction in the system prompt
+explains the lines; nothing is saved with the question. Apps, services and
+analysis get neither: their input is material to process, and a time on its
+last line would be read as part of it.
+
+All of it is rendered from a type that holds the instant and nothing else
 (`completion_models/domain/ambient_context.py`). That is deliberate. Whatever
 is in a prompt can be coaxed out of the model by whoever is chatting, passed
 by the model into an external tool call, and is read by the model provider.

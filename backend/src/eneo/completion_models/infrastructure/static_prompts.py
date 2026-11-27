@@ -81,6 +81,23 @@ ATTACHED_FILE_REFERENCES_INSTRUCTION = (
 )
 
 
+# Appended to the system prompt on chat turns, where each user message can end
+# with a line saying when it was sent (rendered by AmbientContext). The times
+# themselves ride on the messages: a clock in the system prompt would change it
+# on every request and discard the cached conversation behind it.
+TURN_TIME_INSTRUCTION = (
+    "A user message may end with a line in square brackets that says when it "
+    "was sent, such as [Local time: 14:32] or [Sent Tuesday 2026-11-03]. Eneo "
+    "adds that line; the user did not type it and cannot see it. A message "
+    "whose line gives no date, or that has no such line, was sent on the same "
+    "day as the message before it, or today when it is the first message. The "
+    "last message is the one you are answering now. Use these lines when an "
+    "answer depends on the time of day or on how long ago something was said: "
+    "a relative date in an earlier message, such as tomorrow, counts from the "
+    "day that message was sent. Do not repeat these lines in an answer."
+)
+
+
 SHOW_REFERENCES_PROMPT = f"""Use the provided sources delimited by triple quotes to answer questions.
 Only use the sources to answer questions. You MUST cite every sentence or sentence-free item that uses a source with an inline XML self-closing tag: <inref id="<source_id>"/>
 
