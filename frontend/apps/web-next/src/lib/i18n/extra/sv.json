@@ -1893,5 +1893,8 @@
   "chat_context_date_value": "{date} (vecka {week})",
   "chat_context_time": "Lokal tid",
   "chat_context_time_zone": "Tidszon",
-  "chat_context_device_differs": "Din enhet visar {time}. Assistenten utgår från tiden ovan."
+  "chat_context_device_differs": "Din enhet visar {time}. Assistenten utgår från tiden ovan.",
+  "chat_context_button": "Sammanhang som assistenten fick",
+  "chat_context_button_short": "Sammanhang",
+  "chat_context_tooltip": "Assistenten fick veta: {summary}"
 }

@@ -7685,5 +7685,8 @@
   "chat_context_date_value": "{date} (week {week})",
   "chat_context_time": "Local time",
   "chat_context_time_zone": "Time zone",
-  "chat_context_device_differs": "Your device shows {time}. The assistant goes by the time above."
+  "chat_context_device_differs": "Your device shows {time}. The assistant goes by the time above.",
+  "chat_context_button": "Context the assistant was given",
+  "chat_context_button_short": "Context",
+  "chat_context_tooltip": "The assistant was told: {summary}"
 }

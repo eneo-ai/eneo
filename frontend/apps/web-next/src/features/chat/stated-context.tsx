@@ -17,7 +17,7 @@ function pad(value: number): string {
 }
 
 /** The stated date written out in the reader's language, in the stated zone. */
-function writtenDate(context: StatedContext, locale: string): string {
+export function writtenDate(context: StatedContext, locale: string): string {
   try {
     return new Intl.DateTimeFormat(locale, {
       weekday: "long",
@@ -49,6 +49,12 @@ function deviceReading(context: StatedContext, locale: string): string | null {
   ).format(at);
 }
 
+/** One line for a tooltip: "måndag 30 november 2026 08:34, Europe/Stockholm". */
+export function statedContextSummary(context: StatedContext, locale: string): string {
+  const day = writtenDate(context, locale);
+  return `${context.time === null ? day : `${day} ${context.time}`}, ${context.time_zone}`;
+}
+
 export function StatedContextDetails({ context }: { context: StatedContext }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -56,7 +62,9 @@ export function StatedContextDetails({ context }: { context: StatedContext }) {
 
   return (
     <div className={PANEL_COLLAPSIBLE_CLASS}>
-      <Collapsible trigger={t("chat_context_title")} chevronPosition="start" defaultIsOpen={false}>
+      {/* Open from the start: it is three short rows, and the button under
+          an answer opens the panel to read exactly this. */}
+      <Collapsible trigger={t("chat_context_title")} chevronPosition="start" defaultIsOpen>
         <div className="flex flex-col gap-2">
           {/* The panel's small type: the list's own labels are sized for a page. */}
           <div className="text-[12px] [&_.astryx-metadata-list-item]:text-[12px] [&_.astryx-metadata-list-item_*]:text-[12px]">
