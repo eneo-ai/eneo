@@ -29,7 +29,8 @@ const existing = [
 ];
 
 async function choose(name: string) {
-  const picker = screen.getByRole("button", { name: "Specialister" });
+  // The picker is named by its label and what it shows.
+  const picker = screen.getByRole("button", { name: /^Specialister/ });
   fireEvent.click(picker);
   const search = await screen.findByRole("combobox");
   await waitFor(() => expect(document.activeElement).toBe(search));
@@ -107,7 +108,7 @@ it.each([
     fireEvent.click(other);
     expect(save).toHaveBeenCalledTimes(1);
     await act(async () => request.resolve({}));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Specialister" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Specialister/ }));
   }
 );
 
@@ -119,5 +120,5 @@ it("shows a reader the configured specialists without editing controls", () => {
     />
   );
   expect(screen.getByText("Gamla rollen")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Specialister" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Specialister/ })).toBeNull();
 });

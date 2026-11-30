@@ -975,7 +975,11 @@ async def test_checkpoint_failure_stops_before_summary_and_records_actual_progre
 
     monkeypatch.setattr(FileService, "save_transcription", interrupt_checkpoint)
     monkeypatch.setattr(
-        Transcriber, "transcribe_from_filepath", AsyncMock(return_value="saved speech")
+        Transcriber,
+        "transcribe_from_filepath",
+        AsyncMock(
+            return_value=TranscribedAudio(text="saved speech", duration_seconds=0.1)
+        ),
     )
     summary = AsyncMock()
     monkeypatch.setattr(CompletionService, "get_response", summary)
@@ -1019,7 +1023,7 @@ async def test_recovery_skips_a_live_worker_between_checkpoint_transactions(
     async def transcribe(*args, **kwargs):
         nonlocal returned_at
         returned_at = datetime.now(timezone.utc)
-        return "speech"
+        return TranscribedAudio(text="speech", duration_seconds=0.1)
 
     async def complete(self, *, model, **kwargs):
         return CompletionModelResponse(

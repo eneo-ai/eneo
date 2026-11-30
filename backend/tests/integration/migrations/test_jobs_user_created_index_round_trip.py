@@ -34,6 +34,9 @@ FLOWS_HEAD = "202611021200"  # origin/feat/flows-core-integration before the mer
 # Flows head never had.
 DEVELOP_BRANCH_DOWN = "202611031206@202611021100"
 WIDGET_BRANCH_DOWN = "202610291001@202610261300"
+# The 2.3 line's app run recovery indexes, a branch of their own from 2.3's
+# last migration.
+V23_RECOVERY_BRANCH_DOWN = "202611201300@202610261200"
 # What the branch's 202610261000 ran.
 BRANCH_DDL = (
     f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {INDEX} ON jobs (user_id, created_at)"
@@ -211,10 +214,12 @@ def test_a_fresh_database_migrates_to_head_with_the_index(migrated_db):
 
 
 def _down_to_the_flows_head(config) -> None:
-    """The merges go, then develop's statistics and index migrations and widgets."""
+    """The merges go, then develop's statistics and index migrations, widgets
+    and the 2.3 line's recovery indexes."""
     command.downgrade(config, FLOWS_HEAD)
     command.downgrade(config, DEVELOP_BRANCH_DOWN)
     command.downgrade(config, WIDGET_BRANCH_DOWN)
+    command.downgrade(config, V23_RECOVERY_BRANCH_DOWN)
 
 
 def test_the_merge_revisions_round_trip(migrated_db):

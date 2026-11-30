@@ -123,9 +123,8 @@ export const ROUTES: Record<string, Entry> = {
   "/spaces/$/flows": { url: (f) => `${f.space}/flows` },
   "/spaces/$/flows/$": { url: (f) => `${f.space}/flows/${f.flow}` },
   "/spaces/$/flows/$/runs/$": { url: (f) => `${f.space}/flows/${f.flow}/runs/${f.flowRun}` },
-  "/spaces/$/group-chats/$/edit": {
-    skip: "The bookmark redirects to the assistant editor scanned above. Assistant editor parity tests the redirect on a phone."
-  },
+  // A group chat's old bookmark: the group became an assistant with the same id.
+  "/spaces/$/group-chats/$/edit": redirect("/spaces/$/assistants/$/edit"),
   "/spaces/$/knowledge": { url: (f) => `${f.space}/knowledge` },
   "/spaces/$/knowledge/collections/$": {
     url: (f) => `${f.space}/knowledge/collections/${f.collection}`

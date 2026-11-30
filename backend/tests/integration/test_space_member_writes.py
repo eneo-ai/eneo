@@ -28,7 +28,6 @@ async def _admin_token(db_container, admin_user) -> str:
                 name=f"space-member-writes-{uuid4().hex[:8]}",
                 permissions=[
                     Permission.ASSISTANTS,
-                    Permission.GROUP_CHATS,
                     Permission.SHARED_SPACES,
                 ],
                 tenant_id=admin_user.tenant_id,
