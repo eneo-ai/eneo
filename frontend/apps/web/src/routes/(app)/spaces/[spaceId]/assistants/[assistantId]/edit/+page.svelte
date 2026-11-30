@@ -550,7 +550,12 @@
           {#if toolModel && !toolModel.supports_tool_calling}
             <p class="text-warning-stronger mb-3 text-sm">{m.specialists_need_tool_model()}</p>
           {/if}
-          <SpecialistList bind:specialists={$update.specialists} excludeIds={[$resource.id]} />
+          <SpecialistList
+            bind:specialists={$update.specialists}
+            excludeIds={[$resource.id]}
+            assistant={$resource}
+            consults={toolModel?.supports_tool_calling === true}
+          />
           <p class="text-muted mt-2 text-xs">{m.specialists_depth_note()}</p>
         </Settings.Row>
       </Settings.Group>
@@ -635,6 +640,7 @@
               <PublishingSetting
                 endpoints={data.eneo.assistants}
                 resource={data.assistant}
+                resourceKind="assistant"
                 hasUnsavedChanges={$currentChanges.hasUnsavedChanges}
               />
             </Settings.Row>

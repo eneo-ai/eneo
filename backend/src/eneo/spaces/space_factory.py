@@ -151,8 +151,10 @@ class SpaceFactory:
         apps_in_db: Sequence[Apps],
         services_in_db: Sequence[Services],
         completion_models: Sequence["CompletionModel"],
+        specialist_ids_by_assistant: Mapping[UUID, Sequence[UUID]] | None = None,
     ) -> SpaceApplicationsProjection:
         completion_models_by_id = {model.id: model for model in completion_models}
+        specialist_ids_by_assistant = specialist_ids_by_assistant or {}
 
         def _assistant_projection(
             assistant: Assistants,
@@ -187,6 +189,7 @@ class SpaceFactory:
                     completion_model.id if completion_model is not None else None
                 ),
                 insight_enabled=assistant.insight_enabled,
+                specialist_ids=tuple(specialist_ids_by_assistant.get(assistant.id, ())),
             )
 
         all_assistants = _build_or_skip(

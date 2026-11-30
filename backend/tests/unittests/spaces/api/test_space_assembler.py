@@ -422,3 +422,70 @@ def test_from_applications_projection_maps_authorized_sparse_items(
     space_assembler.actor_manager.get_space_actor.assert_called_once_with(
         projection.access
     )
+
+
+def _assistant_projection(
+    *, published: bool, specialist_ids: tuple = ()
+) -> AssistantApplicationsProjection:
+    now = datetime.now(UTC)
+    return AssistantApplicationsProjection(
+        id=uuid4(),
+        created_at=now,
+        updated_at=now,
+        name="Assistant",
+        completion_model_kwargs=ModelKwargs(),
+        logging_enabled=True,
+        user_id=uuid4(),
+        published=published,
+        description=None,
+        metadata_json=None,
+        icon_id=None,
+        completion_model_id=None,
+        insight_enabled=False,
+        specialist_ids=specialist_ids,
+    )
+
+
+def _projection_of(*assistants: AssistantApplicationsProjection):
+    return SpaceApplicationsProjection(
+        access=SpaceAccessFacts(
+            id=uuid4(),
+            tenant_id=uuid4(),
+            user_id=None,
+            tenant_space_id=uuid4(),
+            members={},
+            group_members={},
+            default_assistant_id=None,
+            assistant_ids=frozenset(assistant.id for assistant in assistants),
+            app_ids=frozenset(),
+        ),
+        assistants=assistants,
+        apps=(),
+        services=(),
+    )
+
+
+@pytest.mark.parametrize("caller_reads_drafts", [True, False])
+def test_specialist_ids_list_only_specialists_the_caller_can_see(
+    space_assembler: SpaceAssembler, caller_reads_drafts: bool
+):
+    published = _assistant_projection(published=True)
+    draft = _assistant_projection(published=False)
+    lead = _assistant_projection(
+        published=True, specialist_ids=(draft.id, published.id)
+    )
+    actor = space_assembler.actor_manager.get_space_actor.return_value
+    # A viewer reads published assistants only; an editor reads drafts too.
+    actor.can_read_assistant.side_effect = (
+        lambda assistant: caller_reads_drafts or assistant.published
+    )
+    actor.get_assistant_permissions.return_value = [ResourcePermission.READ]
+
+    applications = space_assembler.from_applications_projection(
+        _projection_of(published, draft, lead)
+    )
+
+    items = {item.id: item for item in applications.assistants.items}
+    expected = [draft.id, published.id] if caller_reads_drafts else [published.id]
+    assert items[lead.id].specialist_ids == expected
+    assert items[published.id].specialist_ids == []

@@ -1,12 +1,16 @@
+import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
-import { useRef, useState } from "react";
-import { useTranslations } from "use-intl";
+import { useEffect, useRef, useState } from "react";
+import { useLocale, useTranslations } from "use-intl";
 import { revealProblems } from "@/components/composites/field-problem";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
 import { useAutosave } from "@/components/composites/use-autosave";
 import { useSpace } from "@/features/spaces/use-space";
+import { draftSpecialists, draftsNotice, isDraftSpecialist } from "../specialist-publication";
 import { useUpdateAssistant, type Assistant, type AssistantUpdate } from "./use-assistant";
 
 type SpecialistAction = "save" | "remove";
@@ -15,10 +19,12 @@ export function SpecialistsSection({
   assistant,
   supportsTools
 }: {
-  assistant: Pick<Assistant, "id" | "permissions" | "specialists">;
+  assistant: Pick<Assistant, "id" | "name" | "permissions" | "specialists">;
   supportsTools: boolean;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const announce = useAnnounce();
   const { space } = useSpace();
   const update = useUpdateAssistant(assistant.id);
   const autosave = useAutosave("specialists");
@@ -43,6 +49,30 @@ export function SpecialistsSection({
   const required = !candidate?.description?.trim();
   const invalid = required && !description.trim();
   const editable = assistant.permissions?.includes("edit");
+  const isDraft = (id: string) => isDraftSpecialist(id, space);
+  // The space list is refreshed after every publish, so it also holds this
+  // assistant's own status.
+  const orchestratorPublished =
+    space.applications?.assistants.items.find(({ id }) => id === assistant.id)?.published === true;
+  const notice = orchestratorPublished
+    ? draftsNotice(
+        draftSpecialists(
+          saved.map(({ id }) => id),
+          space,
+          supportsTools
+        ),
+        assistant.name,
+        t,
+        locale
+      )
+    : undefined;
+  // The banner describes a lasting state, so it has no live region; a notice
+  // that appears or changes while the page is open is announced instead.
+  const shownNotice = useRef(notice);
+  useEffect(() => {
+    if (notice && notice !== shownNotice.current) announce(notice);
+    shownNotice.current = notice;
+  }, [notice, announce]);
 
   function select(id: string) {
     setSelected(id);
@@ -80,9 +110,17 @@ export function SpecialistsSection({
     >
       {saved.map((item) => (
         <SettingsRow key={item.id} title={item.handle}>
-          {item.user_description || item.default_description}
+          <span className="flex flex-wrap items-center gap-2">
+            {isDraft(item.id) && <Badge variant="neutral" label={t("draft")} />}
+            {item.user_description || item.default_description}
+          </span>
         </SettingsRow>
       ))}
+      {notice && (
+        <SettingsRow>
+          <Banner status="warning" title={notice} />
+        </SettingsRow>
+      )}
       {editable && (
         <SettingsRow
           description={
@@ -96,7 +134,10 @@ export function SpecialistsSection({
             value={selected}
             placeholder={t("choose_a_specialist_to_add")}
             isDisabled={pendingAction !== null}
-            options={[...candidates].map(([value, { name: label }]) => ({ value, label }))}
+            options={[...candidates].map(([value, { name }]) => ({
+              value,
+              label: isDraft(value) ? t("specialist_option_draft", { name }) : name
+            }))}
             onChange={select}
           />
           {candidate && (

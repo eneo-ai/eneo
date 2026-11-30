@@ -12332,6 +12332,11 @@ export interface components {
        * @description ID of the completion model, or None if not configured
        */
       completion_model_id?: string | null;
+      /**
+       * Specialist Ids
+       * @description Assistants in the same space that this one consults, limited to those the caller can see. Filled in when a space lists its applications; empty elsewhere.
+       */
+      specialist_ids?: string[];
     };
     /**
      * AssistantSpecialistInput

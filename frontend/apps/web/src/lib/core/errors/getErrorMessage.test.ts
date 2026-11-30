@@ -25,6 +25,7 @@ vi.mock("$lib/paraglide/messages", () => ({
     chat_answer_failed_internal: () => "An error in Eneo interrupted the answer.",
     chat_answer_failed_execution_limit: () => "This question reached its execution limit.",
     chat_answer_failed_access_changed: () => "Your access changed during this question.",
+    chat_answer_failed_no_available_specialists: () => "None of its specialists is available.",
     provider_failure_unavailable: () => "The provider is having problems.",
     provider_failure_timeout: () => "The model did not respond in time.",
     provider_failure_unreachable: () => "Could not connect to the provider.",
@@ -283,5 +284,17 @@ describe("getErrorMessage", () => {
       "Your access changed during this question."
     );
     expect(getAnswerFailureMessage(streamError("execution_limit"))).toBeUndefined();
+  });
+
+  it("explains a question refused because no specialist is available", () => {
+    const refusal = new EneoError(
+      "None of this assistant's specialists are available to you.",
+      "RESPONSE",
+      400,
+      9007,
+      { code: "no_available_specialists", message: "Backend fallback" },
+      { endpoint: "" }
+    );
+    expect(getErrorMessage(refusal)).toBe("None of its specialists is available.");
   });
 });

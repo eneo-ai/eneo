@@ -6,20 +6,36 @@
   import { IconAssistant } from "@eneo/icons/assistant";
   import { IconTrash } from "@eneo/icons/trash";
   import type { Assistant } from "@eneo/eneo-js";
+  import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { m } from "$lib/paraglide/messages";
+  import { getLocale } from "$lib/paraglide/runtime";
   import SpecialistAddDialog from "./SpecialistAddDialog.svelte";
   import SpecialistEditDialog from "./SpecialistEditDialog.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
+  import {
+    draftSpecialists,
+    isDraftSpecialist,
+    listNames
+  } from "$lib/features/assistants/specialists/specialistPublication";
 
   type Specialist = NonNullable<Assistant["specialists"]>[number];
   type Props = {
     specialists: NonNullable<Assistant["specialists"]>;
     /** Assistants that can never be specialists here, such as the assistant itself. */
     excludeIds?: string[];
+    /** The orchestrator; once it is published, viewers miss its draft specialists. */
+    assistant?: { id: string; name: string };
+    /** Whether the orchestrator's model consults specialists at all. */
+    consults?: boolean;
   };
 
-  let { specialists = $bindable([]), excludeIds = [] }: Props = $props();
+  let {
+    specialists = $bindable([]),
+    excludeIds = [],
+    assistant,
+    consults = false
+  }: Props = $props();
 
   const {
     state: { currentSpace }
@@ -39,6 +55,23 @@
         };
       });
   });
+
+  const isDraft = (id: string) => isDraftSpecialist(id, $currentSpace);
+
+  // The space list is refreshed after every publish, so it is also the source
+  // for the orchestrator's own status.
+  const orchestratorPublished = $derived(
+    $currentSpace.applications.assistants.find(({ id }) => id === assistant?.id)?.published === true
+  );
+  const drafts = $derived(
+    orchestratorPublished
+      ? draftSpecialists(
+          specialists.map(({ id }) => id),
+          $currentSpace,
+          consults
+        )
+      : undefined
+  );
 
   function updateSpecialist(updated: Specialist) {
     specialists = specialists.map((current) => (current.id === updated.id ? updated : current));
@@ -61,6 +94,9 @@
       <span class="truncate px-2">
         {specialist.handle}
       </span>
+      {#if isDraft(specialist.id)}
+        <Badge variant="outline">{m.draft()}</Badge>
+      {/if}
       <div class="flex-grow"></div>
       <SpecialistEditDialog {specialist} {updateSpecialist}></SpecialistEditDialog>
       <Button
@@ -75,9 +111,20 @@
   {/each}
 </ul>
 
+<!-- Kept mounted so a screen reader announces a notice that appears after adding a draft. -->
+<div role="status">
+  {#if drafts && assistant}
+    <p class="bg-warning-dimmer text-warning-stronger mt-2 rounded-lg px-3 py-2 text-sm">
+      {drafts.nonePublished
+        ? m.specialists_none_published_notice({ name: assistant.name })
+        : m.specialists_drafts_notice({ names: listNames(drafts.drafts, getLocale()) })}
+    </p>
+  {/if}
+</div>
+
 <div class="h-2"></div>
 
-<SpecialistAddDialog {addSpecialist} {availableSpecialists}></SpecialistAddDialog>
+<SpecialistAddDialog {addSpecialist} {availableSpecialists} {isDraft}></SpecialistAddDialog>
 
 <style lang="postcss">
   @reference "@eneo/ui/styles";

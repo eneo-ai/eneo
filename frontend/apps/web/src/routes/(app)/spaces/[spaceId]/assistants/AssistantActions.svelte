@@ -16,6 +16,10 @@
   import { IconArrowDownToLine } from "@eneo/icons/arrow-down-to-line";
   import { m } from "$lib/paraglide/messages";
   import { localizeHref } from "$lib/paraglide/runtime";
+  import {
+    deletionNotices,
+    moveNotices
+  } from "$lib/features/assistants/specialists/specialistNotices";
 
   export let assistant: AssistantSparse;
 
@@ -42,6 +46,11 @@
 
   let showActions = (["edit", "publish", "delete"] as const).some((permission) =>
     assistant.permissions?.includes(permission)
+  );
+
+  $: deleteNotices = showDeleteDialog ? deletionNotices(assistant, $currentSpace) : [];
+  $: moveHint = [m.move_assistant_knowledge_hint(), ...moveNotices(assistant, $currentSpace)].join(
+    " "
   );
 </script>
 
@@ -115,10 +124,19 @@
   </DropdownMenu.Root>
 {/if}
 
+{#snippet deleteDescription()}
+  {m.confirm_delete_assistant({ name: assistant.name })}
+  {#each deleteNotices as notice (notice)}
+    <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
+      >{notice}</span
+    >
+  {/each}
+{/snippet}
+
 <ConfirmDialog
   bind:open={showDeleteDialog}
   title={m.delete_assistant()}
-  description={m.confirm_delete_assistant({ name: assistant.name })}
+  description={deleteDescription}
   confirmLabel={m.delete()}
   pendingLabel={m.deleting()}
   errorContext={m.could_not_delete_assistant()}
@@ -129,7 +147,7 @@
   bind:open={showMoveDialog}
   title={m.move_assistant()}
   submitLabel={m.move_assistant()}
-  hint={m.move_assistant_knowledge_hint()}
+  hint={moveHint}
   onMove={moveAssistant}
 />
 

@@ -193,6 +193,7 @@ describe("getErrorMessage", () => {
     ["provider_rejected_request", "provider_failure_rejected_request"],
     ["provider_error", "eneo_error_9010"],
     ["stream_error", "chat_answer_failed_internal"],
+    ["no_available_specialists", "chat_answer_failed_no_available_specialists"],
     ["tenant_quota_exceeded", "job_failure_tenant_quota_exceeded"],
     ["user_quota_exceeded", "job_failure_user_quota_exceeded"]
   ])("describes %s before its less specific numeric code", (reason, key) => {

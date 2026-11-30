@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
 import { useAutosave } from "@/components/composites/use-autosave";
@@ -12,12 +12,14 @@ import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { useSpace } from "@/features/spaces/use-space";
 import { PublishDialog } from "../publish-dialog";
+import { publicationNotices } from "../specialist-publication";
 import { useUpdateAssistant, type Assistant } from "./use-assistant";
 import { invalidateExpiringApiKeys } from "@/features/api-keys/api-keys";
 
 function PublishStatusRow({ assistant }: { assistant: Assistant }) {
   const t = useTranslations();
-  const { routeId } = useSpace();
+  const locale = useLocale();
+  const { space, routeId } = useSpace();
   const queryClient = useQueryClient();
   const [showDialog, setShowDialog] = useState(false);
   const published = assistant.published ?? false;
@@ -59,6 +61,9 @@ function PublishStatusRow({ assistant }: { assistant: Assistant }) {
         published={published}
         pending={publish.isPending}
         publishHint={t("api_keys_notifications_publish_assistant_hint")}
+        notices={
+          showDialog ? publicationNotices({ ...assistant, published }, space, t, locale) : undefined
+        }
         onConfirm={() => publish.mutate()}
       />
     </SettingsRow>
