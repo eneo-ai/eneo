@@ -8,8 +8,8 @@ import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Timestamp } from "@astryxdesign/core/Timestamp";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
-import { CalendarClock, Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react";
-import { useLocale, useTranslations } from "use-intl";
+import { Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react";
+import { useTranslations } from "use-intl";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -25,7 +25,7 @@ import { isChartDocumentAsset } from "@/features/mcp-apps/mcp-apps";
 import { tableLocationLabel } from "@/features/workspace/preview/table-reference";
 import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { resolveInrefs, trimPartialInref } from "@/lib/chat/inref";
-import type { AnswerRating, EneoUIMessage, KnowledgeOrigin, StatedContext } from "@/lib/chat/types";
+import type { AnswerRating, EneoUIMessage, KnowledgeOrigin } from "@/lib/chat/types";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
@@ -66,7 +66,6 @@ import {
   mcpReferencesFromParts,
   ToolApprovalCard
 } from "./message-parts";
-import { statedContextSummary } from "./stated-context";
 import { approvalForPart } from "./tool-approvals";
 import {
   MessageFiles,
@@ -365,7 +364,6 @@ function AssistantName({
 function AnswerActions({
   text,
   hasActivity,
-  context,
   onShowActivity,
   onDebug,
   feedback,
@@ -373,8 +371,6 @@ function AnswerActions({
 }: {
   text: string;
   hasActivity: boolean;
-  /** What the turn told the model about the present; its own button opens it. */
-  context: StatedContext | null;
   onShowActivity: (trigger: HTMLElement) => void;
   /** Opens the answer's Felsök tab (users with `assistant_debug`). */
   onDebug: ((trigger: HTMLElement) => void) | null;
@@ -382,11 +378,9 @@ function AnswerActions({
   timestamp: string | null;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
   const { settings } = useAppContext();
   const preferred = getPreferredAssistantCopyFormat(settings);
   const moreRef = useRef<HTMLDivElement>(null);
-  const contextRef = useRef<HTMLSpanElement>(null);
   const { copy: copyText } = useClipboard();
 
   // Confirmed at the button (a check and "Kopierad!" for two seconds, and said
@@ -429,11 +423,6 @@ function AnswerActions({
   const openPanel = (open: (trigger: HTMLElement) => void) => {
     const trigger = moreRef.current?.querySelector("button");
     if (trigger) open(trigger);
-  };
-  // ...or to the context button, when that is what opened it.
-  const showContext = () => {
-    const trigger = contextRef.current?.querySelector("button");
-    if (trigger) onShowActivity(trigger);
   };
   const moreItems = [
     { label: t("copy_as_richtext"), onClick: () => void copy("richtext") },
@@ -508,36 +497,6 @@ function AnswerActions({
               }
             />
           </ToggleButtonGroup>
-        </span>
-      )}
-      {context && (
-        // What the model was told about the present is the reader's to check,
-        // so it has a button of its own on every answer that was told
-        // something: the menu alone hid it. The tooltip already says it; the
-        // panel shows it in full.
-        <span ref={contextRef} className="contents">
-          {labelled ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              label={t("chat_context_button")}
-              onClick={showContext}
-            >
-              {t("chat_context_button_short")}
-            </Button>
-          ) : (
-            <IconButton
-              label={t("chat_context_button")}
-              tooltip={t("chat_context_tooltip", {
-                summary: statedContextSummary(context, locale)
-              })}
-              icon={<CalendarClock className="size-4" />}
-              variant="ghost"
-              size="sm"
-              className={iconClass}
-              onClick={showContext}
-            />
-          )}
         </span>
       )}
       <div ref={moreRef} className="contents">
@@ -793,7 +752,6 @@ function AssistantMessage({
             // The panel is also where the reader sees what the model was told
             // about the present, so an answer with no steps can still open it.
             hasActivity={activity.hasActivity || activity.context !== null}
-            context={onActivityToggle ? activity.context : null}
             onShowActivity={(trigger) => onActivityToggle?.(trigger, { tab: "steps" })}
             onDebug={
               canDebug && onActivityToggle

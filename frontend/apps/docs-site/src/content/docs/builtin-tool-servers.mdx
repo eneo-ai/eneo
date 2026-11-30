@@ -202,11 +202,11 @@ material to process, and a time on its last line would be read as part of it.
 What a chat turn tells the model is also shown to the reader. The turn's
 instant is the moment the question was stored, and the same values (date,
 local time, ISO week, zone) ride on the `data-session` part of the chat
-stream as `stated_context`. Every answer that was told something has a button
-for it in the row under the answer; its tooltip states the values and a click
-opens the activity panel, which shows them above the answer's steps, the way a
-tool call shows its arguments, and says what the reader's own device shows
-when that differs. The same values are saved with the question
+stream as `stated_context`. The chat itself does not repeat them: every answer
+already shows when it was written. The activity panel, open to every reader
+from the answer's menu or its activity pill, shows the values above the
+answer's steps, the way a tool call shows its arguments, and says what the
+reader's own device shows when that differs. The same values are saved with the question
 (`questions.stated_context`) and returned with the conversation history, so
 they are still there after a reload. A turn from before they were recorded
 has none, and the panel then shows nothing rather than a date the model was

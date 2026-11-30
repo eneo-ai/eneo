@@ -88,13 +88,17 @@ ATTACHED_FILE_REFERENCES_INSTRUCTION = (
 TURN_TIME_INSTRUCTION = (
     "A user message may end with a line in square brackets that says when it "
     "was sent, such as [Local time: 14:32] or [Sent Tuesday 2026-11-03]. Eneo "
-    "adds that line; the user did not type it and cannot see it. A message "
+    "adds that line. It is not part of what the user wrote, and the user does "
+    "not see it. A message "
     "whose line gives no date, or that has no such line, was sent on the same "
     "day as the message before it, or today when it is the first message. The "
     "last message is the one you are answering now. Use these lines when an "
     "answer depends on the time of day or on how long ago something was said: "
     "a relative date in an earlier message, such as tomorrow, counts from the "
-    "day that message was sent. Do not repeat these lines in an answer."
+    "day that message was sent. When you quote, repeat or summarise a message, "
+    "give only what the user wrote and leave the line out without remarking on "
+    "it. If the user asks how you know the date or the time, say that Eneo "
+    "tells you."
 )
 
 
