@@ -322,14 +322,12 @@ def _tool_replies(messages) -> list[tuple[str, str]]:
     ]
 
 
-async def test_a_request_without_a_stream_refuses_every_call_under_a_confirmation_id():
+async def test_a_request_without_a_stream_refuses_only_the_confirmation_under_a_reused_id():
     """A request without a stream cannot ask: a call that needs confirmation
-    is refused with every call that shares its id, so the id has one outcome.
-    The call that needs confirmation is told so; the other, that it was
-    withheld for the shared id."""
+    is refused and told so. A call the provider gave the same id has an id of
+    its own, and runs."""
     from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
         CONFIRMATION_UNAVAILABLE_RESULT,
-        SHARED_CALL_ID_RESULT,
     )
 
     proxy, follow_up, completion = await _without_a_stream(
@@ -337,23 +335,24 @@ async def test_a_request_without_a_stream_refuses_every_call_under_a_confirmatio
         _named_call("shared", "flows__run_flow"),
     )
 
-    assert proxy.calls == []
+    (request,) = [message for message in follow_up if message.get("tool_calls")]
+    ran_id, refused_id = [call["id"] for call in request["tool_calls"]]
+    assert ran_id == "shared"
+    assert refused_id != ran_id
+    assert proxy.calls == [[("server__tool", {})]]
     assert _tool_replies(follow_up) == [
-        ("shared", json.dumps(SHARED_CALL_ID_RESULT)),
-        ("shared", json.dumps(CONFIRMATION_UNAVAILABLE_RESULT)),
+        (ran_id, "ok"),
+        (refused_id, json.dumps(CONFIRMATION_UNAVAILABLE_RESULT)),
     ]
     assert sorted(
-        (call.mcp_tool_name, call.approved, call.result_status, call.result)
+        (call.tool_call_id, call.mcp_tool_name, call.approved, call.result_status)
         for call in completion.tool_calls_metadata or []
-    ) == [
-        (
-            "flows__run_flow",
-            False,
-            "denied",
-            json.dumps(CONFIRMATION_UNAVAILABLE_RESULT),
-        ),
-        ("server__tool", False, "denied", json.dumps(SHARED_CALL_ID_RESULT)),
-    ]
+    ) == sorted(
+        [
+            (ran_id, "server__tool", True, "succeeded"),
+            (refused_id, "flows__run_flow", False, "denied"),
+        ]
+    )
 
 
 async def test_a_request_without_a_stream_answers_the_calls_in_their_order():

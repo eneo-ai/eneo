@@ -1912,8 +1912,8 @@ async def test_a_call_cut_by_the_budget_is_one_failed_widget_attempt(
     monkeypatch, second_id
 ):
     """Both calls of an unattended round show approved; the budget runs the
-    first, and the second ends as a refused attempt for its own tool, also
-    when the provider gave both the same id."""
+    first, and the second ends as a refused attempt for its own tool. When
+    the provider gave both the same id, the second has an id of its own."""
     _cap_tool_calls(monkeypatch, per_round=1, per_turn=3)
     widget = Widget.create(
         tenant_id=uuid4(), space_id=uuid4(), target_id=uuid4(), name="Test"
@@ -1983,16 +1983,23 @@ async def test_a_call_cut_by_the_budget_is_one_failed_widget_attempt(
         await audit.observe(event)
     await audit.settle()
 
+    (request,) = [message for message in stream.messages if message.get("tool_calls")]
+    first, second = [call["id"] for call in request["tool_calls"]]
+    assert first == "call_1"
+    if second_id == first:
+        assert second != first
+    else:
+        assert second == second_id
     assert [
         (metadata.tool_call_id, metadata.mcp_tool_name, metadata.result_status)
         for completion in _events(completions, ResponseType.TOOL_CALL)
         for metadata in completion.tool_calls_metadata or []
         if metadata.result_status != "pending"
     ] == [
-        ("call_1", "server__lookup", "approved"),
-        (second_id, "server__notify", "approved"),
-        ("call_1", "server__lookup", "succeeded"),
-        (second_id, "server__notify", "failed"),
+        (first, "server__lookup", "approved"),
+        (second, "server__notify", "approved"),
+        (first, "server__lookup", "succeeded"),
+        (second, "server__notify", "failed"),
     ]
     sent.assert_awaited_once_with([("server__lookup", {})])
     assert [
@@ -2003,8 +2010,8 @@ async def test_a_call_cut_by_the_budget_is_one_failed_widget_attempt(
         )
         for entry in sink.log_async.await_args_list
     ] == [
-        ("call_1", "server__lookup", "succeeded"),
-        (second_id, "server__notify", "failed"),
+        (first, "server__lookup", "succeeded"),
+        (second, "server__notify", "failed"),
     ]
 
 
@@ -3623,6 +3630,27 @@ def _decided(*decisions: ToolApprovalDecision, timed_out: bool = False):
     return manager
 
 
+def _deciding(*, approved: bool):
+    """A manager whose person gives every call they are asked about the same
+    answer, whatever ids the calls were asked about under."""
+    manager = AsyncMock()
+
+    async def decide(approval_id):
+        del approval_id
+        return ToolApprovalWaitResult(
+            decisions=[
+                ToolApprovalDecision(tool_call_id=call_id, approved=approved)
+                for call_id in manager.request_approval.await_args.kwargs[
+                    "tool_call_ids"
+                ]
+            ],
+            timed_out=False,
+        )
+
+    manager.wait_for_approval.side_effect = decide
+    return manager
+
+
 async def _confirming_round(
     chunks, messages, *, next_round=None, sent=None, **approval
 ):
@@ -3842,16 +3870,22 @@ def _decided_calls(completions) -> list[tuple[str | None, str | None, str | None
     ]
 
 
-_WITHHELD = json.dumps(tenant_model_adapter.SHARED_CALL_ID_RESULT)
+def _requested_ids(messages) -> list[str]:
+    """The ids of the calls in the one tool request among ``messages``."""
+    (request,) = [message for message in messages if message.get("tool_calls")]
+    return [call["id"] for call in request["tool_calls"]]
 
 
-async def test_every_call_under_a_reused_id_that_needs_a_decision_is_refused_unasked():
-    """A person's decision names a call by its id. When any call under a
-    reused id needs one, a decision could not tell the calls apart: every call
-    carrying that id is refused without asking, the one that would run unasked
-    too, and each is told why."""
+@pytest.mark.parametrize("approved", [True, False], ids=["approved", "declined"])
+async def test_a_call_under_a_reused_id_is_asked_about_under_an_id_of_its_own(
+    approved,
+):
+    """A person's decision names a call by its id. Two calls the provider
+    gave one id each get an id of their own, the first keeping the provider's:
+    the call that runs unasked runs, and the person is asked about the other
+    alone, which runs only when they approve."""
     messages: list[dict] = []
-    manager = _decided()
+    manager = _deciding(approved=approved)
 
     proxy, completions = await _confirming_round(
         [
@@ -3870,20 +3904,29 @@ async def test_every_call_under_a_reused_id_that_needs_a_decision_is_refused_una
         approval_context=_approval_context(),
     )
 
-    assert proxy.calls == []
-    manager.request_approval.assert_not_awaited()
-    assert _tool_replies(messages) == [("shared", _WITHHELD), ("shared", _WITHHELD)]
-    assert _decided_calls(completions) == [
-        ("shared", "flows__read_flow", "denied"),
-        ("shared", "server__tool", "denied"),
-    ]
+    read_id, asked_id = _requested_ids(messages)
+    assert read_id == "shared"
+    assert asked_id != read_id
+    manager.request_approval.assert_awaited_once()
+    assert manager.request_approval.await_args.kwargs["tool_call_ids"] == [asked_id]
+    ran = [("flows__read_flow", {})]
+    if approved:
+        ran.append(("server__tool", {}))
+    assert proxy.calls == [ran]
+    assert [call_id for call_id, _ in _tool_replies(messages)] == [read_id, asked_id]
+    assert dict(_tool_replies(messages))[asked_id] == (
+        "tool-ok" if approved else json.dumps({"denied": True})
+    )
+    assert _statuses_of(completions, read_id) == ["approved", "succeeded"]
+    assert _statuses_of(completions, asked_id) == (
+        ["approved", "succeeded"] if approved else ["denied", "denied"]
+    )
 
 
-async def test_a_turn_that_cannot_ask_refuses_every_call_under_a_confirmation_id():
+async def test_a_turn_that_cannot_ask_refuses_only_the_confirmation_under_a_reused_id():
     """Where nobody can be asked, a call that needs confirmation is refused
-    with every call that shares its id, also one that could run, so the id
-    has one outcome. The call that needs confirmation is told so; the other,
-    that it was withheld for the shared id."""
+    and told so. A call the provider gave the same id has an id of its own,
+    and runs."""
     messages: list[dict] = []
 
     proxy, completions = await _confirming_round(
@@ -3908,29 +3951,22 @@ async def test_a_turn_that_cannot_ask_refuses_every_call_under_a_confirmation_id
         approval_context=None,
     )
 
-    assert proxy.calls == []
+    refused_id, ran_id = _requested_ids(messages)
+    assert refused_id == "shared"
+    assert ran_id != refused_id
+    assert proxy.calls == [[("server__tool", {})]]
     assert _tool_replies(messages) == [
-        ("shared", json.dumps(tenant_model_adapter.CONFIRMATION_UNAVAILABLE_RESULT)),
-        ("shared", _WITHHELD),
+        (refused_id, json.dumps(tenant_model_adapter.CONFIRMATION_UNAVAILABLE_RESULT)),
+        (ran_id, "tool-ok"),
     ]
-    assert _decided_calls(completions) == [
-        ("shared", "flows__run_flow", "denied"),
-        ("shared", "server__tool", "denied"),
-    ]
-    # The record kept for the chat says what the model was told.
-    (sibling,) = [
-        metadata
-        for completion in _events(completions, ResponseType.TOOL_CALL)
-        for metadata in completion.tool_calls_metadata or []
-        if metadata.mcp_tool_name == "server__tool"
-        and metadata.result_status == "denied"
-    ]
-    assert sibling.result == _WITHHELD
+    assert _statuses_of(completions, refused_id) == ["denied", "denied"]
+    assert _statuses_of(completions, ran_id) == ["approved", "succeeded"]
 
 
-async def test_without_anyone_to_ask_only_a_confirmation_withholds_a_reused_id():
+async def test_without_anyone_to_ask_external_calls_under_a_reused_id_both_run():
     """Where nobody can be asked, a required approval is not a decision this
-    turn: external calls under one id run as they would under their own."""
+    turn: external calls the provider gave one id run as they would under
+    ids of their own."""
     proxy, _ = await _confirming_round(
         [
             _tool_call_delta_chunk(
@@ -3956,13 +3992,13 @@ async def test_without_anyone_to_ask_only_a_confirmation_withholds_a_reused_id()
     assert proxy.calls == [[("server__tool", {"q": "a"}), ("server__tool", {"q": "b"})]]
 
 
-async def test_a_withheld_reused_id_takes_no_place_in_the_window(monkeypatch):
-    """Calls refused before any decision leave the window to the calls that
-    can be offered one: with room for one call, a withheld group comes first
-    and the call after it, under its own id, runs."""
+async def test_calls_under_a_reused_id_take_their_places_in_the_window(monkeypatch):
+    """Calls the provider gave one id count in the window like any others:
+    with room for one call, the first runs and those after it are refused
+    over the limit, each under its own id, before anyone is asked."""
     _cap_tool_calls(monkeypatch, per_round=1, per_turn=3)
     messages: list[dict] = []
-    manager = _decided()
+    manager = _deciding(approved=True)
 
     proxy, completions = await _confirming_round(
         [
@@ -3989,57 +4025,38 @@ async def test_a_withheld_reused_id_takes_no_place_in_the_window(monkeypatch):
         approval_context=_approval_context(),
     )
 
+    first, second, third = _requested_ids(messages)
+    assert (first, third) == ("x", "y")
+    assert second not in {first, third}
     manager.request_approval.assert_not_awaited()
-    assert proxy.calls == [[("flows__read_flow", {"q": "y"})]]
-    # The group is refused first; the decisions event lists only the call
-    # that ran.
+    assert proxy.calls == [[("flows__read_flow", {"q": "x"})]]
     assert _decided_calls(completions) == [
-        ("x", "flows__read_flow", "denied"),
-        ("x", "flows__run_flow", "denied"),
-        ("y", "flows__read_flow", "approved"),
-        ("y", "flows__read_flow", "succeeded"),
+        (first, "flows__read_flow", "approved"),
+        (first, "flows__read_flow", "succeeded"),
+        (second, "flows__run_flow", "failed"),
+        (third, "flows__read_flow", "failed"),
     ]
+    over_limit = {"error": TOOL_CALL_LIMIT_MESSAGE}
+    assert _tool_result(messages, second) == over_limit
+    assert _tool_result(messages, third) == over_limit
 
 
-@pytest.mark.parametrize(
-    ("can_ask", "needs_decision", "beside"),
-    [
-        (False, "flows__run_flow", "server__tool"),
-        (True, "server__tool", "flows__read_flow"),
-    ],
-    ids=["nobody_to_ask", "someone_to_ask"],
-)
-async def test_a_withheld_reused_id_is_denied_before_a_later_call_can_fail(
-    can_ask, needs_decision, beside
-):
-    """The calls withheld under a reused id are decided as soon as the round
-    is read, before anyone is asked about the others. Their denials reach the
-    chat and the widget audit before a later call of the round can end the
-    turn with an error, so neither shows them as cut off. Where someone can be
-    asked, the later call needs approval and is approved."""
+async def test_a_call_refused_unasked_is_denied_before_a_later_call_can_fail():
+    """A call refused without asking is decided as soon as the round is
+    read. Its denial reaches the chat before a later call of the round can
+    end the turn with an error, so the chat does not show it as cut off."""
     proxy = _ConfirmingMCPProxy()
-    manager = _decided(ToolApprovalDecision(tool_call_id="y", approved=True))
-    widget = Widget.create(
-        tenant_id=uuid4(), space_id=uuid4(), target_id=uuid4(), name="Test"
-    )
-    widget.id = uuid4()
-    sink = AsyncMock()
-    audit = widget_ask_service.ExternalToolCallAudit(
-        sink,
-        widget,
-        visitor_id=uuid4(),
-        session_id=uuid4(),
-        question_id=None,
-        preview=False,
-    )
     stream = PreparedModelStream(
         stream=_AsyncChunkStream(
             [
                 _tool_call_delta_chunk(
-                    index=0, tool_call_id="x", tool_name=needs_decision, arguments="{}"
+                    index=0,
+                    tool_call_id="x",
+                    tool_name="flows__run_flow",
+                    arguments="{}",
                 ),
                 _tool_call_delta_chunk(
-                    index=1, tool_call_id="x", tool_name=beside, arguments="{}"
+                    index=1, tool_call_id="x", tool_name="server__tool", arguments="{}"
                 ),
                 _tool_call_delta_chunk(
                     index=2,
@@ -4055,69 +4072,39 @@ async def test_a_withheld_reused_id_is_denied_before_a_later_call_can_fail(
         mcp_proxy=proxy,
         has_tools=True,
     )
-    completions = []
-    async for event in _make_adapter().iterate_stream(
-        stream,
-        require_tool_approval=can_ask,
-        approval_manager=manager if can_ask else None,
-        approval_context=_approval_context() if can_ask else None,
-        pending_approval_ids=set(),
-    ):
-        completions.append(event)
-        await audit.observe(event)
-    await audit.settle()
-
-    # y's arguments end the turn with an error, after the denials.
-    assert completions[-1].response_type is ResponseType.ERROR
-    assert proxy.calls == []
-    assert _decided_calls(completions) == [
-        ("x", needs_decision, "denied"),
-        ("x", beside, "denied"),
-        ("y", "server__tool", "approved"),
-    ]
-    (denied_at,) = [
-        position
-        for position, completion in enumerate(completions)
-        if any(
-            metadata.result_status == "denied"
-            for metadata in completion.tool_calls_metadata or []
+    completions = [
+        event
+        async for event in _make_adapter().iterate_stream(
+            stream,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
         )
     ]
-    asked_at = [
-        position
-        for position, completion in enumerate(completions)
-        if completion.response_type is ResponseType.TOOL_APPROVAL_REQUIRED
-    ]
-    if can_ask:
-        # Only y is asked about, after the group was refused.
-        manager.request_approval.assert_awaited_once()
-        assert manager.request_approval.await_args.kwargs["tool_call_ids"] == ["y"]
-        assert len(asked_at) == 1 and denied_at < asked_at[0]
-    else:
-        manager.request_approval.assert_not_awaited()
-        assert asked_at == []
-    assert [
-        entry.kwargs["metadata"]["tool_call_id"]
-        for entry in sink.log_async.await_args_list
-        if entry.kwargs["metadata"]["tool_call_id"] == "x"
-    ] == []
+
+    # y's arguments end the turn with an error, after the denial.
+    assert completions[-1].response_type is ResponseType.ERROR
+    assert proxy.calls == []
+    refused, beside, failing = _decided_calls(completions)
+    assert refused == ("x", "flows__run_flow", "denied")
+    assert beside[1:] == ("server__tool", "approved")
+    assert beside[0] not in {"x", "y"}
+    assert failing == ("y", "server__tool", "approved")
 
 
-async def test_the_model_reads_the_replies_in_the_order_of_its_calls(monkeypatch):
+async def test_the_model_reads_the_replies_in_the_order_of_its_calls():
     """The replies to one response follow its calls, whatever became of each,
-    so two calls under one id keep their place."""
-    _cap_tool_calls(monkeypatch, per_round=1, per_turn=3)
+    also when the provider gave two of them one id: each reply answers its
+    call under the id that call was requested with."""
     messages: list[dict] = []
     sent: list[list[dict]] = []
-    manager = _decided()
+    manager = _deciding(approved=False)
 
     proxy, completions = await _confirming_round(
         [
             _tool_call_delta_chunk(
-                index=0,
-                tool_call_id="x",
-                tool_name="flows__read_flow",
-                arguments='{"q":"x"}',
+                index=0, tool_call_id="x", tool_name="flows__run_flow", arguments="{}"
             ),
             _tool_call_delta_chunk(
                 index=1,
@@ -4128,8 +4115,8 @@ async def test_the_model_reads_the_replies_in_the_order_of_its_calls(monkeypatch
             _tool_call_delta_chunk(
                 index=2,
                 tool_call_id="x",
-                tool_name="flows__run_flow",
-                arguments="{}",
+                tool_name="flows__read_flow",
+                arguments='{"q":"x"}',
                 finish_reason="tool_calls",
             ),
         ],
@@ -4140,21 +4127,22 @@ async def test_the_model_reads_the_replies_in_the_order_of_its_calls(monkeypatch
         approval_context=_approval_context(),
     )
 
-    manager.request_approval.assert_not_awaited()
-    assert proxy.calls == [[("flows__read_flow", {"q": "y"})]]
-    assert [
-        call_id
-        for call_id, _, status in _decided_calls(completions)
-        if status == "approved"
-    ] == ["y"]
     (request,) = sent
-    (asked,) = [message for message in request if message.get("tool_calls")]
-    assert [call["id"] for call in asked["tool_calls"]] == ["x", "y", "x"]
-    assert _tool_replies(request) == [
-        ("x", _WITHHELD),
-        ("y", "tool-ok"),
-        ("x", _WITHHELD),
+    declined, second, third = _requested_ids(request)
+    assert (declined, second) == ("x", "y")
+    assert third not in {declined, second}
+    assert manager.request_approval.await_args.kwargs["tool_call_ids"] == [declined]
+    assert proxy.calls == [
+        [("flows__read_flow", {"q": "y"}), ("flows__read_flow", {"q": "x"})]
     ]
+    assert [call_id for call_id, _ in _tool_replies(request)] == [
+        declined,
+        second,
+        third,
+    ]
+    assert _tool_result(request, declined)["denied"] is True
+    assert _tool_replies(request)[1:] == [(second, "tool-ok"), (third, "tool-ok")]
+    assert _statuses_of(completions, third) == ["approved", "succeeded"]
 
 
 async def test_only_the_call_that_requires_confirmation_waits_for_the_person():
