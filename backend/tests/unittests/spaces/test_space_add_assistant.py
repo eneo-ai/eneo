@@ -43,7 +43,6 @@ def _space(security_classification=None) -> Space:
         collections=[],
         integration_knowledge_list=[],
         members={},
-        group_chats=[],
         security_classification=security_classification,
     )
 
