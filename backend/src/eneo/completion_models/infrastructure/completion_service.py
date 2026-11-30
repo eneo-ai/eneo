@@ -15,8 +15,10 @@ from eneo.ai_models.completion_models.completion_model import (
     FunctionDefinition,
     ModelKwargs,
     ResponseType,
+    function_definition_to_tool,
     sends_strict_tool_schemas,
 )
+from eneo.assistants.delegation import current_assistant_delegation
 from eneo.audit.application.audit_metadata import AuditMetadata
 from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.entity_types import EntityType
@@ -26,6 +28,7 @@ from eneo.authentication.signed_urls import (
     parse_file_reference_url,
     verify_file_original_download_token,
 )
+from eneo.completion_models.domain.execution_budget import current_execution_budget
 from eneo.completion_models.domain.model_capacity import ModelCapacity
 from eneo.completion_models.domain.model_kwargs_capabilities import (
     ModelKwargCapability,
@@ -41,7 +44,10 @@ from eneo.completion_models.domain.user_questions import (
     ask_user_function_definition,
 )
 from eneo.completion_models.infrastructure.adapters.base_adapter import ProviderInput
-from eneo.completion_models.infrastructure.context_builder import ContextBuilder
+from eneo.completion_models.infrastructure.context_builder import (
+    ContextBuilder,
+    history_may_contain_uploads,
+)
 from eneo.completion_models.infrastructure.tenant_model_capabilities import (
     StructuredOutputCapabilityDecision,
     enrich_reasoning_effort_capability,
@@ -906,6 +912,7 @@ class CompletionService:
         file_reference_urls: dict[UUID, str] | None = None,
         url_only_prompt_file_ids: Collection[UUID] = (),
         document_template: "DocumentTemplateReference | None" = None,
+        question_may_contain_uploads: bool = False,
     ) -> CompletionModelResponse:
         if files is None:
             files = []
@@ -931,6 +938,11 @@ class CompletionService:
         # The governed personal-default path already filters is_enabled upstream
         # (effective_config_service), so re-filtering here is idempotent.
         mcp_servers = [server for server in mcp_servers if server.is_enabled]
+        budget = current_execution_budget()
+        if budget is not None:
+            budget.reference_prefixes.update(
+                str(chunk.info_blob_id)[:8] for chunk in info_blob_chunks
+            )
         model_adapter = await self._get_adapter(model)
         if model_kwargs is not None:
             model_kwargs = filter_request_model_kwargs(
@@ -954,9 +966,10 @@ class CompletionService:
         # URLs.
         # Generated images count as history files too: a follow-up edit needs
         # a reference URL for the image the assistant produced last turn.
+        history = session.questions if session else []
         history_files = [
             file
-            for question in (session.questions if session else [])
+            for question in history
             for file in [*question.files, *question.generated_files]
         ]
         # Persistent attachments marked "open with tool" are URL-only: their
@@ -1004,6 +1017,12 @@ class CompletionService:
             mcp_proxy = self._mcp_proxy_factory.create(
                 mcp_servers,
                 identity_headers=identity_headers,
+                tool_context_without_uploads=not (
+                    files
+                    or transcription_inputs
+                    or question_may_contain_uploads
+                    or history_may_contain_uploads(history)
+                ),
                 mcp_server_tool_repo=self.mcp_server_tool_repo,
                 app_view_repo=(
                     McpAppViewRepo(self.session) if self.session is not None else None
@@ -1034,6 +1053,18 @@ class CompletionService:
                     input="", token_count=prepared_request.input_reserve.tokens
                 )
             else:
+                # Read after the reference identities are switched on, so the
+                # budget counts the definitions the model is given.
+                extra_tools = (
+                    mcp_proxy.get_tools_for_llm()
+                    if mcp_proxy and model.supports_tool_calling
+                    else []
+                )
+                delegation = current_assistant_delegation()
+                if delegation is not None:
+                    extra_tools.append(
+                        function_definition_to_tool(delegation.tool_definition)
+                    )
                 context = self.context_builder.build_context(
                     input_str=text_input,
                     max_tokens=max_tokens,
@@ -1052,11 +1083,7 @@ class CompletionService:
                     ),
                     knowledge_catalog=knowledge_catalog,
                     vision=model.vision,
-                    extra_tool_dicts=(
-                        mcp_proxy.get_tools_for_llm()
-                        if mcp_proxy and model.supports_tool_calling
-                        else None
-                    ),
+                    extra_tool_dicts=extra_tools,
                     reject_over_limit=reject_context_over_limit,
                     file_reference_urls=file_reference_urls,
                     inline_file_text=inline_file_text,
@@ -1146,14 +1173,13 @@ class CompletionService:
                 pending_approval_ids: set[str] = set()
                 approval_context = None
                 # A person can be asked in this turn: it streams in their own
-                # conversation, not in a group chat or a visitor's. A tool that
-                # requires confirmation is asked about here even when the
-                # request did not require approval, and refused elsewhere.
+                # conversation, not in a visitor's. A tool that requires
+                # confirmation is asked about here even when the request did
+                # not require approval, and refused elsewhere.
                 can_ask = (
                     session is not None
                     and self.tenant is not None
                     and session.user_id is not None
-                    and session.group_chat_id is None
                 )
                 try:
                     if require_tool_approval or can_ask:

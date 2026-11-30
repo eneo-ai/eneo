@@ -1,5 +1,6 @@
 import contextlib
 import tempfile
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
@@ -81,9 +82,11 @@ class Transcriber:
         encryption_service: Optional["EncryptionService"] = None,
         session: Optional["AsyncSession"] = None,
         user: Optional["UserInDB"] = None,
+        after_transcription_saved: Callable[[], Awaitable[None]] | None = None,
     ):
         super().__init__()
         self.file_service = file_service
+        self.after_transcription_saved = after_transcription_saved
         self.tenant = tenant
         # Source of dynamic outbound-header values for the provider request.
         self.user = user
@@ -107,14 +110,18 @@ class Transcriber:
         # transcription service, so the model-registry path accepts and ignores them.
         del diarize, max_speakers
         mimetype: str = file.mimetype or ""
-        if file.blob is None or not AudioMimeTypes.has_value(mimetype):
+        if not AudioMimeTypes.has_value(mimetype):
             raise ValueError("File needs to be an audio file")
 
         file_cache_enabled = persist_cache_to_file and language is None
         # Cached transcription is only safe when language is auto-detected and
-        # the caller has chosen the File's shared transcription reference.
-        if file_cache_enabled and file.transcription:
+        # the caller has chosen the File's shared transcription reference. An
+        # empty transcription is a finished one too.
+        if file_cache_enabled and file.transcription is not None:
             return TranscribedAudio(text=file.transcription, duration_seconds=None)
+
+        if file.blob is None:
+            raise ValueError("Audio file has no content")
 
         temp_file_path: Path | None = None
         try:
@@ -139,6 +146,8 @@ class Transcriber:
                     text=stored_text,
                     duration_seconds=result.duration_seconds,
                 )
+                if self.after_transcription_saved is not None:
+                    await self.after_transcription_saved()
         finally:
             if temp_file_path is not None:
                 with contextlib.suppress(FileNotFoundError):

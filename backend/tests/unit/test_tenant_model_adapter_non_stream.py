@@ -26,6 +26,8 @@ from eneo.model_providers.domain.provider_call_observer import (
 
 
 class _FakeMCPProxy:
+    tool_context_without_uploads = False
+
     def __init__(self):
         self.call_count = 0
 

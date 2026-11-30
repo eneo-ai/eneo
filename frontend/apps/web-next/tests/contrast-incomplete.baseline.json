@@ -92,9 +92,6 @@
   "bgOverlap": 8,
   "shortTextContent": 5
  },
- "ipad-dark|/spaces/$/group-chats/$/edit": {
-  "bgOverlap": 4
- },
  "ipad-dark|/spaces/$/knowledge": {
   "bgOverlap": 11,
   "pseudoContent": 2,
@@ -513,9 +510,6 @@
  "ipad-light|/spaces/$/flows/$/runs/$": {
   "bgOverlap": 8,
   "shortTextContent": 5
- },
- "ipad-light|/spaces/$/group-chats/$/edit": {
-  "bgOverlap": 4
  },
  "ipad-light|/spaces/$/knowledge": {
   "bgOverlap": 11,

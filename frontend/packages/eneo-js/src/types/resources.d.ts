@@ -253,8 +253,6 @@ export type ConversationMessage = components["schemas"]["Message"];
 export type ConversationTools = components["schemas"]["UseTools"];
 export type ChatTurnDiagnostics = components["schemas"]["ChatTurnDiagnostics"];
 export type PreflightResponse = components["schemas"]["PreflightResponse"];
-export type GroupChat = components["schemas"]["GroupChatPublic"];
-
 export type FlowStep = components["schemas"]["FlowStepPublic"];
 export type FlowSparse = components["schemas"]["FlowSparsePublic"];
 export type Flow = components["schemas"]["FlowPublic"];
@@ -375,11 +373,8 @@ export type FlowProviderCallEvidencePage = components["schemas"]["ProviderCallEv
 export type FlowRunEvidenceExport = components["schemas"]["FlowRunEvidenceExportResponse"];
 export type FlowRunRedispatchRequest = components["schemas"]["FlowRunRedispatchRequest"];
 export type FlowRunRedispatchResult = components["schemas"]["FlowRunRedispatchResponse"];
-export type GroupChatSparse = Omit<components["schemas"]["GroupChatSparse"], "user_id">;
 export type ChatPartner =
-  | { id: string; type: "assistant" }
-  | { id: string; type: "group-chat" }
-  | { id: string; type: "default-assistant" };
+  { id: string; type: "assistant" } | { id: string; type: "default-assistant" };
 
 export type Paginated<T> = {
   items: T[];
@@ -421,6 +416,7 @@ export namespace SSE {
       result_status?: string;
     }>;
   };
+  export type Consultation = Omit<components["schemas"]["SSEConsultation"], "$defs">;
   export type TokenUsage = Omit<components["schemas"]["SSETokenUsage"], "$defs">;
   export type Error = Omit<components["schemas"]["SSEError"], "$defs">;
   export type Event =
@@ -432,6 +428,7 @@ export namespace SSE {
     | ToolApprovalRequired
     | ToolApprovalTimeout
     | TokenUsage
+    | Consultation
     | Error;
 }
 

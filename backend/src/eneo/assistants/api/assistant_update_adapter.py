@@ -88,6 +88,11 @@ def _extract_common_update_fields(
         command_fields["mcp_tools"] = [
             (tool.tool_id, tool.is_enabled) for tool in (assistant.mcp_tools or [])
         ]
+    if "specialists" in payload and assistant.specialists is not None:
+        command_fields["specialists"] = [
+            (specialist.id, specialist.user_description)
+            for specialist in assistant.specialists
+        ]
     if "document_template" in payload and assistant.document_template is not None:
         try:
             command_fields["document_template"] = DocumentTemplateChoice(

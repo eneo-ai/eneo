@@ -133,7 +133,8 @@ GET /api/v1/flows/{id}/step-kinds/
 GET /api/v1/flows/{id}/template-files/
 GET /api/v1/flows/{id}/template-inspect/
 GET /api/v1/flows/{id}/tool-options
-GET /api/v1/group-chats/{id}/
+GET /api/v1/group-chats/
+GET /api/v1/group-chats/{path:path}
 GET /api/v1/groups/
 GET /api/v1/groups/{id}/
 GET /api/v1/groups/{id}/info-blobs/

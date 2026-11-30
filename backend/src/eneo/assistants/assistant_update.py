@@ -32,6 +32,7 @@ AssistantUpdateField: TypeAlias = Literal[
     "mcp_server_ids",
     "enabled_capabilities",
     "mcp_tools",
+    "specialists",
     "attachments",
     "description",
     "insight_enabled",
@@ -78,6 +79,8 @@ class AssistantUpdateCommand(BaseModel):
     mcp_server_ids: list[UUID] | None = None
     enabled_capabilities: list[CapabilityPurpose] | None = None
     mcp_tools: list[tuple[UUID, bool]] | None = None
+    # specialist id and its description for the orchestrator (None: its own)
+    specialists: list[tuple[UUID, str | None]] | None = None
     attachments: list[tuple[UUID, bool]] | None = None
     description: str | None | NotProvided = Field(default=NOT_PROVIDED)
     insight_enabled: bool | None = None
@@ -125,6 +128,8 @@ class AssistantUpdate:
     enabled_capabilities: list[CapabilityPurpose] | None = None
     mcp_server_ids: list[UUID] | None = None
     mcp_tools: list[tuple[UUID, bool]] | None = None
+    # specialist id -> description for the orchestrator (None: its own)
+    specialists: dict[UUID, str | None] | None = None
 
     def scalar_values(self) -> dict[str, object]:
         values: dict[str, object] = {

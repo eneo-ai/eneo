@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Seque
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import UploadFile
@@ -53,6 +54,7 @@ from eneo.files.file_repo import (
 from eneo.files.file_usage import FileUsageRepository
 from eneo.files.generated_documents import validate_generated_document
 from eneo.files.text import PdfExtractionLimits
+from eneo.files.upload_access import require_file_read_permission
 from eneo.main.config import get_settings
 from eneo.main.exceptions import (
     BadRequestException,
@@ -76,6 +78,9 @@ from eneo.object_content.content_service import (
 )
 from eneo.object_content.deployment_policy import UploadAdmissionSnapshot
 from eneo.users.user import UserInDB
+
+if TYPE_CHECKING:
+    from eneo.audit.application.audit_service import AuditService
 
 
 def require_requested_files(file_ids: Iterable[UUID], files: Sequence[File]) -> None:
@@ -155,9 +160,11 @@ class FileService:
         upload_admission: UploadAdmissionSnapshot | None = None,
         owner: FileOwner | None = None,
         origin: FileOrigin | None = None,
+        audit_service: "AuditService | None" = None,
     ):
         if user is not None and owner is not None:
             raise ValueError("FileService accepts either a user or an explicit owner")
+        self._audit_service = audit_service
         self.user = user
         self._explicit_owner = owner
         self._origin = origin
@@ -666,6 +673,12 @@ class FileService:
                 )
         return persisted.metadata.id
 
+    # The ``files`` grant is checked in get_files_by_ids and get_file_infos,
+    # the lookups a request's own file ids go through. The single-file and
+    # derived-image lookups also serve files no request named as an upload (a
+    # tool's fresh output, the export of a generated document, images derived
+    # from an assistant's attachments), so they must stay open to a key
+    # without ``files: read``. Never hand them an id taken from a request.
     async def get_file_by_id(self, file_id: UUID) -> FileInfo:
         metadata = await self.repo.get_by_id(file_id=file_id)
         self._require_owner(metadata, action="read")
@@ -682,6 +695,10 @@ class FileService:
         include_transcription: bool = True,
         include_text_original_bytes: bool = False,
     ) -> list[File]:
+        # An explicit owner is a platform path (a flow run reading its own
+        # files) with no API key to hold a grant.
+        if file_ids and self.user is not None:
+            await require_file_read_permission(self.user, self._audit_service)
         metadata = await self.repo.get_list_by_id_and_owner(
             ids=file_ids,
             owner=self._owner(),
@@ -723,6 +740,15 @@ class FileService:
         metadata = await self.repo.get_list_by_owner(self._owner())
         return await self._project_public_files(metadata)
 
+    async def get_public_files_by_ids(self, file_ids: list[UUID]) -> list[FilePublic]:
+        metadata = await self.repo.get_list_by_id_and_owner(
+            ids=file_ids, owner=self._owner()
+        )
+        by_id = {file.id: file for file in metadata}
+        return await self._project_public_files(
+            [by_id[file_id] for file_id in file_ids if file_id in by_id]
+        )
+
     async def get_derived_images(self, parent_ids: list[UUID]) -> list[File]:
         metadata = await self.repo.get_by_parent_ids(
             parent_ids=parent_ids,
@@ -740,6 +766,12 @@ class FileService:
         return files + [file for file in derived if file.id not in present]
 
     async def get_file_infos(self, file_ids: list[UUID]) -> list[FileInfo]:
+        # A queued App run resolves its inputs here and later executes as the
+        # plain owner, so the caller's grant is checked where the ids are named.
+        if file_ids:
+            await require_file_read_permission(
+                self._authenticated_user(), self._audit_service
+            )
         metadata = await self.repo.get_by_ids(file_ids)
         for file in metadata:
             self._require_owner(file, action="read")

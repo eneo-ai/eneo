@@ -23,8 +23,6 @@ export type Fixtures = {
   assistant: string;
   app: string;
   run: string;
-  groupChat: string;
-  groupChatName: string;
   website: string;
   collection: string;
   /** A published flow in `space`, and a finished run of it. */
@@ -125,7 +123,9 @@ export const ROUTES: Record<string, Entry> = {
   "/spaces/$/flows": { url: (f) => `${f.space}/flows` },
   "/spaces/$/flows/$": { url: (f) => `${f.space}/flows/${f.flow}` },
   "/spaces/$/flows/$/runs/$": { url: (f) => `${f.space}/flows/${f.flow}/runs/${f.flowRun}` },
-  "/spaces/$/group-chats/$/edit": { url: (f) => `${f.space}/group-chats/${f.groupChat}/edit` },
+  "/spaces/$/group-chats/$/edit": {
+    skip: "The bookmark redirects to the assistant editor scanned above. Assistant editor parity tests the redirect on a phone."
+  },
   "/spaces/$/knowledge": { url: (f) => `${f.space}/knowledge` },
   "/spaces/$/knowledge/collections/$": {
     url: (f) => `${f.space}/knowledge/collections/${f.collection}`

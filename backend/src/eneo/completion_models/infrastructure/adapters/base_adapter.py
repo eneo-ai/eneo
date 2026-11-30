@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, AsyncIterator, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
 
 from eneo.completion_models.domain.request_preflight import (
     DEFAULT_USEFUL_OUTPUT_RESERVE_TOKENS,
@@ -136,7 +136,7 @@ class CompletionModelAdapter(ABC):
         approval_manager: Any | None = None,
         approval_context: dict[str, Any] | None = None,
         pending_approval_ids: set[str] | None = None,
-    ) -> "AsyncIterator[Completion]":
+    ) -> "AsyncGenerator[Completion, None]":
         """
         Phase 2 (Iteration): Iterate pre-created stream INSIDE EventSourceResponse.
 
