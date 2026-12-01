@@ -31,6 +31,7 @@ from eneo.database.affected_rows import affected_row_count
 from eneo.database.tables.app_table import AppRuns, AppRunsFiles, Apps, AppsFiles
 from eneo.database.tables.assistant_table import Assistants, AssistantsFiles
 from eneo.database.tables.files_table import Files
+from eneo.database.tables.group_chats_table import GroupChatsTable
 from eneo.database.tables.questions_table import Questions, QuestionsFiles
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.sessions_table import Sessions
@@ -134,13 +135,14 @@ def _uses_with_their_space() -> dict[tuple[str, str], Select[Any]]:
         )
         .join(AppRuns, AppRuns.id == AppRunsFiles.app_run_id)
         .join(Apps, Apps.id == AppRuns.app_id),
-        # A question is asked in a conversation with an assistant or a
-        # service, or of a service directly.
+        # A question is asked in a conversation with an assistant, a service
+        # or a group chat, or of a service directly.
         ("questions_files", "file_id"): sa.select(
             QuestionsFiles.file_id.label("file_id"),
             sa.func.coalesce(
                 session_assistant.space_id,
                 session_service.space_id,
+                GroupChatsTable.space_id,
                 question_service.space_id,
             ).label("space_id"),
         )
@@ -148,6 +150,7 @@ def _uses_with_their_space() -> dict[tuple[str, str], Select[Any]]:
         .outerjoin(Sessions, Sessions.id == Questions.session_id)
         .outerjoin(session_assistant, session_assistant.id == Sessions.assistant_id)
         .outerjoin(session_service, session_service.id == Sessions.service_id)
+        .outerjoin(GroupChatsTable, GroupChatsTable.id == Sessions.group_chat_id)
         .outerjoin(question_service, question_service.id == Questions.service_id),
     }
 
@@ -156,17 +159,23 @@ def space_of_conversation(
     *, session_id: UUID | None, service_id: UUID | None
 ) -> Select[Any]:
     """The space a question will be asked in, before the question exists:
-    that of the conversation's assistant or service, or of the service it is
-    asked of directly. The same order ``space_of_question`` reads it in."""
+    that of the conversation's assistant, service or group chat, or of the
+    service it is asked of directly. The same order ``space_of_question``
+    reads it in."""
     places: list[sa.ScalarSelect[Any]] = []
     if session_id is not None:
         assistant = aliased(Assistants)
         service = aliased(Services)
         places.append(
-            sa.select(sa.func.coalesce(assistant.space_id, service.space_id))
+            sa.select(
+                sa.func.coalesce(
+                    assistant.space_id, service.space_id, GroupChatsTable.space_id
+                )
+            )
             .select_from(Sessions)
             .outerjoin(assistant, assistant.id == Sessions.assistant_id)
             .outerjoin(service, service.id == Sessions.service_id)
+            .outerjoin(GroupChatsTable, GroupChatsTable.id == Sessions.group_chat_id)
             .where(Sessions.id == session_id)
             .scalar_subquery()
         )
@@ -182,9 +191,10 @@ def space_of_conversation(
 
 
 def space_of_question(question_id: UUID) -> Select[Any]:
-    """The space a question is asked in: that of its conversation's assistant
-    or service, or of the service it was asked of directly. Empty when the
-    question leads to no space. The same path ``questions_files`` is read by."""
+    """The space a question is asked in: that of its conversation's assistant,
+    service or group chat, or of the service it was asked of directly. Empty
+    when the question leads to no space. The same path ``questions_files`` is
+    read by."""
     session_assistant = aliased(Assistants)
     session_service = aliased(Services)
     question_service = aliased(Services)
@@ -193,6 +203,7 @@ def space_of_question(question_id: UUID) -> Select[Any]:
             sa.func.coalesce(
                 session_assistant.space_id,
                 session_service.space_id,
+                GroupChatsTable.space_id,
                 question_service.space_id,
             )
         )
@@ -200,6 +211,7 @@ def space_of_question(question_id: UUID) -> Select[Any]:
         .outerjoin(Sessions, Sessions.id == Questions.session_id)
         .outerjoin(session_assistant, session_assistant.id == Sessions.assistant_id)
         .outerjoin(session_service, session_service.id == Sessions.service_id)
+        .outerjoin(GroupChatsTable, GroupChatsTable.id == Sessions.group_chat_id)
         .outerjoin(question_service, question_service.id == Questions.service_id)
         .where(Questions.id == question_id)
     )
@@ -240,9 +252,13 @@ def _owners_in_space(space_id: UUID) -> _OwnersInSpace:
     assistants = sa.select(Assistants.id).where(Assistants.space_id == space_id)
     apps = sa.select(Apps.id).where(Apps.space_id == space_id)
     services = sa.select(Services.id).where(Services.space_id == space_id)
+    group_chats = sa.select(GroupChatsTable.id).where(
+        GroupChatsTable.space_id == space_id
+    )
     conversations = sa.union(
         sa.select(Sessions.id).where(Sessions.assistant_id.in_(assistants)),
         sa.select(Sessions.id).where(Sessions.service_id.in_(services)),
+        sa.select(Sessions.id).where(Sessions.group_chat_id.in_(group_chats)),
     ).subquery("conversations_in_space")
     questions = sa.union(
         sa.select(Questions.id).where(
@@ -943,9 +959,15 @@ class FileHomes:
                         Sessions.id,
                         Sessions.name,
                         Sessions.user_id,
-                        sa.func.coalesce(with_assistant.name, with_service.name),
                         sa.func.coalesce(
-                            with_assistant.space_id, with_service.space_id
+                            with_assistant.name,
+                            with_service.name,
+                            GroupChatsTable.name,
+                        ),
+                        sa.func.coalesce(
+                            with_assistant.space_id,
+                            with_service.space_id,
+                            GroupChatsTable.space_id,
                         ),
                         asked_of.id,
                         asked_of.name,
@@ -958,6 +980,10 @@ class FileHomes:
                         with_assistant, with_assistant.id == Sessions.assistant_id
                     )
                     .outerjoin(with_service, with_service.id == Sessions.service_id)
+                    .outerjoin(
+                        GroupChatsTable,
+                        GroupChatsTable.id == Sessions.group_chat_id,
+                    )
                     .outerjoin(asked_of, asked_of.id == Questions.service_id)
                     .where(
                         QuestionsFiles.file_id == sa.any_(members),

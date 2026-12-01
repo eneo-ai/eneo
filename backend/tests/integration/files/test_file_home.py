@@ -12,6 +12,7 @@ from eneo.database.database import sessionmanager
 from eneo.database.tables.app_table import AppRuns, AppRunsFiles, AppsFiles
 from eneo.database.tables.assistant_table import Assistants, AssistantsFiles
 from eneo.database.tables.files_table import Files
+from eneo.database.tables.group_chats_table import GroupChatsTable
 from eneo.database.tables.questions_table import Questions, QuestionsFiles
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.sessions_table import Sessions
@@ -58,10 +59,18 @@ async def _space(container, name: str) -> UUID:
 
 
 async def _asked_in_conversation(
-    session, admin_user, file_id: UUID, *, assistant_id: UUID | None
+    session,
+    admin_user,
+    file_id: UUID,
+    *,
+    assistant_id: UUID | None,
+    group_chat_id: UUID | None = None,
 ) -> None:
     conversation = Sessions(
-        user_id=admin_user.id, name="Meeting", assistant_id=assistant_id
+        user_id=admin_user.id,
+        name="Meeting",
+        assistant_id=assistant_id,
+        group_chat_id=group_chat_id,
     )
     session.add(conversation)
     await session.flush()
@@ -279,10 +288,17 @@ async def test_every_kind_of_use_leads_to_its_space(
         )
         session.add(run)
         await session.flush()
+        group_chat_space = await _space(container, "Group chats")
+        group_chat = GroupChatsTable(
+            name="Panel", space_id=group_chat_space, user_id=admin_user.id
+        )
+        session.add(group_chat)
+        await session.flush()
         attached = await _file(session, admin_user)
         attached_to_app = await _file(session, admin_user)
         run_input = await _file(session, admin_user)
         asked = await _file(session, admin_user)
+        asked_in_group_chat = await _file(session, admin_user)
         derived_of_asked = await _file(session, admin_user, parent_id=asked)
         draft = await _file(session, admin_user)
         session.add_all(
@@ -297,7 +313,21 @@ async def test_every_kind_of_use_leads_to_its_space(
         await _asked_in_conversation(
             session, admin_user, derived_of_asked, assistant_id=assistant.id
         )
-        roots = [attached, attached_to_app, run_input, asked, draft]
+        await _asked_in_conversation(
+            session,
+            admin_user,
+            asked_in_group_chat,
+            assistant_id=None,
+            group_chat_id=group_chat.id,
+        )
+        roots = [
+            attached,
+            attached_to_app,
+            run_input,
+            asked,
+            asked_in_group_chat,
+            draft,
+        ]
 
         root_of = await FileUsageRepository(session).lock_families(roots)
         use = await FileHomes(session).use_of_families(root_of)
@@ -308,6 +338,7 @@ async def test_every_kind_of_use_leads_to_its_space(
             attached_to_app: FileFamilyUse(space_ids=frozenset({app_space})),
             run_input: FileFamilyUse(space_ids=frozenset({app_space})),
             asked: FileFamilyUse(space_ids=frozenset({assistant_space})),
+            asked_in_group_chat: FileFamilyUse(space_ids=frozenset({group_chat_space})),
             draft: FileFamilyUse(space_ids=frozenset()),
         }
         assert not use[draft].in_use
