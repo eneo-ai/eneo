@@ -151,7 +151,7 @@ POST /api/v1/conversations/
 | `question`                | string                 | Required.                                                                                                                                                                                                            |
 | `session_id`              | UUID                   | Continue an existing conversation.                                                                                                                                                                                   |
 | `assistant_id`            | UUID                   | Start a new conversation with an assistant.                                                                                                                                                                          |
-| `group_chat_id`           | UUID                   | Start a new conversation with a group chat.                                                                                                                                                                          |
+| `group_chat_id`           | UUID                   | Deprecated, see [Group chats](#group-chats-deprecated). Start a new conversation with a group chat.                                                                                                                  |
 | `stream`                  | boolean                | Default `false`. `true` returns Server-Sent Events.                                                                                                                                                                  |
 | `files`                   | list of `{"id": UUID}` | Previously uploaded files to attach.                                                                                                                                                                                 |
 | `tools`                   | object                 | `{"assistants": [{"id": UUID, "handle": string}]}` targets a specific assistant (mentions in group chats, tool assistants otherwise).                                                                                |
@@ -295,7 +295,7 @@ console.log(conversation.session_id, conversation.answer);
 
 ### Other conversation endpoints
 
-- `GET /api/v1/conversations/?assistant_id=...` or `?group_chat_id=...` lists conversations (cursor-paginated, see below). Exactly one of the two filters is required.
+- `GET /api/v1/conversations/?assistant_id=...` or the deprecated `?group_chat_id=...` lists conversations (cursor-paginated, see below). Exactly one of the two filters is required.
 - `GET /api/v1/conversations/{session_id}/` returns a conversation with its messages.
 - `DELETE /api/v1/conversations/{session_id}/` deletes it (`204`).
 - `PATCH /api/v1/conversations/{session_id}/name/` renames it with `{"name": "..."}`.
@@ -303,6 +303,34 @@ console.log(conversation.session_id, conversation.answer);
 - `POST /api/v1/conversations/{session_id}/feedback/` records feedback on the whole conversation.
 - `PUT /api/v1/conversations/{session_id}/messages/{message_id}/feedback/` rates one answer with `{"value": 1}` (good) or `{"value": -1}` (bad) and an optional `"text"` comment, replacing an earlier rating of that answer. `DELETE` on the same path clears it (`204`). Each message in a conversation carries its rating as `feedback`.
 - `POST /api/v1/conversations/preflight` estimates the token cost of the next message before sending it.
+
+### Group chats (deprecated)
+
+Group chats are deprecated in favour of [assistants with specialists](#assistants-with-specialists).
+They keep working as before and have no removal date, but they get no new
+features. Build new integrations on an assistant with specialists. The OpenAPI
+specification marks these parts `deprecated: true`, and each description names
+the replacement:
+
+- The group chat endpoints: `GET`, `PATCH` and `DELETE /api/v1/group-chats/{id}/`,
+  `POST /api/v1/group-chats/{id}/publish/` and
+  `POST /api/v1/spaces/{id}/applications/group-chats/`.
+- `group_chat_id` in the body of `POST /api/v1/conversations/` and
+  `POST /api/v1/conversations/preflight`.
+- The `group_chat_id` query parameter of `GET /api/v1/conversations/` and of the
+  conversation insight endpoints `GET` and `POST /api/v1/analysis/conversation-insights/`
+  and `GET /api/v1/analysis/conversation-insights/sessions/`.
+
+Space responses still list the Space's group chats in `applications.group_chats`.
+Its description names the replacement, but the field is not marked deprecated:
+clients read it for as long as group chats exist.
+
+An assistant with specialists answers only interactive user sessions in this
+version: an API key receives `400` with `code: "orchestration_requires_session"`.
+An integration that reaches a group chat with an API key therefore stays on the
+group chat. [Coming from group chats](/guides/assistant-specialists#coming-from-group-chats)
+explains what differs and how to set up the same thing as an assistant with
+specialists.
 
 ---
 

@@ -67,7 +67,7 @@
   "shortTextContent": 4
  },
  "ipad-dark|/spaces/$/assistants/$/edit": {
-  "bgOverlap": 17
+  "bgOverlap": 18
  },
  "ipad-dark|/spaces/$/assistants/$/widget": {
   "bgOverlap": 5,
@@ -433,7 +433,7 @@
   "shortTextContent": 4
  },
  "ipad-light|/spaces/$/assistants/$/edit": {
-  "bgOverlap": 17
+  "bgOverlap": 18
  },
  "ipad-light|/spaces/$/assistants/$/widget": {
   "bgOverlap": 5,

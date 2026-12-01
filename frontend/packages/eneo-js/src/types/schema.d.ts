@@ -1517,21 +1517,24 @@ export interface paths {
     };
     /**
      * Get Group Chat
-     * @description Get an existing group chat by its ID.
+     * @deprecated
+     * @description Get an existing group chat by its ID. Deprecated: use an assistant with specialists instead.
      */
     get: operations["get_group_chat_api_v1_group_chats__id___get"];
     put?: never;
     post?: never;
     /**
      * Delete Group Chat
-     * @description Delete an existing group chat by its ID.
+     * @deprecated
+     * @description Delete an existing group chat by its ID. Deprecated: use an assistant with specialists instead.
      */
     delete: operations["delete_group_chat_api_v1_group_chats__id___delete"];
     options?: never;
     head?: never;
     /**
      * Update Group Chat
-     * @description Updates an existing group chat. Omitted fields are not updated
+     * @deprecated
+     * @description Updates an existing group chat. Omitted fields are not updated. Deprecated: use an assistant with specialists instead.
      */
     patch: operations["update_group_chat_api_v1_group_chats__id___patch"];
     trace?: never;
@@ -1547,7 +1550,8 @@ export interface paths {
     put?: never;
     /**
      * Publish Group Chat
-     * @description Publishes or unpublishes an existing group chat by its ID.
+     * @deprecated
+     * @description Publishes or unpublishes an existing group chat by its ID. Deprecated: use an assistant with specialists instead.
      */
     post: operations["publish_group_chat_api_v1_group_chats__id__publish__post"];
     delete?: never;
@@ -5417,7 +5421,8 @@ export interface paths {
     put?: never;
     /**
      * Create Group Chat
-     * @description Creates a group chat.
+     * @deprecated
+     * @description Creates a group chat. Deprecated: use an assistant with specialists instead.
      */
     post: operations["create_group_chat_api_v1_spaces__id__applications_group_chats__post"];
     delete?: never;
@@ -11747,6 +11752,7 @@ export interface components {
     /** Applications */
     Applications: {
       assistants: components["schemas"]["PaginatedPermissions_AssistantSparse_"];
+      /** @description The space's group chats. Deprecated: use an assistant with specialists instead. */
       group_chats: components["schemas"]["PaginatedPermissions_GroupChatSparse_"];
       services: components["schemas"]["PaginatedPermissions_ServiceSparse_"];
       apps: components["schemas"]["PaginatedPermissions_AppSparse_"];
@@ -13866,7 +13872,11 @@ export interface components {
       session_id?: string | null;
       /** Assistant Id */
       assistant_id?: string | null;
-      /** Group Chat Id */
+      /**
+       * Group Chat Id
+       * @deprecated
+       * @description The group chat to start a new conversation with. Deprecated: use an assistant with specialists instead.
+       */
       group_chat_id?: string | null;
       /** Question */
       question: string;
@@ -20795,7 +20805,11 @@ export interface components {
       session_id?: string | null;
       /** Assistant Id */
       assistant_id?: string | null;
-      /** Group Chat Id */
+      /**
+       * Group Chat Id
+       * @deprecated
+       * @description The group chat to start a new conversation with. Deprecated: use an assistant with specialists instead.
+       */
       group_chat_id?: string | null;
       /**
        * Question
@@ -34154,7 +34168,10 @@ export interface operations {
       query?: {
         /** @description The UUID of the assistant */
         assistant_id?: string | null;
-        /** @description The UUID of the group chat */
+        /**
+         * @deprecated
+         * @description The UUID of the group chat. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
         limit?: number | null;
         cursor?: string | null;
@@ -37412,6 +37429,10 @@ export interface operations {
         start_time?: string | null;
         end_time?: string | null;
         assistant_id?: string | null;
+        /**
+         * @deprecated
+         * @description The group chat whose conversations to use. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
       };
       header?: never;
@@ -37475,6 +37496,10 @@ export interface operations {
         to_date?: string | null;
         include_followups?: boolean;
         assistant_id?: string | null;
+        /**
+         * @deprecated
+         * @description The group chat whose conversations to use. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
         processing_mode?: components["schemas"]["AnalysisProcessingMode"];
       };
@@ -37588,6 +37613,10 @@ export interface operations {
     parameters: {
       query?: {
         assistant_id?: string | null;
+        /**
+         * @deprecated
+         * @description The group chat whose conversations to use. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
         limit?: number | null;
         cursor?: string | null;

@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@6cad824aed8b
+translationSource: guides/upgrade-notes.mdx@4bf9504996dd
 ---
 
 import { Callout } from "nextra/components";
@@ -138,6 +138,7 @@ flowchart TB
 | [Ikoner](#icons) | API-konsumenter för ikoner, administratörer med flera organisationer | Driftsätt backend och båda frontends tillsammans |
 | Granskningshändelsen `user_access_token_issued` registrerar varje token som driftansvarig tar ut för en användare med super-API-nyckeln, alltid och innan tokenet lämnas ut | Klienter med en fast lista över granskningshändelser | Godta det nya värdet |
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
+| Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
 | [Tjänstenycklar äger sina filer och konversationer](#service-key-files) | Integrationer med tjänstenycklar; driftansvariga; alla som skriver direkt till `api_keys_v2`, `files` eller `sessions` | Planera driftstopp; räkna med `200` där uppladdning och borttagning av filer svarade `403` |
 | [Resurser och schemalagt arbete behöver inte längre en person](#creator-optional) | API-klienter som läser vem som skapat en resurs; integrationer med tjänstenycklar; driftansvariga; alla som läser `user_id` direkt i de ändrade tabellerna | Godta att skaparen kan saknas; planera driftstopp; driftsätt backend och båda frontendapparna tillsammans |
 

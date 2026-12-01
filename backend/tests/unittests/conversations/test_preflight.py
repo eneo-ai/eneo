@@ -13,7 +13,10 @@ from eneo.completion_models.infrastructure.context_builder import (
 from eneo.conversations.application.conversation_service import ConversationService
 from eneo.conversations.conversation_models import PreflightResponse
 from eneo.files.file_models import FileType
-from eneo.group_chat.domain.entities.group_chat import GroupChat
+from eneo.group_chat.domain.entities.group_chat import (
+    GroupChat,
+    group_chat_completion_model,
+)
 from eneo.main.exceptions import BadRequestException
 from eneo.sessions.sessions_repo import SessionOwnership
 
@@ -49,13 +52,8 @@ def _make_service(
     group_chat_service = AsyncMock()
     if group_chat is not None:
         group_chat_service.get_group_chat = AsyncMock(return_value=group_chat)
-        first_model = (
-            group_chat.assistants[0].assistant.completion_model
-            if group_chat.assistants
-            else None
-        )
         group_chat_service.find_suitable_completion_model = AsyncMock(
-            return_value=first_model
+            side_effect=group_chat_completion_model
         )
         group_chat_service.create_assistant_selection_prompt = MagicMock(
             return_value="selector prompt"

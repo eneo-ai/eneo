@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from eneo.assistants.assistant import Assistant
+    from eneo.completion_models.domain.completion_model import CompletionModel
 
 
 # maybe over engineered
@@ -36,6 +37,25 @@ class GroupChatAssistant:
         # Allow explicitly setting to None to clear the description
         self.user_description = user_description
         return self
+
+
+def group_chat_completion_model(
+    members: list[GroupChatAssistant],
+) -> "CompletionModel | None":
+    """The model a group chat uses for its own requests.
+
+    Picking the member that answers, the clarification reply when none fits,
+    and the conversation title all use the first member's model that is set.
+    None when no member has a model (or there are no members).
+    """
+    return next(
+        (
+            member.assistant.completion_model
+            for member in members
+            if member.assistant.completion_model is not None
+        ),
+        None,
+    )
 
 
 class GroupChat(Entity):

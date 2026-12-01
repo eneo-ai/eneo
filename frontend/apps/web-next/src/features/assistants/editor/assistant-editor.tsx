@@ -6,6 +6,7 @@ import {
   KeyRound,
   MessageSquare,
   MessageSquareCode,
+  Network,
   Paperclip,
   Play,
   Send,
@@ -145,21 +146,24 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
       : []),
     {
       id: "mcp",
-      label: t("tools"),
+      label: t("mcp_servers"),
       icon: Wrench,
       group: content,
-      summary: summary.chosen(
-        (assistant.mcp_servers?.length ?? 0) + (assistant.specialists?.length ?? 0)
-      ),
+      summary: summary.chosen(assistant.mcp_servers?.length ?? 0),
+      node: <McpSection assistant={assistant} />
+    },
+    {
+      id: "specialists",
+      label: t("specialists"),
+      icon: Network,
+      group: content,
+      summary: summary.chosen(assistant.specialists?.length ?? 0),
       node: (
-        <div className="flex flex-col gap-8">
-          <McpSection assistant={assistant} />
-          <SpecialistsSection
-            key={assistant.id}
-            assistant={assistant}
-            supportsTools={ai.toolModel?.supports_tool_calling === true}
-          />
-        </div>
+        <SpecialistsSection
+          key={assistant.id}
+          assistant={assistant}
+          supportsTools={ai.toolModel?.supports_tool_calling === true}
+        />
       )
     },
     {
