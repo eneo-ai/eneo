@@ -152,12 +152,22 @@ export function SpacesList({ title }: { title: string }) {
       width: proportional(1),
       sortable: true,
       renderCell: (space) => (
-        <Link
-          href={`/spaces/${spaceRouteId(space)}/overview`}
-          className="font-medium hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center"
-        >
-          {space.name}
-        </Link>
+        // The card view's icon, so a space looks the same in both views.
+        <span className="flex min-w-0 items-center gap-3">
+          <EntityAvatar
+            name={space.name}
+            id={space.id}
+            src={iconUrl(space.icon_id)}
+            size="sm"
+            className="shrink-0"
+          />
+          <Link
+            href={`/spaces/${spaceRouteId(space)}/overview`}
+            className="min-w-0 font-medium hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center"
+          >
+            {space.name}
+          </Link>
+        </span>
       )
     },
     {

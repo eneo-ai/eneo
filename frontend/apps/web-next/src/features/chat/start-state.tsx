@@ -174,34 +174,21 @@ function QuickAssistants({ assistants }: { assistants: QuickAssistant[] }) {
 
 /**
  * What the personal chat offers under its greeting: "Fortsätt" and "Dina
- * assistenter", or, for someone with no conversations yet, one quiet line on
- * how to begin. Shown once both lists have arrived: one that came later above
+ * assistenter". Shown once both lists have arrived: one that came later above
  * the other would push it down.
  */
 function PersonalLists() {
-  const t = useTranslations();
   const recent = useContinueConversations();
   const assistants = useQuickAssistants();
   if (recent.isPending || assistants.isPending) return null;
   const conversations = recent.data ?? [];
-  const noHistory = recent.isSuccess && conversations.length === 0;
-  const hasLists = conversations.length > 0 || assistants.items.length > 0;
-  if (!noHistory && !hasLists) return null;
+  if (conversations.length === 0 && assistants.items.length === 0) return null;
   return (
-    <div className="flex w-full flex-col gap-6">
-      {noHistory && (
-        <p className="text-ax-text-secondary max-w-xl text-sm sm:self-center sm:text-center">
-          {t("chat_start_guidance")}
-        </p>
-      )}
-      {hasLists && (
-        // Side by side where the column has room for both (not the window: a
-        // side panel narrows it); a lone section takes the width.
-        <div className="grid w-full grid-cols-1 gap-x-6 gap-y-6 @2xl:grid-cols-2 @2xl:[&>:only-child]:col-span-2">
-          {conversations.length > 0 && <Continue conversations={conversations} />}
-          {assistants.items.length > 0 && <QuickAssistants assistants={assistants.items} />}
-        </div>
-      )}
+    // Side by side where the column has room for both (not the window: a
+    // side panel narrows it); a lone section takes the width.
+    <div className="grid w-full grid-cols-1 gap-x-6 gap-y-6 @2xl:grid-cols-2 @2xl:[&>:only-child]:col-span-2">
+      {conversations.length > 0 && <Continue conversations={conversations} />}
+      {assistants.items.length > 0 && <QuickAssistants assistants={assistants.items} />}
     </div>
   );
 }

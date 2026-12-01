@@ -198,7 +198,9 @@ truncated); from 1024 px they are a sticky list beside the form, under the
 sections' groups, still inside the editor page (no other sidebar in the space
 navigation). Keep conditional sections in that list so a link never points to
 hidden or unavailable settings. Use `SettingsGroup` for each card's heading
-and rows. Anchors and focused controls stay clear of the sticky header
+and rows. From 768 px the form lies on `bg-ax-body` and a card's heading row is
+`bg-ax-muted`, so ground, card, heading and fields are four tones and a
+section is easy to find; a phone's sections have no cards and stay white. Anchors and focused controls stay clear of the sticky header
 through its measured height (`--editor-header-h`); check keyboard navigation
 and narrow widths when changing the shared layout. A page under a frame's
 header (space settings) passes `isFramed` to start on its line instead of
@@ -385,23 +387,23 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 `@astryxdesign/core/tailwind-theme.css`; its unprefixed names (`text-primary`,
 `bg-accent`) mean something else here.
 
-| Role                                      | Tailwind                                                                   | Token                                       |
-| ----------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------- |
-| App background behind the page panel      | `bg-ax-body`                                                               | `--color-background-body`                   |
-| Page panel / surface, card, popover       | `bg-ax-surface`, `bg-ax-card`, `bg-ax-popover`                             | `--color-background-*`                      |
-| Muted fill, sunken well                   | `bg-ax-muted`, `bg-ax-sunken`                                              | `…-muted`, `--eneo-color-background-sunken` |
-| Text                                      | `text-ax-text`, `-secondary`, `-tertiary`, `-disabled`                     | `--color-text-*`                            |
-| Accent (Eneo blue)                        | `bg-ax-accent text-ax-on-accent`, `bg-ax-accent-muted text-ax-text-accent` | `--color-accent*`                           |
-| Hover, pressed, selected row, modal scrim | `bg-ax-hover`, `bg-ax-pressed`, `bg-ax-selected`, `bg-ax-scrim`            | `--color-overlay-*`, `--color-neutral`      |
-| Borders (decorative)                      | `border-ax-border`, `border-ax-border-strong`                              | `--color-border*`                           |
-| Form-control boundary (3:1)               | `border-ax-border-control` (= shadcn `border-input`)                       | `--eneo-color-border-control`               |
-| Status                                    | `text-ax-{success,warning,error}`, `bg-ax-…-muted`, `text-ax-on-…`         | `--color-{success,warning,error}*`          |
-| Categorical (amber = orange, rose = pink) | `text-ax-{blue,teal,purple,orange,pink}` + `bg-ax-{hue}-muted`             | `--color-text-*`, `--color-background-*`    |
-| Radius                                    | `rounded-ax-{inner,element,container,page,chat}` = 6/10/12/18/20px         | `--radius-*`                                |
-| Elevation                                 | `shadow-ax-{low,med,high}` (= `shadow-sm/md/lg`)                           | `--shadow-*`                                |
+| Role                                        | Tailwind                                                                   | Token                                       |
+| ------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------- |
+| Tinted chrome (top bar, a tablet's SideNav) | `bg-ax-body`                                                               | `--color-background-body`                   |
+| Page panel / surface, card, popover         | `bg-ax-surface`, `bg-ax-card`, `bg-ax-popover`                             | `--color-background-*`                      |
+| Muted fill, sunken well                     | `bg-ax-muted`, `bg-ax-sunken`                                              | `…-muted`, `--eneo-color-background-sunken` |
+| Text                                        | `text-ax-text`, `-secondary`, `-tertiary`, `-disabled`                     | `--color-text-*`                            |
+| Accent (Eneo blue)                          | `bg-ax-accent text-ax-on-accent`, `bg-ax-accent-muted text-ax-text-accent` | `--color-accent*`                           |
+| Hover, pressed, selected row, modal scrim   | `bg-ax-hover`, `bg-ax-pressed`, `bg-ax-selected`, `bg-ax-scrim`            | `--color-overlay-*`, `--color-neutral`      |
+| Borders (decorative)                        | `border-ax-border`, `border-ax-border-strong`                              | `--color-border*`                           |
+| Form-control boundary (3:1)                 | `border-ax-border-control` (= shadcn `border-input`)                       | `--eneo-color-border-control`               |
+| Status                                      | `text-ax-{success,warning,error}`, `bg-ax-…-muted`, `text-ax-on-…`         | `--color-{success,warning,error}*`          |
+| Categorical (amber = orange, rose = pink)   | `text-ax-{blue,teal,purple,orange,pink}` + `bg-ax-{hue}-muted`             | `--color-text-*`, `--color-background-*`    |
+| Radius                                      | `rounded-ax-{inner,element,container,page,chat}` = 6/10/12/18/20px         | `--radius-*`                                |
+| Elevation                                   | `shadow-ax-{low,med,high}` (= `shadow-sm/md/lg`)                           | `--shadow-*`                                |
 
 - Legacy radius classes follow the same scale: `rounded-sm` 6, `-md` 10
-  (buttons, inputs), `-lg` 12, `-xl` 14, `-2xl` 18 (page panel), `-3xl` 20.
+  (buttons, inputs), `-lg` 12, `-xl` 14, `-2xl` 18, `-3xl` 20.
 - Contrast is tested (`src/theme/eneo-theme.contrast.test.ts`): every text,
   icon, status and control-border token on every surface under every state
   (hover, selected, pressed, both stacked, the muted fills), and every fill with
@@ -422,10 +424,11 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 focus-visible:outline-offset-2 focus-visible:outline-ring`);
   `eneo/no-weak-focus-indicator` rejects translucent rings (`ring-ring/50`) and
   `outline-none` without a replacement.
-- Page layout: the app shell (`src/components/shell/app-shell.tsx`) puts
-  pages in a `bg-ax-surface rounded-ax-page` panel on the `bg-ax-body`
-  background, and `main#main-content` is the scroll container. Pages don't
-  set their own page background.
+- Page layout: the app shell (`src/components/shell/app-shell.tsx`) fills
+  the window edge to edge on `bg-ax-surface`: no backdrop, margin, radius or
+  shadow around it, and no divider between the top bar's wordmark cell, the
+  SideNav and the page. `main#main-content` is the scroll container. Pages
+  don't set their own page background.
 - Page width: every page sits in one centred 1152 px column with one left
   edge, so the heading stays put from page to page. Top-level routes and the
   admin layout render `PageFrame` (`src/components/composites/page-frame.tsx`,

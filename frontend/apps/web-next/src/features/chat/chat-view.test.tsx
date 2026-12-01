@@ -180,7 +180,6 @@ describe("ChatView start state", () => {
       "/spaces/space-1/chat?type=assistant&id=assistant-9&session_id=c2"
     ]);
     expect(within(rows[1]!).getByText(/Upphandlingsassistenten/)).toBeTruthy();
-    expect(screen.queryByText("Beskriv uppgiften och vilket resultat du behöver.")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Prova att fråga" })).toBeNull();
 
     const quickLinks = await screen.findByRole("region", { name: "Dina assistenter" });
@@ -197,13 +196,6 @@ describe("ChatView start state", () => {
         .getByRole("link", { name: /Upphandlingsassistenten/ })
         .getAttribute("href")
     ).toBe("/spaces/space-1/chat?type=assistant&id=assistant-9");
-  });
-
-  it("tells someone with no conversations yet how to begin, under the same greeting", async () => {
-    renderInApp(<Harness partner={personal} />);
-    await screen.findByRole("region", { name: "Dina assistenter" });
-    expect(screen.getByText("Beskriv uppgiften och vilket resultat du behöver.")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Fortsätt" })).toBeNull();
   });
 
   it("shows both lists together, so the one that arrives first is not pushed down by the other", async () => {
@@ -229,7 +221,6 @@ describe("ChatView start state", () => {
     renderInApp(<Harness partner={personal} />);
     await screen.findByRole("region", { name: "Dina assistenter" });
     expect(screen.queryByRole("region", { name: "Fortsätt" })).toBeNull();
-    expect(screen.queryByText("Beskriv uppgiften och vilket resultat du behöver.")).toBeNull();
   });
 
   it("introduces other assistants by name and description", () => {
@@ -309,11 +300,10 @@ describe("ChatView start state where the composer is docked: phones and touch sc
     expect(column?.className).toContain("sm:my-auto");
   });
 
-  it("says only where the data stays under the docked composer before the first answer", () => {
+  it("has no line on data handling under the docked composer before the first answer", () => {
     setViewport("phone");
     renderInApp(<Harness partner={personal} />);
-    expect(screen.getByText("Data behandlas inom er infrastruktur")).toBeTruthy();
-    expect(screen.queryByText(/Kontrollera viktiga uppgifter/)).toBeNull();
+    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
   });
 
   it("keeps focus in the docked composer once a question is asked", async () => {

@@ -389,9 +389,13 @@ function SettingsLayout({
     <div
       ref={views?.rootRef}
       data-space-full-bleed
+      // The sections' cards read this: on the grey ground their heading rows are tinted too.
+      data-sectioned-settings=""
       data-editor-view={views ? (shown ? "section" : "index") : undefined}
       onClickCapture={views ? openFailedField : undefined}
-      className="flex shrink-0 flex-col"
+      // From 768 px the form lies on the body colour, so each white card is a
+      // section the eye can find; a phone's sections have no cards and stay white.
+      className="wide:bg-ax-body flex shrink-0 grow flex-col"
     >
       {views ? (
         <>

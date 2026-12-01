@@ -278,10 +278,9 @@ describe("Composer", () => {
     ).toBeTruthy();
   });
 
-  it("says only where the data stays before the first answer, and adds the advice to check it after", () => {
+  it("leaves the note out before the first answer, where there is nothing to check yet", () => {
     renderComposer({ beforeAnswer: true });
-    expect(screen.getByText("Data behandlas inom er infrastruktur")).toBeTruthy();
-    expect(screen.queryByText(/Kontrollera viktiga uppgifter/)).toBeNull();
+    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
   });
 
   it("keeps the advice to check an answer on a phone", () => {

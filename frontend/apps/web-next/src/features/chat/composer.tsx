@@ -259,10 +259,9 @@ export type ComposerProps = {
   quote?: ComposerQuote | null;
   variant?: "docked" | "start";
   /**
-   * No answer in the conversation yet: the advice to check an answer against its
-   * sources has nothing to apply to, so one line on where the data stays is enough
-   * (the centred start composer says it that way at every width, and a phone's
-   * docked one, which stays where it is, now does the same).
+   * No answer in the conversation yet (a phone's docked start composer): the
+   * line under the field, on checking an answer against its sources, has nothing
+   * to apply to and is left out, as under the centred start composer.
    */
   beforeAnswer?: boolean;
   textareaRef?: Ref<HTMLTextAreaElement>;
@@ -510,12 +509,13 @@ export function Composer({
         {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
       </span>
       {contextBar}
-      <p className="text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs">
-        <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
-        {variant === "start" || beforeAnswer
-          ? t("chat_sovereignty_hint")
-          : t("chat_sovereignty_hint_full")}
-      </p>
+      {/* Not on the start view (centred or docked): the greeting and the field are all it holds. */}
+      {variant === "start" || beforeAnswer ? null : (
+        <p className="text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs">
+          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
+          {t("chat_sovereignty_hint_full")}
+        </p>
+      )}
     </div>
   );
 }
