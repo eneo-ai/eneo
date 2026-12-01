@@ -4,11 +4,12 @@ import logging
 import os
 import re
 import sys
+from importlib.resources import files
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, urlsplit
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import tzdata
 from pydantic import (
     Field,
     ValidationError,
@@ -36,6 +37,11 @@ _LOCAL_MANIFEST = (
     / ".release-please-manifest.json"
 )
 
+
+# The IANA catalog includes aliases and excludes host-specific TZif files such as posixrules.
+_IANA_TIME_ZONES = frozenset(
+    files(tzdata).joinpath("zones").read_text(encoding="utf-8").splitlines()
+)
 
 URL_SIGNING_KEY_MINIMUM_BYTES = 32
 # Absolute upper bound for a login session; a longer-lived captured token
@@ -1011,17 +1017,12 @@ class Settings(BaseSettings):
     @field_validator("default_timezone")
     @classmethod
     def validate_default_timezone(cls, v: str) -> str:
-        """Refused at startup: a zone that cannot be resolved would fail on
-        first use, and the tool runtime drops one it does not know, which
-        leaves its dates in UTC without a word."""
         zone = v.strip()
-        try:
-            ZoneInfo(zone)
-        except (ZoneInfoNotFoundError, ValueError, OSError):
+        if zone not in _IANA_TIME_ZONES:
             raise ValueError(
                 "DEFAULT_TIMEZONE must be an IANA time zone name "
                 "(for example: Europe/Stockholm)"
-            ) from None
+            )
         return zone
 
     @field_validator("url_signing_key")

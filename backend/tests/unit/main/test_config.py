@@ -211,7 +211,18 @@ def test_default_timezone_is_swedish_time_unless_configured() -> None:
 
 
 @pytest.mark.parametrize(
-    "zone", ["", "   ", "Europe/Ingenstans", "Europe", "+01:00", "../etc/passwd"]
+    "zone",
+    [
+        "",
+        "   ",
+        "Europe/Ingenstans",
+        "Europe",
+        "+01:00",
+        "../etc/passwd",
+        "posixrules",
+        "localtime",
+        "right/Europe/Stockholm",
+    ],
 )
 def test_default_timezone_rejects_what_is_not_an_iana_zone(zone: str) -> None:
     with pytest.raises(ValidationError, match="DEFAULT_TIMEZONE"):

@@ -102,6 +102,13 @@ Spara resultatet som `ENCRYPTION_KEY` i `env_backend.env` och behåll en säker
 kopia för återställning. Nyckeln används också för andra krypterade
 integrationshemligheter.
 
+### Ställ in tidszon
+
+Eneo använder `Europe/Stockholm` för datum och år som fylls i automatiskt i
+dokumentmallar. Om installationen använder en annan tidszon, ange dess
+IANA-namn i `env_backend.env`, till exempel `DEFAULT_TIMEZONE=Europe/Helsinki`.
+Om namnet är ogiltigt startar inte backend.
+
 ### Ställ in adresser och TLS
 
 I `env_backend.env`, sätt `PUBLIC_ORIGIN` till den externa adressen, exempelvis
