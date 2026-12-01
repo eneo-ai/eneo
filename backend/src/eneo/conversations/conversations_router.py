@@ -51,6 +51,7 @@ from eneo.database.database import AsyncSession
 from eneo.document_templates.service import document_template_resolver
 from eneo.files.file_models import FilePublic
 from eneo.files.generated_documents import GeneratedDocumentRejected
+from eneo.group_chat.presentation.deprecation import deprecated_description
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.exceptions import (
@@ -619,7 +620,11 @@ async def list_conversations(
         Optional[UUID], Query(description="The UUID of the assistant")
     ] = None,
     group_chat_id: Annotated[
-        Optional[UUID], Query(description="The UUID of the group chat")
+        Optional[UUID],
+        Query(
+            description=deprecated_description("The UUID of the group chat."),
+            deprecated=True,
+        ),
     ] = None,
     limit: Annotated[Optional[int], Query(gt=0)] = None,
     cursor: Optional[datetime] = None,

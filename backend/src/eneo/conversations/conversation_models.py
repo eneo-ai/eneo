@@ -6,6 +6,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from eneo.group_chat.presentation.deprecation import (
+    DEPRECATED_JSON_SCHEMA,
+    deprecated_description,
+)
 from eneo.main.models import ModelId
 from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
@@ -24,7 +28,13 @@ class _ConversationTarget(BaseModel):
 
     session_id: Optional[UUID] = None
     assistant_id: Optional[UUID] = None
-    group_chat_id: Optional[UUID] = None
+    group_chat_id: Optional[UUID] = Field(
+        default=None,
+        description=deprecated_description(
+            "The group chat to start a new conversation with."
+        ),
+        json_schema_extra=DEPRECATED_JSON_SCHEMA,
+    )
 
     @model_validator(mode="after")
     def _validate_exactly_one_target(self) -> "_ConversationTarget":

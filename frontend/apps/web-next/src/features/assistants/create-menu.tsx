@@ -17,6 +17,7 @@ import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import type { Schema } from "@/lib/api/models";
 import { useAppContext } from "@/components/providers/app-context";
+import { GroupChatDeprecationBanner } from "@/features/group-chats/deprecation-notice";
 import { markJustCreated } from "@/features/spaces/just-created";
 import { createWithUniqueName } from "@/features/spaces/unique-name";
 import { useSpace } from "@/features/spaces/use-space";
@@ -28,8 +29,12 @@ import { cn } from "@/lib/utils";
  * "Ny assistent" (numbered on a collision), and opens its editor, which
  * focuses the name. No name dialog in between: the editor's first field is
  * that same name. The chevron menu also offers a named group chat with a choice
- * to open its editor, and — when the tenant has templates enabled — creation from a template
+ * to open its editor, and (when the tenant has templates enabled) creation from a template
  * gallery (passes from_template), which still asks for the template and name.
+ * Each action needs its own create permission: the menu shows only when it
+ * offers more than the button beside it, and with the group chat permission
+ * alone the control is one button that opens the group chat dialog. Render it
+ * where either permission is held.
  * `secondary` makes it small and unfilled where it is not the screen's primary
  * action (a phone's space overview; the tab's docked button is).
  */
@@ -43,7 +48,7 @@ export function CreateChatAppMenu({
 }) {
   const t = useTranslations();
   const router = useRouter();
-  const { space, routeId } = useSpace();
+  const { space, routeId, can } = useSpace();
   const { settings } = useAppContext();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<"template" | "group-chat" | null>(null);
@@ -140,61 +145,77 @@ export function CreateChatAppMenu({
   const variant = secondary ? "secondary" : "primary";
   const size = secondary ? "sm" : "md";
 
+  const canCreateAssistant = can("create", "assistant");
+  const canCreateGroupChat = can("create", "group_chat");
+  const menuItems = canCreateAssistant
+    ? [
+        {
+          label: t("create_new_assistant"),
+          icon: <Bot aria-hidden="true" />,
+          onClick: createBlankAssistant
+        },
+        ...(settings.using_templates
+          ? [
+              {
+                label: t("start_with_template"),
+                icon: <LayoutTemplate aria-hidden="true" />,
+                onClick: () => setDialog("template")
+              }
+            ]
+          : []),
+        ...(canCreateGroupChat
+          ? [
+              {
+                label: t("create_new_group_chat"),
+                icon: <Users aria-hidden="true" />,
+                onClick: createBlankGroupChat
+              }
+            ]
+          : [])
+      ]
+    : [];
+  // Its first item repeats the button: alone, it offers nothing more.
+  const hasMenu = menuItems.length > 1;
+
   return (
     <>
       <div className={cn("flex max-w-full", isHiddenOnPhone && "phone:hidden")}>
         <Button
-          label={t("create_assistant")}
+          label={canCreateAssistant ? t("create_assistant") : t("create_group_chat")}
           variant={variant}
           size={size}
           // Astryx keeps a label on one line at a fixed height and cuts it with an
           // ellipsis; this one may shrink at 320 px, so it wraps instead (1.4.4).
           // A line and py-1 fit the element height, which min-h keeps, so one
           // line is exactly as tall as the menu button beside it.
-          className={`h-auto min-w-0 shrink grow rounded-r-none py-1 text-center whitespace-normal ${
+          className={cn(
+            "h-auto min-w-0 shrink grow py-1 text-center whitespace-normal",
+            hasMenu && "rounded-r-none",
             secondary ? "min-h-(--size-element-sm)" : "min-h-(--size-element-md)"
-          }`}
+          )}
           isLoading={createAssistant.isPending}
           isInterruptible
-          onClick={createBlankAssistant}
+          onClick={canCreateAssistant ? createBlankAssistant : createBlankGroupChat}
         />
-        <DropdownMenu
-          button={{
-            label: t("ui_more_ways_to_create"),
-            icon: <ChevronDown aria-hidden="true" />,
-            isIconOnly: true,
-            variant,
-            size,
-            // As tall as the label beside it when that wraps (h-auto, stretched); an
-            // icon button's width follows its height, so it keeps its own minimum.
-            className: `h-auto self-stretch rounded-l-none border-l pointer-coarse:min-w-11 ${
-              secondary ? "min-w-(--size-element-sm)" : "min-w-(--size-element-md)"
-            }`
-          }}
-          hasChevron={false}
-          alignment="end"
-          items={[
-            {
-              label: t("create_new_assistant"),
-              icon: <Bot aria-hidden="true" />,
-              onClick: createBlankAssistant
-            },
-            ...(settings.using_templates
-              ? [
-                  {
-                    label: t("start_with_template"),
-                    icon: <LayoutTemplate aria-hidden="true" />,
-                    onClick: () => setDialog("template")
-                  }
-                ]
-              : []),
-            {
-              label: t("create_new_group_chat"),
-              icon: <Users aria-hidden="true" />,
-              onClick: createBlankGroupChat
-            }
-          ]}
-        />
+        {hasMenu ? (
+          <DropdownMenu
+            button={{
+              label: t("ui_more_ways_to_create"),
+              icon: <ChevronDown aria-hidden="true" />,
+              isIconOnly: true,
+              variant,
+              size,
+              // As tall as the label beside it when that wraps (h-auto, stretched); an
+              // icon button's width follows its height, so it keeps its own minimum.
+              className: `h-auto self-stretch rounded-l-none border-l pointer-coarse:min-w-11 ${
+                secondary ? "min-w-(--size-element-sm)" : "min-w-(--size-element-md)"
+              }`
+            }}
+            hasChevron={false}
+            alignment="end"
+            items={menuItems}
+          />
+        ) : null}
       </div>
       <Dialog
         isOpen={dialog === "group-chat"}
@@ -210,12 +231,14 @@ export function CreateChatAppMenu({
           content={
             dialog === "group-chat" ? (
               <LayoutContent>
+                {/* The dialog's title takes the focus on open, so the notice is read before the name. */}
                 <form
                   id={groupFormId}
                   onSubmit={submitGroupChat}
                   noValidate
                   className="flex flex-col gap-4"
                 >
+                  <GroupChatDeprecationBanner />
                   <FormLayout defaultOptionality="required">
                     <TextInput
                       ref={groupNameRef}
