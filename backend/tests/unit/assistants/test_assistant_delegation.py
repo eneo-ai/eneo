@@ -51,6 +51,7 @@ from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session_service import SessionService
 from eneo.users.user import UserState
+from tests.unit.api_key_test_utils import make_api_key
 from tests.unit.test_mcp_proxy_session_resilience import _FakeMCPClient
 
 if TYPE_CHECKING:
@@ -710,6 +711,147 @@ async def test_changed_authorization_or_policy_prevents_next_handoff(
     with pytest.raises(
         (UnauthorizedException, SecurityClassificationMismatchException)
     ):
+        await runtime.authorize(specialist.id)
+    assert not turn.service.repo.session.in_transaction()
+    turn.provider.assert_not_awaited()
+
+
+def _ask_with_a_key(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, *, ownership: str, **key: object
+) -> SimpleNamespace:
+    """Make the fixture's caller an API key, and the key table answer with it."""
+    from eneo.authentication.auth_models import ApiKeyPermission, ServicePrincipalState
+
+    fields: dict[str, object] = {
+        "ownership": ownership,
+        "tenant_id": turn.user.tenant_id,
+        "owner_user_id": turn.user.id if ownership == "user" else None,
+        "service_principal_id": uuid4() if ownership == "service" else None,
+        "permission": ApiKeyPermission.ADMIN,
+        **key,
+    }
+    admitted = make_api_key(**fields)
+    turn.user.active_api_key = admitted
+    stored = SimpleNamespace(
+        key=admitted.model_copy(),
+        principal=SimpleNamespace(state=ServicePrincipalState.ACTIVE),
+    )
+    monkeypatch.setattr(
+        "eneo.assistants.assistant_service.ApiKeysV2Repository.get",
+        AsyncMock(side_effect=lambda **_: stored.key),
+    )
+    monkeypatch.setattr(
+        "eneo.assistants.assistant_service.ApiKeysV2Repository.get_service_principal",
+        AsyncMock(side_effect=lambda **_: stored.principal),
+    )
+    return stored
+
+
+@pytest.mark.parametrize("ownership", ["user", "service"])
+async def test_an_api_key_asks_an_assistant_with_its_specialists(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, ownership: str
+):
+    """A key asks the assistant as it is set up: the specialists are offered
+    to the model, as they are for a person."""
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    specialist_plan(turn, monkeypatch, specialist)
+    _ask_with_a_key(turn, monkeypatch, ownership=ownership)
+    offered: list[object] = []
+
+    async def answer(**kwargs: object):
+        offered.append(kwargs.get("tools"))
+        return response("Check the policy.", stream=True)
+
+    turn.provider.side_effect = answer
+
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="Which policy applies?",
+            assistant_id=turn.assistant.id,
+            stream=True,
+            version=2,
+        )
+    events = [event async for event in reply.answer]
+
+    assert [
+        event.error_reason
+        for event in events
+        if event.response_type == ResponseType.ERROR
+    ] == []
+    assert "".join(event.text or "" for event in events) == "Check the policy."
+    [tools] = offered
+    assert CONSULT_ASSISTANT_TOOL in json.dumps(tools)
+
+
+@pytest.mark.parametrize(
+    ("ownership", "change"),
+    [
+        ("user", "revoked"),
+        ("user", "suspended"),
+        ("user", "narrowed"),
+        ("service", "revoked"),
+        ("service", "expired"),
+        ("service", "principal_disabled"),
+        ("service", "key_gone"),
+    ],
+)
+async def test_a_key_that_no_longer_admits_prevents_the_next_handoff(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, ownership: str, change: str
+):
+    """Each consultation asks the key again. A service key has no account, so
+    it is the key and its service principal that decide."""
+    from datetime import datetime, timedelta, timezone
+
+    from eneo.authentication.auth_models import (
+        ApiKeyScopeType,
+        ServicePrincipalState,
+    )
+
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    stored = _ask_with_a_key(turn, monkeypatch, ownership=ownership)
+    account = cast(
+        AsyncMock,
+        assistant_service_module.UsersRepository.get_user_by_id_and_tenant_id,
+    )
+    async with turn.service.repo.session.begin():
+        prepared = await turn.service._prepare_turn(
+            question="Question", assistant_id=turn.assistant.id
+        )
+        runtime = await turn.service._create_delegation(
+            plan=plan,
+            prepared=prepared,
+            session=turn.session,
+            version=2,
+            require_tool_approval=False,
+            disabled_mcp_server_ids=None,
+            disabled_capabilities=None,
+        )
+    await runtime.authorize(specialist.id)
+    # Only a person's key has an account to ask.
+    assert account.await_count == (1 if ownership == "user" else 0)
+
+    now = datetime.now(timezone.utc)
+    if change == "revoked":
+        stored.key = stored.key.model_copy(update={"revoked_at": now})
+    elif change == "suspended":
+        stored.key = stored.key.model_copy(update={"suspended_at": now})
+    elif change == "expired":
+        stored.key = stored.key.model_copy(
+            update={"expires_at": now - timedelta(seconds=1)}
+        )
+    elif change == "narrowed":
+        stored.key = stored.key.model_copy(
+            update={"scope_type": ApiKeyScopeType.SPACE, "scope_id": uuid4()}
+        )
+    elif change == "principal_disabled":
+        stored.principal = SimpleNamespace(state=ServicePrincipalState.DISABLED)
+    else:
+        stored.key = None
+
+    with pytest.raises(UnauthorizedException):
         await runtime.authorize(specialist.id)
     assert not turn.service.repo.session.in_transaction()
     turn.provider.assert_not_awaited()

@@ -12,10 +12,12 @@ from eneo.authentication.auth_models import (
     PERMISSION_LEVEL_ORDER,
     ApiKeyHashVersion,
     ApiKeyOwnership,
+    ApiKeyState,
     ApiKeyType,
     ApiKeyV2InDB,
     ResourcePermissions,
     ServicePrincipalState,
+    compute_effective_state,
 )
 from eneo.main.config import get_settings
 
@@ -143,6 +145,60 @@ def check_resource_permission(
                 action="resource_permission_check",
             ),
         )
+
+
+# What a key was admitted with. Work that goes on after the request was let in
+# stops when any of it has changed since.
+_ADMITTED_WITH = (
+    "ownership",
+    "owner_user_id",
+    "service_principal_id",
+    "scope_type",
+    "scope_id",
+    "permission",
+    "resource_permissions",
+)
+
+
+async def api_key_still_admits(
+    api_key_repo: ApiKeysV2Repository, admitted: ApiKeyV2InDB
+) -> bool:
+    """Whether a key that admitted a request would admit it now.
+
+    For work that continues after the request was let in, such as an
+    assistant consulting its specialists one after another: the key must
+    still exist and be active, hold the scope and permissions it was admitted
+    with, and, for a service key, have an active service principal.
+    Guardrails that belong to the request itself (origin, IP, rate limit) are
+    not asked again.
+    """
+    current = await api_key_repo.get(key_id=admitted.id, tenant_id=admitted.tenant_id)
+    if current is None:
+        return False
+    state = compute_effective_state(
+        revoked_at=current.revoked_at,
+        suspended_at=current.suspended_at,
+        expires_at=current.expires_at,
+        rotation_grace_until=current.rotation_grace_until,
+    )
+    if state != ApiKeyState.ACTIVE:
+        return False
+    if any(
+        getattr(current, field) != getattr(admitted, field) for field in _ADMITTED_WITH
+    ):
+        return False
+    if current.ownership != ApiKeyOwnership.SERVICE:
+        return True
+    if current.service_principal_id is None:
+        return False
+    service_principal = await api_key_repo.get_service_principal(
+        service_principal_id=current.service_principal_id,
+        tenant_id=current.tenant_id,
+    )
+    return (
+        service_principal is not None
+        and service_principal.state == ServicePrincipalState.ACTIVE
+    )
 
 
 @dataclass(frozen=True)

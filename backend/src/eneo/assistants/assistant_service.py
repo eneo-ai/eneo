@@ -38,8 +38,14 @@ from eneo.assistants.reference_tags import (
     INLINE_REFERENCE_PATTERN,
     InlineReferenceScanner,
 )
+from eneo.authentication.api_key_resolver import api_key_still_admits
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
-from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
+from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
+from eneo.authentication.auth_models import (
+    ApiKeyScopeType,
+    ApiKeyStateReasonCode,
+    is_service_api_key,
+)
 from eneo.authentication.auth_service import AuthService
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
@@ -4138,6 +4144,35 @@ class AssistantService:
             unavailable_candidates=unavailable,
         )
 
+    async def _require_caller_still_eligible(self) -> None:
+        """What let the caller start the turn must still hold before each
+        handoff: the person's account, and for an API key the key itself.
+
+        A service key has no account. It is the key and its service principal
+        that are asked again, so a key revoked or a principal disabled in the
+        middle of a turn ends the turn there.
+        """
+        key = self.user.active_api_key
+        if key is not None and not await api_key_still_admits(
+            ApiKeysV2Repository(self.repo.session), key
+        ):
+            raise UnauthorizedException("The API key is no longer eligible.")
+        if is_service_api_key(self.user):
+            return
+        current_user = await UsersRepository(
+            self.repo.session
+        ).get_user_by_id_and_tenant_id(self.user.id, self.user.tenant_id)
+        if (
+            current_user is None
+            or not current_user.is_active
+            or current_user.state != UserState.ACTIVE
+            or current_user.credential_version != self.user.credential_version
+            or current_user.permissions != self.user.permissions
+            or current_user.user_groups_ids != self.user.user_groups_ids
+            or current_user.tenant.security_enabled != self.user.tenant.security_enabled
+        ):
+            raise UnauthorizedException("The user session is no longer eligible.")
+
     async def _create_delegation(
         self,
         *,
@@ -4205,22 +4240,7 @@ class AssistantService:
             # transaction also prevents a long-lived ORM snapshot from acting
             # as an authorization grant for the rest of the run.
             async with self.repo.session.begin():
-                current_user = await UsersRepository(
-                    self.repo.session
-                ).get_user_by_id_and_tenant_id(self.user.id, self.user.tenant_id)
-                if (
-                    current_user is None
-                    or not current_user.is_active
-                    or current_user.state != UserState.ACTIVE
-                    or current_user.credential_version != self.user.credential_version
-                    or current_user.permissions != self.user.permissions
-                    or current_user.user_groups_ids != self.user.user_groups_ids
-                    or current_user.tenant.security_enabled
-                    != self.user.tenant.security_enabled
-                ):
-                    raise UnauthorizedException(
-                        "The user session is no longer eligible."
-                    )
+                await self._require_caller_still_eligible()
                 try:
                     current_space = await self.space_repo.get_space_by_assistant(
                         assistant_id=plan.orchestrator_id
@@ -4393,9 +4413,12 @@ class AssistantService:
 
         # An assistant with specialists orchestrates its own answer when its
         # effective model can call tools; a mention (tool_assistant_id) asks
-        # one assistant directly, as before. A widget visitor has no user row
-        # to authorize each consultation against, so a widget's assistant
-        # answers alone.
+        # one assistant directly, as before. That holds for a person and for
+        # an API key alike: a key asks the assistant as it is set up, its
+        # specialists included, and each consultation is authorized against
+        # the key. A widget visitor has neither an account nor a key to
+        # authorize a consultation against, so a widget's assistant answers
+        # alone.
         if (
             delegation_plan is None
             and group_chat_id is None
@@ -4424,12 +4447,6 @@ class AssistantService:
                         for specialist in assistant_to_ask.specialists
                     ),
                 )
-        if delegation_plan is not None and self.user.active_api_key is not None:
-            raise BadRequestException(
-                "Consulting specialists currently requires an interactive user session.",
-                code="orchestration_requires_session",
-            )
-
         # Resolve the specialists before any conversation row exists, so an
         # unusable configuration leaves no empty question behind.
         resolved_delegation = (
