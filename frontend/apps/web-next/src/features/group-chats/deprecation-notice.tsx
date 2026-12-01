@@ -4,7 +4,11 @@ import { useLocale, useTranslations } from "use-intl";
 import { docsUrl } from "@/lib/docs";
 import { cn } from "@/lib/utils";
 
-/** The specialists guide on the docs site, in a new tab. */
+/**
+ * The specialists guide on the docs site, in a new tab. A 44 px target on
+ * touch, so it sits on a row of its own or beside the text, never inside a
+ * wrapped line it would stretch.
+ */
 function SpecialistsGuideLink() {
   const t = useTranslations();
   const locale = useLocale();
@@ -14,6 +18,7 @@ function SpecialistsGuideLink() {
       isExternalLink
       hasUnderline
       newTabLabel={t("chat_opens_in_new_tab")}
+      className="inline-flex min-h-6 items-center pointer-coarse:min-h-11"
     >
       {t("group_chat_deprecation_link")}
     </Link>
@@ -32,20 +37,29 @@ export function GroupChatDeprecationBanner() {
       status="info"
       title={t("group_chat_deprecation_title")}
       description={
-        <span>
-          {t("group_chat_deprecation_body")} <SpecialistsGuideLink />
+        <span className="flex flex-col items-start gap-1">
+          <span>{t("group_chat_deprecation_body")}</span>
+          <SpecialistsGuideLink />
         </span>
       }
     />
   );
 }
 
-/** The same news in one line, for a group chat's conversation. */
+/**
+ * The same news in one line, for a group chat's conversation. The link
+ * follows the sentence and moves under it, still centred, when both do not fit.
+ */
 export function GroupChatDeprecationLine({ className }: { className?: string }) {
   const t = useTranslations();
   return (
-    <p className={cn("text-ax-text-secondary text-center text-sm", className)}>
-      {t("group_chat_deprecation_line")} <SpecialistsGuideLink />
+    <p
+      className={cn(
+        "text-ax-text-secondary flex flex-wrap items-center justify-center gap-x-1 text-center text-sm",
+        className
+      )}
+    >
+      <span>{t("group_chat_deprecation_line")}</span> <SpecialistsGuideLink />
     </p>
   );
 }
