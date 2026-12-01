@@ -22,6 +22,7 @@ from eneo.authentication.endpoint_access import (
     endpoint_access,
 )
 from eneo.collections.presentation.collection_models import CollectionPublic
+from eneo.group_chat.presentation.deprecation import deprecated_description
 from eneo.group_chat.presentation.models import GroupChatCreate, GroupChatPublic
 from eneo.info_blobs.info_blob_repo import IntegrationDocumentSort
 from eneo.integration.application.integration_documents import (
@@ -618,11 +619,12 @@ async def create_space_assistant(
 @router.post(
     "/{id}/applications/group-chats/",
     response_model=GroupChatPublic,
-    description="Creates a group chat.",
+    description=deprecated_description("Creates a group chat."),
     response_description="Successful Response.",
     status_code=201,
     responses=responses.get_responses([400, 403, 404]),
     dependencies=[Depends(forbid_org_space)],
+    deprecated=True,
 )
 @endpoint_access(
     authentication=Authentication.USER,

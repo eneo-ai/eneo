@@ -29,6 +29,7 @@ from eneo.authentication.endpoint_access import (
     Authorization,
     endpoint_access,
 )
+from eneo.group_chat.presentation.deprecation import deprecated_description
 from eneo.jobs.job_manager import job_manager
 from eneo.jobs.job_models import Task
 from eneo.jobs.task_models import AnalyzeConversationInsightsTask
@@ -63,6 +64,16 @@ router = APIRouter()
 DEFAULT_INSIGHTS_DAYS = 30
 DEFAULT_SESSIONS_PAGE_LIMIT = 50
 DEFAULT_QUESTIONS_PAGE_LIMIT = 100
+
+GroupChatIdQuery = Annotated[
+    Optional[UUID],
+    Query(
+        description=deprecated_description(
+            "The group chat whose conversations to use."
+        ),
+        deprecated=True,
+    ),
+]
 
 
 def _normalize_datetime_range(
@@ -477,7 +488,7 @@ async def ask_unified_questions_about_questions(
     to_date: datetime | None = None,
     include_followups: bool = False,
     assistant_id: UUID | None = None,
-    group_chat_id: UUID | None = None,
+    group_chat_id: GroupChatIdQuery = None,
     processing_mode: Annotated[
         AnalysisProcessingMode, Query()
     ] = AnalysisProcessingMode.SYNC,
@@ -593,6 +604,22 @@ async def ask_unified_questions_about_questions(
     return AnalysisAnswer(answer=answer_text)
 
 
+def _conversation_insight_request(
+    start_time: Optional[datetime] = None,
+    end_time: Optional[datetime] = None,
+    assistant_id: Optional[UUID] = None,
+    group_chat_id: GroupChatIdQuery = None,
+) -> ConversationInsightRequest:
+    # Depends() on the model itself drops each field's OpenAPI metadata, so
+    # the parameters are spelled out here to keep group_chat_id deprecated.
+    return ConversationInsightRequest(
+        start_time=start_time,
+        end_time=end_time,
+        assistant_id=assistant_id,
+        group_chat_id=group_chat_id,
+    )
+
+
 @router.get(
     "/conversation-insights/",
     response_model=ConversationInsightResponse,
@@ -605,7 +632,9 @@ async def ask_unified_questions_about_questions(
 )
 async def get_conversation_insights(
     container: Annotated[Container, Depends(get_container(with_user=True))],
-    request: Annotated[ConversationInsightRequest, Depends()],
+    request: Annotated[
+        ConversationInsightRequest, Depends(_conversation_insight_request)
+    ],
 ):
     """
     Get statistics about conversations for either an assistant or a group chat.
@@ -676,7 +705,7 @@ async def get_conversation_insight_job(
 async def get_conversation_insight_sessions(
     container: Annotated[Container, Depends(get_container(with_user=True))],
     assistant_id: Optional[UUID] = None,
-    group_chat_id: Optional[UUID] = None,
+    group_chat_id: GroupChatIdQuery = None,
     limit: Annotated[Optional[int], Query(ge=1, le=100)] = DEFAULT_SESSIONS_PAGE_LIMIT,
     cursor: Optional[datetime] = None,
     previous: bool = False,
