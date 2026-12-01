@@ -3,7 +3,7 @@ import { isHttpError, isRedirect } from "@sveltejs/kit";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { toAppError } from "$lib/core/errors/toAppError";
 import { load as loadSpace } from "./spaces/[spaceId]/chat/+page";
-import { load as loadFormerGroupEditor } from "./spaces/[spaceId]/group-chats/[groupChatId]/edit/+page";
+import { load as loadGroupEditor } from "./spaces/[spaceId]/group-chats/[groupChatId]/edit/+page";
 import { load as loadDashboard } from "./dashboard/[assistantId]/[[sessionId]]/+page";
 
 function deferred<T>() {
@@ -28,12 +28,14 @@ function fixture(hasSession = true) {
   const getPartner = vi.fn(async () => partner);
   const getSession = vi.fn(async () => conversation);
   const listSessions = vi.fn(async () => history);
+  const getGroup = vi.fn(async () => ({ ...partner, type: "group-chat" }));
   const currentSpace = { default_assistant: { ...partner, permissions: ["read"] } };
   const input = {
     parent: async () => ({
       eneo: {
         assistants: { get: getPartner, getSession },
-        conversations: { get: getSession, list: listSessions }
+        conversations: { get: getSession, list: listSessions },
+        groupChats: { get: getGroup }
       },
       currentSpace
     }),
@@ -54,8 +56,15 @@ function fixture(hasSession = true) {
     currentSpace,
     getPartner,
     getSession,
-    listSessions
+    listSessions,
+    getGroup
   };
+}
+
+function groupFailure(status: number) {
+  return new EneoError("Group chat unavailable", "RESPONSE", status, 0, undefined, {
+    endpoint: "GET@/api/v1/group-chats/assistant-1/"
+  });
 }
 
 const unhandledRejection = vi.fn();
@@ -220,6 +229,53 @@ describe.each([
   );
 });
 
+describe("Group chat editor", () => {
+  function editorInput(getGroup: () => Promise<unknown>, getAssistant: () => Promise<unknown>) {
+    return {
+      parent: async () => ({
+        eneo: { groupChats: { get: getGroup }, assistants: { get: getAssistant } }
+      }),
+      params: { spaceId: "space-1", groupChatId: "group-1" }
+    } as unknown as Parameters<typeof loadGroupEditor>[0];
+  }
+
+  test("loads the group chat", async () => {
+    const group = { id: "group-1", type: "group-chat" };
+    const getAssistant = vi.fn(async () => ({ id: "group-1" }));
+    expect(await loadGroupEditor(editorInput(async () => group, getAssistant))).toEqual({
+      groupChat: group
+    });
+    expect(getAssistant).not.toHaveBeenCalled();
+  });
+
+  test("opens the settings of the assistant that took over a missing group's id", async () => {
+    const outcome = await Promise.resolve(
+      loadGroupEditor(
+        editorInput(
+          () => Promise.reject(groupFailure(404)),
+          async () => ({ id: "group-1" })
+        )
+      )
+    ).catch((error: unknown) => error);
+    expect(outcome).toMatchObject({
+      status: 307,
+      location: "/spaces/space-1/assistants/group-1/edit"
+    });
+  });
+
+  test("answers a missing group chat without an assistant with the group chat's failure", async () => {
+    const failure = groupFailure(404);
+    await expect(
+      loadGroupEditor(
+        editorInput(
+          () => Promise.reject(failure),
+          () => Promise.reject(groupFailure(404))
+        )
+      )
+    ).rejects.toBe(failure);
+  });
+});
+
 describe("Space chat access", () => {
   test("does not request conversations without personal-chat read access", async () => {
     const data = fixture();
@@ -236,19 +292,23 @@ describe("Space chat access", () => {
     expect(data.listSessions).not.toHaveBeenCalled();
   });
 
-  test("opens a former group editor bookmark in the same assistant's settings", () => {
-    expect(() =>
-      loadFormerGroupEditor({
-        params: { spaceId: "space-1", groupChatId: "group-1" }
-      } as Parameters<typeof loadFormerGroupEditor>[0])
-    ).toThrow(
-      expect.objectContaining({ status: 308, location: "/spaces/space-1/assistants/group-1/edit" })
-    );
-  });
-
-  test("opens a saved group-chat link as the assistant with that id", async () => {
+  test("still loads group-chat conversations", async () => {
     const data = fixture();
     data.input.url.searchParams.set("type", "group-chat");
+
+    expect(await loadSpace(data.input as never)).toMatchObject({
+      chatPartner: { type: "group-chat" },
+      initialConversation: data.conversation,
+      initialHistory: data.history
+    });
+    expect(data.getGroup).toHaveBeenCalledOnce();
+    expect(data.getPartner).not.toHaveBeenCalled();
+  });
+
+  test("opens a saved group-chat link as the assistant that took over the group's id", async () => {
+    const data = fixture();
+    data.input.url.searchParams.set("type", "group-chat");
+    data.getGroup.mockRejectedValue(groupFailure(404));
 
     const outcome = await Promise.resolve(loadSpace(data.input as never)).catch(
       (error: unknown) => error
@@ -256,6 +316,27 @@ describe("Space chat access", () => {
     expect(isRedirect(outcome) && outcome.location).toBe(
       "/spaces/space-1/chat?type=assistant&id=assistant-1&session_id=session-1"
     );
+    expect(data.getPartner).toHaveBeenCalledExactlyOnceWith({ id: "assistant-1" });
+    expect(data.listSessions).not.toHaveBeenCalled();
+  });
+
+  test("answers a missing group chat without an assistant with the group chat's failure", async () => {
+    const data = fixture();
+    data.input.url.searchParams.set("type", "group-chat");
+    const failure = groupFailure(404);
+    data.getGroup.mockRejectedValue(failure);
+    data.getPartner.mockRejectedValue(groupFailure(404));
+
+    await expect(loadSpace(data.input as never)).rejects.toBe(failure);
+  });
+
+  test("answers a refused group chat without looking for an assistant", async () => {
+    const data = fixture();
+    data.input.url.searchParams.set("type", "group-chat");
+    const failure = groupFailure(403);
+    data.getGroup.mockRejectedValue(failure);
+
+    await expect(loadSpace(data.input as never)).rejects.toBe(failure);
     expect(data.getPartner).not.toHaveBeenCalled();
   });
 

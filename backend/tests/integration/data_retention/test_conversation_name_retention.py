@@ -39,6 +39,10 @@ from eneo.database.database import sessionmanager
 from eneo.database.tables.app_table import AppRuns, Apps
 from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
 from eneo.database.tables.audit_log_table import AuditLog
+from eneo.database.tables.group_chats_table import (
+    GroupChatsAssistantsMapping,
+    GroupChatsTable,
+)
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.spaces_table import Spaces
@@ -114,6 +118,7 @@ async def _conversation(
     named_days_ago: int,
     feedback_days_ago: int | None = None,
     assistant_id: UUID | None = None,
+    group_chat_id: UUID | None = None,
     widget_id: UUID | None = None,
 ) -> tuple[UUID, str, str]:
     name = f"Name {uuid4()}"
@@ -124,6 +129,7 @@ async def _conversation(
         widget_id=widget_id,
         visitor_id=uuid4() if widget_id is not None else None,
         assistant_id=assistant_id,
+        group_chat_id=group_chat_id,
         name=name,
         name_set_at=_ago(named_days_ago),
         feedback_value=1,
@@ -325,6 +331,61 @@ async def test_a_name_outside_any_period_or_in_a_widget_stays(
         1,
         widget_feedback,
     )
+
+
+async def test_a_group_chat_name_follows_its_shortest_assistant_period(
+    retention_session: AsyncSession, test_tenant, admin_user, completion_model_factory
+):
+    """Mutant: a group chat's name follows its space, or its longest assistant
+    period, and outlives questions an assistant with a shorter period lost."""
+    model_id = (await completion_model_factory(retention_session, "gpt-4")).id
+    space = await _space(retention_session, tenant_id=test_tenant.id, days=20)
+    # One assistant keeps 90 days; the other has none of its own, so the
+    # space's 20 days apply to its questions.
+    long_kept = await _assistant(
+        retention_session,
+        model_id,
+        space=space,
+        user_id=admin_user.id,
+        days=90,
+    )
+    space_kept = await _assistant(
+        retention_session,
+        model_id,
+        space=space,
+        user_id=admin_user.id,
+        days=None,
+    )
+    group_chat = GroupChatsTable(
+        name="Name retention group chat", space_id=space.id, user_id=admin_user.id
+    )
+    retention_session.add(group_chat)
+    await retention_session.flush()
+    for assistant in (long_kept, space_kept):
+        retention_session.add(
+            GroupChatsAssistantsMapping(
+                group_chat_id=group_chat.id, assistant_id=assistant.id
+            )
+        )
+    gone, _, _ = await _conversation(
+        retention_session,
+        user_id=admin_user.id,
+        group_chat_id=group_chat.id,
+        created_days_ago=21,
+        named_days_ago=21,
+    )
+    kept, kept_name, kept_feedback = await _conversation(
+        retention_session,
+        user_id=admin_user.id,
+        group_chat_id=group_chat.id,
+        created_days_ago=19,
+        named_days_ago=19,
+    )
+
+    await run_registered_retention(retention_session)
+
+    assert await _texts(retention_session, gone) == ("", 1, None)
+    assert await _texts(retention_session, kept) == (kept_name, 1, kept_feedback)
 
 
 @pytest.mark.parametrize(

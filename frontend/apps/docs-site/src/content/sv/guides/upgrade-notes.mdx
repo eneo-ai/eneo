@@ -368,7 +368,7 @@ Migreringen `202611241000` skapar `service_principals` och ger varje befintlig t
 
 **Gör:** stoppa varje backend och worker före `db-init`, och planera driftstopp i proportion till storleken på `files` och `sessions`. Egen SQL som läser `files.user_id` ska läsa `files.owner_user_id`; SQL som lägger in en tjänstenyckel i `api_keys_v2` ska sätta `service_principal_id`; SQL som letar upp en tjänstenyckels konversationer ska använda `sessions.service_principal_id`.
 
-**Återställning:** `alembic downgrade 202611201305`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först.
+**Återställning:** `alembic downgrade 202612011000`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först.
 
 ## Detaljer: gallring, loggar och lagring [#details-retention]
 

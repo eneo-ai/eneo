@@ -363,7 +363,7 @@ Migration `202611241000` creates `service_principals` and gives each existing se
 
 **Do:** stop every backend and worker before `db-init`, and plan downtime in proportion to the size of `files` and `sessions`. SQL of your own that reads `files.user_id` must read `files.owner_user_id`; SQL that inserts a service key into `api_keys_v2` must set `service_principal_id`; SQL that finds a service key's conversations must use `sessions.service_principal_id`.
 
-**Rollback:** `alembic downgrade 202611201305`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first.
+**Rollback:** `alembic downgrade 202612011000`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first.
 
 ## Details: retention, logs and storage [#details-retention]
 
