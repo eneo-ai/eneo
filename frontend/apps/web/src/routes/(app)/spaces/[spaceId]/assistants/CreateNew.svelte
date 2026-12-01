@@ -35,6 +35,11 @@
     refreshCurrentSpace
   } = getSpacesManager();
 
+  // Each action shows only with its own create permission. The menu offers more
+  // than the button beside it only when both kinds may be created.
+  const canCreateAssistant = $derived($currentSpace.hasPermission("create", "assistant"));
+  const canCreateGroupChat = $derived($currentSpace.hasPermission("create", "group_chat"));
+
   const showCreateGroupChatDialog = writable(false);
 
   let newGroupChatName = $state("");
@@ -61,32 +66,40 @@
   }
 </script>
 
-<div class="flex gap-[1px]">
-  <!-- eslint-disable-next-line @typescript-eslint/no-explicit-any -->
-  {#snippet triggerSnippet(props: any)}
-    <Button {...props} class="!rounded-r-none">{m.create_assistant()}</Button>
-  {/snippet}
-  <TemplateCreateDialog kind="assistant" settings={data.settings} {triggerSnippet} />
-  <DropdownMenu.Root>
-    <DropdownMenu.Trigger>
-      {#snippet child({ props })}
-        <Button {...props} size="icon" class="!rounded-l-none" aria-label={m.create_new()}
-          ><IconChevronDown></IconChevronDown></Button
-        >
-      {/snippet}
-    </DropdownMenu.Trigger>
-    <DropdownMenu.Content align="end">
-      <DropdownMenu.Item onSelect={() => ($showCreateAssistantDialog = true)}>
-        <IconAssistant size="sm"></IconAssistant>
-        {m.create_new_assistant()}
-      </DropdownMenu.Item>
-      <DropdownMenu.Item onSelect={() => ($showCreateGroupChatDialog = true)}>
-        <IconPeople size="sm"></IconPeople>
-        {m.create_new_group_chat()}
-      </DropdownMenu.Item>
-    </DropdownMenu.Content>
-  </DropdownMenu.Root>
-</div>
+{#if canCreateAssistant}
+  <div class="flex gap-[1px]">
+    <!-- eslint-disable-next-line @typescript-eslint/no-explicit-any -->
+    {#snippet triggerSnippet(props: any)}
+      <Button {...props} class={canCreateGroupChat ? "!rounded-r-none" : undefined}
+        >{m.create_assistant()}</Button
+      >
+    {/snippet}
+    <TemplateCreateDialog kind="assistant" settings={data.settings} {triggerSnippet} />
+    {#if canCreateGroupChat}
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          {#snippet child({ props })}
+            <Button {...props} size="icon" class="!rounded-l-none" aria-label={m.create_new()}
+              ><IconChevronDown></IconChevronDown></Button
+            >
+          {/snippet}
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end">
+          <DropdownMenu.Item onSelect={() => ($showCreateAssistantDialog = true)}>
+            <IconAssistant size="sm"></IconAssistant>
+            {m.create_new_assistant()}
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => ($showCreateGroupChatDialog = true)}>
+            <IconPeople size="sm"></IconPeople>
+            {m.create_new_group_chat()}
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    {/if}
+  </div>
+{:else if canCreateGroupChat}
+  <Button onclick={() => ($showCreateGroupChatDialog = true)}>{m.create_group_chat()}</Button>
+{/if}
 
 <Dialog.Root bind:open={$showCreateGroupChatDialog}>
   <Dialog.Content
