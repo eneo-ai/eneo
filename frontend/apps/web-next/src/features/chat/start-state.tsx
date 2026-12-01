@@ -1,22 +1,9 @@
-import { List, ListItem } from "@astryxdesign/core/List";
-import { useQuery } from "@tanstack/react-query";
-import { MessageSquare } from "lucide-react";
-import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
-import { useId, type ReactNode } from "react";
-import { ClientTime } from "@/components/composites/client-time";
+import type { ReactNode } from "react";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { iconUrl } from "@/components/composites/icon-field";
 import { useAppContext } from "@/components/providers/app-context";
-import { conversationContext } from "@/components/shell/conversation-context";
-import { conversationHref } from "@/components/shell/routes";
-import { chatPartnerHref } from "@/features/assistants/assistants";
-import { spaceRouteId } from "@/features/spaces/space";
-import { spaceDisplayName } from "@/features/spaces/space-name";
 import { WhatsNewBanner } from "@/features/whats-new/release-banner";
-import { browserApi } from "@/lib/api/browser";
-import { recentConversationsQueryOptions, type RecentConversation } from "@/lib/api/conversations";
-import { unwrap } from "@/lib/api/errors";
 import { displayPartnerName } from "@/lib/chat/partner-name";
 import type { ChatPartner } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
@@ -39,168 +26,12 @@ export function BrandMark({ className }: { className?: string }) {
   );
 }
 
-/** Section headings of the start state: 18 px, in a 44 px row so "Visa alla" beside one is a full target. */
-const SECTION_HEADING = "text-lg leading-tight font-semibold text-balance";
-
-/** The conversations "Fortsätt" offers: two, so "Dina assistenter" stays in view on a 320 px phone. */
-const CONTINUE_COUNT = 2;
-/** The assistants "Dina assistenter" offers: enough to pick from, the catalog is one tap away. */
-const ASSISTANTS_SHOWN = 3;
-
-type QuickAssistant = {
-  id: string;
-  name: string;
-  iconId: string | null;
-  spaceName: string;
-  href: string;
-};
-
-/** Up to three assistants from the user's shared spaces (the dashboard query, shared cache). */
-function useQuickAssistants(): { items: QuickAssistant[]; isPending: boolean } {
-  const t = useTranslations();
-  const { data, isPending } = useQuery({
-    queryKey: ["dashboard"],
-    queryFn: () => unwrap(browserApi.GET("/api/v1/dashboard/"))
-  });
-  const items: QuickAssistant[] = [];
-  for (const space of data?.spaces.items ?? []) {
-    if (space.personal) continue;
-    for (const assistant of space.applications?.assistants.items ?? []) {
-      items.push({
-        id: assistant.id,
-        name: assistant.name,
-        iconId: assistant.icon_id ?? null,
-        spaceName: spaceDisplayName(space, t),
-        href: chatPartnerHref(spaceRouteId(space), { type: "assistant", id: assistant.id })
-      });
-      if (items.length === ASSISTANTS_SHOWN) return { items, isPending };
-    }
-  }
-  return { items, isPending };
-}
-
-const firstFew = (conversations: RecentConversation[]) => conversations.slice(0, CONTINUE_COUNT);
-
-/** The latest conversations: the list the navigation's "Senaste" and the ⌘K palette share (one cache entry). */
-function useContinueConversations() {
-  return useQuery({ ...recentConversationsQueryOptions(browserApi), select: firstFew });
-}
-
-/**
- * "Fortsätt": the latest conversations as rows, each saying when it was last
- * used and, unless it is the personal chat, whom it is with. A row opens the
- * conversation where it lives.
- */
-function Continue({ conversations }: { conversations: RecentConversation[] }) {
-  const t = useTranslations();
-  const headingId = useId();
-  return (
-    <section aria-labelledby={headingId} className="flex w-full flex-col">
-      <div className="flex min-h-11 items-center">
-        <h2 id={headingId} className={SECTION_HEADING}>
-          {t("chat_continue")}
-        </h2>
-      </div>
-      <List hasDividers edge="outset">
-        {conversations.map((conversation) => {
-          const context = conversationContext(conversation, t);
-          return (
-            <ListItem
-              key={conversation.id}
-              href={conversationHref(conversation)}
-              label={conversation.name.trim() || t("shell_untitled_conversation")}
-              description={
-                <>
-                  <ClientTime value={conversation.last_activity_at} format="auto" />
-                  {context ? ` · ${context}` : null}
-                </>
-              }
-              startContent={
-                <span className="flex size-9 shrink-0 items-center justify-center">
-                  <MessageSquare aria-hidden="true" className="text-ax-text-secondary size-5" />
-                </span>
-              }
-            />
-          );
-        })}
-      </List>
-    </section>
-  );
-}
-
-/**
- * "Dina assistenter": up to three of the user's assistants with their space,
- * and "Visa alla" to the catalog. A row opens a chat, so no chevron (as in
- * the catalog and the switcher).
- */
-function QuickAssistants({ assistants }: { assistants: QuickAssistant[] }) {
-  const t = useTranslations();
-  const headingId = useId();
-  return (
-    <section aria-labelledby={headingId} className="flex w-full flex-col">
-      <div className="flex min-h-11 items-center justify-between gap-2">
-        <h2 id={headingId} className={SECTION_HEADING}>
-          {t("chat_your_assistants")}
-        </h2>
-        <Link
-          href="/dashboard"
-          className="text-ax-text-accent focus-visible:outline-ring rounded-ax-inner -me-2 inline-flex min-h-11 items-center px-2 text-sm font-semibold underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2"
-        >
-          {t("chat_show_all_assistants")}
-        </Link>
-      </div>
-      <List hasDividers edge="outset">
-        {assistants.map((assistant) => (
-          <ListItem
-            key={assistant.id}
-            href={assistant.href}
-            label={assistant.name}
-            description={assistant.spaceName}
-            startContent={
-              <EntityAvatar
-                id={assistant.id}
-                name={assistant.name}
-                src={iconUrl(assistant.iconId)}
-                size="lg"
-                className="size-9"
-              />
-            }
-          />
-        ))}
-      </List>
-    </section>
-  );
-}
-
-/**
- * What the personal chat offers under its greeting: "Fortsätt" and "Dina
- * assistenter". Shown once both lists have arrived: one that came later above
- * the other would push it down.
- */
-function PersonalLists() {
-  const recent = useContinueConversations();
-  const assistants = useQuickAssistants();
-  if (recent.isPending || assistants.isPending) return null;
-  const conversations = recent.data ?? [];
-  if (conversations.length === 0 && assistants.items.length === 0) return null;
-  return (
-    // Side by side where the column has room for both (not the window: a
-    // side panel narrows it); a lone section takes the width.
-    <div className="grid w-full grid-cols-1 gap-x-6 gap-y-6 @2xl:grid-cols-2 @2xl:[&>:only-child]:col-span-2">
-      {conversations.length > 0 && <Continue conversations={conversations} />}
-      {assistants.items.length > 0 && <QuickAssistants assistants={assistants.items} />}
-    </div>
-  );
-}
-
 /**
  * The empty conversation: a greeting (a space's own assistant, or the personal
- * chat) or the partner's name and description; the composer, centred under it
- * (on phones and touch screens the view docks it at the bottom, where it
- * stays: decision 5); and in the personal chat "Fortsätt" and "Dina assistenter".
- * A space's own assistant leaves other assistants to its header's switcher,
- * which lists the space's own: a shortcut to assistants of other spaces does
- * not belong inside one.
+ * chat) or the partner's name and description, and the composer, centred under
+ * it (on phones and touch screens the view docks it at the bottom, where it
+ * stays: decision 5). Nothing else: recent conversations and other assistants
+ * are in the navigation.
  */
 export function StartState({
   partner,
@@ -221,22 +52,9 @@ export function StartState({
   return (
     // Auto margins centre the content vertically but, unlike justify-center,
     // never push it above the scroll edge when it is taller (zoom, short phones).
-    // The personal start leads with its greeting, start-aligned above its
-    // lists, where the composer is docked; another assistant's has only its
-    // introduction, centred at every width.
     <div className="short:py-3 flex w-full flex-1 flex-col items-center px-4 pt-6 pb-4 sm:py-10">
-      <div
-        className={cn(
-          "short:gap-4 @container flex w-full max-w-[720px] flex-col gap-7 sm:gap-8",
-          personal ? cn("sm:items-center", composer && "sm:my-auto") : "my-auto items-center"
-        )}
-      >
-        <div
-          className={cn(
-            "flex flex-col gap-2.5",
-            personal ? "sm:items-center sm:text-center" : "items-center text-center"
-          )}
-        >
+      <div className="short:gap-4 @container my-auto flex w-full max-w-[720px] flex-col items-center gap-7 sm:gap-8">
+        <div className="flex flex-col items-center gap-2.5 text-center">
           {personal ? (
             // The mark only where there is room; on a phone the greeting leads.
             <BrandMark className="short:hidden size-[38px] max-sm:hidden" />
@@ -263,12 +81,9 @@ export function StartState({
           </p>
         </div>
 
-        {/* The one-time release notice sits above the composer (where it is docked,
-            above the lists, the composer under them), never over it. */}
+        {/* The one-time release notice sits above the composer, never over it. */}
         {personal && <WhatsNewBanner />}
         {composer}
-
-        {partner.personalSpace && <PersonalLists />}
       </div>
     </div>
   );

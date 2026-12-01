@@ -11,51 +11,12 @@ import { queuePartnerUpdate } from "./partner-updates";
 
 const spies = vi.hoisted(() => ({ announce: vi.fn(), toastError: vi.fn() }));
 
-/** What `/api/v1/conversations/recent/` answers: items, a failure, or a wait for `gate`. */
-const recents = vi.hoisted(() => ({
-  items: [] as unknown[],
-  fail: false,
-  gate: null as Promise<void> | null
-}));
-
 const api = vi.hoisted(() => ({
-  GET: vi.fn(async (path: string) => {
-    if (path === "/api/v1/conversations/recent/") {
-      await recents.gate;
-      if (recents.fail) {
-        return { data: undefined, error: { message: "unavailable" }, response: new Response() };
-      }
-      return { data: { items: recents.items }, response: new Response() };
-    }
-    if (path === "/api/v1/dashboard/") {
-      return {
-        data: {
-          spaces: {
-            items: [
-              {
-                id: "space-1",
-                name: "Upphandling",
-                personal: false,
-                organization: false,
-                applications: {
-                  assistants: {
-                    items: [
-                      { id: "assistant-9", name: "Upphandlingsassistenten", icon_id: null },
-                      { id: "assistant-10", name: "Bygglovsassistenten", icon_id: null },
-                      { id: "assistant-11", name: "Skrivhjälpen", icon_id: null },
-                      { id: "assistant-12", name: "Fjärde assistenten", icon_id: null }
-                    ]
-                  }
-                }
-              }
-            ]
-          }
-        },
-        response: new Response()
-      };
-    }
-    return { data: undefined, error: { message: "unexpected" }, response: new Response() };
-  }),
+  GET: vi.fn<(path: string) => Promise<unknown>>(async () => ({
+    data: undefined,
+    error: { message: "unexpected" },
+    response: new Response()
+  })),
   POST: vi.fn(async () => ({ data: undefined, response: new Response() })),
   PUT: vi.fn(async (_path: string, init: { body: unknown }) => ({
     data: init.body,
@@ -82,27 +43,7 @@ vi.mock("sonner", async (importOriginal) => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  recents.items = [];
-  recents.fail = false;
-  recents.gate = null;
 });
-
-/** A conversation as the recent list returns it: with the personal chat, or with an assistant of a space. */
-function conversation(id: string, name: string, withAssistant = false) {
-  const now = new Date().toISOString();
-  return {
-    id,
-    name,
-    created_at: now,
-    last_activity_at: now,
-    partner: withAssistant
-      ? { type: "assistant", id: "assistant-9", name: "Upphandlingsassistenten" }
-      : { type: "default-assistant", id: "personal-1", name: "Default" },
-    space: withAssistant
-      ? { id: "space-1", name: "Upphandling", personal: false, organization: false }
-      : { id: "personal-space", name: "Personligt", personal: true, organization: false }
-  };
-}
 
 // The backend names the personal space's default assistant "Default"; the
 // chat never shows that name (UX review C1).
@@ -161,104 +102,39 @@ function layOutConversation(width: number) {
   act(() => reportResize(region, { width, height: 600 }));
 }
 describe("ChatView start state", () => {
-  it("greets the user, offers the two latest conversations and three of their assistants", async () => {
-    recents.items = [
-      conversation("c1", "Remissvar detaljplan"),
-      conversation("c2", "Granska förfrågningsunderlag", true),
-      conversation("c3", "Mötesanteckningar")
-    ];
+  it("greets the user and offers nothing but the composer", async () => {
+    api.GET.mockClear();
     renderInApp(<Harness partner={personal} />);
     expect(
       screen.getByRole("heading", { level: 1, name: /^God (morgon|dag|kväll), Anna$/ })
     ).toBeTruthy();
-
-    const keepGoing = await screen.findByRole("region", { name: "Fortsätt" });
-    const rows = within(keepGoing).getAllByRole("link");
-    // Two of the three, each opening where it lives, the one with an assistant saying whom it is with.
-    expect(rows.map((row) => row.getAttribute("href"))).toEqual([
-      "/spaces/personal/chat?session_id=c1",
-      "/spaces/space-1/chat?type=assistant&id=assistant-9&session_id=c2"
-    ]);
-    expect(within(rows[1]!).getByText(/Upphandlingsassistenten/)).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Prova att fråga" })).toBeNull();
-
-    const quickLinks = await screen.findByRole("region", { name: "Dina assistenter" });
-    const links = within(quickLinks).getAllByRole("link");
-    // Three of the four assistants, and the catalog.
-    expect(links.map((link) => link.textContent)).toEqual([
-      "Visa alla",
-      expect.stringContaining("Upphandlingsassistenten"),
-      expect.stringContaining("Bygglovsassistenten"),
-      expect.stringContaining("Skrivhjälpen")
-    ]);
-    expect(
-      within(quickLinks)
-        .getByRole("link", { name: /Upphandlingsassistenten/ })
-        .getAttribute("href")
-    ).toBe("/spaces/space-1/chat?type=assistant&id=assistant-9");
-  });
-
-  it("shows both lists together, so the one that arrives first is not pushed down by the other", async () => {
-    let release!: () => void;
-    recents.gate = new Promise<void>((resolve) => (release = resolve));
-    recents.items = [conversation("c1", "Remissvar detaljplan")];
-    renderInApp(<Harness partner={personal} />);
-    // The assistants are known, the conversations are not: neither list is shown yet.
-    await waitFor(() => expect(api.GET).toHaveBeenCalledWith("/api/v1/dashboard/"));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    expect(screen.queryByRole("region", { name: "Dina assistenter" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Fortsätt" })).toBeNull();
-
-    release();
-    await screen.findByRole("region", { name: "Fortsätt" });
-    expect(screen.getByRole("region", { name: "Dina assistenter" })).toBeTruthy();
-  });
-
-  it("keeps the assistants, and says nothing about history, when the conversations fail to load", async () => {
-    recents.fail = true;
-    renderInApp(<Harness partner={personal} />);
-    await screen.findByRole("region", { name: "Dina assistenter" });
-    expect(screen.queryByRole("region", { name: "Fortsätt" })).toBeNull();
+    // Recent conversations and other assistants are in the navigation: the start
+    // view lists neither and asks for neither.
+    expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
+    expect(screen.queryAllByRole("region")).toHaveLength(0);
+    const asked = api.GET.mock.calls.map(([path]) => path);
+    expect(asked).not.toContain("/api/v1/dashboard/");
+    expect(asked).not.toContain("/api/v1/conversations/recent/");
   });
 
   it("introduces other assistants by name and description", () => {
     renderInApp(<Harness partner={assistant} />);
     expect(screen.getByRole("heading", { level: 1, name: "Upphandlingsassistenten" })).toBeTruthy();
     expect(screen.getByText("Granskar upphandlingar mot LOU.")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Dina assistenter" })).toBeNull();
-  });
-
-  it("keeps the assistants of other spaces out of a space's own assistant", async () => {
-    api.GET.mockClear();
-    renderInApp(<Harness partner={{ ...personal, id: "space-default", personalSpace: false }} />);
-    expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
-    // The assistants of every shared space, and the user's conversations across them, are for the
-    // personal chat: neither list is asked for or shown.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
-    expect(api.GET).not.toHaveBeenCalledWith("/api/v1/dashboard/");
-    expect(api.GET).not.toHaveBeenCalledWith("/api/v1/conversations/recent/", expect.anything());
   });
 
   it("has no axe violations", async () => {
-    recents.items = [
-      conversation("c1", "Remissvar detaljplan"),
-      conversation("c2", "Mötesanteckningar", true)
-    ];
     const { container } = renderInApp(<Harness partner={personal} />);
-    await screen.findByRole("region", { name: "Fortsätt" });
-    await screen.findByRole("region", { name: "Dina assistenter" });
     await expectNoAxeViolations(container);
   });
 });
 
 describe("ChatView start state where the composer is docked: phones and touch screens (decisions 5 and 8)", () => {
-  const follows = (later: Node, earlier: Node) =>
-    Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+  /** The centred column of the start state: the greeting and, where it is not docked, the composer. */
+  const startColumn = () => screen.getByRole("heading", { level: 1 }).closest(".\\@container");
 
   it.each<Parameters<typeof setViewport>[0]>([
     "phone",
@@ -267,37 +143,23 @@ describe("ChatView start state where the composer is docked: phones and touch sc
     { width: 844, height: 390, pointer: "coarse" },
     // A desktop window narrowed to a phone's width.
     { width: 600, height: 800, pointer: "fine" }
-  ])(
-    "docks the composer from the first frame, under the greeting, conversations and assistants (%o)",
-    async (viewport) => {
-      setViewport(viewport);
-      recents.items = [conversation("c1", "Remissvar detaljplan")];
-      renderInApp(<Harness partner={personal} />);
-      const quickLinks = await screen.findByRole("region", { name: "Dina assistenter" });
-      const keepGoing = screen.getByRole("region", { name: "Fortsätt" });
-      // One composer; read after everything it docks under.
-      const textarea = screen.getByRole("textbox", { name: "Fråga Personlig assistent" });
-      expect(follows(textarea, quickLinks)).toBe(true);
-      expect(follows(quickLinks, keepGoing)).toBe(true);
-      // The greeting and the lists start at the top, not centred above the dock.
-      const column = screen.getByRole("heading", { level: 1 }).closest(".\\@container");
-      expect(column?.className).not.toContain("my-auto");
-    }
-  );
+  ])("docks the composer from the first frame, outside the centred greeting (%o)", (viewport) => {
+    setViewport(viewport);
+    renderInApp(<Harness partner={personal} />);
+    // One composer, and not in the greeting's column.
+    const textarea = screen.getByRole("textbox", { name: "Fråga Personlig assistent" });
+    expect(startColumn()?.contains(textarea)).toBe(false);
+  });
 
   it.each<Parameters<typeof setViewport>[0]>([
     "desktop",
     // Below an upright iPad's width a touch screen keeps the phone's 640px rule.
     { width: 700, height: 1000, pointer: "coarse" }
-  ])("keeps the composer centred under the greeting, above the lists (%o)", async (viewport) => {
+  ])("keeps the composer centred under the greeting (%o)", (viewport) => {
     setViewport(viewport);
-    recents.items = [conversation("c1", "Remissvar detaljplan")];
     renderInApp(<Harness partner={personal} />);
-    const keepGoing = await screen.findByRole("region", { name: "Fortsätt" });
     const textarea = screen.getByRole("textbox", { name: "Fråga Personlig assistent" });
-    expect(follows(keepGoing, textarea)).toBe(true);
-    const column = screen.getByRole("heading", { level: 1 }).closest(".\\@container");
-    expect(column?.className).toContain("sm:my-auto");
+    expect(startColumn()?.contains(textarea)).toBe(true);
   });
 
   it("has no line on data handling under the centred start composer", () => {

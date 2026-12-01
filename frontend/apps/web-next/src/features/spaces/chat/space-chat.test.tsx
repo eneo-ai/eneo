@@ -198,8 +198,6 @@ describe("SpaceChat", () => {
     let configurationReads = 0;
     const requests: { signal: AbortSignal; resolve: (data: unknown) => void }[] = [];
     api.GET.mockImplementation(async (path: string) => {
-      if (path === "/api/v1/dashboard/")
-        return { data: { spaces: { items: [] } }, response: new Response() };
       if (path.endsWith("/skills/configuration/")) {
         configurationReads++;
         return {
