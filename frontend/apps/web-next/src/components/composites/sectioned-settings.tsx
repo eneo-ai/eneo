@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { IndexGroup, IndexRow } from "./index-rows";
 import { inPlaceLink } from "./in-place-link";
 import { SaveStatusIndicator } from "./save-status";
+import { useSectionInView } from "./section-in-view";
 
 export type SettingsSection = {
   id: string;
@@ -329,29 +330,10 @@ function SettingsLayout({
   notice,
   views
 }: Omit<SectionedSettingsProps, "phone"> & { views?: PhoneViews }) {
-  const [activeId, setActiveId] = useState(sections[0]?.id ?? "");
-  const sectionIds = sections.map((section) => section.id).join(",");
+  const [activeId, pickSection] = useSectionInView(sections.map((section) => section.id));
   const visibleActiveId = sections.some((section) => section.id === activeId)
     ? activeId
     : (sections[0]?.id ?? "");
-
-  useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActiveId(visible[0].target.id);
-      },
-      { rootMargin: "-128px 0px -55% 0px" }
-    );
-    for (const id of sectionIds.split(",")) {
-      const element = document.getElementById(id);
-      if (element) observer.observe(element);
-    }
-    return () => observer.disconnect();
-  }, [sectionIds]);
 
   // The header's height, for the anchors' scroll margin and the list's sticky
   // offset: taller with the strip below 1024 px than without it. A phone hides
@@ -480,7 +462,7 @@ function SettingsLayout({
           {header}
           <TabList
             value={visibleActiveId}
-            onChange={setActiveId}
+            onChange={pickSection}
             overflow="scroll"
             aria-label={navigationLabel}
             className="-mb-px lg:hidden"
@@ -543,7 +525,7 @@ function SettingsLayout({
                 icon={section.icon}
                 href={`#${section.id}`}
                 isSelected={section.id === visibleActiveId}
-                onClick={() => setActiveId(section.id)}
+                onClick={() => pickSection(section.id)}
               />
             ));
             return group.label ? (
