@@ -42,17 +42,27 @@ export function sectionInView(
  * The section to mark current among the sections with these ids, and `pick`,
  * for a section's link to call when it is used. The page is read once a frame
  * while it scrolls or resizes, so the mark follows the section at the header.
- * A picked section stays marked until a scroll puts another one there.
  *
  * The section the address's fragment names counts as picked too: on arrival
  * (a reload, a shared link) and when Back or Forward changes the fragment.
  * The section links are plain anchors, so the browser fires `hashchange` for
- * both a link and a move in history.
+ * both a link and a move in history. A fragment that names no section (Back
+ * to the address without one, a skip link) leaves nothing picked.
+ *
+ * A picked section stays marked until the person moves the page themselves
+ * (a wheel, a touch, a key, a press such as on the scrollbar) and that puts
+ * another section at the header. A scroll the page makes on its own does not
+ * drop it: the jump to a linked section can land in steps, and the header's
+ * measured height can move the sections once it has landed.
  */
 export function useSectionInView(ids: readonly string[]) {
   const [arrival] = useState(() => linkedSection(ids));
   const [current, setCurrent] = useState(arrival ?? ids[0] ?? "");
   const picked = useRef(arrival);
+  // Set by the person's own input, cleared by each pick: the press or key
+  // that uses a link comes just before the pick and is not a scroll by hand.
+  // It stays set after a look, as momentum keeps scrolling after a touch ends.
+  const movedByHand = useRef(false);
   const key = ids.join("\n");
 
   useEffect(() => {
@@ -62,9 +72,6 @@ export function useSectionInView(ids: readonly string[]) {
     const page = document.scrollingElement ?? document.documentElement;
     const root = scrollRoot(first) ?? page;
     let frame = 0;
-    // Only a scroll drops a pick: on arrival the page may reach the linked
-    // section a few frames after the sections are laid out.
-    let hasScrolled = false;
 
     const update = () => {
       frame = 0;
@@ -84,50 +91,61 @@ export function useSectionInView(ids: readonly string[]) {
         pixels(getComputedStyle(root).scrollPaddingTop) +
         pixels(getComputedStyle(firstShown).scrollMarginTop);
       const isAtEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
-      const next = sectionInView(
+      // Only a section on the page can stay marked as picked.
+      const live = shown.some((element) => element.id === picked.current) ? picked.current : null;
+      const inView = sectionInView(
         shown.map((element) => ({ id: element.id, top: element.getBoundingClientRect().top })),
         line,
         isAtEnd,
-        picked.current
+        live
       );
-      if (hasScrolled && next !== picked.current) picked.current = null;
-      hasScrolled = false;
+      let next = inView;
+      if (live !== null) {
+        if (movedByHand.current && inView !== live) picked.current = null;
+        else next = live;
+      }
       if (next !== undefined) setCurrent(next);
     };
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(update);
     };
-    const onScroll = () => {
-      hasScrolled = true;
-      schedule();
+    const onInput = () => {
+      movedByHand.current = true;
     };
-    // A fragment that names none of these sections (a skip link) changes nothing.
     const onHashChange = () => {
-      const id = linkedSection(sectionIds);
-      if (id === null) return;
-      picked.current = id;
-      setCurrent(id);
+      picked.current = linkedSection(sectionIds);
+      movedByHand.current = false;
+      schedule();
     };
 
     const target = root === page ? window : root;
-    target.addEventListener("scroll", onScroll, { passive: true });
+    target.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
     window.addEventListener("hashchange", onHashChange);
+    // Capture: the flag is set before a key or press handler below picks.
+    for (const type of BY_HAND) {
+      window.addEventListener(type, onInput, { capture: true, passive: true });
+    }
     schedule();
     return () => {
-      target.removeEventListener("scroll", onScroll);
+      target.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("hashchange", onHashChange);
+      for (const type of BY_HAND) window.removeEventListener(type, onInput, { capture: true });
       cancelAnimationFrame(frame);
     };
   }, [key]);
 
   const pick = (id: string) => {
     picked.current = id;
+    movedByHand.current = false;
     setCurrent(id);
   };
   return [current, pick] as const;
 }
+
+/** Input with which the person moves the page (the scrollbar takes a press). */
+const BY_HAND = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
 
 /** The section the address's fragment names, when it is one of these. */
 function linkedSection(ids: readonly string[]): string | null {

@@ -16,9 +16,10 @@ vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 afterEach(async () => {
   cleanup();
   vi.restoreAllMocks();
-  // jsdom follows a clicked link a task later: it lands before the address is
-  // reset, so the next test does not open on a section's fragment.
-  await new Promise((done) => setTimeout(done, 0));
+  // jsdom follows a clicked link a task later and fires its hashchange a task
+  // after that: both land before the address is reset, so the next test opens
+  // on no section's fragment and hears no change of it.
+  for (let task = 0; task < 2; task++) await new Promise((done) => setTimeout(done, 0));
   window.history.replaceState(null, "", "/");
 });
 
@@ -171,10 +172,12 @@ describe("SectionedSettings", () => {
     }
     let pageHeight = 3000;
     vi.spyOn(document.documentElement, "scrollHeight", "get").mockImplementation(() => pageHeight);
-    const scroll = async (next: Record<string, number>, { atEnd = false } = {}) => {
+    /** A scroll to these tops; `byHand`: the person's wheel moves the page, not the page itself. */
+    const scroll = async (next: Record<string, number>, { atEnd = false, byHand = false } = {}) => {
       Object.assign(tops, next);
       pageHeight = atEnd ? 0 : 3000;
       await act(async () => {
+        if (byHand) window.dispatchEvent(new WheelEvent("wheel"));
         window.dispatchEvent(new Event("scroll"));
         await new Promise((done) => requestAnimationFrame(done));
       });
@@ -205,51 +208,73 @@ describe("SectionedSettings", () => {
     expect(marked()).toEqual(["#security"]);
 
     // Scrolled back up by hand, the section at the header is marked.
-    await scroll({ general: -600, ai: -100, security: 300 });
+    await scroll({ general: -600, ai: -100, security: 300 }, { byHand: true });
     expect(marked()).toEqual(["#ai"]);
   });
 
-  it("marks the section the address names on arrival once the page has reached its end", async () => {
-    // A reload or a shared link to the last section.
+  it("keeps the section the address names marked while the page scrolls there on its own", async () => {
+    // A reload or a shared link: the page lands in steps, and once the header
+    // has been measured the section rests a little below the line.
+    window.history.replaceState(null, "", "/#ai");
+    renderInApp(
+      <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
+    );
+    const { scroll, marked } = layOutSections();
+
+    await scroll({ general: -200, ai: 300, security: 700 });
+    expect(marked()).toEqual(["#ai"]);
+    await scroll({ general: -480, ai: 20, security: 420 });
+    expect(marked()).toEqual(["#ai"]);
+  });
+
+  it("keeps a linked last section marked until the person scrolls another to the header", async () => {
     window.history.replaceState(null, "", "/#security");
     renderInApp(
       <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
     );
     const { scroll, marked } = layOutSections();
 
-    // Still at its top, the page marks the section there, and the link still counts.
-    await act(() => new Promise((done) => requestAnimationFrame(done)));
-    expect(marked()).toEqual(["#general"]);
+    // On its way to the page's end the page puts other sections at the header.
+    await scroll({ general: -300, ai: 200, security: 600 });
+    expect(marked()).toEqual(["#security"]);
     await scroll(END, { atEnd: true });
     expect(marked()).toEqual(["#security"]);
+    // A nudge that leaves the page at its end keeps it.
+    await scroll(END, { atEnd: true, byHand: true });
+    expect(marked()).toEqual(["#security"]);
 
-    // Scrolled back up by hand, the section at the header wins, at the end too.
+    // A key that scrolls AI to the header marks AI, and the page's end then holds no pick.
+    fireEvent.keyDown(document.body, { key: "PageUp" });
     await scroll({ general: -600, ai: -100, security: 300 });
     expect(marked()).toEqual(["#ai"]);
     await scroll(END, { atEnd: true });
     expect(marked()).toEqual(["#ai"]);
   });
 
-  it("marks the section Back or Forward names, and not for a fragment that names none", async () => {
+  it("marks the section Back or Forward names, and the one at the header for an address without", async () => {
     renderInApp(
       <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
     );
     const { scroll, marked } = layOutSections();
-    const moveTo = (hash: string) =>
-      act(() => {
-        window.history.pushState(null, "", `/${hash}`);
+    const moveTo = (url: string) =>
+      act(async () => {
+        window.history.pushState(null, "", url);
         window.dispatchEvent(new HashChangeEvent("hashchange"));
+        await new Promise((done) => requestAnimationFrame(done));
       });
 
     await scroll(END, { atEnd: true });
     expect(marked()).toEqual(["#ai"]);
-    // A skip link's target is not a section.
-    moveTo("#main-content");
-    expect(marked()).toEqual(["#ai"]);
-    moveTo("#security");
+    await moveTo("/#security");
     expect(marked()).toEqual(["#security"]);
     await scroll(END, { atEnd: true });
     expect(marked()).toEqual(["#security"]);
+    // Back to the address without a fragment: the section at the header counts again.
+    await moveTo("/");
+    expect(marked()).toEqual(["#ai"]);
+    // A skip link's target is not a section.
+    await moveTo("/#main-content");
+    expect(marked()).toEqual(["#ai"]);
   });
 
   it("has no axe violations", async () => {
