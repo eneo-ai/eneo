@@ -42,11 +42,17 @@ export function sectionInView(
  * The section to mark current among the sections with these ids, and `pick`,
  * for a section's link to call when it is used. The page is read once a frame
  * while it scrolls or resizes, so the mark follows the section at the header.
- * A picked section stays marked until the page puts another one there.
+ * A picked section stays marked until a scroll puts another one there.
+ *
+ * The section the address's fragment names counts as picked too: on arrival
+ * (a reload, a shared link) and when Back or Forward changes the fragment.
+ * The section links are plain anchors, so the browser fires `hashchange` for
+ * both a link and a move in history.
  */
 export function useSectionInView(ids: readonly string[]) {
-  const [current, setCurrent] = useState(ids[0] ?? "");
-  const picked = useRef<string | null>(null);
+  const [arrival] = useState(() => linkedSection(ids));
+  const [current, setCurrent] = useState(arrival ?? ids[0] ?? "");
+  const picked = useRef(arrival);
   const key = ids.join("\n");
 
   useEffect(() => {
@@ -56,6 +62,9 @@ export function useSectionInView(ids: readonly string[]) {
     const page = document.scrollingElement ?? document.documentElement;
     const root = scrollRoot(first) ?? page;
     let frame = 0;
+    // Only a scroll drops a pick: on arrival the page may reach the linked
+    // section a few frames after the sections are laid out.
+    let hasScrolled = false;
 
     const update = () => {
       frame = 0;
@@ -81,20 +90,34 @@ export function useSectionInView(ids: readonly string[]) {
         isAtEnd,
         picked.current
       );
-      if (next !== picked.current) picked.current = null;
+      if (hasScrolled && next !== picked.current) picked.current = null;
+      hasScrolled = false;
       if (next !== undefined) setCurrent(next);
     };
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(update);
     };
+    const onScroll = () => {
+      hasScrolled = true;
+      schedule();
+    };
+    // A fragment that names none of these sections (a skip link) changes nothing.
+    const onHashChange = () => {
+      const id = linkedSection(sectionIds);
+      if (id === null) return;
+      picked.current = id;
+      setCurrent(id);
+    };
 
     const target = root === page ? window : root;
-    target.addEventListener("scroll", schedule, { passive: true });
+    target.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", schedule);
+    window.addEventListener("hashchange", onHashChange);
     schedule();
     return () => {
-      target.removeEventListener("scroll", schedule);
+      target.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("hashchange", onHashChange);
       cancelAnimationFrame(frame);
     };
   }, [key]);
@@ -104,6 +127,12 @@ export function useSectionInView(ids: readonly string[]) {
     setCurrent(id);
   };
   return [current, pick] as const;
+}
+
+/** The section the address's fragment names, when it is one of these. */
+function linkedSection(ids: readonly string[]): string | null {
+  const id = window.location.hash.slice(1);
+  return ids.includes(id) ? id : null;
 }
 
 /** The nearest ancestor that scrolls (the app's page panel), if any. */
