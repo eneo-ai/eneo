@@ -67,6 +67,11 @@ type SectionedSettingsProps = {
    * header's content, the pages' shared column, instead of centring.
    */
   isFramed?: boolean;
+  /**
+   * About the whole resource rather than one section: above the sections, on the form's
+   * column, and on a phone above its index and every section, so no view leaves it out.
+   */
+  notice?: ReactNode;
 };
 
 /**
@@ -321,6 +326,7 @@ function SettingsLayout({
   navigationLabel,
   sections,
   isFramed = false,
+  notice,
   views
 }: Omit<SectionedSettingsProps, "phone"> & { views?: PhoneViews }) {
   const [activeId, setActiveId] = useState(sections[0]?.id ?? "");
@@ -491,6 +497,18 @@ function SettingsLayout({
           </TabList>
         </div>
       </header>
+      {notice ? (
+        // The rail's column stays empty beside it, so it starts on the form's line.
+        <div
+          className={cn(
+            "w-full px-6 pt-8 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-x-8",
+            width,
+            views && "phone:px-4 phone:pt-4"
+          )}
+        >
+          <div className="max-w-4xl min-w-0 lg:col-start-2">{notice}</div>
+        </div>
+      ) : null}
       {views ? (
         <PhoneIndex
           label={navigationLabel}

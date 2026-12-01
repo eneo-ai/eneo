@@ -17,6 +17,7 @@ import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import type { Schema } from "@/lib/api/models";
 import { useAppContext } from "@/components/providers/app-context";
+import { GroupChatDeprecationBanner } from "@/features/group-chats/deprecation-notice";
 import { markJustCreated } from "@/features/spaces/just-created";
 import { createWithUniqueName } from "@/features/spaces/unique-name";
 import { useSpace } from "@/features/spaces/use-space";
@@ -210,12 +211,14 @@ export function CreateChatAppMenu({
           content={
             dialog === "group-chat" ? (
               <LayoutContent>
+                {/* The dialog's title takes the focus on open, so the notice is read before the name. */}
                 <form
                   id={groupFormId}
                   onSubmit={submitGroupChat}
                   noValidate
                   className="flex flex-col gap-4"
                 >
+                  <GroupChatDeprecationBanner />
                   <FormLayout defaultOptionality="required">
                     <TextInput
                       ref={groupNameRef}

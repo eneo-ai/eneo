@@ -2,6 +2,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { getEneo } from "$lib/core/Eneo";
+  import GroupChatDeprecationNotice from "$lib/features/group-chats/components/GroupChatDeprecationNotice.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
   import TemplateCreateDialog from "$lib/features/templates/components/TemplateCreateDialog.svelte";
   import { getTemplateController } from "$lib/features/templates/TemplateController";
@@ -37,6 +38,7 @@
   const showCreateGroupChatDialog = writable(false);
 
   let newGroupChatName = $state("");
+  let newGroupChatNameInput = $state<HTMLInputElement | null>(null);
   let openGroupChatAfterCreation = $state(true);
 
   async function createNewGroupChat() {
@@ -87,7 +89,15 @@
 </div>
 
 <Dialog.Root bind:open={$showCreateGroupChatDialog}>
-  <Dialog.Content class={dialogLayout.content("dynamic")} closeLabel={m.close()}>
+  <Dialog.Content
+    class={dialogLayout.content("dynamic")}
+    closeLabel={m.close()}
+    onOpenAutoFocus={(event) => {
+      // The notice's guide link comes first in the dialog; the name still takes the focus.
+      event.preventDefault();
+      newGroupChatNameInput?.focus();
+    }}
+  >
     <div class={dialogLayout.body}>
       <div class={[dialogLayout.section, "relative mt-2 -mb-0.5"]}>
         <div class=" border-default flex w-full flex-col px-10 pt-12 pb-10">
@@ -97,6 +107,9 @@
           <Dialog.Description class="text-secondary max-w-[60ch] pr-36 pl-4">
             {m.group_chats_intro_text()}
           </Dialog.Description>
+          <div class="mt-6 max-w-[60ch] px-4">
+            <GroupChatDeprecationNotice />
+          </div>
           <!-- <div class="h-8"></div> -->
           <div class=" border-dimmer mt-14 mb-4 border-t"></div>
           <div class="flex flex-col gap-1 pt-6 pb-4">
@@ -105,6 +118,7 @@
               <Field.Label for={`${uid}-name`} class="sr-only">{m.group_chat_name()}</Field.Label>
               <Input
                 id={`${uid}-name`}
+                bind:ref={newGroupChatNameInput}
                 bind:value={newGroupChatName}
                 class="!px-4 !py-6 !text-lg"
                 placeholder="{m.name()}..."

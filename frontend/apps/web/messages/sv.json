@@ -5925,5 +5925,9 @@
   "federation_admin_jit_on": "Nya konton skapas vid första inloggningen: personer i domänerna som saknar konto får ett om e-postadressen är verifierad.",
   "federation_admin_jit_off": "Nya konton skapas inte vid första inloggningen: bara personer som redan har ett konto kan logga in.",
   "federation_admin_jit_no_domains": "Nya konton skapas inte så länge listan är tom: bara personer som redan har ett konto kan logga in. Lägg till domäner för att skapa konton vid första inloggningen.",
-  "federation_admin_jit_link": "Ändra under {setting}"
+  "federation_admin_jit_link": "Ändra under {setting}",
+  "group_chat_deprecation_title": "Det finns ett nyare sätt: assistenter med specialister",
+  "group_chat_deprecation_body": "En assistent kan nu ta hjälp av andra assistenter som specialister och skriva ett samlat svar. Gruppchattar fungerar som tidigare, men får inga nya funktioner.",
+  "group_chat_deprecation_link": "Läs om specialister",
+  "group_chat_deprecation_line": "Gruppchattar ersätts av assistenter med specialister."
 }
