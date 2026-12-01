@@ -28,7 +28,7 @@ Each item can stop the backend from starting, stop sign-in or lose data:
 12. Run the sessions check against the 2.3 database: a session with both or neither of a user and an API key stops `db-init`. See [Web widgets](#widgets).
 13. Replace API keys that integrations or modules still use but that are listed as Expired, or that the unused-key policy will expire: they stop signing in at the first nightly run. See [API keys that should have expired](#api-keys-expire).
 14. Plan downtime for `db-init` in proportion to the size of `files` and `sessions`: migrations `202611241100` and `202611241200` lock each table while they check every row. See [Service keys own their files and conversations](#service-key-files).
-15. Plan downtime for `db-init` in proportion to the size of `info_blobs` and `jobs`: migrations `202611251000` to `202611251300` lock each table they change while they check every row. See [Resources and scheduled work no longer need a person](#creator-optional).
+15. Plan downtime for `db-init` in proportion to the size of `info_blobs` and `jobs`: migrations `202611251050` to `202611251300` lock each table they change while they check every row. See [Resources and scheduled work no longer need a person](#creator-optional).
 
 **Rolling back to 2.3:** restore the `pg_dump` backup taken before `db-init`, with a matching object storage snapshot. A schema downgrade stops at migration `202610291900` ("Cannot discard approved Skill reference history") once an approved Skill revision references another Skill. A downgrade never brings back emptied or deleted logs, cleared names or rewritten audit entries.
 
@@ -366,7 +366,7 @@ Migration `202611241000` creates `service_principals` and gives each existing se
 
 **Do:** stop every backend and worker before `db-init`, and plan downtime in proportion to the size of `files` and `sessions`. SQL of your own that reads `files.user_id` must read `files.owner_user_id`; SQL that inserts a service key into `api_keys_v2` must set `service_principal_id`; SQL that finds a service key's conversations must use `sessions.service_principal_id`.
 
-**Rollback:** `alembic downgrade 202611201305`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first.
+**Rollback:** `alembic downgrade 202612011000`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first.
 
 ### Resources and scheduled work no longer need a person [#creator-optional]
 
@@ -389,7 +389,7 @@ What changes in behavior:
 - Changing the metadata of an info blob no longer changes who created it.
 - A job that a service key or a space queues is not listed for any person.
 
-Migration `202611251000` changes `assistants`, `services`, `apps`, `input_fields` and `prompts`, and migration `202611251300` changes `groups`, `websites` and `info_blobs`: `user_id` may be empty and becomes empty when the person is removed, and `created_by_service_id` is added. Migration `202611251100` lets `jobs.user_id` be empty and adds `jobs.service_principal_id` and `jobs.api_key_id`. Migration `202611251200` does the same for `app_runs` with `app_runs.service_principal_id`. No row is rewritten and every existing row keeps its person, but each migration checks every row of its tables while they are locked. `info_blobs` is usually the largest.
+Migration `202611251050` changes `assistants`, `services`, `apps`, `input_fields` and `prompts`, and migration `202611251300` changes `groups`, `websites` and `info_blobs`: `user_id` may be empty and becomes empty when the person is removed, and `created_by_service_id` is added. Migration `202611251100` lets `jobs.user_id` be empty and adds `jobs.service_principal_id` and `jobs.api_key_id`. Migration `202611251200` does the same for `app_runs` with `app_runs.service_principal_id`. No row is rewritten and every existing row keeps its person, but each migration checks every row of its tables while they are locked. `info_blobs` is usually the largest.
 
 **Do:** stop every backend and worker before `db-init`, and plan downtime in proportion to the size of `info_blobs` and `jobs`. Deploy the backend and both frontends together: the web apps of this release show a resource without a creator, the older ones expect one. SQL of your own that reads `user_id` on these tables must accept `NULL`; a row a service key made has its creator in `created_by_service_id`, or for `jobs` and `app_runs` its owner in `service_principal_id`.
 

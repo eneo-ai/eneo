@@ -10,6 +10,7 @@ import {
   type ConversationSparse,
   type Assistant,
   type Conversation,
+  type GroupChat,
   type Eneo,
   type Paginated,
   type UploadedFile,
@@ -91,13 +92,18 @@ export type ToolCallOutcome = {
   isError: boolean;
 };
 
-export type ChatPartner = Assistant;
+export type ChatPartner = GroupChat | Assistant;
 type SparseCompletionModel = NonNullable<Assistant["completion_model"]>;
 
 export class ChatService {
   #chatPartner = $state<ChatPartner>() as ChatPartner; // Needs typecast to get rid of undefined
   partner = $derived(this.#chatPartner);
-  hasCompletionModel = $derived(this.#partnerEffectiveModel() !== undefined);
+  hasCompletionModel = $derived.by(() => {
+    const partner = this.#chatPartner;
+    if (!partner) return false;
+    if ("completion_model" in partner) return this.#partnerEffectiveModel() !== undefined;
+    return "tools" in partner && partner.tools?.assistants?.length > 0;
+  });
   #eneo: Eneo;
   #toolCallResultCache = new SvelteMap<string, Promise<ToolCallOutcome>>();
   currentConversation = $state<Conversation>(emptyConversation());
@@ -262,11 +268,12 @@ export class ChatService {
   #preflightGen = 0;
   // Resolution order for the active model's context window:
   //   1. preflight (server-resolved current model, set while composing)
-  //   2. the partner's own model — it is global and authoritative for the next
-  //      turn, so it must win over history (opening an old conversation must
-  //      reflect the model that will actually answer, i.e. what the picker
-  //      shows, not whatever model answered last time)
-  //   3. the most recent message's model, when the partner resolves no model
+  //   2. for a single assistant, the partner's own model — it is global and
+  //      authoritative for the next turn, so it must win over history (opening
+  //      an old conversation must reflect the model that will actually answer,
+  //      i.e. what the picker shows, not whatever model answered last time)
+  //   3. the most recent message's model — only meaningful for group chats,
+  //      where the active model varies per turn
   contextLimit = $derived<number>(
     this.pendingContextWindow ||
       this.#partnerModelTokenLimit() ||
@@ -277,7 +284,8 @@ export class ChatService {
   // The name of the model that will answer the next turn. Single source of
   // truth for any "active model" label (e.g. the context bar) so it can never
   // disagree with contextLimit — same precedence: live preflight, then the
-  // assistant's own (global) model, then the latest message's model.
+  // single assistant's own (global) model, then the latest message's model
+  // for group chats where the active model varies per turn.
   activeModelName = $derived<string>(
     this.pendingModelName || this.#partnerModelName() || this.#latestMessageModelName() || ""
   );
@@ -289,12 +297,14 @@ export class ChatService {
       this.contextTokens + this.pendingInputTokens + this.pendingFileTokens > this.contextLimit
   );
 
-  // The current partner's effective model. Mirrors backend governance
+  // The current partner's effective model — set only for single assistants
+  // (group chats carry no single model, so this is undefined and the caller
+  // falls back to the latest-message model). Mirrors backend governance
   // resolution: keep an allowed current model, otherwise use policy default,
   // then the first allowed model.
   #partnerEffectiveModel(): SparseCompletionModel | undefined {
     const partner = this.#chatPartner;
-    if (!partner) return undefined;
+    if (!partner || !("completion_model" in partner)) return undefined;
 
     return selectEffectiveChatModel(partner.completion_model, partner.effective_config);
   }
@@ -312,7 +322,7 @@ export class ChatService {
     conversation: Conversation = this.currentConversation
   ): boolean {
     if (conversation.id) return false;
-    if (!partner) return false;
+    if (!partner || !("completion_model" in partner)) return false;
 
     return (
       selectEffectiveChatModel(partner.completion_model, partner.effective_config) !== undefined
@@ -350,6 +360,10 @@ export class ChatService {
   #streamRef: ConversationMessage | null = null;
   #streamFlushInterval = 33; // ~30fps target, imperceptible delay but smoother rendering
   #streamGen = 0;
+  // The request of the answer being written. Leaving its conversation ends it:
+  // an answer that only streams a tool call (a document being written) sends
+  // no text for a long while, and would otherwise run on unseen.
+  #streamAbort: AbortController | null = null;
   #producerFlushThreshold = 2048; // Safety flush for background tabs or fast streams
 
   // Off for the widget, which reports a broken-off answer itself; the
@@ -388,6 +402,24 @@ export class ChatService {
       }
       this.#clearPreflight();
     });
+  }
+
+  /**
+   * Set by the conversation's view: holds a change of conversation back while
+   * something in the open one would be lost by it (unsaved edits to a
+   * document), until the reader has decided.
+   */
+  leaveGuard: ((leave: () => void) => void) | null = null;
+
+  /**
+   * Runs `leave`, which opens another conversation in place of this one, once
+   * this one may be left. For a change the reader asks for; one that has
+   * already happened elsewhere (a deleted conversation, another page) does
+   * not wait.
+   */
+  whenLeavable(leave: () => void) {
+    if (this.leaveGuard) this.leaveGuard(leave);
+    else leave();
   }
 
   newConversation() {
@@ -779,6 +811,7 @@ export class ChatService {
       this.#viewCallIds.clear();
       this.#partialInputs.clear();
       const streamGen = ++this.#streamGen;
+      this.#streamAbort = abortController ?? null;
       this.#activeDiagnosticsStreamGeneration = streamGen;
       let inrefBuffer = "";
       const isStale = () => this.#streamGen !== streamGen;
@@ -1219,6 +1252,7 @@ export class ChatService {
       } finally {
         stopMirroringUploads?.();
         if (this.#streamGen === streamGen) {
+          this.#streamAbort = null;
           flushReceivedContent();
           this.#activeDiagnosticsStreamGeneration = null;
           if (this.debugPanelOpen) {
@@ -1227,9 +1261,9 @@ export class ChatService {
         }
       }
 
-      if (this.#streamGen === streamGen) {
-        this.reloadHistory();
-      }
+      // Also for an answer whose conversation was left while it was written:
+      // that conversation is saved, and belongs in the list from then on.
+      this.reloadHistory();
 
       // The $effect in constructor now handles automatic token calculation
     }
@@ -1250,6 +1284,8 @@ export class ChatService {
   #resetConversationDiagnostics() {
     this.#finalizeStream();
     this.#streamGen += 1;
+    this.#streamAbort?.abort();
+    this.#streamAbort = null;
     this.#activeDiagnosticsStreamGeneration = null;
     this.setDebugPanelOpen(false);
     this.#pendingDiagnosticsMessageIds = [];
@@ -1392,31 +1428,40 @@ export const [getChatService, initChatService] = createClassContext("Chat servic
 function partnerRuntimeSignature(partner: ChatPartner | undefined) {
   if (!partner) return "";
 
-  const effectiveConfig = partner.effective_config;
+  if ("completion_model" in partner) {
+    const effectiveConfig = partner.effective_config;
+    return JSON.stringify({
+      id: partner.id,
+      type: partner.type,
+      name: partner.name,
+      completion_model_id: partner.completion_model?.id ?? null,
+      models_enforced: effectiveConfig?.models_enforced ?? false,
+      default_model_id: effectiveConfig?.default_model?.id ?? null,
+      locked_model_id: effectiveConfig?.locked_model?.id ?? null,
+      available_model_ids: effectiveConfig?.available_models.map((model) => model.id) ?? [],
+      // Include the MCP and prompt dimensions: a policy edit that touches only
+      // these (same id + model) must still replace the partner, or the composer
+      // keeps listing stale MCP servers / a stale enforced-prompt state.
+      mcp_enforced: effectiveConfig?.mcp_enforced ?? false,
+      available_mcp_server_ids:
+        effectiveConfig?.available_mcp_servers?.map((server) => server.id) ?? [],
+      default_disabled_mcp_server_ids: effectiveConfig?.default_disabled_mcp_server_ids ?? [],
+      enabled_capabilities: partner.enabled_capabilities ?? [],
+      available_capabilities: partner.available_capabilities ?? [],
+      effective_capabilities: effectiveConfig?.enabled_capabilities ?? [],
+      effective_capability_availability: effectiveConfig?.available_capabilities ?? [],
+      default_disabled_capabilities: effectiveConfig?.default_disabled_capabilities ?? [],
+      prompt_locked: effectiveConfig?.prompt_locked ?? false,
+      prompt_tokens: partner.model_info?.prompt_tokens ?? null,
+      attachment_ids: partner.attachments?.map((attachment) => attachment.id) ?? []
+    });
+  }
+
   return JSON.stringify({
     id: partner.id,
     type: partner.type,
     name: partner.name,
-    completion_model_id: partner.completion_model?.id ?? null,
-    models_enforced: effectiveConfig?.models_enforced ?? false,
-    default_model_id: effectiveConfig?.default_model?.id ?? null,
-    locked_model_id: effectiveConfig?.locked_model?.id ?? null,
-    available_model_ids: effectiveConfig?.available_models.map((model) => model.id) ?? [],
-    // Include the MCP and prompt dimensions: a policy edit that touches only
-    // these (same id + model) must still replace the partner, or the composer
-    // keeps listing stale MCP servers / a stale enforced-prompt state.
-    mcp_enforced: effectiveConfig?.mcp_enforced ?? false,
-    available_mcp_server_ids:
-      effectiveConfig?.available_mcp_servers?.map((server) => server.id) ?? [],
-    default_disabled_mcp_server_ids: effectiveConfig?.default_disabled_mcp_server_ids ?? [],
-    enabled_capabilities: partner.enabled_capabilities ?? [],
-    available_capabilities: partner.available_capabilities ?? [],
-    effective_capabilities: effectiveConfig?.enabled_capabilities ?? [],
-    effective_capability_availability: effectiveConfig?.available_capabilities ?? [],
-    default_disabled_capabilities: effectiveConfig?.default_disabled_capabilities ?? [],
-    prompt_locked: effectiveConfig?.prompt_locked ?? false,
-    prompt_tokens: partner.model_info?.prompt_tokens ?? null,
-    attachment_ids: partner.attachments?.map((attachment) => attachment.id) ?? []
+    assistant_ids: partner.tools?.assistants.map((assistant) => assistant.id) ?? []
   });
 }
 

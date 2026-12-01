@@ -12,7 +12,7 @@ No row is rewritten and every existing job keeps its person. The two checks
 and the two keys are validated, which reads ``jobs`` while it is locked.
 
 Revision ID: 202611251100
-Revises: 202611251000
+Revises: 202611251050
 Create Date: 2026-11-25 11:00:00.000000
 """
 
@@ -24,7 +24,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "202611251100"
-down_revision: str = "202611251000"
+down_revision: str = "202611251050"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
