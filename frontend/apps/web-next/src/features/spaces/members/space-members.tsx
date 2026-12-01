@@ -208,17 +208,17 @@ function MemberRow({ member }: { member: SpaceMember }) {
   const { updateRole, remove: removeMember } = useMembership({ kind: "member", member });
 
   return (
-    <div className="border-border flex items-center justify-between gap-4 border-b py-3">
-      <span className="flex min-w-0 items-center gap-3 text-sm">
-        <MembershipAvatar
-          name={member.username?.trim() || member.email}
-          memberId={member.id}
-          size={32}
-        />
-        <span className="truncate">
-          {member.email}
-          {isSelf ? ` (${t("you")})` : ""}
-        </span>
+    // The avatar is a sibling of the address, not around it: the role stays the address's
+    // next sibling, on its line.
+    <div className="border-border flex items-center gap-3 border-b py-3">
+      <MembershipAvatar
+        name={member.username?.trim() || member.email}
+        memberId={member.id}
+        size={32}
+      />
+      <span className="min-w-0 flex-1 truncate text-sm">
+        {member.email}
+        {isSelf ? ` (${t("you")})` : ""}
       </span>
       {can("edit", "member") && !isSelf ? (
         <div className="flex items-center gap-1">
@@ -411,9 +411,9 @@ function GroupMemberRow({ group }: { group: GroupMember }) {
   const { updateRole, remove: removeGroup } = useMembership({ kind: "group", group });
 
   return (
-    <div className="border-border flex items-center justify-between gap-4 border-b py-3">
-      <span className="flex min-w-0 items-center gap-3 text-sm">
-        <MembershipAvatar name={group.name} size={32} />
+    <div className="border-border flex items-center gap-3 border-b py-3">
+      <MembershipAvatar name={group.name} size={32} />
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-sm">
         <span className="font-medium">{group.name}</span>
         <span className="text-muted-foreground">
           {t("space_group_user_count", { count: group.user_count ?? 0 })}

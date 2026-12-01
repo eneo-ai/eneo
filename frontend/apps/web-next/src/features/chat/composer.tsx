@@ -259,9 +259,10 @@ export type ComposerProps = {
   quote?: ComposerQuote | null;
   variant?: "docked" | "start";
   /**
-   * No answer in the conversation yet (a phone's docked start composer): the
-   * line under the field, on checking an answer against its sources, has nothing
-   * to apply to and is left out, as under the centred start composer.
+   * No answer in the conversation yet (a phone's or tablet's docked start composer):
+   * the line under the field, on checking an answer against its sources, has nothing
+   * to apply to and is hidden. It keeps its room, so the field does not move when the
+   * first answer brings it in.
    */
   beforeAnswer?: boolean;
   textareaRef?: Ref<HTMLTextAreaElement>;
@@ -509,9 +510,17 @@ export function Composer({
         {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
       </span>
       {contextBar}
-      {/* Not on the start view (centred or docked): the greeting and the field are all it holds. */}
-      {variant === "start" || beforeAnswer ? null : (
-        <p className="text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs">
+      {/* Not shown on the start view, which holds the greeting and the field only. Under a
+          docked field (a phone, a tablet) it keeps its room there, so the field stays where
+          it is when the conversation starts and the line appears. */}
+      {variant === "start" ? null : (
+        <p
+          aria-hidden={beforeAnswer || undefined}
+          className={cn(
+            "text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs",
+            beforeAnswer && "invisible"
+          )}
+        >
           <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
           {t("chat_sovereignty_hint_full")}
         </p>

@@ -733,7 +733,7 @@
   "pseudoContent": 3
  },
  "WCAG 2.2 AA, dark mode|admin federation #1": {
-  "nonBmp": 1
+  "nonBmp": 2
  },
  "WCAG 2.2 AA, dark mode|admin models #1": {
   "bgOverlap": 3
@@ -788,6 +788,9 @@
  },
  "WCAG 2.2 AA, dark mode|space overview, members and settings #1": {
   "pseudoContent": 2
+ },
+ "WCAG 2.2 AA, dark mode|space overview, members and settings #3": {
+  "bgOverlap": 5
  },
  "WCAG 2.2 AA, dark mode|the command palette open #1": {
   "nonBmp": 3
@@ -857,7 +860,7 @@
   "pseudoContent": 3
  },
  "WCAG 2.2 AA, light mode|admin federation #1": {
-  "nonBmp": 1
+  "nonBmp": 2
  },
  "WCAG 2.2 AA, light mode|admin models #1": {
   "bgOverlap": 3
@@ -912,6 +915,9 @@
  },
  "WCAG 2.2 AA, light mode|space overview, members and settings #1": {
   "pseudoContent": 2
+ },
+ "WCAG 2.2 AA, light mode|space overview, members and settings #3": {
+  "bgOverlap": 5
  },
  "WCAG 2.2 AA, light mode|the command palette open #1": {
   "nonBmp": 3

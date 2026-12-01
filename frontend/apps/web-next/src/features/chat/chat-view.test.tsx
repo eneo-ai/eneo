@@ -300,10 +300,19 @@ describe("ChatView start state where the composer is docked: phones and touch sc
     expect(column?.className).toContain("sm:my-auto");
   });
 
-  it("has no line on data handling under the docked composer before the first answer", () => {
-    setViewport("phone");
+  it("has no line on data handling under the centred start composer", () => {
+    setViewport("desktop");
     renderInApp(<Harness partner={personal} />);
     expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
+  });
+
+  it("shows no line on data handling under the docked composer before the first answer", () => {
+    setViewport("phone");
+    renderInApp(<Harness partner={personal} />);
+    // Hidden, with its room kept: the field stays where it is once the answer brings the line in.
+    expect(screen.getByText(/Data behandlas inom er infrastruktur/).className).toContain(
+      "invisible"
+    );
   });
 
   it("keeps focus in the docked composer once a question is asked", async () => {

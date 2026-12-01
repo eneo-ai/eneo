@@ -278,9 +278,11 @@ describe("Composer", () => {
     ).toBeTruthy();
   });
 
-  it("leaves the note out before the first answer, where there is nothing to check yet", () => {
+  it("hides the note before the first answer but keeps its room, so the docked field stays put", () => {
     renderComposer({ beforeAnswer: true });
-    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
+    const note = screen.getByText(/Data behandlas inom er infrastruktur/);
+    expect(note.className).toContain("invisible");
+    expect(note.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("keeps the advice to check an answer on a phone", () => {
