@@ -8,7 +8,7 @@ Existing service keys get one principal per rotation chain, named after the
 first key in the chain. User keys are not touched.
 
 Revision ID: 202611241000
-Revises: 202611201305
+Revises: 202612011000
 Create Date: 2026-11-24 10:00:00.000000
 """
 
@@ -20,7 +20,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "202611241000"
-down_revision: str = "202611201305"
+down_revision: str = "202612011000"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

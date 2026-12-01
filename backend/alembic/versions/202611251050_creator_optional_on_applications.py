@@ -14,7 +14,7 @@ On ``assistants``, ``services``, ``apps``, ``input_fields`` and ``prompts``:
 No row is rewritten and every existing row keeps its creator. Each new key is
 validated, which reads its table while it is locked.
 
-Revision ID: 202611251000
+Revision ID: 202611251050
 Revises: 202611241200
 Create Date: 2026-11-25 10:00:00.000000
 """
@@ -26,7 +26,7 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "202611251000"
+revision: str = "202611251050"
 down_revision: str = "202611241200"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

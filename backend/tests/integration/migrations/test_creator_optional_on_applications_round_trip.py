@@ -14,7 +14,7 @@ from alembic.config import Config
 
 pytestmark = [pytest.mark.migration_isolation]
 
-REVISION = "202611251000"
+REVISION = "202611251050"
 PRE_REVISION = "202611241200"
 
 TABLES = ("assistants", "services", "apps", "input_fields", "prompts")

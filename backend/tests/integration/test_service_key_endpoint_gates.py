@@ -317,6 +317,12 @@ _CREATION_ENDPOINTS: list[tuple[str, str, dict | None]] = [
     ("POST", "/api/v1/services/", {"name": "x"}),
     # An icon records its uploader, which a service key does not have.
     ("POST", "/api/v1/icons/", None),
+    # A group chat records the person who made it.
+    (
+        "POST",
+        "/api/v1/spaces/{space_id}/applications/group-chats/",
+        {"name": "x"},
+    ),
     # A collection made through the legacy route is in no space.
     (
         "POST",

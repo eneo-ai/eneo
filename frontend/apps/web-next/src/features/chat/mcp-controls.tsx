@@ -78,7 +78,8 @@ export function mcpConversationOptions({
   capabilities,
   disabledServerIds,
   hasSpecialists = false,
-  autoAcceptTools
+  autoAcceptTools,
+  supportsToolApproval
 }: {
   hasSpecialists?: boolean;
   servers: McpServerSummary[];
@@ -86,13 +87,17 @@ export function mcpConversationOptions({
   capabilities: ChatCapability[];
   disabledServerIds: Set<string>;
   autoAcceptTools: boolean;
+  /** False for a group chat: the backend refuses an approval request there. */
+  supportsToolApproval: boolean;
 }): Pick<ConversationBody, "require_tool_approval" | "disabled_mcp_server_ids"> {
   const disabledIds = [...disabledServerIds].filter((id) =>
     servers.some((server) => server.id === id)
   );
   return {
     require_tool_approval:
-      (servers.length + capabilities.length > 0 || hasSpecialists) && !autoAcceptTools
+      supportsToolApproval &&
+      (servers.length + capabilities.length > 0 || hasSpecialists) &&
+      !autoAcceptTools
         ? true
         : undefined,
     disabled_mcp_server_ids: disabledIds.length > 0 ? disabledIds : undefined
