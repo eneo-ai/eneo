@@ -7,6 +7,7 @@ helper-run conversation does not exist (404).
 """
 
 import re
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -330,3 +331,38 @@ async def test_the_owners_api_key_acts_as_the_owner(
     assert await _stored(db_container, session_id) == ("by key", 1)
     assert (await client.delete(url, headers=key)).status_code == 204
     assert await _stored(db_container, session_id) is None
+
+
+async def test_a_service_key_reaches_a_group_chats_conversations(
+    client, owner_token
+) -> None:
+    """A service key's group chat conversations belong to its principal, like
+    its other conversations: listing them asks for nobody's person."""
+    space_id = await _space(client, owner_token)
+    group_chat_id = await _group_chat(client, owner_token, space_id)
+    created = await client.post(
+        "/api/v1/api-keys",
+        json={
+            "name": f"svc-{uuid4().hex[:6]}",
+            "key_type": "sk_",
+            # An editor in the space: the group chat here is not published.
+            "permission": "write",
+            "scope_type": "tenant",
+            "ownership": "service",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        },
+        headers=_auth(owner_token),
+    )
+    assert created.status_code == 201, created.text
+    key = {"X-API-Key": created.json()["secret"]}
+
+    listed = await client.get(
+        "/api/v1/conversations/",
+        params={"group_chat_id": str(group_chat_id)},
+        headers=key,
+    )
+    group_chat = await client.get(f"/api/v1/group-chats/{group_chat_id}/", headers=key)
+
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"] == []
+    assert group_chat.status_code == 200, group_chat.text
