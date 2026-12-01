@@ -46,12 +46,12 @@ def conversation_retention_policy(
 
 
 def conversation_text_retention_days() -> ColumnElement[int | None]:
-    """Names and feedback follow their conversation's current policy.
+    """Names and feedback of an assistant conversation follow its current policy.
 
-    Former groups keep their shortest member period. Their members are now
-    specialists and the migration marker survives also on already-migrated
-    databases. Resolve inherited periods at read/removal time, just like turns;
-    copying a period into the migrated assistant would freeze the space default.
+    An assistant converted from a group chat keeps the group's rule: the
+    shortest period of its former members, which are now its specialists.
+    Resolve inherited periods at read/removal time, just like turns; copying a
+    period into the converted assistant would freeze the space default.
     The marker belongs to an assistant and also affects its new conversations.
     Retire it only after the marked assistants have an equivalent retention
     policy or their owner has deliberately adopted the ordinary policy.

@@ -2,7 +2,7 @@ import type { UIMessage } from "ai";
 import type { Schema } from "@/lib/api/models";
 
 /** Chat partner discriminator; mirrors the Svelte app's URL contract. */
-export type ChatPartnerType = "default-assistant" | "assistant";
+export type ChatPartnerType = "default-assistant" | "assistant" | "group-chat";
 
 /** A knowledge source attached to a partner (collection or crawled website). */
 export type KnowledgeOrigin = { id: string; name: string; kind: "collection" | "website" };
@@ -25,6 +25,12 @@ export type ChatPartner = {
      */
     supports_tool_calling?: boolean | null;
   } | null;
+  /** Group chats: assistants available for @mentions. */
+  mentionableAssistants?: { id: string; handle: string }[];
+  /** Group chats: how many assistants take part (none: nobody can answer). */
+  assistantCount?: number;
+  /** Group chats: label which assistant answered. */
+  showResponseLabel?: boolean;
   /** MCP servers that can be toggled for this partner when no policy overrides them. */
   mcpServers?: Schema<"MCPServerPublicDict">[];
   hasSpecialists?: boolean;
@@ -37,7 +43,7 @@ export type ChatPartner = {
   /** Invalidate estimates when this partner's saved context configuration changes. */
   preflightRevision?: string;
   permissions?: Schema<"AssistantPublic">["permissions"];
-  /** Short description shown on the start screen (assistants). */
+  /** Short description shown on the start screen (assistants, group chats). */
   description?: string | null;
   /** Uploaded icon id (tile image), when the partner has one. */
   iconId?: string | null;
@@ -76,7 +82,10 @@ export type SessionData = {
   files: Schema<"FilePublic">[];
   web_search_references: { id: string; title: string; url: string }[];
   mcp_tool_references?: Schema<"McpToolReferencePublic">[];
-  /** The assistant that authored the answer, including directed and historical replies. */
+  /**
+   * The assistant that authored the answer: a group chat's member, or an
+   * assistant's directed and historical replies (null = none / clarification).
+   */
   answering_assistant?: { id: string; handle: string } | null;
   /** Absent for a turn that stated nothing. */
   stated_context?: StatedContext | null;
@@ -180,7 +189,7 @@ export type EneoMessageMetadata = {
   mcpToolReferences?: Schema<"McpToolReferencePublic">[];
   tokens?: { prompt?: number | null; completion?: number | null };
   completionModel?: CompletionModelInfo | null;
-  /** The assistant the backend names as the answerer, when it names one. */
+  /** The assistant the backend names as the answerer (a group chat's member), when it names one. */
   answeringAssistant?: { id: string; handle: string } | null;
   /** When the message was created (ISO 8601), for the timestamp under answers. */
   createdAt?: string | null;
@@ -197,7 +206,9 @@ export type ConversationBody = {
   question: string;
   session_id?: string | null;
   assistant_id?: string | null;
+  group_chat_id?: string | null;
   files: { id: string }[];
+  tools?: { assistants: { id: string; handle: string }[] } | null;
   stream: true;
   disabled_capabilities?: Schema<"ConversationRequest">["disabled_capabilities"];
   require_tool_approval?: boolean;

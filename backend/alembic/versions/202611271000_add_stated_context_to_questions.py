@@ -6,7 +6,7 @@ NULL: nothing is known about what their turns stated. Downgrade drops the
 column and the recorded values with it.
 
 Revision ID: 202611271000
-Revises: 202611251000
+Revises: 202612011000
 """
 
 from collections.abc import Sequence
@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic import op
 
 revision: str = "202611271000"
-down_revision: str | None = "202611251000"
+down_revision: str | None = "202612011000"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

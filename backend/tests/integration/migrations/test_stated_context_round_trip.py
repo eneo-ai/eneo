@@ -19,7 +19,7 @@ from eneo.database.tables.questions_table import Questions
 
 pytestmark = [pytest.mark.integration, pytest.mark.migration_isolation]
 
-PRE_REVISION = "202611251000"
+PRE_REVISION = "202612011000"
 REVISION = "202611271000"
 
 
