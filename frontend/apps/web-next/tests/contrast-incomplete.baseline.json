@@ -67,7 +67,7 @@
   "shortTextContent": 4
  },
  "ipad-dark|/spaces/$/assistants/$/edit": {
-  "bgOverlap": 17
+  "bgOverlap": 18
  },
  "ipad-dark|/spaces/$/assistants/$/widget": {
   "bgOverlap": 5,
@@ -75,6 +75,9 @@
  },
  "ipad-dark|/spaces/$/chat": {
   "bgOverlap": 2
+ },
+ "ipad-dark|/spaces/$/group-chats/$/edit": {
+  "bgOverlap": 4
  },
  "ipad-dark|/spaces/$/knowledge": {
   "bgOverlap": 10,
@@ -430,7 +433,7 @@
   "shortTextContent": 4
  },
  "ipad-light|/spaces/$/assistants/$/edit": {
-  "bgOverlap": 17
+  "bgOverlap": 18
  },
  "ipad-light|/spaces/$/assistants/$/widget": {
   "bgOverlap": 5,
@@ -438,6 +441,9 @@
  },
  "ipad-light|/spaces/$/chat": {
   "bgOverlap": 2
+ },
+ "ipad-light|/spaces/$/group-chats/$/edit": {
+  "bgOverlap": 4
  },
  "ipad-light|/spaces/$/knowledge": {
   "bgOverlap": 10,

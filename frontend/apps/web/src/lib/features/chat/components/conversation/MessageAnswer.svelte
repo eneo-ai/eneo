@@ -444,9 +444,15 @@
     )
   ]);
 
-  const answeringAssistants = $derived(
-    (message.tools?.assistants ?? []).filter((assistant) => assistant.id !== chat.partner.id)
-  );
+  // A group chat names the member that answered only when its editor turned
+  // response labels on. Elsewhere a label appears whenever an assistant other
+  // than the chat partner answered: a mention in the personal chat, or a
+  // member's reply kept by an assistant that was once a group chat.
+  const answeringAssistants = $derived.by(() => {
+    const partner = chat.partner;
+    if (partner.type === "group-chat" && !partner.show_response_label) return [];
+    return (message.tools?.assistants ?? []).filter((assistant) => assistant.id !== partner.id);
+  });
 </script>
 
 <div class="relative pt-4 text-lg">
