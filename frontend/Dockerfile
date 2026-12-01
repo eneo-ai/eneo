@@ -41,11 +41,14 @@ RUN bun run --filter @eneo/ui build && bun run --filter @eneo/web build
 # Required ENV vars, see README.md
 # ORIGIN, JWT_SECRET, PUBLIC_API_URL
 FROM node:22.23.5-bookworm-slim AS runner
-# The runtime only executes node. Drop the package managers, npm's and Debian's, with what only
-# they need: their fixes reach Debian before this base image, and would fail the release image
-# vulnerability gate. An upgrade here would run the outdated apt over the network instead.
+# The runtime only executes node. Debian's security fixes reach Debian before this base image,
+# and the release image vulnerability gate fails on every fix the image lacks: take them with an
+# upgrade first. Then drop the package managers, npm's and Debian's, with what only they need.
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
     /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* \
+    && apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/* \
     && apt-get purge -y --allow-remove-essential --auto-remove apt
 
 WORKDIR /app
