@@ -513,6 +513,7 @@ async def test_streaming_wrapper_cancels_pending_approval_ids():
     conversation_session = SimpleNamespace(
         id=uuid4(),
         user_id=uuid4(),
+        group_chat_id=None,
         assistant=SimpleNamespace(id=uuid4()),
         questions=[],
     )
@@ -654,6 +655,7 @@ async def test_generated_image_chunks_pass_through_tool_call_handling():
         session=SimpleNamespace(
             id=uuid4(),
             user_id=uuid4(),
+            group_chat_id=None,
             assistant=SimpleNamespace(id=uuid4()),
             questions=[],
         ),
@@ -712,6 +714,7 @@ async def test_adapter_events_without_text_reach_the_caller():
         session=SimpleNamespace(
             id=uuid4(),
             user_id=uuid4(),
+            group_chat_id=None,
             assistant=SimpleNamespace(id=uuid4()),
             questions=[],
         ),
@@ -797,6 +800,7 @@ def _conversation_session() -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid4(),
         user_id=uuid4(),
+        group_chat_id=None,
         assistant=SimpleNamespace(id=uuid4()),
         questions=[],
     )
@@ -1049,15 +1053,23 @@ async def test_a_streamed_turn_in_the_persons_conversation_can_ask_without_the_f
     "session",
     [
         None,
+        SimpleNamespace(
+            id=uuid4(),
+            user_id=uuid4(),
+            group_chat_id=uuid4(),
+            assistant=None,
+            questions=[],
+        ),
         # A widget visitor's or a service key's conversation has no person.
         SimpleNamespace(
             id=uuid4(),
             user_id=None,
+            group_chat_id=None,
             assistant=None,
             questions=[],
         ),
     ],
-    ids=["no conversation", "no person"],
+    ids=["no conversation", "group chat", "no person"],
 )
 async def test_a_turn_without_a_person_to_ask_gets_nothing_to_ask_with(session):
     kwargs = await _stream_kwargs(session)

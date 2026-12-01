@@ -102,7 +102,7 @@ def _response_codes(route: APIRoute) -> set[int]:
 def _declared_codes(route: APIRoute) -> set[int]:
     declared = _response_codes(route)
     if route.status_code is not None:
-        # FastAPI also documents the primary status, including errors on retired endpoints.
+        # FastAPI also documents the primary status, which can be an error.
         declared.add(route.status_code)
     return declared - _SUCCESS_AND_VALIDATION
 
@@ -275,7 +275,7 @@ def test_detects_positional_http_exception_status() -> None:
 def test_counts_the_primary_error_and_still_detects_an_undeclared_alternative() -> None:
     router = APIRouter()
 
-    @router.get("/retired", status_code=410)
+    @router.get("/gone", status_code=410)
     async def endpoint(missing: bool = False) -> None:
         if missing:
             raise HTTPException(status_code=404)

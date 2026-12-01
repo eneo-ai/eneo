@@ -50,23 +50,27 @@ the message array. `transport.ts` builds the body from the last user
 message's text parts (joined with `\n`) and the per-send options
 `sendMessage(…, { body })` provides.
 
-| Field                     | Type                  | Notes                                                              |
-| ------------------------- | --------------------- | ------------------------------------------------------------------ |
-| `question`                | `string`              | The user's text.                                                   |
-| `stream`                  | `true`                | Always `true` on this path.                                        |
-| `files`                   | `{ id: string }[]`    | Uploaded attachment ids (defaults to `[]`).                        |
-| `session_id`              | `string \| null`      | Continue a conversation.                                           |
-| `assistant_id`            | `string \| null`      | Start one with an assistant (also the personal/default assistant). |
-| `disabled_capabilities`   | `CapabilityPurpose[]` | Capabilities the user turned off for this message.                 |
-| `disabled_mcp_server_ids` | `string[]`            | MCP servers the user turned off; can never enable one.             |
-| `require_tool_approval`   | `boolean`             | Ask before running MCP tools. Requires `stream: true`.             |
+| Field                     | Type                                       | Notes                                                                                       |
+| ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `question`                | `string`                                   | The user's text.                                                                            |
+| `stream`                  | `true`                                     | Always `true` on this path.                                                                 |
+| `files`                   | `{ id: string }[]`                         | Uploaded attachment ids (defaults to `[]`).                                                 |
+| `session_id`              | `string \| null`                           | Continue a conversation.                                                                    |
+| `assistant_id`            | `string \| null`                           | Start one with an assistant (also the personal/default assistant).                          |
+| `group_chat_id`           | `string \| null`                           | Start one with a group chat.                                                                |
+| `tools`                   | `{ assistants: { id, handle }[] } \| null` | @mention of a group-chat member.                                                            |
+| `disabled_capabilities`   | `CapabilityPurpose[]`                      | Capabilities the user turned off for this message.                                          |
+| `disabled_mcp_server_ids` | `string[]`                                 | MCP servers the user turned off; can never enable one.                                      |
+| `require_tool_approval`   | `boolean`                                  | Ask before running MCP tools. Requires `stream: true`; rejected with `400` for group chats. |
 
-Exactly one of `session_id`, `assistant_id` identifies the target (backend
-`ConversationRequest`). The partner is always an assistant: the space's
-default assistant (`type=default-assistant`, the personal assistant in the
-personal space) or a named one (`type=assistant`). Group chats are retired;
-a chat link with `type=group-chat` is opened as the assistant with that id
-(`space-chat.client.tsx` rewrites the URL).
+Exactly one of `session_id`, `assistant_id`, `group_chat_id` identifies the
+target (backend `ConversationRequest`). The partner is the space's default
+assistant (`type=default-assistant`, the personal assistant in the personal
+space), a named assistant (`type=assistant`) or a group chat
+(`type=group-chat`). A group chat that was converted to an assistant keeps
+its id, so a `type=group-chat` link whose id names no group chat but an
+assistant in the space opens that assistant (`space-chat.client.tsx` rewrites
+the URL).
 
 ## Stream parts
 
@@ -98,7 +102,7 @@ transient, so it lands in `message.parts` (first part of every live answer).
     "files": [/* FilePublic[] — the question's uploaded attachments */],
     "web_search_references": [],
     "mcp_tool_references": [/* McpToolReferencePublic[] known at start (usually []) */],
-    "answering_assistant": { "id": "<uuid>", "handle": "…" } /* or null */
+    "answering_assistant": { "id": "<uuid>", "handle": "…" } /* group chat member; else null */
   }
 }
 ```
@@ -412,16 +416,17 @@ Approval is an Eneo flow over the open stream; the SDK's tool-approval
 machinery is not involved. `useChat` sees only `data-tool-approval` parts
 and ordinary tool parts.
 
-1. The request carries `require_tool_approval: true` (and `stream: true`).
-   A tool of Eneo's own servers that declares the MCP annotation
-   `destructiveHint: true` (the flow chat's run, review and publish tools)
-   is asked about in the person's own streamed conversation even without
-   the flag. Where nobody can be asked (no stream, a visitor) such a call is
-   not run: its tool part ends in `tool-output-error "denied"` and the model
-   is told why (`reason: "confirmation_unavailable"`). A call also ends that
-   way, with `reason: "shared_call_id"`, when the model gave its call id to
-   more than one call and a call under that id needs a decision, which names
-   a call only by its id.
+1. The request carries `require_tool_approval: true` (and `stream: true`;
+   group chats are rejected with `400`). A tool of Eneo's own servers that
+   declares the MCP annotation `destructiveHint: true` (the flow chat's run,
+   review and publish tools) is asked about in the person's own streamed
+   conversation even without the flag. Where nobody can be asked (no stream,
+   a group chat, a visitor) such a call is not run: its tool part ends in
+   `tool-output-error "denied"` and the model is told why
+   (`reason: "confirmation_unavailable"`). A call also ends that way, with
+   `reason: "shared_call_id"`, when the model gave its call id to more than
+   one call and a call under that id needs a decision, which names a call
+   only by its id.
 2. When the model calls MCP tools that need approval the backend registers
    an `approval_id` (uuid, Redis, TTL `mcp_tool_approval_ttl_seconds`, 305 s
    by default) and emits `data-tool-approval` with `status: "pending"`,
@@ -459,8 +464,9 @@ Several approvals can occur in one turn (one part each, distinct ids).
 
 An assistant may end a turn by asking the person one question (the
 backend's built-in `eneo_ask_user` function tool, offered when the request
-carries `allow_questions: true`; ignored without streaming). The question
-is an ordinary tool part, so no new part type is involved:
+carries `allow_questions: true`; ignored for group chats and without
+streaming). The question is an ordinary tool part, so no new part type is
+involved:
 
 - `toolName: "ask_user"`, `providerMetadata.eneo.server_name: "questions"`,
   `is_internal: true`, `result_status: "succeeded"` and

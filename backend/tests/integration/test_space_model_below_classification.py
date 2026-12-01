@@ -48,6 +48,7 @@ async def _token(db_container, admin_user) -> str:
                 permissions=[
                     Permission.ASSISTANTS,
                     Permission.APPS,
+                    Permission.GROUP_CHATS,
                     Permission.SHARED_SPACES,
                 ],
                 tenant_id=admin_user.tenant_id,
@@ -213,6 +214,15 @@ async def test_unrelated_saves_keep_the_space_model_link(
             201,
         ),
         (
+            "create a group chat",
+            client.post(
+                f"/api/v1/spaces/{setup.space_id}/applications/group-chats/",
+                json={"name": "a group chat"},
+                headers=setup.headers,
+            ),
+            201,
+        ),
+        (
             "rename the space",
             client.patch(
                 f"/api/v1/spaces/{setup.space_id}/",
@@ -235,6 +245,7 @@ async def test_unrelated_saves_keep_the_space_model_link(
         "assistant_updated",
         "assistant_created",
         "app_created",
+        "group_chat_created",
         "space_updated",
     ]
 

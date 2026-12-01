@@ -630,6 +630,7 @@ function AssistantMessage({
   message,
   assistant,
   isStreaming,
+  showResponseLabel,
   liveAnswering,
   knowledge,
   durations,
@@ -646,6 +647,7 @@ function AssistantMessage({
   message: EneoUIMessage;
   assistant: AssistantIdentity;
   isStreaming: boolean;
+  showResponseLabel: boolean | undefined;
   liveAnswering: { id: string; handle: string } | null;
   knowledge: KnowledgeOrigin[];
   durations: TurnDurations | null;
@@ -691,6 +693,9 @@ function AssistantMessage({
     message.metadata?.answeringAssistant ??
     answeringAssistantFromParts(message.parts) ??
     (isStreaming ? liveAnswering : null);
+  // A group chat names the member that answered by its own setting; an
+  // assistant names another assistant (a specialist) that wrote the answer.
+  const labelled = showResponseLabel ?? (!!answering && answering.id !== assistant.id);
   const mcpReferences = mcpReferencesFromParts(message.parts, message.metadata?.mcpToolReferences);
   const activity = useMemo(
     () =>
@@ -724,7 +729,7 @@ function AssistantMessage({
         <AssistantName
           assistant={assistant}
           model={modelName(message)}
-          handle={answering && answering.id !== assistant.id ? answering.handle : null}
+          handle={labelled && answering ? answering.handle : null}
         />
       }
       className="w-full"
@@ -822,6 +827,7 @@ export function ChatMessage({
   message,
   assistant,
   isStreaming = false,
+  showResponseLabel,
   liveAnswering = null,
   knowledge = NO_KNOWLEDGE,
   durations = null,
@@ -840,6 +846,11 @@ export function ChatMessage({
   message: EneoUIMessage;
   assistant: AssistantIdentity;
   isStreaming?: boolean;
+  /**
+   * Group chats: whether an answer names the member that wrote it. Unset for
+   * an assistant, whose answer names a specialist that wrote it.
+   */
+  showResponseLabel?: boolean;
   liveAnswering?: { id: string; handle: string } | null;
   knowledge?: KnowledgeOrigin[];
   durations?: TurnDurations | null;
@@ -879,6 +890,7 @@ export function ChatMessage({
       message={message}
       assistant={assistant}
       isStreaming={isStreaming}
+      showResponseLabel={showResponseLabel}
       liveAnswering={liveAnswering}
       knowledge={knowledge}
       durations={durations}

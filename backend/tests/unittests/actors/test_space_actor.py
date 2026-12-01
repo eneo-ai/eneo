@@ -86,6 +86,7 @@ class MockSpaceRole:
 
 class MockPermission:
     ASSISTANTS = "assistants"
+    GROUP_CHATS = "group_chats"
     COLLECTIONS = "collections"
     WEBSITES = "websites"
     SERVICES = "services"
@@ -297,7 +298,7 @@ def test_shared_assistant_insights_require_role_and_enabled_resource(
     shared_space.assistants = [assistant]
     actor = _actor(user, shared_space)
 
-    # Migrated groups are ordinary assistants, including for historical insights.
+    # A converted group chat is an ordinary assistant, also for its insights.
     assistant.metadata_json = {"migrated_from_group_chat": True}
     assert actor.can_read_assistants() is assistant_access
     assert actor.can_access_insight_assistant(assistant=assistant) is can_view_insights

@@ -131,6 +131,7 @@ flowchart TB
 | [Icons](#icons) | Icon API consumers, multi-tenant administrators | Deploy backend and both frontends together |
 | The audit action `user_access_token_issued` records each token the operator takes for a user with the super API key, always and before the token is issued | Clients with a fixed list of audit actions | Accept the new value |
 | [API keys that should have expired stop working](#api-keys-expire) | Integrations and modules with API keys; tenants with the unused-key policy | Replace the keys; check the policy's days. Not applied yet: the nightly maintenance's steps for expiry, unused keys and rotation grace periods are not turned on; this applies once they are |
+| Group chats are deprecated in favour of assistants with specialists. Their endpoints and the `group_chat_id` inputs keep working and are marked deprecated in the OpenAPI specification, so a generated client can flag them | Group chat API consumers | Nothing; build new integrations on assistants with specialists, see [Group chats](/docs/api#group-chats-deprecated) |
 
 ### Retention, logs and storage [#retention-logs-storage]
 

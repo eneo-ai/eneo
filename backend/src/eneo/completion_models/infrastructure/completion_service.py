@@ -1173,13 +1173,14 @@ class CompletionService:
                 pending_approval_ids: set[str] = set()
                 approval_context = None
                 # A person can be asked in this turn: it streams in their own
-                # conversation, not in a visitor's. A tool that requires
-                # confirmation is asked about here even when the request did
-                # not require approval, and refused elsewhere.
+                # conversation, not in a group chat or a visitor's. A tool that
+                # requires confirmation is asked about here even when the
+                # request did not require approval, and refused elsewhere.
                 can_ask = (
                     session is not None
                     and self.tenant is not None
                     and session.user_id is not None
+                    and session.group_chat_id is None
                 )
                 try:
                     if require_tool_approval or can_ask:

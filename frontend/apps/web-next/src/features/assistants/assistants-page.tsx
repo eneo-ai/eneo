@@ -85,7 +85,8 @@ export function AssistantsPage() {
   const sortPlugin = useTableSortable<ChatAppItem, "name" | "published">(sortConfig);
   const showStatus = !space.personal;
   const groupByStatus = can("publish", "assistant");
-  const canCreate = can("create", "assistant");
+  // The create control offers what may be created: assistants, group chats or both.
+  const canCreate = can("create", "assistant") || can("create", "group_chat");
 
   const columns: TableColumn<ChatAppItem>[] = [
     {

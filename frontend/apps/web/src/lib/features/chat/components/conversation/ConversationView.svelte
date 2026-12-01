@@ -18,6 +18,7 @@
   } from "$lib/features/file-preview/FilePreview.svelte";
   import { previewKindOf, type PreviewFile } from "$lib/features/file-preview/previewKind";
   import FilePreviewLayout from "$lib/features/file-preview/components/FilePreviewLayout.svelte";
+  import GroupChatDeprecationNotice from "$lib/features/group-chats/components/GroupChatDeprecationNotice.svelte";
   import { IconArrowDownToLine } from "@eneo/icons/arrow-down-to-line";
   import { Markdown } from "$lib/components/markdown/index.js";
   import Message from "./Message.svelte";
@@ -55,17 +56,24 @@
   const uploadGroups = $derived(conversationUploadGroups(chat.currentConversation.messages ?? []));
   const uploads = $derived(uploadGroups.flatMap((group) => group.files));
   const { user } = getAppContext();
+  // Only the people who can edit a group chat can act on the newer way;
+  // the same permission shows the page's Edit button.
+  const showGroupChatNotice = $derived(
+    chat.partner.type === "group-chat" && (chat.partner.permissions?.includes("edit") ?? false)
+  );
 
   // Validate uploads client-side against the backend's per-format size limits
   // (and the partner model's vision support) so oversized or unsupported files
   // are rejected instantly with a clear message instead of silently failing the
-  // server-side request. Images are also accepted when image generation is
-  // available: the model can hand them to the image tool as reference images
-  // even without seeing them itself.
+  // server-side request. Group-chat partners have no completion_model, so vision
+  // formats are simply omitted from the accepted set. Images are also accepted
+  // when image generation is available: the model can hand them to the image
+  // tool as reference images even without seeing them itself.
   const attachmentRules = getAttachmentRulesStore(
     toStore(() => {
       const partner = chat.partner;
-      const completion_model = partner?.completion_model ?? null;
+      const completion_model =
+        partner && "completion_model" in partner ? partner.completion_model : null;
       return {
         completion_model,
         acceptsImageAttachments:
@@ -348,6 +356,11 @@
         >
           {m.conversation_missing()}
         </p>
+      {/if}
+      {#if showGroupChatNotice}
+        <div class="shrink-0 px-4 pt-4 md:px-8 md:pt-8">
+          <GroupChatDeprecationNotice variant="line" class="mx-auto w-full max-w-[71ch]" />
+        </div>
       {/if}
       {#if chat.currentConversation.messages && chat.currentConversation.messages.length > 0}
         <div

@@ -23,6 +23,8 @@ export type Fixtures = {
   assistant: string;
   app: string;
   run: string;
+  groupChat: string;
+  groupChatName: string;
   website: string;
   collection: string;
   /** A published flow in `space`, and a finished run of it. */
@@ -123,8 +125,7 @@ export const ROUTES: Record<string, Entry> = {
   "/spaces/$/flows": { url: (f) => `${f.space}/flows` },
   "/spaces/$/flows/$": { url: (f) => `${f.space}/flows/${f.flow}` },
   "/spaces/$/flows/$/runs/$": { url: (f) => `${f.space}/flows/${f.flow}/runs/${f.flowRun}` },
-  // A group chat's old bookmark: the group became an assistant with the same id.
-  "/spaces/$/group-chats/$/edit": redirect("/spaces/$/assistants/$/edit"),
+  "/spaces/$/group-chats/$/edit": { url: (f) => `${f.space}/group-chats/${f.groupChat}/edit` },
   "/spaces/$/knowledge": { url: (f) => `${f.space}/knowledge` },
   "/spaces/$/knowledge/collections/$": {
     url: (f) => `${f.space}/knowledge/collections/${f.collection}`

@@ -320,7 +320,7 @@ class AssistantUpdatePublic(AssistantCreatePublic):
         description=(
             "A short description of the assistant. It is also the default "
             "description shown to an orchestrating assistant that consults this "
-            "one as a specialist."
+            "one as a specialist, and to a group chat that has it as a member."
         ),
         json_schema_extra={"example": "This is a helpful AI assistant"},
     )
@@ -512,7 +512,7 @@ class AssistantPublic(InDB, ResourcePermissionsMixin):
         description=(
             "A short description of the assistant. It is also the default "
             "description shown to an orchestrating assistant that consults this "
-            "one as a specialist."
+            "one as a specialist, and to a group chat that has it as a member."
         ),
         json_schema_extra={"example": "This is a helpful AI assistant"},
     )

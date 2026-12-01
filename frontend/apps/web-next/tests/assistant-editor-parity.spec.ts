@@ -17,8 +17,9 @@ test("opens a former group editor bookmark in the same assistant's settings", as
   await expect(page).toHaveTitle(new RegExp(name));
   await page
     .locator("[data-editor-index]")
-    .getByRole("link", { name: /^Verktyg/ })
+    .getByRole("link", { name: /^Specialister/ })
     .click();
+  await expect(page).toHaveURL((url) => url.searchParams.get("section") === "specialists");
   await expect(page.getByRole("heading", { name: "Specialister", exact: true })).toBeVisible();
 });
 
