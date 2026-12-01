@@ -22,7 +22,8 @@ export function OverviewAssistants() {
   const { space, routeId, can } = useSpace();
   const collator = useCollator();
   const items = recentChatItems(space, collator.compare);
-  const canCreate = can("create", "assistant");
+  // The create control offers what may be created: assistants, group chats or both.
+  const canCreate = can("create", "assistant") || can("create", "group_chat");
   const shown = items.slice(0, 3);
   const showStatus = !space.personal;
 

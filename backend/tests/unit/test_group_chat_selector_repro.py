@@ -29,6 +29,7 @@ from eneo.ai_models.completion_models.completion_model import Completion
 from eneo.group_chat.application import group_chat_service as group_chat_module
 from eneo.group_chat.application.group_chat_service import GroupChatService
 from eneo.group_chat.domain.entities.group_chat import GroupChatAssistant
+from eneo.main.exceptions import BadRequestException
 from eneo.sessions import session_service as session_service_module
 
 
@@ -246,6 +247,71 @@ async def test_single_assistant_shortcut_bypasses_selector():
     assert result is not None
     assert result.assistant is only
     service.completion_service.get_response.assert_not_called()
+
+
+# --- selector model ---------------------------------------------------------
+
+
+async def test_selector_uses_the_first_member_model_that_is_set():
+    service = _make_service(selector_text="ASSISTANT=1")
+    assistants = _two_assistants()
+    assistants[0].assistant.completion_model = None
+    second_model = assistants[1].assistant.completion_model
+
+    result = await service._select_assistant_with_completion_model(
+        question="Who handles this?",
+        assistants=assistants,
+    )
+
+    assert result is not None
+    assert result.assistant is assistants[0]
+    selector_call = service.completion_service.get_response.call_args
+    assert selector_call.kwargs["model"] is second_model
+
+
+async def test_selector_refuses_a_group_chat_where_no_member_has_a_model():
+    service = _make_service(selector_text="ASSISTANT=1")
+    assistants = _two_assistants()
+    for member in assistants:
+        member.assistant.completion_model = None
+
+    with pytest.raises(BadRequestException, match="No completion model configured"):
+        await service._select_assistant_with_completion_model(
+            question="Who handles this?",
+            assistants=assistants,
+        )
+
+    service.completion_service.get_response.assert_not_called()
+
+
+async def test_clarification_reply_is_recorded_with_the_selector_model():
+    service = _make_service(selector_text="Which of them do you mean?")
+    assistants = _two_assistants()
+    assistants[0].assistant.completion_model = None
+    second_model = assistants[1].assistant.completion_model
+    service.get_group_chat = AsyncMock(
+        return_value=SimpleNamespace(assistants=assistants, allow_mentions=False)
+    )
+    service.session_service = AsyncMock()
+    service.session_service.create_session_with_question_placeholder.return_value = (
+        SimpleNamespace(id=uuid4()),
+        uuid4(),
+        None,
+    )
+
+    with patch.object(
+        group_chat_module,
+        "AssistantResponse",
+        lambda **fields: SimpleNamespace(**fields),
+    ):
+        response = await service.ask_group_chat(question="help", group_chat_id=uuid4())
+
+    placeholder = service.session_service.create_session_with_question_placeholder
+    assert placeholder.call_args.kwargs["completion_model"] is second_model
+    answer = service.session_service.complete_question_with_answer.call_args
+    assert answer.kwargs["completion_model"] is second_model
+    assert response.completion_model is second_model
+    assert response.answer == "Which of them do you mean?"
 
 
 # --- clarification echo -----------------------------------------------------

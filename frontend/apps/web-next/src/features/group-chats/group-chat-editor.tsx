@@ -31,6 +31,7 @@ import {
 import { useJustCreated } from "@/features/spaces/just-created";
 import { useSpace } from "@/features/spaces/use-space";
 import { GroupChatAssistantList } from "./assistant-list";
+import { GroupChatDeprecationBanner } from "./deprecation-notice";
 import {
   groupChatQueryOptions,
   useUpdateGroupChat,
@@ -341,6 +342,7 @@ export function GroupChatEditor({ groupChatId }: { groupChatId: string }) {
         sections={sections}
         phone={phone}
         header={<EditorHeader section="assistants" name={groupChat.name} actions={test} />}
+        notice={<GroupChatDeprecationBanner />}
       />
     </SaveStatusProvider>
   );

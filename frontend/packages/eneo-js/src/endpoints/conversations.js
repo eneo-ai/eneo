@@ -24,7 +24,11 @@ export function initConversations(client) {
      * */
     list: async ({ chatPartner, pagination }) => {
       /**  @type {{assistant_id?: string, group_chat_id?: string}} */
-      const target = { assistant_id: undefined, group_chat_id: undefined };
+      const target = {
+        assistant_id: undefined,
+        /** @deprecated Group chats are replaced by assistants with specialists; pass an assistant. */
+        group_chat_id: undefined
+      };
 
       if (chatPartner.type === "assistant" || chatPartner.type === "default-assistant") {
         target.assistant_id = chatPartner.id;
@@ -239,7 +243,12 @@ export function initConversations(client) {
       callbacks
     }) => {
       /**  @type { {session_id?: string, assistant_id?: string, group_chat_id?: string}} */
-      const target = { session_id: undefined, assistant_id: undefined, group_chat_id: undefined };
+      const target = {
+        session_id: undefined,
+        assistant_id: undefined,
+        /** @deprecated Group chats are replaced by assistants with specialists; pass an assistant. */
+        group_chat_id: undefined
+      };
 
       if (conversation?.id && conversation.id.trim() !== "") {
         target.session_id = conversation.id;
@@ -313,7 +322,12 @@ export function initConversations(client) {
       attachments
     }) => {
       /** @type {{session_id?: string, assistant_id?: string, group_chat_id?: string}} */
-      const target = { session_id: undefined, assistant_id: undefined, group_chat_id: undefined };
+      const target = {
+        session_id: undefined,
+        assistant_id: undefined,
+        /** @deprecated Group chats are replaced by assistants with specialists; pass an assistant. */
+        group_chat_id: undefined
+      };
 
       if (conversation?.id && conversation.id.trim() !== "") {
         target.session_id = conversation.id;
