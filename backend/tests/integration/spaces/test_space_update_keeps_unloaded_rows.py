@@ -358,7 +358,13 @@ async def test_default_assistant_seat_survives_loading_and_settings_save(
     async with db_container() as container:
         updated = await container.group_chat_service().update_group_chat(
             id=ids["group_chat_id"],
-            current_assistants=[GroupChatAssistantData(id=ids["default_id"])],
+            # The default assistant has no description of its own, so a member
+            # added from it carries one for the group chat.
+            current_assistants=[
+                GroupChatAssistantData(
+                    id=ids["default_id"], user_description="Answers anything"
+                )
+            ],
         )
         assert updated.assistant_ids == [ids["default_id"]]
         await container.space_service().update_space(

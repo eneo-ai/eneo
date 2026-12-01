@@ -58,6 +58,7 @@ import type { PreviewQuote } from "./side-panel/side-panel-store";
 import { composeQuotedQuestion } from "./side-panel/question-quote";
 import { SidePanel, type SidePanelLayout } from "./side-panel/side-panel";
 import { SidePanelProvider, useSidePanel } from "./side-panel/use-side-panel";
+import { GroupChatDeprecationLine } from "@/features/group-chats/deprecation-notice";
 import { appViewSubject, appViewTitle, messageAppViewCalls } from "@/features/mcp-apps/mcp-apps";
 import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { useAnswerFeedback } from "./answer-feedback";
@@ -280,6 +281,12 @@ function ConversationView({
   const panel = useSidePanel()!;
   // The Felsök tab reads a saved turn's diagnostics; group chats have none.
   const debugAvailable = can("assistant_debug") && partner.type !== "group-chat";
+  // Only people who can edit a group chat can act on the newer way (the same
+  // permission gives the header its editor link). It scrolls with the conversation.
+  const groupChatNotice =
+    partner.type === "group-chat" && partner.permissions?.includes("edit") ? (
+      <GroupChatDeprecationLine className="mx-auto w-full max-w-[712px] shrink-0 px-4 pt-4" />
+    ) : null;
   // Astryx's shared polite live region (mounted empty, cleared after a moment):
   // only "Svaret är klart", errors and tool approvals go there, never tokens.
   const announce = useAnnounce();
@@ -1184,6 +1191,7 @@ function ConversationView({
       <>
         {leaveConfirmation}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+          {groupChatNotice}
           <StartState
             partner={partner}
             composer={
@@ -1308,6 +1316,7 @@ function ConversationView({
               </div>
             }
           >
+            {groupChatNotice}
             {/* The conversation is a section of the page under its h1: the headings in an answer start
                 at h3 (markdown-components.tsx), so this is the h2 between them (1.3.1, 2.4.6). */}
             <h2 className="sr-only">{t("chat_conversation_label")}</h2>

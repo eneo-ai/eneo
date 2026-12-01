@@ -489,11 +489,13 @@ class ConversationService:
         if len(group_chat.assistants) <= 1:
             return models[0], 0
 
+        # Sending routes with the group chat's own model (the first member's
+        # model that is set), so the selector prompt is counted with it.
         selector_model = await self.group_chat_service.find_suitable_completion_model(
             group_chat.assistants
         )
         if selector_model is None:
-            return min(models, key=lambda model: model.token_limit), 0
+            return None, 0
 
         selection_prompt = self.group_chat_service.create_assistant_selection_prompt(
             question, group_chat.assistants
@@ -508,16 +510,31 @@ class ConversationService:
     ) -> "SessionInDB | None":
         session = await self.session_service.get_session_by_uuid(session_id)
         assert session is not None
-        assert session.assistant is not None
-        space = await self.space_service.get_space_by_assistant(
-            assistant_id=session.assistant.id
-        )
-        assistant = space.get_assistant(assistant_id=session.assistant.id)
-        assert assistant.completion_model is not None
+        if session.group_chat_id is not None:
+            # A group chat names its conversations with its own model, the one
+            # that also routes its questions.
+            group_chat = await self.group_chat_service.get_group_chat(
+                session.group_chat_id
+            )
+            completion_model = (
+                await self.group_chat_service.find_suitable_completion_model(
+                    group_chat.assistants
+                )
+            )
+        else:
+            assert session.assistant is not None
+            space = await self.space_service.get_space_by_assistant(
+                assistant_id=session.assistant.id
+            )
+            assistant = space.get_assistant(assistant_id=session.assistant.id)
+            completion_model = assistant.completion_model
+        if completion_model is None:
+            # Nothing can write a title; the conversation keeps its name.
+            return session
 
         response = await self.completion_service.get_response(
             text_input="Please set the title of the conversation",
-            model=assistant.completion_model,  # pyright: ignore[reportArgumentType]  # domain CompletionModel aliases ai_models one
+            model=completion_model,  # pyright: ignore[reportArgumentType]  # domain CompletionModel aliases ai_models one
             prompt=SET_TITLE_OF_CONVERSATION_PROMPT,
             session=session,
         )

@@ -10,6 +10,7 @@ export function initGroupChats(client) {
      * Create a new Group Chat
      * @param {{spaceId: string, name: string}} groupChat
      * @throws {EneoError}
+     * @deprecated Group chats are replaced by assistants with specialists: an assistant consults other assistants and writes one answer.
      * */
     create: async (groupChat) => {
       const { spaceId: id, name } = groupChat;
@@ -32,6 +33,7 @@ export function initGroupChats(client) {
      * @param  {{id: string} | GroupChat} groupChat group chat
      * @returns {Promise<GroupChat>} Full info about the queried group chat
      * @throws {EneoError}
+     * @deprecated Group chats are replaced by assistants with specialists: an assistant consults other assistants and writes one answer.
      * */
     get: async (groupChat) => {
       const { id } = groupChat;
@@ -49,6 +51,7 @@ export function initGroupChats(client) {
      * @param {import('../types/fetch').JSONRequestBody<"patch","/api/v1/group-chats/{id}/">} params.update - Either provide the updated group chat or the parameters to update.
      * @returns {Promise<GroupChat>}
      * @throws {EneoError}
+     * @deprecated Group chats are replaced by assistants with specialists: an assistant consults other assistants and writes one answer.
      * */
     update: async ({ groupChat, update }) => {
       const res = await client.fetch("/api/v1/group-chats/{id}/", {
@@ -70,6 +73,7 @@ export function initGroupChats(client) {
      * @param  {{id: string} | GroupChat} groupChat group chat
      * @returns {Promise<true>} true on success, otherwise throws
      * @throws {EneoError}
+     * @deprecated Group chats are replaced by assistants with specialists: an assistant consults other assistants and writes one answer.
      * */
     delete: async (groupChat) => {
       const { id } = groupChat;
@@ -84,6 +88,7 @@ export function initGroupChats(client) {
      * Publish an group chat inside its space
      * @param  {{id: string} | GroupChat} groupChat chat
      * @returns {Promise<GroupChat>}
+     * @deprecated Group chats are replaced by assistants with specialists: an assistant consults other assistants and writes one answer.
      * */
     publish: async (groupChat) => {
       const { id } = groupChat;
@@ -102,6 +107,7 @@ export function initGroupChats(client) {
      * Unpublish an group chat inside its space
      * @param  {{id: string} | GroupChat} groupChat chat
      * @returns {Promise<GroupChat>}
+     * @deprecated Group chats are replaced by assistants with specialists: an assistant consults other assistants and writes one answer.
      * */
     unpublish: async (groupChat) => {
       const { id } = groupChat;

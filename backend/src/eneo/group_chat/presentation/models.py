@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal, Optional, Union
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from eneo.files.file_models import FilePublic, FileRestrictions
 from eneo.main.models import (
@@ -92,16 +92,11 @@ class GroupChatSparse(ResourcePermissionsMixin):
 
 
 class GroupChatAssistantPublic(ToolAssistant):
+    # Both may be null: a member's assistant can lose its description after it
+    # joined. Reading the group chat must still work so the member can be
+    # given a description again; editing members enforces the description.
     default_description: Optional[str]
     user_description: Optional[str]
-
-    @model_validator(mode="after")
-    def validate_descriptions(self) -> "GroupChatAssistantPublic":
-        if self.default_description is None and self.user_description is None:
-            raise ValueError(
-                "Both default_description and user_description cannot be null"
-            )
-        return self
 
 
 class GroupChatTools(BaseModel):
