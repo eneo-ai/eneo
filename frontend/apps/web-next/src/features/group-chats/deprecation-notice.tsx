@@ -1,5 +1,6 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
 import { useLocale, useTranslations } from "use-intl";
 import { docsUrl } from "@/lib/docs";
 import { cn } from "@/lib/utils";
@@ -38,7 +39,11 @@ export function GroupChatDeprecationBanner() {
       title={t("group_chat_deprecation_title")}
       description={
         <span className="flex flex-col items-start gap-1">
-          <span>{t("group_chat_deprecation_body")}</span>
+          {/* A banner's description is set a step smaller than a link: the text
+              takes the link's size, and keeps the banner's own colour. */}
+          <Text type="body" color="inherit">
+            {t("group_chat_deprecation_body")}
+          </Text>
           <SpecialistsGuideLink />
         </span>
       }
