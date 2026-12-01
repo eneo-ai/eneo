@@ -132,6 +132,7 @@ flowchart TB
 | The audit action `user_access_token_issued` records each token the operator takes for a user with the super API key, always and before the token is issued | Clients with a fixed list of audit actions | Accept the new value |
 | [API keys that should have expired stop working](#api-keys-expire) | Integrations and modules with API keys; tenants with the unused-key policy | Replace the keys; check the policy's days |
 | Each message in a conversation's history has a new field `stated_context`: the date, local time and time zone the model was told for that turn, or `null`. The session part of the version 3 chat stream carries the same field for a turn that stated a time | API consumers | Nothing; the field is optional |
+| Group chats are deprecated in favour of assistants with specialists. Their endpoints and the `group_chat_id` inputs keep working and are marked deprecated in the OpenAPI specification, so a generated client can flag them | Group chat API consumers | Nothing; build new integrations on assistants with specialists, see [Group chats](/docs/api#group-chats-deprecated) |
 
 ### Retention, logs and storage [#retention-logs-storage]
 

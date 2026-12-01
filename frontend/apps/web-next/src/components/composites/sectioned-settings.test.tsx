@@ -8,13 +8,18 @@ import { replaceUrl, router, setRoute } from "@/test/navigation";
 import { renderInApp } from "@/test/render";
 import { reportResize, setViewport } from "@/test/setup-dom";
 import { SaveStatusProvider, useSetSaveStatus } from "./save-status";
+import { sectionInView } from "./section-in-view";
 import { SectionedSettings, type SettingsSection } from "./sectioned-settings";
 
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.restoreAllMocks();
+  // jsdom follows a clicked link a task later and fires its hashchange a task
+  // after that: both land before the address is reset, so the next test opens
+  // on no section's fragment and hears no change of it.
+  for (let task = 0; task < 2; task++) await new Promise((done) => setTimeout(done, 0));
   window.history.replaceState(null, "", "/");
 });
 
@@ -150,11 +155,187 @@ describe("SectionedSettings", () => {
     ]);
   });
 
+  /**
+   * jsdom has no layout: each section reports the top the test gives it, and
+   * the document is what scrolls, its anchors landing at its top (0).
+   */
+  const layOutSections = () => {
+    const tops: Record<string, number> = { general: 40, ai: 540, security: 940 };
+    for (const id of Object.keys(tops)) {
+      const section = document.getElementById(id)!;
+      vi.spyOn(section, "getClientRects").mockReturnValue([
+        new DOMRect(0, 0, 600, 400)
+      ] as unknown as DOMRectList);
+      vi.spyOn(section, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, tops[id], 600, 400)
+      );
+    }
+    let pageHeight = 3000;
+    vi.spyOn(document.documentElement, "scrollHeight", "get").mockImplementation(() => pageHeight);
+    /** A scroll to these tops; `byHand`: the person's wheel moves the page, not the page itself. */
+    const scroll = async (next: Record<string, number>, { atEnd = false, byHand = false } = {}) => {
+      Object.assign(tops, next);
+      pageHeight = atEnd ? 0 : 3000;
+      await act(async () => {
+        if (byHand) window.dispatchEvent(new WheelEvent("wheel"));
+        window.dispatchEvent(new Event("scroll"));
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+    };
+    const marked = () =>
+      within(rail())
+        .getAllByRole("link")
+        .filter((link) => link.getAttribute("aria-current") === "page")
+        .map((link) => link.getAttribute("href"));
+    return { scroll, marked };
+  };
+  const END = { general: -700, ai: -200, security: 200 };
+
+  it("marks the section at the header as the page scrolls, and a link used near its end", async () => {
+    renderInApp(
+      <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
+    );
+    const { scroll, marked } = layOutSections();
+
+    await scroll({ general: -480, ai: 20, security: 420 });
+    expect(marked()).toEqual(["#general"]);
+    await scroll({ general: -500, ai: 0, security: 400 });
+    expect(marked()).toEqual(["#ai"]);
+
+    // The page ends before Säkerhet reaches the header: its link still marks it.
+    fireEvent.click(within(rail()).getByRole("link", { name: "Säkerhet och integritet" }));
+    await scroll(END, { atEnd: true });
+    expect(marked()).toEqual(["#security"]);
+
+    // Scrolled back up by hand, the section at the header is marked.
+    await scroll({ general: -600, ai: -100, security: 300 }, { byHand: true });
+    expect(marked()).toEqual(["#ai"]);
+  });
+
+  it("keeps the section the address names marked while the page scrolls there on its own", async () => {
+    // A reload or a shared link: the page lands in steps, and once the header
+    // has been measured the section rests a little below the line.
+    window.history.replaceState(null, "", "/#ai");
+    renderInApp(
+      <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
+    );
+    const { scroll, marked } = layOutSections();
+
+    await scroll({ general: -200, ai: 300, security: 700 });
+    expect(marked()).toEqual(["#ai"]);
+    await scroll({ general: -480, ai: 20, security: 420 });
+    expect(marked()).toEqual(["#ai"]);
+  });
+
+  it("keeps a linked last section marked until the person scrolls another to the header", async () => {
+    window.history.replaceState(null, "", "/#security");
+    renderInApp(
+      <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
+    );
+    const { scroll, marked } = layOutSections();
+
+    // On its way to the page's end the page puts other sections at the header.
+    await scroll({ general: -300, ai: 200, security: 600 });
+    expect(marked()).toEqual(["#security"]);
+    await scroll(END, { atEnd: true });
+    expect(marked()).toEqual(["#security"]);
+    // A nudge that leaves the page at its end keeps it.
+    await scroll(END, { atEnd: true, byHand: true });
+    expect(marked()).toEqual(["#security"]);
+
+    // A key that scrolls AI to the header marks AI, and the page's end then holds no pick.
+    fireEvent.keyDown(document.body, { key: "PageUp" });
+    await scroll({ general: -600, ai: -100, security: 300 });
+    expect(marked()).toEqual(["#ai"]);
+    await scroll(END, { atEnd: true });
+    expect(marked()).toEqual(["#ai"]);
+  });
+
+  it("marks the section Back or Forward names, and the one at the header for an address without", async () => {
+    renderInApp(
+      <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
+    );
+    const { scroll, marked } = layOutSections();
+    const moveTo = (url: string) =>
+      act(async () => {
+        window.history.pushState(null, "", url);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+
+    await scroll(END, { atEnd: true });
+    expect(marked()).toEqual(["#ai"]);
+    await moveTo("/#security");
+    expect(marked()).toEqual(["#security"]);
+    await scroll(END, { atEnd: true });
+    expect(marked()).toEqual(["#security"]);
+    // Back to the address without a fragment: the section at the header counts again.
+    await moveTo("/");
+    expect(marked()).toEqual(["#ai"]);
+    // A skip link's target is not a section.
+    await moveTo("/#main-content");
+    expect(marked()).toEqual(["#ai"]);
+  });
+
   it("has no axe violations", async () => {
     const { container } = renderInApp(
       <SectionedSettings navigationLabel="Avsnitt" header={<h1>Redigera</h1>} sections={sections} />
     );
     await expectNoAxeViolations(container);
+  });
+});
+
+describe("sectionInView", () => {
+  // Where a link puts a section's top: under the sticky header, by the anchors'
+  // margin. The sections are 32 px apart.
+  const line = 160;
+  const page = (tops: Record<string, number>) =>
+    Object.entries(tops).map(([id, top]) => ({ id, top }));
+
+  it("marks the last section whose top has reached the line", () => {
+    const at = (skills: number) =>
+      sectionInView(
+        page({ instructions: -1200, knowledge: skills - 700, skills, mcp: skills + 400 }),
+        line,
+        false,
+        null
+      );
+    expect(at(400)).toBe("knowledge");
+    expect(at(line)).toBe("skills");
+    expect(at(line - 300)).toBe("skills");
+    // An anchor lands on a device pixel: within one CSS pixel counts as reached.
+    expect(at(line + 1)).toBe("skills");
+    expect(at(line + 2)).toBe("knowledge");
+  });
+
+  it("marks a section a link put at the header, not the one that ends just above it", () => {
+    // Kunskap ends at 128 px, 32 px above Skills, behind the header's bottom edge.
+    const tops = page({ knowledge: -540, skills: line, mcp: 560 });
+    expect(sectionInView(tops, line, false, "skills")).toBe("skills");
+    expect(sectionInView(tops, line, false, null)).toBe("skills");
+  });
+
+  it("marks the first section until one reaches the line", () => {
+    expect(sectionInView(page({ general: 200, ai: 700 }), line, false, null)).toBe("general");
+  });
+
+  it("keeps a link used for a section the page's end holds below the line", () => {
+    const end = page({ security: -700, "api-keys": 40, widget: 420, publishing: 760 });
+    expect(sectionInView(end, line, true, "widget")).toBe("widget");
+    expect(sectionInView(end, line, true, "publishing")).toBe("publishing");
+    expect(sectionInView(end, line, true, "api-keys")).toBe("api-keys");
+    // Scrolled there by hand, the section at the header stays marked.
+    expect(sectionInView(end, line, true, null)).toBe("api-keys");
+  });
+
+  it("follows the line again once the page has left its end, or for a section above it", () => {
+    const tops = page({ security: -700, "api-keys": 40, widget: 420, publishing: 760 });
+    expect(sectionInView(tops, line, false, "widget")).toBe("api-keys");
+    expect(sectionInView(tops, line, true, "security")).toBe("api-keys");
+  });
+
+  it("marks nothing without a section on the page", () => {
+    expect(sectionInView([], line, false, null)).toBeUndefined();
   });
 });
 

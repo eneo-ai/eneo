@@ -66,6 +66,22 @@
           }
         },
         {
+          "id": "group-chats-deprecated",
+          "permissions": {
+            "allOf": ["group_chats"]
+          },
+          "type": "improved",
+          "area": "assistants",
+          "title": {
+            "en": "Use assistants with specialists instead of group chats",
+            "sv": "Välj assistenter med specialister framför gruppchattar"
+          },
+          "body": {
+            "en": "Group chats keep working but get no new features, and your group chats and their conversations stay as they are. For something new, create an assistant and add the assistants it should ask under Specialists. It asks them and writes one answer itself.",
+            "sv": "Gruppchattar fungerar som tidigare men får inga nya funktioner, och dina gruppchattar och deras konversationer finns kvar. Vill du bygga något nytt skapar du en assistent och lägger till de assistenter den ska fråga under Specialister. Den frågar dem och skriver sedan ett samlat svar."
+          }
+        },
+        {
           "id": "assistants-know-date-and-time",
           "type": "new",
           "area": "chat",

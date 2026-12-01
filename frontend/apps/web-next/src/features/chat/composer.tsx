@@ -504,7 +504,7 @@ export function Composer({
       {unavailable && (
         <p
           id={unavailableId}
-          className="text-ax-text-secondary flex items-center gap-1.5 px-1 text-xs"
+          className="text-ax-text-secondary flex items-center justify-center gap-1.5 px-1 text-center text-xs"
         >
           <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
           {unavailable}
