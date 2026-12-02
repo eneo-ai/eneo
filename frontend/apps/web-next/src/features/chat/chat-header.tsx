@@ -425,7 +425,10 @@ export function ChatHeader({
           SideNav holds, not the window: the title gives way, then the switcher
           down to its floor, and past that the buttons move to a row of their
           own, whole. */}
-      <div className="border-ax-border wide:flex hidden min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b py-1.5 ps-4 pe-3">
+      <div
+        data-chat-header=""
+        className="wide:flex hidden min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5 ps-4 pe-3"
+      >
         <div className="flex min-w-48 flex-1 items-center gap-3">
           {(partner.type === "default-assistant" && partner.personalSpace) || minimal ? (
             <span className="min-w-0 truncate text-lg font-bold">
