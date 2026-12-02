@@ -18095,6 +18095,8 @@ export interface components {
       skill_provenance?: components["schemas"]["SkillExecutionReference"][] | null;
       /** Reasoning */
       reasoning?: string | null;
+      /** @description What this turn told the model about the present (date, local time, ISO week, time zone), value for value. Null for a turn that stated nothing, which includes every turn from before this was recorded. */
+      stated_context?: components["schemas"]["StatedContext"] | null;
       /** @description The conversation owner's rating of this answer; null when it is not rated. Separate from the conversation-level feedback. */
       feedback?: components["schemas"]["MessageFeedback"] | null;
       /**
@@ -18193,6 +18195,8 @@ export interface components {
       skill_provenance?: components["schemas"]["SkillExecutionReference"][] | null;
       /** Reasoning */
       reasoning?: string | null;
+      /** @description What this turn told the model about the present (date, local time, ISO week, time zone), value for value. Null for a turn that stated nothing, which includes every turn from before this was recorded. */
+      stated_context?: components["schemas"]["StatedContext"] | null;
       /** @description The conversation owner's rating of this answer; null when it is not rated. Separate from the conversation-level feedback. */
       feedback?: components["schemas"]["MessageFeedback"] | null;
       /**
@@ -23750,6 +23754,27 @@ export interface components {
      * @enum {string}
      */
     StateFilter: "active" | "inactive";
+    /**
+     * StatedContext
+     * @description What one turn told the model about the present, for showing the reader.
+     *
+     *     The reader of an answer can open this next to it, so a wrong clock or the
+     *     wrong zone is theirs to see rather than the model's to hide.
+     */
+    StatedContext: {
+      /** At */
+      at: string;
+      /** Date */
+      date: string;
+      /** Time */
+      time: string | null;
+      /** Iso Week */
+      iso_week: number;
+      /** Time Zone */
+      time_zone: string;
+      /** Utc Offset */
+      utc_offset: string;
+    };
     /**
      * Status
      * @enum {string}

@@ -266,6 +266,8 @@ class VisitorView:
                 "context_prompt_tokens": None,
                 "context_completion_tokens": None,
                 "skill_context_tokens": None,
+                # The widget shows no activity panel to read it in.
+                "stated_context": None,
                 # Without them the message's tools name no assistant.
                 "assistant_id": None,
                 "assistant_name": None,

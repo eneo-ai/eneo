@@ -42,6 +42,7 @@ from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
 from eneo.authentication.auth_service import AuthService
 from eneo.authentication.principal import Principal
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
     ExecutionLimitReached,
@@ -83,6 +84,7 @@ from eneo.internal_mcp import (
     resolve_internal_mcp_availability,
 )
 from eneo.internal_mcp.builtin_tools import with_live_builtin_tools
+from eneo.main.config import get_settings
 from eneo.main.exceptions import (
     BadRequestException,
     FileTooLargeException,
@@ -4047,6 +4049,7 @@ class AssistantService:
         num_chunks_override: int | None = None,
         prompt_addendum: str | None = None,
         question_may_contain_uploads: bool = False,
+        ambient: AmbientContext | None = None,
     ) -> tuple["CompletionModelResponse", "DatastoreResult"]:
         """Execute with short preparation reads when no caller transaction exists."""
         db_session = self.repo.session
@@ -4077,6 +4080,7 @@ class AssistantService:
             internal_mcp_servers=(
                 [resources.files] if resources.files is not None else []
             ),
+            ambient=ambient,
         )
 
         return response, datastore_result
@@ -4540,6 +4544,13 @@ class AssistantService:
                 skill_activation=skill_activation,
             )
         assert question_id is not None
+        # The present as this turn states it: the moment the question was
+        # stored, so what the reader is shown is what the model was told.
+        ambient = AmbientContext.at(
+            timezone=get_settings().default_timezone, instant=question_created_at
+        )
+        stated_context = ambient.stated(with_time=True)
+        await self.session_service.record_stated_context(question_id, stated_context)
 
         if delegation_plan is not None:
             delegation = await self._create_delegation(
@@ -4576,6 +4587,7 @@ class AssistantService:
                                     require_tool_approval=require_tool_approval,
                                     num_chunks_override=num_chunks_override,
                                     prompt_addendum=prompt_addendum,
+                                    ambient=ambient,
                                 )
                                 handled = await self._handle_response(
                                     response=response,
@@ -4659,6 +4671,7 @@ class AssistantService:
             # same execution before serialization.
             return AssistantResponse(
                 created_at=question_created_at,
+                stated_context=stated_context,
                 question=question,
                 files=files,
                 session=session,
@@ -4686,6 +4699,7 @@ class AssistantService:
                 require_tool_approval=require_tool_approval,
                 num_chunks_override=num_chunks_override,
                 prompt_addendum=prompt_addendum,
+                ambient=ambient,
             )
         except Exception:
             failed_snapshot = skill_runtime.snapshot()
@@ -4751,6 +4765,7 @@ class AssistantService:
 
         final_response = AssistantResponse(
             created_at=question_created_at,
+            stated_context=stated_context,
             question=question,
             files=files,
             generated_files=generated_files,
