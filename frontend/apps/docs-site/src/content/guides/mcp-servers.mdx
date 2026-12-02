@@ -44,6 +44,21 @@ allowed to call. A tool must pass both checks.
 
 ---
 
+## Date and time need no server [#date-and-time]
+
+Eneo tells every model what day it is: weekday, date, ISO week and time zone. In a chat and in a web widget, the message being answered also carries the local time, and an earlier message from another day carries its date, so an assistant can tell how long ago something was asked. No tool is called and nothing has to be switched on. The zone is the installation's, set with `DEFAULT_TIMEZONE` (default `Europe/Stockholm`, see [Environment Configuration](/guides/deployment#environment-configuration)).
+
+An MCP server that was connected only so that assistants could ask for the date or the time is therefore no longer needed:
+
+1. Switch the server off in each space that has it (**Space → Settings → MCP Servers**), or remove it on the **MCP servers** tab of **Admin → Tools**.
+2. Take the sentence that tells the assistant to call the time tool out of the assistant's instructions.
+
+Keep the server if assistants use its other tools, for example to convert a time between time zones. Eneo states one zone only.
+
+In the React web app a reader can check what the assistant was told. Choose **Show activity** in an answer's menu: the panel shows the date, the local time and the time zone above the answer's steps.
+
+---
+
 ## Adding an MCP Server
 
 MCP servers are managed on the **MCP servers** tab of **Admin → Tools** (`/admin/tools`; the former `/admin/mcp-servers` URL redirects there). Only admins can add, edit, or remove servers.

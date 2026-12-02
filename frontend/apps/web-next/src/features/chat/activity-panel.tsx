@@ -7,6 +7,7 @@ import { StepList } from "./activity-steps";
 import type { TurnDurations } from "./activity-timings";
 import { DebugTabPanel, type DebugTabConfig } from "./debug-panel";
 import { formatSeconds } from "./format";
+import { StatedContextDetails } from "./stated-context";
 
 export type ActivityTab = "steps" | "sources" | "debug";
 
@@ -127,6 +128,11 @@ export function ActivityPanelBody({
         hidden={tab !== "steps"}
         className="focus-visible:outline-ring min-h-0 flex-1 overflow-y-auto px-4 pt-[18px] pb-4 focus-visible:outline-2 focus-visible:-outline-offset-2"
       >
+        {activity.context && (
+          <div className="mb-4">
+            <StatedContextDetails context={activity.context} />
+          </div>
+        )}
         <StepList activity={activity} durations={durations} sessionId={sessionId} />
       </div>
       <div
