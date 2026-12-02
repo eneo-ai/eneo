@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@cd484563f2a5
+translationSource: guides/upgrade-notes.mdx@7e25388ced1d
 ---
 
 import { Callout } from "nextra/components";
@@ -137,6 +137,7 @@ flowchart TB
 | [Ikoner](#icons) | API-konsumenter för ikoner, administratörer med flera organisationer | Driftsätt backend och båda frontends tillsammans |
 | Granskningshändelsen `user_access_token_issued` registrerar varje token som driftansvarig tar ut för en användare med super-API-nyckeln, alltid och innan tokenet lämnas ut | Klienter med en fast lista över granskningshändelser | Godta det nya värdet |
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
+| Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
 | [Tjänstenycklar äger sina filer och konversationer](#service-key-files) | Integrationer med tjänstenycklar; driftansvariga; alla som skriver direkt till `api_keys_v2`, `files` eller `sessions` | Planera driftstopp; räkna med `200` där uppladdning och borttagning av filer svarade `403` |
 
@@ -172,6 +173,7 @@ flowchart TB
 | [SharePoint](#sharepoint) | Installationer med SharePoint | Låt synkar bli klara; gå igenom Problem; importera om personliga källor för inaktiverade ägare |
 | [Webbwidgetar](#widgets) | Driftansvariga | Kör kontrollen av sessioner före uppgraderingen |
 | Ny behörighet Egna Skills (`personal_skills`) för Ägarroller | Administratörer | Inget; ge den till andra roller vid behov |
+| [Varje modellanrop anger dagens datum](#date-and-time-stated), och ett chattmeddelande också klockslaget | Alla; installationer med en MCP-server för datum och tid | Sätt `DEFAULT_TIMEZONE` utanför svensk tid; ta bort en tidsserver som bara används för datum och tid |
 
 ### Underhållare [#maintainers]
 
@@ -369,7 +371,7 @@ Migreringen `202611241000` skapar `service_principals` och ger varje befintlig t
 
 **Gör:** stoppa varje backend och worker före `db-init`, och planera driftstopp i proportion till storleken på `files` och `sessions`. Egen SQL som läser `files.user_id` ska läsa `files.owner_user_id`; SQL som lägger in en tjänstenyckel i `api_keys_v2` ska sätta `service_principal_id`; SQL som letar upp en tjänstenyckels konversationer ska använda `sessions.service_principal_id`.
 
-**Återställning:** `alembic downgrade 202612011000`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först.
+**Återställning:** `alembic downgrade 202611271000`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först.
 
 ## Detaljer: gallring, loggar och lagring [#details-retention]
 
@@ -460,3 +462,16 @@ Den första nattliga körningen tömmer namn och feedbacktext för varje konvers
 **Gör:** sätt `TRUSTED_PROXY_COUNT`. Kör före uppgraderingen `SELECT count(*) FROM sessions WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1` mot databasen från 2.3; den måste returnera 0. En session som frågan räknar stoppar `db-init`: det nya schemat tillåter exakt en av användare, API-nyckel eller widget per session. Efter uppgraderingen räknar frågan också widgetsamtal, så då gäller den inte längre.
 
 **Återställning:** nedgraderingar tar bort widgetsessioner och tabeller.
+
+### Varje modellanrop anger dagens datum [#date-and-time-stated]
+
+Eneo avslutar nu instruktionerna i varje modellanrop med en rad som anger veckodag, datum, ISO-vecka och tidszon. Ett meddelande i en chatt eller en webbwidget har dessutom lokal tid, och ett tidigare meddelande från en annan dag har sitt datum. Assistenter svarar därför på frågor om datum och tid utan verktyg. Appar, tjänster och en specialist som en annan assistent rådfrågar får bara datumraden.
+
+**Gör:**
+
+- Sätt `DEFAULT_TIMEZONE` till ett IANA-zonnamn, till exempel `Europe/Helsinki`, när installationens användare inte har svensk tid. Standardvärdet är `Europe/Stockholm`. En zon gäller för hela installationen, och ett okänt namn stoppar backend vid start.
+- En MCP-server som assistenter bara använder för datum och tid behövs inte längre. Stäng av den i de ytor som har den, eller ta bort den, och ta bort meningen som säger åt assistenten att anropa den ur assistentens instruktioner. Behåll servern om assistenter använder dess andra verktyg, till exempel för att räkna om mellan tidszoner. Se [Datum och tid kräver ingen server](/guides/mcp-servers#date-and-time).
+
+**Kostnad:** ett chattanrop växer med ungefär 200 token och andra anrop med några tiotal. Datumraden ändras en gång per dygn, så leverantörens promptcache fortsätter att fungera under dagen.
+
+**Återställning:** migrering `202611271000` lägger till den nullbara kolumnen `questions.stated_context`. En nedgradering tar bort kolumnen och värdena som lagrats i den.

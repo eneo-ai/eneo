@@ -339,6 +339,12 @@ value and a comment.
     | `DEFAULT_USER_PASSWORD_CHANGE_REQUIRED` | `true` | Set to `false` only for test stacks where the seeded password must stay usable |
     | `USING_ACCESS_MANAGEMENT` | `true` | Mounts the roles API used by **Admin → Users** |
 
+    **Date and time:**
+
+    | Variable | Template value | Description |
+    |----------|----------------|-------------|
+    | `DEFAULT_TIMEZONE` | unset | IANA time zone in which Eneo tells the model today's date and, in a chat, the time. Defaults to `Europe/Stockholm`. One zone for the whole installation; an unknown name stops the backend at startup. See [Date and time need no server](/guides/mcp-servers#date-and-time) |
+
     **OIDC Authentication (Enterprise SSO):**
 
     <Callout type="info">

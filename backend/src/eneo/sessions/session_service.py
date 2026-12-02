@@ -8,6 +8,7 @@ from uuid import UUID
 from eneo.ai_models.completion_models.completion_model import CompletionModel
 from eneo.assistants.assistant_service import AssistantService
 from eneo.authentication.auth_models import is_service_api_key, is_widget_visitor
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.completion_models.infrastructure.context_builder import count_tokens
 from eneo.data_retention.derivations import DerivedSourceRemovedError
 from eneo.database.database import AsyncSession, sessionmanager
@@ -653,6 +654,20 @@ class SessionService:
         async with self._placeholder_transaction() as db_session:
             return await self._insert_question_placeholder(
                 self._question_repository(db_session), question_add, files
+            )
+
+    async def record_stated_context(
+        self, question_id: UUID, stated_context: StatedContext
+    ) -> None:
+        """Keep what a turn told the model about the present with its question.
+
+        Written where the placeholder was, so it is kept or dropped with it.
+        """
+        async with self._placeholder_transaction() as db_session:
+            await self._question_repository(db_session).set_stated_context(
+                question_id=question_id,
+                tenant_id=self.user.tenant_id,
+                stated_context=stated_context,
             )
 
     async def record_consultations(
