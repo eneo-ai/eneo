@@ -249,6 +249,8 @@ export type ComposerProps = {
   knowledgeMode?: ChatPartner["knowledgeMode"];
   /** Verktyg pill: a switch per capability and MCP server, and the personal chat's Skills. */
   tools?: ReactNode;
+  /** Group chats: @-mention picker. */
+  mention?: ReactNode;
   /** Personal assistant: model picker on the right. */
   modelSelector?: ReactNode;
   /** Start state for the personal assistant: the assistant selector as a token. */
@@ -338,6 +340,7 @@ export function Composer({
   knowledge = [],
   knowledgeMode,
   tools,
+  mention,
   modelSelector,
   partnerToken,
   contextBar,
@@ -458,6 +461,7 @@ export function Composer({
               )}
               <KnowledgePill knowledge={knowledge} mode={knowledgeMode} />
               {tools}
+              {mention}
             </div>
           }
           sendActions={modelSelector}
@@ -500,7 +504,7 @@ export function Composer({
       {unavailable && (
         <p
           id={unavailableId}
-          className="text-ax-text-secondary flex items-center gap-1.5 px-1 text-xs"
+          className="text-ax-text-secondary flex items-center justify-center gap-1.5 px-1 text-center text-xs"
         >
           <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
           {unavailable}
