@@ -1013,7 +1013,7 @@ async def test_chat_deletion_keeps_a_generated_file_a_flow_version_names(
         chat_id, kept_id, unused_id = chat.id, kept.id, unused.id
 
     async with object_content_database.session() as session, session.begin():
-        await SessionRepository(session).delete(chat_id)
+        await SessionRepository(session, include_user_uploads=False).delete(chat_id)
 
     async with object_content_database.session() as session, session.begin():
         assert await session.get(Sessions, chat_id) is None
@@ -1078,7 +1078,7 @@ async def test_chat_deletion_waits_for_a_publisher_and_then_keeps_the_file(
     async def delete_chat() -> None:
         await recorded.wait()
         async with object_content_database.session() as session, session.begin():
-            await SessionRepository(session).delete(chat_id)
+            await SessionRepository(session, include_user_uploads=False).delete(chat_id)
 
     publisher_task = asyncio.create_task(publisher())
     chat_task = asyncio.create_task(delete_chat())
@@ -1126,7 +1126,7 @@ async def test_a_publisher_after_chat_deletion_skips_the_deleted_generated_file(
 
     async def delete_chat() -> None:
         async with object_content_database.session() as session, session.begin():
-            await SessionRepository(session).delete(chat_id)
+            await SessionRepository(session, include_user_uploads=False).delete(chat_id)
             deleted.set()
             await commit.wait()
 
