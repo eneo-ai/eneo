@@ -10,9 +10,8 @@ import { cn } from "@/lib/utils";
  * technology and as where focus lands. A description or header actions stay,
  * above the rows.
  *
- * From 768 px an editor's sections lie on the body colour
- * (`data-sectioned-settings`): there the card's heading row is tinted, so the
- * ground, the card, its heading and its fields are four tones, not one white.
+ * From 768 px a card's heading row is tinted in an editor
+ * (`data-sectioned-settings`), so a section is easy to find on the white page.
  */
 const IN_PHONE_SECTION = {
   card: "phone:in-[[data-editor-section]]:rounded-none phone:in-[[data-editor-section]]:border-0 phone:in-[[data-editor-section]]:bg-transparent max-lg:in-[[data-pushed-section]]:rounded-none max-lg:in-[[data-pushed-section]]:border-0 max-lg:in-[[data-pushed-section]]:bg-transparent",
