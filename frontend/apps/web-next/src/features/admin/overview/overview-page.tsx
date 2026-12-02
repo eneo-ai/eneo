@@ -364,8 +364,10 @@ function ModelsCard() {
   const t = useTranslations();
   const format = useNumberFormat();
   const { attention, queries, isReady } = useModelsAttention();
-  // One state for the three queries the figures are read from.
-  const failed = queries.find((query) => blockingError(query));
+  // One state for the three queries the figures are read from: a failure that
+  // leaves nothing to show first, else a refresh that failed with the figures up.
+  const failed =
+    queries.find((query) => blockingError(query)) ?? queries.find((query) => query.isError);
   const query: CardQuery = {
     data: isReady ? attention : undefined,
     isPending: !isReady,
