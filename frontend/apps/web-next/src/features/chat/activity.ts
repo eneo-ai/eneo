@@ -2,7 +2,7 @@ import { modelDisplayName } from "@/lib/models/model-display-name";
 import type { Schema } from "@/lib/api/models";
 import { citedSourceIndices } from "@/lib/chat/inref";
 import { asString, hostOf } from "@/lib/chat/metadata";
-import type { EneoUIMessage, KnowledgeOrigin } from "@/lib/chat/types";
+import type { EneoUIMessage, KnowledgeOrigin, StatedContext } from "@/lib/chat/types";
 import { mcpReferencesFromParts, mergeSources, type SourceChip } from "./message-parts";
 import { eneoToolMetadata, isSkillCall, type AttachedFile } from "./tool-presentation";
 
@@ -71,6 +71,12 @@ export type ActivitySource = SourceChip & {
 };
 
 export type Activity = {
+  /**
+   * What the turn told the model about the present (date, time, zone), or
+   * null for a turn that stated nothing or predates the record. Not a step,
+   * since the assistant did nothing to get it, so it is not counted.
+   */
+  context: StatedContext | null;
   steps: ActivityStep[];
   sources: ActivitySource[];
   /** The files attached to the turn, so a read of one can be named. */
@@ -207,6 +213,14 @@ function knowledgeStep(
     }
   }
   return { kind: "knowledge", key: "knowledge", status: "done", hits: documents.length, origins };
+}
+
+/** From a live answer's session data, else what was saved with the answer. */
+function statedContext(message: EneoUIMessage): StatedContext | null {
+  for (const part of message.parts) {
+    if (part.type === "data-session") return part.data.stated_context ?? null;
+  }
+  return message.metadata?.statedContext ?? null;
 }
 
 /** The model that wrote an answer: its nickname, else a readable form of its name. */
@@ -408,6 +422,7 @@ export function deriveActivity(
     0
   );
   return {
+    context: statedContext(message),
     steps,
     sources,
     files,
