@@ -461,6 +461,7 @@ def _projection_of(*assistants: AssistantApplicationsProjection):
             app_ids=frozenset(),
         ),
         assistants=assistants,
+        group_chats=(),
         apps=(),
         services=(),
     )
