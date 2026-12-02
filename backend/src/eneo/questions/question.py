@@ -21,6 +21,7 @@ from eneo.ai_models.completion_models.completion_model import (
     TokenUsage,
 )
 from eneo.authentication.signed_urls import redact_reference_tokens
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.files.file_models import File, FileMetadata, FilePublic
 from eneo.info_blobs.info_blob import InfoBlobInDB, InfoBlobPublicNoText
 from eneo.libs.json_text import escape_null_characters
@@ -366,6 +367,7 @@ class Question(QuestionAdd, InDB):
     mcp_tool_references: list[McpToolReferencePublic] = []
     tool_calls: Optional[list[ToolCallInfo]] = None
     feedback: Optional[MessageFeedback] = None
+    stated_context: StatedContext | None = None
 
     def leave_out_user_uploads(self) -> None:
         """Expose raw tool data and sources only when their own step cleared them."""
@@ -416,6 +418,14 @@ class Message(QuestionBase, InDB):
     )
     skill_provenance: Optional[list[SkillExecutionReference]] = None
     reasoning: Optional[str] = None
+    stated_context: StatedContext | None = Field(
+        default=None,
+        description=(
+            "What this turn told the model about the present (date, local time, "
+            "ISO week, time zone), value for value. Null for a turn that stated "
+            "nothing, which includes every turn from before this was recorded."
+        ),
+    )
     feedback: Optional[MessageFeedback] = Field(
         default=None,
         description=(

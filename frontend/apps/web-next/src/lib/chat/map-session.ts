@@ -160,6 +160,7 @@ export function mapSessionMessages(
             }
           : null,
         createdAt: message.updated_at ?? message.created_at ?? null,
+        statedContext: message.stated_context ?? null,
         feedback: message.feedback?.value ?? null
       }
     });

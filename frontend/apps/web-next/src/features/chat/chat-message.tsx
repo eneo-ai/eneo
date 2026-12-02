@@ -799,7 +799,9 @@ function AssistantMessage({
         {hasText && !isStreaming && (
           <AnswerActions
             text={text}
-            hasActivity={activity.hasActivity}
+            // The panel is also where the reader sees what the model was told
+            // about the present, so an answer with no steps can still open it.
+            hasActivity={activity.hasActivity || activity.context !== null}
             onShowActivity={(trigger) => onActivityToggle?.(trigger, { tab: "steps" })}
             onDebug={
               canDebug && onActivityToggle

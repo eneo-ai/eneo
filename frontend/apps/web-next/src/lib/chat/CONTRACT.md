@@ -102,13 +102,28 @@ transient, so it lands in `message.parts` (first part of every live answer).
     "files": [/* FilePublic[] — the question's uploaded attachments */],
     "web_search_references": [],
     "mcp_tool_references": [/* McpToolReferencePublic[] known at start (usually []) */],
-    "answering_assistant": { "id": "<uuid>", "handle": "…" } /* group chat member; else null */
+    "answering_assistant": { "id": "<uuid>", "handle": "…" } /* group chat member; else null */,
+    "stated_context": {
+      "at": "2026-11-27T14:32:10+01:00",
+      "date": "2026-11-27",
+      "time": "14:32",
+      "iso_week": 48,
+      "time_zone": "Europe/Stockholm",
+      "utc_offset": "UTC+01:00"
+    } /* key absent when the turn stated nothing */
   }
 }
 ```
 
 The client reads `session_id` (to continue the conversation and to enable
 title generation), `answering_assistant`, and `completion_model.{id,name,nickname,token_limit}`.
+
+`stated_context` is what the turn told the model about the present, value for
+value: the date, the local time (`null` for a turn told the date alone), the
+ISO week and the zone, all in the deployment's time zone. The Aktivitet panel
+shows it above the steps. The same object is saved with the answer and
+returned as `stated_context` on each message of the conversation history
+(`null` for turns from before it was recorded).
 
 ### Text and reasoning
 

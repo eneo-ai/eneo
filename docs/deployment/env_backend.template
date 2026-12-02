@@ -613,6 +613,15 @@ EXPORT_MAX_CONCURRENT_PER_TENANT=2
 EXPORT_MAX_AGE_HOURS=24
 
 # ----------------------------------------------------------------------------
+# Date and Time
+# ----------------------------------------------------------------------------
+# [OPTIONAL] The deployment's time zone, as an IANA name. Eneo tells the
+# model the date and, in a chat, the time there, so assistants need no
+# separate time tool. One zone for the whole installation. Defaults to
+# Europe/Stockholm; an unknown name stops the backend at startup.
+# DEFAULT_TIMEZONE=Europe/Stockholm
+
+# ----------------------------------------------------------------------------
 # Internal MCP Loopback URL
 # ----------------------------------------------------------------------------
 # [OPTIONAL] URL the backend uses to reach its own loopback MCP servers

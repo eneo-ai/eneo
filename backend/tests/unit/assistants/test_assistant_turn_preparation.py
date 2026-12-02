@@ -189,6 +189,7 @@ def turn(monkeypatch: pytest.MonkeyPatch) -> TurnFixture:
     history.create_question_placeholder = AsyncMock(return_value=(uuid4(), now))
     history.get_session_by_uuid = AsyncMock(return_value=session)
     history.complete_question_with_answer = AsyncMock()
+    history.record_stated_context = AsyncMock()
     requests: list[dict[str, object]] = []
 
     async def complete(**kwargs: object):
@@ -347,6 +348,17 @@ async def test_ordinary_ask_keeps_answer_usage_and_one_history_write(
     messages = str(turn.requests[0]["messages"])
     assert "Use the procurement policy." in messages
     assert "Check the purchase" in messages
+    # The model is told the moment the question was stored, and the response
+    # carries the same values for the reader.
+    stated = response.stated_context
+    assert stated is not None
+    sent_at = turn.history.create_question_placeholder.return_value[1]
+    assert datetime.fromisoformat(stated["at"]) == sent_at.replace(microsecond=0)
+    assert f"[Local time: {stated['time']}]" in messages
+    assert f"{stated['date']}, ISO week {stated['iso_week']}" in messages
+    # ...and is kept with the question, so it can be shown again later.
+    turn.history.record_stated_context.assert_awaited_once()
+    assert turn.history.record_stated_context.await_args.args[1] == stated
     writes = turn.history.complete_question_with_answer.call_args_list
     assert len(writes) == 1
     assert writes[0].kwargs["answer"] == response.answer
@@ -440,6 +452,7 @@ async def test_widget_ask_preserves_retrieval_limit_and_adds_instructions_per_tu
     messages = str(turn.requests[0]["messages"])
     assert "Use the procurement policy." in messages
     assert "Keep the widget answer brief." in messages
+    assert "[Local time: " in messages
     assert turn.assistant.get_prompt_text() == "Use the procurement policy."
     assert turn.history.complete_question_with_answer.call_count == 1
 

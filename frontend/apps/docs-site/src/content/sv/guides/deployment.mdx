@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@be64fa31f384
+translationSource: guides/deployment.mdx@3fa916e6a628
 ---
 
 import { Callout } from "nextra/components";
@@ -130,6 +130,12 @@ integrationshemligheter.
 
 I `env_backend.env`, sätt `PUBLIC_ORIGIN` till den externa adressen, exempelvis
 `https://eneo.example.se`.
+
+Har användarna inte svensk tid, sätt också `DEFAULT_TIMEZONE` i
+`env_backend.env` till er tidszon som IANA-namn, exempelvis `Europe/Helsinki`.
+Eneo anger dagens datum och, i en chatt, klockslaget för modellen i den zonen,
+så assistenter behöver inget separat tidsverktyg. Standardvärdet är
+`Europe/Stockholm`, och ett okänt namn stoppar backend vid start.
 
 Behåll `env_frontend.env` konfigurerad för Svelte-tjänsten som används vid
 återställning av webbgränssnittet:

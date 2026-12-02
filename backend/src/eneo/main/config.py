@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     Field,
@@ -429,6 +430,9 @@ class Settings(BaseSettings):
     # response, and in a stream each next chunk. A slow model that keeps
     # streaming is never cut off; a provider that stops answering is.
     completion_request_timeout_seconds: float = Field(default=600, gt=0)
+    # IANA zone in which the model is told today's date. No user, tenant or
+    # client supplies a zone, so every completion uses this one.
+    default_timezone: str = "Europe/Stockholm"
     mcp_tool_output_max_chars: int = 32768
     # Decoded size cap for a single MCP image content block; larger images
     # are dropped before they can be persisted as generated files.
@@ -1096,6 +1100,20 @@ class Settings(BaseSettings):
                 "BROWSER_SESSION_MAX_AGE may not exceed "
                 f"{JWT_EXPIRY_TIME_MAXIMUM_MINUTES} minutes (30 days)"
             )
+        return v
+
+    @field_validator("default_timezone")
+    @classmethod
+    def validate_default_timezone(cls, v: str) -> str:
+        try:
+            ZoneInfo(v)
+        # A bare region such as "Europe" is a directory in the zone database,
+        # which surfaces as an OSError rather than a missing zone.
+        except (ValueError, OSError, ZoneInfoNotFoundError) as exc:
+            raise ValueError(
+                "DEFAULT_TIMEZONE must be an IANA time zone name "
+                "(for example: Europe/Stockholm)"
+            ) from exc
         return v
 
     @field_validator("url_signing_key")

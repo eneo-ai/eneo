@@ -28,6 +28,7 @@ from eneo.authentication.signed_urls import (
     parse_file_reference_url,
     verify_file_original_download_token,
 )
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.execution_budget import current_execution_budget
 from eneo.completion_models.domain.model_capacity import ModelCapacity
 from eneo.completion_models.domain.model_kwargs_capabilities import (
@@ -525,6 +526,9 @@ class CompletionService:
         adapter = await self._get_adapter(model)
         return adapter.resolve_structured_output_capability()
 
+    def _ambient_context(self) -> AmbientContext:
+        return AmbientContext.at(timezone=self.config.default_timezone)
+
     async def prepare_skill_activation_preflight(
         self,
         *,
@@ -570,6 +574,7 @@ class CompletionService:
                     mcp_proxy.get_tools_for_llm() if mcp_proxy is not None else None
                 ),
                 vision=model.vision,
+                ambient=self._ambient_context(),
             )
             return adapter.prepare_provider_input(
                 context,
@@ -913,6 +918,9 @@ class CompletionService:
         url_only_prompt_file_ids: Collection[UUID] = (),
         document_template: "DocumentTemplateReference | None" = None,
         question_may_contain_uploads: bool = False,
+        state_date: bool = True,
+        state_turn_times: bool = False,
+        ambient: AmbientContext | None = None,
     ) -> CompletionModelResponse:
         if files is None:
             files = []
@@ -1090,6 +1098,17 @@ class CompletionService:
                     url_only_prompt_file_ids={
                         file.id for file in referenced_prompt_files
                     },
+                    # Read once per turn: the rounds of a tool loop share this
+                    # context, so the date cannot change under a running answer.
+                    # A caller that shows the reader what was stated passes the
+                    # context it shows, so the two cannot differ.
+                    ambient=(
+                        (ambient or self._ambient_context()) if state_date else None
+                    ),
+                    # Only where a person's message enters: elsewhere the input is
+                    # material to process, and a time on its last line would be
+                    # read as part of it.
+                    turn_times=state_turn_times,
                 )
 
             if extended_logging:
