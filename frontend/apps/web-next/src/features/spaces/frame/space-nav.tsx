@@ -297,10 +297,10 @@ export function SpaceNavHeading() {
 
 /**
  * "Mina senaste chattar" under the personal space's sections: the user's
- * latest conversations with any assistant or group chat, each with a label
- * naming whom it is with. The list the touch menu's "Senaste" and the ⌘K
- * palette read (one cache entry). Titles only, so the icon rail has nothing
- * to show.
+ * latest conversations with any assistant or group chat; one that is not with
+ * the personal assistant has a label naming whom it is with. The list the
+ * touch menu's "Senaste" and the ⌘K palette read (one cache entry). Titles
+ * only, so the icon rail has nothing to show.
  */
 function RecentChats({ currentSessionId }: { currentSessionId: string | null }) {
   const t = useTranslations();

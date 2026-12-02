@@ -15,9 +15,10 @@ import { conversationHref } from "./routes";
  * personal chat. The tooltip is also the link's accessible description, so
  * screen readers hear it without the nav growing a second line per row.
  *
- * With `hasPartnerLabel` the row also ends in a label naming the assistant
- * or group chat, the personal assistant included, so a list of chats with
- * several assistants reads at a glance.
+ * With `hasPartnerLabel` a chat with another assistant or a group chat also
+ * ends in a label naming it. A chat with the personal assistant has none: in
+ * its own space that is the expected partner, and a label on every row took
+ * the room the titles need.
  */
 export function RecentConversationItem({
   conversation,
@@ -52,10 +53,11 @@ export function RecentConversationItem({
         href={conversationHref(conversation)}
         isSelected={isSelected}
         endContent={
-          hasPartnerLabel ? (
+          // No context: the chat is with the personal assistant.
+          hasPartnerLabel && context ? (
             // The title keeps most of the row; a long assistant name is cut short
             // here and given in full by the tooltip.
-            <span className="flex max-w-28 min-w-0 shrink-0">
+            <span className="flex max-w-24 min-w-0 shrink-0">
               <Token size="sm" label={partnerName} />
             </span>
           ) : undefined
