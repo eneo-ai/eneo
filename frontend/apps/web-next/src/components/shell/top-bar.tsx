@@ -126,7 +126,7 @@ export function TopBar({
       {/* As wide as the SideNav below it, its icon rail included. */}
       <div
         className={cn(
-          "group/brand border-ax-border flex shrink-0 items-center border-e",
+          "group/brand flex shrink-0 items-center",
           railCollapsed ? "w-16 justify-center" : "w-68 justify-between ps-4 pe-2"
         )}
       >

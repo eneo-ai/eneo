@@ -276,7 +276,7 @@ test("the chat header keeps its buttons whole and the switcher readable at every
   );
   await page.goto(`${space}/chat?type=assistant&id=${assistant.id}`);
   const tabs = page.getByRole("tablist");
-  const header = page.locator("div.border-b", { has: tabs });
+  const header = page.locator("[data-chat-header]", { has: tabs });
   const switcher = header.getByRole("button", { name: /Byt assistent$/ });
   await expect(switcher).toBeVisible();
   for (const width of [768, 820, 1024, 1280, 1366, 1440]) {

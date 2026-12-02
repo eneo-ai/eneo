@@ -54,6 +54,7 @@ import {
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import { RemovalFocusScope, useRemovalMutation } from "@/features/spaces/removal";
 import type { SpaceMember, SpaceRoleValue } from "@/features/spaces/space";
 import { useSpace } from "@/features/spaces/use-space";
@@ -160,6 +161,45 @@ function useMembership(membership: Membership) {
   return { updateRole, remove };
 }
 
+/**
+ * What a member or group row starts with, on a computer and on a phone: a
+ * person's initials in their colour, or the group mark. Decorative: the row
+ * names the member beside it.
+ */
+function MembershipAvatar({
+  name,
+  memberId,
+  size
+}: {
+  name: string;
+  /** A person's id; absent for a group. */
+  memberId?: string;
+  size: 32 | 36;
+}) {
+  if (memberId) {
+    return (
+      <Avatar
+        name={name}
+        size={size}
+        tooltip={false}
+        className={cn("shrink-0", personToneClass(memberId))}
+        aria-hidden="true"
+      />
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "bg-ax-muted text-ax-text-secondary flex shrink-0 items-center justify-center rounded-full",
+        size === 32 ? "size-8" : "size-9"
+      )}
+    >
+      <Users className="size-4" />
+    </span>
+  );
+}
+
 function MemberRow({ member }: { member: SpaceMember }) {
   const t = useTranslations();
   const { space, can } = useSpace();
@@ -168,8 +208,15 @@ function MemberRow({ member }: { member: SpaceMember }) {
   const { updateRole, remove: removeMember } = useMembership({ kind: "member", member });
 
   return (
-    <div className="border-border flex items-center justify-between gap-4 border-b py-3">
-      <span className="truncate text-sm">
+    // The avatar is a sibling of the address, not around it: the role stays the address's
+    // next sibling, on its line.
+    <div className="border-border flex items-center gap-3 border-b py-3">
+      <MembershipAvatar
+        name={member.username?.trim() || member.email}
+        memberId={member.id}
+        size={32}
+      />
+      <span className="min-w-0 flex-1 truncate text-sm">
         {member.email}
         {isSelf ? ` (${t("you")})` : ""}
       </span>
@@ -364,9 +411,9 @@ function GroupMemberRow({ group }: { group: GroupMember }) {
   const { updateRole, remove: removeGroup } = useMembership({ kind: "group", group });
 
   return (
-    <div className="border-border flex items-center justify-between gap-4 border-b py-3">
-      <span className="flex items-center gap-2 text-sm">
-        <Users className="text-muted-foreground size-4" />
+    <div className="border-border flex items-center gap-3 border-b py-3">
+      <MembershipAvatar name={group.name} size={32} />
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-sm">
         <span className="font-medium">{group.name}</span>
         <span className="text-muted-foreground">
           {t("space_group_user_count", { count: group.user_count ?? 0 })}
@@ -579,22 +626,11 @@ function PhoneMembershipRow({
         </>
       }
       startContent={
-        membership.kind === "member" ? (
-          <Avatar
-            name={name}
-            size="md"
-            tooltip={false}
-            className={personToneClass(membership.member.id)}
-            aria-hidden="true"
-          />
-        ) : (
-          <span
-            aria-hidden="true"
-            className="bg-ax-muted text-ax-text-secondary flex size-9 shrink-0 items-center justify-center rounded-full"
-          >
-            <Users className="size-4" />
-          </span>
-        )
+        <MembershipAvatar
+          name={name}
+          memberId={membership.kind === "member" ? membership.member.id : undefined}
+          size={36}
+        />
       }
       endContent={
         onOpen ? (

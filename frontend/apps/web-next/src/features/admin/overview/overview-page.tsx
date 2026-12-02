@@ -1,24 +1,21 @@
 import { modelEntries } from "../models/provider-sections";
 
-import { Badge } from "@astryxdesign/core/Badge";
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Link } from "@astryxdesign/core/Link";
 import { List, ListItem } from "@astryxdesign/core/List";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   Activity,
   ChevronRight,
   Cpu,
   Globe,
-  History,
+  MessagesSquare,
   Users,
-  Workflow,
   type LucideIcon
 } from "lucide-react";
-import { useLocale, useTranslations } from "use-intl";
+import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { ClientTime } from "@/components/composites/client-time";
 import { EmptyState } from "@/components/composites/empty-state";
 import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
@@ -26,33 +23,36 @@ import { blockingError, ListError, RefreshError } from "@/components/composites/
 import { StatusLabel, type StatusTone } from "@/components/composites/status-label";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
-import { EneoApiError } from "@/lib/api/errors";
 import { useFocusAcrossLayouts } from "@/lib/hooks/use-focus-across-layouts";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { PHONE_QUERY } from "@/lib/hooks/use-media-match";
 import { cn } from "@/lib/utils";
-import { actionLabel } from "@/features/admin/audit/audit";
 import type { CrawlerSchedulerHealth } from "@/features/admin/crawler/crawler";
+import { periodTotals } from "@/features/admin/insights/insights";
 import { adminModelsQueryOptions } from "@/features/admin/models/models";
-import { AttentionSection, useAdminAttention } from "./attention";
+import { UsageBar, type UsageSegment } from "@/features/admin/usage/usage-parts";
+import type { InsightRange } from "@/features/insights/insights-range";
+import type { IsoDate } from "@/lib/calendar-date";
+import { AttentionSection, useAdminAttention, useModelsAttention } from "./attention";
+import { MiniBars } from "./mini-bars";
 import {
-  latestAuditEventsQueryOptions,
+  overviewActiveUsersQueryOptions,
   overviewCrawlerQueryOptions,
+  overviewQuestionsQueryOptions,
+  overviewQuestionsRange,
   overviewUsageQueryOptions,
-  overviewUsersQueryOptions
+  overviewUsersQueryOptions,
+  overviewWeeks,
+  questionsPerDay
 } from "./overview";
 
 type CardQuery = Pick<
   UseQueryResult<unknown, Error>,
-  | "data"
-  | "isPending"
-  | "isError"
-  | "isFetching"
-  | "errorUpdatedAt"
-  | "dataUpdatedAt"
-  | "error"
-  | "refetch"
->;
+  "data" | "isPending" | "isError" | "isFetching" | "errorUpdatedAt" | "dataUpdatedAt" | "error"
+> & {
+  /** One query's refetch, or several at once for a card that reads more than one. */
+  refetch: () => unknown;
+};
 
 function useNumberFormat() {
   const locale = useLocale();
@@ -66,30 +66,22 @@ function CardEmpty({ title }: { title: string }) {
 /**
  * One landing card: a titled region with its page's link, that always ends
  * in content, an empty state or an error with retry (never a stuck skeleton).
- * `renderError` lets a card show a specific error (the audit card's locked
- * state) instead of the generic one. `blocked` shows it even while the card
- * has data: a refusal that must take earlier content away (an access session
- * that has expired), not a refresh that failed and leaves it.
  */
 function OverviewCard({
   title,
   href,
   linkLabel,
   query,
-  renderError,
-  blocked = false,
   children
 }: {
   title: string;
   href: string;
   linkLabel: string;
   query: CardQuery;
-  renderError?: (error: Error | null) => ReactNode;
-  blocked?: boolean;
   children: ReactNode;
 }) {
   const headingId = useId();
-  const failed = blocked || blockingError(query);
+  const failed = blockingError(query);
   return (
     <section aria-labelledby={headingId} className="flex min-w-0">
       <Card className="flex min-w-0 flex-1 flex-col gap-4">
@@ -98,13 +90,11 @@ function OverviewCard({
         </Heading>
         <div className="flex flex-1 flex-col gap-3">
           {failed ? (
-            (renderError?.(query.error) ?? (
-              <ListError
-                error={query.error}
-                isRetrying={query.isFetching}
-                onRetry={() => void query.refetch()}
-              />
-            ))
+            <ListError
+              error={query.error}
+              isRetrying={query.isFetching}
+              onRetry={() => void query.refetch()}
+            />
           ) : query.isPending ? (
             <LoadingState rows={2} />
           ) : (
@@ -130,9 +120,54 @@ function BigNumber({ value }: { value: string }) {
   return <div className="text-3xl font-semibold tabular-nums">{value}</div>;
 }
 
+/** A calendar date for a label: local noon, clear of any change of UTC offset. */
+const dateOf = (date: IsoDate) => new Date(`${date}T12:00:00`);
+
+/**
+ * The people who used Eneo in each of the last four weeks, as bars. Not the
+ * card's own figure (accounts that are active): this counts who had a
+ * conversation. Needs the insights permission; where it cannot be read it is
+ * left out, and the card stands without it.
+ */
+function WeeklyActiveUsers() {
+  const t = useTranslations();
+  const format = useFormatter();
+  const numbers = useNumberFormat();
+  const [weeks] = useState(() => overviewWeeks());
+  const results = useQueries({
+    queries: weeks.map((week) => overviewActiveUsersQueryOptions(browserApi, week))
+  });
+  if (results.some((result) => result.isError)) return null;
+  const day = (date: IsoDate) => format.dateTime(dateOf(date), { day: "numeric", month: "short" });
+  const bars = weeks.map((week: InsightRange, index) => ({
+    key: week.start,
+    label: day(week.start),
+    name: t("admin_overview_period", { from: day(week.start), to: day(week.end) }),
+    value: results[index]?.data?.active_user_count
+  }));
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-ax-text-secondary text-sm">{t("admin_overview_users_weekly")}</p>
+      {bars.every((bar) => bar.value !== undefined) ? (
+        <MiniBars
+          label={t("admin_overview_users_weekly")}
+          bars={bars.map((bar) => ({ ...bar, value: bar.value ?? 0 }))}
+          formatValue={(value) => numbers.format(value)}
+        />
+      ) : (
+        // As tall as the bars, so the card does not grow when they arrive.
+        <div className="h-28">
+          <LoadingState rows={2} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UsersCard() {
   const t = useTranslations();
   const format = useNumberFormat();
+  const { can } = useAppContext();
   const query = useQuery(overviewUsersQueryOptions(browserApi));
   const metadata = query.data?.metadata;
   // The query asks for active users, so total_count is their number; the
@@ -153,15 +188,91 @@ function UsersCard() {
           {t("admin_overview_users_inactive", { count: inactive })}
         </p>
       ) : null}
+      {can("insights") ? <WeeklyActiveUsers /> : null}
     </OverviewCard>
   );
 }
 
+/**
+ * How much Eneo is used, in a figure easier to read than tokens: the
+ * questions to assistants and group chats over the last seven days, one bar a
+ * day. Flow and app runs are not questions and are not counted here.
+ */
+function QuestionsCard() {
+  const t = useTranslations();
+  const format = useFormatter();
+  const numbers = useNumberFormat();
+  const [range] = useState(() => overviewQuestionsRange());
+  const query = useQuery(overviewQuestionsQueryOptions(browserApi, range));
+  const days = query.data ? questionsPerDay(query.data, range) : [];
+  const total = query.data ? periodTotals(query.data).questions : 0;
+
+  return (
+    <OverviewCard
+      title={t("admin_overview_questions_title")}
+      href="/admin/insights"
+      linkLabel={t("admin_overview_questions_link")}
+      query={query}
+    >
+      {query.data && total === 0 ? (
+        <CardEmpty title={t("admin_overview_questions_empty")} />
+      ) : query.data ? (
+        <>
+          <BigNumber value={numbers.format(total)} />
+          <MiniBars
+            label={t("admin_overview_questions_per_day")}
+            bars={days.map(({ date, count }) => ({
+              key: date,
+              label: format.dateTime(dateOf(date), { weekday: "short" }),
+              name: format.dateTime(dateOf(date), {
+                weekday: "long",
+                day: "numeric",
+                month: "long"
+              }),
+              value: count
+            }))}
+            formatValue={(value) => numbers.format(value)}
+          />
+        </>
+      ) : null}
+    </OverviewCard>
+  );
+}
+
+/** The models named in the usage bar before the rest are summed as "Övriga". */
+const USAGE_MODELS_SHOWN = 4;
+/** The categorical hues in order, so neighbouring segments never share one. */
+const SEGMENT_CLASSES = ["bg-ax-blue", "bg-ax-teal", "bg-ax-purple", "bg-ax-orange"];
+
 function UsageCard() {
   const t = useTranslations();
   const format = useNumberFormat();
+  const compact = useFormatter();
   const query = useQuery(overviewUsageQueryOptions(browserApi));
   const usage = query.data;
+  const tokens = (value: number) => compact.number(value, { notation: "compact" });
+  const byUse = [...(usage?.models ?? [])]
+    .filter((model) => model.total_token_usage > 0)
+    .sort((a, b) => b.total_token_usage - a.total_token_usage);
+  const segments = byUse.slice(0, USAGE_MODELS_SHOWN).map((model, index): UsageSegment => ({
+    key: model.model_id,
+    name: model.model_nickname || model.model_name,
+    detail: tokens(model.total_token_usage),
+    value: model.total_token_usage,
+    className: SEGMENT_CLASSES[index % SEGMENT_CLASSES.length]!
+  }));
+  const rest = byUse
+    .slice(USAGE_MODELS_SHOWN)
+    .reduce((sum, model) => sum + model.total_token_usage, 0);
+  if (rest > 0) {
+    segments.push({
+      key: "other",
+      name: t("admin_overview_usage_other"),
+      detail: tokens(rest),
+      value: rest,
+      className: "bg-ax-pink"
+    });
+  }
 
   return (
     <OverviewCard
@@ -181,9 +292,9 @@ function UsageCard() {
             <dt className="text-ax-text-secondary">{t("output")}</dt>
             <dd className="tabular-nums">{format.format(usage.total_output_token_usage)}</dd>
           </dl>
-          <p className="text-ax-text-secondary text-sm">
-            {t("admin_overview_usage_models", { count: usage.models.length })}
-          </p>
+          {segments.length > 0 ? (
+            <UsageBar segments={segments} total={usage.total_token_usage} />
+          ) : null}
         </>
       ) : null}
     </OverviewCard>
@@ -205,13 +316,13 @@ function CrawlerCard() {
   const summary = overview?.summary;
   const isIdle = summary ? summary.ongoing + summary.queued + summary.issues === 0 : false;
 
-  const counts = summary
+  // Issues are the one count that asks for attention: the warning colour.
+  const segments: UsageSegment[] = summary
     ? [
-        { key: "admin_crawler_ongoing", value: summary.ongoing },
-        { key: "admin_crawler_queued", value: summary.queued },
-        // Issues are the one count that asks for attention: coloured only above zero.
-        { key: "admin_crawler_issues", value: summary.issues, attention: summary.issues > 0 }
-      ]
+        { key: "admin_crawler_ongoing", value: summary.ongoing, className: "bg-ax-blue" },
+        { key: "admin_crawler_queued", value: summary.queued, className: "bg-ax-teal" },
+        { key: "admin_crawler_issues", value: summary.issues, className: "bg-ax-warning" }
+      ].map((count) => ({ ...count, name: t(count.key), detail: format.format(count.value) }))
     : [];
 
   return (
@@ -233,21 +344,10 @@ function CrawlerCard() {
           {isIdle ? (
             <CardEmpty title={t("admin_overview_crawler_empty")} />
           ) : (
-            <dl className="grid grid-cols-3 gap-3">
-              {counts.map((count) => (
-                <div key={count.key} className="flex min-w-0 flex-col justify-between gap-0.5">
-                  <dt className="text-ax-text-secondary text-sm">{t(count.key)}</dt>
-                  <dd
-                    className={cn(
-                      "text-2xl font-semibold tabular-nums",
-                      count.attention && "text-ax-warning"
-                    )}
-                  >
-                    {format.format(count.value)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <UsageBar
+              segments={segments}
+              total={summary ? summary.ongoing + summary.queued + summary.issues : 0}
+            />
           )}
         </>
       ) : null}
@@ -256,87 +356,59 @@ function CrawlerCard() {
 }
 
 /**
- * Whether the audit logs are locked: they answer 401 until the admin opens a
- * justified access session (the page's gate). Remembered while the query
- * retries, which clears its error, so the lock does not flip to a load error.
+ * The models an admin has to act on before assistants that use them are
+ * affected: those about to be retired, and deprecated ones still in use (the
+ * models page's own attention, so the two never disagree).
  */
-function useAuditLocked(query: UseQueryResult<unknown, Error>): boolean {
-  const [locked, setLocked] = useState(false);
-  const now = query.error
-    ? query.error instanceof EneoApiError && query.error.status === 401
-    : query.data !== undefined
-      ? false
-      : locked;
-  if (now !== locked) setLocked(now);
-  return now;
-}
-
-function AuditCard() {
+function ModelsCard() {
   const t = useTranslations();
-  const query = useQuery(latestAuditEventsQueryOptions(browserApi));
-  const locked = useAuditLocked(query);
-  const logs = query.data?.logs ?? [];
+  const format = useNumberFormat();
+  const { attention, queries, isReady } = useModelsAttention();
+  // One state for the three queries the figures are read from: a failure that
+  // leaves nothing to show first, else a refresh that failed with the figures up.
+  const failed =
+    queries.find((query) => blockingError(query)) ?? queries.find((query) => query.isError);
+  const query: CardQuery = {
+    data: isReady ? attention : undefined,
+    isPending: !isReady,
+    isError: failed !== undefined,
+    isFetching: queries.some((entry) => entry.isFetching),
+    errorUpdatedAt: failed?.errorUpdatedAt ?? 0,
+    dataUpdatedAt: failed?.dataUpdatedAt ?? 0,
+    error: failed?.error ?? null,
+    refetch: () => Promise.all(queries.map((entry) => entry.refetch()))
+  };
+  const counts = [
+    { key: "admin_overview_models_retiring", value: attention.retiring.length },
+    { key: "admin_overview_models_deprecated", value: attention.deprecated.length }
+  ];
 
   return (
     <OverviewCard
-      title={t("admin_overview_audit_title")}
-      href="/admin/audit-logs"
-      linkLabel={t("admin_overview_audit_link")}
+      title={t("admin_overview_models_title")}
+      href="/admin/models"
+      linkLabel={t("admin_overview_models_link")}
       query={query}
-      // Locked, the card's own link leads to the access session. Locked again after events were
-      // loaded (the justified session ran out), what was loaded is taken off the screen.
-      blocked={locked}
-      renderError={() =>
-        locked ? <CardEmpty title={t("admin_overview_audit_locked")} /> : undefined
-      }
     >
-      {query.data && logs.length === 0 ? (
-        <CardEmpty title={t("admin_overview_audit_empty")} />
-      ) : query.data ? (
-        <ul className="divide-ax-border -my-1 divide-y">
-          {logs.map((log) => (
-            <li key={log.id} className="flex min-w-0 items-start gap-3 py-2 text-sm">
-              <Badge label={actionLabel(t, log.action)} />
-              <span
-                className="min-w-0 flex-1 truncate pointer-coarse:break-words pointer-coarse:whitespace-normal"
-                title={log.description}
+      {counts.every((count) => count.value === 0) ? (
+        <CardEmpty title={t("admin_overview_models_empty")} />
+      ) : (
+        <dl className="grid grid-cols-2 gap-3">
+          {counts.map((count) => (
+            <div key={count.key} className="flex min-w-0 flex-col justify-between gap-0.5">
+              <dt className="text-ax-text-secondary text-sm">{t(count.key)}</dt>
+              <dd
+                className={cn(
+                  "text-3xl font-semibold tabular-nums",
+                  count.value > 0 && "text-ax-warning"
+                )}
               >
-                {log.description}
-              </span>
-              <span className="text-ax-text-secondary shrink-0 text-xs">
-                <ClientTime value={log.timestamp} format="auto" />
-              </span>
-            </li>
+                {format.format(count.value)}
+              </dd>
+            </div>
           ))}
-        </ul>
-      ) : null}
-    </OverviewCard>
-  );
-}
-
-/** A query with nothing to wait for or fail: a locked area's row, or an area with nothing to read. */
-const SETTLED: CardQuery = {
-  data: null,
-  isPending: false,
-  isError: false,
-  isFetching: false,
-  errorUpdatedAt: 0,
-  dataUpdatedAt: 0,
-  error: null,
-  refetch: () => Promise.reject(new Error("settled"))
-};
-
-/** Flow settings (the Svelte overview's "Flödesinställningar → Öppna"): what they cover, and their page. */
-function FlowsCard() {
-  const t = useTranslations();
-  return (
-    <OverviewCard
-      title={t("flow_admin_title")}
-      href="/admin/flow-settings"
-      linkLabel={t("flow_settings_open")}
-      query={SETTLED}
-    >
-      <p className="text-ax-text-secondary text-sm">{t("flow_admin_description")}</p>
+        </dl>
+      )}
     </OverviewCard>
   );
 }
@@ -390,16 +462,16 @@ function AreaRows({ className }: { className?: string }) {
   const t = useTranslations();
   const id = useId();
   const format = useNumberFormat();
-  const { settings } = useAppContext();
+  const { can } = useAppContext();
   const users = useQuery(overviewUsersQueryOptions(browserApi));
   const models = useQuery(adminModelsQueryOptions(browserApi));
   const usage = useQuery(overviewUsageQueryOptions(browserApi));
   const crawler = useQuery(overviewCrawlerQueryOptions(browserApi));
-  const audit = useQuery({
-    ...latestAuditEventsQueryOptions(browserApi),
-    enabled: settings.audit_logging_enabled
+  const [questionsRange] = useState(() => overviewQuestionsRange());
+  const questions = useQuery({
+    ...overviewQuestionsQueryOptions(browserApi, questionsRange),
+    enabled: can("insights")
   });
-  const auditLocked = useAuditLocked(audit);
   // What leads the page is said here too, so a row never reads as fine.
   const attention = useAdminAttention();
   const modelsAttention = attention.filter((row) => row.href.startsWith("/admin/models"));
@@ -416,7 +488,6 @@ function AreaRows({ className }: { className?: string }) {
         .filter((model) => model.provider_id != null)
     : [];
   const summary = crawler.data?.summary;
-  const latest = audit.data?.logs[0];
 
   return (
     <section aria-labelledby={id} className={cn("flex flex-col gap-2", className)}>
@@ -437,6 +508,19 @@ function AreaRows({ className }: { className?: string }) {
               : null
           }
         />
+        {can("insights") ? (
+          <AreaRow
+            href="/admin/insights"
+            icon={MessagesSquare}
+            label={t("questions")}
+            query={questions}
+            state={
+              questions.data
+                ? t("admin_area_questions", { count: periodTotals(questions.data).questions })
+                : null
+            }
+          />
+        ) : null}
         <AreaRow
           href="/admin/models"
           icon={Cpu}
@@ -514,36 +598,6 @@ function AreaRows({ className }: { className?: string }) {
             ) : null
           }
         />
-        {settings.audit_logging_enabled ? (
-          <AreaRow
-            href="/admin/audit-logs"
-            icon={History}
-            label={t("audit_logs")}
-            // Locked until an access session (401) is a state, not a failure.
-            query={auditLocked ? SETTLED : audit}
-            state={
-              auditLocked
-                ? t("admin_overview_audit_locked")
-                : audit.data
-                  ? latest
-                    ? t.rich("admin_area_audit", {
-                        event: latest.description,
-                        time: () => <ClientTime value={latest.timestamp} format="auto" />
-                      })
-                    : t("admin_overview_audit_empty")
-                  : null
-            }
-          />
-        ) : null}
-        {settings.flows_enabled ? (
-          <AreaRow
-            href="/admin/flow-settings"
-            icon={Workflow}
-            label={t("flow_admin_title")}
-            query={SETTLED}
-            state={t("flow_admin_description")}
-          />
-        ) : null}
       </List>
     </section>
   );
@@ -552,13 +606,14 @@ function AreaRows({ className }: { className?: string }) {
 /**
  * The admin landing: what needs an admin first, when anything does
  * (decision 30), then what is going on in the organisation, one card per
- * area with a link to its page, or on a phone one row per area. The audit
- * area appears only when audit logging is on (otherwise there is nothing to
- * list). Both layouts render until the width is known; CSS shows one.
+ * area with a link to its page, or on a phone one row per area. The cards
+ * hold figures and things to act on, not settings or logs: those have their
+ * pages in the menu. The questions need the insights permission. Both layouts
+ * render until the width is known; CSS shows one.
  */
 export function AdminOverviewPage() {
   const t = useTranslations();
-  const { settings } = useAppContext();
+  const { can } = useAppContext();
   const phone = useMediaQuery(PHONE_QUERY);
   const layouts = useRef<HTMLDivElement>(null);
   useFocusAcrossLayouts(layouts, phone);
@@ -576,10 +631,10 @@ export function AdminOverviewPage() {
         {phone !== true ? (
           <div className="grid gap-4 max-md:hidden md:grid-cols-2">
             <UsersCard />
+            {can("insights") ? <QuestionsCard /> : null}
             <UsageCard />
+            <ModelsCard />
             <CrawlerCard />
-            {settings.audit_logging_enabled ? <AuditCard /> : null}
-            {settings.flows_enabled ? <FlowsCard /> : null}
           </div>
         ) : null}
       </div>
