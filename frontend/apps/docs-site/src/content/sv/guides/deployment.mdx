@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@2ec41d2ad84c
+translationSource: guides/deployment.mdx@d8eb78fd8120
 ---
 
 import { Callout } from "nextra/components";
@@ -104,10 +104,12 @@ integrationshemligheter.
 
 ### Ställ in tidszon
 
-Eneo använder `Europe/Stockholm` för datum och år som fylls i automatiskt i
-dokumentmallar. Om installationen använder en annan tidszon, ange dess
-IANA-namn i `env_backend.env`, till exempel `DEFAULT_TIMEZONE=Europe/Helsinki`.
-Om namnet är ogiltigt startar inte backend.
+Eneo använder tidszonen `Europe/Stockholm` om ni inte anger en annan. I den
+zonen anger Eneo dagens datum och, i en chatt, klockslaget för modellen, så
+assistenter behöver inget separat tidsverktyg. Datum och år som fylls i
+automatiskt i dokumentmallar följer samma zon. Har användarna inte svensk tid,
+sätt `DEFAULT_TIMEZONE` i `env_backend.env` till er tidszon som IANA-namn,
+exempelvis `Europe/Helsinki`. Ett okänt namn stoppar backend vid start.
 
 ### Ställ in adresser och TLS
 

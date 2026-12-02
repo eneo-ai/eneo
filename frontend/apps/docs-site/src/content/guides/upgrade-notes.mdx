@@ -131,6 +131,7 @@ flowchart TB
 | [Icons](#icons) | Icon API consumers, multi-tenant administrators | Deploy backend and both frontends together |
 | The audit action `user_access_token_issued` records each token the operator takes for a user with the super API key, always and before the token is issued | Clients with a fixed list of audit actions | Accept the new value |
 | [API keys that should have expired stop working](#api-keys-expire) | Integrations and modules with API keys; tenants with the unused-key policy | Replace the keys; check the policy's days |
+| Each message in a conversation's history has a new field `stated_context`: the date, local time and time zone the model was told for that turn, or `null`. The session part of the version 3 chat stream carries the same field for a turn that stated a time | API consumers | Nothing; the field is optional |
 | Group chats are deprecated in favour of assistants with specialists. Their endpoints and the `group_chat_id` inputs keep working and are marked deprecated in the OpenAPI specification, so a generated client can flag them | Group chat API consumers | Nothing; build new integrations on assistants with specialists, see [Group chats](/docs/api#group-chats-deprecated) |
 
 ### Retention, logs and storage [#retention-logs-storage]
@@ -166,6 +167,7 @@ flowchart TB
 | [SharePoint](#sharepoint) | SharePoint installations | Let syncs finish; review Problems; re-import personal sources of deactivated owners |
 | [Web widgets](#widgets) | Operators | Run the sessions check before upgrading |
 | New permission Own Skills (`personal_skills`) for Owner roles | Administrators | Nothing; grant it to other roles if wanted |
+| [Every model request states today's date](#date-and-time-stated), and a chat message also the time | Everyone; installations with an MCP server for date and time | Set `DEFAULT_TIMEZONE` outside Swedish time; remove a time server used only for date and time |
 
 ### Maintainers [#maintainers]
 
@@ -438,3 +440,16 @@ The first nightly run empties the name and feedback text of every conversation o
 **Do:** set `TRUSTED_PROXY_COUNT`. Before the upgrade, run `SELECT count(*) FROM sessions WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1` against the 2.3 database; it must return 0. A session it counts stops `db-init`: the new schema allows exactly one of a user, an API key or a widget per session. After the upgrade the query also counts widget conversations, so it no longer applies.
 
 **Rollback:** downgrades delete widget sessions and tables.
+
+### Every model request states today's date [#date-and-time-stated]
+
+Eneo now ends the instructions of every model request with one line that gives the weekday, the date, the ISO week and the time zone. A message in a chat or a web widget also carries the local time, and an earlier message from another day carries its date. Assistants therefore answer questions about the date and the time without a tool. Apps, services and a specialist consulted by another assistant get the date line alone.
+
+**Do:**
+
+- Set `DEFAULT_TIMEZONE` to an IANA zone name, such as `Europe/Helsinki`, when the installation's users are not on Swedish time. The default is `Europe/Stockholm`. One zone applies to the whole installation, and an unknown name stops the backend at startup.
+- An MCP server that assistants use only for the date and the time is no longer needed. Switch it off in the spaces that have it, or remove it, and take the sentence that tells the assistant to call it out of the assistant's instructions. Keep the server if assistants use its other tools, such as converting between time zones. See [Date and time need no server](/guides/mcp-servers#date-and-time).
+
+**Cost:** a chat request grows by roughly 200 tokens and other requests by a few dozen. The date line changes once a day, so a provider's prompt cache keeps working within the day.
+
+**Rollback:** migration `202611271000` adds the nullable column `questions.stated_context`. A downgrade drops the column and the values stored in it.

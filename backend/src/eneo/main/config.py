@@ -335,11 +335,6 @@ class Settings(BaseSettings):
         """Local development or test: verbose errors and developer tools."""
         return self.environment.strip().lower() in _DEVELOPMENT_ENVIRONMENTS
 
-    # The deployment's time zone, as an IANA name. A date Eneo writes on its
-    # own is the date there, not the UTC date: the bundled tool runtime is
-    # sent this zone and dates the document templates it fills in it.
-    default_timezone: str = "Europe/Stockholm"
-
     # Explicit opt-in for the development-only SharePoint fixture API. Runtime
     # environment checks provide a second guard so fixture data cannot be
     # enabled in staging or production by setting this flag alone.
@@ -424,6 +419,11 @@ class Settings(BaseSettings):
     # response, and in a stream each next chunk. A slow model that keeps
     # streaming is never cut off; a provider that stops answering is.
     completion_request_timeout_seconds: float = Field(default=600, gt=0)
+    # The deployment's time zone, as an IANA name. No user, tenant or client
+    # supplies a zone, so every completion is told today's date in this one,
+    # and the bundled tool runtime is sent it to date the document templates
+    # it fills.
+    default_timezone: str = "Europe/Stockholm"
     mcp_tool_output_max_chars: int = 32768
     # Decoded size cap for a single MCP image content block; larger images
     # are dropped before they can be persisted as generated files.

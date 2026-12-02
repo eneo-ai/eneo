@@ -1,5 +1,4 @@
 import { AppShellMobileContext, useAppShellMobile } from "@astryxdesign/core/AppShell";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
@@ -11,7 +10,6 @@ import {
   useSideNavRenderMode
 } from "@astryxdesign/core/SideNav";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
-import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Bot, Building2, LayoutGrid, Plus, RotateCcw, Search, SquarePen, User } from "lucide-react";
 import { usePathname } from "@/lib/navigation";
 import { useTranslations } from "use-intl";
@@ -19,12 +17,11 @@ import { useEffect, useMemo, useRef } from "react";
 import { useTouchTablet } from "@/lib/hooks/use-media-match";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { useAppContext } from "@/components/providers/app-context";
-import type { RecentConversation } from "@/lib/api/conversations";
 import { cn } from "@/lib/utils";
-import { conversationContext } from "./conversation-context";
 import { useNavSpaces, useNavTarget, useRecentConversations } from "./nav-data";
 import { NAV_ITEM_CLASSES, SECONDARY_LINK_CLASSES } from "./nav-styles";
-import { conversationHref, NEW_CONVERSATION_HREF } from "./routes";
+import { RecentConversationItem } from "./recent-conversation-item";
+import { NEW_CONVERSATION_HREF } from "./routes";
 import { useShell } from "./shell-context";
 
 /** Shared spaces shown before "Dina ytor" takes over. */
@@ -209,40 +206,6 @@ function SpacesSection() {
         isSelected={target.kind === "all-spaces"}
       />
     </SideNavSection>
-  );
-}
-
-/**
- * A conversation under "Senaste": its title, plus a tooltip saying who it is
- * with (the assistant or group chat and its space) unless it is the personal
- * chat. The tooltip is also the link's accessible description, so screen
- * readers hear it without the nav growing a second line per row.
- */
-function RecentConversationItem({
-  conversation,
-  isSelected
-}: {
-  conversation: RecentConversation;
-  isSelected: boolean;
-}) {
-  const t = useTranslations();
-  const linkRef = useRef<HTMLElement>(null);
-  const context = conversationContext(conversation, t);
-  // A touch screen has no tooltip: the context joins the title, so two chats with the
-  // same title can be told apart in the phone's menu.
-  const coarse = useMediaQuery("(pointer: coarse)");
-  const title = conversation.name.trim() || t("shell_untitled_conversation");
-
-  return (
-    <>
-      <SideNavItem
-        ref={linkRef}
-        label={coarse && context ? `${title} · ${context}` : title}
-        href={conversationHref(conversation)}
-        isSelected={isSelected}
-      />
-      {context ? <Tooltip anchorRef={linkRef} content={context} placement="end" /> : null}
-    </>
   );
 }
 

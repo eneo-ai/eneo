@@ -321,7 +321,6 @@ value and a comment.
     | `URL_SIGNING_KEY` | empty | URL signing key. Generate: `openssl rand -hex 32` |
     | `PUBLIC_ORIGIN` | empty | External URL, e.g. `https://eneo.example.com`. Used to build the OIDC redirect URI `{PUBLIC_ORIGIN}/login/callback` |
     | `FILE_REFERENCE_BASE_URL` | `http://backend:8000` in the reference `docker-compose.yml`; unset elsewhere (falls back to `PUBLIC_ORIGIN`) | Base URL written into the signed file links handed to MCP tools and the bundled tool runtime. With the reference Compose file, set it in the deployment `.env`, not in `env_backend.env`. See [Signed file references](#signed-file-references). |
-    | `DEFAULT_TIMEZONE` | unset (`Europe/Stockholm`) | The deployment's time zone, as an IANA name. A date Eneo writes on its own, such as the date in a Word template, is the date there. The backend refuses to start with a name it cannot resolve |
     | `API_PREFIX` | `/api/v1` | Prefix for all API routes |
     | `API_KEY_HEADER_NAME` | `X-API-Key` | Header that carries API keys (including `ENEO_SUPER_API_KEY`) |
 
@@ -339,6 +338,12 @@ value and a comment.
     | `DEFAULT_USER_PASSWORD` | `ChangeMePassword1!` | Password for the initial admin user, at least 12 characters (`db-init` stops with an error otherwise). It is a one-time password: the account must choose its own at its first sign-in |
     | `DEFAULT_USER_PASSWORD_CHANGE_REQUIRED` | `true` | Set to `false` only for test stacks where the seeded password must stay usable |
     | `USING_ACCESS_MANAGEMENT` | `true` | Mounts the roles API used by **Admin → Users** |
+
+    **Date and time:**
+
+    | Variable | Template value | Description |
+    |----------|----------------|-------------|
+    | `DEFAULT_TIMEZONE` | unset | IANA time zone in which Eneo tells the model today's date and, in a chat, the time. A date Eneo writes on its own, such as the date in a Word template, is also the date there. Defaults to `Europe/Stockholm`. One zone for the whole installation; an unknown name stops the backend at startup. See [Date and time need no server](/guides/mcp-servers#date-and-time) |
 
     **OIDC Authentication (Enterprise SSO):**
 

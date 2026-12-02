@@ -192,17 +192,20 @@ def test_url_signing_key_rejects_blank_or_short_keys(key: str) -> None:
         assert key not in str(exc_info.value)
 
 
-def test_url_signing_key_accepts_thirty_two_bytes() -> None:
-    settings = Settings.model_validate(
-        {**get_settings().model_dump(), "url_signing_key": "k" * 32}
-    )
-
-    assert settings.url_signing_key == "k" * 32
-
-
-def test_default_timezone_is_swedish_time_unless_configured() -> None:
+def test_default_timezone_is_stockholm() -> None:
     assert Settings.model_fields["default_timezone"].default == "Europe/Stockholm"
 
+
+@pytest.mark.parametrize("zone", ["Europe/Helsinki", "UTC"])
+def test_default_timezone_accepts_iana_zones(zone: str) -> None:
+    settings = Settings.model_validate(
+        {**get_settings().model_dump(), "default_timezone": zone}
+    )
+
+    assert settings.default_timezone == zone
+
+
+def test_default_timezone_ignores_surrounding_spaces() -> None:
     settings = Settings.model_validate(
         {**get_settings().model_dump(), "default_timezone": " America/New_York "}
     )
@@ -215,8 +218,9 @@ def test_default_timezone_is_swedish_time_unless_configured() -> None:
     [
         "",
         "   ",
-        "Europe/Ingenstans",
+        "Stockholm",
         "Europe",
+        "Europe/Atlantis",
         "+01:00",
         "../etc/passwd",
         "posixrules",
@@ -229,6 +233,14 @@ def test_default_timezone_rejects_what_is_not_an_iana_zone(zone: str) -> None:
         Settings.model_validate(
             {**get_settings().model_dump(), "default_timezone": zone}
         )
+
+
+def test_url_signing_key_accepts_thirty_two_bytes() -> None:
+    settings = Settings.model_validate(
+        {**get_settings().model_dump(), "url_signing_key": "k" * 32}
+    )
+
+    assert settings.url_signing_key == "k" * 32
 
 
 def test_settings_validation_errors_never_echo_values() -> None:

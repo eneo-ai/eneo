@@ -6,7 +6,12 @@ import {
   useNavHeadingCloseContext
 } from "@astryxdesign/core/NavMenu";
 import { Divider } from "@astryxdesign/core/Divider";
-import { SideNavHeading, SideNavItem } from "@astryxdesign/core/SideNav";
+import {
+  SideNavHeading,
+  SideNavItem,
+  SideNavSection,
+  useSideNavCollapse
+} from "@astryxdesign/core/SideNav";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -33,11 +38,15 @@ import { blockingError } from "@/components/composites/query-state";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { iconUrl } from "@/components/composites/icon-url";
 import { useAppContext } from "@/components/providers/app-context";
+import { useNavTarget, useRecentConversations } from "@/components/shell/nav-data";
+import { NAV_ITEM_CLASSES, SECONDARY_LINK_CLASSES } from "@/components/shell/nav-styles";
+import { RecentConversationItem } from "@/components/shell/recent-conversation-item";
 import { spaceRouteIdFromPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/shell-context";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
 import { usePathname, useSearchParams } from "@/lib/navigation";
+import { cn } from "@/lib/utils";
 import {
   spaceHasPermission,
   spaceQueryOptions,
@@ -286,13 +295,51 @@ export function SpaceNavHeading() {
   );
 }
 
-/** The space's sections in Svelte's groups, a divider between groups. */
+/**
+ * "Mina senaste chattar" under the personal space's sections: the user's
+ * latest conversations with any assistant or group chat; one that is not with
+ * the personal assistant has a label naming whom it is with. The list the
+ * touch menu's "Senaste" and the ⌘K palette read (one cache entry). Titles
+ * only, so the icon rail has nothing to show.
+ */
+function RecentChats({ currentSessionId }: { currentSessionId: string | null }) {
+  const t = useTranslations();
+  const conversations = useRecentConversations();
+  if (conversations.length === 0) return null;
+  return (
+    <SideNavSection
+      title={t("shell_my_recent_chats")}
+      className={cn("mt-4", NAV_ITEM_CLASSES, SECONDARY_LINK_CLASSES)}
+    >
+      {conversations.map((conversation) => (
+        <RecentConversationItem
+          key={conversation.id}
+          conversation={conversation}
+          isSelected={conversation.id === currentSessionId}
+          hasPartnerLabel
+        />
+      ))}
+    </SideNavSection>
+  );
+}
+
+/**
+ * The space's sections in Svelte's groups, a divider between groups; under
+ * the personal space's, the user's latest chats.
+ */
 export function SpaceNavSections() {
   const t = useTranslations();
   const { routeId, query } = useNavSpace();
   const current = useCurrentItem();
+  const target = useNavTarget();
+  const { isCollapsed } = useSideNavCollapse();
   const space = query.data;
   if (routeId === null || !space) return null;
+  const hasRecentChats = space.personal && !isCollapsed;
+  // One current row: an open conversation the list shows is current there, not
+  // also under Chatt or Assistenter.
+  const currentSessionId =
+    hasRecentChats && target.kind === "conversation" ? target.sessionId : null;
 
   const can = (action: ResourcePermission, resource: SpaceResource) =>
     spaceHasPermission(space, action, resource);
@@ -309,11 +356,12 @@ export function SpaceNavSections() {
               label={t(item.id)}
               icon={ITEM_ICONS[item.id]}
               href={item.href}
-              isSelected={current === item.id}
+              isSelected={currentSessionId === null && current === item.id}
             />
           ))}
         </Fragment>
       ))}
+      {hasRecentChats && <RecentChats currentSessionId={currentSessionId} />}
     </div>
   );
 }
