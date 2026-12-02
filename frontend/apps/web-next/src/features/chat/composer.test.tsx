@@ -278,10 +278,11 @@ describe("Composer", () => {
     ).toBeTruthy();
   });
 
-  it("says only where the data stays before the first answer, and adds the advice to check it after", () => {
+  it("hides the note before the first answer but keeps its room, so the docked field stays put", () => {
     renderComposer({ beforeAnswer: true });
-    expect(screen.getByText("Data behandlas inom er infrastruktur")).toBeTruthy();
-    expect(screen.queryByText(/Kontrollera viktiga uppgifter/)).toBeNull();
+    const note = screen.getByText(/Data behandlas inom er infrastruktur/);
+    expect(note.className).toContain("invisible");
+    expect(note.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("keeps the advice to check an answer on a phone", () => {

@@ -22,7 +22,6 @@ pytestmark = pytest.mark.migration_isolation
 _SPECIALISTS = "202610201100"
 _RELEASE = "202611201300"
 _BEFORE_REPAIR = "202611251000"
-_REPAIR = "202612011000"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -248,7 +247,7 @@ def test_upgrade_to_head_leaves_group_chats_as_they_are(start: str) -> None:
 
             command.upgrade(config, "head")
 
-            # Whatever comes after the repair leaves group chats alone too.
+            # Migrations added after the repair run too.
             head = ScriptDirectory.from_config(config).get_current_head()
             assert _rows(cursor, "SELECT version_num FROM alembic_version") == [(head,)]
             assert _group_chat_rows(cursor) == before
