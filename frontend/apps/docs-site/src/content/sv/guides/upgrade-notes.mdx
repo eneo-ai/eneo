@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@975cd4811b68
+translationSource: guides/upgrade-notes.mdx@b5643439378d
 ---
 
 import { Callout } from "nextra/components";
@@ -136,6 +136,7 @@ flowchart TB
 | [Ikoner](#icons) | API-konsumenter för ikoner, administratörer med flera organisationer | Driftsätt backend och båda frontends tillsammans |
 | Granskningshändelsen `user_access_token_issued` registrerar varje token som driftansvarig tar ut för en användare med super-API-nyckeln, alltid och innan tokenet lämnas ut | Klienter med en fast lista över granskningshändelser | Godta det nya värdet |
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
+| Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
 
 ### Gallring, loggar och lagring [#retention-logs-storage]
 
