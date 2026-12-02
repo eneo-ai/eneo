@@ -21,6 +21,9 @@ _NAMED_TEMPORARY = {"NamedTemporaryFile", "TemporaryDirectory", "mkdtemp", "mkst
 
 @pytest.fixture
 def upload_tmp_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
+    # The scratch directory is made once per process: one an earlier test in
+    # this process left in use would be returned instead of one under tmp_path.
+    process_scratch.stop()
     settings = SimpleNamespace(upload_tmp_dir=tmp_path)
     monkeypatch.setattr(process_scratch, "get_settings", lambda: settings)
     yield tmp_path
