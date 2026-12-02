@@ -253,26 +253,26 @@ and `User-facing section`. The PR label classification ruleset also requires
 Access to the `eneo-ai` organisation follows least privilege. Core Maintainers
 (the Eneo team at Sundsvalls kommun) steward the platform and are accountable
 for what is merged and released. Collaborators from partner municipalities and
-agencies contribute through pull requests. The contributor-facing explanation,
+agencies have write access and contribute through pull requests. The contributor-facing explanation,
 including the role table, diagrams and an FAQ, is
 [Governance and Roles](https://docs.eneo.ai/dev/contributing/governance)
 on the documentation site.
 
-- **Roles.** `@eneo-ai/core-maintainers` is the only team with write-level
-  (Maintain) access. It also holds the organisation's Security manager role.
-  Collaborators (`@eneo-ai/collaborators`) and individual outside
+- **Roles.** `@eneo-ai/core-maintainers` has Maintain access and also holds
+  the organisation's Security manager role. Collaborators
+  (`@eneo-ai/collaborators`) have Write access. Individual outside
   collaborators have Triage access and contribute from forks. A small number of organisation owners hold
   Admin rights for rulesets, team access and repository settings. The
   organisation base permission is read.
 - **`develop`.** Changes arrive only through pull requests, and only people
-  with write access (the Core Maintainers and the organisation owners) can add
-  a pull request to the merge queue; the Core Maintainers do the ordinary
-  merges. Required checks must
+  with write access (the Core Maintainers, the Collaborators and the
+  organisation owners) can add a pull request to the merge queue. Required checks must
   pass and review conversations must be resolved. A Core Maintainer reviews
-  and approves contributions from outside the team before queueing them. If
+  and approves contributions from people without write access before queueing them. If
   someone without write access pushes new commits afterwards, GitHub cancels
-  the pending merge. Core Maintainers agree on their own changes as a team and may queue
-  them without a formal approval.
+  the pending merge. Core Maintainers and Collaborators may queue their own
+  changes without a formal approval; Core Maintainers agree on theirs as a
+  team first.
 - **Releases.** Only Core Maintainers can create, update or delete
   `release/**` branches and control human `v*` tag operations. When configured
   and enabled with repository variable `RELEASE_MANAGED`,
@@ -283,14 +283,15 @@ on the documentation site.
   image publication, so these restrictions control who can publish a release.
   Every pull request
   into a release branch needs an approval from someone with write access other
-  than its author, in practice another Core Maintainer: the
+  than its author: the
   `Release and main review` ruleset requires one approval and dismisses it
-  when new commits are pushed. When no second
-  maintainer is available, a Core Maintainer can bypass the approval for a
+  when new commits are pushed. When no one else
+  is available, a Core Maintainer can bypass the approval for a
   single pull request and states the reason in it; GitHub records the bypass.
   Direct pushes and force pushes stay blocked.
 - **`main`.** The same review rule applies, and `main` is protected against
-  deletion and force pushes.
+  deletion and force pushes. Anyone with write access can merge an approved
+  pull request into `main`.
 - **No bypass on `develop`.** The `develop` ruleset has no bypass actors, so
   no ordinary pull request can skip the required checks or the merge queue.
   Merging from a security advisory's private fork would skip them, so our
@@ -305,7 +306,7 @@ on the documentation site.
   from the base branch, and the PR label check uses the default branch's
   policy for every target. Workflows started from
   branches in this repository can request package write permissions, which is
-  why write access stays with the Core Maintainers and the organisation owners. Keep repository
+  why write access is limited to the members of the two teams and the organisation owners. Keep repository
   and organisation secrets limited to those referenced by workflows; when a
   secret is no longer used, delete it and revoke it at its source.
   The release controller's privileged `workflow_run` jobs execute only code

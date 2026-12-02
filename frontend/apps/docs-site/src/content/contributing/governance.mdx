@@ -12,8 +12,8 @@ to trust what goes into the platform and what is released.
 
 Eneo keeps two responsibilities apart. **Contributing** is open: partner
 organisations and anyone else can propose and build improvements.
-**Stewardship** sits with one accountable team, which decides what is merged
-and released.
+**Stewardship** sits with one accountable team, which answers for what is
+merged and decides what is released.
 
 This page explains the roles and the protections behind them. For the practical
 steps, see [Contributing to Eneo](/contributing). For how these rules fit with
@@ -21,17 +21,19 @@ Eneo's other security controls, see [Security at Eneo](/docs/security).
 
 **In short**
 
-- Anyone with a GitHub account can contribute from a fork. Collaborators from
-  partner organisations also get Triage rights. Core Maintainers is the only
-  team with write access.
-- On `develop`, the Core Maintainers agree on their own changes as a team,
-  without a formal approval, and approve every contribution from outside the
-  team before queueing it. The required checks and the merge queue always
-  apply, and there is no bypass.
+- Anyone with a GitHub account can contribute from a fork. Two teams have
+  write access: Core Maintainers and Collaborators from partner
+  organisations. Their members work in branches in the repository and add
+  pull requests to the merge queue.
+- On `develop`, GitHub requires no formal approval. Core Maintainers and
+  Collaborators queue their own pull requests, and a Core Maintainer approves
+  every contribution from someone without write access before queueing it.
+  The required checks and the merge queue always apply, and there is no
+  bypass.
 - On `release/**` and `main`, a pull request needs an approval from someone
-  with write access other than its author, in practice another Core
-  Maintainer. A Core Maintainer can bypass that for a single pull request, and
-  GitHub records it.
+  with write access other than its author. A Core Maintainer can bypass that
+  for a single pull request, and GitHub records it. Only Core Maintainers can
+  change a release branch.
 - Core Maintainers authorise every release. They create the release branches
   and the `v*` tags; for a managed final release, the release App creates the
   tag after they approve the preparation pull request. A `v*` tag starts the
@@ -46,10 +48,9 @@ Core Maintainers is the Eneo team at Sundsvalls kommun
 ships. It:
 
 - keeps the codebase in line with the agreed technical roadmap and architecture
-- reviews and approves contributions from outside the team
+- reviews and approves contributions from people without write access
 - agrees as a team on its own changes before they are merged
-- decides what enters the merge queue, approves each other's release changes
-  and publishes releases
+- cuts release branches, merges release changes and publishes releases
 - responds to security alerts and vulnerability reports
 
 ### Collaborators: building Eneo together
@@ -61,45 +62,50 @@ agencies (`@eneo-ai/collaborators`). They:
 - report, discuss and organise issues
 - review each other's work and share what their organisations need
 
-Collaborators work from a fork like everyone else, and a Core Maintainer
-reviews and approves their pull requests. What the role adds is a shorter path
-to a reviewable pull request:
+Collaborators have write access to the repository. In practice:
 
-- With Triage, they label their own pull requests, so the PR label check
-  passes without waiting for a maintainer.
-- As members of the `eneo-ai` organisation, their CI and Dependency Review runs
-  start without a maintainer approving them first.
+- They push branches to `eneo-ai/eneo` and open pull requests from them. A
+  fork still works, but is not needed.
+- They label their own pull requests, and their checks start without a
+  maintainer approving the run first.
+- They add their own pull requests into `develop` to the merge queue once the
+  checks are green. GitHub requires no formal approval there.
+- Their approval counts on a pull request into a release branch or `main`.
+  They cannot change release branches or `v*` tags.
 
 ### Everyone else
 
 You do not need to be in a team to contribute. Anyone with a GitHub account can
 open issues, take part in discussions, review pull requests and submit changes
-from a fork, the same way Collaborators do, only without Triage rights.
+from a fork. A Core Maintainer reviews and queues those pull requests.
 
 ## How a change reaches Eneo
 
-![A contribution moves from an issue and a fork through the required checks, Core Maintainer review and the merge queue into develop, and from there to a release that Core Maintainers authorise.](/diagrams/contribution-governance.svg)
+![A contribution moves from an issue and a fork or a repository branch through the required checks, Core Maintainer review for pull requests from forks, and the merge queue into develop, and from there to a release that Core Maintainers authorise.](/diagrams/contribution-governance.svg)
 
 1. **Issue.** The change is described and agreed in an issue.
-2. **Fork and pull request.** The contributor builds it in a fork and opens a
-   pull request against `develop`.
+2. **Branch and pull request.** The contributor builds it in a fork, or with
+   write access in a branch in the repository, and opens a pull request
+   against `develop`.
 3. **Checks.** CI, Dependency Review, the PR label check and the User-facing
    section check run. For contributors outside the `eneo-ai` organisation, the
    checks other than PR labels start once a Core Maintainer approves the
    workflow run.
-4. **Review.** A Core Maintainer reviews and approves it.
-5. **Merge.** The Core Maintainer chooses **Merge when ready**. As soon as the
+4. **Review.** A Core Maintainer reviews and approves a contribution from
+   someone without write access.
+5. **Merge.** Someone with write access chooses **Merge when ready**. As soon as the
    checks are green, the pull request enters the merge queue, which tests it
    against the latest `develop` and squash-merges it.
 6. **Release.** Core Maintainers cut a release branch. Every pull request into
    it needs one approval from someone with write access other than its author,
-   normally another Core Maintainer, and the release is
+   and the release is
    published from a `v*` tag that Core Maintainers authorise.
 
-Core Maintainers' own pull requests into `develop` skip the formal approval in
-step 4. The team works together and agrees on a change before one of them
-chooses **Merge when ready**, and the same checks and merge queue apply. They
-ask for a written review when a change is large or risky.
+Pull requests into `develop` from Core Maintainers and Collaborators skip the
+formal approval in step 4. The author chooses **Merge when ready**, and the
+same checks and merge queue apply. Core Maintainers work together and agree on
+a change first. Everyone with write access asks for a written review when a
+change is large or risky.
 
 Each step is described for contributors in
 [Contributing to Eneo](/contributing#contribute-a-change).
@@ -110,14 +116,15 @@ GitHub team roles and repository rulesets enforce who can merge and release,
 and the required checks. Reviewing outside contributions and agreeing on
 changes within the team are our own procedures; the list says which is which.
 
-- **Least privilege.** Core Maintainers is the only team with write access to
-  the repository. Everyone else contributes from forks. Administrator rights
+- **Least privilege.** Write access is limited to the members of two teams,
+  Core Maintainers and Collaborators, and only Core Maintainers can change
+  release branches and tags. Everyone else contributes from forks. Administrator rights
   are limited to a small number of organisation owners, who manage settings
   and are not part of the day-to-day merge flow.
-- **Core Maintainers decide what is merged.** Only people with write access can
-  add a pull request to the merge queue, and the Core Maintainers do the
-  ordinary merges. Their rule is to review and approve every contribution from
-  outside the team before queueing it; GitHub enforces who can queue, not who
+- **Only people with write access can merge.** Only they can
+  add a pull request to the merge queue. The Core Maintainers' rule is to
+  review and approve every contribution from someone without write access
+  before queueing it; GitHub enforces who can queue, not who
   approved. If someone without write access pushes new
   commits afterwards, GitHub cancels **Merge when ready** and the change must be
   looked at again.
@@ -127,9 +134,9 @@ changes within the team are our own procedures; the list says which is which.
   use it.
 - **Release changes are approved by someone other than the author.** A pull request into a release
   branch or `main` needs an approval from someone with write access other
-  than its author, in practice another Core Maintainer, and new commits
-  dismiss an earlier approval. When no second
-  maintainer is available, a Core Maintainer can bypass the approval for a
+  than its author, and new commits
+  dismiss an earlier approval. When no one else
+  is available, a Core Maintainer can bypass the approval for a
   single pull request and states the reason in it. GitHub records the bypass,
   and direct pushes stay blocked.
 - **Tested before and after merging.** Required checks run on the pull request
@@ -156,13 +163,13 @@ The security policy behind these controls is in
 
 ## Roles and permissions
 
-| Role             | Team                        | Access to `eneo`                                                    | What the role can do                                                                                                                                            |
-| ---------------- | --------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Everyone         | –                           | Public                                                              | Open and comment on issues and discussions, review pull requests, fork the repository and open pull requests from a fork.                                       |
-| Collaborators    | `@eneo-ai/collaborators`    | Triage                                                              | Everything above, plus label, assign, close and reopen issues and pull requests.                                                                                |
-| Teknisk kommitté | –                           | Through each member's own role                                      | Shape the technical roadmap through issues and discussions.                                                                                                     |
-| Core Maintainers | `@eneo-ai/core-maintainers` | Maintain on every repository, plus Security manager and CI/CD admin | Queue pull requests, approve release changes, cut release branches, publish releases, triage security alerts and manage Actions secrets, variables and runners. |
-| Administrators   | Organisation owners         | Admin                                                               | Change rulesets, team access and repository settings.                                                                                                           |
+| Role             | Team                        | Access to `eneo`                                                    | What the role can do                                                                                                                                                            |
+| ---------------- | --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Everyone         | –                           | Public                                                              | Open and comment on issues and discussions, review pull requests, fork the repository and open pull requests from a fork.                                                       |
+| Collaborators    | `@eneo-ai/collaborators`    | Write                                                               | Everything above, plus label, assign, close and reopen issues and pull requests, push branches to the repository, queue pull requests into `develop` and approve pull requests. |
+| Teknisk kommitté | –                           | Through each member's own role                                      | Shape the technical roadmap through issues and discussions.                                                                                                                     |
+| Core Maintainers | `@eneo-ai/core-maintainers` | Maintain on every repository, plus Security manager and CI/CD admin | Queue pull requests, approve release changes, cut release branches, publish releases, triage security alerts and manage Actions secrets, variables and runners.                 |
+| Administrators   | Organisation owners         | Admin                                                               | Change rulesets, team access and repository settings.                                                                                                                           |
 
 Organisation members have read access to the organisation's repositories by
 default. Any further rights come from the teams above, or from Triage granted
@@ -202,8 +209,8 @@ flowchart LR
 ```
 
 To propose a fix for a released version, open a pull request against the
-affected `release/vX.Y` branch. Someone other than the author approves it before it
-is merged, and a Core Maintainer releases it. The full flow is described in
+affected `release/vX.Y` branch. Someone other than the author approves it, and
+a Core Maintainer merges and releases it. The full flow is described in
 [DEPLOYMENT_WORKFLOW.md](https://github.com/eneo-ai/eneo/blob/develop/docs/DEPLOYMENT_WORKFLOW.md),
 and the release artefacts in [Release SBOMs](/docs/release-sboms).
 
@@ -212,7 +219,7 @@ and the release artefacts in [Release SBOMs](/docs/release-sboms).
 An urgent fix follows the rules for its target branch. On `develop`, it is an
 ordinary pull request that must pass the required checks and the merge queue;
 there is no bypass. On a release branch, it needs one approval from someone
-with write access other than its author, normally another Core Maintainer. If none is available, a Core Maintainer can
+with write access other than its author. If no one else is available, a Core Maintainer can
 bypass the approval for that pull request and states the reason in it.
 
 <Callout type="warning">
@@ -242,8 +249,8 @@ for the bodies, their members and how to take part.
 ### Do I need to be in a team to contribute?
 
 No. Anyone with a GitHub account can open issues and submit pull requests from
-a fork. The teams give partner organisations extra rights to organise issues,
-not a different way to contribute code. Start with
+a fork. Members of the two teams have write access, so they work in the
+repository itself and queue their own pull requests. Start with
 [Contributing to Eneo](/contributing).
 
 ### How does my organisation become a Collaborator?
@@ -252,29 +259,31 @@ Contact the maintainers at `digitalisering@sundsvall.se`. Developers from
 partner municipalities and agencies are added to `@eneo-ai/collaborators`.
 Until then, you can contribute in the same way as everyone else.
 
-### Why can't Collaborators push branches or merge, even trusted partners?
+### Why is write access limited to two teams?
 
-Write access to this repository would let a person run GitHub Actions
+Write access to this repository lets a person run GitHub Actions
 workflows from their own branches with the repository's token. That token can
-publish container images, and deployments consume those images. Keeping write
-access with one accountable team protects every organisation that runs Eneo.
+publish container images, and deployments consume those images. Write access
+is therefore given to the developers in two teams, Core Maintainers and
+Collaborators, and not to every contributor.
 Working from a fork gives you the same ability to propose and test changes.
 
 ### Why is my push to `eneo-ai/eneo` refused with 403?
 
 GitHub refuses a push to `eneo-ai/eneo` from everyone without write access.
-That includes Collaborators, also if you could push branches here before. You are still a member of the organisation
-and of your team.
+Core Maintainers and Collaborators have it. If you are in one of those teams
+and the push is still refused, check that Git is using the account that is a
+member.
 
-Push your branch to a fork and open the pull request from there. In a clone of
+Otherwise, push your branch to a fork and open the pull request from there. In a clone of
 `eneo-ai/eneo`, `gh repo fork --remote` creates the fork, makes it `origin` and
 keeps this repository as `upstream`. The steps are in
 [Fork and set up](https://github.com/eneo-ai/eneo/blob/develop/docs/CONTRIBUTING.md#2-fork-and-set-up-the-development-environment).
 
 ### Can I review other people's pull requests?
 
-Yes, and it is encouraged. Anyone can review and comment. Core Maintainers add
-approved contributions to the merge queue, and other reviews often surface
+Yes, and it is encouraged. Anyone can review and comment. A Core Maintainer
+queues contributions from forks, and other reviews often surface
 problems early and speed that up.
 
 ### Does CI run on my pull request from a fork?
@@ -292,8 +301,9 @@ labels during review and the check turns green. You do not need to do anything.
 ### Who decides what goes into Eneo?
 
 Needs from partners and users reach the roadmap through the Tekniskt råd and
-the Användarråd, and the Teknisk kommitté sets the technical priorities. Core
-Maintainers decide on each merge and are accountable for what is released.
+the Användarråd, and the Teknisk kommitté sets the technical priorities. People
+with write access merge into `develop`, and Core Maintainers decide what is
+released and are accountable for it.
 
 ### How do I get a fix into a released version?
 
@@ -309,8 +319,9 @@ On `develop`, without a formal approval, yes. The team works together and
 agrees on each change before one of them chooses **Merge when ready**, so it is
 not slowed down waiting for approvals. They ask for a written review when a
 change is large or risky, and the required checks and the merge queue always
-apply. On release branches and `main`, someone with write access other than
-the author approves the pull request, normally another Core Maintainer. When none is available, a Core Maintainer can bypass that
+apply. Collaborators queue their own pull requests into `develop` on the same
+terms. On release branches and `main`, someone with write access other than
+the author approves the pull request. When no one else is available, a Core Maintainer can bypass that
 approval for a single pull request, and GitHub records it.
 
 ### Can a pull request be merged with failing checks?
