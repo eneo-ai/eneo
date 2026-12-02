@@ -110,10 +110,14 @@ stopped, timed-out or denied step is shown as such; it is not presented as a
 successful answer. The orchestrating assistant may use available partial results
 and must identify missing evidence.
 
-This version is available through interactive user sessions. An API key asking
-an assistant that has specialists receives `400` with
-`code: "orchestration_requires_session"`. Group chats are unchanged: they route
-each question to one member assistant.
+An API key can ask an assistant that has specialists, with a user key or a
+service key and whatever the key's scope. A key scoped to one assistant asks
+that assistant as it is set up, its specialists included, and cannot ask a
+specialist directly. Each specialist is authorized as the caller, and the key is
+asked again before every consultation, so a key revoked in the middle of a
+question ends it there. See the [API guide](/docs/api#assistants-with-specialists)
+for the contract. Group chats are unchanged: they route each question to one
+member assistant.
 
 ## Coming from group chats
 
@@ -129,8 +133,9 @@ together, and they answer in different ways:
 - **Mentions** (choosing which member answers) and **Response labels** have no
   counterpart. **View steps** under the answer shows which specialists were
   asked and what they replied.
-- An API key can reach a group chat but cannot ask an assistant with
-  specialists in this version (see [Access and limits](#access-and-limits)).
+- An API key can reach both: a group chat through `group_chat_id`, and an
+  assistant with specialists like any other assistant (see
+  [Access and limits](#access-and-limits)).
 
 To set up the same thing as an assistant with specialists:
 

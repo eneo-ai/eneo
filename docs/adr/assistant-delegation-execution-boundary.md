@@ -163,8 +163,52 @@ assistant to another Space drops its links in both directions.
 
 Group chats are unchanged by this decision: they keep the existing single
 assistant selector and mentions. Retiring that type in favour of specialists on
-an assistant, shared-Space default assistant orchestration and API-key
-execution are separate decisions that build on this one.
+an assistant and shared-Space default assistant orchestration are separate
+decisions that build on this one. API-key execution is decided below.
+
+## API-key execution (2026-12-01, #1543)
+
+The first delivery refused every API key with `orchestration_requires_session`,
+because each consultation was authorized against the caller's row in `users`
+and a service key has none. With the service principal (#1520) a service key
+has an identity of its own, and the refusal is removed.
+
+| Caller | Organization scope | Space scope | Assistant scope |
+| --- | --- | --- | --- |
+| Person in a session | n/a | n/a | n/a: authorized by role and membership, as before |
+| User key | Consults | Consults, in that Space | Consults for that assistant; cannot ask a specialist directly |
+| Service key | Consults | Consults, in that Space | Consults for that assistant; cannot ask a specialist directly |
+| Widget visitor | n/a | n/a | The assistant answers alone, as before |
+
+What was settled:
+
+1. **Key scope.** A key scoped to one assistant asks it as it is set up.
+   Specialists are a setting on the assistant, next to its knowledge and tools,
+   which such a key already reaches; whoever edits the assistant decides what
+   it draws on. The key never reaches a specialist as an assistant of its own.
+2. **Permission level.** What a key needs to ask the assistant is enough. Each
+   specialist is still prepared as the caller, so a specialist the key's role
+   cannot read (an unpublished one for a read key) is left out.
+3. **Tool approval.** Unchanged: approval is asked for only when the request
+   sets `require_tool_approval`, and the client that holds the stream answers
+   it through the approval endpoint, which accepts a key.
+4. **Service keys.** The conversation and its consultations belong to the
+   key's service principal. Before each handoff the key is read again: it must
+   exist, be active, hold the scope and permissions it was admitted with, and
+   its service principal must be active (`api_key_still_admits`). A user key
+   gets the same check on top of the checks of its owner's account.
+5. **Files.** The existing rule applies without a special case: reading an
+   upload needs the key's `files` permission, and a specialist receives only
+   files sent with the question.
+6. **Response contract.** `consultations` on the question and the
+   `consultation` / `data-consultation` stream parts are the contract for API
+   consumers too.
+7. **Budgets.** The `ORCHESTRATION_*` limits bound one question. How many
+   questions an unattended caller sends is bounded by the key's rate limit.
+
+Not part of this decision: an audit entry per question or consultation. No
+question is audited today, for a person or a key; a key's use and its refused
+requests are, as before.
 
 The migration adds the specialists table and a nullable consultation column on
 questions; it does not rewrite existing assistants or question history. A
