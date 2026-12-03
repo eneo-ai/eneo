@@ -4,7 +4,7 @@ import {
   useChatStreamScroll
 } from "@astryxdesign/core/Chat";
 import { useTranslator } from "@astryxdesign/core/i18n";
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { StillLayoutScope } from "@/components/astryx/collapsible";
 import { cn } from "@/lib/utils";
 
@@ -29,10 +29,17 @@ import { cn } from "@/lib/utils";
  * padding); the scroll button under it is inert. Nothing focusable hides
  * behind the sheet (WCAG 2.4.11). What it was opened from (`sheetOpener`)
  * stays in view above it.
+ *
+ * `overlay`: what stands on the composer and over the conversation's end (the
+ * assistant's question). The conversation scrolls behind it, so it never
+ * shares the dock's scroll with the composer. The scroller pads its end by the
+ * overlay's height: the last message can still be read above it, and focus
+ * moved in the conversation stops above it (scroll padding, WCAG 2.4.11).
  */
 export function ConversationLayout({
   children,
   composer,
+  overlay,
   sheetOver = false,
   sheetOpener,
   followKey,
@@ -42,6 +49,8 @@ export function ConversationLayout({
   children: ReactNode;
   /** The docked composer. */
   composer: ReactNode;
+  /** Stands on the composer, over the end of the conversation. */
+  overlay?: ReactNode;
   sheetOver?: boolean;
   sheetOpener?: RefObject<HTMLElement | null>;
   /**
@@ -68,6 +77,22 @@ export function ConversationLayout({
     dismiss();
     scrollToBottom({ behavior: "instant" });
   }, [followKey, dismiss, scrollToBottom]);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const [overlayHeight, setOverlayHeight] = useState(0);
+  const hasOverlay = Boolean(overlay) && !sheetOver;
+  useLayoutEffect(() => {
+    const element = overlayRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setOverlayHeight(element.offsetHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasOverlay]);
+  // The room the overlay takes from the conversation's end.
+  const overlayRoom = hasOverlay ? overlayHeight : 0;
+  // A reader at the end stays there when the overlay comes or grows.
+  useLayoutEffect(() => {
+    if (overlayRoom > 0) scrollIfLocked();
+  }, [overlayRoom, scrollIfLocked]);
   // With the end padding in place, before paint.
   useLayoutEffect(() => {
     if (sheetOver) sheetOpener?.current?.scrollIntoView({ block: "nearest" });
@@ -85,12 +110,22 @@ export function ConversationLayout({
             "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain",
             sheetOver ? "scroll-pb-[62dvh] pb-[62dvh]" : "pb-6"
           )}
+          // 24 px is pb-6, kept under the overlay's height.
+          style={
+            overlayRoom > 0
+              ? { paddingBottom: overlayRoom + 24, scrollPaddingBottom: overlayRoom }
+              : undefined
+          }
         >
           <div ref={contentRef} className="flex flex-1 flex-col">
             <StillLayoutScope>{children}</StillLayoutScope>
           </div>
         </div>
-        <div inert={sheetOver} className="pointer-events-none absolute inset-x-0 bottom-0">
+        <div
+          inert={sheetOver}
+          className="pointer-events-none absolute inset-x-0 bottom-0"
+          style={overlayRoom > 0 ? { bottom: overlayRoom } : undefined}
+        >
           <ChatLayoutScrollButton
             isVisible={isScrolledUp || hasNewMessages}
             label={hasNewMessages ? t("@astryx.chatLayout.newMessages") : undefined}
@@ -100,6 +135,18 @@ export function ConversationLayout({
             }}
           />
         </div>
+        {hasOverlay && (
+          // At most the conversation's height; the overlay scrolls what does not
+          // fit. pb-1 and the dock's pt-1.5 make the 10 px between it and the composer.
+          <div
+            ref={overlayRef}
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full flex-col px-4 pt-2 pb-1"
+          >
+            <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-[680px] flex-col">
+              {overlay}
+            </div>
+          </div>
+        )}
       </div>
       <ComposerDock hidden={sheetOver}>{composer}</ComposerDock>
     </div>

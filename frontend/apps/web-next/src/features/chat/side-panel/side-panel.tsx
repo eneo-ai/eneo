@@ -21,6 +21,7 @@ import { findAppCall } from "@/features/mcp-apps/mcp-apps";
 import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import { useElementWidth } from "@/lib/hooks/use-element-width";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { useResizableSplit } from "@/lib/hooks/use-resizable-split";
 import { cn } from "@/lib/utils";
 import type { DocumentExport } from "./document-export";
@@ -137,6 +138,12 @@ export type SidePanelProps = {
   /** Without one, the panel measures the region it shares with the conversation. */
   layout?: SidePanelLayout;
   /**
+   * The conversation is a column of a wider page (the flow chat). An answer's
+   * activity that cannot sit beside it then rises over the column's lower part,
+   * not the window's, so it never covers the page next to the chat.
+   */
+  inColumn?: boolean;
+  /**
    * The conversation. As a function it is told, in the same render, whether
    * the panel is a sheet over its lower part (decision 28).
    */
@@ -164,12 +171,15 @@ export function SidePanel({
   activity,
   latestActivity,
   layout,
+  inColumn = false,
   children
 }: SidePanelProps) {
   const t = useTranslations();
   const panelId = useId();
   const aside = useRef<HTMLElement>(null);
   const sheetPanel = useRef<HTMLDivElement>(null);
+  const columnSheet = useRef<HTMLElement>(null);
+  const phone = usePhoneScreen();
   const trigger = useRef<HTMLButtonElement>(null);
   const fileArea = useRef<HTMLDivElement>(null);
   // A loading or failed frame is swapped for the next one, taking any control
@@ -288,7 +298,9 @@ export function SidePanel({
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target as Node;
       focusInPanel.current = Boolean(
-        aside.current?.contains(target) || sheetPanel.current?.contains(target)
+        aside.current?.contains(target) ||
+        sheetPanel.current?.contains(target) ||
+        columnSheet.current?.contains(target)
       );
     };
     document.addEventListener("focusin", onFocusIn);
@@ -308,12 +320,29 @@ export function SidePanel({
         : nonModal
           ? "sheet-over"
           : "sheet";
+  // On a phone the chat is the screen, so the window's sheet is the column's.
+  const withinColumn = inColumn && nonModal && !phone;
+  // Escape closes the column's sheet from inside it, as it closes Astryx's.
+  const closeActivity = activity?.onClose;
+  const columnSheetShown = withinColumn && shown && !beside && !layout?.hidden;
+  useEffect(() => {
+    const sheet = columnSheet.current;
+    if (!columnSheetShown || !sheet || !closeActivity) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.stopPropagation();
+      closeActivity();
+    };
+    sheet.addEventListener("keydown", onKeyDown);
+    return () => sheet.removeEventListener("keydown", onKeyDown);
+  }, [columnSheetShown, closeActivity]);
   const shownAs = useRef(presentation);
   useEffect(() => {
     const before = shownAs.current;
     shownAs.current = presentation;
     if (!before || !presentation || before === presentation || presentation === "sheet") return;
-    const target = presentation === "sheet-over" ? sheetPanel.current : aside.current;
+    const target =
+      presentation === "sheet-over" ? (columnSheet.current ?? sheetPanel.current) : aside.current;
     const active = document.activeElement;
     if (!target || target.contains(active)) return;
     // The view's frame (an iframe in its message) is laid over the cover.
@@ -546,7 +575,22 @@ export function SidePanel({
           {body(true)}
         </aside>
       )}
-      {shown && !beside && !layout?.hidden && kind !== "view" && (
+      {shown && !beside && !layout?.hidden && withinColumn && (
+        // Ours, not Astryx's BottomSheet: that one lives in the top layer over
+        // the window, and a column's activity must stay in the column. Like it,
+        // this is no dialog: the answer above stays readable and reachable
+        // (decision 28).
+        <aside
+          ref={columnSheet}
+          id={panelId}
+          aria-label={label}
+          tabIndex={-1}
+          className="bg-ax-surface border-ax-border rounded-t-ax-page shadow-ax-high absolute inset-x-0 bottom-0 z-10 flex h-[62%] min-h-0 flex-col overflow-hidden border-t focus-visible:outline-none"
+        >
+          {body(true)}
+        </aside>
+      )}
+      {shown && !beside && !layout?.hidden && kind !== "view" && !withinColumn && (
         <BottomSheet
           // A modal and a non-modal sheet are different dialogs (showModal, show).
           key={nonModal ? "non-modal" : "modal"}

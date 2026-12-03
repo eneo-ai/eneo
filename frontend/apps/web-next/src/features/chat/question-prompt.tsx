@@ -78,7 +78,8 @@ export function QuestionPrompt({
   return (
     <section
       aria-labelledby={headingId}
-      className="border-ax-border bg-ax-card rounded-ax-chat shadow-ax-med flex w-full flex-col gap-2.5 border p-3.5"
+      // It scrolls its own content where the conversation is too short to show it whole.
+      className="border-ax-border bg-ax-card rounded-ax-chat shadow-ax-med flex min-h-0 w-full flex-col gap-2.5 overflow-y-auto overscroll-y-contain border p-3.5"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">

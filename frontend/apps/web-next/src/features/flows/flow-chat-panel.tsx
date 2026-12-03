@@ -280,6 +280,8 @@ function AuthoringConversation({
       initialMessages={initialMessages}
       activity={activity}
       onActivityChange={setActivity}
+      // Beside the flow's definition: the activity stays over the chat.
+      inColumn
       startHeadingLevel={3}
       references={references}
       // A run the chat starts shows in the answer, with its progress and

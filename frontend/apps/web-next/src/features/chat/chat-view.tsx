@@ -245,6 +245,8 @@ type ChatViewProps = {
   onActivityChange: (next: ActivityState | null) => void;
   /** The row the side panel measures, and whether the conversation is on screen. */
   layout?: SidePanelLayout;
+  /** The chat is a column of a wider page: an answer's activity stays inside it. */
+  inColumn?: boolean;
   /**
    * A tool call of this visit reached its result or failed, once per call
    * (calls already in `initialMessages` are not reported). For a page that
@@ -303,6 +305,7 @@ function ConversationView({
   activity,
   onActivityChange,
   layout,
+  inColumn,
   onToolCallFinished,
   onAnswerFinished,
   startHeadingLevel,
@@ -1372,6 +1375,7 @@ function ConversationView({
         saverOf={saverOf}
         latestActivity={latestActivity}
         layout={layout}
+        inColumn={inColumn}
         activity={
           activity && activityMessage && activityForPanel
             ? {
@@ -1408,17 +1412,19 @@ function ConversationView({
             followKey={`${messages.filter((message) => message.role === "user").length}:${pendingQuestion || queuedQuestion ? "pending" : ""}`}
             sheetOver={sheetOver}
             sheetOpener={activityTrigger}
+            overlay={
+              openQuestion && (
+                <QuestionPrompt
+                  key={openQuestion.toolCallId}
+                  question={openQuestion}
+                  sending={sending}
+                  onAnswer={sendQuestion}
+                  onDismiss={() => dockInputRef.current?.focus()}
+                />
+              )
+            }
             composer={
-              <div ref={dockElement} className="mx-auto flex w-full max-w-[680px] flex-col gap-2.5">
-                {openQuestion && (
-                  <QuestionPrompt
-                    key={openQuestion.toolCallId}
-                    question={openQuestion}
-                    sending={sending}
-                    onAnswer={sendQuestion}
-                    onDismiss={() => dockInputRef.current?.focus()}
-                  />
-                )}
+              <div ref={dockElement} className="mx-auto w-full max-w-[680px]">
                 {decisionBar ? (
                   <ToolDecisionBar data={decisionBar} assistantName={partnerName} />
                 ) : (
