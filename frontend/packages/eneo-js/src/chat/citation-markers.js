@@ -3,13 +3,13 @@
 export const CITATION_START = "\uE002";
 const UUID = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const marker = CITATION_START + "(" + UUID + ")\\uE003";
-/** @param {string} id */
-const legacyHead = (id) => '<inref\\s+id="(' + id + ')"\\s*';
 const legacyEnd = "(?:\\/>|>\\s*<\\/inref>)";
-const grammar = "(?:" + marker + "|" + legacyHead("[0-9a-f]{8}") + legacyEnd + ")";
-const removable = "(?:" + marker + "|" + legacyHead('[^"<>]+') + "(?:" + legacyEnd + "|>))";
-const inline = new RegExp("^" + grammar, "i");
-const block = new RegExp("^\\s+" + grammar, "i");
+// A compatibility reader accepts only the provider spellings the backend recognizes.
+// The more permissive removal rule is for plain text and cannot create a chip.
+const grammar = "(?:" + marker + '|<inref id="([0-9A-Fa-f]{8})" ?' + legacyEnd + ")";
+const removable = "(?:" + marker + '|<inref\\s+id="([^"<>]+)"\\s*(?:' + legacyEnd + "|>))";
+const inline = new RegExp("^" + grammar);
+const block = new RegExp("^\\s+" + grammar);
 
 /** @param {string} sourceId */
 export function citationMarker(sourceId) {
@@ -37,7 +37,7 @@ export function* citationMatches(text, stripOpenTags = false) {
   const tokens = new RegExp(
     "^( {0,3})(\x60{3,}|~{3,})[^\\n]*|^(?: {4}|\\t)[^\\n]*|\\\\[^\\n]|\x60+|" +
       (stripOpenTags ? removable : grammar),
-    "gim"
+    "gm"
   );
   let fence = "";
   let span = 0;

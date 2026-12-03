@@ -111,3 +111,48 @@ test("historical ambiguous prefixes never choose an arbitrary source", () => {
   assert.equal(sourceIndex(fixture.id.slice(0, 8), [other, fixture.id]), -1);
   assert.equal(sourceIndex(fixture.id, [other, fixture.id]), 1);
 });
+
+test("ordinary text in parts-v1 cannot make an extra chip by spelling a similar tag", () => {
+  const text = '<INREF id="33333333"/> <inref  id="33333333"/> <inref id="' + source.id + '"/>';
+  const markdown = displayAnswer({
+    parts: [
+      { type: "text", text },
+      { type: "citation", source_id: source.id }
+    ],
+    sources: [source]
+  });
+  assert.deepEqual(
+    [...citationMatches(markdown)].map((hit) => hit.id),
+    [source.id]
+  );
+});
+
+test("the structured SDK result retains the tool record for a cited source", async () => {
+  const api = initConversations({
+    stream: async (_endpoint, _request, callbacks) => {
+      const send = (event, data) => callbacks.onMessage({ event, data: JSON.stringify(data) });
+      send("first_chunk", {
+        session_id,
+        answer_format: PARTS_FORMAT,
+        answer_content: { parts: [], sources: [] }
+      });
+      send("tool_call", {
+        mcp_tool_references: [
+          { id: source.id, uri: "https://example.test/policy" },
+          { id: session_id, uri: "https://example.test/unused" }
+        ]
+      });
+      send("citation", { session_id, source_id: source.id, source: { ...source, kind: "mcp" } });
+    }
+  });
+  const result = await api.ask({
+    chatPartner: { id: "a", type: "assistant" },
+    question: "?",
+    files: [],
+    answerFormat: PARTS_FORMAT
+  });
+  assert.deepEqual(
+    result.mcp_tool_references.map((ref) => ref.uri),
+    ["https://example.test/policy"]
+  );
+});

@@ -44,6 +44,31 @@ export function displayConsultation(step) {
   return { ...metadata, answer: displayAnswer(answer_content) };
 }
 
+/** Join visible occurrences to their detailed records in first-citation order.
+ * @template {{id:string}} Knowledge
+ * @template {{id:string, mime_type?:string|null}} Tool
+ * @param {Schema["AnswerContent"]} content
+ * @param {Knowledge[] | undefined | null} knowledge
+ * @param {Tool[]} tools
+ */
+export function citedRecords(content, knowledge, tools) {
+  const documents = new Map((knowledge ?? []).map((ref) => [ref.id, ref]));
+  const captures = new Map(tools.map((ref) => [ref.id, ref]));
+  const references = [];
+  const mcp_tool_references = [];
+  for (const source of content.sources) {
+    if (source.kind === "knowledge") {
+      const doc = documents.get(source.id);
+      if (doc) references.push(doc);
+    } else {
+      const ref = captures.get(source.id);
+      if (ref) mcp_tool_references.push(ref);
+    }
+  }
+  mcp_tool_references.push(...tools.filter((ref) => ref.mime_type?.startsWith("image/")));
+  return { references, mcp_tool_references };
+}
+
 /** @param {Schema["SessionParts"] | Schema["SessionPublic"]} session
  * @returns {Schema["SessionPublic"]}
  */
@@ -53,15 +78,11 @@ export function displaySession(session) {
   return {
     ...metadata,
     messages: messages.map(({ answer_content, consultations, ...message }) => {
-      const ids = new Set(answer_content.sources.map((source) => source.id));
       return {
         ...message,
+        ...citedRecords(answer_content, message.references, message.mcp_tool_references ?? []),
         answer: displayAnswer(answer_content),
-        consultations: consultations?.map(displayConsultation),
-        references: message.references?.filter((ref) => ids.has(ref.id)),
-        mcp_tool_references: message.mcp_tool_references?.filter(
-          (ref) => ids.has(ref.id) || ref.mime_type?.startsWith("image/")
-        )
+        consultations: consultations?.map(displayConsultation)
       };
     })
   };

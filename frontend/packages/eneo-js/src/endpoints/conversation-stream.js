@@ -5,6 +5,7 @@
  * endpoint, which stream the same events from different paths.
  */
 
+import { citedRecords } from "../chat/answer-content.js";
 import { EneoError } from "../client/client.js";
 
 /**
@@ -33,6 +34,13 @@ export async function readConversationStream(
 ) {
   /** @type {import("../chat/stream-types").StreamAnswer<undefined> | import("../chat/stream-types").StreamAnswer<"parts-v1"> | undefined} */
   let response;
+  /** @type {Map<string, import("../types/resources").McpToolReference>} */
+  const captured = new Map();
+
+  /** @param {import("../types/resources").McpToolReference[] | undefined} refs */
+  function remember(refs) {
+    for (const ref of refs ?? []) captured.set(ref.id, ref);
+  }
 
   await client.stream(
     endpoint,
@@ -56,6 +64,7 @@ export async function readConversationStream(
                 throw new Error("The server did not confirm the requested answer format");
               }
               response = data;
+              if (answerFormat) remember(data.mcp_tool_references);
               callbacks?.onFirstChunk?.(data);
               break;
 
@@ -118,6 +127,7 @@ export async function readConversationStream(
               break;
 
             case "tool_call":
+              if (answerFormat) remember(data.mcp_tool_references);
               callbacks?.onToolCall?.(data);
               break;
 
@@ -155,6 +165,12 @@ export async function readConversationStream(
   );
 
   if (!response) throw new Error("Missing first_chunk in conversation stream");
+  if ("answer_content" in response) {
+    Object.assign(
+      response,
+      citedRecords(response.answer_content, response.references, [...captured.values()])
+    );
+  }
   // The handshake ties the response shape to the option at runtime.
   return /** @type {import("../chat/stream-types").StreamAnswer<Format>} */ (response);
 }
