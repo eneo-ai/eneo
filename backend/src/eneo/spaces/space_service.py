@@ -362,7 +362,7 @@ class SpaceService:
         data_retention_days: Union[int, None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
     ) -> Space:
-        if is_provided(icon_id):
+        if is_provided(icon_id) or is_provided(security_classification):
             await self.repo.lock(id)
         space = await self.get_space(id)
         actor = self._get_actor(space)
@@ -591,11 +591,12 @@ class SpaceService:
             )
         )
         # The same rule as the update: the same level removes nothing.
-        changes_level = space.changes_security_level(security_classification)
-
-        def removes(resource_classification: "SecurityClassification | None") -> bool:
-            return changes_level and security_classification.is_greater_than(
-                resource_classification
+        if not space.changes_security_level(security_classification):
+            return SpaceSecurityClassificationImpactAnalysis(
+                space=space,
+                affected_completion_models=[],
+                affected_embedding_models=[],
+                affected_transcription_models=[],
             )
 
         current_completion_models = space.completion_models
@@ -606,22 +607,24 @@ class SpaceService:
         remaining_completion_model_ids = [
             cm.id
             for cm in space.completion_models
-            if not removes(cm.security_classification)
+            if not security_classification.is_greater_than(cm.security_classification)
         ]
         remaining_embedding_model_ids = [
             em.id
             for em in space.embedding_models
-            if not removes(em.security_classification)
+            if not security_classification.is_greater_than(em.security_classification)
         ]
         remaining_transcription_model_ids = [
             tm.id
             for tm in space.transcription_models
-            if not removes(tm.security_classification)
+            if not security_classification.is_greater_than(tm.security_classification)
         ]
         remaining_mcp_server_ids = [
             server.id
             for server in space.mcp_servers
-            if not removes(server.security_classification)
+            if not security_classification.is_greater_than(
+                server.security_classification
+            )
         ]
 
         affected_completion_models: list["CompletionModel"] = [

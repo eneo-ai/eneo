@@ -372,8 +372,9 @@ class Space:
                 raise BadRequestException(
                     "Can not change security classification of personal space"
                 )
+            level_changes = self.changes_security_level(security_classification)
             self.security_classification = security_classification
-            if self.security_classification is not None:
+            if level_changes and self.security_classification is not None:
                 self.completion_models = [
                     model
                     for model in self.completion_models
