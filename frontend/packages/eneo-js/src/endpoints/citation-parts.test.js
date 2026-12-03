@@ -1,3 +1,4 @@
+import { readEvents } from "../client/stream.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -6,12 +7,13 @@ import { displayAnswer, displaySession, PARTS_FORMAT } from "../chat/answer-cont
 import { citationMatches, replaceCitations, sourceIndex } from "../chat/citation-markers.js";
 import { initConversations } from "./conversations.js";
 
-const fixture = JSON.parse(
+const corpus = JSON.parse(
   readFileSync(
-    new URL("../../../../../backend/tests/fixtures/citation-parts.json", import.meta.url),
+    new URL("../../../../../backend/tests/fixtures/inline_citations/cases.json", import.meta.url),
     "utf8"
   )
 );
+const fixture = { ...corpus, ...corpus.cases.find((item) => item.name === "mixed") };
 const source = { id: fixture.id, kind: "knowledge", title: fixture.title };
 const content = { parts: fixture.parts, sources: [source] };
 const session_id = "11111111-1111-4111-8111-111111111111";
@@ -113,7 +115,7 @@ test("historical ambiguous prefixes never choose an arbitrary source", () => {
 });
 
 test("ordinary text in parts-v1 cannot make an extra chip by spelling a similar tag", () => {
-  const text = '<INREF id="33333333"/> <inref  id="33333333"/> <inref id="' + source.id + '"/>';
+  const text = '<INREF id="abcde123"/> <inref  id="abcde123"/> <inref id="' + source.id + '"/>';
   const markdown = displayAnswer({
     parts: [
       { type: "text", text },
@@ -156,3 +158,64 @@ test("the structured SDK result retains the tool record for a cited source", asy
     ["https://example.test/policy"]
   );
 });
+
+for (const example of corpus.cases) {
+  test("every SSE byte split preserves the projected answer: " + example.name, async () => {
+    const expected = {
+      parts: example.parts,
+      sources: example.parts.some((part) => part.type === "citation") ? [source] : []
+    };
+    const events = [
+      [
+        "first_chunk",
+        { session_id, answer_format: PARTS_FORMAT, answer_content: { parts: [], sources: [] } }
+      ]
+    ];
+    let announced = false;
+    for (const part of expected.parts) {
+      if (part.type === "text")
+        events.push(["text", { session_id, answer: part.text, references: [] }]);
+      else {
+        events.push([
+          "citation",
+          { session_id, source_id: part.source_id, ...(!announced && { source }) }
+        ]);
+        announced = true;
+      }
+    }
+    const wire = new TextEncoder().encode(
+      events
+        .map(([event, data]) => "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n")
+        .join("")
+    );
+    const markdown = displayAnswer(expected);
+    assert.deepEqual(
+      [...citationMatches(markdown)].map((hit) => hit.id),
+      example.parts.filter((part) => part.type === "citation").map((part) => part.source_id)
+    );
+    for (let split = 0; split <= wire.length; split++) {
+      const api = initConversations({
+        stream: async (_endpoint, _request, callbacks) => {
+          const bytes = new ReadableStream({
+            start(controller) {
+              controller.enqueue(wire.subarray(0, split));
+              controller.enqueue(wire.subarray(split));
+              controller.close();
+            }
+          });
+          await readEvents(
+            new Response(bytes, { headers: { "Content-Type": "text/event-stream" } }),
+            callbacks
+          );
+        }
+      });
+      const answer = await api.ask({
+        chatPartner: { id: "a", type: "assistant" },
+        question: "?",
+        files: [],
+        answerFormat: PARTS_FORMAT
+      });
+      assert.deepEqual(answer.answer_content, expected, "byte split " + split);
+    }
+  });
+}

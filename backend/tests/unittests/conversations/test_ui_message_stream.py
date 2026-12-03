@@ -1033,8 +1033,12 @@ async def test_ordered_citations_across_json_and_streams(version):
     from eneo.questions.answer_content import PARTS_FORMAT, AnswerContent
 
     fixture = json.loads(
-        (Path(__file__).parents[2] / "fixtures/citation-parts.json").read_text()
+        (Path(__file__).parents[2] / "fixtures/inline_citations/cases.json").read_text()
     )
+    fixture = {
+        **fixture,
+        **next(case for case in fixture["cases"] if case["name"] == "mixed"),
+    }
     blob = _blob(UUID(fixture["id"]))
     expected = AnswerContent.model_validate(
         {

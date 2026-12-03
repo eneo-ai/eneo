@@ -1,11 +1,15 @@
+import json
 import random
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 
 from eneo.assistants.inline_citations import InlineCitations, normalize_citations
 from eneo.assistants.reference_tags import InlineReferenceScanner, get_references
+from eneo.questions.answer_content import AnswerPart, AnswerSources, AnswerWriter
 
 
 def _blob(hex_id: str) -> SimpleNamespace:
@@ -19,7 +23,7 @@ def _tag(blob: SimpleNamespace) -> str:
 def test_each_chunk_gets_what_a_full_rescan_of_the_answer_gives() -> None:
     rng = random.Random(7)
     blobs = [_blob(f"{i:08x}-0000-4000-8000-{i:012x}") for i in range(12)]
-    # Two blobs share an eight-character prefix: the first one listed wins.
+    # A prefix shared by different source IDs is ambiguous in both readers.
     blobs.append(_blob("00000003-ffff-4000-8000-000000000099"))
     for _ in range(300):
         parts = []
@@ -59,62 +63,33 @@ def test_each_call_returns_a_new_list() -> None:
 
 _MARKER = '<inref id="abcde123"/>'
 _OPEN = '<inref id="abcde123">'
-_SOURCE = UUID("abcde123-0000-4000-8000-000000000001")
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected", "cited"),
-    [
-        (_OPEN + "**First.**</inref> Next.", "**First.**" + _MARKER + " Next.", True),
-        (_OPEN + "</inref>" + _MARKER, _MARKER * 2, True),
-        ('<inref id="ABCDE123" />', _MARKER, True),
-        (_OPEN + "unfinished claim.", "unfinished claim.", False),
-        ("Lost closer.</inref>", "Lost closer.", False),
-        ('<inref id="deadbeef">unknown.</inref>', "unknown.", False),
-        (
-            _OPEN + 'outer <inref id="deadbeef">inner</inref>.</inref>',
-            "outer inner." + _MARKER,
-            True,
-        ),
-        ("<inference and 5 < 6", "<inference and 5 < 6", False),
-        ("`" + _OPEN + "x</inref>`", "`" + _OPEN + "x</inref>`", False),
-        ("~~~xml\n" + _MARKER + "\n~~~\n", "~~~xml\n" + _MARKER + "\n~~~\n", False),
-        (
-            "````xml\n```\n" + _OPEN + "x</inref>\n````\n" + _MARKER,
-            "````xml\n```\n" + _OPEN + "x</inref>\n````\n" + _MARKER,
-            True,
-        ),
-        (
-            "~~~xml\n~~~still code\n" + _OPEN + "x</inref>\n~~~  \n" + _MARKER,
-            "~~~xml\n~~~still code\n" + _OPEN + "x</inref>\n~~~  \n" + _MARKER,
-            True,
-        ),
-        (
-            "An unmatched ` in another paragraph.\n\n" + _OPEN + "x</inref>",
-            "An unmatched ` in another paragraph.\n\nx" + _MARKER,
-            True,
-        ),
-        (
-            "- Parent\n    - " + _OPEN + "Child.</inref>",
-            "- Parent\n    - Child." + _MARKER,
-            True,
-        ),
-        ('plain <inref id="xyz', 'plain <inref id="xyz', False),
-        ("    " + _OPEN + "x</inref>", "    " + _OPEN + "x</inref>", False),
-        ('one <inref id="abc', "one ", False),
-    ],
+_CASES = json.loads(
+    (Path(__file__).parents[2] / "fixtures/inline_citations/cases.json").read_text()
 )
-def test_answer_text_and_sources_at_every_chunk_boundary(raw, expected, cited):
-    blob = _blob(str(_SOURCE))
-    assert normalize_citations(raw, [_SOURCE]) == expected
-    assert get_references(raw, [blob], version=2) == ([blob] if cited else [])
+
+
+@pytest.mark.parametrize("case", _CASES["cases"], ids=lambda case: case["name"])
+def test_answer_text_and_sources_at_every_chunk_boundary(case):
+    source_id = UUID(_CASES["id"])
+    blob = _blob(str(source_id))
+    raw = case["provider"]
+    parts = TypeAdapter(list[AnswerPart]).validate_python(case["parts"])
+    registry = AnswerSources()
+    registry.knowledge(source_id, _CASES["title"])
+    expected = registry.legacy(parts)
+    assert normalize_citations(raw, [source_id]) == expected
+    assert get_references(raw, [blob], version=2) == (
+        [blob] if registry.content(parts).sources else []
+    )
     for split in range(len(raw) + 1):
-        parser = InlineCitations({"abcde123"})
-        first = parser.feed(raw[:split])
-        second = parser.feed(raw[split:])
-        assert first + second + parser.finish() == expected
-    parser = InlineCitations({"abcde123"})
-    assert "".join(parser.feed(char) for char in raw) + parser.finish() == expected
+        writer = AnswerWriter()
+        writer.sources.knowledge(source_id, _CASES["title"])
+        writer.feed(raw[:split])
+        writer.feed(raw[split:])
+        writer.finish()
+        assert writer.snapshot() == parts
 
 
 def test_wrapped_claim_streams_before_the_citation_is_complete():

@@ -33,7 +33,15 @@ export function matchCitation(text, asBlock = false) {
  * Leave escaped tags, literal spans and code blocks intact.
  * @param {string} text @param {boolean} [stripOpenTags] */
 export function* citationMatches(text, stripOpenTags = false) {
-  if (!text.includes("<inref") && !text.includes(CITATION_START)) return;
+  // Full IDs come from structural occurrences. Markdown indentation and literal
+  // provider examples in the surrounding text cannot change those positions.
+  if (text.includes(CITATION_START)) {
+    for (const match of text.matchAll(new RegExp(marker, "g"))) {
+      yield { id: match[1], raw: match[0], start: match.index, end: match.index + match[0].length };
+    }
+    return;
+  }
+  if (!text.includes("<inref")) return;
   const tokens = new RegExp(
     "^( {0,3})(\x60{3,}|~{3,})[^\\n]*|^(?: {4}|\\t)[^\\n]*|\\\\[^\\n]|\x60+|" +
       (stripOpenTags ? removable : grammar),
