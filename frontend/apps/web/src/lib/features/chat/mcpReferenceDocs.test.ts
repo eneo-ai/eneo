@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { citedTextDocumentReferences, mergeAdjacentCitations } from "./mcpReferenceDocs";
+import {
+  citedTextDocumentReferences,
+  mergeAdjacentCitations
+} from "@eneo/eneo-js/chat/reference-documents";
 
 function ref(
   id: string,

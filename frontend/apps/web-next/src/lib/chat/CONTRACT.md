@@ -25,7 +25,7 @@ becomes…") was verified against these versions. See
 
 ## Transport
 
-- Client → `POST /api/v1/conversations/?version=3` (`CHAT_API` in
+- Client → `POST /api/v1/conversations/?version=3&answer_format=parts-v1` (`CHAT_API` in
   `lib/api/base.ts`), same origin, straight to the backend that serves the
   app: no proxy. The request goes through `apiFetch` like every other API
   request, so it carries the browser session cookie and the
@@ -87,6 +87,15 @@ emits is listed; the SDK rejects anything else (see
 | `start`  | `messageId` | First part. `messageId` is the **question id** (the persisted `Message.id`), so the live assistant message gets the id history will use. Falls back to a random uuid only if the backend has no question id (it always has one on this path). |
 | `finish` | —           | Last part before `[DONE]`. No `finishReason` is sent.                                                                                                                                                                                         |
 | `error`  | `errorText` | Provider/stream failure. Always preceded by `data-error`; see [Terminal states](#terminal-states). `errorText` may be empty; the UI then shows its generic message.                                                                           |
+
+### `data-citation` (Eneo)
+
+When `data-session.data.answer_format` confirms `parts-v1`, each persistent
+`data-citation` occupies a position in the answer. Repeated occurrences have
+no part ID and append separately. The [conversation API guide](../../../../docs-site/src/content/docs/api.mdx)
+defines the payload for all transports. `displayMessage` rejoins the text and
+citation fragments before Markdown rendering so a citation can appear within
+a list or emphasised phrase.
 
 ### `data-session` (eneo)
 

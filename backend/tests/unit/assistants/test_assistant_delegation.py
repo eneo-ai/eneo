@@ -1061,7 +1061,14 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
                 )
             handoff = str(messages[-1]["content"])
             assert evidence in handoff
-            return response("SSO and an exit plan are required.", stream=True)
+            assert "sources array" in handoff
+            payload, _ = json.JSONDecoder().raw_decode(handoff)
+            alias = payload["sources"][0]["source_id"]
+            assert payload["answer"] == f'{evidence}<inref id="{alias}"/>'
+            return response(
+                f'<inref id="{alias}">SSO and an exit plan are required.</inref>',
+                stream=True,
+            )
         assert CONSULT_ASSISTANT_TOOL not in offered
         if "Apply the configured IT checklist." not in system:
             assert SKILL_ACTIVATION_TOOL_NAME in offered
@@ -1084,7 +1091,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         else:
             assert evidence in str(messages)
             citation = str(source_id)[:8]
-        return response(f'{evidence} <inref id="{citation}"/>', stream=True)
+        return response(f'<inref id="{citation}">{evidence}</inref>', stream=True)
 
     monkeypatch.setattr(
         "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
@@ -1141,8 +1148,12 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
     if knowledge_mode == "inject":
         from eneo.assistants.api.assistant_protocol import to_conversation_response
 
-        public = await to_conversation_response(reply, stream=False)
-        assert public.answer == "SSO and an exit plan are required."
+        public = await to_conversation_response(reply, stream=False, version=2)
+        assert len(public.mcp_tool_references) == 1
+        alias = str(public.mcp_tool_references[0].id)[:8]
+        assert (
+            public.answer == f'SSO and an exit plan are required.<inref id="{alias}"/>'
+        )
         assert len(public.consultations) == 1
         assert all(step.result is None for step in public.consultations[0].tool_calls)
         events = []
@@ -1167,13 +1178,19 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
     assert evidence in saved.answer
     assert len(saved.references) == 1
     assert saved.references[0].content == evidence
+    final = turn.history.complete_question_with_answer.call_args.kwargs
+    alias = str(saved.references[0].id)[:8]
+    assert final["answer"] == f'SSO and an exit plan are required.<inref id="{alias}"/>'
+    assert [ref.id for ref in final["mcp_tool_references"]] == [saved.references[0].id]
+    assert saved.answer == f'{evidence}<inref id="{alias}"/>'
     skill_step = next(step for step in saved.tool_calls if step.server_name == "skills")
     assert skill_step.upload_free_reference_ids == ()
     knowledge_step = next(
         step for step in saved.tool_calls if step.server_name == "knowledge"
     )
     projected = Question.model_construct(
-        consultations=[ConsultationInfo.model_validate(saved.storage_record())]
+        answer=final["answer"],
+        consultations=[ConsultationInfo.model_validate(saved.storage_record())],
     )
     projected.leave_out_user_uploads()
     restricted = projected.consultations[0]

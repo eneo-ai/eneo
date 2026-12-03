@@ -1,0 +1,35 @@
+# Inline citations in assistant answers
+
+**Status** Implemented for conversations and public widgets in this change. [Issue #1539](https://github.com/eneo-ai/eneo/issues/1539).
+
+## Why an identical prompt produced different source lists
+
+Eneo asks a model to put a marker beside the words a source supports. A model can follow the instruction literally or put the supported words inside a tag. Both forms contain the same evidence. The previous reader looked for a self-closing tag when selecting sources to save. The words survived, but a wrapped claim could lose its source on reload.
+
+In one local Haiku 4.5 answer, two specialists held six captured sources and the final answer had none. Replaying its fourteen markers against those six records identifies four distinct sources at nine positions. The other five markers all use an unknown alias. This is a reproducible case from development data. Production frequency is unknown.
+
+## Decision and ownership
+
+| Responsibility | Owner |
+| --- | --- |
+| Read provider markup across arbitrary chunk boundaries, respect Markdown literals and place a wrapped citation after its claim | [InlineCitations](../../backend/src/eneo/assistants/inline_citations.py) |
+| Allocate unique prompt aliases, resolve occurrences against known full IDs, order parts and project only visible sources | [AnswerSources and AnswerWriter](../../backend/src/eneo/questions/answer_content.py) |
+| Allocate each injected or captured source before giving the model its alias, share reservations within one orchestration | [Assistant](../../backend/src/eneo/assistants/assistant.py) and the existing [tool adapter](../../backend/src/eneo/completion_models/infrastructure/adapters/tenant_model_adapter.py) |
+| Commit the answer and ordered parts, including interrupted answers | [QuestionsRepository](../../backend/src/eneo/questions/questions_repo.py) |
+| Check session access, project sources visible on this read and attach specialist provenance by exact capture ID | [Question projection](../../backend/src/eneo/questions/question_protocol.py) and the existing [visitor policy](../../backend/src/eneo/widgets/application/visitor_view.py) |
+| Encode ordered text and citation occurrences for either streaming protocol | [Conversation projection](../../backend/src/eneo/assistants/api/assistant_protocol.py) and [v3 framing](../../backend/src/eneo/conversations/ui_message_stream.py) |
+| Project accepted parts into Markdown, match exact IDs and group passages for first-party displays | [Shared JS client](../../frontend/packages/eneo-js/src/chat/answer-content.js), [citation markers](../../frontend/packages/eneo-js/src/chat/citation-markers.js) and [document grouping](../../frontend/packages/eneo-js/src/chat/reference-documents.js) |
+
+A source has one capture identity, distinct from a document's identity. Two specialists can read different passages of the same document. Their capture IDs keep each passage and author separate. Presentation may group passages under one document number. A repeated citation is a separate occurrence in the answer and refers to the same entry in its source list. Sources are listed in order of first citation.
+
+An unknown or ambiguous alias yields ordinary claim text. A stored citation whose full ID is no longer visible also yields just the text. An old answer can recover an association only from the source records it still has. Resolving a citation says which record the model cited. It does not evaluate whether the record supports the claim.
+
+## Storage, consumers and rollout
+
+The nullable `questions.answer_parts` column holds ordered text and full-ID citation parts on cited turns, in the same transaction as the legacy answer. Plain text needs only the existing column. Specialist snapshots already own their captured references. History resolves their canonical markers in that snapshot. Existing rows need no backfill. Access checks and widget visibility apply before serialization.
+
+The query parameter, payload examples, SSE negotiation and migration for integrations are specified in the [API guide](../../frontend/apps/docs-site/src/content/docs/api.mdx). The public schema is generated from the Python models. First-party screens request `parts-v1`. Existing HTTP clients choose when to adopt it.
+
+Apply the additive migration before deploying the backend. Deploy support for the option before releasing clients that require it. A structured-only SDK call checks the opening envelope and fails once if the server responds with the older format. Reposting could create a second turn. Revert first-party clients before reverting the backend. The old backend can use the legacy text column with the new nullable column in place. Downgrading the migration drops the saved exact-ID projection, so an ambiguous legacy answer cannot reproduce it afterwards.
+
+The [cross-language fixture](../../backend/tests/fixtures/citation-parts.json) pins repeated occurrences, literal code and a missing source. Provider and transport tests cover split tags, old clients, visibility, interruption and source-ID collisions.

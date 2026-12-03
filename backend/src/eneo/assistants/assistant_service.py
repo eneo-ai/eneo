@@ -2,12 +2,12 @@ import asyncio
 import copy
 import re
 from collections import Counter, defaultdict
-from collections.abc import AsyncGenerator, Callable, Collection, Sequence
+from collections.abc import AsyncGenerator, Collection, Sequence
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional, TypeVar, Union, cast
-from uuid import UUID, uuid4
+from typing import TYPE_CHECKING, Optional, Union, cast
+from uuid import UUID
 
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
@@ -34,9 +34,10 @@ from eneo.assistants.delegation import (
     ConsultationRequest,
     current_assistant_delegation,
 )
+from eneo.assistants.inline_citations import source_alias
 from eneo.assistants.reference_tags import (
-    INLINE_REFERENCE_PATTERN,
-    InlineReferenceScanner,
+    is_display_only_mime,
+    normalize_answer_chunks,
 )
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
@@ -125,6 +126,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
 from eneo.prompts.api.prompt_models import PromptCreate
 from eneo.prompts.prompt import Prompt
 from eneo.prompts.prompt_service import PromptService
+from eneo.questions.answer_content import AnswerPart, AnswerWriter
 from eneo.questions.question import (
     ConsultationInfo,
     ToolAssistant,
@@ -395,7 +397,10 @@ class NonStreamingAnswer:
     """A complete answer, with the files its tools made, for a non-streaming ask."""
 
     text: str
+    parts: list[AnswerPart]
+    cited_ids: tuple[UUID, ...]
     generated_files: tuple[File, ...] = ()
+    mcp_tool_references: tuple[McpToolReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -417,80 +422,6 @@ AT_TAG_PATTERN = r"<eneo-at-tag: @[^>]+>"
 
 def clean_eneo_tag(input_string: str) -> str:
     return re.sub(AT_TAG_PATTERN, "", input_string)
-
-
-def _injected_blob_reference_id(blob_id: UUID) -> UUID:
-    # The reference row needs its own primary key because the same blob can be
-    # cited by many questions, but the specialist cites the blob's own 8-char
-    # prefix, so the reference keeps it.
-    return UUID(hex=blob_id.hex[:8] + uuid4().hex[8:])
-
-
-TReference = TypeVar("TReference")
-
-
-def get_references(
-    response_string: str,
-    info_blobs: Sequence[TReference],
-    version: int = 1,
-    get_id_func: Callable[[TReference], object] | None = None,
-) -> list[TReference]:
-    if version == 1:
-        return list(info_blobs)
-
-    # Preserve order, remove duplicates
-    info_blob_ids = list(
-        dict.fromkeys(INLINE_REFERENCE_PATTERN.findall(response_string))
-    )
-
-    if get_id_func is None:
-
-        def _default_get_id_func(blob: object) -> object:
-            return getattr(blob, "id", getattr(blob, "info_blob_id", None))
-
-        get_id_func = _default_get_id_func
-
-    def _get_blob(blob_id: str):
-        return next(
-            (blob for blob in info_blobs if str(get_id_func(blob))[:8] == blob_id), None
-        )
-
-    blobs = [_get_blob(blob_id) for blob_id in info_blob_ids]
-
-    return [blob for blob in blobs if blob is not None]
-
-
-def is_display_only_mime(mime_type: str | None) -> bool:
-    """Display-only references never carry a ``source_id`` line, so they can
-    never be cited: image thumbnails."""
-    return (mime_type or "").startswith("image/")
-
-
-def filter_mcp_tool_references(
-    response_string: str,
-    references: Sequence[McpToolReference],
-    version: int = 1,
-) -> list[McpToolReference]:
-    """Keep only the MCP references the answer cites inline, mirroring the
-    legacy info-blob path.
-
-    Display-only references (image thumbnails, MCP App views) never receive a
-    ``source_id`` line (see ``_build_tool_result_with_references``) so they
-    cannot be cited; they are always kept so their rendering survives
-    filtering.
-    """
-    if version == 1:
-        return list(references)
-
-    display_only = [ref for ref in references if is_display_only_mime(ref.mime_type)]
-    citeable = [ref for ref in references if not is_display_only_mime(ref.mime_type)]
-    cited = get_references(
-        response_string=response_string,
-        info_blobs=citeable,
-        version=version,
-        get_id_func=lambda ref: ref.id,
-    )
-    return cited + display_only
 
 
 def _organisation_binding_projections(
@@ -2914,6 +2845,29 @@ class AssistantService:
                 ),
             )
 
+        writer = AnswerWriter()
+        for blob in datastore_result.info_blobs:
+            prompt_id = datastore_result.citation_ids.get(blob.id, blob.id)
+            writer.sources.knowledge(blob.id, blob.title, alias=source_alias(prompt_id))
+
+        blobs_by_id = {blob.id: blob for blob in datastore_result.info_blobs}
+        chunks_by_id = {
+            chunk.info_blob_id: chunk for chunk in datastore_result.no_duplicate_chunks
+        }
+
+        def cited_chunks():
+            if version == 1:
+                return list(datastore_result.no_duplicate_chunks)
+            return [chunks_by_id[i] for i in writer.cited if i in chunks_by_id]
+
+        def cited_tools(refs: list[McpToolReference]) -> list[McpToolReference]:
+            if version == 1:
+                return refs
+            by_id = {ref.id: ref for ref in refs}
+            return [by_id[i] for i in writer.cited if i in by_id] + [
+                ref for ref in refs if is_display_only_mime(ref.mime_type)
+            ]
+
         if stream:
 
             async def response_stream() -> AsyncGenerator[Completion, None]:
@@ -2939,21 +2893,18 @@ class AssistantService:
                 owning_delegation = current_assistant_delegation()
                 persisted_steps: tuple[object, ...] = ()
                 completed = False
-                # Version 1 lists every retrieved blob; later versions cite
-                # blobs inline, and each text chunk carries those cited so far.
-                reference_scanner = (
-                    None
-                    if version == 1
-                    else InlineReferenceScanner(datastore_result.info_blobs)
-                )
-
                 try:
                     completion = response.completion
                     if isinstance(completion, str):
                         raise TypeError("Expected streaming completion response")
 
-                    async for chunk in completion:
-                        reasoning_token_count = chunk.reasoning_token_count
+                    budget = current_execution_budget()
+                    async for chunk in normalize_answer_chunks(
+                        completion,
+                        writer,
+                        record_output=budget.record_output if budget else None,
+                    ):
+                        reasoning_token_count = chunk.reasoning_token_count or 0
                         if chunk.usage:
                             stream_usage = chunk.usage
                         if chunk.input_token_estimate is not None:
@@ -2993,14 +2944,15 @@ class AssistantService:
                             yield chunk
 
                         if chunk.response_type == ResponseType.TEXT:
-                            budget = current_execution_budget()
-                            if budget is not None:
-                                budget.record_output(chunk.text or "")
                             response_string = f"{response_string}{chunk.text}"
                             chunk.reference_chunks = (
                                 list(datastore_result.info_blobs)
-                                if reference_scanner is None
-                                else reference_scanner.references(response_string)
+                                if version == 1
+                                else [
+                                    blobs_by_id[i]
+                                    for i in writer.cited
+                                    if i in blobs_by_id
+                                ]
                             )
                             yield chunk
 
@@ -3062,12 +3014,7 @@ class AssistantService:
                             yield chunk
 
                     # Get the references for the whole response
-                    reference_chunks = get_references(
-                        response_string=response_string,
-                        info_blobs=datastore_result.no_duplicate_chunks,
-                        version=version,
-                        get_id_func=lambda chunk: chunk.info_blob_id,
-                    )
+                    reference_chunks = cited_chunks()
                     # Prefer actual provider token counts, fall back to litellm estimates
                     if stream_usage and stream_usage.prompt_tokens is not None:
                         num_tokens_question = (
@@ -3141,6 +3088,7 @@ class AssistantService:
                     await self.session_service.complete_question_with_answer(
                         question_id=question_id,
                         answer=response_string,
+                        answer_parts=writer.snapshot(),
                         num_tokens_question=num_tokens_question,
                         num_tokens_answer=num_tokens_answer,
                         context_prompt_tokens=context_prompt_tokens,
@@ -3153,12 +3101,7 @@ class AssistantService:
                         history_revision=session.history_revision,
                         tool_calls=tool_calls if tool_calls else None,
                         consultations=list(consultations.values()) or None,
-                        mcp_tool_references=filter_mcp_tool_references(
-                            response_string=response_string,
-                            references=mcp_tool_references,
-                            version=version,
-                        )
-                        or None,
+                        mcp_tool_references=cited_tools(mcp_tool_references) or None,
                         reasoning=reasoning_string or None,
                         skill_provenance=skill_provenance,
                         skill_activation=skill_activation,
@@ -3259,6 +3202,9 @@ class AssistantService:
                                 tenant_id=tenant_id,
                                 question_id=question_id,
                                 answer=response_string,
+                                answer_parts=writer.snapshot(),
+                                info_blob_chunks=cited_chunks(),
+                                mcp_tool_references=cited_tools(mcp_tool_references),
                                 num_tokens_answer=partial_tokens_answer,
                                 num_tokens_question=(
                                     stream_usage.prompt_tokens
@@ -3335,18 +3281,14 @@ class AssistantService:
                         non_streaming_tool_calls, generated_file_ids_by_call
                     )
 
-            non_streaming_mcp_refs = filter_mcp_tool_references(
-                response_string=final_answer,
-                references=non_streaming_mcp_refs,
-                version=version,
-            )
-
-            reference_chunks = get_references(
-                response_string=final_answer,
-                info_blobs=datastore_result.no_duplicate_chunks,
-                version=version,
-                get_id_func=lambda chunk: chunk.info_blob_id,
-            )
+            for ref in non_streaming_mcp_refs:
+                writer.sources.tool(ref)
+            writer.feed(final_answer)
+            writer.finish()
+            final_parts = writer.snapshot()
+            final_answer = writer.sources.legacy(final_parts)
+            non_streaming_mcp_refs = cited_tools(non_streaming_mcp_refs)
+            reference_chunks = cited_chunks()
             # Prefer actual provider token counts, fall back to litellm estimates
             if response.usage and response.usage.prompt_tokens is not None:
                 num_tokens_question = (
@@ -3417,6 +3359,7 @@ class AssistantService:
             await self.session_service.complete_question_with_answer(
                 question_id=question_id,
                 answer=final_answer,
+                answer_parts=final_parts,
                 num_tokens_question=num_tokens_question,
                 num_tokens_answer=num_tokens_answer,
                 context_prompt_tokens=context_prompt_tokens,
@@ -3444,7 +3387,11 @@ class AssistantService:
             )
 
             return NonStreamingAnswer(
-                text=final_answer, generated_files=tuple(generated_files)
+                text=final_answer,
+                parts=final_parts,
+                cited_ids=tuple(writer.cited),
+                generated_files=tuple(generated_files),
+                mcp_tool_references=tuple(non_streaming_mcp_refs),
             )
 
     async def _build_completion_file_inputs(
@@ -4308,7 +4255,7 @@ class AssistantService:
             if knowledge.chunks:
                 references = [
                     McpToolReference(
-                        id=_injected_blob_reference_id(blob.id),
+                        id=knowledge.citation_ids[blob.id],
                         tool_call_id=None,
                         mcp_tool_name=None,
                         uri=f"eneo://info-blob/{blob.id}",
@@ -4736,13 +4683,13 @@ class AssistantService:
         if isinstance(handled, NonStreamingAnswer):
             answer = handled.text
             generated_files = list(handled.generated_files)
-            info_blob_references = datastore_result.info_blobs
-            if isinstance(response.completion, Completion):
-                mcp_tool_references = filter_mcp_tool_references(
-                    response_string=answer,
-                    references=response.completion.mcp_tool_references or [],
-                    version=version,
-                )
+            blobs = {blob.id: blob for blob in datastore_result.info_blobs}
+            info_blob_references = (
+                datastore_result.info_blobs
+                if version == 1
+                else [blobs[i] for i in handled.cited_ids if i in blobs]
+            )
+            mcp_tool_references = list(handled.mcp_tool_references)
         else:
             answer = handled
             info_blob_references = datastore_result.info_blobs
@@ -4756,6 +4703,9 @@ class AssistantService:
             session=session,
             answer=answer,
             info_blobs=info_blob_references,
+            answer_parts=handled.parts
+            if isinstance(handled, NonStreamingAnswer)
+            else None,
             completion_model=effective_completion_model,
             tools=UseTools(
                 assistants=[

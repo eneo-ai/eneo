@@ -1,3 +1,4 @@
+import { displayConsultation } from "@eneo/eneo-js/chat/answer-content";
 import { Collapsible, CollapsibleGroup } from "@/components/astryx/collapsible";
 import { VStack } from "@astryxdesign/core/Layout";
 import { useId, useState } from "react";
@@ -10,13 +11,13 @@ import {
 import { ANSWER_TEXT_CLASS, MessageResponse } from "@/components/ai-elements/message";
 import { resolveInrefs } from "@/lib/chat/inref";
 import { recordedToolPart } from "@/lib/chat/map-session";
-import type { EneoDataParts, EneoUIMessage } from "@/lib/chat/types";
+import type { EneoUIMessage } from "@/lib/chat/types";
 import { deriveActivity } from "./activity";
 import { SourceList, sourceAnchorId } from "./activity-sources";
 import { StepList } from "./activity-steps";
 import { McpImageStrip } from "./message-parts";
 
-type Consultation = EneoDataParts["consultation"];
+type Consultation = ReturnType<typeof displayConsultation>;
 
 const STATUS_LABEL = {
   running: "chat_reasoning_working",
@@ -138,7 +139,7 @@ export function ConsultationTrace({
   const [openSteps, setOpenSteps] = useState<string[]>([]);
   const steps = parts
     .filter((part) => part.type === "data-consultation")
-    .map((part) => part.data)
+    .map((part) => displayConsultation(part.data))
     .sort((a, b) => a.ordinal - b.ordinal);
   if (!steps.length) return null;
   const active = streaming ? steps.find((step) => inProgress(step.status)) : undefined;

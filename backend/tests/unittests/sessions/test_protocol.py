@@ -1,7 +1,13 @@
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from eneo.questions.question import Message, MessageFeedback, Question, ToolCallInfo
+from eneo.questions.question import (
+    McpToolReferencePublic,
+    Message,
+    MessageFeedback,
+    Question,
+    ToolCallInfo,
+)
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session import SessionInDB, SessionMetadataPublic
 from eneo.sessions.session_protocol import (
@@ -233,3 +239,26 @@ def test_question_public_omits_the_rater():
     dumped = to_question_public(question).model_dump()
 
     assert dumped["feedback"] == {"value": 1, "text": None}
+
+
+def test_history_renders_wrapped_claims_using_only_saved_sources():
+    ref = McpToolReferencePublic(
+        id=UUID("abcde123-0000-4000-8000-000000000001"),
+        uri="https://example.test/policy",
+    )
+    alias = str(ref.id)[:8]
+    raw = f'<inref id="{alias}">Known.</inref> <inref id="ffffffff">Lost.</inref>'
+    question = Question(
+        id=uuid4(),
+        question="Policy?",
+        answer=raw,
+        num_tokens_question=1,
+        num_tokens_answer=1,
+        session_id=uuid4(),
+        tenant_id=uuid4(),
+        mcp_tool_references=[ref],
+    )
+    restored = to_question_public(question)
+    assert restored.answer == f'Known.<inref id="{alias}"/> Lost.'
+    assert restored.mcp_tool_references == [ref]
+    assert question.answer == raw

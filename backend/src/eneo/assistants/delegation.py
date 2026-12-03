@@ -20,6 +20,8 @@ from eneo.ai_models.completion_models.completion_model import (
     McpToolReference,
     ResponseType,
 )
+from eneo.assistants.inline_citations import source_alias
+from eneo.assistants.reference_tags import normalize_answer_chunks
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
     ExecutionLimitReached,
@@ -35,6 +37,7 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
+from eneo.questions.answer_content import AnswerWriter
 
 CONSULT_ASSISTANT_TOOL = "eneo_consult_assistant"
 logger = get_logger(__name__)
@@ -342,7 +345,11 @@ class AssistantDelegation:
                 async with asyncio.timeout(self.budget.child_seconds) as deadline:
                     with self.budget.child_scope(), self.budget.deadline(deadline):
                         async with aclosing(self.execute(request)) as child_stream:
-                            async for chunk in child_stream:
+                            async for chunk in normalize_answer_chunks(
+                                child_stream,
+                                AnswerWriter(),
+                                record_output=self.budget.record_output,
+                            ):
                                 if chunk.response_type == ResponseType.FILES:
                                     # Reuse the parent's existing file
                                     # persistence path. The child's completion
@@ -365,7 +372,6 @@ class AssistantDelegation:
                                     None,
                                     ResponseType.TEXT,
                                 ):
-                                    self.budget.record_output(chunk.text)
                                     consultation.answer += chunk.text
                                 if self._observe(consultation, chunk, files_by_call):
                                     async with self.budget.pause():
@@ -420,7 +426,7 @@ class AssistantDelegation:
                         "answer": consultation.answer,
                         "sources": [
                             {
-                                "source_id": str(ref.id)[:8],
+                                "source_id": source_alias(ref.id),
                                 "uri": ref.uri,
                                 "content": ref.content,
                             }

@@ -377,8 +377,13 @@ async def test_streaming_handle_response_schedules_partial_save_on_abort():
     """When the SSE consumer aborts after some TEXT chunks have arrived, the streaming
     generator's `finally` must fire-and-forget a background save of the partial answer."""
 
+    cited_id = uuid4()
+    unused_id = uuid4()
+    cited_chunk = SimpleNamespace(info_blob_id=cited_id)
+    marker = f'<inref id="{str(cited_id)[:8]}"/>'
+
     async def fake_completion_stream():
-        for text in ["hello ", "wor", "ld"]:
+        for text in [f'<inref id="{str(cited_id)[:8]}">hello', "</inref> wor", "ld"]:
             yield Completion(
                 reasoning_token_count=0,
                 response_type=ResponseType.TEXT,
@@ -391,7 +396,14 @@ async def test_streaming_handle_response_schedules_partial_save_on_abort():
         usage=None,
         extended_logging=None,
     )
-    datastore_result = SimpleNamespace(info_blobs=[], no_duplicate_chunks=[])
+    datastore_result = SimpleNamespace(
+        citation_ids={},
+        info_blobs=[
+            SimpleNamespace(id=cited_id, title="Cited"),
+            SimpleNamespace(id=unused_id, title="Unused"),
+        ],
+        no_duplicate_chunks=[cited_chunk, SimpleNamespace(info_blob_id=unused_id)],
+    )
 
     session_service_mock = AsyncMock()
     session_service_mock.complete_question_with_answer = AsyncMock()
@@ -424,6 +436,7 @@ async def test_streaming_handle_response_schedules_partial_save_on_abort():
             completion_model=completion_model,
             session=_make_session_in_db(),
             stream=True,
+            version=2,
             assistant_id=uuid4(),
             question_id=question_id,
             **_skill_runtime_args(),
@@ -432,7 +445,7 @@ async def test_streaming_handle_response_schedules_partial_save_on_abort():
         # Pull 2 chunks then close — simulates the SSE client disconnecting after
         # receiving the first two tokens.
         chunks = await _drain_until(gen, 2)
-        assert [c.text for c in chunks] == ["hello ", "wor"]
+        assert [c.text for c in chunks] == ["hello", marker + " wor"]
 
         await gen.aclose()
 
@@ -443,7 +456,10 @@ async def test_streaming_handle_response_schedules_partial_save_on_abort():
     call = persist_calls[0]
     assert call["question_id"] == question_id
     assert call["tenant_id"] == svc.user.tenant_id
-    assert call["answer"] == "hello wor"  # only what was streamed before close
+    assert call["info_blob_chunks"] == [cited_chunk]
+    assert (
+        call["answer"] == "hello" + marker + " wor"
+    )  # only what was streamed before close
 
     # The normal-completion path must NOT have run.
     session_service_mock.complete_question_with_answer.assert_not_called()
@@ -819,7 +835,11 @@ async def test_non_streaming_handle_response_persists_context_without_changing_c
             **_skill_runtime_args(final_skill_context_tokens=37),
         )
 
-    assert answer == NonStreamingAnswer(text="ok")
+    assert isinstance(answer, NonStreamingAnswer)
+    assert answer.text == "ok"
+    assert [part.model_dump() for part in answer.parts] == [
+        {"type": "text", "text": "ok"}
+    ]
     persisted = session_service_mock.complete_question_with_answer.await_args.kwargs
     assert persisted["num_tokens_question"] == 1020
     assert persisted["num_tokens_answer"] == 60
@@ -875,7 +895,11 @@ async def test_non_streaming_handle_response_persists_tool_calls_for_replay():
             **_skill_runtime_args(),
         )
 
-    assert answer == NonStreamingAnswer(text="ok")
+    assert isinstance(answer, NonStreamingAnswer)
+    assert answer.text == "ok"
+    assert [part.model_dump() for part in answer.parts] == [
+        {"type": "text", "text": "ok"}
+    ]
     persisted = session_service_mock.complete_question_with_answer.await_args.kwargs
     tool_calls = persisted["tool_calls"]
     assert tool_calls is not None and len(tool_calls) == 1

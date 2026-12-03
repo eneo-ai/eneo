@@ -917,7 +917,7 @@
   "mcp_internal_tools_always_active": "Alltid aktiva",
   "knowledge_mode_tool_hint": "Assistenten söker i dessa källor när frågan kräver det.",
   "knowledge_mode_inject_hint": "Innehåll från dessa källor infogas i varje meddelande.",
-  "chat_no_sources_found": "Inga källor hittades i kunskapen",
+  "chat_no_sources_found": "Svaret hänvisar inte till några källor.",
   "models": "Modeller",
   "my_account": "Mitt konto",
   "my_api_keys": "Mina API-nycklar",

@@ -1,3 +1,4 @@
+import { citationMarker, displayProse } from "@eneo/eneo-js/chat/citation-markers";
 import type { Schema } from "@/lib/api/models";
 import type { EneoToolMetadata, EneoUIMessage, ToolAppView } from "./types";
 
@@ -133,4 +134,32 @@ export function mapSessionMessages(messages: PersistedMessage[]): EneoUIMessage[
   }
 
   return result;
+}
+
+/** A citation can fall inside an emphasis span, link label or list item. Keep
+ * adjacent answer fragments in a single Markdown document across its occurrence. */
+export function displayMessage(message: EneoUIMessage): EneoUIMessage {
+  if (!message.parts.some((part) => part.type === "data-session" && part.data.answer_format))
+    return message;
+  const parts: EneoUIMessage["parts"] = [];
+  let fragments: string[] = [];
+  const flush = () => {
+    if (fragments.length) parts.push({ type: "text", text: fragments.join("") });
+    fragments = [];
+  };
+  for (const part of message.parts) {
+    if (part.type === "text") fragments.push(displayProse(part.text));
+    else if (part.type === "data-citation") fragments.push(citationMarker(part.data.source_id));
+    else {
+      if (
+        part.type === "reasoning" ||
+        part.type === "dynamic-tool" ||
+        part.type === "data-consultation"
+      )
+        flush();
+      parts.push(part);
+    }
+  }
+  flush();
+  return { ...message, parts };
 }

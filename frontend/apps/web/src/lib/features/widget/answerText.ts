@@ -1,7 +1,5 @@
+import { replaceCitations } from "@eneo/eneo-js/chat/citation-markers";
 import { marked, type Token, type Tokens } from "marked";
-
-// With the space before it, so "9–17 <inref/>." reads "9–17."
-const INREF = /\s*<inref\s+id="[^"]+"(?:\s*\/?>|\s*><\/inref>)/g;
 
 /**
  * An answer as a screen reader should hear it: the words without Markdown
@@ -9,7 +7,10 @@ const INREF = /\s*<inref\s+id="[^"]+"(?:\s*\/?>|\s*><\/inref>)/g;
  * keep their numbers and table cells are read row by row.
  */
 export function answerText(markdown: string): string {
-  const tokens = marked.lexer(markdown.replace(INREF, ""), { gfm: true });
+  const tokens = marked.lexer(
+    replaceCitations(markdown, () => "", true, true),
+    { gfm: true }
+  );
   return blocks(tokens)
     .split("\n")
     .map((line) => line.trim())

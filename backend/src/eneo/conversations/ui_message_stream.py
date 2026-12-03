@@ -33,12 +33,15 @@ from eneo.ai_models.completion_models.completion_model import (
     CompletionModelPublic,
     ResponseType,
 )
+from eneo.assistants.api.assistant_protocol import conversation_chunks
 from eneo.authentication.signed_urls import generate_signed_token
 from eneo.completion_models.domain.completion_model import CompletionModel
 from eneo.files.file_models import ContentDisposition, FilePublic
 from eneo.info_blobs.info_blob import InfoBlobAskAssistantPublic, InfoBlobMetadata
 from eneo.main.logging import get_logger
+from eneo.questions.answer_content import CitationEvent, PartsFormat
 from eneo.questions.question import ConsultationInfo
+from eneo.questions.question_protocol import consultation_parts
 from eneo.server.protocol.sse import ClosingEventSourceResponse, closing
 
 if TYPE_CHECKING:
@@ -280,7 +283,9 @@ def _mcp_tool_references_chunk(references: list[Any]) -> dict[str, Any] | None:
 
 
 async def _ui_message_chunks(
-    response: "AssistantResponse", base_url: str
+    response: "AssistantResponse",
+    base_url: str,
+    answer_format: PartsFormat | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     yield {"type": "start", "messageId": str(response.question_id or uuid4())}
 
@@ -325,6 +330,8 @@ async def _ui_message_chunks(
     # Absent for a turn that stated nothing.
     if response.stated_context is not None:
         session_data["data"]["stated_context"] = dict(response.stated_context)
+    if answer_format:
+        session_data["data"]["answer_format"] = answer_format
     yield session_data
 
     # Pre-retrieved references (RAG happens before generation starts).
@@ -349,7 +356,19 @@ async def _ui_message_chunks(
 
     assert not isinstance(response.answer, str)
     async with closing(response.answer, "answer stream") as answer:
-        async for completion in answer:
+        async for completion in conversation_chunks(response, answer, answer_format):
+            if isinstance(completion, CitationEvent):
+                if text_id is not None:
+                    yield {"type": "text-end", "id": text_id}
+                    text_id = None
+                if reasoning_open and reasoning_id is not None:
+                    yield {"type": "reasoning-end", "id": reasoning_id}
+                    reasoning_open = False
+                yield {
+                    "type": "data-citation",
+                    "data": completion.model_dump(mode="json", exclude_none=True),
+                }
+                continue
             response_type = completion.response_type
 
             if response_type == ResponseType.REASONING:
@@ -379,7 +398,9 @@ async def _ui_message_chunks(
                     reasoning_open = False
                 delta = _part_delta(
                     completion.text,
-                    starts_later_part=text_id is None and text_index > 0,
+                    starts_later_part=answer_format is None
+                    and text_id is None
+                    and text_index > 0,
                 )
                 if delta:
                     if text_id is None:
@@ -408,12 +429,13 @@ async def _ui_message_chunks(
 
             elif response_type == ResponseType.CONSULTATION:
                 for consultation in completion.consultations or []:
+                    public = ConsultationInfo.from_execution(consultation).public()
                     yield {
                         "type": "data-consultation",
                         "id": str(consultation.id),
-                        "data": ConsultationInfo.from_execution(consultation)
-                        .public()
-                        .model_dump(mode="json"),
+                        "data": (
+                            consultation_parts(public) if answer_format else public
+                        ).model_dump(mode="json"),
                     }
             elif response_type == ResponseType.TOOL_CALL:
                 tools = list(completion.tool_calls_metadata or [])
@@ -524,13 +546,15 @@ async def _ui_message_chunks(
 
 
 def to_ui_message_stream_response(
-    response: "AssistantResponse", base_url: str
+    response: "AssistantResponse",
+    base_url: str,
+    answer_format: PartsFormat | None = None,
 ) -> EventSourceResponse:
     """version=3 streaming response: AI SDK UI Message Stream over SSE."""
 
     async def event_stream():
         async with closing(
-            _ui_message_chunks(response, base_url), "ui message stream"
+            _ui_message_chunks(response, base_url, answer_format), "ui message stream"
         ) as chunks:
             async for chunk in chunks:
                 yield _event(chunk)

@@ -10853,6 +10853,53 @@ export interface components {
      * @enum {string}
      */
     AnalysisProcessingMode: "sync" | "auto";
+    /** AnswerCitation */
+    AnswerCitation: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "citation";
+      /**
+       * Source Id
+       * Format: uuid
+       */
+      source_id: string;
+    };
+    /** AnswerContent */
+    AnswerContent: {
+      /** Parts */
+      parts: (components["schemas"]["AnswerText"] | components["schemas"]["AnswerCitation"])[];
+      /** Sources */
+      sources: components["schemas"]["AnswerSource"][];
+    };
+    /** AnswerSource */
+    AnswerSource: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "knowledge" | "mcp";
+      /** Title */
+      title?: string | null;
+      /** Consultation Id */
+      consultation_id?: string | null;
+    };
+    /** AnswerText */
+    AnswerText: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "text";
+      /** Text */
+      text: string;
+    };
     /** ApiKeyCreateRequest */
     ApiKeyCreateRequest: {
       /** Name */
@@ -11758,6 +11805,43 @@ export interface components {
       stream?: boolean;
       tools?: components["schemas"]["UseTools"] | null;
     };
+    /** AskChatParts */
+    AskChatParts: {
+      /** Id */
+      id?: string | null;
+      /** Created At */
+      created_at?: string | null;
+      /** Updated At */
+      updated_at?: string | null;
+      completion_model?: components["schemas"]["CompletionModelPublic"] | null;
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /** Question */
+      question: string;
+      /** Files */
+      files: components["schemas"]["FilePublic"][];
+      /** Generated Files */
+      generated_files: components["schemas"]["FilePublic"][];
+      /** References */
+      references: components["schemas"]["InfoBlobAskAssistantPublic"][];
+      tools: components["schemas"]["UseTools"];
+      /**
+       * Mcp Tool References
+       * @default []
+       */
+      mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
+      /**
+       * Answer Format
+       * @constant
+       */
+      answer_format: "parts-v1";
+      answer_content: components["schemas"]["AnswerContent"];
+      /** Consultations */
+      consultations: components["schemas"]["ConsultationParts"][];
+    };
     /** AskChatResponse */
     AskChatResponse: {
       /** Id */
@@ -11774,8 +11858,6 @@ export interface components {
       session_id: string;
       /** Question */
       question: string;
-      /** Answer */
-      answer: string;
       /** Files */
       files: components["schemas"]["FilePublic"][];
       /** Generated Files */
@@ -11783,13 +11865,15 @@ export interface components {
       /** References */
       references: components["schemas"]["InfoBlobAskAssistantPublic"][];
       tools: components["schemas"]["UseTools"];
-      /** Consultations */
-      consultations?: components["schemas"]["ConsultationInfo"][];
       /**
        * Mcp Tool References
        * @default []
        */
       mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
+      /** Answer */
+      answer: string;
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
     };
     /** AskResponse */
     AskResponse: {
@@ -11807,8 +11891,6 @@ export interface components {
       session_id: string;
       /** Question */
       question: string;
-      /** Answer */
-      answer: string;
       /** Files */
       files: components["schemas"]["FilePublic"][];
       /** Generated Files */
@@ -11816,13 +11898,15 @@ export interface components {
       /** References */
       references: components["schemas"]["InfoBlobAskAssistantPublic"][];
       tools: components["schemas"]["UseTools"];
-      /** Consultations */
-      consultations?: components["schemas"]["ConsultationInfo"][];
       /**
        * Mcp Tool References
        * @default []
        */
       mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
+      /** Answer */
+      answer: string;
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
       model?: components["schemas"]["CompletionModelPublic"] | null;
     };
     /**
@@ -13659,10 +13743,7 @@ export interface components {
      * @enum {string}
      */
     ConstrainingSource: "admin_policy" | "operator_ceiling";
-    /**
-     * ConsultationInfo
-     * @description Version-one consultation history, owned by its parent question.
-     */
+    /** ConsultationInfo */
     ConsultationInfo: {
       /**
        * Schema Version
@@ -13699,8 +13780,6 @@ export interface components {
         | "cancelled"
         | "incomplete"
         | "failed";
-      /** Answer */
-      answer: string;
       /** Tool Calls */
       tool_calls?: components["schemas"]["ConsultationToolCall"][];
       /** References */
@@ -13716,6 +13795,62 @@ export interface components {
       input_tokens?: number | null;
       /** Output Tokens */
       output_tokens?: number | null;
+      /** Answer */
+      answer: string;
+    };
+    /** ConsultationParts */
+    ConsultationParts: {
+      /**
+       * Schema Version
+       * @default 1
+       * @constant
+       */
+      schema_version?: 1;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Ordinal */
+      ordinal: number;
+      /**
+       * Assistant Id
+       * Format: uuid
+       */
+      assistant_id: string;
+      /** Assistant Name */
+      assistant_name: string;
+      /** Question */
+      question: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status:
+        | "running"
+        | "awaiting_approval"
+        | "complete"
+        | "denied"
+        | "timeout"
+        | "cancelled"
+        | "incomplete"
+        | "failed";
+      /** Tool Calls */
+      tool_calls?: components["schemas"]["ConsultationToolCall"][];
+      /** References */
+      references?: components["schemas"]["McpToolReferencePublic"][];
+      usage?: components["schemas"]["TokenUsage"] | null;
+      /** Approval Id */
+      approval_id?: string | null;
+      /** Awaiting Tool Call Ids */
+      awaiting_tool_call_ids?: string[];
+      /** Completion Model Id */
+      completion_model_id?: string | null;
+      /** Input Tokens */
+      input_tokens?: number | null;
+      /** Output Tokens */
+      output_tokens?: number | null;
+      answer_content: components["schemas"]["AnswerContent"];
     };
     /**
      * ConsultationToolCall
@@ -18025,16 +18160,16 @@ export interface components {
     };
     /** Message */
     Message: {
+      /** Question */
+      question: string;
+      /** Answer */
+      answer: string;
       /** Created At */
       created_at?: string | null;
       /** Updated At */
       updated_at?: string | null;
       /** Id */
       id?: string | null;
-      /** Question */
-      question: string;
-      /** Answer */
-      answer: string;
       completion_model?: components["schemas"]["CompletionModel"] | null;
       /** References */
       references: components["schemas"]["InfoBlobPublicNoText"][];
@@ -18053,8 +18188,6 @@ export interface components {
        * @default []
        */
       tool_calls?: components["schemas"]["ToolCallInfo"][];
-      /** Consultations */
-      consultations?: components["schemas"]["ConsultationInfo"][];
       /** Skill Provenance */
       skill_provenance?: components["schemas"]["SkillExecutionReference"][] | null;
       /** Reasoning */
@@ -18090,6 +18223,8 @@ export interface components {
        * @description Model-aware Skill-owned subset of context_prompt_tokens. Already included; do not add it to context usage again. Null for legacy rows.
        */
       skill_context_tokens?: number | null;
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
     };
     /**
      * MessageFeedback
@@ -18125,16 +18260,16 @@ export interface components {
     };
     /** MessageLogging */
     MessageLogging: {
+      /** Question */
+      question: string;
+      /** Answer */
+      answer: string;
       /** Created At */
       created_at?: string | null;
       /** Updated At */
       updated_at?: string | null;
       /** Id */
       id?: string | null;
-      /** Question */
-      question: string;
-      /** Answer */
-      answer: string;
       completion_model?: components["schemas"]["CompletionModel"] | null;
       /** References */
       references: components["schemas"]["InfoBlobPublicNoText"][];
@@ -18153,8 +18288,6 @@ export interface components {
        * @default []
        */
       tool_calls?: components["schemas"]["ToolCallInfo"][];
-      /** Consultations */
-      consultations?: components["schemas"]["ConsultationInfo"][];
       /** Skill Provenance */
       skill_provenance?: components["schemas"]["SkillExecutionReference"][] | null;
       /** Reasoning */
@@ -18190,7 +18323,76 @@ export interface components {
        * @description Model-aware Skill-owned subset of context_prompt_tokens. Already included; do not add it to context usage again. Null for legacy rows.
        */
       skill_context_tokens?: number | null;
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
       logging_details: components["schemas"]["LoggingDetailsPublic"];
+    };
+    /** MessageParts */
+    MessageParts: {
+      /** Created At */
+      created_at?: string | null;
+      /** Updated At */
+      updated_at?: string | null;
+      /** Id */
+      id?: string | null;
+      /** Question */
+      question: string;
+      completion_model?: components["schemas"]["CompletionModel"] | null;
+      /** References */
+      references: components["schemas"]["InfoBlobPublicNoText"][];
+      /** Files */
+      files: components["schemas"]["FilePublic"][];
+      tools: components["schemas"]["UseTools"];
+      /** Generated Files */
+      generated_files: components["schemas"]["FilePublic"][];
+      /**
+       * Mcp Tool References
+       * @default []
+       */
+      mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
+      /**
+       * Tool Calls
+       * @default []
+       */
+      tool_calls?: components["schemas"]["ToolCallInfo"][];
+      /** Skill Provenance */
+      skill_provenance?: components["schemas"]["SkillExecutionReference"][] | null;
+      /** Reasoning */
+      reasoning?: string | null;
+      /** @description What this turn told the model about the present (date, local time, ISO week, time zone), value for value. Null for a turn that stated nothing, which includes every turn from before this was recorded. */
+      stated_context?: components["schemas"]["StatedContext"] | null;
+      /** @description The conversation owner's rating of this answer; null when it is not rated. Separate from the conversation-level feedback. */
+      feedback?: components["schemas"]["MessageFeedback"] | null;
+      /**
+       * Num Tokens Question
+       * @description Cumulative prompt tokens across all provider requests in the turn. Use context_prompt_tokens for context-window headroom.
+       * @default 0
+       */
+      num_tokens_question?: number;
+      /**
+       * Num Tokens Answer
+       * @description Cumulative completion tokens across all provider responses in the turn. Use context_completion_tokens for context-window headroom.
+       * @default 0
+       */
+      num_tokens_answer?: number;
+      /**
+       * Context Prompt Tokens
+       * @description Prompt tokens for the final provider request only. Null for rows saved before final-request usage was recorded.
+       */
+      context_prompt_tokens?: number | null;
+      /**
+       * Context Completion Tokens
+       * @description Completion tokens for the final provider response only. Null for rows saved before final-request usage was recorded.
+       */
+      context_completion_tokens?: number | null;
+      /**
+       * Skill Context Tokens
+       * @description Model-aware Skill-owned subset of context_prompt_tokens. Already included; do not add it to context usage again. Null for legacy rows.
+       */
+      skill_context_tokens?: number | null;
+      answer_content: components["schemas"]["AnswerContent"];
+      /** Consultations */
+      consultations: components["schemas"]["ConsultationParts"][];
     };
     /** MetadataCount */
     MetadataCount: {
@@ -22104,6 +22306,28 @@ export interface components {
        */
       id: string;
     };
+    /** SessionParts */
+    SessionParts: {
+      /** Created At */
+      created_at?: string | null;
+      /** Updated At */
+      updated_at?: string | null;
+      /** Name */
+      name: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      feedback?: components["schemas"]["SessionFeedback"] | null;
+      /**
+       * Answer Format
+       * @constant
+       */
+      answer_format: "parts-v1";
+      /** Messages */
+      messages: components["schemas"]["MessageParts"][];
+    };
     /** SessionPublic */
     SessionPublic: {
       /** Created At */
@@ -22117,9 +22341,9 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      feedback?: components["schemas"]["SessionFeedback"] | null;
       /** Messages */
       messages: components["schemas"]["Message"][];
-      feedback?: components["schemas"]["SessionFeedback"] | null;
     };
     /**
      * SetFederationRequest
@@ -27670,6 +27894,33 @@ export interface components {
       | "tool_approval_timeout"
       | "token_usage"
       | "consultation";
+    /** SSECitation */
+    SSECitation: {
+      /**
+       * Source Id
+       * Format: uuid
+       */
+      source_id: string;
+      /** @default null */
+      source?: components["schemas"]["AnswerSource"] | null;
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+    };
+    /** SSEConsultationParts */
+    SSEConsultationParts: {
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /** @default consultation */
+      eneo_event_type?: components["schemas"]["EneoEventType"];
+      /** Consultations */
+      consultations: components["schemas"]["ConsultationParts"][];
+    };
     /** SSEConsultation */
     SSEConsultation: {
       /**
@@ -27865,8 +28116,6 @@ export interface components {
       session_id: string;
       /** Question */
       question: string;
-      /** Answer */
-      answer: string;
       /** Files */
       files: components["schemas"]["FilePublic"][];
       /** Generated Files */
@@ -27874,13 +28123,15 @@ export interface components {
       /** References */
       references: components["schemas"]["InfoBlobAskAssistantPublic"][];
       tools: components["schemas"]["UseTools"];
-      /** Consultations */
-      consultations?: components["schemas"]["ConsultationInfo"][];
       /**
        * Mcp Tool References
        * @default []
        */
       mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
+      /** Answer */
+      answer: string;
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
     };
     /** SSEError */
     SSEError: {
@@ -32432,8 +32683,6 @@ export interface operations {
             session_id: string;
             /** Question */
             question: string;
-            /** Answer */
-            answer: string;
             /** Files */
             files: components["schemas"]["FilePublic"][];
             /** Generated Files */
@@ -32441,13 +32690,15 @@ export interface operations {
             /** References */
             references: components["schemas"]["InfoBlobAskAssistantPublic"][];
             tools: components["schemas"]["UseTools"];
-            /** Consultations */
-            consultations?: components["schemas"]["ConsultationInfo"][];
             /**
              * Mcp Tool References
              * @default []
              */
             mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
+            /** Answer */
+            answer: string;
+            /** Consultations */
+            consultations?: components["schemas"]["ConsultationInfo"][];
             model?: components["schemas"]["CompletionModelPublic"] | null;
             $defs: {
               /** CompletionModelPublic */
@@ -32546,10 +32797,7 @@ export interface operations {
                 /** Deprecation Date */
                 deprecation_date?: string | null;
               };
-              /**
-               * ConsultationInfo
-               * @description Version-one consultation history, owned by its parent question.
-               */
+              /** ConsultationInfo */
               ConsultationInfo: {
                 /**
                  * Schema Version
@@ -32586,8 +32834,6 @@ export interface operations {
                   | "cancelled"
                   | "incomplete"
                   | "failed";
-                /** Answer */
-                answer: string;
                 /** Tool Calls */
                 tool_calls?: components["schemas"]["ConsultationToolCall"][];
                 /** References */
@@ -32603,6 +32849,8 @@ export interface operations {
                 input_tokens?: number | null;
                 /** Output Tokens */
                 output_tokens?: number | null;
+                /** Answer */
+                answer: string;
               };
               /**
                * ConsultationToolCall
@@ -33020,8 +33268,6 @@ export interface operations {
             session_id: string;
             /** Question */
             question: string;
-            /** Answer */
-            answer: string;
             /** Files */
             files: components["schemas"]["FilePublic"][];
             /** Generated Files */
@@ -33029,13 +33275,15 @@ export interface operations {
             /** References */
             references: components["schemas"]["InfoBlobAskAssistantPublic"][];
             tools: components["schemas"]["UseTools"];
-            /** Consultations */
-            consultations?: components["schemas"]["ConsultationInfo"][];
             /**
              * Mcp Tool References
              * @default []
              */
             mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
+            /** Answer */
+            answer: string;
+            /** Consultations */
+            consultations?: components["schemas"]["ConsultationInfo"][];
             model?: components["schemas"]["CompletionModelPublic"] | null;
             $defs: {
               /** CompletionModelPublic */
@@ -33134,10 +33382,7 @@ export interface operations {
                 /** Deprecation Date */
                 deprecation_date?: string | null;
               };
-              /**
-               * ConsultationInfo
-               * @description Version-one consultation history, owned by its parent question.
-               */
+              /** ConsultationInfo */
               ConsultationInfo: {
                 /**
                  * Schema Version
@@ -33174,8 +33419,6 @@ export interface operations {
                   | "cancelled"
                   | "incomplete"
                   | "failed";
-                /** Answer */
-                answer: string;
                 /** Tool Calls */
                 tool_calls?: components["schemas"]["ConsultationToolCall"][];
                 /** References */
@@ -33191,6 +33434,8 @@ export interface operations {
                 input_tokens?: number | null;
                 /** Output Tokens */
                 output_tokens?: number | null;
+                /** Answer */
+                answer: string;
               };
               /**
                * ConsultationToolCall
@@ -34218,6 +34463,7 @@ export interface operations {
     parameters: {
       query?: {
         version?: number;
+        answer_format?: "parts-v1" | null;
       };
       header?: never;
       path?: never;
@@ -34235,1113 +34481,23 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": unknown;
+          "application/json":
+            components["schemas"]["AskChatResponse"] | components["schemas"]["AskChatParts"];
           "text/event-stream":
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** Answer */
-                answer: string;
-                /** References */
-                references: components["schemas"]["InfoBlobAskAssistantPublic"][];
-                $defs: {
-                  /** InfoBlobAskAssistantPublic */
-                  InfoBlobAskAssistantPublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    metadata: components["schemas"]["InfoBlobMetadata"];
-                    /** Group Id */
-                    group_id?: string | null;
-                    /** Website Id */
-                    website_id?: string | null;
-                    /** Original Available */
-                    original_available: boolean;
-                    /**
-                     * Source Metadata
-                     * @default []
-                     */
-                    source_metadata?: components["schemas"]["SourceMetadataEntry"][];
-                    /** Score */
-                    score: number;
-                  };
-                  /** InfoBlobMetadata */
-                  InfoBlobMetadata: {
-                    /** Url */
-                    url?: string | null;
-                    /** Title */
-                    title?: string | null;
-                    /**
-                     * Embedding Model Id
-                     * Format: uuid
-                     */
-                    embedding_model_id: string;
-                    /** Size */
-                    size: number;
-                  };
-                  /**
-                   * SourceMetadataEntry
-                   * @description One document property from the source system, e.g. a SharePoint column.
-                   *
-                   *     ``name`` is the source's stable identifier for the property, ``label`` the
-                   *     human readable name the source shows, ``value`` the normalised value as
-                   *     text (a list for multi-value properties). ``kind`` lets presentation format
-                   *     dates and booleans without re-parsing the value.
-                   */
-                  SourceMetadataEntry: {
-                    /** Name */
-                    name: string;
-                    /** Label */
-                    label: string;
-                    /** Value */
-                    value: string | string[];
-                    /**
-                     * Kind
-                     * @default text
-                     * @enum {string}
-                     */
-                    kind?: "text" | "choice" | "date" | "number" | "boolean" | "url";
-                  };
-                };
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** Reasoning */
-                reasoning: string;
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** @default tool_call */
-                eneo_event_type?: components["schemas"]["EneoEventType"];
-                /** Tools */
-                tools: components["schemas"]["ToolCallInfo"][];
-                /**
-                 * Mcp Tool References
-                 * @default []
-                 */
-                mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
-                $defs: {
-                  /**
-                   * EneoEventType
-                   * @enum {string}
-                   */
-                  EneoEventType:
-                    | "tool_call"
-                    | "tool_approval_required"
-                    | "tool_approval_timeout"
-                    | "token_usage"
-                    | "consultation";
-                  /**
-                   * McpToolReferencePublic
-                   * @description One MCP resource block captured from a tool call.
-                   *
-                   *     Generic across MCP servers: only `uri`, `mime_type`, `content`, and the
-                   *     raw `meta` dict are exposed. Frontend may read generic keys from `meta`
-                   *     (e.g. `sourceType`, `title`) to drive richer affordances but must degrade
-                   *     gracefully when meta is empty.
-                   */
-                  McpToolReferencePublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Uri */
-                    uri: string;
-                    /** Mime Type */
-                    mime_type?: string | null;
-                    /** Content */
-                    content?: string | null;
-                    /**
-                     * Meta
-                     * @default {}
-                     */
-                    meta?: {
-                      [key: string]: unknown;
-                    };
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                  };
-                  /**
-                   * ToolCallInfo
-                   * @description Info about a single tool being called.
-                   */
-                  ToolCallInfo: {
-                    /** Server Name */
-                    server_name: string;
-                    /** Tool Name */
-                    tool_name: string;
-                    /** Title */
-                    title?: string | null;
-                    /** Arguments */
-                    arguments?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Approved */
-                    approved?: boolean | null;
-                    /** Result Status */
-                    result_status?: string | null;
-                    /** Result */
-                    result?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                    /** Purpose */
-                    purpose?: string | null;
-                    /** Is Internal */
-                    is_internal?: boolean | null;
-                    /** Is Bundled */
-                    is_bundled?: boolean | null;
-                    /** Meta */
-                    meta?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Generated File Ids */
-                    generated_file_ids?: string[] | null;
-                    /** Structured Content */
-                    structured_content?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** App View */
-                    app_view?: {
-                      [key: string]: unknown;
-                    } | null;
-                  };
-                };
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** Tool Call Id */
-                tool_call_id: string;
-                /** Arguments Delta */
-                arguments_delta: string;
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** @default tool_approval_required */
-                eneo_event_type?: components["schemas"]["EneoEventType"];
-                /** Approval Id */
-                approval_id: string;
-                /** Tools */
-                tools: components["schemas"]["ToolCallInfo"][];
-                $defs: {
-                  /**
-                   * EneoEventType
-                   * @enum {string}
-                   */
-                  EneoEventType:
-                    | "tool_call"
-                    | "tool_approval_required"
-                    | "tool_approval_timeout"
-                    | "token_usage"
-                    | "consultation";
-                  /**
-                   * ToolCallInfo
-                   * @description Info about a single tool being called.
-                   */
-                  ToolCallInfo: {
-                    /** Server Name */
-                    server_name: string;
-                    /** Tool Name */
-                    tool_name: string;
-                    /** Title */
-                    title?: string | null;
-                    /** Arguments */
-                    arguments?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Approved */
-                    approved?: boolean | null;
-                    /** Result Status */
-                    result_status?: string | null;
-                    /** Result */
-                    result?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                    /** Purpose */
-                    purpose?: string | null;
-                    /** Is Internal */
-                    is_internal?: boolean | null;
-                    /** Is Bundled */
-                    is_bundled?: boolean | null;
-                    /** Meta */
-                    meta?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Generated File Ids */
-                    generated_file_ids?: string[] | null;
-                    /** Structured Content */
-                    structured_content?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** App View */
-                    app_view?: {
-                      [key: string]: unknown;
-                    } | null;
-                  };
-                };
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** @default tool_approval_timeout */
-                eneo_event_type?: components["schemas"]["EneoEventType"];
-                /** Approval Id */
-                approval_id: string;
-                /** Tools */
-                tools: components["schemas"]["ToolCallInfo"][];
-                $defs: {
-                  /**
-                   * EneoEventType
-                   * @enum {string}
-                   */
-                  EneoEventType:
-                    | "tool_call"
-                    | "tool_approval_required"
-                    | "tool_approval_timeout"
-                    | "token_usage"
-                    | "consultation";
-                  /**
-                   * ToolCallInfo
-                   * @description Info about a single tool being called.
-                   */
-                  ToolCallInfo: {
-                    /** Server Name */
-                    server_name: string;
-                    /** Tool Name */
-                    tool_name: string;
-                    /** Title */
-                    title?: string | null;
-                    /** Arguments */
-                    arguments?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Approved */
-                    approved?: boolean | null;
-                    /** Result Status */
-                    result_status?: string | null;
-                    /** Result */
-                    result?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                    /** Purpose */
-                    purpose?: string | null;
-                    /** Is Internal */
-                    is_internal?: boolean | null;
-                    /** Is Bundled */
-                    is_bundled?: boolean | null;
-                    /** Meta */
-                    meta?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Generated File Ids */
-                    generated_file_ids?: string[] | null;
-                    /** Structured Content */
-                    structured_content?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** App View */
-                    app_view?: {
-                      [key: string]: unknown;
-                    } | null;
-                  };
-                };
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** Generated Files */
-                generated_files: components["schemas"]["FilePublic"][];
-                /** Tool Call Id */
-                tool_call_id?: string | null;
-                $defs: {
-                  /** FilePublic */
-                  FilePublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Name */
-                    name: string;
-                    /** Mimetype */
-                    mimetype: string;
-                    /** Size */
-                    size: number;
-                    /** Original Size */
-                    original_size?: number | null;
-                    /** Transcription */
-                    transcription?: string | null;
-                    /** Token Count */
-                    token_count?: number | null;
-                    /**
-                     * Has Download Reference
-                     * @default false
-                     */
-                    has_download_reference?: boolean;
-                    /** Revises File Id */
-                    revises_file_id?: string | null;
-                  };
-                };
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** @default token_usage */
-                eneo_event_type?: components["schemas"]["EneoEventType"];
-                usage: components["schemas"]["TokenUsageEvent"];
-                $defs: {
-                  /**
-                   * EneoEventType
-                   * @enum {string}
-                   */
-                  EneoEventType:
-                    | "tool_call"
-                    | "tool_approval_required"
-                    | "tool_approval_timeout"
-                    | "token_usage"
-                    | "consultation";
-                  /** TokenUsageEvent */
-                  TokenUsageEvent: {
-                    /**
-                     * Prompt Tokens
-                     * @description Cumulative prompt tokens across every provider request in this logical turn. Use context_prompt_tokens for context-window headroom.
-                     */
-                    prompt_tokens: number;
-                    /**
-                     * Completion Tokens
-                     * @description Cumulative completion tokens across every provider response in this logical turn. Use context_completion_tokens for context-window headroom.
-                     */
-                    completion_tokens: number;
-                    /**
-                     * Turn Tokens
-                     * @description Cumulative prompt_tokens plus completion_tokens for this turn.
-                     */
-                    turn_tokens: number;
-                    /**
-                     * Context Prompt Tokens
-                     * @description Prompt tokens for the final provider request only.
-                     */
-                    context_prompt_tokens: number;
-                    /**
-                     * Context Completion Tokens
-                     * @description Completion tokens for the final provider response only.
-                     */
-                    context_completion_tokens: number;
-                    /**
-                     * Skill Context Tokens
-                     * @description Model-aware Skill-owned subset of context_prompt_tokens. Already included; do not add it to context usage again.
-                     */
-                    skill_context_tokens: number;
-                  };
-                };
-              }
-            | {
-                /** Id */
-                id?: string | null;
-                /** Created At */
-                created_at?: string | null;
-                /** Updated At */
-                updated_at?: string | null;
-                completion_model?: components["schemas"]["CompletionModelPublic"] | null;
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** Question */
-                question: string;
-                /** Answer */
-                answer: string;
-                /** Files */
-                files: components["schemas"]["FilePublic"][];
-                /** Generated Files */
-                generated_files: components["schemas"]["FilePublic"][];
-                /** References */
-                references: components["schemas"]["InfoBlobAskAssistantPublic"][];
-                tools: components["schemas"]["UseTools"];
-                /** Consultations */
-                consultations?: components["schemas"]["ConsultationInfo"][];
-                /**
-                 * Mcp Tool References
-                 * @default []
-                 */
-                mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
-                $defs: {
-                  /** CompletionModelPublic */
-                  CompletionModelPublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Name */
-                    name: string;
-                    /** Nickname */
-                    nickname?: string | null;
-                    /** Family */
-                    family?: string | null;
-                    /** Max Input Tokens */
-                    max_input_tokens: number;
-                    /** Max Output Tokens */
-                    max_output_tokens: number;
-                    /** Is Deprecated */
-                    is_deprecated: boolean;
-                    /** Nr Billion Parameters */
-                    nr_billion_parameters?: number | null;
-                    /** Hf Link */
-                    hf_link?: string | null;
-                    /** Stability */
-                    stability?: string | null;
-                    /** Hosting */
-                    hosting?: string | null;
-                    /** Open Source */
-                    open_source?: boolean | null;
-                    /** Description */
-                    description?: string | null;
-                    /** Deployment Name */
-                    deployment_name?: string | null;
-                    /** Org */
-                    org?: string | null;
-                    /** Vision */
-                    vision: boolean;
-                    /** Reasoning */
-                    reasoning: boolean;
-                    /**
-                     * Supports Tool Calling
-                     * @default false
-                     */
-                    supports_tool_calling?: boolean;
-                    /** Base Url */
-                    base_url?: string | null;
-                    /** Litellm Model Name */
-                    litellm_model_name?: string | null;
-                    model_kwargs_capabilities?:
-                      components["schemas"]["SupportedModelKwargs"] | null;
-                    /** Input Cost Per Token */
-                    input_cost_per_token?: number | string | null;
-                    /** Output Cost Per Token */
-                    output_cost_per_token?: number | string | null;
-                    /**
-                     * Is Org Enabled
-                     * @default false
-                     */
-                    is_org_enabled?: boolean;
-                    /**
-                     * Is Org Default
-                     * @default false
-                     */
-                    is_org_default?: boolean;
-                    /** Tenant Id */
-                    tenant_id?: string | null;
-                    /** Provider Id */
-                    provider_id?: string | null;
-                    /** Provider Type */
-                    provider_type?: string | null;
-                    /** Migrated To Model Id */
-                    migrated_to_model_id?: string | null;
-                    /**
-                     * Can Access
-                     * @default false
-                     */
-                    can_access?: boolean;
-                    /**
-                     * Is Locked
-                     * @default true
-                     */
-                    is_locked?: boolean;
-                    /** Lock Reason */
-                    lock_reason?: string | null;
-                    /** Credential Provider */
-                    credential_provider?: string | null;
-                    security_classification?:
-                      components["schemas"]["SecurityClassificationPublic"] | null;
-                    /** Provider Name */
-                    provider_name?: string | null;
-                    /** Deprecation Date */
-                    deprecation_date?: string | null;
-                  };
-                  /**
-                   * ConsultationInfo
-                   * @description Version-one consultation history, owned by its parent question.
-                   */
-                  ConsultationInfo: {
-                    /**
-                     * Schema Version
-                     * @default 1
-                     * @constant
-                     */
-                    schema_version?: 1;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Ordinal */
-                    ordinal: number;
-                    /**
-                     * Assistant Id
-                     * Format: uuid
-                     */
-                    assistant_id: string;
-                    /** Assistant Name */
-                    assistant_name: string;
-                    /** Question */
-                    question: string;
-                    /**
-                     * Status
-                     * @enum {string}
-                     */
-                    status:
-                      | "running"
-                      | "awaiting_approval"
-                      | "complete"
-                      | "denied"
-                      | "timeout"
-                      | "cancelled"
-                      | "incomplete"
-                      | "failed";
-                    /** Answer */
-                    answer: string;
-                    /** Tool Calls */
-                    tool_calls?: components["schemas"]["ConsultationToolCall"][];
-                    /** References */
-                    references?: components["schemas"]["McpToolReferencePublic"][];
-                    usage?: components["schemas"]["TokenUsage"] | null;
-                    /** Approval Id */
-                    approval_id?: string | null;
-                    /** Awaiting Tool Call Ids */
-                    awaiting_tool_call_ids?: string[];
-                    /** Completion Model Id */
-                    completion_model_id?: string | null;
-                    /** Input Tokens */
-                    input_tokens?: number | null;
-                    /** Output Tokens */
-                    output_tokens?: number | null;
-                  };
-                  /**
-                   * ConsultationToolCall
-                   * @description A stored step has a server identity independent of provider approval IDs.
-                   */
-                  ConsultationToolCall: {
-                    /** Server Name */
-                    server_name: string;
-                    /** Tool Name */
-                    tool_name: string;
-                    /** Title */
-                    title?: string | null;
-                    /** Arguments */
-                    arguments?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Approved */
-                    approved?: boolean | null;
-                    /** Result Status */
-                    result_status?: string | null;
-                    /** Result */
-                    result?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                    /** Purpose */
-                    purpose?: string | null;
-                    /** Is Internal */
-                    is_internal?: boolean | null;
-                    /** Is Bundled */
-                    is_bundled?: boolean | null;
-                    /** Meta */
-                    meta?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Generated File Ids */
-                    generated_file_ids?: string[] | null;
-                    /** Structured Content */
-                    structured_content?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** App View */
-                    app_view?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /**
-                     * Step Id
-                     * Format: uuid
-                     */
-                    step_id: string;
-                  };
-                  /** FilePublic */
-                  FilePublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Name */
-                    name: string;
-                    /** Mimetype */
-                    mimetype: string;
-                    /** Size */
-                    size: number;
-                    /** Original Size */
-                    original_size?: number | null;
-                    /** Transcription */
-                    transcription?: string | null;
-                    /** Token Count */
-                    token_count?: number | null;
-                    /**
-                     * Has Download Reference
-                     * @default false
-                     */
-                    has_download_reference?: boolean;
-                    /** Revises File Id */
-                    revises_file_id?: string | null;
-                  };
-                  /** InfoBlobAskAssistantPublic */
-                  InfoBlobAskAssistantPublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    metadata: components["schemas"]["InfoBlobMetadata"];
-                    /** Group Id */
-                    group_id?: string | null;
-                    /** Website Id */
-                    website_id?: string | null;
-                    /** Original Available */
-                    original_available: boolean;
-                    /**
-                     * Source Metadata
-                     * @default []
-                     */
-                    source_metadata?: components["schemas"]["SourceMetadataEntry"][];
-                    /** Score */
-                    score: number;
-                  };
-                  /** InfoBlobMetadata */
-                  InfoBlobMetadata: {
-                    /** Url */
-                    url?: string | null;
-                    /** Title */
-                    title?: string | null;
-                    /**
-                     * Embedding Model Id
-                     * Format: uuid
-                     */
-                    embedding_model_id: string;
-                    /** Size */
-                    size: number;
-                  };
-                  /**
-                   * McpToolReferencePublic
-                   * @description One MCP resource block captured from a tool call.
-                   *
-                   *     Generic across MCP servers: only `uri`, `mime_type`, `content`, and the
-                   *     raw `meta` dict are exposed. Frontend may read generic keys from `meta`
-                   *     (e.g. `sourceType`, `title`) to drive richer affordances but must degrade
-                   *     gracefully when meta is empty.
-                   */
-                  McpToolReferencePublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Uri */
-                    uri: string;
-                    /** Mime Type */
-                    mime_type?: string | null;
-                    /** Content */
-                    content?: string | null;
-                    /**
-                     * Meta
-                     * @default {}
-                     */
-                    meta?: {
-                      [key: string]: unknown;
-                    };
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                  };
-                  /** ModelKwargCapability */
-                  ModelKwargCapability: {
-                    /**
-                     * Supported
-                     * @default false
-                     */
-                    supported?: boolean;
-                    /** Control */
-                    control?: ("slider" | "select") | null;
-                    /** Minimum */
-                    minimum?: number | null;
-                    /** Maximum */
-                    maximum?: number | null;
-                    /** Step */
-                    step?: number | null;
-                    /** Options */
-                    options?: string[] | null;
-                  };
-                  /**
-                   * SecurityClassificationPublic
-                   * @description Basic security classification information.
-                   */
-                  SecurityClassificationPublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Name */
-                    name: string;
-                    /** Description */
-                    description: string | null;
-                    /** Security Level */
-                    security_level: number;
-                  };
-                  /**
-                   * SourceMetadataEntry
-                   * @description One document property from the source system, e.g. a SharePoint column.
-                   *
-                   *     ``name`` is the source's stable identifier for the property, ``label`` the
-                   *     human readable name the source shows, ``value`` the normalised value as
-                   *     text (a list for multi-value properties). ``kind`` lets presentation format
-                   *     dates and booleans without re-parsing the value.
-                   */
-                  SourceMetadataEntry: {
-                    /** Name */
-                    name: string;
-                    /** Label */
-                    label: string;
-                    /** Value */
-                    value: string | string[];
-                    /**
-                     * Kind
-                     * @default text
-                     * @enum {string}
-                     */
-                    kind?: "text" | "choice" | "date" | "number" | "boolean" | "url";
-                  };
-                  /** SupportedModelKwargs */
-                  SupportedModelKwargs: {
-                    temperature?: components["schemas"]["ModelKwargCapability"];
-                    top_p?: components["schemas"]["ModelKwargCapability"];
-                    reasoning_effort?: components["schemas"]["ModelKwargCapability"];
-                    verbosity?: components["schemas"]["ModelKwargCapability"];
-                    presence_penalty?: components["schemas"]["ModelKwargCapability"];
-                    frequency_penalty?: components["schemas"]["ModelKwargCapability"];
-                    top_k?: components["schemas"]["ModelKwargCapability"];
-                  };
-                  /**
-                   * TokenUsage
-                   * @description Provider usage for one logical completion.
-                   *
-                   *     The base fields accumulate reported usage across every provider request made
-                   *     by that completion. The context fields retain only the final provider request
-                   *     and response, which is the snapshot relevant to model headroom.
-                   */
-                  TokenUsage: {
-                    /** Prompt Tokens */
-                    prompt_tokens?: number | null;
-                    /** Completion Tokens */
-                    completion_tokens?: number | null;
-                    /** Reasoning Tokens */
-                    reasoning_tokens?: number | null;
-                    /** Context Prompt Tokens */
-                    context_prompt_tokens?: number | null;
-                    /** Context Completion Tokens */
-                    context_completion_tokens?: number | null;
-                  };
-                  /** ToolAssistant */
-                  ToolAssistant: {
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Handle */
-                    handle: string;
-                  };
-                  /** UseTools */
-                  UseTools: {
-                    /** Assistants */
-                    assistants: components["schemas"]["ToolAssistant"][];
-                  };
-                };
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** Error */
-                error: string;
-                /** Error Code */
-                error_code?: number | null;
-                /** Code */
-                code?: string | null;
-              }
-            | {
-                /**
-                 * Session Id
-                 * Format: uuid
-                 */
-                session_id: string;
-                /** @default consultation */
-                eneo_event_type?: components["schemas"]["EneoEventType"];
-                /** Consultations */
-                consultations: components["schemas"]["ConsultationInfo"][];
-                $defs: {
-                  /**
-                   * ConsultationInfo
-                   * @description Version-one consultation history, owned by its parent question.
-                   */
-                  ConsultationInfo: {
-                    /**
-                     * Schema Version
-                     * @default 1
-                     * @constant
-                     */
-                    schema_version?: 1;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Ordinal */
-                    ordinal: number;
-                    /**
-                     * Assistant Id
-                     * Format: uuid
-                     */
-                    assistant_id: string;
-                    /** Assistant Name */
-                    assistant_name: string;
-                    /** Question */
-                    question: string;
-                    /**
-                     * Status
-                     * @enum {string}
-                     */
-                    status:
-                      | "running"
-                      | "awaiting_approval"
-                      | "complete"
-                      | "denied"
-                      | "timeout"
-                      | "cancelled"
-                      | "incomplete"
-                      | "failed";
-                    /** Answer */
-                    answer: string;
-                    /** Tool Calls */
-                    tool_calls?: components["schemas"]["ConsultationToolCall"][];
-                    /** References */
-                    references?: components["schemas"]["McpToolReferencePublic"][];
-                    usage?: components["schemas"]["TokenUsage"] | null;
-                    /** Approval Id */
-                    approval_id?: string | null;
-                    /** Awaiting Tool Call Ids */
-                    awaiting_tool_call_ids?: string[];
-                    /** Completion Model Id */
-                    completion_model_id?: string | null;
-                    /** Input Tokens */
-                    input_tokens?: number | null;
-                    /** Output Tokens */
-                    output_tokens?: number | null;
-                  };
-                  /**
-                   * ConsultationToolCall
-                   * @description A stored step has a server identity independent of provider approval IDs.
-                   */
-                  ConsultationToolCall: {
-                    /** Server Name */
-                    server_name: string;
-                    /** Tool Name */
-                    tool_name: string;
-                    /** Title */
-                    title?: string | null;
-                    /** Arguments */
-                    arguments?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Approved */
-                    approved?: boolean | null;
-                    /** Result Status */
-                    result_status?: string | null;
-                    /** Result */
-                    result?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                    /** Purpose */
-                    purpose?: string | null;
-                    /** Is Internal */
-                    is_internal?: boolean | null;
-                    /** Is Bundled */
-                    is_bundled?: boolean | null;
-                    /** Meta */
-                    meta?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** Generated File Ids */
-                    generated_file_ids?: string[] | null;
-                    /** Structured Content */
-                    structured_content?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /** App View */
-                    app_view?: {
-                      [key: string]: unknown;
-                    } | null;
-                    /**
-                     * Step Id
-                     * Format: uuid
-                     */
-                    step_id: string;
-                  };
-                  /**
-                   * EneoEventType
-                   * @enum {string}
-                   */
-                  EneoEventType:
-                    | "tool_call"
-                    | "tool_approval_required"
-                    | "tool_approval_timeout"
-                    | "token_usage"
-                    | "consultation";
-                  /**
-                   * McpToolReferencePublic
-                   * @description One MCP resource block captured from a tool call.
-                   *
-                   *     Generic across MCP servers: only `uri`, `mime_type`, `content`, and the
-                   *     raw `meta` dict are exposed. Frontend may read generic keys from `meta`
-                   *     (e.g. `sourceType`, `title`) to drive richer affordances but must degrade
-                   *     gracefully when meta is empty.
-                   */
-                  McpToolReferencePublic: {
-                    /** Created At */
-                    created_at?: string | null;
-                    /** Updated At */
-                    updated_at?: string | null;
-                    /**
-                     * Id
-                     * Format: uuid
-                     */
-                    id: string;
-                    /** Uri */
-                    uri: string;
-                    /** Mime Type */
-                    mime_type?: string | null;
-                    /** Content */
-                    content?: string | null;
-                    /**
-                     * Meta
-                     * @default {}
-                     */
-                    meta?: {
-                      [key: string]: unknown;
-                    };
-                    /** Tool Call Id */
-                    tool_call_id?: string | null;
-                    /** Mcp Tool Name */
-                    mcp_tool_name?: string | null;
-                  };
-                  /**
-                   * TokenUsage
-                   * @description Provider usage for one logical completion.
-                   *
-                   *     The base fields accumulate reported usage across every provider request made
-                   *     by that completion. The context fields retain only the final provider request
-                   *     and response, which is the snapshot relevant to model headroom.
-                   */
-                  TokenUsage: {
-                    /** Prompt Tokens */
-                    prompt_tokens?: number | null;
-                    /** Completion Tokens */
-                    completion_tokens?: number | null;
-                    /** Reasoning Tokens */
-                    reasoning_tokens?: number | null;
-                    /** Context Prompt Tokens */
-                    context_prompt_tokens?: number | null;
-                    /** Context Completion Tokens */
-                    context_completion_tokens?: number | null;
-                  };
-                };
-              };
+            | components["schemas"]["AskChatParts"]
+            | components["schemas"]["SSECitation"]
+            | components["schemas"]["SSEConsultationParts"]
+            | components["schemas"]["SSEConsultation"]
+            | components["schemas"]["SSEText"]
+            | components["schemas"]["SSEReasoning"]
+            | components["schemas"]["SSEToolCall"]
+            | components["schemas"]["SSEToolCallDelta"]
+            | components["schemas"]["SSEToolApprovalRequired"]
+            | components["schemas"]["SSEToolApprovalTimeout"]
+            | components["schemas"]["SSETokenUsage"]
+            | components["schemas"]["SSEFiles"]
+            | components["schemas"]["SSEFirstChunk"]
+            | components["schemas"]["SSEError"];
         };
       };
       /** @description Bad Request */
@@ -35544,7 +34700,9 @@ export interface operations {
   };
   get_conversation_api_v1_conversations__session_id___get: {
     parameters: {
-      query?: never;
+      query?: {
+        answer_format?: "parts-v1" | null;
+      };
       header?: never;
       path: {
         /** @description The UUID of the conversation/session */
@@ -35560,7 +34718,8 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SessionPublic"];
+          "application/json":
+            components["schemas"]["SessionPublic"] | components["schemas"]["SessionParts"];
         };
       };
       /** @description Bad Request */
@@ -42003,82 +41162,7 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-          "text/event-stream": {
-            /** Created At */
-            created_at?: string | null;
-            /** Updated At */
-            updated_at?: string | null;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Name */
-            name?: string | null;
-            status: components["schemas"]["Status"];
-            task: components["schemas"]["Task"];
-            /** Result Location */
-            result_location?: string | null;
-            /** Finished At */
-            finished_at?: string | null;
-            failure_code?: components["schemas"]["JobFailureCode"] | null;
-            $defs: {
-              /**
-               * JobFailureCode
-               * @enum {string}
-               */
-              JobFailureCode:
-                | "extraction_failed"
-                | "no_extractable_text"
-                | "encrypted"
-                | "corrupt"
-                | "unsupported_format"
-                | "processing_failed"
-                | "cancelled"
-                | "processing_interrupted"
-                | "invalid_job_payload"
-                | "quota_exceeded"
-                | "tenant_quota_exceeded"
-                | "user_quota_exceeded"
-                | "storage_limit_exceeded"
-                | "storage_unavailable"
-                | "storage_verification_failed"
-                | "knowledge_source_conflict"
-                | "dispatch_failed"
-                | "invalid_dispatch"
-                | "worker_interrupted"
-                | "lease_expired"
-                | "remote_unreachable"
-                | "remote_blocked"
-                | "timed_out"
-                | "resources_missing"
-                | "page_limit_reached"
-                | "content_skipped";
-              /**
-               * Status
-               * @enum {string}
-               */
-              Status: "in progress" | "queued" | "complete" | "failed" | "not found";
-              /**
-               * Task
-               * @enum {string}
-               */
-              Task:
-                | "upload_info_blob"
-                | "transcription"
-                | "crawl"
-                | "embed_group"
-                | "crawl_all_websites"
-                | "run_app"
-                | "pull_confluence_content"
-                | "pull_sharepoint_content"
-                | "sync_sharepoint_delta"
-                | "update_model_usage_stats"
-                | "analyze_conversation_insights"
-                | "export_audit_logs"
-                | "log_audit_event";
-            };
-          };
+          "text/event-stream": components["schemas"]["JobPublic"];
         };
       };
     };
@@ -43342,7 +42426,9 @@ export interface operations {
   };
   ask_widget_api_v1_widgets__public_id__ask__post: {
     parameters: {
-      query?: never;
+      query?: {
+        answer_format?: "parts-v1" | null;
+      };
       header?: never;
       path: {
         public_id: string;
@@ -43362,460 +42448,21 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AskChatResponse"];
-          "text/event-stream": {
-            /** Id */
-            id?: string | null;
-            /** Created At */
-            created_at?: string | null;
-            /** Updated At */
-            updated_at?: string | null;
-            completion_model?: components["schemas"]["CompletionModelPublic"] | null;
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            session_id: string;
-            /** Question */
-            question: string;
-            /** Answer */
-            answer: string;
-            /** Files */
-            files: components["schemas"]["FilePublic"][];
-            /** Generated Files */
-            generated_files: components["schemas"]["FilePublic"][];
-            /** References */
-            references: components["schemas"]["InfoBlobAskAssistantPublic"][];
-            tools: components["schemas"]["UseTools"];
-            /** Consultations */
-            consultations?: components["schemas"]["ConsultationInfo"][];
-            /**
-             * Mcp Tool References
-             * @default []
-             */
-            mcp_tool_references?: components["schemas"]["McpToolReferencePublic"][];
-            $defs: {
-              /** CompletionModelPublic */
-              CompletionModelPublic: {
-                /** Created At */
-                created_at?: string | null;
-                /** Updated At */
-                updated_at?: string | null;
-                /**
-                 * Id
-                 * Format: uuid
-                 */
-                id: string;
-                /** Name */
-                name: string;
-                /** Nickname */
-                nickname?: string | null;
-                /** Family */
-                family?: string | null;
-                /** Max Input Tokens */
-                max_input_tokens: number;
-                /** Max Output Tokens */
-                max_output_tokens: number;
-                /** Is Deprecated */
-                is_deprecated: boolean;
-                /** Nr Billion Parameters */
-                nr_billion_parameters?: number | null;
-                /** Hf Link */
-                hf_link?: string | null;
-                /** Stability */
-                stability?: string | null;
-                /** Hosting */
-                hosting?: string | null;
-                /** Open Source */
-                open_source?: boolean | null;
-                /** Description */
-                description?: string | null;
-                /** Deployment Name */
-                deployment_name?: string | null;
-                /** Org */
-                org?: string | null;
-                /** Vision */
-                vision: boolean;
-                /** Reasoning */
-                reasoning: boolean;
-                /**
-                 * Supports Tool Calling
-                 * @default false
-                 */
-                supports_tool_calling?: boolean;
-                /** Base Url */
-                base_url?: string | null;
-                /** Litellm Model Name */
-                litellm_model_name?: string | null;
-                model_kwargs_capabilities?: components["schemas"]["SupportedModelKwargs"] | null;
-                /** Input Cost Per Token */
-                input_cost_per_token?: number | string | null;
-                /** Output Cost Per Token */
-                output_cost_per_token?: number | string | null;
-                /**
-                 * Is Org Enabled
-                 * @default false
-                 */
-                is_org_enabled?: boolean;
-                /**
-                 * Is Org Default
-                 * @default false
-                 */
-                is_org_default?: boolean;
-                /** Tenant Id */
-                tenant_id?: string | null;
-                /** Provider Id */
-                provider_id?: string | null;
-                /** Provider Type */
-                provider_type?: string | null;
-                /** Migrated To Model Id */
-                migrated_to_model_id?: string | null;
-                /**
-                 * Can Access
-                 * @default false
-                 */
-                can_access?: boolean;
-                /**
-                 * Is Locked
-                 * @default true
-                 */
-                is_locked?: boolean;
-                /** Lock Reason */
-                lock_reason?: string | null;
-                /** Credential Provider */
-                credential_provider?: string | null;
-                security_classification?:
-                  components["schemas"]["SecurityClassificationPublic"] | null;
-                /** Provider Name */
-                provider_name?: string | null;
-                /** Deprecation Date */
-                deprecation_date?: string | null;
-              };
-              /**
-               * ConsultationInfo
-               * @description Version-one consultation history, owned by its parent question.
-               */
-              ConsultationInfo: {
-                /**
-                 * Schema Version
-                 * @default 1
-                 * @constant
-                 */
-                schema_version?: 1;
-                /**
-                 * Id
-                 * Format: uuid
-                 */
-                id: string;
-                /** Ordinal */
-                ordinal: number;
-                /**
-                 * Assistant Id
-                 * Format: uuid
-                 */
-                assistant_id: string;
-                /** Assistant Name */
-                assistant_name: string;
-                /** Question */
-                question: string;
-                /**
-                 * Status
-                 * @enum {string}
-                 */
-                status:
-                  | "running"
-                  | "awaiting_approval"
-                  | "complete"
-                  | "denied"
-                  | "timeout"
-                  | "cancelled"
-                  | "incomplete"
-                  | "failed";
-                /** Answer */
-                answer: string;
-                /** Tool Calls */
-                tool_calls?: components["schemas"]["ConsultationToolCall"][];
-                /** References */
-                references?: components["schemas"]["McpToolReferencePublic"][];
-                usage?: components["schemas"]["TokenUsage"] | null;
-                /** Approval Id */
-                approval_id?: string | null;
-                /** Awaiting Tool Call Ids */
-                awaiting_tool_call_ids?: string[];
-                /** Completion Model Id */
-                completion_model_id?: string | null;
-                /** Input Tokens */
-                input_tokens?: number | null;
-                /** Output Tokens */
-                output_tokens?: number | null;
-              };
-              /**
-               * ConsultationToolCall
-               * @description A stored step has a server identity independent of provider approval IDs.
-               */
-              ConsultationToolCall: {
-                /** Server Name */
-                server_name: string;
-                /** Tool Name */
-                tool_name: string;
-                /** Title */
-                title?: string | null;
-                /** Arguments */
-                arguments?: {
-                  [key: string]: unknown;
-                } | null;
-                /** Tool Call Id */
-                tool_call_id?: string | null;
-                /** Approved */
-                approved?: boolean | null;
-                /** Result Status */
-                result_status?: string | null;
-                /** Result */
-                result?: string | null;
-                /** Mcp Tool Name */
-                mcp_tool_name?: string | null;
-                /** Purpose */
-                purpose?: string | null;
-                /** Is Internal */
-                is_internal?: boolean | null;
-                /** Is Bundled */
-                is_bundled?: boolean | null;
-                /** Meta */
-                meta?: {
-                  [key: string]: unknown;
-                } | null;
-                /** Generated File Ids */
-                generated_file_ids?: string[] | null;
-                /** Structured Content */
-                structured_content?: {
-                  [key: string]: unknown;
-                } | null;
-                /** App View */
-                app_view?: {
-                  [key: string]: unknown;
-                } | null;
-                /**
-                 * Step Id
-                 * Format: uuid
-                 */
-                step_id: string;
-              };
-              /** FilePublic */
-              FilePublic: {
-                /** Created At */
-                created_at?: string | null;
-                /** Updated At */
-                updated_at?: string | null;
-                /**
-                 * Id
-                 * Format: uuid
-                 */
-                id: string;
-                /** Name */
-                name: string;
-                /** Mimetype */
-                mimetype: string;
-                /** Size */
-                size: number;
-                /** Original Size */
-                original_size?: number | null;
-                /** Transcription */
-                transcription?: string | null;
-                /** Token Count */
-                token_count?: number | null;
-                /**
-                 * Has Download Reference
-                 * @default false
-                 */
-                has_download_reference?: boolean;
-                /** Revises File Id */
-                revises_file_id?: string | null;
-              };
-              /** InfoBlobAskAssistantPublic */
-              InfoBlobAskAssistantPublic: {
-                /** Created At */
-                created_at?: string | null;
-                /** Updated At */
-                updated_at?: string | null;
-                /**
-                 * Id
-                 * Format: uuid
-                 */
-                id: string;
-                metadata: components["schemas"]["InfoBlobMetadata"];
-                /** Group Id */
-                group_id?: string | null;
-                /** Website Id */
-                website_id?: string | null;
-                /** Original Available */
-                original_available: boolean;
-                /**
-                 * Source Metadata
-                 * @default []
-                 */
-                source_metadata?: components["schemas"]["SourceMetadataEntry"][];
-                /** Score */
-                score: number;
-              };
-              /** InfoBlobMetadata */
-              InfoBlobMetadata: {
-                /** Url */
-                url?: string | null;
-                /** Title */
-                title?: string | null;
-                /**
-                 * Embedding Model Id
-                 * Format: uuid
-                 */
-                embedding_model_id: string;
-                /** Size */
-                size: number;
-              };
-              /**
-               * McpToolReferencePublic
-               * @description One MCP resource block captured from a tool call.
-               *
-               *     Generic across MCP servers: only `uri`, `mime_type`, `content`, and the
-               *     raw `meta` dict are exposed. Frontend may read generic keys from `meta`
-               *     (e.g. `sourceType`, `title`) to drive richer affordances but must degrade
-               *     gracefully when meta is empty.
-               */
-              McpToolReferencePublic: {
-                /** Created At */
-                created_at?: string | null;
-                /** Updated At */
-                updated_at?: string | null;
-                /**
-                 * Id
-                 * Format: uuid
-                 */
-                id: string;
-                /** Uri */
-                uri: string;
-                /** Mime Type */
-                mime_type?: string | null;
-                /** Content */
-                content?: string | null;
-                /**
-                 * Meta
-                 * @default {}
-                 */
-                meta?: {
-                  [key: string]: unknown;
-                };
-                /** Tool Call Id */
-                tool_call_id?: string | null;
-                /** Mcp Tool Name */
-                mcp_tool_name?: string | null;
-              };
-              /** ModelKwargCapability */
-              ModelKwargCapability: {
-                /**
-                 * Supported
-                 * @default false
-                 */
-                supported?: boolean;
-                /** Control */
-                control?: ("slider" | "select") | null;
-                /** Minimum */
-                minimum?: number | null;
-                /** Maximum */
-                maximum?: number | null;
-                /** Step */
-                step?: number | null;
-                /** Options */
-                options?: string[] | null;
-              };
-              /**
-               * SecurityClassificationPublic
-               * @description Basic security classification information.
-               */
-              SecurityClassificationPublic: {
-                /** Created At */
-                created_at?: string | null;
-                /** Updated At */
-                updated_at?: string | null;
-                /**
-                 * Id
-                 * Format: uuid
-                 */
-                id: string;
-                /** Name */
-                name: string;
-                /** Description */
-                description: string | null;
-                /** Security Level */
-                security_level: number;
-              };
-              /**
-               * SourceMetadataEntry
-               * @description One document property from the source system, e.g. a SharePoint column.
-               *
-               *     ``name`` is the source's stable identifier for the property, ``label`` the
-               *     human readable name the source shows, ``value`` the normalised value as
-               *     text (a list for multi-value properties). ``kind`` lets presentation format
-               *     dates and booleans without re-parsing the value.
-               */
-              SourceMetadataEntry: {
-                /** Name */
-                name: string;
-                /** Label */
-                label: string;
-                /** Value */
-                value: string | string[];
-                /**
-                 * Kind
-                 * @default text
-                 * @enum {string}
-                 */
-                kind?: "text" | "choice" | "date" | "number" | "boolean" | "url";
-              };
-              /** SupportedModelKwargs */
-              SupportedModelKwargs: {
-                temperature?: components["schemas"]["ModelKwargCapability"];
-                top_p?: components["schemas"]["ModelKwargCapability"];
-                reasoning_effort?: components["schemas"]["ModelKwargCapability"];
-                verbosity?: components["schemas"]["ModelKwargCapability"];
-                presence_penalty?: components["schemas"]["ModelKwargCapability"];
-                frequency_penalty?: components["schemas"]["ModelKwargCapability"];
-                top_k?: components["schemas"]["ModelKwargCapability"];
-              };
-              /**
-               * TokenUsage
-               * @description Provider usage for one logical completion.
-               *
-               *     The base fields accumulate reported usage across every provider request made
-               *     by that completion. The context fields retain only the final provider request
-               *     and response, which is the snapshot relevant to model headroom.
-               */
-              TokenUsage: {
-                /** Prompt Tokens */
-                prompt_tokens?: number | null;
-                /** Completion Tokens */
-                completion_tokens?: number | null;
-                /** Reasoning Tokens */
-                reasoning_tokens?: number | null;
-                /** Context Prompt Tokens */
-                context_prompt_tokens?: number | null;
-                /** Context Completion Tokens */
-                context_completion_tokens?: number | null;
-              };
-              /** ToolAssistant */
-              ToolAssistant: {
-                /**
-                 * Id
-                 * Format: uuid
-                 */
-                id: string;
-                /** Handle */
-                handle: string;
-              };
-              /** UseTools */
-              UseTools: {
-                /** Assistants */
-                assistants: components["schemas"]["ToolAssistant"][];
-              };
-            };
-          };
+          "text/event-stream":
+            | components["schemas"]["AskChatParts"]
+            | components["schemas"]["SSECitation"]
+            | components["schemas"]["SSEConsultationParts"]
+            | components["schemas"]["SSEConsultation"]
+            | components["schemas"]["SSEText"]
+            | components["schemas"]["SSEReasoning"]
+            | components["schemas"]["SSEToolCall"]
+            | components["schemas"]["SSEToolCallDelta"]
+            | components["schemas"]["SSEToolApprovalRequired"]
+            | components["schemas"]["SSEToolApprovalTimeout"]
+            | components["schemas"]["SSETokenUsage"]
+            | components["schemas"]["SSEFiles"]
+            | components["schemas"]["SSEFirstChunk"]
+            | components["schemas"]["SSEError"];
         };
       };
       /** @description Bad Request */
@@ -43876,7 +42523,9 @@ export interface operations {
   };
   get_widget_session_api_v1_widgets__public_id__sessions__session_id___get: {
     parameters: {
-      query?: never;
+      query?: {
+        answer_format?: "parts-v1" | null;
+      };
       header?: never;
       path: {
         session_id: string;
@@ -43892,7 +42541,8 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SessionPublic"];
+          "application/json":
+            components["schemas"]["SessionPublic"] | components["schemas"]["SessionParts"];
         };
       };
       /** @description Unauthorized */
@@ -43926,7 +42576,9 @@ export interface operations {
   };
   leave_widget_feedback_api_v1_widgets__public_id__sessions__session_id__feedback__post: {
     parameters: {
-      query?: never;
+      query?: {
+        answer_format?: "parts-v1" | null;
+      };
       header?: never;
       path: {
         session_id: string;
@@ -43946,7 +42598,8 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SessionPublic"];
+          "application/json":
+            components["schemas"]["SessionPublic"] | components["schemas"]["SessionParts"];
         };
       };
       /** @description Unauthorized */

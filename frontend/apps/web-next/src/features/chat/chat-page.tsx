@@ -1,3 +1,4 @@
+import { displaySession, PARTS_FORMAT } from "@eneo/eneo-js/chat/answer-content";
 import { Button } from "@astryxdesign/core/Button";
 import { useQuery } from "@tanstack/react-query";
 import { replaceUrl, useSearchParams, type UrlOptions } from "@/lib/navigation";
@@ -168,7 +169,10 @@ export function ChatPage({
     queryFn: ({ signal }) =>
       unwrap(
         browserApi.GET("/api/v1/conversations/{session_id}/", {
-          params: { path: { session_id: pendingSessionId! } },
+          params: {
+            path: { session_id: pendingSessionId! },
+            query: { answer_format: PARTS_FORMAT }
+          },
           signal
         })
       )
@@ -177,7 +181,7 @@ export function ChatPage({
   // earlier, slower response can never replace a later pick.
   if (pendingSessionId !== null && detail.isSuccess) {
     setPendingSessionId(null);
-    setActive(savedConversationState(detail.data));
+    setActive(savedConversationState(displaySession(detail.data)));
   }
 
   /** The conversation's URL; the view stays unless `nextTab` changes it (a late session id keeps it). */

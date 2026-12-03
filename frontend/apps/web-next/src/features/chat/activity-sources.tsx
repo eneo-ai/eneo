@@ -55,6 +55,7 @@ export function sourceMeta(source: ActivitySource, t: ReturnType<typeof useTrans
       ? t("chat_source_excerpt", { number: source.mcpSnippet.excerptNumber })
       : null,
     source.origin,
+    source.viaSpecialist ? t("reference_via_specialist", { name: source.viaSpecialist }) : null,
     source.pageRange ? t("mcp_resource_page_range", { pageRange: source.pageRange }) : null
   ]
     .filter(Boolean)
@@ -86,9 +87,7 @@ export function SourceList({
   const t = useTranslations();
 
   if (sources.length === 0) {
-    return (
-      <p className="text-ax-text-secondary px-1 text-[13px]">{t("chat_activity_no_sources")}</p>
-    );
+    return <p className="text-ax-text-secondary px-1 text-[13px]">{t("chat_no_sources_found")}</p>;
   }
 
   return (

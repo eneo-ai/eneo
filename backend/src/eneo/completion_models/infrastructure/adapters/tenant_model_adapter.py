@@ -43,6 +43,7 @@ from eneo.assistants.delegation import (
     AssistantDelegation,
     current_assistant_delegation,
 )
+from eneo.assistants.inline_citations import source_alias
 from eneo.authentication.signed_urls import redact_reference_tokens_in_json
 from eneo.completion_models.domain.execution_budget import (
     ExecutionLimitReached,
@@ -72,6 +73,7 @@ from eneo.completion_models.infrastructure.message_payload import (
     build_turn_messages,
 )
 from eneo.completion_models.infrastructure.static_prompts import (
+    CONSULTATION_REFERENCES_INSTRUCTION,
     MCP_TOOL_REFERENCES_INSTRUCTION,
 )
 from eneo.files.model_file_references import file_handle
@@ -97,6 +99,7 @@ from eneo.model_providers.infrastructure.tenant_model_credential_resolver import
     TenantModelCredentialResolver,
 )
 from eneo.observability.error_log import log_error
+from eneo.questions.answer_content import allocate_reference_id
 from eneo.tokens.token_utils import count_tokens, measure_provider_input_tokens
 
 logger = get_logger(__name__)
@@ -147,21 +150,6 @@ def _inline_image_keys(text: str) -> set[str]:
         _canonical_resource_key(m.group(1))
         for m in _MARKDOWN_IMAGE_PATTERN.finditer(text)
     }
-
-
-def _mint_ref_id(existing_prefixes: set[str]) -> uuid.UUID:
-    """Mint a UUID whose 8-char hex prefix is unique within this Message.
-
-    ``existing_prefixes`` is mutated in place so frontend prefix lookup stays
-    unambiguous across multi-tool-call turns.
-    """
-    ref_id = uuid.uuid4()
-    attempt = 0
-    while str(ref_id)[:8] in existing_prefixes and attempt < 8:
-        ref_id = uuid.uuid4()
-        attempt += 1
-    existing_prefixes.add(str(ref_id)[:8])
-    return ref_id
 
 
 def _upload_free_reference_ids(
@@ -238,8 +226,8 @@ def _build_tool_result_with_references(
             if not uri:
                 # Resource without a URI has nothing to cite. Skip.
                 continue
-            ref_id = _mint_ref_id(existing_prefixes)
-            prefix = str(ref_id)[:8]
+            ref_id = allocate_reference_id(existing_prefixes)
+            prefix = source_alias(ref_id)
             resource_text = ci.get("text") or ""
             refs.append(
                 McpToolReference(
@@ -322,7 +310,7 @@ def _build_tool_result_with_references(
             seen_link_keys.add(key)
             refs.append(
                 McpToolReference(
-                    id=_mint_ref_id(existing_prefixes),
+                    id=allocate_reference_id(existing_prefixes),
                     tool_call_id=tool_call_id,
                     mcp_tool_name=mcp_tool_name,
                     uri=uri,
@@ -1535,7 +1523,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                 max_rounds = get_settings().max_tool_rounds
                 shared_budget = current_execution_budget()
                 seen_prefixes = (
-                    shared_budget.reference_prefixes if shared_budget else set[str]()
+                    shared_budget.reference_prefixes
+                    if shared_budget
+                    else set(context.reference_prefixes)
                 )
                 captured_refs: list[McpToolReference] = []
                 captured_images: list[GeneratedFile] = []
@@ -1711,7 +1701,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                                     "content": result_budget.admit(
                                         delegation.result_for(call.call_id)
                                         + "\n\n"
-                                        + MCP_TOOL_REFERENCES_INSTRUCTION
+                                        + CONSULTATION_REFERENCES_INSTRUCTION
                                     ),
                                 }
                             )
@@ -2079,6 +2069,12 @@ class TenantModelAdapter(CompletionModelAdapter):
             def _tool_is_bundled(name: str) -> bool:
                 return mcp_proxy.is_bundled_tool(name) if mcp_proxy else False
 
+            shared_budget = current_execution_budget()
+            seen_prefixes = (
+                shared_budget.reference_prefixes
+                if shared_budget
+                else set(context.reference_prefixes if context else ())
+            )
             call_ids = TurnToolCallIds()
 
             # Shared state for tool call accumulation and usage across stream draining
@@ -2489,7 +2485,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                                     "content": result_budget.admit(
                                         delegation.result_for(call.call_id)
                                         + "\n\n"
-                                        + MCP_TOOL_REFERENCES_INSTRUCTION
+                                        + CONSULTATION_REFERENCES_INSTRUCTION
                                     ),
                                 }
                             )
@@ -2767,12 +2763,6 @@ class TenantModelAdapter(CompletionModelAdapter):
                         results = await mcp_proxy.call_tools_parallel(proxy_calls)
                         execution_metadata: list[ToolCallMetadata] = []
                         captured_refs: list[McpToolReference] = []
-                        shared_budget = current_execution_budget()
-                        seen_prefixes = (
-                            shared_budget.reference_prefixes
-                            if shared_budget
-                            else set[str]()
-                        )
                         for (tc, metadata), res in zip(
                             approved_calls, results, strict=True
                         ):

@@ -17,8 +17,11 @@
   import { getFaviconUrlService } from "$lib/features/knowledge/FaviconUrlService.svelte";
   import { getMessageContext } from "../../MessageContext.svelte";
   import { getChatService } from "../../ChatService.svelte";
-  import { citedTextDocumentReferences, dedupeByDocument } from "../../mcpReferenceDocs";
-  import { specialistsByReference } from "../../consultationReferences";
+  import {
+    citedTextDocumentReferences,
+    dedupeByDocument
+  } from "@eneo/eneo-js/chat/reference-documents";
+  import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
   import {
     getPartnerKnowledgeMode,
     getPartnerKnowledgeSources,

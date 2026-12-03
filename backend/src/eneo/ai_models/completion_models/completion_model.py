@@ -7,7 +7,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from eneo.completion_models.domain.model_kwargs_capabilities import (
     SupportedModelKwargs,
@@ -18,6 +18,7 @@ from eneo.files.file_models import File
 from eneo.logging.logging import LoggingDetails
 from eneo.main.models import NOT_PROVIDED, InDB, ModelId, NotProvided, partial_model
 from eneo.model_providers.domain.model_route import resolve_model_route
+from eneo.questions.answer_content import AnswerPart
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from eneo.completion_models.domain.completion_model import (
         CompletionModel as CompletionModelDomain,
     )
-    from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
+    from eneo.info_blobs.info_blob import InfoBlobInDBWithScore
 
 
 class TokenUsage(BaseModel):
@@ -280,7 +281,7 @@ class Completion:
     reasoning_token_count: Optional[int] = 0
     text: Optional[str] = None
     reasoning_content: Optional[str] = None  # For REASONING events (thinking text)
-    reference_chunks: Optional[list[InfoBlobChunkInDBWithScore]] = None
+    reference_chunks: Optional[list[InfoBlobInDBWithScore]] = None
     tool_call: Optional[FunctionCall] = None
     tool_calls_metadata: Optional[list[ToolCallMetadata]] = None  # For TOOL_CALL events
     # TOOL_CALL_DELTA events: the next piece of a pending call's argument JSON
@@ -321,6 +322,7 @@ class Completion:
     consultations: list[AssistantConsultation] | None = None
     consultation_id: UUID | None = None
     execution_model_id: UUID | None = None
+    answer_parts: list[AnswerPart] | None = None
 
 
 class CompletionModelBase(BaseModel):
@@ -544,6 +546,7 @@ class Message(BaseModel):
 
 
 class Context(BaseModel):
+    reference_prefixes: set[str] = Field(default_factory=set[str], exclude=True)
     input: str
     token_count: int = 0
     prompt: str = ""

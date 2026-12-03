@@ -22,6 +22,11 @@
   },
   "exports": {
     ".": "./index.js",
+    "./chat/answer-content": "./src/chat/answer-content.js",
+    "./chat/citation-markers": "./src/chat/citation-markers.js",
+    "./chat/reference-documents": "./src/chat/reference-documents.js",
+    "./chat/widget-sources": "./src/chat/widget-sources.js",
+    "./chat/citation-sources": "./src/chat/citation-sources.js",
     "./auth/password-generator": "./src/auth/password-generator.js",
     "./integrations/sync-details": "./src/integrations/sync-details.js",
     "./integrations/sync-announcements": "./src/integrations/sync-announcements.js",

@@ -49,8 +49,7 @@ export function getPartnerKnowledgeMode(partner: unknown): EffectiveKnowledgeMod
 
 /**
  * In inject mode the backend retrieves from the attached knowledge on every
- * turn, so a finished answer without references means retrieval found
- * nothing. Tool mode has its own indicators and is left alone.
+ * turn. An empty cited list tells us only that this answer cites no sources. Tool mode has its own indicators and is left alone.
  */
 export function shouldShowNoSourcesNotice({
   hasKnowledge,

@@ -7,9 +7,15 @@ and asserts the exact UI Message Stream chunk sequence, including the
 """
 
 import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
 
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
@@ -157,6 +163,80 @@ def _response(completions: list[Completion]) -> AssistantResponse:
         info_blobs=[],
         completion_model=_completion_model(),
         tools=UseTools(assistants=[]),
+    )
+
+
+@pytest.mark.parametrize("version, generation", [(1, 1), (2, 2), (3, 2)])
+async def test_chat_transport_selects_the_generation_version(version, generation):
+    from eneo.conversations import conversations_router
+
+    @asynccontextmanager
+    async def begin():
+        yield
+
+    ask = AsyncMock(
+        return_value=_response([Completion(response_type=ResponseType.TEXT, text="Hi")])
+    )
+    container = SimpleNamespace(
+        session=lambda: SimpleNamespace(begin=begin),
+        conversation_service=lambda: SimpleNamespace(ask_conversation=ask),
+        user=lambda: SimpleNamespace(can_view_model_pricing=False),
+    )
+    route = next(
+        route
+        for route in conversations_router.router.routes
+        if isinstance(route, APIRoute) and route.endpoint is conversations_router.chat
+    )
+    dependency = next(
+        dep for dep in route.dependant.dependencies if dep.name == "container"
+    )
+    app = FastAPI()
+    app.include_router(conversations_router.router, prefix="/api/v1/conversations")
+    app.dependency_overrides[dependency.call] = lambda: container
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            f"/api/v1/conversations/?version={version}",
+            json={"question": "Hello", "assistant_id": str(uuid4()), "stream": True},
+        )
+    assert response.status_code == 200
+    assert ask.await_args.kwargs["version"] == generation
+    if version == 3:
+        assert response.headers["x-vercel-ai-ui-message-stream"] == "v1"
+        assert "data: [DONE]" in response.text
+    else:
+        assert "event: text" in response.text
+
+
+@pytest.mark.parametrize("version", [1, 2])
+async def test_json_response_drained_from_a_stream_preserves_the_source_policy(version):
+    from eneo.assistants.api.assistant_protocol import to_conversation_response
+    from eneo.sessions.session import AskChatResponse
+
+    cited, unused = _blob(), _blob(uuid4())
+    tool_ref, unused_tool_ref = _mcp_reference(), _mcp_reference(uuid4())
+    text = (
+        f'Result.<inref id="{str(cited.id)[:8]}"/><inref id="{str(tool_ref.id)[:8]}"/>'
+    )
+    response = _response(
+        [
+            Completion(
+                response_type=ResponseType.TOOL_CALL,
+                mcp_tool_references=[unused_tool_ref, tool_ref],
+            ),
+            Completion(response_type=ResponseType.TEXT, text=text),
+        ]
+    )
+    response.info_blobs = [unused, cited]
+    public = await to_conversation_response(response, stream=False, version=version)
+    assert isinstance(public, AskChatResponse)
+    assert public.answer == text
+    assert [blob.id for blob in public.references] == (
+        [unused.id, cited.id] if version == 1 else [cited.id]
+    )
+    assert [ref.id for ref in public.mcp_tool_references] == (
+        [unused_tool_ref.id, tool_ref.id] if version == 1 else [tool_ref.id]
     )
 
 
@@ -942,3 +1022,84 @@ async def test_sse_framing_and_headers():
     parsed = [json.loads(payload) for payload in payloads[:-1]]
     assert parsed[0]["type"] == "start"
     assert parsed[-1]["type"] == "finish"
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+async def test_ordered_citations_across_json_and_streams(version):
+    import json
+    from pathlib import Path
+
+    from eneo.assistants.api.assistant_protocol import to_conversation_response
+    from eneo.questions.answer_content import PARTS_FORMAT, AnswerContent
+
+    fixture = json.loads(
+        (Path(__file__).parents[2] / "fixtures/citation-parts.json").read_text()
+    )
+    blob = _blob(UUID(fixture["id"]))
+    expected = AnswerContent.model_validate(
+        {
+            "parts": fixture["parts"],
+            "sources": [{"id": blob.id, "kind": "knowledge", "title": blob.title}],
+        }
+    )
+
+    def response():
+        result = _response(
+            [
+                Completion(
+                    response_type=ResponseType.TEXT, text=char, reference_chunks=[blob]
+                )
+                for char in fixture["provider"]
+            ]
+        )
+        result.info_blobs = [blob]
+        return result
+
+    public = await to_conversation_response(
+        response(), stream=False, version=version, answer_format=PARTS_FORMAT
+    )
+    assert public.answer_format == PARTS_FORMAT
+    assert public.answer_content == expected
+    assert "answer" not in public.model_dump()
+
+    if version == 3:
+        chunks = [
+            c
+            async for c in _ui_message_chunks(
+                response(), "https://example.test/", PARTS_FORMAT
+            )
+        ]
+        assert (
+            next(c["data"] for c in chunks if c["type"] == "data-session")[
+                "answer_format"
+            ]
+            == PARTS_FORMAT
+        )
+        occurrences = [c["data"] for c in chunks if c["type"] == "data-citation"]
+        sequence = [
+            (c["type"], c.get("delta", ""))
+            for c in chunks
+            if c["type"] in ("text-delta", "data-citation")
+        ]
+        assert chunks[-1]["type"] == "finish"
+    else:
+        stream = await to_conversation_response(
+            response(), stream=True, version=version, answer_format=PARTS_FORMAT
+        )
+        events = [(e.event, json.loads(e.data)) async for e in stream.body_iterator]
+        assert events[0][1]["answer_format"] == PARTS_FORMAT
+        occurrences = [body for event, body in events if event == "citation"]
+        sequence = [
+            (event, body.get("answer", ""))
+            for event, body in events
+            if event in ("text", "citation")
+        ]
+    assert [item["source_id"] for item in occurrences] == [str(blob.id)] * 2
+    assert occurrences[0]["source"]["title"] == fixture["title"]
+    assert "source" not in occurrences[1]
+    assert "".join(
+        "[1]" if "citation" in kind else text for kind, text in sequence
+    ) == "".join(
+        "[1]" if part["type"] == "citation" else part["text"]
+        for part in fixture["parts"]
+    )

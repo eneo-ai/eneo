@@ -1,3 +1,4 @@
+import { citationMatches, sourceIndex } from "./citation-markers.js";
 /*
     Copyright (c) 2026 Sundsvalls Kommun
 */
@@ -13,25 +14,17 @@
  * stay distinct).
  */
 
-type McpRefLike = {
-  id: string;
-  uri: string;
-  content?: string | null;
-  mime_type?: string | null;
-  meta?: Record<string, unknown> | null;
-};
-
 /**
  * References that render as text-snippet chips. Image references render as a
  * thumbnail strip instead, so they must not consume citation numbers; every
  * place that numbers references (chip list, inline pills) must count over
  * this same filtered list.
  */
-export function textDocumentReferences<T extends McpRefLike>(refs: T[]): T[] {
+/** @template {import('./reference-documents').McpRefLike} T
+ * @param {T[]} refs */
+export function textDocumentReferences(refs) {
   return refs.filter((ref) => !(ref.mime_type ?? "").startsWith("image/"));
 }
-
-const INREF_PATTERN = /<inref id="([0-9a-f]{8})"\/>/g;
 
 /**
  * Text references the answer actually cites inline, in first-citation order.
@@ -42,30 +35,23 @@ const INREF_PATTERN = /<inref id="([0-9a-f]{8})"\/>/g;
  * Image references are excluded here like in textDocumentReferences; they
  * render as thumbnails and are never cited.
  */
-export function citedTextDocumentReferences<T extends McpRefLike>(refs: T[], answer: string): T[] {
+/** @template {import('./reference-documents').McpRefLike} T
+ * @param {T[]} refs @param {string} answer */
+export function citedTextDocumentReferences(refs, answer) {
   const textRefs = textDocumentReferences(refs);
-  const seen = new Set<string>();
-  const cited: T[] = [];
-  for (const match of answer.matchAll(INREF_PATTERN)) {
-    const prefix = match[1];
+  const ids = textRefs.map((ref) => ref.id);
+  const seen = new Set();
+  /** @type {T[]} */
+  const cited = [];
+  for (const match of citationMatches(answer)) {
+    const prefix = match.id;
     if (seen.has(prefix)) continue;
     seen.add(prefix);
-    const ref = textRefs.find((candidate) => candidate.id.startsWith(prefix));
+    const ref = textRefs[sourceIndex(prefix, ids)];
     if (ref) cited.push(ref);
   }
   return cited;
 }
-
-export type CitationMerge<T> = {
-  /** Id prefixes whose chip must not render. */
-  suppressed: Set<string>;
-  /**
-   * References each surviving chip took over, keyed by the surviving id
-   * prefix and in citation order. Their passages belong in that chip's
-   * snippet so nothing a suppressed chip would have shown is lost.
-   */
-  absorbedBy: Map<string, T[]>;
-};
 
 /**
  * Fold inline citations that would render a chip identical to their neighbour.
@@ -82,23 +68,24 @@ export type CitationMerge<T> = {
  * redundant, so one that also appears alone somewhere still renders — and is
  * then not absorbed either, since its passage is already reachable.
  */
-export function mergeAdjacentCitations<T extends McpRefLike>(
-  refs: T[],
-  answer: string
-): CitationMerge<T> {
+/** @template {import('./reference-documents').McpRefLike} T
+ * @param {T[]} refs @param {string} answer */
+export function mergeAdjacentCitations(refs, answer) {
   const textRefs = textDocumentReferences(refs);
-  const occurrences: { prefix: string; ref: T | undefined; lead: string | null }[] = [];
-  const allOccurrencesRedundant = new Map<string, boolean>();
+  const ids = textRefs.map((ref) => ref.id);
+  /** @type {Array<{prefix: string, ref: T | undefined, lead: string | null}>} */
+  const occurrences = [];
+  const allOccurrencesRedundant = new Map();
 
-  let leadOfDocumentInRun = new Map<string, string>();
+  let leadOfDocumentInRun = new Map();
   let previousEnd = -1;
-  for (const match of answer.matchAll(INREF_PATTERN)) {
-    const start = match.index ?? 0;
+  for (const match of citationMatches(answer)) {
+    const start = match.start;
     const continuesRun = previousEnd > -1 && answer.slice(previousEnd, start).trim() === "";
-    if (!continuesRun) leadOfDocumentInRun = new Map<string, string>();
+    if (!continuesRun) leadOfDocumentInRun = new Map();
 
-    const prefix = match[1];
-    const ref = textRefs.find((candidate) => candidate.id.startsWith(prefix));
+    const prefix = match.id;
+    const ref = textRefs[sourceIndex(prefix, ids)];
     // An unresolved id is never suppressed: better a stray chip than a
     // silently dropped citation.
     const key = ref ? canonicalDocKey(ref) : null;
@@ -107,7 +94,7 @@ export function mergeAdjacentCitations<T extends McpRefLike>(
 
     occurrences.push({ prefix, ref, lead });
     allOccurrencesRedundant.set(prefix, (allOccurrencesRedundant.get(prefix) ?? true) && !!lead);
-    previousEnd = start + match[0].length;
+    previousEnd = match.end;
   }
 
   const suppressed = new Set(
@@ -116,8 +103,8 @@ export function mergeAdjacentCitations<T extends McpRefLike>(
 
   // A lead is by definition the first citation of its document in its run, so
   // it is never itself suppressed and is always a safe home for the passages.
-  const absorbedBy = new Map<string, T[]>();
-  const assigned = new Set<string>();
+  const absorbedBy = new Map();
+  const assigned = new Set();
   for (const { prefix, ref, lead } of occurrences) {
     if (!lead || !ref || !suppressed.has(prefix) || assigned.has(prefix)) continue;
     assigned.add(prefix);
@@ -127,11 +114,12 @@ export function mergeAdjacentCitations<T extends McpRefLike>(
   return { suppressed, absorbedBy };
 }
 
-export function canonicalDocKey(ref: McpRefLike): string {
+/** @param {import('./reference-documents').McpRefLike} ref */
+export function canonicalDocKey(ref) {
   const uri = ref.uri ?? "";
   const hashIndex = uri.indexOf("#");
   const base = hashIndex > -1 ? uri.slice(0, hashIndex) : uri;
-  const meta = (ref.meta ?? {}) as { section?: unknown; pageRange?: unknown };
+  const meta = ref.meta ?? {};
   return [base || ref.id, meta.section ?? "", meta.pageRange ?? ""].join("|");
 }
 
@@ -142,9 +130,11 @@ export function canonicalDocKey(ref: McpRefLike): string {
  * hit carries a single passage while a full-document read carries pages, and
  * the snippet modal opened from the chip should show the richest capture.
  */
-export function dedupeByDocument<T extends McpRefLike>(refs: T[]): T[] {
-  const byKey = new Map<string, T>();
-  const order: string[] = [];
+/** @template {import('./reference-documents').McpRefLike} T
+ * @param {T[]} refs */
+export function dedupeByDocument(refs) {
+  const byKey = new Map();
+  const order = [];
   for (const ref of refs) {
     const key = canonicalDocKey(ref);
     const existing = byKey.get(key);
@@ -155,14 +145,15 @@ export function dedupeByDocument<T extends McpRefLike>(refs: T[]): T[] {
       byKey.set(key, ref);
     }
   }
-  return order.map((key) => byKey.get(key) as T);
+  return order.map((key) => byKey.get(key));
 }
 
 /** 1-based display number of a reference's document within the deduped list. */
-export function documentNumber(refs: McpRefLike[], ref: McpRefLike): number {
+/** @param {import('./reference-documents').McpRefLike[]} refs @param {import('./reference-documents').McpRefLike} ref */
+export function documentNumber(refs, ref) {
   const key = canonicalDocKey(ref);
   let number = 0;
-  const seen = new Set<string>();
+  const seen = new Set();
   for (const candidate of refs) {
     const candidateKey = canonicalDocKey(candidate);
     if (!seen.has(candidateKey)) {

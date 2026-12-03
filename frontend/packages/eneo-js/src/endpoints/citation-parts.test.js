@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { displayAnswer, displaySession, PARTS_FORMAT } from "../chat/answer-content.js";
+import { citationMatches, replaceCitations, sourceIndex } from "../chat/citation-markers.js";
+import { initConversations } from "./conversations.js";
+
+const fixture = JSON.parse(
+  readFileSync(
+    new URL("../../../../../backend/tests/fixtures/citation-parts.json", import.meta.url),
+    "utf8"
+  )
+);
+const source = { id: fixture.id, kind: "knowledge", title: fixture.title };
+const content = { parts: fixture.parts, sources: [source] };
+const session_id = "11111111-1111-4111-8111-111111111111";
+
+test("the negotiated SDK delivers each occurrence once, in order, and history uses the same content", async () => {
+  const calls = [];
+  const first = {
+    session_id,
+    answer_format: PARTS_FORMAT,
+    answer_content: { parts: [], sources: [] }
+  };
+  const api = initConversations({
+    stream: async (endpoint, request, callbacks) => {
+      calls.push(request.params.query);
+      const send = (event, data) => callbacks.onMessage({ event, data: JSON.stringify(data) });
+      send("first_chunk", first);
+      let announced = false;
+      for (const part of fixture.parts) {
+        if (part.type === "text") send("text", { session_id, answer: part.text, references: [] });
+        else {
+          send("citation", {
+            session_id,
+            source_id: part.source_id,
+            ...(!announced && { source })
+          });
+          announced = true;
+        }
+      }
+    },
+    fetch: async (endpoint, request) => {
+      calls.push(request.params.query);
+      return {
+        id: session_id,
+        answer_format: PARTS_FORMAT,
+        messages: [{ answer_content: content }]
+      };
+    }
+  });
+  const received = [];
+  const result = await api.ask({
+    chatPartner: { id: "assistant", type: "assistant" },
+    question: "?",
+    files: [],
+    answerFormat: PARTS_FORMAT,
+    callbacks: { onCitation: (event) => received.push(event.source_id) }
+  });
+  assert.deepEqual(result.answer_content, content);
+  assert.deepEqual(received, [source.id, source.id]);
+  assert.equal("answer" in result, false);
+  const reopened = displaySession(
+    await api.get({ id: session_id }, { answerFormat: PARTS_FORMAT })
+  );
+  const markdown = displayAnswer(result.answer_content);
+  assert.equal(reopened.messages[0].answer, markdown);
+  assert.deepEqual(
+    [...citationMatches(markdown)].map((hit) => hit.id),
+    received
+  );
+  assert.equal(
+    replaceCitations(markdown, () => ""),
+    fixture.parts
+      .filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join("")
+  );
+  assert.deepEqual(calls, [
+    { version: 2, answer_format: PARTS_FORMAT },
+    { answer_format: PARTS_FORMAT }
+  ]);
+});
+
+test("a structured-only caller detects an old server without replaying the question", async () => {
+  let posts = 0;
+  const api = initConversations({
+    stream: async (_endpoint, _request, callbacks) => {
+      posts++;
+      callbacks.onMessage({
+        event: "first_chunk",
+        data: JSON.stringify({ session_id, answer: "" })
+      });
+    }
+  });
+  await assert.rejects(
+    api.ask({
+      chatPartner: { id: "assistant", type: "assistant" },
+      question: "?",
+      files: [],
+      answerFormat: PARTS_FORMAT
+    }),
+    /confirm/
+  );
+  assert.equal(posts, 1);
+});
+
+test("historical ambiguous prefixes never choose an arbitrary source", () => {
+  const other = fixture.id.slice(0, -1) + "4";
+  assert.equal(sourceIndex(fixture.id.slice(0, 8), [other, fixture.id]), -1);
+  assert.equal(sourceIndex(fixture.id, [other, fixture.id]), 1);
+});

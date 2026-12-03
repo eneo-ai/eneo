@@ -140,6 +140,8 @@ approval manager; cancellation closes child generators before proxy cleanup and
 partial history saving. Already completed remote side effects are not undone.
 
 The parent Question owns a nullable versioned `consultations` JSONB column.
+The [inline citation contract](inline-citations.md) applies to both the specialist reply passed to its parent and the final synthesis.
+
 Snapshots retain actual questions/replies, statuses, sources and server-generated
 step UUIDs. Provider IDs are only round-local and cannot identify history steps.
 Raw tool results are fetched through the existing authorized result endpoint;

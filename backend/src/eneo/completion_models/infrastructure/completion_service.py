@@ -22,7 +22,6 @@ from eneo.audit.domain.entity_types import EntityType
 from eneo.audit.domain.removable_names import FILE_DESCRIPTIONS
 from eneo.authentication.signed_urls import build_signed_original_download_url
 from eneo.completion_models.domain.ambient_context import AmbientContext
-from eneo.completion_models.domain.execution_budget import current_execution_budget
 from eneo.completion_models.domain.skill_activation import SkillActivationRuntime
 from eneo.completion_models.infrastructure.adapters.base_adapter import ProviderInput
 from eneo.completion_models.infrastructure.context_builder import (
@@ -446,6 +445,7 @@ class CompletionService:
         prompt_files: list[File] | None = None,
         transcription_inputs: list[str] | None = None,
         info_blob_chunks: list[InfoBlobChunkInDBWithScore] | None = None,
+        knowledge_citation_ids: dict[UUID, UUID] | None = None,
         session: SessionInDB | None = None,
         stream: bool = False,
         extended_logging: bool = False,
@@ -482,11 +482,6 @@ class CompletionService:
         # The governed personal-default path already filters is_enabled upstream
         # (effective_config_service), so re-filtering here is idempotent.
         mcp_servers = [server for server in mcp_servers if server.is_enabled]
-        budget = current_execution_budget()
-        if budget is not None:
-            budget.reference_prefixes.update(
-                str(chunk.info_blob_id)[:8] for chunk in info_blob_chunks
-            )
         model_adapter = await self._get_adapter(model)
         initial_skill_tokens = (
             skill_runtime.snapshot().measurement.tokens
@@ -607,6 +602,7 @@ class CompletionService:
                 prompt=prompt,
                 session=session,
                 info_blob_chunks=info_blob_chunks,
+                knowledge_citation_ids=knowledge_citation_ids,
                 prompt_files=prompt_files,
                 transcription_inputs=transcription_inputs,
                 version=version,

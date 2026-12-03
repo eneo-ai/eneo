@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationMessage } from "@eneo/eneo-js";
-import { messageSources, referenceIndexer } from "./widget-message-context";
+import { messageSources, referenceIndexer } from "@eneo/eneo-js/chat/widget-sources";
 
 type Reference = NonNullable<ConversationMessage["references"]>[number];
 

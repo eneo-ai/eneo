@@ -211,6 +211,8 @@ period, resolved from the current policies.
 
 ### Non-streaming response
 
+For chat versions 2 and 3, a citation in the answer is a self-closing marker such as `<inref id="0097190e"/>`. Match its eight hexadecimal characters to the start of a returned source UUID. The marker follows the words it supports. A tool event can carry source candidates before the model cites any of them. Use the markers to identify the sources of the final answer. Version 1 lists all retrieved sources.
+
 With `stream: false` the endpoint returns one JSON object once the answer is complete. Its fields are `consultations`, `id`, `session_id`, `question`, `answer`, `files`, `generated_files`, `references`, `tools`, `web_search_references`, `mcp_tool_references`, `completion_model`, `created_at`, and `updated_at`. The exact schema is `AskChatResponse` in the specification. `files` are the uploads attached to the question; `generated_files` are the files the answer's tools made (images, documents, spreadsheets), each a `FilePublic` whose `id` the file endpoints accept.
 
 ```bash
@@ -219,6 +221,40 @@ curl -X POST "https://your-domain.com/api/v1/conversations/" \
   -H "Content-Type: application/json" \
   -d '{"assistant_id": "ASSISTANT_UUID", "question": "Summarise the travel policy."}'
 ```
+
+### Structured source citations
+
+Send `answer_format=parts-v1` on the conversation POST and on `GET /api/v1/conversations/{session_id}/` when reopening it. The transport version and the answer format are independent. The public widget accepts the same option on its ask, session and feedback routes. Session access and the widget's source settings apply to the projection.
+
+For example, the default response can contain `The limit is 30 days.<inref id="0097190e"/>`. With the option, the same answer has the following fields (other message metadata omitted):
+
+```json
+{
+  "answer_format": "parts-v1",
+  "answer_content": {
+    "parts": [
+      {"type": "text", "text": "The limit is 30 days."},
+      {"type": "citation", "source_id": "0097190e-0000-4000-8000-000000000001"}
+    ],
+    "sources": [
+      {"kind": "knowledge", "id": "0097190e-0000-4000-8000-000000000001", "title": "Travel policy"}
+    ]
+  }
+}
+```
+
+Read `parts` in order. A second claim can cite the same full ID again. It adds a second citation part and reuses the source entry. The optional `consultation_id` identifies the specialist step that supplied a tool source. Source entries describe captured evidence. Link them by full ID to the existing `references` or `mcp_tool_references` records for details. An unresolvable citation leaves its claim readable. Literal marker examples in Markdown code remain text.
+
+| Response | Confirmation and citation placement |
+| --- | --- |
+| JSON | `AskChatParts.answer_format` confirms negotiation. `answer_content` replaces `answer`. |
+| Named SSE, versions 1 and 2 | `first_chunk.answer_format` confirms negotiation. Append `text.answer` verbatim and insert each `citation` event at that position. |
+| UI Message Stream, version 3 | `data-session.data.answer_format` confirms negotiation. Insert each persistent `data-citation` part between text parts. Its data has the same source ID and optional source as the named event. |
+| Restored session | `SessionParts.answer_format` also confirms empty sessions. Each message and specialist step has `answer_content`. |
+
+For the first occurrence the stream includes `source_id` and `source`. Later occurrences of that ID carry only `source_id` (the named SSE event also carries `session_id`). Source and tool activity events can arrive before an answer cites them. A widget with hidden sources receives visitor-visible text and an empty source list.
+
+In `@eneo/eneo-js` pass `answerFormat: "parts-v1"` to `conversations.ask`, listen to `callbacks.onCitation` if rendering live, and pass `{answerFormat: "parts-v1"}` as the second argument to `conversations.get`. Deploy backend support before enabling the option. The SDK rejects a mismatched opening envelope without sending the question again.
 
 ### Streaming response (Server-Sent Events)
 

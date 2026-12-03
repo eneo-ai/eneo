@@ -1,6 +1,8 @@
-from collections.abc import Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
+from uuid import UUID
 
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
@@ -10,6 +12,12 @@ from eneo.ai_models.completion_models.completion_model import (
     McpToolReference,
     ResponseType,
 )
+from eneo.assistants.inline_citations import InlineCitations
+from eneo.assistants.reference_tags import (
+    filter_mcp_tool_references,
+    get_references,
+    is_display_only_mime,
+)
 from eneo.completion_models.domain.completion_model import CompletionModel
 from eneo.files.file_models import File, FilePublic
 from eneo.info_blobs.info_blob import (
@@ -18,17 +26,30 @@ from eneo.info_blobs.info_blob import (
 )
 from eneo.main.exceptions import OpenAIException
 from eneo.main.logging import get_logger
+from eneo.questions.answer_content import (
+    PARTS_FORMAT,
+    AnswerCitation,
+    AnswerPart,
+    AnswerSources,
+    AnswerText,
+    CitationEvent,
+    PartsFormat,
+)
 from eneo.questions.question import (
     ConsultationInfo,
     McpToolReferencePublic,
     UseTools,
 )
+from eneo.questions.question_protocol import consultation_parts, public_answer_sources
 from eneo.server.protocol.sse import ClosingEventSourceResponse, closing
 from eneo.sessions.session import (
+    AskChatParts,
     AskChatResponse,
     AskResponse,
     SessionInDB,
+    SSECitation,
     SSEConsultation,
+    SSEConsultationParts,
     SSEError,
     SSEFiles,
     SSEFirstChunk,
@@ -44,8 +65,6 @@ from eneo.sessions.session import (
 )
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from eneo.assistants.api.assistant_models import AssistantResponse
 
 logger = get_logger(__name__)
@@ -196,7 +215,93 @@ def to_ask_conversation_response(
     )
 
 
-def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
+async def conversation_chunks(
+    response: "AssistantResponse",
+    answer: AsyncIterable[Completion],
+    answer_format: PartsFormat | None,
+) -> AsyncIterator[Completion | CitationEvent]:
+    if answer_format is None:
+        async for chunk in answer:
+            yield chunk
+        return
+
+    sources = AnswerSources()
+    origins: dict[UUID, UUID | None] = {}
+    announced: set[UUID] = set()
+    parser = InlineCitations()
+    for blob in response.info_blobs:
+        sources.knowledge(blob.id, blob.title)
+    for ref in response.mcp_tool_references:
+        sources.tool(ref)
+    async for chunk in answer:
+        for step in chunk.consultations or ():
+            for ref in step.references:
+                if origins.setdefault(ref.id, step.id) != step.id:
+                    origins[ref.id] = None
+        for ref in chunk.mcp_tool_references or ():
+            sources.tool(ref, origins.get(ref.id))
+        if chunk.response_type != ResponseType.TEXT:
+            if chunk.response_type == ResponseType.ERROR and (tail := parser.finish()):
+                yield Completion(response_type=ResponseType.TEXT, text=tail)
+            yield chunk
+            continue
+        for blob in chunk.reference_chunks or ():
+            sources.knowledge(blob.id, blob.title)
+        parts = chunk.answer_parts
+        if parts is None:
+            # Text-only producers, including the group selector and filtered widget.
+            parts = list(sources.resolve(parser.tokens(chunk.text or "")))
+        if chunk.reference_chunks and (
+            not parts or isinstance(parts[0], AnswerCitation)
+        ):
+            yield replace(chunk, text="")
+        for part in parts:
+            if isinstance(part, AnswerText):
+                yield replace(chunk, text=part.text)
+            elif event := sources.occurrence(part, announced):
+                yield event
+    if tail := parser.finish():
+        yield Completion(response_type=ResponseType.TEXT, text=tail)
+
+
+def structured_ask(
+    answer: AskChatResponse, stored: list[AnswerPart] | None
+) -> AskChatParts:
+    sources = public_answer_sources(
+        answer.references, answer.mcp_tool_references, answer.consultations
+    )
+    return AskChatParts(
+        answer_format=PARTS_FORMAT,
+        **answer.model_dump(exclude={"answer", "consultations"}),
+        answer_content=sources.content(stored)
+        if stored is not None
+        else sources.read(answer.answer),
+        consultations=[consultation_parts(step) for step in answer.consultations],
+    )
+
+
+def to_sse_response(
+    chunk: Completion | CitationEvent,
+    session_id: "UUID",
+    answer_format: PartsFormat | None = None,
+) -> ServerSentEvent:
+    if isinstance(chunk, CitationEvent):
+        event = SSECitation(session_id=session_id, **chunk.model_dump())
+        return ServerSentEvent(
+            event.model_dump_json(exclude_unset=True, exclude_none=True),
+            event="citation",
+        )
+    if chunk.response_type == ResponseType.CONSULTATION and answer_format:
+        steps = [
+            consultation_parts(ConsultationInfo.from_execution(step).public())
+            for step in chunk.consultations or []
+        ]
+        return ServerSentEvent(
+            SSEConsultationParts(
+                session_id=session_id, consultations=steps
+            ).model_dump_json(),
+            event="consultation",
+        )
     if chunk.response_type == ResponseType.CONSULTATION:
         data = SSEConsultation(
             session_id=session_id,
@@ -435,7 +540,9 @@ async def to_conversation_response(
     stream: bool,
     *,
     show_pricing: bool = True,
-) -> EventSourceResponse | AskChatResponse:
+    version: int = 1,
+    answer_format: PartsFormat | None = None,
+) -> EventSourceResponse | AskChatResponse | AskChatParts:
     if stream:
 
         async def event_stream():
@@ -455,22 +562,26 @@ async def to_conversation_response(
                 ).model_dump()
             )
             yield ServerSentEvent(
-                data.model_dump_json(), event=ResponseType.FIRST_CHUNK.value
+                (structured_ask(data, []) if answer_format else data).model_dump_json(),
+                event=ResponseType.FIRST_CHUNK.value,
             )
 
             assert not isinstance(response.answer, str)
             async with closing(response.answer, "answer stream") as answer:
-                async for chunk in answer:
-                    yield to_sse_response(chunk=chunk, session_id=response.session.id)
+                async for chunk in conversation_chunks(response, answer, answer_format):
+                    yield to_sse_response(chunk, response.session.id, answer_format)
 
         return ClosingEventSourceResponse(
             event_stream(), ping=15, closes=[response.answer]
         )
 
     consultations: dict["UUID", ConsultationInfo] = {}
-    references: dict["UUID", InfoBlobAskAssistantPublic] = {}
+    streamed_references: dict["UUID", InfoBlobAskAssistantPublic] | None = None
     if not isinstance(response.answer, str):
+        streamed_references = {}
         answer_parts: list[str] = []
+        structured_parts: list[AnswerPart] = []
+        has_parts = True
         async with closing(response.answer, "answer stream") as answer:
             async for chunk in answer:
                 if chunk.response_type == ResponseType.ERROR:
@@ -480,12 +591,16 @@ async def to_conversation_response(
                     )
                 if chunk.response_type == ResponseType.TEXT:
                     answer_parts.append(chunk.text or "")
+                    if chunk.answer_parts is None:
+                        has_parts = False
+                    else:
+                        structured_parts.extend(chunk.answer_parts)
                     for blob in chunk.reference_chunks or []:
                         public = InfoBlobAskAssistantPublic(
                             **blob.model_dump(),
                             metadata=InfoBlobMetadata(**blob.model_dump()),
                         )
-                        references[public.id] = public
+                        streamed_references[public.id] = public
                 if chunk.generated_file is not None:
                     response.generated_files.append(chunk.generated_file)
                 for reference in chunk.mcp_tool_references or []:
@@ -498,6 +613,22 @@ async def to_conversation_response(
                         consultation
                     ).public()
         response.answer = "".join(answer_parts)
+        response.answer_parts = structured_parts if has_parts else None
+        exact = {
+            part.source_id
+            for part in structured_parts
+            if isinstance(part, AnswerCitation)
+        }
+        if has_parts and version != 1:
+            response.mcp_tool_references = [
+                r
+                for r in response.mcp_tool_references
+                if r.id in exact or is_display_only_mime(r.mime_type)
+            ]
+        else:
+            response.mcp_tool_references = filter_mcp_tool_references(
+                response.answer, response.mcp_tool_references, version
+            )
 
     public_response = to_ask_conversation_response(
         question=response.question,
@@ -515,6 +646,22 @@ async def to_conversation_response(
         generated_files=response.generated_files,
     )
     public_response.consultations = list(consultations.values())
-    if references:
-        public_response.references = list(references.values())
-    return public_response
+    if streamed_references is not None:
+        candidates = {blob.id: blob for blob in public_response.references}
+        candidates.update(streamed_references)
+        if response.answer_parts is not None and version != 1:
+            ids = dict.fromkeys(
+                part.source_id
+                for part in response.answer_parts
+                if isinstance(part, AnswerCitation)
+            )
+            public_response.references = [candidates[i] for i in ids if i in candidates]
+        else:
+            public_response.references = get_references(
+                public_response.answer, list(candidates.values()), version
+            )
+    return (
+        structured_ask(public_response, response.answer_parts)
+        if answer_format
+        else public_response
+    )

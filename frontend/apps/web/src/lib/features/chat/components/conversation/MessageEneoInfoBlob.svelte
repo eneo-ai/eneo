@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sourceIndex } from "@eneo/eneo-js/chat/citation-markers";
   import BlobPreview from "$lib/features/knowledge/components/BlobPreview.svelte";
   import McpResourceSnippetModal from "./McpResourceSnippetModal.svelte";
   import { mergeProps } from "bits-ui";
@@ -10,8 +11,8 @@
     citedTextDocumentReferences,
     documentNumber,
     mergeAdjacentCitations
-  } from "../../mcpReferenceDocs";
-  import { specialistsByReference } from "../../consultationReferences";
+  } from "@eneo/eneo-js/chat/reference-documents";
+  import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
   import { m } from "$lib/paraglide/messages";
   import { sanitizeWebHref } from "$lib/components/markdown/index.js";
   import SourceMetadataList from "$lib/features/knowledge/components/SourceMetadataList.svelte";
@@ -34,7 +35,10 @@
   });
 
   const reference = $derived.by(() => {
-    const idx = references.findIndex((ref) => ref.id.startsWith(token.id));
+    const idx = sourceIndex(
+      token.id,
+      references.map((ref) => ref.id)
+    );
     if (idx > -1)
       return {
         ...references[idx],
@@ -63,7 +67,10 @@
 
   const mcpReference = $derived.by(() => {
     if (citationMerge.suppressed.has(token.id)) return;
-    const idx = mcpToolReferences.findIndex((ref) => ref.id.startsWith(token.id));
+    const idx = sourceIndex(
+      token.id,
+      mcpToolReferences.map((ref) => ref.id)
+    );
     if (idx > -1) {
       const ref = mcpToolReferences[idx];
       const meta = (ref.meta ?? {}) as MetaBag;

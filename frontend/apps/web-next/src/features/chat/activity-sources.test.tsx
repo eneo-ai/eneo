@@ -31,6 +31,12 @@ function documentSources(url: string | null = null) {
 }
 
 describe("source list", () => {
+  it("names the specialist next to its cited document", () => {
+    const sources = documentSources().map((source) => ({ ...source, viaSpecialist: "IT-drift" }));
+    renderInApp(<SourceList messageId="answer-doc" sources={sources} />);
+    expect(screen.getByText(/via IT-drift/)).toBeTruthy();
+  });
+
   it.each([true, false])(
     "opens a cited knowledge document's text, with its original only when kept: %s",
     async (originalAvailable) => {

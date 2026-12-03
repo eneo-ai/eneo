@@ -172,21 +172,49 @@ describe("deriveActivity", () => {
     ).toBe("Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001.");
   });
 
-  it("keeps retrieved sources visible until the answer cites one", () => {
+  it("attributes a final citation to the specialist with the matching reference id", () => {
+    const id = "a5477f85-0000";
+    const source = { id, uri: "https://example.test/it", meta: { title: "IT policy" } };
+    const activity = deriveActivity(
+      assistant([
+        {
+          type: "data-consultation",
+          id: "c",
+          data: {
+            id: "c",
+            assistant_id: "a",
+            ordinal: 1,
+            assistant_name: "IT-drift",
+            status: "complete",
+            question: "Policy?",
+            answer: "Yes.",
+            references: [source]
+          }
+        },
+        { type: "data-mcp-tool-references", data: { mcp_tool_references: [source] } },
+        { type: "text", text: 'Yes.<inref id="a5477f85"/>', state: "done" }
+      ])
+    );
+    expect(activity.sources).toMatchObject([{ sourceId: id, viaSpecialist: "IT-drift" }]);
+  });
+
+  it("keeps retrieval hits in the step while the live answer has no citations", () => {
     const first = doc("aaaaaaaa-1111", "kaffe_tips", {});
     const second = doc("bbbbbbbb-2222", "kaffe_tips", {});
     const activity = deriveActivity(
       assistant([
+        {
+          type: "data-session",
+          data: { session_id: "s", completion_model: null, files: [], web_search_references: [] }
+        },
         first,
         second,
         { type: "text", text: 'Smak<inref id="bbbbbbbb">', state: "streaming" }
       ]),
       { streaming: true }
     );
-    expect(activity.sources.map((source) => source.sourceId)).toEqual([
-      "aaaaaaaa-1111",
-      "bbbbbbbb-2222"
-    ]);
+    expect(activity.steps[0]).toMatchObject({ kind: "knowledge", hits: 2 });
+    expect(activity.sources).toEqual([]);
   });
 
   it("records approvals from persisted calls and the stream's approval parts", () => {

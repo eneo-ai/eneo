@@ -71,7 +71,7 @@ const injectAssistant = {
 };
 
 describe("MessageTools knowledge notice", () => {
-  it("says no sources were found when inject-mode knowledge yielded no references", async () => {
+  it("describes an inject-mode answer with no citations", async () => {
     show({ partner: injectAssistant });
     await expect.element(page.getByRole("status")).toHaveTextContent(m.chat_no_sources_found());
     expect(page.getByRole("button", { name: new RegExp(m.references()) }).query()).toBeNull();

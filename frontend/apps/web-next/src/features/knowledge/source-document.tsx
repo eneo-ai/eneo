@@ -15,7 +15,7 @@ import { readFresh } from "@/lib/api/query";
 import { useCopy } from "@/lib/hooks/use-copy";
 import { saveUrl, toastDownloadError } from "@/features/files/signed-file-url";
 import { spaceQueryOptions, spaceRouteId, type Space } from "@/features/spaces/space";
-import { sourceReferenceText } from "@/features/widget/widget-message-context";
+import { sourceReferenceText } from "@eneo/eneo-js/chat/widget-sources";
 import { isHttpUrl, linkHost } from "@/features/widget/urls";
 import {
   collectionQueryOptions,

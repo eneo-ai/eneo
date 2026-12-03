@@ -1,3 +1,4 @@
+import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
 import { modelDisplayName } from "@/lib/models/model-display-name";
 import type { Schema } from "@/lib/api/models";
 import { citedSourceIndices } from "@/lib/chat/inref";
@@ -66,6 +67,7 @@ export type ToolCall = {
 export type ActivitySource = SourceChip & {
   /** Where the source lives: collection/website name or web host. */
   origin: string | null;
+  viaSpecialist?: string;
   /** The pages it was cited from, when the reference says ("4, 9"). */
   pageRange: string | null;
 };
@@ -257,10 +259,14 @@ function activitySources(
     answerText,
     chips.map((chip) => chip.sourceId)
   );
-  // The stream includes every retrieved source; history stores only cited ones.
-  // Number both views by first citation, while still showing retrievals when
-  // the answer has no resolved citations yet.
-  const visibleChips = citedIndices.length > 0 ? citedIndices.map((index) => chips[index]!) : chips;
+  // The v3 session envelope identifies a live answer even after streaming
+  // ends. Older histories and specialist steps can list sources without tags.
+  const live = message.parts.some((part) => part.type === "data-session");
+  const visibleChips =
+    live || citedIndices.length > 0 ? citedIndices.map((index) => chips[index]!) : chips;
+  const specialists = specialistsByReference(
+    message.parts.filter((part) => part.type === "data-consultation").map((part) => part.data)
+  );
   const byId = new Map(knowledge.map((origin) => [origin.id, origin.name]));
   const documents = new Map(
     message.parts
@@ -279,6 +285,7 @@ function activitySources(
     const snippet = chip.mcpSnippet;
     return {
       ...chip,
+      viaSpecialist: specialists.get(chip.sourceId),
       origin: knowledgeName ?? hostOf(chip.url) ?? hostOf(snippet?.uri) ?? null,
       pageRange: snippet?.pageRange ?? null
     };

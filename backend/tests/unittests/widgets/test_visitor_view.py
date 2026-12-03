@@ -466,12 +466,13 @@ def _tool_chunk_with(ref: McpToolReference) -> Completion:
 
 def _stored_session() -> SessionInDB:
     blob = _blob()
+    tool_ref_id = uuid4()
     question = Question(
         id=uuid4(),
         created_at=NOW,
         updated_at=NOW,
         question="Öppettider?",
-        answer="Vi har öppet 10–18.",
+        answer=f'Vi har öppet 10–18.<inref id="{str(blob.id)[:8]}"/><inref id="{str(tool_ref_id)[:8]}"/>',
         num_tokens_question=10,
         num_tokens_answer=5,
         context_prompt_tokens=900,
@@ -495,7 +496,7 @@ def _stored_session() -> SessionInDB:
         info_blobs=[InfoBlobInDB(**blob.model_dump(exclude={"score"}))],
         mcp_tool_references=[
             McpToolReferencePublic(
-                id=uuid4(),
+                id=tool_ref_id,
                 uri="https://casefiles.kommun.se/2026-123",
                 content=SECRET_CONTENT,
                 meta={"title": "Ärende 2026-123", "internal_id": 42},
@@ -554,7 +555,11 @@ def test_restored_messages_never_carry_internal_data(overrides):
     assert message["context_prompt_tokens"] is None
     assert message["context_completion_tokens"] is None
     assert (message["num_tokens_question"], message["num_tokens_answer"]) == (0, 0)
-    assert message["answer"] == "Vi har öppet 10–18."
+    markers = "".join(
+        f'<inref id="{ref["id"][:8]}"/>'
+        for ref in [*message["references"], *message["mcp_tool_references"]]
+    )
+    assert message["answer"] == "Vi har öppet 10–18." + markers
 
 
 def test_restored_session_with_everything_shown():
@@ -578,6 +583,7 @@ def test_a_restored_knowledge_passage_names_its_document_but_not_its_text():
     stored = _stored_session()
     question = stored.questions[0].model_copy(
         update={
+            "answer": f'10–18.<inref id="{str(passage.id)[:8]}"/>',
             "mcp_tool_references": [
                 McpToolReferencePublic(
                     id=passage.id,
@@ -587,7 +593,7 @@ def test_a_restored_knowledge_passage_names_its_document_but_not_its_text():
                     tool_call_id=passage.tool_call_id,
                     mcp_tool_name=passage.mcp_tool_name,
                 )
-            ]
+            ],
         }
     )
     session = VisitorView(_widget()).session(
@@ -807,7 +813,10 @@ def test_shown_sources_keep_citations_in_the_text():
 
 def test_hidden_sources_strip_citations_on_restore():
     session = _stored_session()
-    session.questions[0].answer = CITED_ANSWER
+    question = session.questions[0]
+    question.answer = CITED_ANSWER.replace(
+        "a5477f85", str(question.info_blobs[0].id)[:8]
+    ).replace("b3291cc0", str(question.mcp_tool_references[0].id)[:8])
 
     hidden = to_session_public(
         VisitorView(_widget(show_sources=False)).session(session)
@@ -815,7 +824,9 @@ def test_hidden_sources_strip_citations_on_restore():
     shown = to_session_public(VisitorView(_widget()).session(session))
 
     assert hidden.model_dump(mode="json")["messages"][0]["answer"] == UNCITED_ANSWER
-    assert shown.model_dump(mode="json")["messages"][0]["answer"] == CITED_ANSWER
+    assert shown.messages[0].answer == question.answer.replace(
+        '<inref id="c0ffee00"></inref>', ""
+    )
 
 
 # --- errors -----------------------------------------------------------------
@@ -915,7 +926,7 @@ def test_a_restored_knowledge_reference_names_only_the_document():
         id=uuid4(),
         created_at=NOW,
         question="Öppettider?",
-        answer="10–18.",
+        answer=f'10–18.<inref id="{str(blob.id)[:8]}"/>',
         num_tokens_question=10,
         num_tokens_answer=5,
         tenant_id=uuid4(),
@@ -997,3 +1008,27 @@ def test_a_streamed_knowledge_reference_names_only_the_document():
     assert set(reference) == set(_sse(chunk)["references"][0])
     # The pipeline's own event is not touched: persistence reads it.
     assert chunk.reference_chunks == [blob]
+
+
+@pytest.mark.parametrize("show", [False, True])
+def test_negotiated_widget_history_resolves_only_visible_complete_ids(show):
+    from eneo.questions.answer_content import PARTS_FORMAT, AnswerCitation, AnswerText
+    from eneo.sessions.session_protocol import conversation_history
+
+    session = _stored_session()
+    question = session.questions[0]
+    ref_id = question.mcp_tool_references[0].id
+    question.answer_parts = [
+        AnswerText(text="Öppet."),
+        AnswerCitation(source_id=ref_id),
+    ]
+    question.answer = f'Öppet.<inref id="{str(ref_id)[:8]}"/>'
+    view = VisitorView(_widget(show_sources=show)).session(session)
+    result = conversation_history(view, PARTS_FORMAT)
+    content = result.messages[0].answer_content
+    assert content.parts == (
+        question.answer_parts if show else [AnswerText(text="Öppet.")]
+    )
+    assert [source.id for source in content.sources] == ([ref_id] if show else [])
+    assert result.messages[0].consultations == []
+    assert SECRET_CONTENT not in result.model_dump_json()
