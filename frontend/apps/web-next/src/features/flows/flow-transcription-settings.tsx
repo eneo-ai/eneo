@@ -322,7 +322,9 @@ export function TranscriptionFields({
               inForm
             />
           </MetadataList>
-          <div className="grid gap-4 sm:grid-cols-2">
+          {/* One column, like the fields below: side by side, a field with a
+              description or a warning never lines up with one without. */}
+          <div className="flex flex-col gap-4">
             <div data-settings-field="transcription_model">
               <Selector
                 label={t("flow_editor_tools_transcription_model")}
