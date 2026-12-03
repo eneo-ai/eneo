@@ -113,6 +113,7 @@ const FLOW_TOOLS = new Set([
   "update_steps",
   "contract_from_example",
   "add_step",
+  "read_step_kinds",
   "move_step",
   "remove_step",
   "publish_flow",

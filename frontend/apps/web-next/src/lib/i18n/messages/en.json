@@ -10533,6 +10533,8 @@
   "tool_flows_update_flow_settings_done": "Updated the flow settings",
   "tool_flows_read_step_assistant": "Reading step",
   "tool_flows_read_step_assistant_done": "Read step",
+  "tool_flows_read_step_kinds": "Checking which step kinds fit",
+  "tool_flows_read_step_kinds_done": "Checked which step kinds fit",
   "tool_flows_update_step": "Updating step",
   "tool_flows_update_step_done": "Updated step",
   "tool_flows_update_steps": "Updating steps",
