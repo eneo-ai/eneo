@@ -618,7 +618,9 @@ function RoleRow({
         {groups.map((group) => {
           const count = group.permissions.filter((entry) => granted.has(entry.name)).length;
           return (
-            <li key={group.id}>
+            // flex: a pill without an icon would otherwise sit on the text baseline,
+            // lower than the pills whose first child is the icon.
+            <li key={group.id} className="flex">
               <Badge variant={count === group.permissions.length ? "secondary" : "outline"}>
                 {count === group.permissions.length ? (
                   <Check className="size-3" />
