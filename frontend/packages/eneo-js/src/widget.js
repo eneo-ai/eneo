@@ -137,14 +137,22 @@ export function createWidgetClient({ baseUrl, publicId, getToken, fetch }) {
       },
 
       /**
-       * @param {{ conversation: {id: string}; feedback: { value: -1 | 1; text?: string | null } }} params
+       * @template {import("./chat/answer-content.js").AnswerFormat | undefined} [Format=undefined]
+       * @param {{ conversation: {id: string}; feedback: { value: -1 | 1; text?: string | null }; answerFormat?:Format }} params
        */
-      leaveFeedback: async ({ conversation, feedback }) => {
-        return await client().fetch("/api/v1/widgets/{public_id}/sessions/{session_id}/feedback/", {
-          method: "post",
-          params: { path: { ...path, session_id: conversation.id } },
-          requestBody: { "application/json": feedback }
-        });
+      leaveFeedback: async ({ conversation, feedback, answerFormat }) => {
+        const session = await client().fetch(
+          "/api/v1/widgets/{public_id}/sessions/{session_id}/feedback/",
+          {
+            method: "post",
+            params: {
+              path: { ...path, session_id: conversation.id },
+              query: { answer_format: answerFormat }
+            },
+            requestBody: { "application/json": feedback }
+          }
+        );
+        return negotiatedSession(session, answerFormat);
       },
 
       /** Visitors get no token estimate; the composer simply shows nothing. */

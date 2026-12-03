@@ -254,7 +254,7 @@ Read `parts` in order. A second claim can cite the same full ID again. It adds a
 
 For the first occurrence the stream includes `source_id` and `source`. Later occurrences of that ID carry only `source_id` (the named SSE event also carries `session_id`). Source and tool activity events can arrive before an answer cites them. A widget with hidden sources receives visitor-visible text and an empty source list.
 
-In `@eneo/eneo-js` pass `answerFormat: "parts-v1"` to `conversations.ask`, listen to `callbacks.onCitation` if rendering live, and pass `{answerFormat: "parts-v1"}` as the second argument to `conversations.get`. Deploy backend support before enabling the option. The SDK rejects a mismatched opening envelope without sending the question again.
+In `@eneo/eneo-js` pass `answerFormat: "parts-v1"` to `conversations.ask`, listen to `callbacks.onCitation` if rendering live, and pass `{answerFormat: "parts-v1"}` as the second argument to `conversations.get`. The widget SDK also accepts `answerFormat` in `conversations.leaveFeedback` when you use its returned session. Deploy backend support before enabling the option. The SDK rejects a mismatched opening envelope without sending the question again.
 
 ### Streaming response (Server-Sent Events)
 
