@@ -97,20 +97,6 @@ export function TaskWorkersStatus() {
           status={state.tone}
           label={t("flows_switch_workers_state", { state: state.label })}
         />
-        {checkedAt > 0 ? (
-          <Text type="supporting">
-            {t.rich(
-              state.tone === "warning"
-                ? "flows_switch_workers_attempted_at"
-                : "flows_switch_workers_checked_at",
-              {
-                time: () => (
-                  <ClientTime value={new Date(checkedAt).toISOString()} format="relative" />
-                )
-              }
-            )}
-          </Text>
-        ) : null}
         <Button
           size="sm"
           label={t("flows_switch_workers_refresh")}
@@ -125,6 +111,22 @@ export function TaskWorkersStatus() {
           {t("refresh")}
         </Button>
         {needsSetup ? guide : null}
+        {/* The time comes last: its text changes width as it counts, and
+            nothing after it may move with it. */}
+        {checkedAt > 0 ? (
+          <Text type="supporting" className="tabular-nums">
+            {t.rich(
+              state.tone === "warning"
+                ? "flows_switch_workers_attempted_at"
+                : "flows_switch_workers_checked_at",
+              {
+                time: () => (
+                  <ClientTime value={new Date(checkedAt).toISOString()} format="relative" />
+                )
+              }
+            )}
+          </Text>
+        ) : null}
       </div>
       <Text type="supporting">
         {t("flows_switch_workers_basis")} {needsSetup ? null : guide}
