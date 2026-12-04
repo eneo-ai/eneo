@@ -1,10 +1,11 @@
 import { useTranslations } from "use-intl";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { iconUrl } from "@/components/composites/icon-field";
 import { useAppContext } from "@/components/providers/app-context";
 import { WhatsNewBanner } from "@/features/whats-new/release-banner";
 import { displayPartnerName } from "@/lib/chat/partner-name";
+import Link from "@/lib/link";
 import type { ChatPartner } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import { firstNameOf, greetingFor } from "./format";
@@ -27,11 +28,51 @@ export function BrandMark({ className }: { className?: string }) {
 }
 
 /**
+ * The specialists an assistant consults, each a link to that specialist's own
+ * chat: its icon, small, then its name. Shown only while the assistant's model
+ * can call tools, since without that it answers alone.
+ */
+function ConsultedSpecialists({ partner }: { partner: ChatPartner }) {
+  const t = useTranslations();
+  const headingId = useId();
+  const specialists = partner.specialists ?? [];
+  if (specialists.length === 0 || partner.completionModel?.supports_tool_calling !== true) {
+    return null;
+  }
+  return (
+    <div className="short:hidden flex max-w-xl flex-col items-center gap-2 pt-1.5">
+      <p id={headingId} className="text-ax-text-secondary text-sm">
+        {t("chat_start_consults")}
+      </p>
+      <ul aria-labelledby={headingId} className="flex flex-wrap justify-center gap-1.5">
+        {specialists.map((specialist) => (
+          <li key={specialist.id} className="max-w-full min-w-0">
+            <Link
+              href={specialist.href}
+              className="border-ax-border text-ax-text hover:bg-ax-muted focus-visible:outline-ring rounded-ax-element inline-flex min-h-8 max-w-full items-center gap-2 border py-1 ps-1 pe-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+            >
+              <EntityAvatar
+                id={specialist.id}
+                name={specialist.name}
+                src={iconUrl(specialist.iconId)}
+                size="sm"
+              />
+              <span className="truncate">{specialist.name}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
  * The empty conversation: a greeting (a space's own assistant, or the personal
  * chat) or the partner's name and description, and the composer, centred under
  * it (on phones and touch screens the view docks it at the bottom, where it
- * stays: decision 5). Nothing else: recent conversations and other assistants
- * are in the navigation.
+ * stays: decision 5). An assistant that consults specialists names them, as
+ * links to their own chats. Nothing else: recent conversations and other
+ * assistants are in the navigation.
  */
 export type StartHeadingLevel = 1 | 2 | 3;
 
@@ -87,6 +128,7 @@ export function StartState({
               : partner.description?.trim() ||
                 t("chat_start_ask", { name: displayPartnerName(partner, t) })}
           </p>
+          {personal ? null : <ConsultedSpecialists partner={partner} />}
         </div>
 
         {/* The one-time release notice sits above the composer, never over it. */}

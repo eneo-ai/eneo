@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { expectNoAxeViolations } from "@/test/axe";
 import { openMenuOnRelease, tap } from "@/test/menus";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
@@ -98,5 +99,88 @@ describe("AssistantsPage filter", () => {
     setViewport("tablet-portrait");
     show(3);
     expect(screen.getByRole("textbox", { name: /Filtrera/ })).toBeTruthy();
+  });
+});
+
+describe("AssistantsPage specialists", () => {
+  const models = [
+    { id: "tools", name: "gpt-tools", nickname: null, supports_tool_calling: true },
+    { id: "plain", name: "gpt-plain", nickname: null, supports_tool_calling: false }
+  ];
+  const assistant = (id: string, name: string, more: Record<string, unknown> = {}) => ({
+    type: "assistant",
+    id,
+    name,
+    description: null,
+    published: true,
+    permissions: ["read"],
+    completion_model_id: "tools",
+    specialist_ids: [],
+    updated_at: "2026-09-10T08:00:00Z",
+    ...more
+  });
+  const showSpace = (assistants: unknown[]) => {
+    state.space = makeSpace({ assistants, overrides: { completion_models: models } });
+    return renderInApp(<AssistantsPage />);
+  };
+  const cardOf = (name: string) => screen.getByRole("link", { name }).closest("li")!;
+
+  it("marks the assistant that consults specialists and names whose specialist the others are", async () => {
+    const { container } = showSpace([
+      assistant("lead", "Företagslotsen", { specialist_ids: ["bygg", "miljo"] }),
+      assistant("bygg", "Bygglov"),
+      assistant("miljo", "Miljö"),
+      assistant("alone", "Protokollstöd")
+    ]);
+    const lead = within(cardOf("Företagslotsen"));
+    expect(lead.getByText("Rådfrågar 2 specialister")).toBeTruthy();
+    // The specialists' tiles are a picture of what the token says.
+    const stack = cardOf("Företagslotsen").querySelector("[aria-hidden='true'].flex.shrink-0")!;
+    expect(stack.children).toHaveLength(2);
+    expect(within(cardOf("Bygglov")).getByText("Specialist åt Företagslotsen")).toBeTruthy();
+    expect(within(cardOf("Protokollstöd")).queryByText(/pecialist/)).toBeNull();
+    await expectNoAxeViolations(container);
+  });
+
+  it("counts the leads of a specialist that several assistants consult", () => {
+    showSpace([
+      assistant("lead", "Företagslotsen", { specialist_ids: ["bygg"] }),
+      assistant("guide", "Evenemangsguiden", { specialist_ids: ["bygg"] }),
+      assistant("bygg", "Bygglov")
+    ]);
+    expect(within(cardOf("Bygglov")).getByText("Specialist åt 2 assistenter")).toBeTruthy();
+  });
+
+  it("says nothing of specialists a model without tool calling cannot consult, except to an editor", () => {
+    const stuck = (permissions: string[]) => [
+      assistant("lead", "Tillståndsöversikt", {
+        completion_model_id: "plain",
+        specialist_ids: ["bygg"],
+        permissions
+      }),
+      assistant("bygg", "Bygglov")
+    ];
+    showSpace(stuck(["read"]));
+    expect(screen.queryByText(/pecialist/)).toBeNull();
+    cleanup();
+
+    showSpace(stuck(["read", "edit"]));
+    expect(
+      within(cardOf("Tillståndsöversikt")).getByText("Specialisterna rådfrågas inte")
+    ).toBeTruthy();
+    expect(within(cardOf("Bygglov")).queryByText(/Specialist åt/)).toBeNull();
+  });
+
+  it("says the same in a column of the list view", async () => {
+    showSpace([
+      assistant("lead", "Företagslotsen", { specialist_ids: ["bygg"] }),
+      assistant("bygg", "Bygglov")
+    ]);
+    tap(screen.getByRole("button", { name: "Lista" }));
+    const table = await screen.findByRole("table");
+    expect(within(table).getByRole("columnheader", { name: "Specialister" })).toBeTruthy();
+    const row = (name: string) => within(table).getByRole("link", { name }).closest("tr")!;
+    expect(within(row("Företagslotsen")).getByText("Rådfrågar 1 specialist")).toBeTruthy();
+    expect(within(row("Bygglov")).getByText("Specialist åt Företagslotsen")).toBeTruthy();
   });
 });

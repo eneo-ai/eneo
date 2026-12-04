@@ -5193,7 +5193,7 @@
   "chat_answer_failed_execution_limit": "Frågan nådde sin körningsgräns. Svaret bygger på de specialiststeg som hann bli klara; fäll ut stegen för att se vad som saknas.",
   "chat_answer_failed_access_changed": "Din åtkomst eller en assistents konfiguration ändrades under frågan. Ställ den igen.",
   "consultations_summary": "Visa steg · assistenter: {assistants} · frågor: {count}",
-  "consultation_question": "Fråga från orkestreraren",
+  "consultation_question": "Fråga till specialisten",
   "consultation_answer": "Specialistens svar",
   "consultation_approval": "Väntar på godkännande",
   "consultation_denied": "Åtkomst nekad",
