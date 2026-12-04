@@ -28,6 +28,28 @@ Changing a specialist's availability, model, classification or tool
 configuration during a turn can stop that turn; ask again after the
 configuration has been corrected.
 
+## See the relation in a Space
+
+In the React app (beta), a Space's **Assistants** page shows how its assistants
+relate to each other:
+
+- An assistant that consults specialists is marked **Consults N specialists**,
+  with the specialists' icons beside it.
+- A specialist is marked **Specialist for** and the assistant that consults it,
+  or the number of assistants when several do. One assistant can carry both
+  marks.
+- The list view says the same in a **Specialists** column.
+
+The marks follow what happens when you ask. A specialist you may not use is not
+counted, and an assistant whose model cannot call tools is not marked, since it
+answers on its own. Those who can edit such an assistant see **Specialists are
+not consulted** instead.
+
+A new conversation with an assistant that consults specialists names them under
+**Consults when needed**. Each name opens that specialist's own chat.
+
+The Svelte app lists the assistants without these marks.
+
 ## Read the answer and its steps
 
 The main answer is the orchestrating assistant's synthesis. In either web
