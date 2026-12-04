@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from eneo.ai_models.completion_models.completion_model import ResponseType
+from eneo.ai_models.completion_models.completion_model import Context, ResponseType
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
     FrozenSkillInstruction,
@@ -297,7 +297,7 @@ async def test_non_streaming_activates_skill_before_follow_up() -> None:
         AsyncMock(side_effect=responses),
     ) as completion_call:
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
             mcp_proxy=proxy,
@@ -350,7 +350,7 @@ async def test_non_streaming_keeps_final_request_context_usage_separate() -> Non
         AsyncMock(side_effect=[activation_response, answer_response]),
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -390,7 +390,7 @@ async def test_non_streaming_does_not_reuse_context_usage_from_an_earlier_reques
         AsyncMock(side_effect=[activation_response, answer_response]),
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -426,7 +426,7 @@ async def test_non_streaming_rejects_unadvertised_activation_with_mcp_present() 
         AsyncMock(side_effect=responses),
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=proxy,
             skill_runtime=runtime,
@@ -478,7 +478,7 @@ async def test_non_streaming_estimates_every_request_when_provider_omits_usage()
         complete,
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -520,7 +520,7 @@ async def test_non_streaming_estimates_final_reasoning_output_when_usage_is_omit
         ),
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=_always_only_runtime(),
         )
@@ -564,7 +564,7 @@ async def test_non_streaming_maps_prompt_ownership_failure_without_mutating_runt
         pytest.raises(OpenAIException) as exc_info,
     ):
         await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -602,7 +602,7 @@ async def test_non_streaming_rejects_duplicate_provider_call_ids() -> None:
         pytest.raises(OpenAIException) as exc_info,
     ):
         await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -633,7 +633,7 @@ async def test_non_streaming_existing_builtin_is_not_treated_as_unauthorized_wit
         ),
     ) as completion_call:
         await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -670,7 +670,7 @@ async def test_accepted_activation_defers_external_sibling_call() -> None:
         AsyncMock(side_effect=responses),
     ):
         await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=proxy,
             skill_runtime=runtime,
@@ -708,7 +708,7 @@ async def test_rejected_activation_keeps_external_sibling_dispatchable() -> None
         AsyncMock(side_effect=responses),
     ):
         await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=proxy,
             skill_runtime=runtime,
@@ -917,7 +917,7 @@ async def test_streaming_estimates_every_request_when_provider_omits_usage() -> 
         complete,
     ):
         prepared = await adapter.prepare_streaming(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -972,7 +972,7 @@ async def test_streaming_estimates_final_reasoning_output_when_usage_is_omitted(
         ),
     ):
         prepared = await adapter.prepare_streaming(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -1033,7 +1033,7 @@ async def test_streaming_keeps_final_request_context_usage_separate() -> None:
         ),
     ):
         prepared = await adapter.prepare_streaming(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )
@@ -1090,7 +1090,7 @@ async def test_streaming_does_not_reuse_context_usage_from_an_earlier_request() 
         ),
     ):
         prepared = await adapter.prepare_streaming(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             skill_runtime=runtime,
         )

@@ -189,22 +189,38 @@ test("cursor counts, added-row focus and question upload groups share saved-mess
   });
   const first = file("22222222-2222-4222-8222-222222222222", "Policy.pdf");
   const second = file("33333333-3333-4333-8333-333333333333", "Avtal.pdf");
-  await page.route(`**/api/v1/conversations/${SESSION}/`, (route) =>
-    reply(route, {
-      id: SESSION,
-      name: "Sparat samtal",
-      feedback: null,
-      messages: [
-        { id: "turn1", question: "Första frågan", answer: "Första svaret", files: [first] },
-        { id: "turn2", question: "Utan filer", answer: "Andra svaret", files: [] },
-        {
-          id: "turn3",
-          question: "Tredje frågan",
-          answer: "Tredje svaret",
-          files: [first, second]
-        }
-      ]
-    })
+  const answerContent = (text: string) => ({ parts: [{ type: "text", text }], sources: [] });
+  await page.route(
+    (url) =>
+      url.pathname === `/api/v1/conversations/${SESSION}/` &&
+      url.searchParams.get("answer_format") === "parts-v1",
+    (route) =>
+      reply(route, {
+        id: SESSION,
+        answer_format: "parts-v1",
+        name: "Sparat samtal",
+        feedback: null,
+        messages: [
+          {
+            id: "turn1",
+            question: "Första frågan",
+            answer_content: answerContent("Första svaret"),
+            files: [first]
+          },
+          {
+            id: "turn2",
+            question: "Utan filer",
+            answer_content: answerContent("Andra svaret"),
+            files: []
+          },
+          {
+            id: "turn3",
+            question: "Tredje frågan",
+            answer_content: answerContent("Tredje svaret"),
+            files: [first, second]
+          }
+        ]
+      })
   );
   await page.route(
     (url) => url.pathname === "/api/v1/conversations/",

@@ -6,12 +6,7 @@
   import type { EneoInrefCustomComponentProps } from "$lib/components/markdown/index.js";
   import { getMessageContext } from "../../MessageContext.svelte";
   import { getFaviconUrlService } from "$lib/features/knowledge/FaviconUrlService.svelte";
-  import {
-    citedTextDocumentReferences,
-    documentNumber,
-    mergeAdjacentCitations
-  } from "../../mcpReferenceDocs";
-  import { specialistsByReference } from "../../consultationReferences";
+  import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
   import { m } from "$lib/paraglide/messages";
   import { sanitizeWebHref } from "$lib/components/markdown/index.js";
   import SourceMetadataList from "$lib/features/knowledge/components/SourceMetadataList.svelte";
@@ -20,35 +15,11 @@
   let { token }: EneoInrefCustomComponentProps = $props();
 
   const faviconService = getFaviconUrlService();
-  const { current } = getMessageContext();
-
-  const [references, mcpToolReferences] = $derived.by(() => {
-    const message = current();
-    return [
-      message.references,
-      // Same filtered list MessageTools numbers its chips over: cited-only,
-      // in citation order; image references render as thumbnails and hold
-      // no citation number.
-      citedTextDocumentReferences(message.mcp_tool_references ?? [], message.answer ?? "")
-    ];
-  });
-
-  const reference = $derived.by(() => {
-    const idx = references.findIndex((ref) => ref.id.startsWith(token.id));
-    if (idx > -1)
-      return {
-        ...references[idx],
-        number: idx + 1
-      };
-  });
-
-  // Chips whose neighbour already cites the same document: rendering them
-  // would repeat a number without adding a source, so they fold into that
-  // neighbour and hand it their passages.
-  const citationMerge = $derived.by(() => {
-    const message = current();
-    return mergeAdjacentCitations(message.mcp_tool_references ?? [], message.answer ?? "");
-  });
+  const message = getMessageContext();
+  const hit = $derived(message.citations.find(token.id));
+  const reference = $derived(
+    hit?.source.kind === "knowledge" ? { ...hit.source.ref, number: hit.index + 1 } : undefined
+  );
 
   /** Passage separator inside the snippet modal, which renders Markdown. */
   const PASSAGE_BREAK = "\n\n---\n\n";
@@ -62,10 +33,8 @@
   };
 
   const mcpReference = $derived.by(() => {
-    if (citationMerge.suppressed.has(token.id)) return;
-    const idx = mcpToolReferences.findIndex((ref) => ref.id.startsWith(token.id));
-    if (idx > -1) {
-      const ref = mcpToolReferences[idx];
+    if (hit?.source.kind === "mcp") {
+      const ref = hit.source.ref;
       const meta = (ref.meta ?? {}) as MetaBag;
       const sourceType = meta.sourceType;
       const title = meta.title ?? hostFromUri(ref.uri);
@@ -74,7 +43,7 @@
       const labelText = section ? `${title} → ${section}` : title;
       // The snippet carries this passage plus any the folded-away chips beside
       // it would have shown, so collapsing them costs the reader nothing.
-      const passages = [ref, ...(citationMerge.absorbedBy.get(token.id) ?? [])]
+      const passages = [ref, ...(message.citations.absorbedBy.get(token.id) ?? [])]
         .map((passage) => passage.content)
         .filter((content): content is string => !!content);
       return {
@@ -87,10 +56,8 @@
         pageRange,
         section,
         source_metadata: meta.source_metadata,
-        viaSpecialist: specialistsByReference(current().consultations).get(ref.id) ?? null,
-        // Number by DOCUMENT, matching the deduped chip list in
-        // MessageTools: passages from the same document share one number.
-        number: documentNumber(mcpToolReferences, ref)
+        viaSpecialist: specialistsByReference(message.current().consultations).get(ref.id) ?? null,
+        number: hit.index + 1
       };
     }
   });
@@ -173,15 +140,14 @@
             href={mcpReference.uri}
             target="_blank"
             rel="noreferrer"
-            class="hover:bg-secondary border-default !m-0 inline-block items-center overflow-clip rounded-lg border align-middle"
-            aria-label="{m.favicon_for()} {mcpReference.uri}"
+            class={["reference", token.level]}
           >
-            <span
-              class="favicon-bg !m-0 inline-block h-7 w-7 align-middle"
+            <i
+              class="favicon-bg inline-block h-4 w-4 align-middle"
               style:background-image="url({faviconService.getFavicon(mcpReference.uri)})"
-              role="img"
-              aria-label="{m.favicon_for()} {mcpReference.uri}"
-            ></span>
+              aria-hidden="true"
+            ></i>
+            {@render label(mcpReference.number, mcpReference.title)}
           </a>
           <!-- eslint-enable svelte/no-navigation-without-resolve -->
         {/snippet}

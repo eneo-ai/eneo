@@ -132,6 +132,11 @@ class ServiceRun(BaseModel):
 
 
 class DatastoreResult(BaseModel):
+    # The identities used in the model prompt for this retrieval. A specialist
+    # captures its own copy of a document, while the parent cites the blob.
+    citation_ids: dict[UUID, UUID] = Field(
+        default_factory=dict[UUID, UUID], exclude=True
+    )
     chunks: list[InfoBlobChunkInDBWithScore]
     no_duplicate_chunks: list[InfoBlobChunkInDBWithScore]
     info_blobs: list[InfoBlobInDBWithScore]

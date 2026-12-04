@@ -123,6 +123,7 @@ export function activityPill(page: Page) {
 }
 
 /** What a model that reasons and cites knowledge adds to an answer's stream. */
+const ACTIVITY_SOURCE = "eeeee001-0000-4000-8000-000000000001";
 const ANSWER_ACTIVITY = [
   { type: "reasoning-start", id: "e2e-reasoning" },
   {
@@ -133,7 +134,7 @@ const ANSWER_ACTIVITY = [
   { type: "reasoning-end", id: "e2e-reasoning" },
   {
     type: "source-document",
-    sourceId: "e2e-source",
+    sourceId: ACTIVITY_SOURCE,
     mediaType: "text/plain",
     title: "E2E-källa",
     providerMetadata: { eneo: { metadata: { url: "https://example.org/e2e-kalla" } } }
@@ -157,6 +158,19 @@ export async function addActivityToAnswers(page: Page) {
       answerStart === -1 ? events.length : answerStart,
       0,
       ...ANSWER_ACTIVITY.map((chunk) => `data: ${JSON.stringify(chunk)}`)
+    );
+    const finish = events.findIndex((event) => /"type":\s*"finish"/.test(event));
+    if (finish < 0) throw new Error("Missing finish in the test answer stream");
+    events.splice(
+      finish,
+      0,
+      `data: ${JSON.stringify({
+        type: "data-citation",
+        data: {
+          source_id: ACTIVITY_SOURCE,
+          source: { id: ACTIVITY_SOURCE, kind: "knowledge", title: "E2E-källa" }
+        }
+      })}`
     );
     const headers = response.headers();
     await route.fulfill({

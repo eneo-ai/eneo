@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Schema } from "@/lib/api/models";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
-import { SourceList } from "./activity-sources";
+import { deriveActivity } from "./activity";
+import { SourceList, sourceAnchorId } from "./activity-sources";
 import { mergeSources } from "./message-parts";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
@@ -27,10 +28,22 @@ function documentSources(url: string | null = null) {
         eneo: { id: "blob-1", metadata: { title: "Upphandlingspolicy.pdf", url } }
       }
     }
-  ]).map((source) => ({ ...source, origin: "Upphandling", pageRange: null }));
+  ]).map((source, index) => ({
+    ...source,
+    captureIndex: index,
+    documentIndex: index,
+    origin: "Upphandling",
+    pageRange: null
+  }));
 }
 
 describe("source list", () => {
+  it("names the specialist next to its cited document", () => {
+    const sources = documentSources().map((source) => ({ ...source, viaSpecialist: "IT-drift" }));
+    renderInApp(<SourceList messageId="answer-doc" sources={sources} />);
+    expect(screen.getByText(/via IT-drift/)).toBeTruthy();
+  });
+
   it.each([true, false])(
     "opens a cited knowledge document's text, with its original only when kept: %s",
     async (originalAvailable) => {
@@ -87,7 +100,13 @@ describe("source list", () => {
             meta: { sourceType, title: "Web source" }
           }
         ]
-      ).map((source) => ({ ...source, origin: null, pageRange: null }));
+      ).map((source, index) => ({
+        ...source,
+        captureIndex: index,
+        documentIndex: index,
+        origin: null,
+        pageRange: null
+      }));
       renderInApp(<SourceList messageId="answer-web" sources={sources} />);
       const link = screen.getByRole("link", { name: /Web source/ });
       expect(link.getAttribute("href")).toBe("https://example.com/source");
@@ -109,7 +128,13 @@ describe("source list", () => {
           meta: { sourceType: "web-search", title: "Web source" }
         }
       ]
-    ).map((source) => ({ ...source, origin: null, pageRange: null }));
+    ).map((source, index) => ({
+      ...source,
+      captureIndex: index,
+      documentIndex: index,
+      origin: null,
+      pageRange: null
+    }));
     renderInApp(<SourceList messageId="answer-web" sources={sources} />);
     expect(screen.queryByRole("link")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Web source" }));
@@ -130,17 +155,18 @@ describe("source list", () => {
       content: `Title: kaffe_tips\ndocument_id: document-1\n\n${passage}`,
       meta: { title: "kaffe_tips", info_blob_id: "document-1" }
     }));
-    const sources = mergeSources([], [], references).map((source) => ({
-      ...source,
-      origin: null,
-      pageRange: null
-    }));
-
+    const { sources } = deriveActivity({
+      id: "answer-1",
+      role: "assistant",
+      parts: [],
+      metadata: { mcpToolReferences: references }
+    });
     renderInApp(<SourceList messageId="answer-1" sources={sources} />);
 
     const cards = screen.getAllByRole("listitem");
-    expect(cards).toHaveLength(3);
-    for (const [index, card] of cards.entries()) {
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    for (const index of passages.keys()) {
       expect(
         within(card).getByText(`Utdrag ${index + 1}`, { selector: "span:not(.sr-only)" })
       ).toBeTruthy();
@@ -151,7 +177,8 @@ describe("source list", () => {
     }
     await expectNoAxeViolations(document.body);
 
-    const trigger = within(cards[1]!).getByRole("button", { name: "kaffe_tips Utdrag 2" });
+    const citedPassage = document.getElementById(sourceAnchorId("answer-1", 2))!;
+    const trigger = within(citedPassage).getByRole("button", { name: "kaffe_tips Utdrag 2" });
     trigger.focus();
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "kaffe_tips · Utdrag 2" });

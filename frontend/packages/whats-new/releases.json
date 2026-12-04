@@ -163,6 +163,20 @@
           }
         },
         {
+          "id": "assistant-inline-source-links",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": { "anyOf": ["personal_chat", "assistants", "group_chats"] },
+          "title": {
+            "en": "Follow a source from the claim it supports",
+            "sv": "Öppna källan vid påståendet den stöder"
+          },
+          "body": {
+            "en": "New assistant answers keep their source links when the model wraps the claim in a citation. In either chat, the source list names the specialist that supplied a citation.",
+            "sv": "Nya assistentsvar behåller källhänvisningen även när modellen omsluter påståendet med en referenstagg. I båda chattgränssnitten visar källistan vilken specialist som bidrog med källan."
+          }
+        },
+        {
           "id": "conversation-names-follow-retention",
           "type": "improved",
           "area": "chat",

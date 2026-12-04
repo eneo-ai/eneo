@@ -88,7 +88,7 @@
         "bits-ui": "^2.18.1",
         "clsx": "^2.1.1",
         "docx-preview": "^0.4.1",
-        "dompurify": "^3.4.17",
+        "dompurify": "^3.5.0",
         "driver.js": "^1.8.0",
         "echarts": "^6.1.0",
         "esbuild": "^0.28.1",
@@ -225,6 +225,7 @@
       "version": "1.23.0",
       "dependencies": {
         "altcha": "3.3.0",
+        "marked": "^15.0.8",
       },
       "devDependencies": {
         "@eslint/js": "^9.39.4",
@@ -1890,7 +1891,7 @@
 
     "dom-accessibility-api": ["dom-accessibility-api@0.7.1", "", {}, "sha512-vdnCeZD+3wZ+8h8xXL/ZtBlvvoobOFyPzSiIfO6sGOZDqjFx4aLMAjZhl4rawj5xYz3UwP6Tgvyh0iH4IOCVnQ=="],
 
-    "dompurify": ["dompurify@3.4.17", "", { "optionalDependencies": { "@types/trusted-types": "^2.0.7" } }, "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w=="],
+    "dompurify": ["dompurify@3.5.0", "", { "optionalDependencies": { "@types/trusted-types": "^2.0.7" } }, "sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw=="],
 
     "driver.js": ["driver.js@1.9.0", "", {}, "sha512-+YWVdNVUrY1/2spszQshohWYY4soIjNBnMFS6lfmousT8igos2lmswhlqyuuNMhr+qbV0EjJ+L6i2FECPr6Ygg=="],
 

@@ -1,3 +1,4 @@
+import { PARTS_FORMAT } from "@eneo/eneo-js/chat/answer-content";
 import { EventSource } from "eventsource";
 export type ApiEventSource = {
   readonly readyState: number;
@@ -8,7 +9,7 @@ export type ApiEventSource = {
 import { getSessionSignal, handleRefusal, prepareBrowserRequest } from "./refusal";
 
 export const API_BASE = "";
-export const CHAT_API = "/api/v1/conversations/?version=3";
+export const CHAT_API = "/api/v1/conversations/?version=3&answer_format=" + PARTS_FORMAT;
 export const JOB_EVENTS_PATH = "/api/v1/jobs/events/";
 
 // Login discovery is public, so it has no authenticated session generation.

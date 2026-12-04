@@ -1,3 +1,4 @@
+import { negotiatedSession } from "./chat/answer-content.js";
 /**
  * Client for the anonymous widget surface (`/api/v1/widgets/{public_id}/…`).
  *
@@ -92,18 +93,20 @@ export function createWidgetClient({ baseUrl, publicId, getToken, fetch }) {
 
     conversations: {
       /**
+       * @template {import("./chat/answer-content.js").AnswerFormat | undefined} [Format=undefined]
        * @param {Object} params
+       * @param {Format} [params.answerFormat]
        * @param {{id: string | null}} [params.conversation]
        * @param {string} params.question
        * @param {AbortController} [params.abortController]
-       * @param {import("./endpoints/conversation-stream.js").ConversationStreamCallbacks} [params.callbacks]
+       * @param {import("./endpoints/conversation-stream.js").ConversationStreamCallbacks<NoInfer<Format>>} [params.callbacks]
        */
-      ask: async ({ conversation, question, abortController, callbacks }) => {
+      ask: async ({ conversation, question, abortController, callbacks, answerFormat }) => {
         return await readConversationStream(
           client(),
           "/api/v1/widgets/{public_id}/ask/",
           {
-            params: { path },
+            params: { path, query: { answer_format: answerFormat } },
             requestBody: {
               "application/json": {
                 question,
@@ -112,31 +115,44 @@ export function createWidgetClient({ baseUrl, publicId, getToken, fetch }) {
             }
           },
           callbacks,
-          abortController
+          abortController,
+          answerFormat
         );
       },
 
       /**
+       * @template {import("./chat/answer-content.js").AnswerFormat | undefined} [Format=undefined]
        * @param {{id: string}} conversation
-       * @returns {Promise<import("./types/resources").Conversation>}
+       * @param {{answerFormat?: Format}} [options]
        */
-      get: async (conversation) => {
+      get: async (conversation, options) => {
         const res = await client().fetch("/api/v1/widgets/{public_id}/sessions/{session_id}/", {
           method: "get",
-          params: { path: { ...path, session_id: conversation.id } }
+          params: {
+            path: { ...path, session_id: conversation.id },
+            query: { answer_format: options?.answerFormat }
+          }
         });
-        return /** @type {import("./types/resources").Conversation} */ (res);
+        return negotiatedSession(res, options?.answerFormat);
       },
 
       /**
-       * @param {{ conversation: {id: string}; feedback: { value: -1 | 1; text?: string | null } }} params
+       * @template {import("./chat/answer-content.js").AnswerFormat | undefined} [Format=undefined]
+       * @param {{ conversation: {id: string}; feedback: { value: -1 | 1; text?: string | null }; answerFormat?:Format }} params
        */
-      leaveFeedback: async ({ conversation, feedback }) => {
-        return await client().fetch("/api/v1/widgets/{public_id}/sessions/{session_id}/feedback/", {
-          method: "post",
-          params: { path: { ...path, session_id: conversation.id } },
-          requestBody: { "application/json": feedback }
-        });
+      leaveFeedback: async ({ conversation, feedback, answerFormat }) => {
+        const session = await client().fetch(
+          "/api/v1/widgets/{public_id}/sessions/{session_id}/feedback/",
+          {
+            method: "post",
+            params: {
+              path: { ...path, session_id: conversation.id },
+              query: { answer_format: answerFormat }
+            },
+            requestBody: { "application/json": feedback }
+          }
+        );
+        return negotiatedSession(session, answerFormat);
       },
 
       /** Visitors get no token estimate; the composer simply shows nothing. */

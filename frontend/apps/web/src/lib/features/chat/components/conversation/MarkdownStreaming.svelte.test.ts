@@ -32,37 +32,39 @@ describe("Markdown while streaming", () => {
 
   it("remounts a citation renderer when the reference at a position changes", async () => {
     const { container, rerender } = render(Markdown, {
-      source: 'Se <inref id="doc-a"/> för mer',
+      source: 'Se <inref id="aaaaaaaa"/> för mer',
       customRenderers: { inref: InrefProbe }
     });
     const probe = () => container.querySelector("[data-inref-probe]") as HTMLElement;
     const initial = probe();
-    expect(initial.dataset.mounted).toBe("doc-a");
+    expect(initial.dataset.mounted).toBe("aaaaaaaa");
 
     // Streaming more text keeps the very same renderer element, not a remount.
-    await rerender({ source: 'Se <inref id="doc-a"/> för mer information.' });
+    await rerender({ source: 'Se <inref id="aaaaaaaa"/> för mer information.' });
     expect(probe()).toBe(initial);
-    expect(probe().dataset.mounted).toBe("doc-a");
+    expect(probe().dataset.mounted).toBe("aaaaaaaa");
 
     // Another conversation's answer at the same position gets a fresh one.
-    await rerender({ source: 'Se <inref id="doc-b"/> för mer' });
-    expect(probe().dataset.current).toBe("doc-b");
-    expect(probe().dataset.mounted).toBe("doc-b");
+    await rerender({ source: 'Se <inref id="bbbbbbbb"/> för mer' });
+    expect(probe().dataset.current).toBe("bbbbbbbb");
+    expect(probe().dataset.mounted).toBe("bbbbbbbb");
   });
 
   it("keeps its extensions private to the component instead of the global marked", async () => {
     for (let i = 0; i < 25; i++) {
-      render(Markdown, { source: `Message ${i} with <inref id="ref-${i}"/>` });
+      render(Markdown, {
+        source: `Message ${i} with <inref id="${i.toString(16).padStart(8, "0")}"/>`
+      });
     }
     // The global instance never receives the eneo extensions (or grows per mount).
     expect(marked.defaults.extensions ?? null).toBeNull();
-    expect(JSON.stringify(marked.lexer('Text <inref id="doc-z"/>'))).not.toContain("eneoInref");
+    expect(JSON.stringify(marked.lexer('Text <inref id="ffffffff"/>'))).not.toContain("eneoInref");
     // ...while the component still recognises citations.
     const { container } = render(Markdown, {
-      source: 'Text <inref id="doc-z"/>',
+      source: 'Text <inref id="ffffffff"/>',
       customRenderers: { inref: InrefProbe }
     });
     const probe = container.querySelector("[data-inref-probe]") as HTMLElement | null;
-    expect(probe?.dataset.current).toBe("doc-z");
+    expect(probe?.dataset.current).toBe("ffffffff");
   });
 });

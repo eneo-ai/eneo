@@ -9,10 +9,17 @@ from eneo.ai_models.completion_models.completion_model import CompletionModelPub
 from eneo.files.file_models import FilePublic
 from eneo.info_blobs.info_blob import InfoBlobAskAssistantPublic
 from eneo.main.models import DateTimeModelMixin, InDB
+from eneo.questions.answer_content import (
+    AnswerContent,
+    CitationEvent,
+    PartsFormat,
+)
 from eneo.questions.question import (
     ConsultationInfo,
+    ConsultationParts,
     McpToolReferencePublic,
     Message,
+    MessageParts,
     Question,
     ToolCallInfo,
     UseTools,
@@ -70,9 +77,17 @@ class SessionMetadataPublic(SessionUpdateRequest, DateTimeModelMixin):
     pass
 
 
-class SessionPublic(SessionMetadataPublic):
-    messages: list[Message]
+class SessionDetails(SessionMetadataPublic):
     feedback: Optional[SessionFeedback] = None
+
+
+class SessionPublic(SessionDetails):
+    messages: list[Message]
+
+
+class SessionParts(SessionDetails):
+    answer_format: PartsFormat
+    messages: list[MessageParts]
 
 
 class SessionId(SessionUpdateRequest, DateTimeModelMixin):
@@ -87,7 +102,7 @@ class GroupChatInfo(BaseModel):
     show_response_label: bool
 
 
-class AskChatResponse(BaseModel):
+class AskChatDetails(BaseModel):
     id: Optional[UUID] = None
     # The protocol helper has always passed these along with the computed
     # pricing-gated completion model, but Pydantic silently dropped them while
@@ -98,15 +113,24 @@ class AskChatResponse(BaseModel):
     completion_model: Optional[CompletionModelPublic] = None
     session_id: UUID
     question: str
-    answer: str
     files: list[FilePublic]
     generated_files: list[FilePublic]
     references: list[InfoBlobAskAssistantPublic]
     tools: UseTools
+    mcp_tool_references: list[McpToolReferencePublic] = []
+
+
+class AskChatResponse(AskChatDetails):
+    answer: str
     consultations: list[ConsultationInfo] = Field(
         default_factory=list[ConsultationInfo]
     )
-    mcp_tool_references: list[McpToolReferencePublic] = []
+
+
+class AskChatParts(AskChatDetails):
+    answer_format: PartsFormat
+    answer_content: AnswerContent
+    consultations: list[ConsultationParts]
 
 
 class AskResponse(AskChatResponse):
@@ -132,6 +156,10 @@ class SSEBase(BaseModel):
     session_id: UUID
 
 
+class SSECitation(SSEBase, CitationEvent):
+    pass
+
+
 class SSEText(SSEBase):
     answer: str
     references: list[InfoBlobAskAssistantPublic]
@@ -153,6 +181,11 @@ class SSEFiles(SSEBase):
 class SSEConsultation(SSEBase):
     eneo_event_type: EneoEventType = EneoEventType.CONSULTATION
     consultations: list[ConsultationInfo]
+
+
+class SSEConsultationParts(SSEBase):
+    eneo_event_type: EneoEventType = EneoEventType.CONSULTATION
+    consultations: list[ConsultationParts]
 
 
 class SSEToolCall(SSEBase):
@@ -309,7 +342,10 @@ class ToolApprovalResponse(BaseModel):
 
 
 # Add the SSE models here in order to include them in the openapi schema
-SSE_MODELS = [
+SSE_MODELS: list[type[BaseModel]] = [
+    AskChatParts,
+    SSECitation,
+    SSEConsultationParts,
     SSEConsultation,
     SSEText,
     SSEReasoning,

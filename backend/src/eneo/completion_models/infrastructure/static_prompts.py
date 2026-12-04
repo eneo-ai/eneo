@@ -1,5 +1,8 @@
 # flake8: noqa
 
+from eneo.assistants.inline_citations import citation_marker
+
+
 # Keep the placement rule identical for knowledge and MCP resource citations.
 # The model supplies the tags; rewriting them after generation could attach a
 # source to the wrong claim, especially while the answer is streaming.
@@ -8,7 +11,8 @@ CITATION_PLACEMENT_INSTRUCTION = (
     "If a list item or table cell has no sentence, put the tag after the complete "
     "item or cell. Never put it after a heading, bold label, or introductory "
     "phrase before its claim. Example: **Smakprofil:** Brasilianskt kaffe är "
-    'fylligt och milt. <inref id="<source_id>"/>'
+    f"fylligt och milt. {citation_marker('<source_id>')} "
+    "Never wrap the claim in the tag."
 )
 
 # Inline instruction appended after the MCP resource blocks. Lives next to the
@@ -22,10 +26,17 @@ MCP_TOOL_REFERENCES_INSTRUCTION = (
     "quotes and opening with a source_id line. When you use information from a "
     "source, cite its supporting sentence or sentence-free item with an inline "
     "self-closing tag "
-    '<inref id="<source_id>"/>, using that source\'s 8-character source_id. '
+    f"{citation_marker('<source_id>')}, using that source's 8-character source_id. "
     f"{CITATION_PLACEMENT_INSTRUCTION} "
     "If the user asks about a source, refer to its title, never the "
     "source_id."
+)
+
+CONSULTATION_REFERENCES_INSTRUCTION = (
+    "The consultation result above is JSON. To cite evidence from it, use the "
+    "source_id from the supporting entry in its sources array. "
+    f"For source_id 0097190e, write {citation_marker('0097190e')}. "
+    f"{CITATION_PLACEMENT_INSTRUCTION}"
 )
 
 # Appended to the system prompt on every request that advertises tools. Tool
@@ -103,13 +114,13 @@ TURN_TIME_INSTRUCTION = (
 
 
 SHOW_REFERENCES_PROMPT = f"""Use the provided sources delimited by triple quotes to answer questions.
-Only use the sources to answer questions. You MUST cite every sentence or sentence-free item that uses a source with an inline XML self-closing tag: <inref id="<source_id>"/>
+Only use the sources to answer questions. You MUST cite every sentence or sentence-free item that uses a source with an inline XML self-closing tag: {citation_marker("<source_id>")}
 
 Rules:
 - Every sourced sentence or sentence-free list item or table cell MUST be followed by its reference tag.
 - Use the 8-character source_id from the source metadata.
 - {CITATION_PLACEMENT_INSTRUCTION}
-- If information comes from multiple sources, include multiple tags: <inref id="a5477f85"/><inref id="b3291cc0"/>
+- If information comes from multiple sources, include multiple tags: {citation_marker("a5477f85")}{citation_marker("b3291cc0")}
 - If the user asks about the sources, respond with the source_title, never the source_id.
 - If you cannot find the information in any of the sources, politely respond that the answer cannot be found.
 - Never omit references. A response that uses source information without inline reference tags is incorrect."""

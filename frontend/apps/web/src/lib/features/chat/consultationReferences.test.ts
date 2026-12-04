@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { specialistsByReference } from "./consultationReferences";
+import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
 
 describe("specialistsByReference", () => {
   it("names the specialist whose consultation holds each reference", () => {
@@ -13,13 +13,13 @@ describe("specialistsByReference", () => {
     expect(map.has("own-search")).toBe(false);
   });
 
-  it("keeps the first specialist when two consultations share a reference", () => {
+  it("omits an ambiguous origin when two consultations share a reference", () => {
     const map = specialistsByReference([
       { assistant_name: "Coffee", references: [{ id: "shared" }] },
       { assistant_name: "Outdoors", references: [{ id: "shared" }] }
     ]);
 
-    expect(map.get("shared")).toBe("Coffee");
+    expect(map.has("shared")).toBe(false);
   });
 
   it("is empty for answers without consultations", () => {

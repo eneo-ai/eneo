@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sourceIndex } from "@eneo/eneo-js/chat/citation-markers";
   import type { EneoInrefToken } from "../CustomComponents";
   import { getReferenceContext } from "../ReferenceContext.js";
   import { sanitizeWebHref } from "../sanitizeUrl.js";
@@ -16,7 +17,10 @@
   const reference = $derived.by(() => {
     // Only do this when not handled by custom element
     if (CustomRenderer) return;
-    const idx = references.current.findIndex((ref) => ref.id.startsWith(token.id));
+    const idx = sourceIndex(
+      token.id,
+      references.current.map((ref) => ref.id)
+    );
     if (idx > -1)
       return {
         ...references.current[idx],

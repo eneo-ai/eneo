@@ -1,0 +1,342 @@
+{
+  "id": "abcde123-3333-3333-3333-333333333333",
+  "title": "Reference title",
+  "cases": [
+    {
+      "name": "mixed",
+      "provider": "<inref id=\"abcde123\">Styrdokumentet</inref> gäller.<inref id=\"abcde123\"/> `<inref id=\"abcde123\"/>`<inref id=\"ffffffff\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Styrdokumentet"
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        },
+        {
+          "type": "text",
+          "text": " gäller."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        },
+        {
+          "type": "text",
+          "text": " `<inref id=\"abcde123\"/>`"
+        }
+      ]
+    },
+    {
+      "name": "wrapped-markdown",
+      "provider": "<inref id=\"abcde123\">**First.**</inref> Next.",
+      "parts": [
+        {
+          "type": "text",
+          "text": "**First.**"
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        },
+        {
+          "type": "text",
+          "text": " Next."
+        }
+      ]
+    },
+    {
+      "name": "empty-and-repeated",
+      "provider": "<inref id=\"abcde123\"></inref><inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "space-before-slash",
+      "provider": "<inref id=\"ABCDE123\" />",
+      "parts": [
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "unclosed",
+      "provider": "<inref id=\"abcde123\">unfinished claim.",
+      "parts": [
+        {
+          "type": "text",
+          "text": "unfinished claim."
+        }
+      ]
+    },
+    {
+      "name": "orphan-closer",
+      "provider": "Lost closer.</inref>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Lost closer."
+        }
+      ]
+    },
+    {
+      "name": "unknown",
+      "provider": "<inref id=\"deadbeef\">unknown.</inref>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "unknown."
+        }
+      ]
+    },
+    {
+      "name": "nested",
+      "provider": "<inref id=\"abcde123\">outer <inref id=\"deadbeef\">inner</inref>.</inref>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "outer inner."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "ordinary-arithmetic",
+      "provider": "<inference and 5 < 6",
+      "parts": [
+        {
+          "type": "text",
+          "text": "<inference and 5 < 6"
+        }
+      ]
+    },
+    {
+      "name": "inline-code",
+      "provider": "`<inref id=\"abcde123\">x</inref>`",
+      "parts": [
+        {
+          "type": "text",
+          "text": "`<inref id=\"abcde123\">x</inref>`"
+        }
+      ]
+    },
+    {
+      "name": "tilde-fence",
+      "provider": "~~~xml\n<inref id=\"abcde123\"/>\n~~~\n",
+      "parts": [
+        {
+          "type": "text",
+          "text": "~~~xml\n<inref id=\"abcde123\"/>\n~~~\n"
+        }
+      ]
+    },
+    {
+      "name": "long-fence",
+      "provider": "````xml\n```\n<inref id=\"abcde123\">x</inref>\n````\n<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "````xml\n```\n<inref id=\"abcde123\">x</inref>\n````\n"
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "false-closing-fence",
+      "provider": "~~~xml\n~~~still code\n<inref id=\"abcde123\">x</inref>\n~~~  \n<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "~~~xml\n~~~still code\n<inref id=\"abcde123\">x</inref>\n~~~  \n"
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "blank-after-unmatched-backtick",
+      "provider": "An unmatched ` in another paragraph.\n\n<inref id=\"abcde123\">x</inref>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "An unmatched ` in another paragraph.\n\nx"
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "indented-list-item",
+      "provider": "- Parent\n    - <inref id=\"abcde123\">Child.</inref>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "- Parent\n    - Child."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "unrelated-unfinished-html",
+      "provider": "plain <inref id=\"xyz",
+      "parts": [
+        {
+          "type": "text",
+          "text": "plain <inref id=\"xyz"
+        }
+      ]
+    },
+    {
+      "name": "indented-code",
+      "provider": "    <inref id=\"abcde123\">x</inref>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "    <inref id=\"abcde123\">x</inref>"
+        }
+      ]
+    },
+    {
+      "name": "partial-marker",
+      "provider": "one <inref id=\"abc",
+      "parts": [
+        {
+          "type": "text",
+          "text": "one "
+        }
+      ]
+    },
+    {
+      "name": "quoted-fenced-code",
+      "provider": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "quoted-fence-ends-with-container",
+      "provider": "> > ~~~\n> > <inref id=\"abcde123\"/>\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "> > ~~~\n> > <inref id=\"abcde123\"/>\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "literal-backtick-before-claim",
+      "provider": "A literal ` in prose. Policy.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "A literal ` in prose. Policy."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "unmatched-before-real-code",
+      "provider": "A ` then ``<inref id=\"abcde123\"/>``.\nPolicy.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "A ` then ``<inref id=\"abcde123\"/>``.\nPolicy."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "multiline-inline-code",
+      "provider": "Before `<inref id=\"abcde123\"/>\nword` after.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Before `<inref id=\"abcde123\"/>\nword` after."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "quoted-code-without-citation",
+      "provider": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~",
+      "parts": [
+        {
+          "type": "text",
+          "text": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~"
+        }
+      ]
+    },
+    {
+      "name": "fence-in-list",
+      "provider": "- ~~~xml\n  <inref id=\"abcde123\"/>\n  ~~~\n\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "- ~~~xml\n  <inref id=\"abcde123\"/>\n  ~~~\n\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "fence-ends-with-list",
+      "provider": "10. ~~~xml\n    <inref id=\"abcde123\"/>\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "10. ~~~xml\n    <inref id=\"abcde123\"/>\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    }
+  ]
+}

@@ -72,6 +72,7 @@ from eneo.mcp_servers.infrastructure.tool_approval import (
     ToolApprovalDecision,
     get_approval_manager,
 )
+from eneo.questions.answer_content import PartsFormat
 from eneo.questions.question import MessageFeedback
 from eneo.redis.rate_limit import (
     RateLimitConfig,
@@ -86,24 +87,17 @@ from eneo.server.exception_handlers import extract_request_id
 from eneo.server.protocol import responses
 from eneo.server.protocol.downloads import content_disposition_header
 from eneo.sessions.session import (
+    SSE_MODELS,
+    AskChatParts,
+    AskChatResponse,
     DocumentExportRequest,
     DocumentVersionCreate,
     SessionFeedback,
     SessionInDB,
     SessionMetadataPublic,
+    SessionParts,
     SessionPublic,
     SessionUpdate,
-    SSEConsultation,
-    SSEError,
-    SSEFiles,
-    SSEFirstChunk,
-    SSEReasoning,
-    SSEText,
-    SSETokenUsage,
-    SSEToolApprovalRequired,
-    SSEToolApprovalTimeout,
-    SSEToolCall,
-    SSEToolCallDelta,
     ToolApprovalResponse,
     ToolCallResultPublic,
     ViewToolCallRequest,
@@ -111,6 +105,7 @@ from eneo.sessions.session import (
     ViewToolCallText,
 )
 from eneo.sessions.session_protocol import (
+    conversation_history,
     to_session_metadata_paginated_response,
     to_session_public,
 )
@@ -363,22 +358,11 @@ async def _authorized_session(container: Container, session_id: UUID) -> Session
 
 @router.post(
     "/",
+    response_model=AskChatResponse | AskChatParts,
     description="Chat with an assistant or group chat; starts or continues a conversation and streams the response as Server-Sent Events when stream is true.",
     responses=responses.streaming_response(
         response_codes=[400, 403, 404],
-        models=[
-            SSEText,
-            SSEReasoning,
-            SSEToolCall,
-            SSEToolCallDelta,
-            SSEToolApprovalRequired,
-            SSEToolApprovalTimeout,
-            SSEFiles,
-            SSETokenUsage,
-            SSEFirstChunk,
-            SSEError,
-            SSEConsultation,
-        ],
+        models=SSE_MODELS,
     ),
 )
 @endpoint_access(
@@ -390,6 +374,7 @@ async def chat(
     request: ConversationRequest,
     http_request: Request,
     version: Annotated[int, Query(ge=1, le=3)] = 1,
+    answer_format: PartsFormat | None = None,
     container: Container = Depends(
         get_container(with_user=True, with_transaction=False)  # pyright: ignore[reportCallInDefaultInitializer]  # FastAPI DI; evaluated at request time
     ),
@@ -447,6 +432,7 @@ async def chat(
         # Use the dedicated ConversationService to handle routing logic.
         # version=3 only changes the stream framing; retrieval and generation
         # behave exactly like version=2.
+        generation_version = 2 if version == 3 else version
         conversation_service = container.conversation_service()
         response = await conversation_service.ask_conversation(
             question=request.question,
@@ -456,7 +442,7 @@ async def chat(
             file_ids=file_ids,
             stream=request.stream,
             tool_assistant_id=tool_assistant_id,
-            version=version,
+            version=generation_version,
             require_tool_approval=request.require_tool_approval,
             disabled_mcp_server_ids=request.disabled_mcp_server_ids,
             disabled_capabilities=request.disabled_capabilities,
@@ -464,12 +450,16 @@ async def chat(
 
     if version == 3 and request.stream:
         return to_ui_message_stream_response(
-            response=response, base_url=str(http_request.base_url)
+            response=response,
+            base_url=str(http_request.base_url),
+            answer_format=answer_format,
         )
 
     return await to_conversation_response(
         response=response,
         stream=request.stream,
+        version=generation_version,
+        answer_format=answer_format,
         show_pricing=container.user().can_view_model_pricing,
     )
 
@@ -736,7 +726,7 @@ async def list_recent_conversations(
 
 @router.get(
     "/{session_id}/",
-    response_model=SessionPublic,
+    response_model=SessionPublic | SessionParts,
     responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
@@ -750,11 +740,12 @@ async def get_conversation(
         UUID, Path(description="The UUID of the conversation/session")
     ],
     container: Annotated[Container, Depends(get_container(with_user=True))],  # pyright: ignore[reportCallInDefaultInitializer]  # FastAPI DI; evaluated at request time
+    answer_format: PartsFormat | None = None,
 ):
     """Gets a specific conversation by its session ID"""
     session = await _authorized_session(container, session_id)
 
-    return to_session_public(session)
+    return conversation_history(session, answer_format)
 
 
 @router.get(

@@ -1,10 +1,23 @@
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from eneo.questions.question import Message, MessageFeedback, Question, ToolCallInfo
+from eneo.questions.answer_content import (
+    PARTS_FORMAT,
+    AnswerCitation,
+    AnswerText,
+    AnswerWriter,
+)
+from eneo.questions.question import (
+    McpToolReferencePublic,
+    Message,
+    MessageFeedback,
+    Question,
+    ToolCallInfo,
+)
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session import SessionInDB, SessionMetadataPublic
 from eneo.sessions.session_protocol import (
+    conversation_history,
     to_session_metadata_paginated_response,
     to_session_public,
 )
@@ -233,3 +246,59 @@ def test_question_public_omits_the_rater():
     dumped = to_question_public(question).model_dump()
 
     assert dumped["feedback"] == {"value": 1, "text": None}
+
+
+def test_history_renders_wrapped_claims_using_only_saved_sources():
+    ref = McpToolReferencePublic(
+        id=UUID("abcde123-0000-4000-8000-000000000001"),
+        uri="https://example.test/policy",
+    )
+    alias = str(ref.id)[:8]
+    raw = f'<inref id="{alias}">Known.</inref> <inref id="ffffffff">Lost.</inref>'
+    question = Question(
+        id=uuid4(),
+        question="Policy?",
+        answer=raw,
+        num_tokens_question=1,
+        num_tokens_answer=1,
+        session_id=uuid4(),
+        tenant_id=uuid4(),
+        mcp_tool_references=[ref],
+    )
+    restored = to_question_public(question)
+    assert restored.answer == f'Known.<inref id="{alias}"/> Lost.'
+    assert restored.mcp_tool_references == [ref]
+    assert question.answer == raw
+
+
+def test_legacy_history_never_creates_a_marker_or_rebinds_one_after_filtering():
+    first = McpToolReferencePublic(
+        id=UUID("aaaabbbb-0000-4000-8000-000000000001"), uri="doc:a"
+    )
+    second = McpToolReferencePublic(
+        id=UUID("aaaabbbb-0000-4000-8000-000000000002"), uri="doc:b"
+    )
+    writer = AnswerWriter()
+    writer.sources.knowledge(first.id, "A")
+    writer.sources.knowledge(second.id, "B", alias="ccccdddd")
+    writer.feed('Bilagan.<inref id="ccccdddd"/>')
+    writer.finish()
+    stored = writer.snapshot()
+    question = _question(feedback=None)
+    question.answer_parts = stored
+    question.answer = writer.sources.legacy(stored)
+    question.mcp_tool_references = [second]
+    assert to_question_public(question).answer == question.answer == "Bilagan."
+    session = SessionInDB(id=question.session_id, name="Test", questions=[question])
+    assert (
+        conversation_history(session, PARTS_FORMAT).messages[0].answer_content.parts
+        == stored
+    )
+
+    # A formerly visible source A must never become B just because B is visible now.
+    question.answer = 'Bilagan.<inref id="aaaabbbb"/>'
+    question.answer_parts = [
+        AnswerText(text="Bilagan."),
+        AnswerCitation(source_id=first.id),
+    ]
+    assert to_question_public(question).answer == "Bilagan."

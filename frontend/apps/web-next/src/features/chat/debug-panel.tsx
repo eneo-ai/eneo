@@ -1,3 +1,4 @@
+import { displaySession, PARTS_FORMAT } from "@eneo/eneo-js/chat/answer-content";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -280,10 +281,10 @@ export function DebugTabPanel({
     queryFn: ({ signal }) =>
       unwrap(
         browserApi.GET("/api/v1/conversations/{session_id}/", {
-          params: { path: { session_id: sessionId } },
+          params: { path: { session_id: sessionId }, query: { answer_format: PARTS_FORMAT } },
           signal
         })
-      )
+      ).then(displaySession)
   });
   const diagnostics = useQuery({
     queryKey: ["chat-debug", "diagnostics", sessionId, messageId],

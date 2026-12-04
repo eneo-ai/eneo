@@ -1,18 +1,27 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from typing import Generic, TypeVar
+from collections.abc import AsyncIterator, Callable, Sequence
+from typing import TypeVar
 
-INLINE_REFERENCE_PATTERN = re.compile(r'<inref id="([0-9a-f]{8})"/>')
-# Every tag is this long, so a tag ending in new text starts at most this many
-# characters minus one before it.
-_TAG_LENGTH = len('<inref id="00000000"/>')
+from eneo.ai_models.completion_models.completion_model import (
+    Completion,
+    McpToolReference,
+    ResponseType,
+)
+from eneo.assistants.inline_citations import (
+    CitationAlias,
+    CitationAliases,
+    InlineCitations,
+)
+from eneo.questions.answer_content import AnswerWriter
+from eneo.questions.question import McpToolReferencePublic
 
 # A citation in every form the chat clients read.
 _CITATION = re.compile(r'<inref\s+id="[^"<>]*"\s*/?>|</inref>')
 
 TBlob = TypeVar("TBlob")
+TMcpReference = TypeVar("TMcpReference", McpToolReference, McpToolReferencePublic)
 
 
 def _blob_id(blob: object) -> object:
@@ -86,35 +95,89 @@ class InlineReferenceStripper:
         return strip_inline_references(held)
 
 
-class InlineReferenceScanner(Generic[TBlob]):
-    """The blobs a streaming answer cites, scanning only what each chunk adds.
+def get_references(
+    response_string: str,
+    info_blobs: Sequence[TBlob],
+    version: int = 1,
+    get_id_func: Callable[[TBlob], object] | None = None,
+) -> list[TBlob]:
+    if version == 1:
+        return list(info_blobs)
+    identify = get_id_func or _blob_id
+    aliases = CitationAliases[str]()
+    by_id: dict[str, TBlob] = {}
+    for blob in info_blobs:
+        source_id = str(identify(blob))
+        aliases.add(source_id)
+        by_id.setdefault(source_id, blob)
+    cited: dict[str, TBlob] = {}
+    for token in InlineCitations().tokens(response_string, final=True):
+        if isinstance(token, CitationAlias) and (source_id := aliases.get(token.value)):
+            cited[source_id] = by_id[source_id]
+    return list(cited.values())
 
-    Gives what ``get_references`` gives for the whole answer so far: blobs in
-    the order first cited, each once, a cited id resolving to the first blob
-    whose id starts with it. A tag cannot start inside another, so rescanning
-    from one tag length before the old end finds every tag the new text ends.
-    Each cited id is resolved once, the first time it is seen.
+
+def is_display_only_mime(mime_type: str | None) -> bool:
+    """Display-only references never carry a ``source_id`` line, so they can
+    never be cited: image thumbnails."""
+    return (mime_type or "").startswith("image/")
+
+
+def filter_mcp_tool_references(
+    response_string: str,
+    references: Sequence[TMcpReference],
+    version: int = 1,
+) -> list[TMcpReference]:
+    """Keep only the MCP references the answer cites inline, mirroring the
+    legacy info-blob path.
+
+    Display-only references (image thumbnails, MCP App views) never receive a
+    ``source_id`` line (see ``_build_tool_result_with_references``) so they
+    cannot be cited; they are always kept so their rendering survives
+    filtering.
     """
+    if version == 1:
+        return list(references)
 
-    # One scanner lives for each streaming answer: keep its state small.
-    __slots__ = ("_blobs", "_cited", "_references", "_scanned")
+    display_only = [ref for ref in references if is_display_only_mime(ref.mime_type)]
+    citeable = [ref for ref in references if not is_display_only_mime(ref.mime_type)]
+    cited = get_references(
+        response_string=response_string,
+        info_blobs=citeable,
+        version=version,
+        get_id_func=lambda ref: ref.id,
+    )
+    return cited + display_only
 
-    def __init__(self, info_blobs: Sequence[TBlob]) -> None:
-        self._blobs = info_blobs
-        self._cited: dict[str, None] = {}
-        self._references: list[TBlob] = []
-        self._scanned = 0
 
-    def references(self, answer: str) -> list[TBlob]:
-        start = max(0, self._scanned - _TAG_LENGTH + 1)
-        for blob_id in INLINE_REFERENCE_PATTERN.findall(answer, start):
-            if blob_id in self._cited:
-                continue
-            self._cited[blob_id] = None
-            blob = next(
-                (b for b in self._blobs if str(_blob_id(b))[:8] == blob_id), None
-            )
-            if blob is not None:
-                self._references.append(blob)
-        self._scanned = len(answer)
-        return list(self._references)
+async def normalize_answer_chunks(
+    chunks: AsyncIterator[Completion],
+    writer: AnswerWriter,
+    *,
+    record_output: Callable[[str], None] | None = None,
+) -> AsyncIterator[Completion]:
+    """The provider boundary. Later consumers receive both the legacy
+    projection and the exact parts which produced it.
+    """
+    async for chunk in chunks:
+        for ref in chunk.mcp_tool_references or ():
+            writer.sources.tool(ref)
+        if chunk.text and chunk.response_type in (None, ResponseType.TEXT):
+            if record_output:
+                record_output(chunk.text)
+            chunk.answer_parts = writer.feed(chunk.text)
+            chunk.text = writer.sources.legacy(chunk.answer_parts)
+        if chunk.response_type == ResponseType.ERROR:
+            if tail := writer.finish():
+                yield Completion(
+                    response_type=ResponseType.TEXT,
+                    text=writer.sources.legacy(tail),
+                    answer_parts=tail,
+                )
+        yield chunk
+    if tail := writer.finish():
+        yield Completion(
+            response_type=ResponseType.TEXT,
+            text=writer.sources.legacy(tail),
+            answer_parts=tail,
+        )

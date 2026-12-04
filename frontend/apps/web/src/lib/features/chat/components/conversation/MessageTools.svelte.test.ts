@@ -1,3 +1,5 @@
+import { mixedMessage } from "../../../../../../../../packages/eneo-js/src/endpoints/mixed-citation.fixture.js";
+import { messageDocuments } from "@eneo/eneo-js/chat/reference-documents";
 import type { ConversationMessage, InfoBlob } from "@eneo/eneo-js";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -21,6 +23,7 @@ vi.mock("$lib/features/chat/MessageContext.svelte", () => ({
     const { message, isLast, isLoading } = scene;
     return {
       current: () => message as unknown as ConversationMessage,
+      citations: messageDocuments(message as unknown as ConversationMessage),
       isLast: () => isLast,
       isLoading: () => isLoading
     };
@@ -71,7 +74,7 @@ const injectAssistant = {
 };
 
 describe("MessageTools knowledge notice", () => {
-  it("says no sources were found when inject-mode knowledge yielded no references", async () => {
+  it("describes an inject-mode answer with no citations", async () => {
     show({ partner: injectAssistant });
     await expect.element(page.getByRole("status")).toHaveTextContent(m.chat_no_sources_found());
     expect(page.getByRole("button", { name: new RegExp(m.references()) }).query()).toBeNull();
@@ -110,6 +113,20 @@ describe("MessageTools knowledge notice", () => {
 });
 
 describe("MessageTools references", () => {
+  it("numbers the tool result and knowledge document in citation order", async () => {
+    scene.partner = injectAssistant;
+    scene.message = mixedMessage;
+    scene.isLoading = false;
+    scene.isLast = true;
+    render(MessageTools);
+    await page.getByRole("button", { name: new RegExp(m.references()) }).click();
+    const links = page
+      .getByRole("link")
+      .elements()
+      .map((link) => link.textContent?.replace(/\s+/g, " ").trim());
+    expect(links).toEqual(["1 Rapporten", "2 Handboken"]);
+  });
+
   it("links a reference only to a stored http(s) address and previews the rest", async () => {
     show({
       partner: injectAssistant,

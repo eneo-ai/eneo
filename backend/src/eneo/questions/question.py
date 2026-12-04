@@ -20,6 +20,7 @@ from eneo.ai_models.completion_models.completion_model import (
     CompletionModel,
     TokenUsage,
 )
+from eneo.assistants.inline_citations import normalize_citations
 from eneo.authentication.signed_urls import redact_reference_tokens
 from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.files.file_models import File, FileMetadata, FilePublic
@@ -31,6 +32,7 @@ from eneo.logging.logging import (
     LoggingDetailsPublic,
 )
 from eneo.main.models import InDB
+from eneo.questions.answer_content import AnswerContent, AnswerPart
 from eneo.skills.domain.skill import (
     SkillActivationEvidence,
     SkillExecutionReference,
@@ -243,7 +245,7 @@ class ConsultationToolCall(ToolCallInfo):
     step_id: UUID
 
 
-class ConsultationInfo(BaseModel):
+class ConsultationDetails(BaseModel):
     """Version-one consultation history, owned by its parent question."""
 
     schema_version: Literal[1] = 1
@@ -262,7 +264,6 @@ class ConsultationInfo(BaseModel):
         "incomplete",
         "failed",
     ]
-    answer: str
     tool_calls: list[ConsultationToolCall] = Field(
         default_factory=list[ConsultationToolCall]
     )
@@ -275,6 +276,14 @@ class ConsultationInfo(BaseModel):
     completion_model_id: UUID | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+
+
+class ConsultationParts(ConsultationDetails):
+    answer_content: AnswerContent
+
+
+class ConsultationInfo(ConsultationDetails):
+    answer: str
 
     @classmethod
     def from_execution(cls, consultation: AssistantConsultation) -> "ConsultationInfo":
@@ -314,10 +323,13 @@ class ConsultationInfo(BaseModel):
     def public(self) -> "ConsultationInfo":
         return self.model_copy(
             update={
+                "answer": normalize_citations(
+                    self.answer, (ref.id for ref in self.references)
+                ),
                 "tool_calls": [
                     step.model_copy(update={"result": None, "structured_content": None})
                     for step in self.tool_calls
-                ]
+                ],
             }
         )
 
@@ -352,6 +364,7 @@ class QuestionAdd(QuestionBase):
 
 
 class Question(QuestionAdd, InDB):
+    answer_parts: list[AnswerPart] | None = Field(default=None, exclude=True)
     logging_details: Optional[LoggingDetailsInDB] = None  # pyright: ignore[reportIncompatibleVariableOverride]  # Pydantic narrows type from LoggingDetails to LoggingDetailsInDB
     info_blobs: list[InfoBlobInDB] = []
     session_id: Optional[UUID] = None
@@ -374,8 +387,18 @@ class Question(QuestionAdd, InDB):
             for question_file in self.questions_files
             if not question_file.is_user_upload
         ]
+        # Resolve old ambiguous aliases before removing any candidate.
+        if self.answer_parts is None and self.service_id is None:
+            self.answer = normalize_citations(
+                self.answer,
+                [blob.id for blob in self.info_blobs]
+                + [ref.id for ref in self.mcp_tool_references],
+            )
         visible_reference_ids = _project_upload_free_steps(self.tool_calls or [])
         for consultation in self.consultations or ():
+            consultation.answer = normalize_citations(
+                consultation.answer, (ref.id for ref in consultation.references)
+            )
             own_sources = _project_upload_free_steps(consultation.tool_calls)
             consultation.references = [
                 ref for ref in consultation.references if ref.id in own_sources
@@ -402,7 +425,8 @@ class Question(QuestionAdd, InDB):
         ]
 
 
-class Message(QuestionBase, InDB):
+class MessageDetails(InDB):
+    question: str
     id: Optional[UUID] = None  # pyright: ignore[reportIncompatibleVariableOverride]  # Pydantic allows None override of required UUID in InDB
     completion_model: Optional[CompletionModel] = None
     references: list[InfoBlobPublicNoText]
@@ -411,9 +435,6 @@ class Message(QuestionBase, InDB):
     generated_files: list[FilePublic]
     mcp_tool_references: list[McpToolReferencePublic] = []
     tool_calls: list[ToolCallInfo] = []
-    consultations: list[ConsultationInfo] = Field(
-        default_factory=list[ConsultationInfo]
-    )
     skill_provenance: Optional[list[SkillExecutionReference]] = None
     reasoning: Optional[str] = None
     stated_context: StatedContext | None = Field(
@@ -478,6 +499,17 @@ class Message(QuestionBase, InDB):
         cls, v: list[ToolCallInfo] | None
     ) -> list[ToolCallInfo]:
         return v if v is not None else []
+
+
+class Message(MessageDetails, QuestionBase):
+    consultations: list[ConsultationInfo] = Field(
+        default_factory=list[ConsultationInfo]
+    )
+
+
+class MessageParts(MessageDetails):
+    answer_content: AnswerContent
+    consultations: list[ConsultationParts]
 
 
 class MessageLogging(Message):

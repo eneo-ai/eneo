@@ -1,3 +1,9 @@
+import {
+  displayAnswerText,
+  displayCallbacks,
+  displaySession,
+  PARTS_FORMAT
+} from "@eneo/eneo-js/chat/answer-content";
 import type { ConversationMessage, WidgetClient } from "@eneo/eneo-js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -135,7 +141,8 @@ export function useWidgetConversation(client: WidgetClient) {
           conversation: { id: current.current.id },
           question,
           abortController: controller,
-          callbacks: {
+          answerFormat: PARTS_FORMAT,
+          callbacks: displayCallbacks({
             onFirstChunk: (chunk) => {
               if (stale()) return controller.abort();
               started = true;
@@ -169,11 +176,11 @@ export function useWidgetConversation(client: WidgetClient) {
               flush();
               patch((message) => mergeTools(message, event));
             }
-          }
+          })
         });
         // The stream's own view of the answer is authoritative; the text
         // events are what the visitor saw arrive.
-        answer = final.answer ?? answer;
+        answer = displayAnswerText(final) ?? answer;
         result = sessionId
           ? { status: "done", sessionId, answer }
           : { status: "failed", error: new Error("The answer never started"), started: false };
@@ -202,7 +209,9 @@ export function useWidgetConversation(client: WidgetClient) {
       const mine = ++generation.current;
       setLoading(true);
       try {
-        const loaded = await client.conversations.get({ id: sessionId });
+        const loaded = displaySession(
+          await client.conversations.get({ id: sessionId }, { answerFormat: PARTS_FORMAT })
+        );
         if (generation.current !== mine) return;
         setConversation({
           id: loaded.id,

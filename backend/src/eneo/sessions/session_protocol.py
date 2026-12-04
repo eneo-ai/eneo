@@ -1,11 +1,13 @@
 from datetime import datetime
 
 from eneo.main.models import CursorPaginatedResponse
-from eneo.questions.question_protocol import to_question_public
+from eneo.questions.answer_content import PartsFormat
+from eneo.questions.question_protocol import message_parts, to_question_public
 from eneo.sessions.session import (
     SessionFeedback,
     SessionInDB,
     SessionMetadataPublic,
+    SessionParts,
     SessionPublic,
 )
 
@@ -22,6 +24,24 @@ def to_session_public(session: SessionInDB):
         **session.model_dump(),
         messages=[to_question_public(question) for question in session.questions],
         feedback=feedback,
+    )
+
+
+def conversation_history(
+    session: SessionInDB, answer_format: PartsFormat | None
+) -> SessionPublic | SessionParts:
+    public = to_session_public(session)
+    if answer_format is None:
+        return public
+    return SessionParts(
+        answer_format=answer_format,
+        **public.model_dump(exclude={"messages"}),
+        messages=[
+            message_parts(message, question.answer_parts)
+            for message, question in zip(
+                public.messages, session.questions, strict=True
+            )
+        ],
     )
 
 

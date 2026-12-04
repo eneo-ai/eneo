@@ -1,6 +1,7 @@
+import { citationMarker } from "@eneo/eneo-js/chat/citation-markers";
 import { describe, expect, it } from "vitest";
 import { loadFixtures } from "./contract-fixtures";
-import { mapSessionMessages } from "./map-session";
+import { displayMessage, mapSessionMessages } from "./map-session";
 import type { Schema } from "@/lib/api/models";
 
 type PersistedMessage = Schema<"Message">;
@@ -216,4 +217,32 @@ describe("mapSessionMessages", () => {
     // The empty reference is skipped, not thrown on.
     expect(messages[1]!.parts).toHaveLength(1);
   });
+});
+
+it("keeps a Markdown span and repeated citations together in the negotiated v3 stream", () => {
+  const id = "33333333-3333-3333-3333-333333333333";
+  const displayed = displayMessage({
+    id: "message",
+    role: "assistant",
+    parts: [
+      {
+        type: "data-session",
+        data: {
+          session_id: "s",
+          answer_format: "parts-v1",
+          files: [],
+          web_search_references: [],
+          completion_model: null
+        }
+      },
+      { type: "text", text: "**A" },
+      { type: "data-citation", data: { source_id: id, source: { id, kind: "knowledge" } } },
+      { type: "source-document", sourceId: id, title: "Policy", mediaType: "text/plain" },
+      { type: "text", text: "B**" },
+      { type: "data-citation", data: { source_id: id } }
+    ]
+  });
+  expect(displayed.parts.filter((part) => part.type === "text")).toEqual([
+    { type: "text", text: "**A" + citationMarker(id) + "B**" + citationMarker(id) }
+  ]);
 });

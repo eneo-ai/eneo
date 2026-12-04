@@ -10,7 +10,7 @@ import {
   referenceIndexer,
   sourceReferenceText,
   type WidgetSource
-} from "../widget-message-context";
+} from "@eneo/eneo-js/chat/widget-sources";
 import { widgetToolSteps } from "../widget-tool-steps";
 import { TypingIndicator } from "./typing-indicator";
 import type { WidgetMessage as Message } from "./use-widget-conversation";

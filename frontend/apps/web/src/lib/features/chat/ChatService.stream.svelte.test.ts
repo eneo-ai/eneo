@@ -36,10 +36,36 @@ function chatService(
 }
 
 describe("ChatService stream finalization", () => {
+  it("lists sources when the answer cites them", async () => {
+    const source = { id: "abcdef12-0000", metadata: { title: "Policy" } };
+    const ask = vi.fn().mockImplementation(async ({ callbacks }) => {
+      await callbacks.onOpen();
+      callbacks.onFirstChunk({
+        answer_format: "parts-v1",
+        answer_content: { parts: [], sources: [] },
+        id: "message-1",
+        session_id: "session-1",
+        answer: "",
+        references: [source]
+      });
+      expect(chat.currentConversation.messages.at(-1)?.references).toEqual([]);
+      callbacks.onText({
+        session_id: "session-1",
+        answer: 'Yes.<inref id="abcdef12"/>',
+        references: [source]
+      });
+    });
+    const chat = chatService(ask);
+    await chat.askQuestion("Policy?");
+    expect(chat.currentConversation.messages.at(-1)?.references).toEqual([source]);
+  });
+
   it("keeps arrival order when the stream ends with a withheld citation prefix", async () => {
     const ask = vi.fn().mockImplementation(async ({ callbacks }) => {
       await callbacks.onOpen();
       callbacks.onFirstChunk({
+        answer_format: "parts-v1",
+        answer_content: { parts: [], sources: [] },
         id: "message-1",
         session_id: "session-1",
         answer: "",
@@ -71,6 +97,8 @@ describe("ChatService stream finalization", () => {
     const ask = vi.fn().mockImplementation(async ({ callbacks }) => {
       await callbacks.onOpen();
       callbacks.onFirstChunk({
+        answer_format: "parts-v1",
+        answer_content: { parts: [], sources: [] },
         id: "message-1",
         session_id: "session-1",
         answer: "",
@@ -101,6 +129,8 @@ describe("ChatService answers that break off mid-stream", () => {
     vi.fn().mockImplementation(async ({ callbacks }) => {
       await callbacks.onOpen();
       callbacks.onFirstChunk({
+        answer_format: "parts-v1",
+        answer_content: { parts: [], sources: [] },
         id: "message-1",
         session_id: "session-1",
         answer: "",
@@ -139,6 +169,8 @@ describe("ChatService answers left behind", () => {
     const ask = vi.fn().mockImplementation(async ({ callbacks, abortController }) => {
       await callbacks.onOpen();
       callbacks.onFirstChunk({
+        answer_format: "parts-v1",
+        answer_content: { parts: [], sources: [] },
         id: "message-1",
         session_id: "session-1",
         answer: "",
