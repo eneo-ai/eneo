@@ -7740,5 +7740,9 @@
   "assistant_specialists_not_consulted": "Specialists are not consulted",
   "assistant_specialist_of": "Specialist for {name}",
   "assistant_specialist_of_several": "Specialist for {count, plural, one {# assistant} other {# assistants}}",
-  "chat_start_consults": "Consults when needed"
+  "chat_start_consults": "Consults when needed",
+  "assistant_show_specialists": "Show the specialists {name} consults",
+  "assistant_specialists_consulted_by": "Specialists {name} consults",
+  "chat_start_show_all_specialists": "Show all {count} specialists",
+  "chat_start_show_fewer_specialists": "Show fewer"
 }

@@ -123,7 +123,13 @@ describe("AssistantsPage specialists", () => {
     state.space = makeSpace({ assistants, overrides: { completion_models: models } });
     return renderInApp(<AssistantsPage />);
   };
-  const cardOf = (name: string) => screen.getByRole("link", { name }).closest("li")!;
+  // A closed list of specialists stays in the document (the browser hides it,
+  // jsdom does not), so a card is found by its own link.
+  const cardOf = (name: string) =>
+    screen
+      .getAllByRole("link", { name })
+      .find((link) => !link.closest("[role='dialog']"))!
+      .closest("li")!;
 
   it("marks the assistant that consults specialists and names whose specialist the others are", async () => {
     const { container } = showSpace([
@@ -134,12 +140,40 @@ describe("AssistantsPage specialists", () => {
     ]);
     const lead = within(cardOf("Företagslotsen"));
     expect(lead.getByText("Rådfrågar 2 specialister")).toBeTruthy();
-    // The specialists' tiles are a picture of what the token says.
-    const stack = cardOf("Företagslotsen").querySelector("[aria-hidden='true'].flex.shrink-0")!;
+    // The specialists' tiles are a button of their own, apart from the card's link.
+    const stack = lead.getByRole("button", {
+      name: "Visa specialisterna som Företagslotsen rådfrågar"
+    });
     expect(stack.children).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Företagslotsen" }).contains(stack)).toBe(false);
     expect(within(cardOf("Bygglov")).getByText("Specialist åt Företagslotsen")).toBeTruthy();
     expect(within(cardOf("Protokollstöd")).queryByText(/pecialist/)).toBeNull();
     await expectNoAxeViolations(container);
+  });
+
+  it("keeps the tiles to a few however many specialists there are, and lists them all on a press", async () => {
+    const many = Array.from({ length: 20 }, (_, index) =>
+      assistant(`s-${index}`, `Specialist ${String(index + 1).padStart(2, "0")}`)
+    );
+    showSpace([
+      assistant("lead", "Kommunguiden", { specialist_ids: many.map((item) => item.id) }),
+      ...many
+    ]);
+    const stack = within(cardOf("Kommunguiden")).getByRole("button", {
+      name: "Visa specialisterna som Kommunguiden rådfrågar"
+    });
+    expect(stack.children).toHaveLength(6);
+    expect(stack.lastElementChild?.textContent).toBe("+15");
+
+    fireEvent.click(stack);
+    const list = await screen.findByRole("dialog", {
+      name: "Specialister som Kommunguiden rådfrågar"
+    });
+    const links = within(list).getAllByRole("link");
+    expect(links).toHaveLength(20);
+    expect(links[19]!.textContent).toBe("Specialist 20");
+    expect(links[19]!.getAttribute("href")).toBe("/spaces/space-1/chat?type=assistant&id=s-19");
+    await expectNoAxeViolations(list);
   });
 
   it("counts the leads of a specialist that several assistants consult", () => {
