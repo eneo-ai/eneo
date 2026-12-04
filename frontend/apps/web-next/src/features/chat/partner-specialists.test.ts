@@ -34,4 +34,39 @@ describe("partnerSpecialists", () => {
       }
     ]);
   });
+
+  it("leaves out a Help Assistant, which is never consulted and has no chat of its own", () => {
+    const specialists = partnerSpecialists(
+      [
+        { id: "guide", handle: "Promptguide", is_help_assistant: true },
+        { id: "bygg", handle: "Bygglov", is_help_assistant: false }
+      ],
+      makeSpace({
+        assistants: [
+          { id: "guide", name: "Promptguide" },
+          { id: "bygg", name: "Bygglov" }
+        ]
+      }),
+      "organization" as SpaceRouteId
+    );
+    expect(specialists.map((specialist) => specialist.href)).toEqual([
+      "/spaces/organization/chat?type=assistant&id=bygg"
+    ]);
+  });
+
+  it("keeps only the specialists the space lists for the reader when asked to", () => {
+    const space = makeSpace({ assistants: [{ id: "bygg", name: "Bygglov" }] });
+    const links = [
+      { id: "utkast", handle: "Utkast" },
+      { id: "bygg", handle: "Bygglov" }
+    ];
+    const routeId = "space-1" as SpaceRouteId;
+    expect(partnerSpecialists(links, space, routeId).map(({ id }) => id)).toEqual([
+      "bygg",
+      "utkast"
+    ]);
+    expect(
+      partnerSpecialists(links, space, routeId, { listedOnly: true }).map(({ id }) => id)
+    ).toEqual(["bygg"]);
+  });
 });

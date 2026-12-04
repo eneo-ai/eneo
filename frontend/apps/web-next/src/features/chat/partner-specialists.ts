@@ -6,20 +6,23 @@ import type { ChatPartner } from "@/lib/chat/types";
 const swedishCompare = new Intl.Collator("sv").compare;
 
 /**
- * An assistant's specialists as the start screen links them: by name, each
- * with its own icon (read from the space's list, the full assistant carries
- * none) and the address of its own chat. The backend has already left out the
- * specialists this reader may not use.
+ * The specialists a chat's start view names, each with the icon the space lists
+ * for it and a link to its own chat. A Help Assistant is left out: it is never
+ * consulted and has no chat of its own. `listedOnly` keeps the specialists the
+ * space lists for this reader, for links the server has not filtered.
  */
 export function partnerSpecialists(
   specialists: Schema<"AssistantSpecialistPublic">[],
   space: Space,
-  routeId: SpaceRouteId
+  routeId: SpaceRouteId,
+  { listedOnly = false }: { listedOnly?: boolean } = {}
 ): NonNullable<ChatPartner["specialists"]> {
   const icons = new Map(
     (space.applications?.assistants.items ?? []).map((item) => [item.id, item.icon_id ?? null])
   );
   return specialists
+    .filter((specialist) => !specialist.is_help_assistant)
+    .filter((specialist) => !listedOnly || icons.has(specialist.id))
     .map((specialist) => ({
       id: specialist.id,
       name: specialist.handle,

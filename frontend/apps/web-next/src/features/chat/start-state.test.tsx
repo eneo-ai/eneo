@@ -61,6 +61,35 @@ describe("StartState specialists", () => {
     expect(within(list).getAllByRole("link")).toHaveLength(5);
   });
 
+  it("puts the links a press reveals after the button in the tab order (2.4.3)", () => {
+    const specialists = Array.from({ length: 20 }, (_, index) => ({
+      id: `s-${index}`,
+      name: `Specialist ${index + 1}`,
+      href: `/spaces/s1/chat?type=assistant&id=s-${index}`
+    }));
+    renderInApp(<StartState partner={{ ...partner, specialists }} />);
+    const more = screen.getByRole("button", { name: "Visa alla 20 specialister" });
+    more.focus();
+    // Enter and Space press a native button; jsdom has neither, nor Tab.
+    fireEvent.click(more);
+    expect(document.activeElement).toBe(more);
+
+    // Tab follows the document where nothing sets a tabindex.
+    const stops = [...document.querySelectorAll<HTMLElement>("a[href], button, [tabindex]")];
+    expect(stops.filter((stop) => stop.hasAttribute("tabindex"))).toEqual([]);
+    const tab = () => stops[stops.indexOf(document.activeElement as HTMLElement) + 1]?.focus();
+
+    const links = within(screen.getByRole("list", { name: "Rådfrågar vid behov" })).getAllByRole(
+      "link"
+    );
+    for (const link of links) {
+      tab();
+      expect(document.activeElement).toBe(link);
+    }
+    // The sixth is the first one the press added.
+    expect(links[5]!.textContent).toBe("Specialist 6");
+  });
+
   it("shows a list of six whole, with no button", () => {
     const specialists = Array.from({ length: 6 }, (_, index) => ({
       id: `s-${index}`,
@@ -76,6 +105,14 @@ describe("StartState specialists", () => {
     renderInApp(<StartState partner={{ ...partner, completionModel: model(false) }} />);
     expect(screen.queryByText("Rådfrågar vid behov")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("names them under the greeting of a space's own assistant too", () => {
+    renderInApp(
+      <StartState partner={{ ...partner, type: "default-assistant", description: undefined }} />
+    );
+    const list = screen.getByRole("list", { name: "Rådfrågar vid behov" });
+    expect(within(list).getAllByRole("link")).toHaveLength(2);
   });
 
   it("shows nothing for an assistant without specialists", () => {

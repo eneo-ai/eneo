@@ -282,6 +282,10 @@ export function SpaceChat() {
         knowledgeMode: assistant.knowledge_mode,
         ...spaceInfo,
         hasSpecialists: !!assistant.specialists?.length,
+        // The space's response carries its own assistant's links as stored.
+        specialists: partnerSpecialists(assistant.specialists ?? [], space, routeId, {
+          listedOnly: true
+        }),
         mcpServers: assistant.mcp_servers ?? [],
         enabledCapabilities: assistant.enabled_capabilities,
         availableCapabilities: assistant.available_capabilities,

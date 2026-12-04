@@ -33,8 +33,8 @@ const SPECIALISTS_SHOWN = 6;
 /**
  * The specialists an assistant consults, each a link to that specialist's own
  * chat: its icon, small, then its name. A long list starts with the first few
- * and a button that shows them all. Shown only while the assistant's model can
- * call tools, since without that it answers alone.
+ * and, ahead of it, a button that shows them all. Shown only while the
+ * assistant's model can call tools, since without that it answers alone.
  */
 function ConsultedSpecialists({ partner }: { partner: ChatPartner }) {
   const t = useTranslations();
@@ -50,9 +50,25 @@ function ConsultedSpecialists({ partner }: { partner: ChatPartner }) {
   const shown = long && !showAll ? specialists.slice(0, SPECIALISTS_SHOWN - 1) : specialists;
   return (
     <div className="short:hidden flex max-w-xl flex-col items-center gap-2 pt-1.5">
-      <p id={headingId} className="text-ax-text-secondary text-sm">
-        {t("chat_start_consults")}
-      </p>
+      <div className="flex flex-wrap items-center justify-center gap-x-1">
+        <p id={headingId} className="text-ax-text-secondary text-sm">
+          {t("chat_start_consults")}
+        </p>
+        {/* Before the list it controls, so Tab goes from it into the links it reveals (2.4.3). */}
+        {long ? (
+          <button
+            type="button"
+            aria-expanded={showAll}
+            aria-controls={listId}
+            onClick={() => setShowAll((all) => !all)}
+            className="text-ax-text-accent hover:bg-ax-muted focus-visible:outline-ring rounded-ax-element inline-flex min-h-8 items-center px-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+          >
+            {showAll
+              ? t("chat_start_show_fewer_specialists")
+              : t("chat_start_show_all_specialists", { count: specialists.length })}
+          </button>
+        ) : null}
+      </div>
       <ul id={listId} aria-labelledby={headingId} className="flex flex-wrap justify-center gap-1.5">
         {shown.map((specialist) => (
           <li key={specialist.id} className="max-w-full min-w-0">
@@ -71,19 +87,6 @@ function ConsultedSpecialists({ partner }: { partner: ChatPartner }) {
           </li>
         ))}
       </ul>
-      {long ? (
-        <button
-          type="button"
-          aria-expanded={showAll}
-          aria-controls={listId}
-          onClick={() => setShowAll((all) => !all)}
-          className="text-ax-text-accent hover:bg-ax-muted focus-visible:outline-ring rounded-ax-element inline-flex min-h-8 items-center px-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
-        >
-          {showAll
-            ? t("chat_start_show_fewer_specialists")
-            : t("chat_start_show_all_specialists", { count: specialists.length })}
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -93,8 +96,8 @@ function ConsultedSpecialists({ partner }: { partner: ChatPartner }) {
  * chat) or the partner's name and description, and the composer, centred under
  * it (on phones and touch screens the view docks it at the bottom, where it
  * stays: decision 5). An assistant that consults specialists names them, as
- * links to their own chats. Nothing else: recent conversations and other
- * assistants are in the navigation.
+ * links to their own chats, in either variant. Nothing else: recent
+ * conversations and other assistants are in the navigation.
  */
 export function StartState({
   partner,
@@ -142,7 +145,7 @@ export function StartState({
               : partner.description?.trim() ||
                 t("chat_start_ask", { name: displayPartnerName(partner, t) })}
           </p>
-          {personal ? null : <ConsultedSpecialists partner={partner} />}
+          <ConsultedSpecialists partner={partner} />
         </div>
 
         {/* The one-time release notice sits above the composer, never over it. */}
