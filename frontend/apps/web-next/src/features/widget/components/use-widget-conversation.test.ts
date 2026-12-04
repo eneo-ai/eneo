@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import type { WidgetClient } from "@eneo/eneo-js";
+import { PARTS_FORMAT, type displayCallbacks } from "@eneo/eneo-js/chat/answer-content";
+import type { Schema } from "@/lib/api/models";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { type AskResult, useWidgetConversation } from "./use-widget-conversation";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 
-type Callbacks = NonNullable<Parameters<WidgetClient["conversations"]["ask"]>[0]["callbacks"]>;
+type Callbacks = ReturnType<typeof displayCallbacks>;
 
 /**
  * A client whose stream delivers the first chunk and one piece of text at
@@ -18,21 +20,27 @@ function streamingClient() {
     fail: () => {}
   };
   const ask = vi.fn(({ question, callbacks }: { question: string; callbacks?: Callbacks }) => {
-    const message = {
+    const message: Schema<"AskChatParts"> = {
       id: "m1",
       session_id: SESSION,
       question,
-      answer: "",
+      answer_format: PARTS_FORMAT,
+      answer_content: { parts: [], sources: [] },
+      consultations: [],
       files: [],
       generated_files: [],
       references: [],
       tools: { assistants: [] },
       mcp_tool_references: []
     };
-    callbacks?.onFirstChunk?.(message as never);
-    callbacks?.onText?.({ answer: "Pour over:", references: [] } as never);
+    callbacks?.onFirstChunk?.(message);
+    callbacks?.onText?.({ session_id: SESSION, answer: "Pour over:", references: [] });
     return new Promise<typeof message>((resolve, reject) => {
-      stream.finish = () => resolve({ ...message, answer: "Pour over: 15 g kaffe." });
+      stream.finish = () =>
+        resolve({
+          ...message,
+          answer_content: { parts: [{ type: "text", text: "Pour over: 15 g kaffe." }], sources: [] }
+        });
       stream.fail = reject;
     });
   });

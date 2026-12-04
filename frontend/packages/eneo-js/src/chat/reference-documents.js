@@ -96,15 +96,27 @@ export function messageDocuments(message, fallback = "knowledge") {
   }
   const { suppressed, absorbedBy } = adjacentPassages(answer, occurrences);
   /** @param {string} id */
-  function find(id) {
+  function locate(id) {
     if (suppressed.has(id)) return;
     const i = sourceIndex(id, ids);
     const source = candidates[i];
     const key = keys[i];
     const group = key === undefined ? undefined : groups.get(key);
-    if (source && group && included.has(source.ref.id)) return { source, index: group.index };
+    if (source && group) return { source, index: group.index };
   }
-  return { documents: [...groups.values()], find, absorbedBy };
+  return {
+    documents: [...groups.values()],
+    absorbedBy,
+    // A widget can ask for a visible document by its own id rather than by a
+    // cited passage from that document. This lookup returns its position only.
+    /** @param {string} id */
+    documentIndex: (id) => locate(id)?.index,
+    /** @param {string} id */
+    find(id) {
+      const hit = locate(id);
+      return hit && included.has(hit.source.ref.id) ? hit : undefined;
+    }
+  };
 }
 
 /**

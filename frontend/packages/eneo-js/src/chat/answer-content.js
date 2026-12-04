@@ -91,7 +91,7 @@ export function displaySession(session) {
 
 /** Adapt ordered occurrences to the markdown view used by the signed-in chat and widget.
  * @param {import("./stream-types").ConversationStreamCallbacks} callbacks
- * @returns {import("./stream-types").ConversationStreamCallbacks<AnswerFormat>}
+ * @returns {import("./stream-types").ConversationStreamCallbacks<AnswerFormat | undefined>}
  */
 export function displayCallbacks(callbacks) {
   /** @type {import("../types/resources").SSE.Text["references"]} */
@@ -99,6 +99,10 @@ export function displayCallbacks(callbacks) {
   return {
     ...callbacks,
     onFirstChunk: (data) => {
+      if (!("answer_content" in data)) {
+        callbacks.onFirstChunk?.(data);
+        return;
+      }
       const { answer_content, consultations, ...metadata } = data;
       callbacks.onFirstChunk?.({
         ...metadata,

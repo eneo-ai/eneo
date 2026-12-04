@@ -46,9 +46,9 @@ export function messageSources(message) {
 
 /** @param {import("./widget-sources").SourceMessage} message */
 export function referenceIndexer(message) {
-  const { find } = messageDocuments(message);
+  const { documentIndex } = messageDocuments(message);
   /** @param {string} id */
-  return (id) => find(id)?.index ?? null;
+  return (id) => documentIndex(id) ?? null;
 }
 
 /**

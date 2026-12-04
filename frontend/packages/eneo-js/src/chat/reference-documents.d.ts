@@ -19,6 +19,7 @@ export function messageDocuments<K extends KnowledgeDocumentLike, T extends McpR
   fallback?: "knowledge" | "all" | "none"
 ): {
   documents: CitationDocument<K, T>[];
+  documentIndex(id: string): number | undefined;
   find(id: string): { source: DocumentCapture<K, T>; index: number } | undefined;
   absorbedBy: Map<string, T[]>;
 };

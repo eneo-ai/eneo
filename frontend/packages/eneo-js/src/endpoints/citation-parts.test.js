@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { displayAnswer, displaySession, PARTS_FORMAT } from "../chat/answer-content.js";
+import {
+  displayAnswer,
+  displayCallbacks,
+  displaySession,
+  PARTS_FORMAT
+} from "../chat/answer-content.js";
 import { citationMatches, replaceCitations, sourceIndex } from "../chat/citation-markers.js";
 import { mixedMessage } from "./mixed-citation.fixture.js";
 import { messageSources, referenceIndexer } from "../chat/widget-sources.js";
@@ -31,6 +36,22 @@ test("widget inline numbers and source list share the order of a mixed answer", 
 });
 
 const session_id = "11111111-1111-4111-8111-111111111111";
+
+test("the display adapter preserves a legacy opening and renders a negotiated opening", () => {
+  const received = [];
+  const callbacks = displayCallbacks({ onFirstChunk: (chunk) => received.push(chunk) });
+  const legacy = { session_id, answer: "Tidigare svar.", references: [] };
+  callbacks.onFirstChunk(legacy);
+  callbacks.onFirstChunk({
+    session_id,
+    answer_format: PARTS_FORMAT,
+    answer_content: content,
+    references: []
+  });
+  assert.equal(received[0], legacy);
+  assert.equal(received[1].answer, displayAnswer(content));
+  assert.equal("answer_content" in received[1], false);
+});
 
 test("the negotiated SDK delivers each occurrence once, in order, and history uses the same content", async () => {
   const calls = [];
