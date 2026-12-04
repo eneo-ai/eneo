@@ -23,6 +23,7 @@ class AssistantApplicationsProjection:
     icon_id: UUID | None
     completion_model_id: UUID | None
     insight_enabled: bool
+    # Every configured link; the assembler narrows it to what the reader may use.
     specialist_ids: tuple[UUID, ...] = ()
 
 

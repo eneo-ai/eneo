@@ -27,6 +27,7 @@ from eneo.ai_models.completion_models.completion_model import (
 )
 from eneo.ai_models.embedding_models.embedding_model import EmbeddingModelLegacy
 from eneo.collections.presentation.collection_models import CollectionPublic
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.completion_models.domain.completion_model import CompletionModel
 from eneo.data_retention.constants import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS
 from eneo.document_templates.models import DocumentTemplateChoicePublic
@@ -125,6 +126,15 @@ class AssistantSpecialistInput(ModelId):
 class AssistantSpecialistPublic(ToolAssistant):
     default_description: Optional[str] = None
     user_description: Optional[str] = None
+    is_help_assistant: bool = Field(
+        default=False,
+        description=(
+            "True when the specialist currently fills a Help Assistant role. "
+            "Such a specialist is left out of every question and has no chat "
+            "of its own. Only the single-assistant GET and update responses "
+            "compute it; other responses default to False."
+        ),
+    )
 
 
 class AssistantGuard(BaseModel):
@@ -422,6 +432,8 @@ class AssistantResponse(BaseModel):
     mcp_tool_references: list[McpToolReference] = Field(
         default_factory=_empty_mcp_tool_reference_list
     )
+    # What the turn told the model about the present, for the reader to see.
+    stated_context: StatedContext | None = None
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
     description: Optional[str] = None
@@ -445,11 +457,12 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
         description="ID of the completion model, or None if not configured",
     )
     specialist_ids: list[UUID] = Field(
-        default_factory=lambda: list[UUID](),
+        default_factory=list[UUID],
         description=(
-            "Assistants in the same space that this one consults, limited to "
-            "those the caller can see. Filled in when a space lists its "
-            "applications; empty elsewhere."
+            "IDs of the assistants in the same space this one consults before "
+            "answering, limited to those in the same list. Filled in a space's "
+            "application list; empty where an assistant is embedded elsewhere. "
+            "Consulting needs a model that supports tool calling."
         ),
     )
 

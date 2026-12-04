@@ -53,6 +53,12 @@ class Questions(BasePublic):
         JSONB(none_as_null=True), nullable=True
     )
     reasoning: Mapped[Optional[str]] = mapped_column(nullable=True)
+    # What the turn told the model about the present (date, time, zone), kept
+    # so the reader can still see it later. NULL for a turn that stated
+    # nothing, which includes every turn older than the column.
+    stated_context: Mapped[Optional[dict[str, object]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     skill_provenance: Mapped[Optional[list[dict[str, object]]]] = mapped_column(
         JSONB, nullable=True
     )

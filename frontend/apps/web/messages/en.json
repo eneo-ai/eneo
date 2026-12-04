@@ -5763,7 +5763,7 @@
   "chat_answer_failed_access_changed": "Your access or an assistant's configuration changed during this question. Ask it again.",
   "chat_answer_failed_no_available_specialists": "This assistant cannot answer right now because none of its specialists is available to you. Contact whoever manages the assistant.",
   "consultations_summary": "View steps · assistants: {assistants} · questions: {count}",
-  "consultation_question": "Question from the orchestrator",
+  "consultation_question": "Question to the specialist",
   "consultation_answer": "Specialist reply",
   "consultation_approval": "Awaiting approval",
   "consultation_denied": "Access denied",

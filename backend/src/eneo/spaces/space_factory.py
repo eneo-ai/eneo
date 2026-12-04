@@ -152,14 +152,13 @@ class SpaceFactory:
         member_roles: Mapping[UUID, str],
         group_member_roles: Mapping[UUID, str],
         assistants_in_db: Sequence[Assistants],
+        specialist_ids_by_assistant: Mapping[UUID, Sequence[UUID]],
         group_chats_in_db: Sequence[GroupChatsTable],
         apps_in_db: Sequence[Apps],
         services_in_db: Sequence[Services],
         completion_models: Sequence["CompletionModel"],
-        specialist_ids_by_assistant: Mapping[UUID, Sequence[UUID]] | None = None,
     ) -> SpaceApplicationsProjection:
         completion_models_by_id = {model.id: model for model in completion_models}
-        specialist_ids_by_assistant = specialist_ids_by_assistant or {}
 
         def _assistant_projection(
             assistant: Assistants,

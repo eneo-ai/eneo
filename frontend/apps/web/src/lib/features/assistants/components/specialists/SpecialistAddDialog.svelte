@@ -42,7 +42,7 @@
 <Dialog.Root bind:open={isOpen}>
   <Dialog.Trigger>
     {#snippet child({ props })}
-      <Button {...props} variant="outline" class="h-12"
+      <Button {...props} variant="outline" class="h-12" data-add-specialist
         ><IconPlus></IconPlus>{m.add_specialist()}</Button
       >
     {/snippet}

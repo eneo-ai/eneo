@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -425,30 +425,35 @@ def test_from_applications_projection_maps_authorized_sparse_items(
     )
 
 
-def _assistant_projection(
-    *, published: bool, specialist_ids: tuple = ()
-) -> AssistantApplicationsProjection:
+@pytest.mark.parametrize("reads_drafts", [False, True], ids=["viewer", "editor"])
+def test_an_assistant_lists_only_the_specialists_the_reader_is_shown(
+    space_assembler: SpaceAssembler,
+    reads_drafts: bool,
+):
+    lead_id, shown_id, draft_id, withheld_id = uuid4(), uuid4(), uuid4(), uuid4()
     now = datetime.now(UTC)
-    return AssistantApplicationsProjection(
-        id=uuid4(),
-        created_at=now,
-        updated_at=now,
-        name="Assistant",
-        completion_model_kwargs=ModelKwargs(),
-        logging_enabled=True,
-        user_id=uuid4(),
-        published=published,
-        description=None,
-        metadata_json=None,
-        icon_id=None,
-        completion_model_id=None,
-        insight_enabled=False,
-        specialist_ids=specialist_ids,
-    )
 
+    def assistant(
+        id: UUID, specialist_ids: tuple[UUID, ...] = (), *, published: bool = True
+    ):
+        return AssistantApplicationsProjection(
+            id=id,
+            created_at=now,
+            updated_at=now,
+            name=str(id),
+            completion_model_kwargs=ModelKwargs(),
+            logging_enabled=True,
+            user_id=uuid4(),
+            published=published,
+            description=None,
+            metadata_json=None,
+            icon_id=None,
+            completion_model_id=None,
+            insight_enabled=False,
+            specialist_ids=specialist_ids,
+        )
 
-def _projection_of(*assistants: AssistantApplicationsProjection):
-    return SpaceApplicationsProjection(
+    projection = SpaceApplicationsProjection(
         access=SpaceAccessFacts(
             id=uuid4(),
             tenant_id=uuid4(),
@@ -457,37 +462,33 @@ def _projection_of(*assistants: AssistantApplicationsProjection):
             members={},
             group_members={},
             default_assistant_id=None,
-            assistant_ids=frozenset(assistant.id for assistant in assistants),
+            assistant_ids=frozenset({lead_id, shown_id, draft_id, withheld_id}),
             app_ids=frozenset(),
         ),
-        assistants=assistants,
+        assistants=(
+            assistant(lead_id, (shown_id, draft_id, withheld_id)),
+            assistant(shown_id),
+            assistant(draft_id, (shown_id,), published=False),
+            assistant(withheld_id),
+        ),
         group_chats=(),
         apps=(),
         services=(),
     )
-
-
-@pytest.mark.parametrize("caller_reads_drafts", [True, False])
-def test_specialist_ids_list_only_specialists_the_caller_can_see(
-    space_assembler: SpaceAssembler, caller_reads_drafts: bool
-):
-    published = _assistant_projection(published=True)
-    draft = _assistant_projection(published=False)
-    lead = _assistant_projection(
-        published=True, specialist_ids=(draft.id, published.id)
-    )
     actor = space_assembler.actor_manager.get_space_actor.return_value
-    # A viewer reads published assistants only; an editor reads drafts too.
     actor.can_read_assistant.side_effect = (
-        lambda assistant: caller_reads_drafts or assistant.published
+        lambda assistant: assistant.id != withheld_id
+        and (reads_drafts or assistant.published)
     )
     actor.get_assistant_permissions.return_value = [ResourcePermission.READ]
 
-    applications = space_assembler.from_applications_projection(
-        _projection_of(published, draft, lead)
-    )
+    applications = space_assembler.from_applications_projection(projection)
 
-    items = {item.id: item for item in applications.assistants.items}
-    expected = [draft.id, published.id] if caller_reads_drafts else [published.id]
-    assert items[lead.id].specialist_ids == expected
-    assert items[published.id].specialist_ids == []
+    expected = {lead_id: [shown_id], shown_id: []}
+    if reads_drafts:
+        expected = {lead_id: [shown_id, draft_id], shown_id: [], draft_id: [shown_id]}
+
+    assert {
+        assistant.id: assistant.specialist_ids
+        for assistant in applications.assistants.items
+    } == expected

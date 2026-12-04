@@ -82,6 +82,22 @@
           }
         },
         {
+          "id": "assistants-know-date-and-time",
+          "type": "new",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants"]
+          },
+          "title": {
+            "en": "Ask an assistant what day and time it is",
+            "sv": "Fråga en assistent vilken dag och tid det är"
+          },
+          "body": {
+            "en": "Assistants now know today's date, weekday and week number, and in a chat also the time, so a question such as what day it is or how many days are left until a date gets the right answer. You no longer need to connect a separate time tool for this. If an assistant has an MCP server only to tell it the date and time, you can remove it from the assistant.",
+            "sv": "Assistenter vet nu dagens datum, veckodag och veckonummer, och i en chatt också vad klockan är. Frågor som vilken dag det är eller hur många dagar det är kvar till ett datum får därför rätt svar. Du behöver inte längre koppla in ett separat tidsverktyg: har en assistent en MCP-server bara för datum och tid kan du ta bort den från assistenten."
+          }
+        },
+        {
           "id": "sharepoint-sync-status",
           "type": "improved",
           "area": "knowledge",

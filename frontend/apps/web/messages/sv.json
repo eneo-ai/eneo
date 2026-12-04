@@ -5763,7 +5763,7 @@
   "chat_answer_failed_access_changed": "Din åtkomst eller en assistents konfiguration ändrades under frågan. Ställ den igen.",
   "chat_answer_failed_no_available_specialists": "Assistenten kan inte svara just nu eftersom ingen av dess specialister är tillgänglig för dig. Kontakta den som hanterar assistenten.",
   "consultations_summary": "Visa steg · assistenter: {assistants} · frågor: {count}",
-  "consultation_question": "Fråga från orkestreraren",
+  "consultation_question": "Fråga till specialisten",
   "consultation_answer": "Specialistens svar",
   "consultation_approval": "Väntar på godkännande",
   "consultation_denied": "Åtkomst nekad",

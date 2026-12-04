@@ -540,7 +540,7 @@ class SpaceAssembler:
         self,
         assistant: AssistantApplicationsProjection,
         permissions: list[ResourcePermission],
-        visible_assistant_ids: frozenset[UUID],
+        listed_assistant_ids: frozenset[UUID],
     ) -> AssistantSparse:
         return AssistantSparse(
             created_at=assistant.created_at,
@@ -557,11 +557,12 @@ class SpaceAssembler:
             metadata_json=assistant.metadata_json,
             icon_id=assistant.icon_id,
             completion_model_id=assistant.completion_model_id,
-            # A viewer must not learn the ids of drafts it cannot open.
+            # A specialist this reader is not shown is left out of their
+            # questions too, so the list names only the ones it returns.
             specialist_ids=[
                 specialist_id
                 for specialist_id in assistant.specialist_ids
-                if specialist_id in visible_assistant_ids
+                if specialist_id in listed_assistant_ids
             ],
         )
 
@@ -606,22 +607,24 @@ class SpaceAssembler:
         only_published: bool = False,
     ) -> Applications:
         actor = self.actor_manager.get_space_actor(projection.access)
-        visible = [
+        listed_assistants = [
             assistant
             for assistant in projection.assistants
             if actor.can_read_assistant(assistant=assistant)
             and (not only_published or assistant.published)
         ]
-        visible_ids = frozenset(assistant.id for assistant in visible)
+        listed_assistant_ids = frozenset(
+            assistant.id for assistant in listed_assistants
+        )
         return Applications(
             assistants=PaginatedPermissions[AssistantSparse](
                 items=[
                     self._get_assistant_model(
                         assistant,
                         actor.get_assistant_permissions(assistant),
-                        visible_ids,
+                        listed_assistant_ids,
                     )
-                    for assistant in visible
+                    for assistant in listed_assistants
                 ],
                 permissions=self._get_assistant_permissions_from_actor(actor),
             ),

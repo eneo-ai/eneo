@@ -1,4 +1,4 @@
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { writable } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,14 @@ import { expectNoAxeViolations } from "$lib/test/axe";
 const TOOLS = "model-with-tools";
 
 function assistant(name: string, published: boolean, specialist_ids: string[] = []) {
-  return { id: name, name, published, specialist_ids, completion_model_id: TOOLS };
+  return {
+    id: name,
+    name,
+    published,
+    specialist_ids,
+    completion_model_id: TOOLS,
+    description: name
+  };
 }
 
 const space = writable({
@@ -34,6 +41,9 @@ const specialist = (id: string) => ({
 function showSpace(assistants: ReturnType<typeof assistant>[], personal = false) {
   space.update((current) => ({ ...current, personal, applications: { assistants } }));
 }
+
+const removeButton = (name: string) =>
+  page.getByRole("button", { name: `${m.remove_specialist()} ${name}` });
 
 describe("SpecialistList", () => {
   beforeEach(() => showSpace([]));
@@ -96,5 +106,38 @@ describe("SpecialistList", () => {
     });
 
     await expect.element(page.getByRole("listitem")).not.toHaveTextContent(m.draft());
+  });
+
+  it("keeps keyboard focus in the list when a specialist is removed", async () => {
+    render(SpecialistList, { specialists: [specialist("Barista"), specialist("Gardener")] });
+    await expect
+      .element(page.getByRole("button", { name: `${m.edit_specialist()} Barista` }))
+      .toBeVisible();
+
+    await removeButton("Barista").click();
+    await expect.element(removeButton("Gardener")).toHaveFocus();
+
+    await removeButton("Gardener").click();
+    await expect.element(page.getByRole("button", { name: m.add_specialist() })).toHaveFocus();
+    expect(page.getByRole("listitem").elements()).toHaveLength(0);
+  });
+
+  it("adds an assistant chosen with the keyboard", async () => {
+    showSpace([assistant("Cook", true)]);
+    render(SpecialistList, { specialists: [specialist("Barista"), specialist("Gardener")] });
+
+    await page.getByRole("button", { name: m.add_specialist() }).click();
+    const dialog = page.getByRole("dialog");
+    const picker = dialog.getByRole("button", { name: m.choose_a_specialist_to_add() });
+    await expect.element(picker).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("option", { name: /Cook/ })).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(picker).toHaveTextContent("Cook");
+
+    await dialog.getByRole("button", { name: m.add_specialist() }).click();
+    await expect.element(page.getByRole("listitem").nth(2)).toHaveTextContent("Cook");
   });
 });

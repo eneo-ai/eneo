@@ -377,8 +377,12 @@ function SettingsLayout({
     <div
       ref={views?.rootRef}
       data-space-full-bleed
+      // The sections' cards read this: from 768 px their heading rows are tinted.
+      data-sectioned-settings=""
       data-editor-view={views ? (shown ? "section" : "index") : undefined}
       onClickCapture={views ? openFailedField : undefined}
+      // The form stays on the page's white surface: a grey ground behind the
+      // cards read as the whole page having turned grey.
       className="flex shrink-0 flex-col"
     >
       {views ? (
