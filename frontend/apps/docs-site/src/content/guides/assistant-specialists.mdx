@@ -34,7 +34,9 @@ In the React app (beta), a Space's **Assistants** page shows how its assistants
 relate to each other:
 
 - An assistant that consults specialists is marked **Consults N specialists**,
-  with the specialists' icons beside it.
+  with the specialists' icons beside it. The card shows a few icons and the
+  number of the rest; select them to list every specialist by name and open
+  one's chat.
 - A specialist is marked **Specialist for** and the assistant that consults it,
   or the number of assistants when several do. One assistant can carry both
   marks.
@@ -46,7 +48,8 @@ answers on its own. Those who can edit such an assistant see **Specialists are
 not consulted** instead.
 
 A new conversation with an assistant that consults specialists names them under
-**Consults when needed**. Each name opens that specialist's own chat.
+**Consults when needed**. Each name opens that specialist's own chat. A long
+list starts with the first five; **Show all** brings the rest.
 
 The Svelte app lists the assistants without these marks.
 

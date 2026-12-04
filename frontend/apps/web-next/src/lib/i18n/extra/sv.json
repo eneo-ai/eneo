@@ -4713,5 +4713,9 @@
   "assistant_specialists_not_consulted": "Specialisterna rådfrågas inte",
   "assistant_specialist_of": "Specialist åt {name}",
   "assistant_specialist_of_several": "Specialist åt {count, plural, one {# assistent} other {# assistenter}}",
-  "chat_start_consults": "Rådfrågar vid behov"
+  "chat_start_consults": "Rådfrågar vid behov",
+  "assistant_show_specialists": "Visa specialisterna som {name} rådfrågar",
+  "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
+  "chat_start_show_all_specialists": "Visa alla {count} specialister",
+  "chat_start_show_fewer_specialists": "Visa färre"
 }

@@ -46,8 +46,8 @@ export function specialistRoleLabels(
  * Card for an assistant or group chat; the card opens the chat. The tile is
  * the uploaded icon or coloured initials (group chats show a people glyph),
  * the tokens name the chat model when the space still offers it. An assistant
- * that consults specialists says so first and shows their tiles; a specialist
- * names the assistant that consults it.
+ * that consults specialists says so first and shows their tiles, which open
+ * the list of them; a specialist names the assistant that consults it.
  */
 export function ChatAppTile({
   item,
@@ -105,7 +105,14 @@ export function ChatAppTile({
       aside={
         specialists.length > 0 ? (
           // Beside a status label there is room for two tiles on the narrowest card.
-          <SpecialistStack specialists={specialists} slots={showStatus ? 2 : 6} />
+          <SpecialistStack
+            owner={item.name}
+            specialists={specialists.map((specialist) => ({
+              ...specialist,
+              href: chatPartnerHref(routeId, specialist)
+            }))}
+            slots={showStatus ? 2 : 6}
+          />
         ) : null
       }
       status={
