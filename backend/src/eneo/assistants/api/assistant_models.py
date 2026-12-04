@@ -126,6 +126,15 @@ class AssistantSpecialistInput(ModelId):
 class AssistantSpecialistPublic(ToolAssistant):
     default_description: Optional[str] = None
     user_description: Optional[str] = None
+    is_help_assistant: bool = Field(
+        default=False,
+        description=(
+            "True when the specialist currently fills a Help Assistant role. "
+            "Such a specialist is left out of every question and has no chat "
+            "of its own. Only the single-assistant GET and update responses "
+            "compute it; other responses default to False."
+        ),
+    )
 
 
 class AssistantGuard(BaseModel):

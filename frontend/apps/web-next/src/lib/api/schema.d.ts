@@ -12358,6 +12358,12 @@ export interface components {
       default_description?: string | null;
       /** User Description */
       user_description?: string | null;
+      /**
+       * Is Help Assistant
+       * @description True when the specialist currently fills a Help Assistant role. Such a specialist is left out of every question and has no chat of its own. Only the single-assistant GET and update responses compute it; other responses default to False.
+       * @default false
+       */
+      is_help_assistant?: boolean;
     };
     /**
      * AssistantTemplateAdminCreate
