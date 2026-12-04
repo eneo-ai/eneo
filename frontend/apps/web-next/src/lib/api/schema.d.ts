@@ -14923,6 +14923,11 @@ export interface components {
        * @default false
        */
       published?: boolean;
+      /**
+       * Specialist Ids
+       * @description IDs of the assistants in the same space this one consults before answering, limited to those in the same list. Filled in a space's application list; empty where an assistant is embedded elsewhere. Consulting needs a model that supports tool calling.
+       */
+      specialist_ids?: string[];
       type: components["schemas"]["AssistantType"];
       /** Updated At */
       updated_at?: string | null;

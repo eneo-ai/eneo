@@ -459,6 +459,15 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
         default=None,
         description="ID of the completion model, or None if not configured",
     )
+    specialist_ids: list[UUID] = Field(
+        default_factory=list[UUID],
+        description=(
+            "IDs of the assistants in the same space this one consults before "
+            "answering, limited to those in the same list. Filled in a space's "
+            "application list; empty where an assistant is embedded elsewhere. "
+            "Consulting needs a model that supports tool calling."
+        ),
+    )
 
 
 class AssistantWidgetStatus(BaseModel):

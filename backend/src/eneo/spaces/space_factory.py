@@ -153,6 +153,7 @@ class SpaceFactory:
         member_roles: Mapping[UUID, str],
         group_member_roles: Mapping[UUID, str],
         assistants_in_db: Sequence[Assistants],
+        specialist_ids_by_assistant: Mapping[UUID, Sequence[UUID]],
         group_chats_in_db: Sequence[GroupChatsTable],
         apps_in_db: Sequence[Apps],
         services_in_db: Sequence[Services],
@@ -189,6 +190,7 @@ class SpaceFactory:
                     completion_model.id if completion_model is not None else None
                 ),
                 insight_enabled=assistant.insight_enabled,
+                specialist_ids=tuple(specialist_ids_by_assistant.get(assistant.id, ())),
             )
 
         all_assistants = _build_or_skip(
