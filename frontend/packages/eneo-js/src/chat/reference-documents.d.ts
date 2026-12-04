@@ -14,6 +14,8 @@ export type CitationDocument<K, T> = {
   captures: [DocumentCapture<K, T>, ...DocumentCapture<K, T>[]];
 };
 export function knowledgeDocument(reference: McpRefLike): { id: string; url: string | null } | null;
+/** The document a tool result belongs to: equal for passages of one document. */
+export function toolDocumentKey(reference: McpRefLike): string;
 export function messageDocuments<K extends KnowledgeDocumentLike, T extends McpRefLike>(
   message: { answer?: string | null; references?: K[] | null; mcp_tool_references?: T[] | null },
   fallback?: "knowledge" | "all" | "none"
