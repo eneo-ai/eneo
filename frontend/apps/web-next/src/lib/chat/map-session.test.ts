@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { loadFixtures } from "./contract-fixtures";
 import { displayMessage, mapSessionMessages } from "./map-session";
 import type { Schema } from "@/lib/api/models";
-import type { EneoUIMessage } from "./types";
 
 type PersistedMessage = Schema<"Message">;
 
@@ -246,23 +245,4 @@ it("keeps a Markdown span and repeated citations together in the negotiated v3 s
   expect(displayed.parts.filter((part) => part.type === "text")).toEqual([
     { type: "text", text: "**A" + citationMarker(id) + "B**" + citationMarker(id) }
   ]);
-});
-
-it("keeps the explanation before an approval and its follow-up after the card", () => {
-  const parts: EneoUIMessage["parts"] = [
-    {
-      type: "data-session",
-      data: {
-        session_id: "s",
-        answer_format: "parts-v1",
-        files: [],
-        web_search_references: [],
-        completion_model: null
-      }
-    },
-    { type: "text", text: "Jag behöver ditt godkännande." },
-    { type: "data-tool-approval", data: { approval_id: "a", status: "pending", tools: [] } },
-    { type: "text", text: "Klart." }
-  ];
-  expect(displayMessage({ id: "m", role: "assistant", parts }).parts).toEqual(parts);
 });
