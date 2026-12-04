@@ -1,10 +1,11 @@
 import { CornerDownRight, Network, TriangleAlert, Users } from "lucide-react";
 import { useTranslations } from "use-intl";
+import { ProviderLogo } from "@/components/ai-elements/provider-logo";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { iconUrl } from "@/components/composites/icon-field";
 import { ResourceCard, type ResourceMeta } from "@/components/composites/resource-tile";
 import { StatusLabel } from "@/components/composites/status-label";
-import { assistantModelName } from "@/features/spaces/space-models";
+import { assistantModel, modelDisplayName } from "@/features/spaces/space-models";
 import { useSpace } from "@/features/spaces/use-space";
 import { ChatAppActions } from "./actions";
 import { chatPartnerHref, type ChatAppItem } from "./assistants";
@@ -45,7 +46,8 @@ export function specialistRoleLabels(
 /**
  * Card for an assistant or group chat; the card opens the chat. The tile is
  * the uploaded icon or coloured initials (group chats show a people glyph),
- * the tokens name the chat model when the space still offers it. An assistant
+ * the tokens name the chat model, with its provider's logo, when the space
+ * still offers it. An assistant
  * that consults specialists says so first and shows their tiles, which open
  * the list of them; a specialist names the assistant that consults it.
  */
@@ -61,7 +63,7 @@ export function ChatAppTile({
 }) {
   const t = useTranslations();
   const { space, routeId } = useSpace();
-  const model = assistantModelName(space, item);
+  const model = assistantModel(space, item);
   const description = item.type === "group-chat" ? null : item.description;
   const relations = specialistRelations(space);
   const role = specialistRoleLabels(item, relations, t);
@@ -85,7 +87,21 @@ export function ChatAppTile({
     ...(role.consultedBy
       ? [{ label: role.consultedBy, icon: <CornerDownRight aria-hidden="true" /> }]
       : []),
-    ...(model ? [model] : [])
+    ...(model
+      ? [
+          {
+            label: modelDisplayName(model),
+            // The provider's logo where there is one; an unknown provider shows the name alone.
+            icon: (
+              <ProviderLogo
+                provider={model.org ?? model.provider_type}
+                fallback={false}
+                className="size-3.5"
+              />
+            )
+          }
+        ]
+      : [])
   ];
 
   return (

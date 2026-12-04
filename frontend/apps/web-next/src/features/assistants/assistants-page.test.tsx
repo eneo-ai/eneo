@@ -205,6 +205,36 @@ describe("AssistantsPage specialists", () => {
     expect(within(cardOf("Bygglov")).queryByText(/Specialist åt/)).toBeNull();
   });
 
+  it("shows the provider's logo with the model's name, and the name alone for an unknown provider", () => {
+    state.space = makeSpace({
+      assistants: [
+        assistant("known", "Bygglov", { completion_model_id: "known" }),
+        assistant("unknown", "Miljö", { completion_model_id: "unknown" })
+      ],
+      overrides: {
+        completion_models: [
+          { id: "known", name: "gpt-known", nickname: null, org: null, provider_type: "openai" },
+          {
+            id: "unknown",
+            name: "local-model",
+            nickname: null,
+            org: null,
+            provider_type: "inhouse"
+          }
+        ]
+      }
+    });
+    renderInApp(<AssistantsPage />);
+    const token = (card: HTMLElement, model: string) =>
+      within(card).getByText(model).closest("li")!;
+    const logo = token(cardOf("Bygglov"), "gpt-known").querySelector("img");
+    expect(logo?.getAttribute("src")).toBe("/provider-logos/openai.svg");
+    // Decoration: the token reads as the model's name.
+    expect(logo?.getAttribute("aria-hidden")).toBe("true");
+    const bare = token(cardOf("Miljö"), "local-model");
+    expect(bare.querySelector("img, svg")).toBeNull();
+  });
+
   it("says the same in a column of the list view", async () => {
     showSpace([
       assistant("lead", "Företagslotsen", { specialist_ids: ["bygg"] }),
