@@ -152,9 +152,10 @@ export function displayMessage(message: EneoUIMessage): EneoUIMessage {
     else if (part.type === "data-citation") fragments.push(citationMarker(part.data.source_id));
     else {
       if (
-        part.type === "reasoning" ||
-        part.type === "dynamic-tool" ||
-        part.type === "data-consultation"
+        part.type !== "source-document" &&
+        part.type !== "data-mcp-tool-references" &&
+        part.type !== "data-session" &&
+        part.type !== "data-token-usage"
       )
         flush();
       parts.push(part);
