@@ -68,8 +68,9 @@ cd backend && uv run worker             # Terminal 3
 
 **Already have a clone of `eneo-ai/eneo`?**
 
-You do not need to clone again. Without write access, a push to
-`eneo-ai/eneo` is refused with 403, so point `origin` at your fork and keep
+You do not need to clone again. Core Maintainers and Collaborators have write
+access and push their branches to `eneo-ai/eneo` directly. Without write
+access, a push is refused with 403, so point `origin` at your fork and keep
 the main repository as `upstream`:
 
 ```bash
@@ -183,25 +184,25 @@ Update tests and documentation in the same pull request when behaviour changes; 
 
 ### 5. Open a Pull Request Against `develop`
 
-Open a pull request from your fork into `eneo-ai/eneo`'s `develop` branch and fill in the [pull request template](../.github/pull_request_template.md):
+Open a pull request from your fork, or with write access from your branch in `eneo-ai/eneo`, into the `develop` branch and fill in the [pull request template](../.github/pull_request_template.md):
 
 - Write the title as a Conventional Commit, for example `fix(spaces): resolve permission check bug`. A pull request with several commits lands with its title as the commit title on `develop`; one with a single commit uses that commit's message, so write both the same way.
 - Link the issue under **Planning** with `Fixes #123`.
 - Fill in **Changes**, **Why**, **User-facing** and **Testing**, plus **Accessibility** for UI changes.
-- Leave **Allow edits by maintainers** ticked so a maintainer can push a small fix for you.
+- From a fork, leave **Allow edits by maintainers** ticked so a maintainer can push a small fix for you.
 - Open it as a **draft** if you want early feedback on the direction.
 
 ### 6. Checks, Review and Merge
 
 - Four checks must pass: `CI / CI`, `Dependency Review / Dependency Review`, `PR label policy / PR labels` and `PR user-facing notes / User-facing section`. The last one runs again when you edit the description. For contributors outside the `eneo-ai` organisation, a maintainer approves the CI, Dependency Review and User-facing workflow runs before they start; PR labels runs straight away.
 - If you have Triage access or higher, add the labels yourself. Otherwise a maintainer adds them during review and the PR label check turns green. A ready pull request into `develop` that closes no issue gets `needs:task-link`; add a closing reference such as `Fixes #123` to the description.
-- A member of `@eneo-ai/core-maintainers` reviews the pull request. Answer comments with new commits on the same branch rather than force-pushing, and resolve every conversation.
+- A member of `@eneo-ai/core-maintainers` reviews a pull request from someone without write access. Answer comments with new commits on the same branch rather than force-pushing, and resolve every conversation.
 - When the change is ready, the Core Maintainer approves it and chooses **Merge when ready**. The pull request enters the merge queue as soon as the checks are green, and the queue tests it against the latest `develop` and squash-merges it. You only need to update your branch if GitHub reports a conflict.
 - If you push new commits after that, GitHub cancels **Merge when ready** and a Core Maintainer looks at the change again.
 
-Core Maintainers is the only team with write access, so contributors always work from a fork. See [Governance and Roles](https://docs.eneo.ai/dev/contributing/governance).
+Core Maintainers and Collaborators have write access; other contributors work from a fork. See [Governance and Roles](https://docs.eneo.ai/dev/contributing/governance).
 
-**For Core Maintainers:** agree on the change as a team, then choose **Merge when ready** on your own pull request. It enters the merge queue when the checks are green; no formal approval from a colleague is required on `develop`, but ask for a written review when a change is large or risky. `gh pr merge` cannot add a pull request to the queue while the repository setting **Allow auto-merge** is off, also when the checks are green, so use the button. There is no bypass, so every ordinary pull request into `develop` passes the required checks and the merge queue. Pull requests into `release/*` and `main` need one approval from someone with write access other than its author, normally another Core Maintainer, or a recorded bypass by a Core Maintainer when none is available.
+**With write access (Core Maintainers and Collaborators):** choose **Merge when ready** on your own pull request. It enters the merge queue when the checks are green; no formal approval from a colleague is required on `develop`, but ask for a written review when a change is large or risky. Core Maintainers agree on the change as a team first. `gh pr merge` cannot add a pull request to the queue while the repository setting **Allow auto-merge** is off, also when the checks are green, so use the button. There is no bypass, so every ordinary pull request into `develop` passes the required checks and the merge queue. Pull requests into `release/*` and `main` need one approval from someone with write access other than its author, or a recorded bypass by a Core Maintainer when no one else is available. Only Core Maintainers can merge into `release/*`.
 
 ---
 
@@ -573,7 +574,7 @@ The step-by-step flow is in [Quick Start for Contributors](#-quick-start-for-con
 6. **Update Documentation**: Keep docs synchronized with code changes.
 7. **Describe the User-facing Change**: Fill in the `## User-facing` section of the PR template (one or two sentences from the user's point of view, or `No`) and give anything worth pointing at a `data-tour="…"` anchor. Release notes are drafted from these sections — see [`frontend/packages/whats-new/PLAYBOOK.md`](../frontend/packages/whats-new/PLAYBOOK.md).
 8. **Labels**: Every PR needs one change type and at least one area, as described in the [required-label policy](../.github/PROJECT_WORKFLOW.md#required-labels). If you cannot add labels, a maintainer adds them.
-9. **Review**: A Core Maintainer reviews the pull request. A maintainer can add an advisory AI code and security review from the [Review Agent](https://github.com/CCimen/review-agent) by commenting `/review`; fix or answer each finding, and comment `/review` again after new commits. A Core Maintainer approves contributions from outside the team, and only people with write access can add a pull request to the merge queue; the Core Maintainers do the ordinary merges. See [Governance and Roles](https://docs.eneo.ai/dev/contributing/governance).
+9. **Review**: A Core Maintainer reviews the pull request. A maintainer can add an advisory AI code and security review from the [Review Agent](https://github.com/CCimen/review-agent) by commenting `/review`; fix or answer each finding, and comment `/review` again after new commits. A Core Maintainer approves contributions from people without write access, and only people with write access (Core Maintainers and Collaborators) can add a pull request to the merge queue. See [Governance and Roles](https://docs.eneo.ai/dev/contributing/governance).
 
 **PR Template:** GitHub fills in the [pull request template](../.github/pull_request_template.md) when you open a PR. Its sections are **Changes**, **Why**, **Planning**, **User-facing**, **Testing**, **Accessibility** (for UI changes) and **Screenshots**.
 
@@ -915,7 +916,7 @@ Eneo follows [Semantic Versioning](https://semver.org/):
 
 - A release is stabilised on its `release/vX.Y` branch through RC tags, while `develop` continues
 - Fixes reach the release branch through pull requests approved by someone with write access other than the author
-- Core Maintainers decide what enters the merge queue, cut release branches and publish releases
+- Core Maintainers cut release branches, merge into them and publish releases
 - User-facing notes go in `frontend/packages/whats-new/releases.json`; operator notes go in the GitHub release
 
 ---

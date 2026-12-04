@@ -33,11 +33,11 @@ into the platform to the evidence attached to a release.
 
 ## Who is responsible for what
 
-| Who                                                                 | Responsible for                                                                                                                                                       |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core Maintainers** (`@eneo-ai/core-maintainers`)                  | The Eneo team at Sundsvalls kommun stewards the platform. It is the only team with write access, decides what is merged and released, and handles security reports.   |
-| **Collaborators** (`@eneo-ai/collaborators`) and other contributors | Partner organisations and anyone else build features and fixes in the open and propose them from a fork. They review each other's work and organise issues.           |
-| **Operators**                                                       | The organisation that runs Eneo hosts it, configures identity providers and secrets, provides the host capabilities the runtime relies on, and installs new releases. |
+| Who                                                                 | Responsible for                                                                                                                                                                                             |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Core Maintainers** (`@eneo-ai/core-maintainers`)                  | The Eneo team at Sundsvalls kommun stewards the platform. It controls release branches and tags, decides what is released, and handles security reports.                                                    |
+| **Collaborators** (`@eneo-ai/collaborators`) and other contributors | Developers at partner organisations build features and fixes in the open, with write access to the repository. Anyone else proposes changes from a fork. They review each other's work and organise issues. |
+| **Operators**                                                       | The organisation that runs Eneo hosts it, configures identity providers and secrets, provides the host capabilities the runtime relies on, and installs new releases.                                       |
 
 A small number of organisation owners also hold administrator rights. They
 manage settings, team access and rulesets, and are not part of the day-to-day
@@ -86,26 +86,27 @@ SeaweedFS source with its own supply-chain checks; see
 
 ## From change to release
 
-![A change goes through the checks and the merge queue into develop. Core Maintainers approve changes into a release branch and authorise the release. GitHub completes the release bundle, and operators deploy the image digests it records.](/diagrams/security-change-to-deployment.svg)
+![A change goes through the checks and the merge queue into develop. Changes into a release branch are approved by someone other than their author, and Core Maintainers authorise the release. GitHub completes the release bundle, and operators deploy the image digests it records.](/diagrams/security-change-to-deployment.svg)
 
 Every change is a pull request, and GitHub rulesets decide what may be merged.
 The rules are public at
 [github.com/eneo-ai/eneo/rules](https://github.com/eneo-ai/eneo/rules).
 
-- **Into `develop`.** Only people with write access (the Core Maintainers and
-  the organisation's administrators) can add a pull request to the merge
+- **Into `develop`.** Only people with write access (the Core Maintainers, the
+  Collaborators and the organisation's administrators) can add a pull request to the merge
   queue, and nothing enters it without the required checks: **CI**,
   **Dependency Review**, **PR labels** and **User-facing section**. The queue tests each change again
   against the latest `develop`, and the ruleset has no bypass. Our team rule
-  is that a Core Maintainer reviews and approves contributions from outside
-  the team before queueing them, and that Core Maintainers agree on their own
-  changes together; GitHub does not require a formal approval for either.
+  is that a Core Maintainer reviews and approves contributions from people
+  without write access before queueing them, and that Core Maintainers agree
+  on their own changes together; GitHub does not require a formal approval
+  for any pull request into `develop`.
 - **Into a release.** A pull request into a `release/vX.Y` branch, or into
   `main`, needs an approval from someone with write access other than its
-  author, in practice another Core Maintainer.
-  When no second maintainer is available, a Core Maintainer can bypass the
+  author.
+  When no one else is available, a Core Maintainer can bypass the
   approval for a single pull request; GitHub records the bypass. Only Core
-  Maintainers can create release branches, and they authorise every `v*` tag.
+  Maintainers can create or change release branches, and they authorise every `v*` tag.
 - **What the checks cover.** CI runs on pull requests into `develop` and the
   release branches. It:
   - runs the tests, linters and type checks, and builds the container images
