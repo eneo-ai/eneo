@@ -1901,5 +1901,6 @@
   "admin_overview_models_retiring": "Retiring soon",
   "admin_overview_models_deprecated": "Deprecated, still active",
   "admin_overview_models_empty": "No models are deprecated or about to be retired",
-  "admin_overview_models_link": "View models"
+  "admin_overview_models_link": "View models",
+  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date."
 }

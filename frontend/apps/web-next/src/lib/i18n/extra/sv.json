@@ -1901,5 +1901,6 @@
   "admin_overview_models_retiring": "Fasas ut snart",
   "admin_overview_models_deprecated": "Utfasade, fortfarande aktiva",
   "admin_overview_models_empty": "Inga modeller är utfasade eller på väg att fasas ut",
-  "admin_overview_models_link": "Visa modeller"
+  "admin_overview_models_link": "Visa modeller",
+  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum."
 }
