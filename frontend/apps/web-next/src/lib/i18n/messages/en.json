@@ -5192,7 +5192,7 @@
   "chat_answer_failed_execution_limit": "This question reached its execution limit. The answer is based on the specialist steps that completed; expand the steps to see what is missing.",
   "chat_answer_failed_access_changed": "Your access or an assistant's configuration changed during this question. Ask it again.",
   "consultations_summary": "View steps · assistants: {assistants} · questions: {count}",
-  "consultation_question": "Question from the orchestrator",
+  "consultation_question": "Question to the specialist",
   "consultation_answer": "Specialist reply",
   "consultation_approval": "Awaiting approval",
   "consultation_denied": "Access denied",
@@ -10789,5 +10789,14 @@
   "admin_overview_models_retiring": "Retiring soon",
   "admin_overview_models_deprecated": "Deprecated, still active",
   "admin_overview_models_empty": "No models are deprecated or about to be retired",
-  "admin_overview_models_link": "View models"
+  "admin_overview_models_link": "View models",
+  "assistant_consults_specialists": "Consults {count, plural, one {# specialist} other {# specialists}}",
+  "assistant_specialists_not_consulted": "Specialists are not consulted",
+  "assistant_specialist_of": "Specialist for {name}",
+  "assistant_specialist_of_several": "Specialist for {count, plural, one {# assistant} other {# assistants}}",
+  "chat_start_consults": "Consults when needed",
+  "assistant_show_specialists": "Show the specialists {name} consults",
+  "assistant_specialists_consulted_by": "Specialists {name} consults",
+  "chat_start_show_all_specialists": "Show all {count} specialists",
+  "chat_start_show_fewer_specialists": "Show fewer"
 }

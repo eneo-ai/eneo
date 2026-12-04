@@ -4708,5 +4708,14 @@
   "admin_overview_models_retiring": "Fasas ut snart",
   "admin_overview_models_deprecated": "Utfasade, fortfarande aktiva",
   "admin_overview_models_empty": "Inga modeller är utfasade eller på väg att fasas ut",
-  "admin_overview_models_link": "Visa modeller"
+  "admin_overview_models_link": "Visa modeller",
+  "assistant_consults_specialists": "Rådfrågar {count, plural, one {# specialist} other {# specialister}}",
+  "assistant_specialists_not_consulted": "Specialisterna rådfrågas inte",
+  "assistant_specialist_of": "Specialist åt {name}",
+  "assistant_specialist_of_several": "Specialist åt {count, plural, one {# assistent} other {# assistenter}}",
+  "chat_start_consults": "Rådfrågar vid behov",
+  "assistant_show_specialists": "Visa specialisterna som {name} rådfrågar",
+  "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
+  "chat_start_show_all_specialists": "Visa alla {count} specialister",
+  "chat_start_show_fewer_specialists": "Visa färre"
 }

@@ -14923,6 +14923,11 @@ export interface components {
        * @default false
        */
       published?: boolean;
+      /**
+       * Specialist Ids
+       * @description IDs of the assistants in the same space this one consults before answering, limited to those in the same list. Filled in a space's application list; empty where an assistant is embedded elsewhere. Consulting needs a model that supports tool calling.
+       */
+      specialist_ids?: string[];
       type: components["schemas"]["AssistantType"];
       /** Updated At */
       updated_at?: string | null;
@@ -14959,6 +14964,12 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /**
+       * Is Help Assistant
+       * @description True when the specialist currently fills a Help Assistant role. Such a specialist is left out of every question and has no chat of its own. Only the single-assistant GET and update responses compute it; other responses default to False.
+       * @default false
+       */
+      is_help_assistant?: boolean;
       /** User Description */
       user_description?: string | null;
     };

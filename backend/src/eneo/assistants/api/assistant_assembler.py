@@ -1,4 +1,6 @@
+from collections.abc import Collection
 from typing import TYPE_CHECKING, cast
+from uuid import UUID
 
 from eneo.assistants.api.assistant_models import (
     AssistantAttachmentPublic,
@@ -167,6 +169,7 @@ class AssistantAssembler:
         permissions: list["ResourcePermission"] | None = None,
         effective_config: "EffectiveConfig | None" = None,
         is_help_assistant: bool = False,
+        help_specialist_ids: Collection[UUID] = (),
     ) -> AssistantPublic:
         permissions = permissions or []
 
@@ -188,6 +191,7 @@ class AssistantAssembler:
                 handle=specialist.name,
                 default_description=specialist.default_description,
                 user_description=specialist.user_description,
+                is_help_assistant=specialist.id in help_specialist_ids,
             )
             for specialist in assistant.specialists
         ]

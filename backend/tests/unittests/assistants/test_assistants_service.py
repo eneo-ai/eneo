@@ -311,6 +311,17 @@ async def test_is_help_assistant_false_when_no_active_role(setup: Setup):
     assert await setup.service.is_help_assistant(assistant_id) is False
 
 
+async def test_help_assistant_ids_asks_the_role_repo_once_for_all(setup: Setup):
+    helper_id, ordinary_id = uuid4(), uuid4()
+    role_repo = setup.service.org_space_assistant_role_repo
+    role_repo.active_assistant_ids.return_value = {helper_id}
+
+    assert await setup.service.help_assistant_ids([helper_id, ordinary_id]) == {
+        helper_id
+    }
+    role_repo.active_assistant_ids.assert_awaited_once_with([helper_id, ordinary_id])
+
+
 async def test_delete_space_assistant_not_member(setup: Setup):
     actor = MagicMock()
     actor.can_delete_assistants.return_value = False
