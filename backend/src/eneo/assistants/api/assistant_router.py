@@ -253,11 +253,15 @@ async def _assistant_response(
         effective_config,
     ) = await service.get_assistant_with_effective_config(assistant_id=assistant_id)
     is_help_assistant = await service.is_help_assistant(assistant_id=assistant_id)
+    help_specialist_ids = await service.help_assistant_ids(
+        [specialist.id for specialist in assistant.specialists]
+    )
     return assembler.from_assistant_to_model(
         assistant=assistant,
         permissions=permissions,
         effective_config=effective_config,
         is_help_assistant=is_help_assistant,
+        help_specialist_ids=help_specialist_ids,
     )
 
 
