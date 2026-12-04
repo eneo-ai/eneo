@@ -289,3 +289,55 @@ it.each([true, false])(
     expect(screen.getAllByText("Beräknar sammanställning").length).toBeGreaterThan(0);
   }
 );
+
+it("lists a document once in a step whose searches return it several times", () => {
+  const building = "11111111-1111-4111-8111-111111111111";
+  const fees = "22222222-2222-4222-8222-222222222222";
+  const search = (toolCallId: string, query: string) =>
+    ({
+      type: "dynamic-tool",
+      toolName: "search_knowledge",
+      toolCallId,
+      state: "output-available",
+      input: { query },
+      output: { status: "succeeded" },
+      callProviderMetadata: { eneo: { server_name: "Handbok", approved: true } }
+    }) as Part;
+  const passage = (id: string, toolCallId: string, uri: string, meta: Record<string, string>) => ({
+    id,
+    uri,
+    mime_type: "text/plain",
+    content: "…",
+    meta,
+    tool_call_id: toolCallId,
+    mcp_tool_name: null
+  });
+  const activity = deriveActivity({
+    id: "searched",
+    role: "assistant",
+    parts: [search("first", "bygglov"), search("second", "avgift")],
+    metadata: {
+      mcpToolReferences: [
+        passage("r1", "first", `eneo://info-blob/${building}#chunk-0`, { title: "Bygglov" }),
+        passage("r2", "first", `eneo://info-blob/${building}#chunk-1`, { title: "Bygglov" }),
+        passage("r3", "first", `eneo://info-blob/${fees}#chunk-0`, { title: "Avgifter" }),
+        passage("r4", "second", `eneo://info-blob/${building}#chunk-0`, { title: "Bygglov" }),
+        passage("r5", "second", `eneo://info-blob/${fees}#chunk-0`, { title: "Avgifter" }),
+        // Page ranges of one file are different readings and stay apart.
+        passage("r6", "second", "https://example.org/plan.pdf", {
+          title: "Plan",
+          pageRange: "1-2"
+        }),
+        passage("r7", "second", "https://example.org/plan.pdf", { title: "Plan", pageRange: "7" })
+      ]
+    }
+  });
+  renderInApp(<StepList activity={activity} durations={null} sessionId={null} />);
+
+  expect(screen.getAllByText("Bygglov")).toHaveLength(1);
+  expect(screen.getAllByText("Avgifter")).toHaveLength(1);
+  expect(screen.getAllByText("Plan")).toHaveLength(2);
+  // The step's title gives the number of calls; the group names the server.
+  expect(screen.getAllByText(/anrop/)).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Handbok" })).toBeTruthy();
+});

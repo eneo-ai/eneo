@@ -25,7 +25,7 @@ export function knowledgeDocument(reference) {
 // address; passages of one document (`#chunk-N`) fold into one entry, and a
 // knowledge-tool passage keys like the injected knowledge it could also be.
 /** @param {import('./reference-documents').McpRefLike} reference */
-function toolKey(reference) {
+export function toolDocumentKey(reference) {
   const document = knowledgeDocument(reference);
   if (document) return document.url ?? document.id;
   const meta = reference.meta ?? {};
@@ -55,7 +55,7 @@ export function messageDocuments(message, fallback = "knowledge") {
   ];
   const ids = candidates.map(({ ref }) => ref.id);
   const keys = candidates.map((source) =>
-    source.kind === "knowledge" ? knowledgeKey(source.ref) : toolKey(source.ref)
+    source.kind === "knowledge" ? knowledgeKey(source.ref) : toolDocumentKey(source.ref)
   );
   /** @type {Map<string,Document & {index:number}>} */
   const groups = new Map();

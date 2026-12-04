@@ -13,6 +13,7 @@ import {
   X,
   type LucideIcon
 } from "lucide-react";
+import { toolDocumentKey } from "@eneo/eneo-js/chat/reference-documents";
 import { useLocale, useTranslations } from "use-intl";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
@@ -191,7 +192,17 @@ function StepDetails({
         </div>
       );
     case "tool": {
-      const references = step.calls.flatMap((call) => call.references);
+      // Several searches of one step return the same documents, and a search
+      // returns several passages of one: a document is listed once.
+      const documents = new Set<string>();
+      const references = step.calls
+        .flatMap((call) => call.references)
+        .filter((reference) => {
+          const key = toolDocumentKey(reference);
+          if (documents.has(key)) return false;
+          documents.add(key);
+          return true;
+        });
       // One approval line when every call got the same decision; a mixed
       // group shows each denial on its row instead.
       const approvals = new Set(step.calls.map((call) => call.approval));
