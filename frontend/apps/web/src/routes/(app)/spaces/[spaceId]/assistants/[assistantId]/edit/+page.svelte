@@ -555,6 +555,8 @@
             excludeIds={[$resource.id]}
             assistant={$resource}
             consults={toolModel?.supports_tool_calling === true}
+            preview={$currentChanges.diff.specialists !== undefined ||
+              $currentChanges.diff.completion_model !== undefined}
           />
           <p class="text-muted mt-2 text-xs">{m.specialists_depth_note()}</p>
         </Settings.Row>

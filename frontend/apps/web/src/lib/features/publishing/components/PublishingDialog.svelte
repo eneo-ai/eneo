@@ -75,7 +75,7 @@
         ? m.api_keys_notifications_publish_app_hint()
         : null;
   $: specialistNotices =
-    resourceKind === "assistant"
+    $openController && resourceKind === "assistant"
       ? publicationNotices({ ...resource, published: resource.published ?? false }, $currentSpace)
       : [];
 </script>

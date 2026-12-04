@@ -21,7 +21,7 @@ function assistant(name: string, published: boolean, specialist_ids: string[] = 
 const space = writable({
   personal: false,
   organization: false,
-  completion_models: [{ id: TOOLS, supports_tool_calling: true }],
+  completion_models: [{ id: TOOLS, can_access: true, supports_tool_calling: true }],
   applications: { assistants: [] as ReturnType<typeof assistant>[] }
 });
 
@@ -79,7 +79,47 @@ describe("SpecialistList", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent(m.specialists_none_published_notice({ name: "Lead" }));
+      .toHaveTextContent(m.specialists_none_available_notice({ name: "Lead" }));
+  });
+
+  it("distinguishes unsaved specialist changes from the configuration viewers use", async () => {
+    const saved = [specialist("IT"), specialist("HR")];
+    showSpace([
+      assistant("Lead", true, ["IT", "HR"]),
+      assistant("IT", false),
+      assistant("HR", true)
+    ]);
+    const { rerender } = render(SpecialistList, {
+      specialists: saved,
+      assistant: { id: "Lead", name: "Lead" },
+      consults: true
+    });
+    const status = page.getByRole("status");
+    await expect.element(status).toHaveTextContent(m.specialists_drafts_notice({ names: "IT" }));
+
+    await removeButton("HR").click();
+    await rerender({ preview: true });
+    const afterSave = m.specialists_none_available_after_save({ name: "Lead" });
+    await expect.element(status).toHaveTextContent(afterSave);
+
+    // Discard restores the saved selection.
+    await rerender({ specialists: saved, preview: false });
+    await expect.element(status).toHaveTextContent(m.specialists_drafts_notice({ names: "IT" }));
+
+    // A changed model can also enable consulting before the editor saves.
+    await rerender({ consults: false });
+    await expect.element(status).toBeEmptyDOMElement();
+    await rerender({ consults: true, preview: true });
+    await expect
+      .element(status)
+      .toHaveTextContent(m.specialists_drafts_after_save({ names: "IT" }));
+
+    await removeButton("HR").click();
+    await expect.element(status).toHaveTextContent(afterSave);
+    await rerender({ preview: false });
+    await expect
+      .element(status)
+      .toHaveTextContent(m.specialists_none_available_notice({ name: "Lead" }));
   });
 
   it("keeps quiet while the orchestrator is a draft or does not consult", async () => {
@@ -92,9 +132,20 @@ describe("SpecialistList", () => {
     await expect.element(page.getByRole("listitem")).toHaveTextContent(m.draft());
     await expect.element(page.getByRole("status")).toHaveTextContent("");
 
-    showSpace([assistant("Lead", true, ["IT"]), assistant("IT", false)]);
+    showSpace([assistant("Lead", true, ["IT"]), assistant("IT", false), assistant("HR", false)]);
     await rerender({ consults: false });
-    await expect.element(page.getByRole("status")).toHaveTextContent("");
+    await expect.element(page.getByRole("status")).toBeEmptyDOMElement();
+    await expect.element(page.getByRole("listitem")).not.toHaveTextContent(m.draft());
+    await page.getByRole("button", { name: m.add_specialist() }).click();
+    await page.getByRole("button", { name: m.choose_a_specialist_to_add() }).click();
+    await expect.element(page.getByRole("option", { name: "HR", exact: true })).toBeVisible();
+
+    await rerender({ consults: true });
+    await expect
+      .element(
+        page.getByRole("option", { name: m.specialist_option_draft({ name: "HR" }), exact: true })
+      )
+      .toBeVisible();
   });
 
   it("shows no draft status where nobody is limited to published assistants", async () => {

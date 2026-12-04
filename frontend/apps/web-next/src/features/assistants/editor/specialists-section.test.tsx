@@ -27,7 +27,9 @@ vi.mock("@/features/spaces/use-space", () => ({
     space: makeSpace({
       assistants: spaceAssistants.current,
       overrides: {
-        completion_models: [{ id: "tools", name: "tools", supports_tool_calling: true }]
+        completion_models: [
+          { id: "tools", name: "tools", can_access: true, supports_tool_calling: true }
+        ]
       }
     })
   })
@@ -157,7 +159,7 @@ it("marks draft specialists and says what viewers miss once the assistant is pub
   spaceAssistants.current = [
     { id: "parent", name: "Samordnaren", published: true, completion_model_id: "tools" },
     { id: "it", name: "IT", published: false },
-    { id: "legal", name: "Juridik", published: true },
+    { id: "legal", name: "Juridik", published: true, completion_model_id: "tools" },
     { id: "hr", name: "HR", published: false }
   ];
   const specialists = [
@@ -192,12 +194,12 @@ it("marks draft specialists and says what viewers miss once the assistant is pub
     />
   );
   const refused =
-    "Ingen av specialisterna är publicerad. Visare kan inte ställa frågor till Samordnaren förrän minst en specialist publiceras.";
+    "Visare kan inte ställa frågor till Samordnaren förrän minst en specialist är publicerad och har en modell som är tillgänglig i ytan.";
   expect(screen.getByText(refused)).toBeTruthy();
   expect(announce).toHaveBeenCalledWith(refused);
 });
 
-it("keeps quiet about drafts while the assistant does not consult or is a draft itself", () => {
+it("keeps quiet about drafts while the assistant does not consult or is a draft itself", async () => {
   spaceAssistants.current = [
     { id: "parent", name: "Samordnaren", published: false, completion_model_id: "tools" },
     { id: "it", name: "IT", published: false }
@@ -232,4 +234,7 @@ it("keeps quiet about drafts while the assistant does not consult or is a draft 
     />
   );
   expect(screen.queryByText(/Visare/)).toBeNull();
+  expect(screen.queryByText("Utkast")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Specialister" }));
+  expect(await screen.findByRole("option", { name: "IT" })).toBeTruthy();
 });

@@ -49,9 +49,9 @@
   );
 
   $: deleteNotices = showDeleteDialog ? deletionNotices(assistant, $currentSpace) : [];
-  $: moveHint = [m.move_assistant_knowledge_hint(), ...moveNotices(assistant, $currentSpace)].join(
-    " "
-  );
+  $: moveHint = showMoveDialog
+    ? [m.move_assistant_knowledge_hint(), ...moveNotices(assistant, $currentSpace)].join(" ")
+    : undefined;
 </script>
 
 {#if showActions}

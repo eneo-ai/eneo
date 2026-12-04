@@ -10,7 +10,11 @@ import { revealProblems } from "@/components/composites/field-problem";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
 import { useAutosave } from "@/components/composites/use-autosave";
 import { useSpace } from "@/features/spaces/use-space";
-import { draftSpecialists, draftsNotice, isDraftSpecialist } from "../specialist-publication";
+import {
+  isDraftSpecialist,
+  specialistAvailability
+} from "@eneo/eneo-js/assistants/specialist-publication";
+import { availabilityNotice, specialistSpace } from "../specialist-publication";
 import { useUpdateAssistant, type Assistant, type AssistantUpdate } from "./use-assistant";
 
 type SpecialistAction = "save" | "remove";
@@ -49,16 +53,17 @@ export function SpecialistsSection({
   const required = !candidate?.description?.trim();
   const invalid = required && !description.trim();
   const editable = assistant.permissions?.includes("edit");
-  const isDraft = (id: string) => isDraftSpecialist(id, space);
+  const publicationSpace = specialistSpace(space);
+  const isDraft = (id: string) => supportsTools && isDraftSpecialist(id, publicationSpace);
   // The space list is refreshed after every publish, so it also holds this
   // assistant's own status.
   const orchestratorPublished =
     space.applications?.assistants.items.find(({ id }) => id === assistant.id)?.published === true;
   const notice = orchestratorPublished
-    ? draftsNotice(
-        draftSpecialists(
+    ? availabilityNotice(
+        specialistAvailability(
           saved.map(({ id }) => id),
-          space,
+          publicationSpace,
           supportsTools
         ),
         assistant.name,

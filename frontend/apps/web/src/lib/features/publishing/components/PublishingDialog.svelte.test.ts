@@ -7,16 +7,22 @@ import { getLocale } from "$lib/paraglide/runtime";
 
 const TOOLS = "model-with-tools";
 
-function assistant(name: string, published: boolean, specialist_ids: string[] = []) {
-  return { id: name, name, published, specialist_ids, completion_model_id: TOOLS };
+function assistant(
+  name: string,
+  published: boolean,
+  specialist_ids: string[] = [],
+  completion_model_id = TOOLS
+) {
+  return { id: name, name, published, specialist_ids, completion_model_id };
 }
 
 const assistants = [
-  assistant("Desk", true, ["IT"]),
+  assistant("Desk", true, ["IT", "Retired"]),
   assistant("Guide", true, ["IT", "HR"]),
-  assistant("Draft lead", false, ["Legal"]),
+  assistant("Draft lead", false, ["Legal", "Retired"]),
   assistant("IT", true),
   assistant("HR", true),
+  assistant("Retired", true, [], "removed-model"),
   assistant("Legal", false)
 ];
 
@@ -27,7 +33,7 @@ vi.mock("$lib/features/spaces/SpacesManager", () => ({
       currentSpace: readable({
         personal: false,
         organization: false,
-        completion_models: [{ id: TOOLS, supports_tool_calling: true }],
+        completion_models: [{ id: TOOLS, can_access: true, supports_tool_calling: true }],
         applications: { assistants }
       })
     }
@@ -52,16 +58,16 @@ function open(resource: { id: string; name: string; published: boolean }) {
 }
 
 describe("PublishingDialog for an assistant with specialists", () => {
-  it("says before publishing that viewers are refused while no specialist is published", async () => {
+  it("warns before publishing when the only published specialist has lost its model", async () => {
     const dialog = open({ id: "Draft lead", name: "Draft lead", published: false });
     await expect
       .element(dialog)
       .toHaveAccessibleDescription(
-        expect.stringContaining(m.specialists_none_published_notice({ name: "Draft lead" }))
+        expect.stringContaining(m.specialists_none_available_notice({ name: "Draft lead" }))
       );
   });
 
-  it("names the orchestrators a specialist leaves and those left without one", async () => {
+  it("warns before unpublishing when the remaining published specialist has lost its model", async () => {
     const dialog = open({ id: "IT", name: "IT", published: true });
     const names = new Intl.ListFormat(getLocale(), { type: "conjunction" }).format([
       "Desk",

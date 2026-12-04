@@ -10,15 +10,14 @@
   import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { m } from "$lib/paraglide/messages";
-  import { getLocale } from "$lib/paraglide/runtime";
+  import { availabilityNotice } from "$lib/features/assistants/specialists/specialistNotices";
   import SpecialistAddDialog from "./SpecialistAddDialog.svelte";
   import SpecialistEditDialog from "./SpecialistEditDialog.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
   import {
-    draftSpecialists,
-    isDraftSpecialist,
-    listNames
-  } from "$lib/features/assistants/specialists/specialistPublication";
+    specialistAvailability,
+    isDraftSpecialist
+  } from "@eneo/eneo-js/assistants/specialist-publication";
 
   type Specialist = NonNullable<Assistant["specialists"]>[number];
   type Props = {
@@ -29,13 +28,16 @@
     assistant?: { id: string; name: string };
     /** Whether the orchestrator's model consults specialists at all. */
     consults?: boolean;
+    /** The specialist or model settings shown in the editor still need to be saved. */
+    preview?: boolean;
   };
 
   let {
     specialists = $bindable([]),
     excludeIds = [],
     assistant,
-    consults = false
+    consults = false,
+    preview = false
   }: Props = $props();
 
   const {
@@ -57,19 +59,23 @@
       });
   });
 
-  const isDraft = (id: string) => isDraftSpecialist(id, $currentSpace);
+  const isDraft = (id: string) => consults && isDraftSpecialist(id, $currentSpace);
 
   // The space list is refreshed after every publish, so it is also the source
   // for the orchestrator's own status.
   const orchestratorPublished = $derived(
     $currentSpace.applications.assistants.find(({ id }) => id === assistant?.id)?.published === true
   );
-  const drafts = $derived(
-    orchestratorPublished
-      ? draftSpecialists(
-          specialists.map(({ id }) => id),
-          $currentSpace,
-          consults
+  const notice = $derived(
+    orchestratorPublished && assistant
+      ? availabilityNotice(
+          specialistAvailability(
+            specialists.map(({ id }) => id),
+            $currentSpace,
+            consults
+          ),
+          assistant.name,
+          preview
         )
       : undefined
   );
@@ -122,11 +128,9 @@
 
 <!-- Kept mounted so a screen reader announces a notice that appears after adding a draft. -->
 <div role="status">
-  {#if drafts && assistant}
+  {#if notice}
     <p class="bg-warning-dimmer text-warning-stronger mt-2 rounded-lg px-3 py-2 text-sm">
-      {drafts.nonePublished
-        ? m.specialists_none_published_notice({ name: assistant.name })
-        : m.specialists_drafts_notice({ names: listNames(drafts.drafts, getLocale()) })}
+      {notice}
     </p>
   {/if}
 </div>

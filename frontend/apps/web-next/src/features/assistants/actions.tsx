@@ -14,7 +14,12 @@ import { useRemovalMutation } from "@/features/spaces/removal";
 import { useSpace } from "@/features/spaces/use-space";
 import type { ChatAppItem } from "./assistants";
 import { PublishDialog } from "./publish-dialog";
-import { deletionNotices, moveNotices, publicationNotices } from "./specialist-publication";
+import {
+  deletionNotices,
+  moveNotices,
+  publicationNotices,
+  specialistSpace
+} from "./specialist-publication";
 import { invalidateExpiringApiKeys } from "@/features/api-keys/api-keys";
 
 function useSpaceInvalidation() {
@@ -119,6 +124,7 @@ function ChatAppActionDialog({
   const invalidate = useSpaceInvalidation();
   const queryClient = useQueryClient();
   const isGroupChat = item.type === "group-chat";
+  const publicationSpace = specialistSpace(space);
 
   const publish = useMutation({
     mutationFn: () => publishRequest(item),
@@ -164,7 +170,12 @@ function ChatAppActionDialog({
         notices={
           isGroupChat
             ? undefined
-            : publicationNotices({ ...item, published: item.published ?? false }, space, t, locale)
+            : publicationNotices(
+                { ...item, published: item.published ?? false },
+                publicationSpace,
+                t,
+                locale
+              )
         }
         onConfirm={() => publish.mutate()}
       />
@@ -176,9 +187,10 @@ function ChatAppActionDialog({
         open
         onOpenChange={onOpenChange}
         title={t("move_assistant")}
-        hint={[t("move_assistant_knowledge_hint"), ...moveNotices(item, space, t, locale)].join(
-          " "
-        )}
+        hint={[
+          t("move_assistant_knowledge_hint"),
+          ...moveNotices(item, publicationSpace, t, locale)
+        ].join(" ")}
         confirmLabel={t("move_assistant")}
         pending={move.isPending}
         onMove={(targetSpaceId) => move.mutate(targetSpaceId)}
@@ -195,7 +207,7 @@ function ChatAppActionDialog({
           ? t("confirm_delete_group_chat", { groupChatName: item.name })
           : t("confirm_delete_assistant", { name: item.name })
       }
-      notices={isGroupChat ? undefined : deletionNotices(item, space, t, locale)}
+      notices={isGroupChat ? undefined : deletionNotices(item, publicationSpace, t, locale)}
       confirmLabel={remove.isPending ? t("deleting") : t("delete")}
       pending={remove.isPending}
       onConfirm={() => remove.mutate()}

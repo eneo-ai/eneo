@@ -3,16 +3,33 @@ import { getLocale } from "$lib/paraglide/runtime";
 import {
   consultersOf,
   consultsSpecialists,
-  draftSpecialists,
+  specialistAvailability,
   listNames,
   unpublishImpact,
   type SpecialistSpace
-} from "./specialistPublication";
+} from "@eneo/eneo-js/assistants/specialist-publication";
 
 type Named = { id: string; name: string };
 
+export function availabilityNotice(
+  impact: ReturnType<typeof specialistAvailability>,
+  name: string,
+  preview = false
+): string | undefined {
+  if (!impact) return undefined;
+  if (impact.noneAvailable) {
+    return preview
+      ? m.specialists_none_available_after_save({ name })
+      : m.specialists_none_available_notice({ name });
+  }
+  const names = listNames(impact.drafts, getLocale());
+  return preview
+    ? m.specialists_drafts_after_save({ names })
+    : m.specialists_drafts_notice({ names });
+}
+
 /**
- * What viewers lose when `assistant` changes publication: its draft specialists
+ * What viewers lose when `assistant` changes publication: its unavailable specialists
  * when it is published, or its orchestrators' expertise when it is unpublished.
  * The space list is the source because it is refreshed after every save.
  */
@@ -24,17 +41,13 @@ export function publicationNotices(
   if (!assistant.published) {
     const listed = space.applications.assistants.find(({ id }) => id === assistant.id);
     if (!listed) return [];
-    const drafts = draftSpecialists(
+    const impact = specialistAvailability(
       listed.specialist_ids ?? [],
       space,
       consultsSpecialists(listed, space)
     );
-    if (!drafts) return [];
-    return [
-      drafts.nonePublished
-        ? m.specialists_none_published_notice({ name: assistant.name })
-        : m.specialists_drafts_notice({ names: listNames(drafts.drafts, locale) })
-    ];
+    const notice = availabilityNotice(impact, assistant.name);
+    return notice ? [notice] : [];
   }
   const impact = unpublishImpact(assistant.id, space);
   if (!impact) return [];

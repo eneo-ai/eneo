@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { deletionNotices, moveNotices, publicationNotices } from "./specialist-publication";
+
 import {
-  deletionNotices,
-  draftSpecialists,
-  moveNotices,
-  publicationNotices,
+  specialistAvailability,
   type SpecialistSpace
-} from "./specialist-publication";
+} from "@eneo/eneo-js/assistants/specialist-publication";
 
 const TOOLS = "tools";
 
@@ -21,10 +20,10 @@ function space(
     personal: false,
     organization: false,
     completion_models: [
-      { id: TOOLS, supports_tool_calling: true },
-      { id: "plain", supports_tool_calling: false }
+      { id: TOOLS, can_access: true, supports_tool_calling: true },
+      { id: "plain", can_access: true, supports_tool_calling: false }
     ],
-    applications: { assistants: { items: assistants } },
+    applications: { assistants },
     ...kind
   };
 }
@@ -47,7 +46,7 @@ describe("publicationNotices", () => {
   it("warns of a refusal when no specialist is published", () => {
     const drafts = space([lead, it_, assistant("HR", false)]);
     expect(publicationNotices(lead, drafts, t, "sv")).toEqual([
-      "specialists_none_published_notice(Lead)"
+      "specialists_none_available_notice(Lead)"
     ]);
   });
 
@@ -66,7 +65,7 @@ describe("publicationNotices", () => {
     expect(publicationNotices(lead, space([lead, it_], { organization: true }), t, "sv")).toEqual(
       []
     );
-    expect(draftSpecialists(["IT"], space([it_], { personal: true }), true)).toBeUndefined();
+    expect(specialistAvailability(["IT"], space([it_], { personal: true }), true)).toBeUndefined();
   });
 });
 

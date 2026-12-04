@@ -12,11 +12,16 @@ import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { useSpace } from "@/features/spaces/use-space";
 import { PublishDialog } from "../publish-dialog";
-import { publicationNotices } from "../specialist-publication";
+import { publicationNotices, specialistSpace } from "../specialist-publication";
 import { useUpdateAssistant, type Assistant } from "./use-assistant";
 import { invalidateExpiringApiKeys } from "@/features/api-keys/api-keys";
 
-function PublishStatusRow({ assistant }: { assistant: Assistant }) {
+type PublishingAssistant = Pick<
+  Assistant,
+  "id" | "name" | "published" | "permissions" | "insight_enabled"
+>;
+
+function PublishStatusRow({ assistant }: { assistant: PublishingAssistant }) {
   const t = useTranslations();
   const locale = useLocale();
   const { space, routeId } = useSpace();
@@ -62,7 +67,9 @@ function PublishStatusRow({ assistant }: { assistant: Assistant }) {
         pending={publish.isPending}
         publishHint={t("api_keys_notifications_publish_assistant_hint")}
         notices={
-          showDialog ? publicationNotices({ ...assistant, published }, space, t, locale) : undefined
+          showDialog
+            ? publicationNotices({ ...assistant, published }, specialistSpace(space), t, locale)
+            : undefined
         }
         onConfirm={() => publish.mutate()}
       />
@@ -70,7 +77,7 @@ function PublishStatusRow({ assistant }: { assistant: Assistant }) {
   );
 }
 
-export function PublishingSection({ assistant }: { assistant: Assistant }) {
+export function PublishingSection({ assistant }: { assistant: PublishingAssistant }) {
   const t = useTranslations();
   const update = useUpdateAssistant(assistant.id);
   const autosave = useAutosave("publishing");
