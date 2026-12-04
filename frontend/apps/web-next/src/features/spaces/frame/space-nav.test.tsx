@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { SideNav } from "@astryxdesign/core/SideNav";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserApi } from "@/lib/api/browser";
+import { recentConversationsQueryOptions, type RecentConversation } from "@/lib/api/conversations";
 import { EneoApiError } from "@/lib/api/errors";
 import type { Permission } from "@/lib/auth/permissions";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -79,9 +80,26 @@ const links = () =>
     current: link.getAttribute("aria-current") === "page"
   }));
 
+/** A chat with the personal assistant: its row has no partner label. */
+const RECENT: RecentConversation = {
+  id: "c1",
+  name: "Upphandlingsanalys mot LOU",
+  created_at: "2026-09-26T10:00:00Z",
+  last_activity_at: "2026-09-26T10:00:00Z",
+  partner: { type: "default-assistant", id: "d", name: "Eneo" },
+  space: { id: "p", name: "Personal", personal: true, organization: false }
+};
+
+function withRecentChat() {
+  const queryClient = client({ personal: PERSONAL });
+  queryClient.setQueryData(recentConversationsQueryOptions(browserApi).queryKey, [RECENT]);
+  return queryClient;
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 describe("SpaceNav", () => {
@@ -109,6 +127,44 @@ describe("SpaceNav", () => {
       href: "/spaces/personal/chat?tab=chat",
       current: true
     });
+    // No chats yet: no list, and no divider left hanging under Skills.
+    expect(screen.queryByRole("button", { name: "Senaste chattar" })).toBeNull();
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+  });
+
+  it("lists the personal space's latest chats after a divider, under a heading that folds them", async () => {
+    const { container } = renderNav("/spaces/personal/chat", { queryClient: withRecentChat() });
+    const toggle = screen.getByRole("button", { name: "Senaste chattar" });
+    const group = screen.getByRole("group", { name: "Senaste chattar" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe(group.id);
+    expect(within(group).getByRole("link", { name: RECENT.name })).toBeTruthy();
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
+    await expectNoAxeViolations(container);
+  });
+
+  it("keeps the latest chats folded away on the next visit", () => {
+    const first = renderNav("/spaces/personal/chat", { queryClient: withRecentChat() });
+    fireEvent.click(screen.getByRole("button", { name: "Senaste chattar" }));
+    expect(screen.queryByRole("link", { name: RECENT.name })).toBeNull();
+    first.unmount();
+
+    renderNav("/spaces/personal/chat", { queryClient: withRecentChat() });
+    const toggle = screen.getByRole("button", { name: "Senaste chattar" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("link", { name: RECENT.name })).toBeTruthy();
+  });
+
+  it("marks an open chat in the list, and Chatt while the list is folded away", () => {
+    renderNav(`/spaces/personal/chat?session_id=${RECENT.id}`, { queryClient: withRecentChat() });
+    const current = () => links().filter((link) => link.current);
+    expect(current()).toEqual([
+      { name: RECENT.name, href: `/spaces/personal/chat?session_id=${RECENT.id}`, current: true }
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Senaste chattar" }));
+    expect(current().map((link) => link.name)).toEqual(["Chatt"]);
   });
 
   it("marks Assistenter, not Chatt, on a chat with an assistant", () => {
