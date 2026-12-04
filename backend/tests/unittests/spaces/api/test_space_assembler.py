@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -425,13 +425,17 @@ def test_from_applications_projection_maps_authorized_sparse_items(
     )
 
 
+@pytest.mark.parametrize("reads_drafts", [False, True], ids=["viewer", "editor"])
 def test_an_assistant_lists_only_the_specialists_the_reader_is_shown(
     space_assembler: SpaceAssembler,
+    reads_drafts: bool,
 ):
-    lead_id, shown_id, withheld_id = uuid4(), uuid4(), uuid4()
+    lead_id, shown_id, draft_id, withheld_id = uuid4(), uuid4(), uuid4(), uuid4()
     now = datetime.now(UTC)
 
-    def assistant(id, specialist_ids=()):
+    def assistant(
+        id: UUID, specialist_ids: tuple[UUID, ...] = (), *, published: bool = True
+    ):
         return AssistantApplicationsProjection(
             id=id,
             created_at=now,
@@ -440,7 +444,7 @@ def test_an_assistant_lists_only_the_specialists_the_reader_is_shown(
             completion_model_kwargs=ModelKwargs(),
             logging_enabled=True,
             user_id=uuid4(),
-            published=True,
+            published=published,
             description=None,
             metadata_json=None,
             icon_id=None,
@@ -458,25 +462,33 @@ def test_an_assistant_lists_only_the_specialists_the_reader_is_shown(
             members={},
             group_members={},
             default_assistant_id=None,
-            assistant_ids=frozenset({lead_id, shown_id, withheld_id}),
+            assistant_ids=frozenset({lead_id, shown_id, draft_id, withheld_id}),
             app_ids=frozenset(),
         ),
         assistants=(
-            assistant(lead_id, (shown_id, withheld_id)),
+            assistant(lead_id, (shown_id, draft_id, withheld_id)),
             assistant(shown_id),
-            assistant(withheld_id, (shown_id,)),
+            assistant(draft_id, (shown_id,), published=False),
+            assistant(withheld_id),
         ),
         group_chats=(),
         apps=(),
         services=(),
     )
     actor = space_assembler.actor_manager.get_space_actor.return_value
-    actor.can_read_assistant.side_effect = lambda assistant: assistant.id != withheld_id
+    actor.can_read_assistant.side_effect = (
+        lambda assistant: assistant.id != withheld_id
+        and (reads_drafts or assistant.published)
+    )
     actor.get_assistant_permissions.return_value = [ResourcePermission.READ]
 
     applications = space_assembler.from_applications_projection(projection)
 
+    expected = {lead_id: [shown_id], shown_id: []}
+    if reads_drafts:
+        expected = {lead_id: [shown_id, draft_id], shown_id: [], draft_id: [shown_id]}
+
     assert {
         assistant.id: assistant.specialist_ids
         for assistant in applications.assistants.items
-    } == {lead_id: [shown_id], shown_id: []}
+    } == expected

@@ -1,4 +1,4 @@
-import { page } from "@vitest/browser/context";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { readable } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
@@ -36,7 +36,9 @@ describe("MoveToSpaceDialog", () => {
       onMove
     });
 
-    await expect.element(page.getByText("Moving takes a while")).toBeVisible();
+    await expect
+      .element(page.getByRole("dialog"))
+      .toHaveAccessibleDescription(expect.stringContaining("Moving takes a while"));
     await chooseTarget();
     await page.getByRole("button", { name: "Move service" }).click();
 

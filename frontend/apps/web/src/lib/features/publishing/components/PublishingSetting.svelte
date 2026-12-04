@@ -10,6 +10,7 @@
   export let resource: PublishableResource;
   export let endpoints: PublishableResourceEndpoints;
   export let hasUnsavedChanges: boolean;
+  export let resourceKind: "assistant" | "app" | "resource" = "resource";
 
   let isLoading = false;
 
@@ -50,6 +51,7 @@
     <PublishingDialog
       {resource}
       endpoints={wrappedPublisher}
+      {resourceKind}
       includeTrigger
       isDisabled={hasUnsavedChanges}
     ></PublishingDialog>

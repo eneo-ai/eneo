@@ -8,8 +8,12 @@
   import { getExpiringKeysStore } from "$lib/features/api-keys/expiringKeysStore";
   import { m } from "$lib/paraglide/messages";
   import { toastError } from "$lib/core/errors";
+  import { publicationNotices } from "$lib/features/assistants/specialists/specialistNotices";
 
-  const { refreshCurrentSpace } = getSpacesManager();
+  const {
+    refreshCurrentSpace,
+    state: { currentSpace }
+  } = getSpacesManager();
   const { forceRefresh: refreshExpiringKeys } = getExpiringKeysStore();
 
   /** Pass in a publishable resource. Its state should be maintained from the outside */
@@ -70,6 +74,10 @@
       : !resource.published && resourceKind === "app"
         ? m.api_keys_notifications_publish_app_hint()
         : null;
+  $: specialistNotices =
+    $openController && resourceKind === "assistant"
+      ? publicationNotices({ ...resource, published: resource.published ?? false }, $currentSpace)
+      : [];
 </script>
 
 <Dialog.Root bind:open={$openController}>
@@ -92,7 +100,15 @@
   <Dialog.Content class={dialogLayout.content()} closeLabel={m.close()}>
     <Dialog.Header class={dialogLayout.header}>
       <Dialog.Title>{strings.action} {resource.name}</Dialog.Title>
-      <Dialog.Description>{strings.description}</Dialog.Description>
+      <!-- Inside the description, so the dialog announces what viewers lose. -->
+      <Dialog.Description>
+        {strings.description}
+        {#each specialistNotices as notice (notice)}
+          <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
+            >{notice}</span
+          >
+        {/each}
+      </Dialog.Description>
     </Dialog.Header>
 
     {#if autoFollowHint}

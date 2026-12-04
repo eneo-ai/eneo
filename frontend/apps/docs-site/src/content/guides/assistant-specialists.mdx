@@ -103,6 +103,17 @@ configured expertise is unavailable, without the assistant's name, and must say
 so when that expertise is needed. A question whose specialists are all
 unavailable is refused before anything is saved.
 
+In a shared Space, viewers can only use published assistants. When the
+orchestrating assistant's model supports tool calling, its specialist list and
+picker mark drafts. Once the orchestrating assistant is published, its settings
+name the drafts that viewers' questions go without. If none of the configured
+specialists is both published and using an available model, the settings warn
+that viewers cannot ask the assistant questions. In an editor with a **Save**
+button, a warning about unsaved specialist or model changes describes what will
+happen after saving.
+Publishing or unpublishing an assistant also explains the effect on viewers.
+Deleting or moving an assistant lists the assistants that lose it as a specialist.
+
 One question shares a bounded execution budget across the orchestrating
 assistant and its specialists. The limits cover work Eneo dispatches, including
 the loopback request; they do not separately count provider work inside MCP

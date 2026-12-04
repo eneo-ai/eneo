@@ -2,7 +2,7 @@ import type { DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownToLine, ArrowUpToLine, FolderInput, Pencil, Trash2 } from "lucide-react";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
 import type { ReactNode, RefObject } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { createResourceActions } from "@/components/composites/resource-action-scope";
@@ -14,6 +14,12 @@ import { useRemovalMutation } from "@/features/spaces/removal";
 import { useSpace } from "@/features/spaces/use-space";
 import type { ChatAppItem } from "./assistants";
 import { PublishDialog } from "./publish-dialog";
+import {
+  deletionNotices,
+  moveNotices,
+  publicationNotices,
+  specialistSpace
+} from "./specialist-publication";
 import { invalidateExpiringApiKeys } from "@/features/api-keys/api-keys";
 
 function useSpaceInvalidation() {
@@ -113,9 +119,12 @@ function ChatAppActionDialog({
   onClose: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const { space } = useSpace();
   const invalidate = useSpaceInvalidation();
   const queryClient = useQueryClient();
   const isGroupChat = item.type === "group-chat";
+  const publicationSpace = specialistSpace(space);
 
   const publish = useMutation({
     mutationFn: () => publishRequest(item),
@@ -158,6 +167,16 @@ function ChatAppActionDialog({
         published={item.published ?? false}
         pending={publish.isPending}
         publishHint={isGroupChat ? undefined : t("api_keys_notifications_publish_assistant_hint")}
+        notices={
+          isGroupChat
+            ? undefined
+            : publicationNotices(
+                { ...item, published: item.published ?? false },
+                publicationSpace,
+                t,
+                locale
+              )
+        }
         onConfirm={() => publish.mutate()}
       />
     );
@@ -168,7 +187,10 @@ function ChatAppActionDialog({
         open
         onOpenChange={onOpenChange}
         title={t("move_assistant")}
-        hint={t("move_assistant_knowledge_hint")}
+        hint={[
+          t("move_assistant_knowledge_hint"),
+          ...moveNotices(item, publicationSpace, t, locale)
+        ].join(" ")}
         confirmLabel={t("move_assistant")}
         pending={move.isPending}
         onMove={(targetSpaceId) => move.mutate(targetSpaceId)}
@@ -185,6 +207,7 @@ function ChatAppActionDialog({
           ? t("confirm_delete_group_chat", { groupChatName: item.name })
           : t("confirm_delete_assistant", { name: item.name })
       }
+      notices={isGroupChat ? undefined : deletionNotices(item, publicationSpace, t, locale)}
       confirmLabel={remove.isPending ? t("deleting") : t("delete")}
       pending={remove.isPending}
       onConfirm={() => remove.mutate()}

@@ -12,6 +12,7 @@ export function PublishDialog({
   published,
   pending,
   publishHint,
+  notices,
   onConfirm
 }: {
   open: boolean;
@@ -21,6 +22,8 @@ export function PublishDialog({
   pending: boolean;
   /** Extra hint shown below the description when publishing (not unpublishing). */
   publishHint?: string;
+  /** What viewers lose through this change, such as specialists left out. */
+  notices?: readonly string[];
   onConfirm: () => void;
 }) {
   const t = useTranslations();
@@ -38,6 +41,7 @@ export function PublishDialog({
       confirmLabel={pending ? t("loading") : action}
       variant={published ? "destructive" : "default"}
       pending={pending}
+      notices={notices}
       onConfirm={onConfirm}
     >
       {!published && publishHint && <p className="text-muted-foreground text-xs">{publishHint}</p>}
