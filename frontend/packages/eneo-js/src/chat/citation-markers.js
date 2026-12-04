@@ -1,3 +1,5 @@
+import { marked } from "marked";
+
 // The server owns model citation syntax. This reader handles canonical legacy wire
 // markers for older callers, and private full-ID tokens in the Markdown view.
 export const CITATION_START = "\uE002";
@@ -37,43 +39,49 @@ export function* citationMatches(text, stripOpenTags = false) {
   // provider examples in the surrounding text cannot change those positions.
   if (text.includes(CITATION_START)) {
     for (const match of text.matchAll(new RegExp(marker, "g"))) {
-      yield { id: match[1], raw: match[0], start: match.index, end: match.index + match[0].length };
+      const [raw, id] = match;
+      if (id) yield { id, raw, start: match.index, end: match.index + raw.length };
     }
     return;
   }
   if (!text.includes("<inref")) return;
-  const tokens = new RegExp(
-    "^( {0,3})(\x60{3,}|~{3,})[^\\n]*|^(?: {4}|\\t)[^\\n]*|\\\\[^\\n]|\x60+|" +
-      (stripOpenTags ? removable : grammar),
-    "gm"
-  );
-  let fence = "";
-  let span = 0;
-  let previous = 0;
-  for (const match of text.matchAll(tokens)) {
-    const raw = match[0];
-    const start = match.index;
-    if (span && /\n[ \t]*\n/.test(text.slice(previous, start))) span = 0;
-    previous = start + raw.length;
-    if (match[2]) {
-      const delim = match[2];
-      if (!fence) {
-        fence = delim;
-        span = 0;
-      } else if (
-        delim[0] === fence[0] &&
-        delim.length >= fence.length &&
-        !raw.trimStart().slice(delim.length).trim()
-      )
-        fence = "";
-    } else if (!fence) {
-      if (raw.startsWith("\x60")) {
-        if (!span) span = raw.length;
-        else if (span === raw.length) span = 0;
-      } else if (!span && (match[3] || match[4]))
-        yield { id: (match[3] ?? match[4]).toLowerCase(), raw, start, end: previous };
-    }
+  const matches = [...text.matchAll(new RegExp(stripOpenTags ? removable : grammar, "g"))];
+  const literal = literalCodeMatches(text, matches);
+  for (const [i, match] of matches.entries()) {
+    const [raw, , id] = match;
+    if (!id || literal.has(i)) continue;
+    let start = match.index;
+    while (start && text[start - 1] === "\\") start--;
+    if ((match.index - start) % 2 === 0)
+      yield { id: id.toLowerCase(), raw, start: match.index, end: match.index + raw.length };
   }
+}
+
+/** Markdown tokens do not expose source offsets. Label each occurrence inside
+ * its existing HTML attribute in a scratch copy, so identical examples and
+ * actual citations remain distinguishable after Markdown strips container prefixes.
+ * @param {string} text @param {RegExpExecArray[]} matches
+ */
+function literalCodeMatches(text, matches) {
+  /** @type {Set<number>} */
+  const literal = new Set();
+  if (!matches.length || !/[`~\t]| {4}/.test(text)) return literal;
+  const prefix = "\uE004";
+  // A pre-existing private character must never identify a marked occurrence.
+  const plain = text.replaceAll(prefix, "\uFFFD");
+  let end = 0;
+  let probe = "";
+  for (const [i, match] of matches.entries()) {
+    const raw = plain.slice(match.index, match.index + match[0].length);
+    probe += plain.slice(end, match.index) + raw.replace('id="', `id="${prefix}${i}:`);
+    end = match.index + match[0].length;
+  }
+  const ids = new RegExp(prefix + "(\\d+):", "g");
+  marked.walkTokens(marked.lexer(probe + plain.slice(end)), (token) => {
+    if (token.type === "code" || token.type === "codespan")
+      for (const hit of token.text.matchAll(ids)) literal.add(Number(hit[1]));
+  });
+  return literal;
 }
 
 /** @param {string} text @param {(id:string) => string} render @param {boolean} [trimSpace] @param {boolean} [stripOpenTags] */

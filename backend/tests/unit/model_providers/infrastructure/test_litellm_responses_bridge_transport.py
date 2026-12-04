@@ -24,6 +24,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from eneo.ai_models.completion_models.completion_model import Context
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     TenantModelAdapter,
 )
@@ -198,7 +199,7 @@ async def test_non_streaming_runs_a_tool_called_after_a_preamble(
     proxy = _FakeMCPProxy()
 
     completion = await _adapter(loopback.base_url).get_response(
-        context=SimpleNamespace(), model_kwargs={}, mcp_proxy=proxy
+        context=Context(input="question"), model_kwargs={}, mcp_proxy=proxy
     )
 
     assert [[name for name, _ in calls] for calls in proxy.calls] == [

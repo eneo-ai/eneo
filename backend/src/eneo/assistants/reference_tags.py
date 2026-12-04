@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncIterator, Callable, Sequence
-from typing import Generic, TypeVar
+from typing import TypeVar
 
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
     McpToolReference,
     ResponseType,
 )
-from eneo.assistants.inline_citations import CitationAliases, InlineCitations
+from eneo.assistants.inline_citations import (
+    CitationAlias,
+    CitationAliases,
+    InlineCitations,
+)
 from eneo.questions.answer_content import AnswerWriter
 from eneo.questions.question import McpToolReferencePublic
 
@@ -91,36 +95,6 @@ class InlineReferenceStripper:
         return strip_inline_references(held)
 
 
-class InlineReferenceScanner(Generic[TBlob]):
-    """The blobs a streaming answer cites, scanning only what each chunk adds.
-
-    Accepts the cumulative answer from the streaming writer. Only newly
-    arrived characters are fed to the same parser used for a complete answer.
-    """
-
-    def __init__(
-        self, info_blobs: Sequence[TBlob], get_id: Callable[[TBlob], object] = _blob_id
-    ) -> None:
-        self._aliases = CitationAliases[str]()
-        self._by_id: dict[str, TBlob] = {}
-        for blob in info_blobs:
-            source_id = str(get_id(blob))
-            self._aliases.add(source_id)
-            self._by_id.setdefault(source_id, blob)
-        self._parser = InlineCitations()
-        self._references: dict[str, TBlob] = {}
-        self._scanned = 0
-
-    def references(self, answer: str) -> list[TBlob]:
-        self._parser.feed(answer[self._scanned :])
-        self._scanned = len(answer)
-        for alias in self._parser.cited:
-            source_id = self._aliases.get(alias)
-            if source_id is not None:
-                self._references[alias] = self._by_id[source_id]
-        return list(self._references.values())
-
-
 def get_references(
     response_string: str,
     info_blobs: Sequence[TBlob],
@@ -129,9 +103,18 @@ def get_references(
 ) -> list[TBlob]:
     if version == 1:
         return list(info_blobs)
-    return InlineReferenceScanner(info_blobs, get_id_func or _blob_id).references(
-        response_string
-    )
+    identify = get_id_func or _blob_id
+    aliases = CitationAliases[str]()
+    by_id: dict[str, TBlob] = {}
+    for blob in info_blobs:
+        source_id = str(identify(blob))
+        aliases.add(source_id)
+        by_id.setdefault(source_id, blob)
+    cited: dict[str, TBlob] = {}
+    for token in InlineCitations().tokens(response_string, final=True):
+        if isinstance(token, CitationAlias) and (source_id := aliases.get(token.value)):
+            cited[source_id] = by_id[source_id]
+    return list(cited.values())
 
 
 def is_display_only_mime(mime_type: str | None) -> bool:

@@ -4,7 +4,7 @@ from uuid import UUID
 from eneo.assistants.inline_citations import normalize_citations
 from eneo.info_blobs.info_blob import InfoBlobMetadata, InfoBlobPublicNoText
 from eneo.logging import logging_protocol
-from eneo.questions.answer_content import AnswerPart, AnswerSources
+from eneo.questions.answer_content import AnswerCitation, AnswerPart, AnswerSources
 from eneo.questions.question import (
     ConsultationInfo,
     ConsultationParts,
@@ -34,19 +34,22 @@ def to_question_public(question: Question) -> Message:
     ]
 
     answer = question.answer
-    if question.answer_parts is not None:
-        sources = AnswerSources()
-        for blob in question.info_blobs:
-            sources.knowledge(blob.id, blob.title)
-        for ref in question.mcp_tool_references:
-            sources.tool(ref)
-        answer = sources.legacy(question.answer_parts)
-    elif question.service_id is None:
-        answer = normalize_citations(
-            answer,
-            [blob.id for blob in question.info_blobs]
-            + [ref.id for ref in question.mcp_tool_references],
+    if question.service_id is None:
+        visible = [blob.id for blob in question.info_blobs] + [
+            ref.id for ref in question.mcp_tool_references
+        ]
+        # The saved legacy text already records which markers could be emitted.
+        # Full IDs keep a read with fewer permissions from rebinding a hidden one.
+        cited = (
+            {
+                part.source_id
+                for part in question.answer_parts
+                if isinstance(part, AnswerCitation)
+            }
+            if question.answer_parts is not None
+            else None
         )
+        answer = normalize_citations(answer, visible, cited_ids=cited)
     return Message(
         **question.model_dump(
             exclude={

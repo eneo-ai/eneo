@@ -40,11 +40,13 @@ def citation_marker(alias: str) -> str:
 
 _OPEN = '<inref id="'
 _CLOSE = "</inref>"
+_LIST_MARKER = re.compile(r"(?:[-+*]|[0-9]{1,9}[.)]) ")
+_PARTIAL_LIST_MARKER = re.compile(r"(?:[-+*]|[0-9]{1,9}[.)]?)")
 _TAG = re.compile(r'<inref id="([0-9A-Fa-f]{8})" ?(/?)>|</inref>')
 _MAX_TAG = len(citation_marker("00000000")) + 1  # optional space before '/'
 # Read ordinary text in runs. Markdown delimiters and citation starts have
 # meaning even when they fall on opposite sides of a provider chunk boundary.
-_TOKEN = re.compile(r"`+|~+|\\+|\n|<|[^`~\\\n<]+")
+_TOKEN = re.compile(r"`+|~+|\\+|\n|[<>]|[^`~\\\n<>]+")
 
 
 def _partial_tag(text: str) -> bool:
@@ -64,19 +66,20 @@ class CitationAlias:
 
 
 class InlineCitations:
-    """Publish a citation at its closing position. Hold only tag fragments and
-    open aliases, so a wrapped paragraph can stream without buffering its prose.
-    The caller resolves the alias against the sources visible in its own context.
-    """
+    """Read tags in Markdown prose. Publish a wrapped occurrence at its close."""
 
     def __init__(self, aliases: Container[str] | None = None) -> None:
         self._aliases = aliases
-        self.cited: list[str] = []  # completed in the most recent chunk
         self._open: list[str] = []
         self._tail: str = ""
-        self._code = ""  # backtick span, backtick fence or tilde fence
-        self._fenced = False
+        self._fence = ""
+        self._fence_quotes = 0
+        self._fence_indent = 0
+        self._list_indent = 0
+        self._list_prefix: str = ""
         self._closing_fence = False
+        self._quotes = 0
+        self._after_quote = False
         self._indent: int | None = 0
         self._indented_code = False
         self._can_indent = True
@@ -84,52 +87,97 @@ class InlineCitations:
         self._delimiter = ""
         self._width = 0
         self._at_line_start = False
+        self._span_width = 0
+        self._span: list[str] = []
 
-    def _marker(self, alias: str) -> CitationAlias | str:
-        if self._aliases is not None and alias not in self._aliases:
-            return ""
-        self.cited.append(alias)
-        return CitationAlias(alias)
-
-    def _end_delimiter(self) -> None:
+    def _end_delimiter(self, *, can_open_span: bool = True) -> str:
         char, width = self._delimiter, self._width
         self._delimiter = ""
-        if self._code:
-            if char != self._code[0]:
-                return
-            if self._fenced:
-                # A fence closes only on its own line. Check the rest as it
-                # arrives, including whitespace in later chunks.
-                self._closing_fence = self._at_line_start and width >= len(self._code)
-            elif width == len(self._code):
-                self._code = ""
+        if self._fence:
+            self._closing_fence = (
+                self._at_line_start
+                and char == self._fence[0]
+                and width >= len(self._fence)
+            )
+        elif self._span_width:
+            if char == "`" and width == self._span_width:
+                self._span_width = 0
+                literal = "".join(self._span)
+                self._span.clear()
+                return literal
         elif self._at_line_start and width >= 3:
-            self._code = char * width
-            self._fenced = True
-        elif char == "`" and width:
-            self._code = char * width
+            self._fence = char * width
+            self._fence_quotes = self._quotes
+            self._fence_indent = self._list_indent
+        elif char == "`" and width and can_open_span:
+            self._span_width = width
+        return ""
 
     def _plain(self, text: str) -> None:
         if self._indent is None:
             return
-        spaces = len(text) - len(text.lstrip(" "))
-        self._indent += spaces
-        self._indented_code = self._can_indent and (
-            self._indent >= 4 or text[spaces:].startswith("\t")
-        )
-        if spaces < len(text):
-            self._indent = None
+        if (
+            text == ">"
+            and self._indent <= 3
+            and (not self._fence or self._quotes < self._fence_quotes)
+        ):
+            self._quotes += 1
+            self._indent = 0
+            self._after_quote = True
+            return
+        if self._after_quote:
+            # One optional space belongs to the quote marker.
+            text = text.removeprefix(" ")
+            self._after_quote = False
+        text = self._list_prefix + text
+        self._list_prefix = ""
+        while text:
+            content = text.lstrip(" ")
+            self._indent += len(text) - len(content)
+            if not self._fence and self._indent <= 3:
+                # A bullet or an ordered list marker can precede a fence on
+                # the same line. Its own indentation belongs to the container.
+                if marker := _LIST_MARKER.match(content):
+                    self._list_indent += self._indent + marker.end()
+                    self._indent = 0
+                    text = content[marker.end() :]
+                    continue
+                if _PARTIAL_LIST_MARKER.fullmatch(content):
+                    self._list_prefix = content
+                    return
+            container_indent = self._fence_indent if self._fence else 0
+            self._indented_code = self._can_indent and (
+                self._indent >= container_indent + 4 or content.startswith("\t")
+            )
+            if content:
+                self._indent = None
+            return
 
-    def feed(self, text: str) -> str:
-        return "".join(
-            citation_marker(token.value) if isinstance(token, CitationAlias) else token
-            for token in self.tokens(text)
-        )
+    def _unmatched_span(self) -> Iterator[str | CitationAlias]:
+        # A backtick without a matching closer is literal punctuation. The
+        # prefix preceding the first possible tag has already streamed. Re-read
+        # its undecided suffix, where runs of other widths can form code spans.
+        suffix = "".join(self._span)
+        self._span.clear()
+        self._span_width = 0
+        if suffix:
+            reader = InlineCitations(self._aliases)
+            reader._open = self._open
+            reader._indent = None
+            yield from reader.tokens(suffix, final=True)
 
-    def tokens(self, text: str) -> Iterator[str | CitationAlias]:
-        self.cited.clear()
+    def tokens(
+        self, text: str, *, final: bool = False
+    ) -> Iterator[str | CitationAlias]:
         text = self._tail + text
         self._tail = ""
+        # For a closed input we know immediately which candidate openers
+        # have a later matching run. This also keeps EOF replay linear.
+        last_run = (
+            {len(m[0]): m.start() for m in re.finditer(r"`+", text)}
+            if final and "`" in text
+            else {}
+        )
         output: list[str] = []
         pos = 0
         while pos < len(text):
@@ -138,77 +186,124 @@ class InlineCitations:
             value = token[0]
             char = value[0]
             if self._delimiter and char != self._delimiter:
-                self._end_delimiter()
+                output.append(
+                    self._end_delimiter(
+                        can_open_span=not final or last_run.get(self._width, -1) >= pos
+                    )
+                )
+            if self._fence and char != ">":
+                missing_quote = self._quotes < self._fence_quotes and (
+                    char == "\n" or value.strip(" \t\r")
+                )
+                content = value.removeprefix(" ") if self._after_quote else value
+                missing_indent = (
+                    self._fence_indent
+                    and self._indent is not None
+                    and content.strip()
+                    and self._indent + len(content) - len(content.lstrip(" "))
+                    < self._fence_indent
+                )
+                if missing_quote or missing_indent:
+                    # Fenced code ends with its Markdown container even when
+                    # the author omits the closing fence.
+                    self._fence = ""
+                    self._closing_fence = False
             if self._closing_fence:
                 if char == "\n":
-                    self._code = ""
-                    self._fenced = False
+                    self._fence = ""
                     self._closing_fence = False
                 elif value.strip(" \t\r"):
                     self._closing_fence = False
+            if self._span_width and char == "\n" and self._indent is not None:
+                if output:
+                    yield "".join(output)
+                    output.clear()
+                yield from self._unmatched_span()
             if char in ("`", "~") and not self._indented_code:
                 if char == self._delimiter:
                     self._width += len(value)
                 else:
                     self._delimiter = char
-                    self._width = len(value) - int(self._escaped and not self._code)
-                    self._at_line_start = self._indent is not None
+                    self._width = len(value) - int(
+                        self._escaped and not (self._span_width or self._fence)
+                    )
+                    self._at_line_start = (
+                        self._indent is not None
+                        and not self._list_prefix
+                        and self._indent
+                        <= 3 + (self._fence_indent if self._fence else 0)
+                    )
             elif char == "<" and not (
-                self._code or self._indented_code or self._escaped
+                self._fence or self._span_width or self._indented_code or self._escaped
             ):
                 tag = _TAG.match(text, pos)
                 if tag:
                     alias = tag[1]
                     if alias is None:
-                        marker = self._marker(self._open.pop()) if self._open else ""
-                    elif tag[2]:
-                        marker = self._marker(alias.lower())
-                    else:
+                        alias = self._open.pop() if self._open else None
+                    elif not tag[2]:
                         self._open.append(alias.lower())
-                        marker = ""
-                    self._indent = None
-                    if isinstance(marker, CitationAlias):
+                        alias = None
+                    if alias and (
+                        self._aliases is None or alias.lower() in self._aliases
+                    ):
                         if output:
                             yield "".join(output)
                             output.clear()
-                        yield marker
+                        yield CitationAlias(alias.lower())
+                    self._indent = None
                     pos = tag.end()
                     continue
-                if len(text) - pos < _MAX_TAG:
-                    tail = text[pos:]
-                    if _partial_tag(tail):
-                        self._tail = tail
-                        break
+                if len(text) - pos < _MAX_TAG and _partial_tag(text[pos:]):
+                    self._tail = text[pos:]
+                    break
+            if self._span_width and (self._span or char in "<`\\\n"):
+                self._span.append(value)
+            else:
+                output.append(value)
             if char == "\n":
-                if self._indent is not None and not self._fenced:
-                    # An inline span cannot cross a blank paragraph.
-                    self._code = ""
-                # Indented code cannot interrupt a paragraph or a list item.
                 self._can_indent = self._indent is not None or self._indented_code
                 self._indent = 0
+                self._quotes = 0
+                self._list_indent = 0
+                self._list_prefix = ""
+                self._after_quote = False
                 self._indented_code = False
             else:
                 self._plain(value)
             self._escaped = (
                 (self._escaped ^ (len(value) % 2 == 1)) if char == "\\" else False
             )
-            output.append(value)
             pos = token.end()
+        if final and self._delimiter:
+            output.append(self._end_delimiter(can_open_span=False))
         if output:
             yield "".join(output)
+        if final:
+            yield from self._unmatched_span()
+            tail, self._tail = self._tail, ""
+            if tail and not (tail.startswith(_OPEN) or tail.startswith("</inref")):
+                yield tail
 
-    def finish(self) -> str:
-        tail, self._tail = self._tail, ""
-        self._open.clear()
-        # A plain '<' can end an answer. A truncated citation cannot cite.
-        return "" if tail.startswith(_OPEN) or tail.startswith("</inref") else tail
 
-
-def normalize_citations(text: str, source_ids: Iterable[UUID]) -> str:
+def normalize_citations(
+    text: str, source_ids: Iterable[UUID], *, cited_ids: set[UUID] | None = None
+) -> str:
     if "<inref" not in text and "</inref" not in text:
         return text
     aliases = CitationAliases[UUID]()
-    for source_id in source_ids:
+    visible = set(source_ids)
+    for source_id in visible.union(cited_ids or ()):
         aliases.add(source_id)
-    citations = InlineCitations(aliases)
-    return citations.feed(text) + citations.finish()
+    eligible = visible if cited_ids is None else visible.intersection(cited_ids)
+    citations = InlineCitations(
+        {
+            source_alias(source_id)
+            for source_id in eligible
+            if aliases.get(source_alias(source_id)) == source_id
+        }
+    )
+    return "".join(
+        citation_marker(token.value) if isinstance(token, CitationAlias) else token
+        for token in citations.tokens(text, final=True)
+    )

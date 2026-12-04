@@ -45,7 +45,7 @@ def test_information_string_carries_the_properties():
         chunk_count=1,
         source_metadata=ENTRIES,
     )
-    rendered = _Prompt._create_information_string([grouping])
+    rendered = _Prompt(version=2)._create_information_string([grouping])
     assert "source_properties: Dokumenttyp: Rutin; Verksamhet: A, B\nBody" in rendered
 
 

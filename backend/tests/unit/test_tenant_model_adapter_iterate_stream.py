@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from eneo.ai_models.completion_models.completion_model import (
+    Context,
     GeneratedFile,
     ResponseType,
 )
@@ -529,10 +530,12 @@ async def test_provider_connectivity_failure_returns_unreachable_error(
     ):
         with pytest.raises(OpenAIException) as exc_info:
             if method_name == "get_response":
-                await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+                await adapter.get_response(
+                    context=Context(input="question"), model_kwargs={}
+                )
             else:
                 await adapter.prepare_streaming(
-                    context=SimpleNamespace(), model_kwargs={}
+                    context=Context(input="question"), model_kwargs={}
                 )
 
     exc = exc_info.value
@@ -590,11 +593,15 @@ async def test_a_failed_response_logs_the_kind_of_error_not_its_text(path: str):
         suppress(Exception),
     ):
         if path == "stream_preparation":
-            await adapter.prepare_streaming(context=SimpleNamespace(), model_kwargs={})
+            await adapter.prepare_streaming(
+                context=Context(input="question"), model_kwargs={}
+            )
         elif path == "stream_iteration":
             await _collect(adapter, _FailingStream())
         else:
-            await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+            await adapter.get_response(
+                context=Context(input="question"), model_kwargs={}
+            )
 
     chain = "RuntimeError <- ConnectError" if path == "provider_unavailable" else CHAIN
     assert logged_errors(records, chain), [record.getMessage() for record in records]
@@ -611,7 +618,9 @@ async def test_wrapped_provider_failure_returns_unreachable_error():
         AsyncMock(side_effect=outer_error),
     ):
         with pytest.raises(OpenAIException) as exc_info:
-            await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+            await adapter.get_response(
+                context=Context(input="question"), model_kwargs={}
+            )
 
     exc = exc_info.value
     assert str(exc) == PROVIDER_UNREACHABLE.message
@@ -628,7 +637,9 @@ async def test_text_only_provider_failure_returns_unreachable_error():
         AsyncMock(side_effect=RuntimeError("Connection refused by upstream")),
     ):
         with pytest.raises(OpenAIException) as exc_info:
-            await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+            await adapter.get_response(
+                context=Context(input="question"), model_kwargs={}
+            )
 
     exc = exc_info.value
     assert str(exc) == PROVIDER_UNREACHABLE.message
@@ -645,7 +656,9 @@ async def test_unknown_stream_preparation_error_remains_unexpected():
         AsyncMock(side_effect=RuntimeError("boom")),
     ):
         with pytest.raises(OpenAIException) as exc_info:
-            await adapter.prepare_streaming(context=SimpleNamespace(), model_kwargs={})
+            await adapter.prepare_streaming(
+                context=Context(input="question"), model_kwargs={}
+            )
 
     assert str(exc_info.value) == (
         "The AI provider could not process the request. Please try again later."
@@ -662,7 +675,9 @@ async def test_generic_timeout_word_remains_unexpected():
         AsyncMock(side_effect=RuntimeError("provider timeout budget exceeded")),
     ):
         with pytest.raises(OpenAIException) as exc_info:
-            await adapter.prepare_streaming(context=SimpleNamespace(), model_kwargs={})
+            await adapter.prepare_streaming(
+                context=Context(input="question"), model_kwargs={}
+            )
 
     assert str(exc_info.value) == (
         "The AI provider could not process the request. Please try again later."
@@ -680,7 +695,7 @@ async def test_prepare_streaming_returns_explicit_context_wrapper():
         AsyncMock(return_value=raw_stream),
     ):
         prepared = await adapter.prepare_streaming(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
         )
 
@@ -713,7 +728,7 @@ async def test_non_streaming_supports_multiple_tool_rounds(upload_free):
         AsyncMock(side_effect=responses),
     ) as completion_call:
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=mcp_proxy,
         )
@@ -759,7 +774,7 @@ async def test_non_streaming_never_logs_the_answer_or_its_reasoning(
         ),
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(), model_kwargs={}
+            context=Context(input="question"), model_kwargs={}
         )
 
     assert completion.text == "private answer"
@@ -799,7 +814,7 @@ async def test_non_streaming_populates_tool_calls_metadata_for_replay():
         AsyncMock(side_effect=responses),
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=mcp_proxy,
         )
@@ -833,7 +848,7 @@ async def test_non_streaming_without_tool_calls_has_no_tool_metadata():
         AsyncMock(return_value=_response(content="plain answer")),
     ):
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=_FakeMCPProxy(),
         )
@@ -873,7 +888,7 @@ async def test_non_streaming_withholds_tool_results_after_budget_exhaustion():
         AsyncMock(side_effect=responses),
     ) as completion_call:
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=mcp_proxy,
         )
@@ -1869,7 +1884,7 @@ async def test_non_streaming_round_cap_refuses_calls_and_forces_final_answer(
         AsyncMock(side_effect=responses),
     ) as completion_call:
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=mcp_proxy,
         )
@@ -2053,7 +2068,7 @@ async def test_model_is_told_how_many_tool_rounds_remain_near_the_cap(
         AsyncMock(side_effect=responses),
     ) as completion_call:
         completion = await adapter.get_response(
-            context=SimpleNamespace(),
+            context=Context(input="question"),
             model_kwargs={},
             mcp_proxy=mcp_proxy,
         )
@@ -2180,7 +2195,7 @@ async def test_non_streaming_refreshes_tools_after_each_tool_round():
         AsyncMock(side_effect=responses),
     ) as completion_call:
         completion = await adapter.get_response(
-            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=mcp_proxy
+            context=Context(input="question"), model_kwargs={}, mcp_proxy=mcp_proxy
         )
 
     loaded = {"server__load_tools", "server__search"}
@@ -2419,7 +2434,9 @@ async def test_non_streaming_answer_matches_the_streamed_answer(
         ),
     ):
         completion = await _make_completion_adapter().get_response(
-            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=_FakeMCPProxy()
+            context=Context(input="question"),
+            model_kwargs={},
+            mcp_proxy=_FakeMCPProxy(),
         )
 
     assert "".join(getattr(c, field) or "" for c in streamed) == expected
@@ -2655,7 +2672,7 @@ async def test_provider_file_echo_is_converted_before_next_model_request(streami
             ),
         ) as completion_call:
             await adapter.get_response(
-                context=SimpleNamespace(), model_kwargs={}, mcp_proxy=proxy
+                context=Context(input="question"), model_kwargs={}, mcp_proxy=proxy
             )
         messages = completion_call.await_args.kwargs["messages"]
     results = [message["content"] for message in messages if message["role"] == "tool"]

@@ -3,6 +3,7 @@
 # Licensed under the MIT License.
 
 
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any, Optional
 from uuid import UUID
@@ -22,7 +23,7 @@ from eneo.assistants.reference_tags import (
 from eneo.completion_models.domain.skill_activation import SKILL_ACTIVATION_TOOL_NAME
 from eneo.info_blobs.info_blob import InfoBlobInDB, InfoBlobInDBWithScore
 from eneo.internal_mcp.constants import KNOWLEDGE_SERVER_NAME
-from eneo.questions.answer_content import AnswerCitation, AnswerSources
+from eneo.questions.answer_content import AnswerCitation, AnswerPart, AnswerSources
 from eneo.questions.question import (
     McpToolReferencePublic,
     Question,
@@ -187,6 +188,10 @@ class VisitorView:
         Only for the end of the answer: a tool event can fall inside a citation
         split across two chunks.
         """
+        if self.widget.show_sources:
+            return self._release_cited(
+                self._sources.resolve(self._cited.tokens("", final=True))
+            )
         held = self._citations.flush()
         return [Completion(text=held, response_type=ResponseType.TEXT)] if held else []
 
@@ -225,6 +230,9 @@ class VisitorView:
         parts = chunk.answer_parts
         if parts is None:
             parts = self._sources.resolve(self._cited.tokens(chunk.text or ""))
+        return self._release_cited(parts)
+
+    def _release_cited(self, parts: Iterable[AnswerPart]) -> list[Completion]:
         cited = [
             self._uncited.pop(part.source_id)
             for part in parts

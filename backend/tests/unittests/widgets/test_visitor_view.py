@@ -344,6 +344,23 @@ def test_a_tool_resource_reaches_the_visitor_only_once_the_answer_cites_it():
     ]
 
 
+@pytest.mark.parametrize("show", [True, False])
+def test_literal_quoted_code_never_releases_a_widget_source(show):
+    example, cited = _mcp_ref(), _mcp_ref()
+    tool = replace(_tool_chunk(), mcp_tool_references=[example, cited])
+    view = VisitorView(_widget(show_sources=show))
+    prose = f"> ~~~xml\n> {_cite(example)}\n> ~~~\n\nÖppet ` idag. {_cite(cited)}"
+
+    events = _stream(view, tool, *(_text(char) for char in prose))
+    events.extend(_sse(event) for event in view.finish())
+    released = [
+        ref["id"] for event in events for ref in event.get("mcp_tool_references") or []
+    ]
+
+    assert released == ([str(cited.id)] if show else [])
+    assert view.finish() == []
+
+
 def test_a_citation_split_across_text_chunks_still_releases_its_resource():
     ref = _mcp_ref()
     marker = _cite(ref)

@@ -139,10 +139,7 @@ class AnswerSources:
 
     def read(self, answer: str) -> AnswerContent:
         parser = InlineCitations()
-        parts = list(self.resolve(parser.tokens(answer)))
-        if tail := parser.finish():
-            parts.append(AnswerText(text=tail))
-        return self.content(parts)
+        return self.content(self.resolve(parser.tokens(answer, final=True)))
 
     def occurrence(
         self, citation: AnswerCitation, announced: set[UUID]
@@ -171,8 +168,7 @@ class AnswerWriter:
         return self._record(self.sources.resolve(self._parser.tokens(text)))
 
     def finish(self) -> list[AnswerPart]:
-        tail = self._parser.finish()
-        return self._record([AnswerText(text=tail)]) if tail else []
+        return self._record(self.sources.resolve(self._parser.tokens("", final=True)))
 
     def _record(self, parts: Iterable[AnswerPart]) -> list[AnswerPart]:
         delta = list(parts)

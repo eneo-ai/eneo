@@ -7,8 +7,12 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
-from eneo.assistants.inline_citations import InlineCitations, normalize_citations
-from eneo.assistants.reference_tags import InlineReferenceScanner, get_references
+from eneo.assistants.inline_citations import (
+    CitationAlias,
+    InlineCitations,
+    normalize_citations,
+)
+from eneo.assistants.reference_tags import get_references
 from eneo.questions.answer_content import AnswerPart, AnswerSources, AnswerWriter
 
 
@@ -20,7 +24,7 @@ def _tag(blob: SimpleNamespace) -> str:
     return f'<inref id="{str(blob.id)[:8]}"/>'
 
 
-def test_each_chunk_gets_what_a_full_rescan_of_the_answer_gives() -> None:
+def test_chunked_answer_and_complete_projection_select_the_same_sources() -> None:
     rng = random.Random(7)
     blobs = [_blob(f"{i:08x}-0000-4000-8000-{i:012x}") for i in range(12)]
     # A prefix shared by different source IDs is ambiguous in both readers.
@@ -43,25 +47,17 @@ def test_each_chunk_gets_what_a_full_rescan_of_the_answer_gives() -> None:
             if text
             else []
         )
-        scanner = InlineReferenceScanner(blobs)
-        answer = ""
+        writer = AnswerWriter()
+        for blob in blobs:
+            writer.sources.knowledge(blob.id, "Document")
         for start, end in zip([0, *cuts], [*cuts, len(text)]):
-            answer += text[start:end]
-            expected = get_references(answer, blobs, version=2)
-            got = scanner.references(answer)
-            assert [id(blob) for blob in got] == [id(blob) for blob in expected]
+            writer.feed(text[start:end])
+        writer.finish()
+        assert list(writer.cited) == [
+            blob.id for blob in get_references(text, blobs, version=2)
+        ]
 
 
-def test_each_call_returns_a_new_list() -> None:
-    blob = _blob("abcdef01-0000-4000-8000-000000000001")
-    scanner = InlineReferenceScanner([blob])
-    first = scanner.references(_tag(blob))
-    second = scanner.references(_tag(blob) + " more")
-    assert first == second == [blob]
-    assert first is not second
-
-
-_MARKER = '<inref id="abcde123"/>'
 _OPEN = '<inref id="abcde123">'
 
 
@@ -94,9 +90,6 @@ def test_answer_text_and_sources_at_every_chunk_boundary(case):
 
 def test_wrapped_claim_streams_before_the_citation_is_complete():
     parser = InlineCitations({"abcde123"})
-    assert parser.feed(_OPEN + "A long claim") == "A long claim"
-    assert parser.cited == []
-    assert parser.feed(".</in") == "."
-    assert parser.cited == []
-    assert parser.feed("ref>") == _MARKER
-    assert parser.cited == ["abcde123"]
+    assert list(parser.tokens(_OPEN + "A long claim")) == ["A long claim"]
+    assert list(parser.tokens(".</in")) == ["."]
+    assert list(parser.tokens("ref>")) == [CitationAlias("abcde123")]

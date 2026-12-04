@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterable, AsyncIterator, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Iterator, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
@@ -233,24 +233,10 @@ async def conversation_chunks(
         sources.knowledge(blob.id, blob.title)
     for ref in response.mcp_tool_references:
         sources.tool(ref)
-    async for chunk in answer:
-        for step in chunk.consultations or ():
-            for ref in step.references:
-                if origins.setdefault(ref.id, step.id) != step.id:
-                    origins[ref.id] = None
-        for ref in chunk.mcp_tool_references or ():
-            sources.tool(ref, origins.get(ref.id))
-        if chunk.response_type != ResponseType.TEXT:
-            if chunk.response_type == ResponseType.ERROR and (tail := parser.finish()):
-                yield Completion(response_type=ResponseType.TEXT, text=tail)
-            yield chunk
-            continue
-        for blob in chunk.reference_chunks or ():
-            sources.knowledge(blob.id, blob.title)
-        parts = chunk.answer_parts
-        if parts is None:
-            # Text-only producers, including the group selector and filtered widget.
-            parts = list(sources.resolve(parser.tokens(chunk.text or "")))
+
+    def project(
+        chunk: Completion, parts: list[AnswerPart]
+    ) -> Iterator[Completion | CitationEvent]:
         if chunk.reference_chunks and (
             not parts or isinstance(parts[0], AnswerCitation)
         ):
@@ -260,8 +246,34 @@ async def conversation_chunks(
                 yield replace(chunk, text=part.text)
             elif event := sources.occurrence(part, announced):
                 yield event
-    if tail := parser.finish():
-        yield Completion(response_type=ResponseType.TEXT, text=tail)
+
+    def finish() -> Iterator[Completion | CitationEvent]:
+        parts = list(sources.resolve(parser.tokens("", final=True)))
+        return project(Completion(response_type=ResponseType.TEXT), parts)
+
+    async for chunk in answer:
+        for step in chunk.consultations or ():
+            for ref in step.references:
+                if origins.setdefault(ref.id, step.id) != step.id:
+                    origins[ref.id] = None
+        for ref in chunk.mcp_tool_references or ():
+            sources.tool(ref, origins.get(ref.id))
+        if chunk.response_type != ResponseType.TEXT:
+            if chunk.response_type == ResponseType.ERROR:
+                for event in finish():
+                    yield event
+            yield chunk
+            continue
+        for blob in chunk.reference_chunks or ():
+            sources.knowledge(blob.id, blob.title)
+        parts = chunk.answer_parts
+        if parts is None:
+            # Text-only producers, including the group selector and filtered widget.
+            parts = list(sources.resolve(parser.tokens(chunk.text or "")))
+        for event in project(chunk, parts):
+            yield event
+    for event in finish():
+        yield event
 
 
 def structured_ask(

@@ -34,6 +34,7 @@
   },
   "sideEffects": false,
   "dependencies": {
-    "altcha": "3.3.0"
+    "altcha": "3.3.0",
+    "marked": "^15.0.8"
   }
 }

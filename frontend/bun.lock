@@ -225,6 +225,7 @@
       "version": "1.23.0",
       "dependencies": {
         "altcha": "3.3.0",
+        "marked": "^15.0.8",
       },
       "devDependencies": {
         "@eslint/js": "^9.39.4",

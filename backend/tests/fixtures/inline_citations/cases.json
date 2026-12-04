@@ -229,6 +229,114 @@
           "text": "one "
         }
       ]
+    },
+    {
+      "name": "quoted-fenced-code",
+      "provider": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "quoted-fence-ends-with-container",
+      "provider": "> > ~~~\n> > <inref id=\"abcde123\"/>\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "> > ~~~\n> > <inref id=\"abcde123\"/>\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "literal-backtick-before-claim",
+      "provider": "A literal ` in prose. Policy.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "A literal ` in prose. Policy."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "unmatched-before-real-code",
+      "provider": "A ` then ``<inref id=\"abcde123\"/>``.\nPolicy.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "A ` then ``<inref id=\"abcde123\"/>``.\nPolicy."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "multiline-inline-code",
+      "provider": "Before `<inref id=\"abcde123\"/>\nword` after.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Before `<inref id=\"abcde123\"/>\nword` after."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "quoted-code-without-citation",
+      "provider": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~",
+      "parts": [
+        {
+          "type": "text",
+          "text": "> ~~~xml\n> <inref id=\"abcde123\"/>\n> ~~~"
+        }
+      ]
+    },
+    {
+      "name": "fence-in-list",
+      "provider": "- ~~~xml\n  <inref id=\"abcde123\"/>\n  ~~~\n\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "- ~~~xml\n  <inref id=\"abcde123\"/>\n  ~~~\n\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "fence-ends-with-list",
+      "provider": "10. ~~~xml\n    <inref id=\"abcde123\"/>\nOutside.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "10. ~~~xml\n    <inref id=\"abcde123\"/>\nOutside."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
     }
   ]
 }
