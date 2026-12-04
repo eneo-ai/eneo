@@ -120,6 +120,51 @@ describe("ResourceCollection (decision 9)", () => {
   });
 });
 
+describe("ResourceCard tokens and aside", () => {
+  const card = (
+    <ResourceCollection>
+      <ResourceCard
+        href="/spaces/s1/chat?id=a1"
+        name="Företagslotsen"
+        tile={<span aria-hidden="true">F</span>}
+        aside={<span aria-hidden="true" data-testid="stack" />}
+        status={<span>Publicerad</span>}
+        meta={[
+          {
+            label: "Rådfrågar 2 specialister",
+            icon: <svg aria-hidden="true" data-testid="glyph" />,
+            emphasis: true
+          },
+          "GPT-5"
+        ]}
+      />
+    </ResourceCollection>
+  );
+
+  it("draws a token with its glyph on a card and sets the marked one apart", async () => {
+    const { container } = renderInApp(card);
+    const tokens = within(screen.getAllByRole("list")[1]!).getAllByRole("listitem");
+    expect(tokens.map((token) => token.textContent)).toEqual(["Rådfrågar 2 specialister", "GPT-5"]);
+    expect(tokens[0]!.contains(screen.getByTestId("glyph"))).toBe(true);
+    expect(tokens[0]!.className).toContain("bg-ax-accent-muted");
+    expect(tokens[1]!.className).not.toContain("bg-ax-accent-muted");
+    // The picture shares the tile's line with the status and adds nothing to the link's name.
+    expect(screen.getByTestId("stack").parentElement).toBe(
+      screen.getByText("Publicerad").parentElement
+    );
+    expect(screen.getByRole("link", { name: "Företagslotsen" })).toBeTruthy();
+    await expectNoAxeViolations(container);
+  });
+
+  it("reads the same tokens as plain text in a phone row, without the picture", () => {
+    setViewport("phone");
+    renderInApp(card);
+    expect(screen.getByRole("link").textContent).toContain("Rådfrågar 2 specialister · GPT-5");
+    expect(screen.queryByTestId("stack")).toBeNull();
+    expect(screen.queryByTestId("glyph")).toBeNull();
+  });
+});
+
 it("keeps focus on the same resource when a chosen desktop table replaces its card", () => {
   const view = renderInApp(<Collection />);
   act(() => screen.getByRole("button", { name: /^Fler åtgärder/ }).focus());
