@@ -1888,7 +1888,7 @@
   "chat_context_time": "Local time",
   "chat_context_time_zone": "Time zone",
   "chat_context_device_differs": "Your device shows {time}. The assistant goes by the time above.",
-  "shell_my_recent_chats": "My recent chats",
+  "shell_recent_chats": "Recent chats",
   "admin_overview_users_weekly": "Users who used Eneo, per week",
   "admin_overview_period": "{from} to {to}",
   "admin_overview_questions_title": "Questions to assistants in the last 7 days",
