@@ -1,3 +1,8 @@
+import {
+  mixedAnswer,
+  mixedMessage
+} from "../../../../../packages/eneo-js/src/endpoints/mixed-citation.fixture.js";
+import { displayMessage, mapSessionMessages } from "@/lib/chat/map-session";
 import { describe, expect, it } from "vitest";
 import { resolveInrefs } from "@/lib/chat/inref";
 import type { EneoUIMessage } from "@/lib/chat/types";
@@ -36,6 +41,49 @@ function assistant(parts: Part[], metadata: EneoUIMessage["metadata"] = {}): Ene
 }
 
 describe("deriveActivity", () => {
+  it("numbers the same mixed captures in rendered stream and history", () => {
+    const [report] = mixedMessage.mcp_tool_references;
+    const [handbook] = mixedMessage.references;
+    const live = displayMessage(
+      assistant([
+        {
+          type: "data-session",
+          data: {
+            session_id: "s",
+            answer_format: "parts-v1",
+            files: [],
+            web_search_references: [],
+            completion_model: null
+          }
+        },
+        doc(handbook!.id, handbook!.metadata.title, {}),
+        { type: "data-mcp-tool-references", data: { mcp_tool_references: [report!] } },
+        ...mixedAnswer.parts.map((part): Part =>
+          part.type === "text"
+            ? part
+            : { type: "data-citation", data: { source_id: part.source_id } }
+        )
+      ])
+    );
+    const [, saved] = mapSessionMessages([
+      {
+        ...mixedMessage,
+        id: "m",
+        question: "?",
+        files: [],
+        tools: { assistants: [] },
+        generated_files: []
+      }
+    ]);
+    for (const message of [live, saved!]) {
+      const activity = deriveActivity(message);
+      expect(activity.sources.map(({ title }) => title)).toEqual(["Rapporten", "Handboken"]);
+      expect(resolveInrefs(mixedMessage.answer, activity.citationIndex)).toBe(
+        "Först \uE0001\uE001 sedan \uE0002\uE001 och igen \uE0001\uE001"
+      );
+    }
+  });
+
   it("orders retrieval, reasoning, tools and the answer as steps with named origins", () => {
     const activity = deriveActivity(
       assistant(
@@ -113,18 +161,12 @@ describe("deriveActivity", () => {
       live.sources.map((source) => source.sourceId)
     );
     expect(live.sources.map((source) => source.title)).toEqual(["kaffe_tips", "kaffe_tips"]);
-    expect(
-      resolveInrefs(
-        answer,
-        live.sources.map((source) => source.sourceId)
-      )
-    ).toBe("Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001.");
-    expect(
-      resolveInrefs(
-        answer,
-        saved.sources.map((source) => source.sourceId)
-      )
-    ).toBe("Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001.");
+    expect(resolveInrefs(answer, live.citationIndex)).toBe(
+      "Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001."
+    );
+    expect(resolveInrefs(answer, saved.citationIndex)).toBe(
+      "Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001."
+    );
   });
 
   it("keeps distinct MCP excerpts from one document in citation order", () => {
@@ -152,24 +194,16 @@ describe("deriveActivity", () => {
       })
     );
 
-    expect(live.sources.map((source) => source.sourceId)).toEqual([
-      references[0]!.id,
-      references[2]!.id
-    ]);
-    expect(saved.sources.map((source) => source.sourceId)).toEqual(
-      live.sources.map((source) => source.sourceId)
-    );
-    expect(live.sources.map((source) => source.title)).toEqual(["kaffe_tips", "kaffe_tips"]);
-    expect(live.sources.map((source) => source.mcpSnippet?.uri)).toEqual([
-      references[0]!.uri,
-      references[2]!.uri
-    ]);
-    expect(
-      resolveInrefs(
-        answer,
-        live.sources.map((source) => source.sourceId)
-      )
-    ).toBe("Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001.");
+    for (const activity of [live, saved]) {
+      expect(activity.sources).toHaveLength(1);
+      const document = activity.sources[0]!;
+      expect(
+        [document, ...(document.otherPassages ?? [])].map((passage) => passage.mcpSnippet?.uri)
+      ).toEqual([references[0]!.uri, references[2]!.uri]);
+      expect(resolveInrefs(answer, activity.citationIndex)).toBe(
+        "Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001."
+      );
+    }
   });
 
   it("attributes a final citation to the specialist with the matching reference id", () => {

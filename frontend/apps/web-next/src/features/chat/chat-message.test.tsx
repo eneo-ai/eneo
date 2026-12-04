@@ -262,12 +262,12 @@ describe("ChatMessage", () => {
     );
     const text = screen.getByText(/Smak/).closest("p")!;
     const citations = within(text).getAllByRole("button", { name: /^Källa [12]: kaffe_tips/ });
-    expect(citations.map((citation) => citation.textContent)).toEqual(["1", "2"]);
+    expect(citations.map((citation) => citation.textContent)).toEqual(["1", "1"]);
     expect(citations.map((citation) => citation.getAttribute("aria-label"))).toEqual([
       "Källa 1: kaffe_tips · Utdrag 1",
-      "Källa 2: kaffe_tips · Utdrag 3"
+      "Källa 1: kaffe_tips · Utdrag 3"
     ]);
-    expect(screen.getByRole("button", { name: /aktivitet: .*2 källor/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /aktivitet: .*1 källa/i })).toBeTruthy();
     fireEvent.click(citations[1]!);
     expect(onActivityToggle).toHaveBeenCalledWith(citations[1], {
       tab: "sources",

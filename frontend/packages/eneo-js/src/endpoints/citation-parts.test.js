@@ -5,6 +5,8 @@ import test from "node:test";
 
 import { displayAnswer, displaySession, PARTS_FORMAT } from "../chat/answer-content.js";
 import { citationMatches, replaceCitations, sourceIndex } from "../chat/citation-markers.js";
+import { mixedMessage } from "./mixed-citation.fixture.js";
+import { messageSources, referenceIndexer } from "../chat/widget-sources.js";
 import { initConversations } from "./conversations.js";
 
 const corpus = JSON.parse(
@@ -16,6 +18,18 @@ const corpus = JSON.parse(
 const fixture = { ...corpus, ...corpus.cases.find((item) => item.name === "mixed") };
 const source = { id: fixture.id, kind: "knowledge", title: fixture.title };
 const content = { parts: fixture.parts, sources: [source] };
+test("widget inline numbers and source list share the order of a mixed answer", () => {
+  const index = referenceIndexer(mixedMessage);
+  assert.deepEqual(
+    Array.from(citationMatches(mixedMessage.answer), ({ id }) => index(id) + 1),
+    [1, 2, 1]
+  );
+  assert.deepEqual(
+    messageSources(mixedMessage).map(({ title }) => title),
+    ["Rapporten", "Handboken"]
+  );
+});
+
 const session_id = "11111111-1111-4111-8111-111111111111";
 
 test("the negotiated SDK delivers each occurrence once, in order, and history uses the same content", async () => {

@@ -1416,7 +1416,6 @@
   "answer": "Answer:",
   "unknown_assistant": "Unknown assistant",
   "question": "Question:",
-  "favicon_for": "Favicon for",
   "create_from_scratch_or_template": "Create a new {resourceName} from scratch or get started with a premade {resourceName} from our template gallery.",
   "template_offers_additional_options": "This template offers additional options. You can configure them in the next step.",
   "eneo_apps": "Eneo Apps",

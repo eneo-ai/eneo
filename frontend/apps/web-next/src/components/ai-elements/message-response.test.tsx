@@ -20,10 +20,13 @@ afterEach(cleanup);
 beforeAll(() => katexStore.load());
 
 const SOURCES = [
-  { title: "Upphandlingspolicy 2024", url: "https://intranat.kommun.se/policy" },
-  { title: "LOU 19 kap." }
+  { documentIndex: 0, title: "Upphandlingspolicy 2024", url: "https://intranat.kommun.se/policy" },
+  { documentIndex: 1, title: "LOU 19 kap." }
 ];
-const SOURCE_IDS = ["a5477f85-1111", "b3291cc0-2222"];
+const positions = new Map([
+  ["a5477f85", 0],
+  ["b3291cc0", 1]
+]);
 
 const ANSWER = [
   "## Sammanfattning",
@@ -55,7 +58,7 @@ function Answer({
   return (
     <CitationSourcesProvider value={SOURCES} prefix="msg-1" onOpenSource={onOpenSource}>
       <MessageResponse remarkPlugins={remarkPlugins} components={citationComponents}>
-        {resolveInrefs(text, SOURCE_IDS)}
+        {resolveInrefs(text, (id) => positions.get(id))}
       </MessageResponse>
     </CitationSourcesProvider>
   );

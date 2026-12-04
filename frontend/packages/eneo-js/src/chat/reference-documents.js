@@ -1,56 +1,110 @@
+/* Copyright (c) 2026 Sundsvalls Kommun */
 import { citationMatches, sourceIndex } from "./citation-markers.js";
-/*
-    Copyright (c) 2026 Sundsvalls Kommun
-*/
 
-/**
- * Document-level grouping for MCP tool references.
- *
- * A tool that returns several passages from the same document (e.g. knowledge
- * search chunks, distinguished only by a `#chunk-N` uri fragment) produces one
- * reference row per passage. For display we collapse those to one entry per
- * document: same uri minus fragment, and same section/pageRange annotation
- * when the server provides one (so sectioned references from external servers
- * stay distinct).
- */
+const HTTP_URL = /^https?:\/\//i;
+// A passage from Eneo's knowledge tool names its document in the address.
+const KNOWLEDGE_PASSAGE = /^eneo:\/\/info-blob\/([0-9a-f-]{36})(?:#|$)/i;
 
-/**
- * References that render as text-snippet chips. Image references render as a
- * thumbnail strip instead, so they must not consume citation numbers; every
- * place that numbers references (chip list, inline pills) must count over
- * this same filtered list.
- */
-/** @template {import('./reference-documents').McpRefLike} T
- * @param {T[]} refs */
-export function textDocumentReferences(refs) {
-  return refs.filter((ref) => !(ref.mime_type ?? "").startsWith("image/"));
+// One entry per document: a page by its address, anything else by its id.
+// Titles are not unique; two uploads named "Riktlinjer.pdf" stay apart.
+/** @param {import('./reference-documents').KnowledgeDocumentLike} reference */
+function knowledgeKey(reference) {
+  return reference.metadata.url ?? reference.id;
 }
 
-/**
- * Text references the answer actually cites inline, in first-citation order.
- *
- * The backend persists cited-only references, but a live streamed message
- * accumulates every reference from TOOL_CALL events before the answer text
- * exists — this narrows the display to the same list a reload would show.
- * Image references are excluded here like in textDocumentReferences; they
- * render as thumbnails and are never cited.
+/** The knowledge document a passage from Eneo's knowledge tool comes from. */
+/** @param {import('./reference-documents').McpRefLike} reference */
+export function knowledgeDocument(reference) {
+  const id = KNOWLEDGE_PASSAGE.exec(reference.uri ?? "")?.[1];
+  if (!id) return null;
+  const url = reference.meta?.url;
+  return { id, url: typeof url === "string" && HTTP_URL.test(url) ? url : null };
+}
+
+// A tool result from a web page folds into a knowledge source with the same
+// address; passages of one document (`#chunk-N`) fold into one entry, and a
+// knowledge-tool passage keys like the injected knowledge it could also be.
+/** @param {import('./reference-documents').McpRefLike} reference */
+function toolKey(reference) {
+  const document = knowledgeDocument(reference);
+  if (document) return document.url ?? document.id;
+  const meta = reference.meta ?? {};
+  const uri = (reference.uri ?? "").split("#")[0] || reference.id;
+  return meta.section || meta.pageRange
+    ? [uri, meta.section ?? "", meta.pageRange ?? ""].join("|")
+    : uri;
+}
+
+/** Assign a single position to each document, in first-citation order. Keep
+ * the individual captures for passage previews. Fallback records must have
+ * already passed the caller's visibility checks.
+ * @template {import('./reference-documents').KnowledgeDocumentLike} K
+ * @template {import('./reference-documents').McpRefLike} T
+ * @param {{answer?:string|null, references?:K[]|null, mcp_tool_references?:T[]|null}} message
+ * @param {"knowledge"|"all"|"none"} [fallback]
  */
-/** @template {import('./reference-documents').McpRefLike} T
- * @param {T[]} refs @param {string} answer */
-export function citedTextDocumentReferences(refs, answer) {
-  const textRefs = textDocumentReferences(refs);
-  const ids = textRefs.map((ref) => ref.id);
-  const seen = new Set();
-  /** @type {T[]} */
-  const cited = [];
-  for (const match of citationMatches(answer)) {
-    const prefix = match.id;
-    if (seen.has(prefix)) continue;
-    seen.add(prefix);
-    const ref = textRefs[sourceIndex(prefix, ids)];
-    if (ref) cited.push(ref);
+export function messageDocuments(message, fallback = "knowledge") {
+  /** @typedef {import('./reference-documents').DocumentCapture<K,T>} Capture */
+  /** @typedef {import('./reference-documents').CitationDocument<K,T>} Document */
+  /** @type {Capture[]} */
+  const candidates = [
+    ...(message.references ?? []).map((ref) => ({ kind: /** @type {const} */ ("knowledge"), ref })),
+    ...(message.mcp_tool_references ?? [])
+      .filter((ref) => !ref.mime_type?.startsWith("image/"))
+      .map((ref) => ({ kind: /** @type {const} */ ("mcp"), ref }))
+  ];
+  const ids = candidates.map(({ ref }) => ref.id);
+  const keys = candidates.map((source) =>
+    source.kind === "knowledge" ? knowledgeKey(source.ref) : toolKey(source.ref)
+  );
+  /** @type {Map<string,Document & {index:number}>} */
+  const groups = new Map();
+  const included = new Set();
+
+  /** @param {number} i */
+  function include(i) {
+    const source = candidates[i];
+    const key = keys[i];
+    if (!source || key === undefined || included.has(source.ref.id)) return;
+    included.add(source.ref.id);
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { key, index: groups.size, primary: source, captures: [source] });
+      return;
+    }
+    group.captures.push(source);
+    if (
+      group.primary.kind === "mcp" &&
+      (source.kind === "knowledge" ||
+        (source.ref.content?.length ?? 0) > (group.primary.ref.content?.length ?? 0))
+    ) {
+      group.primary = source;
+    }
   }
-  return cited;
+
+  const answer = message.answer ?? "";
+  const occurrences = Array.from(citationMatches(answer), (match) => {
+    const i = sourceIndex(match.id, ids);
+    include(i);
+    const source = candidates[i];
+    return { ...match, key: keys[i], passage: source?.kind === "mcp" ? source.ref : undefined };
+  });
+  if (!groups.size && fallback !== "none") {
+    candidates.forEach((source, i) => {
+      if (fallback === "all" || source.kind === "knowledge") include(i);
+    });
+  }
+  const { suppressed, absorbedBy } = adjacentPassages(answer, occurrences);
+  /** @param {string} id */
+  function find(id) {
+    if (suppressed.has(id)) return;
+    const i = sourceIndex(id, ids);
+    const source = candidates[i];
+    const key = keys[i];
+    const group = key === undefined ? undefined : groups.get(key);
+    if (source && group && included.has(source.ref.id)) return { source, index: group.index };
+  }
+  return { documents: [...groups.values()], find, absorbedBy };
 }
 
 /**
@@ -68,99 +122,35 @@ export function citedTextDocumentReferences(refs, answer) {
  * redundant, so one that also appears alone somewhere still renders — and is
  * then not absorbed either, since its passage is already reachable.
  */
-/** @template {import('./reference-documents').McpRefLike} T
- * @param {T[]} refs @param {string} answer */
-export function mergeAdjacentCitations(refs, answer) {
-  const textRefs = textDocumentReferences(refs);
-  const ids = textRefs.map((ref) => ref.id);
-  /** @type {Array<{prefix: string, ref: T | undefined, lead: string | null}>} */
-  const occurrences = [];
-  const allOccurrencesRedundant = new Map();
-
-  let leadOfDocumentInRun = new Map();
-  let previousEnd = -1;
-  for (const match of citationMatches(answer)) {
-    const start = match.start;
-    const continuesRun = previousEnd > -1 && answer.slice(previousEnd, start).trim() === "";
-    if (!continuesRun) leadOfDocumentInRun = new Map();
-
-    const prefix = match.id;
-    const ref = textRefs[sourceIndex(prefix, ids)];
-    // An unresolved id is never suppressed: better a stray chip than a
-    // silently dropped citation.
-    const key = ref ? canonicalDocKey(ref) : null;
-    const lead = key !== null ? (leadOfDocumentInRun.get(key) ?? null) : null;
-    if (key !== null && lead === null) leadOfDocumentInRun.set(key, prefix);
-
-    occurrences.push({ prefix, ref, lead });
-    allOccurrencesRedundant.set(prefix, (allOccurrencesRedundant.get(prefix) ?? true) && !!lead);
-    previousEnd = match.end;
-  }
-
-  const suppressed = new Set(
-    [...allOccurrencesRedundant].filter(([, always]) => always).map(([id]) => id)
-  );
-
-  // A lead is by definition the first citation of its document in its run, so
-  // it is never itself suppressed and is always a safe home for the passages.
-  const absorbedBy = new Map();
-  const assigned = new Set();
-  for (const { prefix, ref, lead } of occurrences) {
-    if (!lead || !ref || !suppressed.has(prefix) || assigned.has(prefix)) continue;
-    assigned.add(prefix);
-    absorbedBy.set(lead, [...(absorbedBy.get(lead) ?? []), ref]);
-  }
-
-  return { suppressed, absorbedBy };
-}
-
-/** @param {import('./reference-documents').McpRefLike} ref */
-export function canonicalDocKey(ref) {
-  const uri = ref.uri ?? "";
-  const hashIndex = uri.indexOf("#");
-  const base = hashIndex > -1 ? uri.slice(0, hashIndex) : uri;
-  const meta = ref.meta ?? {};
-  return [base || ref.id, meta.section ?? "", meta.pageRange ?? ""].join("|");
-}
-
-/**
- * One reference per document, in first-occurrence order.
- *
- * Of a document's references, the one with the most content wins: a search
- * hit carries a single passage while a full-document read carries pages, and
- * the snippet modal opened from the chip should show the richest capture.
+/** @template T
+ * @param {string} answer
+ * @param {Array<{id:string,start:number,end:number,key:string|undefined,passage:T|undefined}>} occurrences
  */
-/** @template {import('./reference-documents').McpRefLike} T
- * @param {T[]} refs */
-export function dedupeByDocument(refs) {
-  const byKey = new Map();
-  const order = [];
-  for (const ref of refs) {
-    const key = canonicalDocKey(ref);
-    const existing = byKey.get(key);
-    if (!existing) {
-      order.push(key);
-      byKey.set(key, ref);
-    } else if ((ref.content ?? "").length > (existing.content ?? "").length) {
-      byKey.set(key, ref);
+function adjacentPassages(answer, occurrences) {
+  /** @type {Map<string,string>} */
+  const leads = new Map();
+  const independent = new Set();
+  /** @type {Array<{id:string,lead:string,passage:T}>} */
+  const redundant = [];
+  let previousEnd = -1;
+  for (const { id, start, end, key, passage } of occurrences) {
+    if (previousEnd < 0 || answer.slice(previousEnd, start).trim()) leads.clear();
+    previousEnd = end;
+    const lead = key === undefined ? undefined : leads.get(key);
+    if (passage && lead !== undefined) redundant.push({ id, lead, passage });
+    else {
+      independent.add(id);
+      if (key !== undefined && passage) leads.set(key, id);
     }
   }
-  return order.map((key) => byKey.get(key));
-}
-
-/** 1-based display number of a reference's document within the deduped list. */
-/** @param {import('./reference-documents').McpRefLike[]} refs @param {import('./reference-documents').McpRefLike} ref */
-export function documentNumber(refs, ref) {
-  const key = canonicalDocKey(ref);
-  let number = 0;
-  const seen = new Set();
-  for (const candidate of refs) {
-    const candidateKey = canonicalDocKey(candidate);
-    if (!seen.has(candidateKey)) {
-      seen.add(candidateKey);
-      number += 1;
-    }
-    if (candidateKey === key) return number;
+  /** @type {Set<string>} */
+  const suppressed = new Set();
+  /** @type {Map<string,T[]>} */
+  const absorbedBy = new Map();
+  for (const { id, lead, passage } of redundant) {
+    if (independent.has(id) || suppressed.has(id)) continue;
+    suppressed.add(id);
+    absorbedBy.set(lead, [...(absorbedBy.get(lead) ?? []), passage]);
   }
-  return number;
+  return { suppressed, absorbedBy };
 }

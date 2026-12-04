@@ -43,7 +43,7 @@ function DocumentSourceButton({
   );
 }
 
-/** Id of the source entry that inline citation N (1-based) opens. */
+/** Focus target for the capture at this 1-based position in the answer. */
 export function sourceAnchorId(messageId: string, number: number): string {
   return `${messageId}-source-${number}`;
 }
@@ -94,15 +94,10 @@ export function SourceList({
     <ol className="flex flex-col gap-2">
       {sources.map((source, index) => {
         const number = index + 1;
-        const Icon = source.url ? Globe2 : FileText;
-        const meta = sourceMeta(source, t);
-        const preview = excerptPreview(source);
-        const titleClass =
-          "focus-visible:outline-ring rounded-ax-inner min-h-6 text-left text-[13px] leading-snug font-medium break-words focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11";
         return (
           <li
             key={source.key}
-            id={sourceAnchorId(messageId, number)}
+            id={sourceAnchorId(messageId, source.captureIndex + 1)}
             tabIndex={-1}
             className="bg-ax-card border-ax-border focus-visible:outline-ring rounded-ax-container focus:bg-ax-selected flex gap-3 border p-3 focus-visible:outline-2 focus-visible:outline-offset-2"
           >
@@ -112,46 +107,72 @@ export function SourceList({
             >
               {number}
             </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
               <span className="sr-only">{t("chat_source_number", { number })}</span>
-              <span className="flex min-w-0 items-start gap-1.5">
-                <Icon aria-hidden="true" className="text-ax-text-secondary mt-px size-4 shrink-0" />
-                {source.url ? (
-                  <a
-                    href={source.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={cn(titleClass, "hover:underline")}
+              {[source, ...(source.otherPassages ?? [])].map((source, passageIndex) => {
+                const Icon = source.url ? Globe2 : FileText;
+                const meta = sourceMeta(source, t);
+                const preview = excerptPreview(source);
+                const titleClass =
+                  "focus-visible:outline-ring rounded-ax-inner min-h-6 text-left text-[13px] leading-snug font-medium break-words focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11";
+                return (
+                  <div
+                    key={source.sourceId}
+                    id={
+                      passageIndex ? sourceAnchorId(messageId, source.captureIndex + 1) : undefined
+                    }
+                    tabIndex={passageIndex ? -1 : undefined}
+                    className="focus-visible:outline-ring rounded-ax-inner flex min-w-0 flex-col gap-1 focus-visible:outline-2"
                   >
-                    {source.title}
-                    <ExternalLink aria-hidden="true" className="ms-1 inline size-3 align-[-1px]" />
-                    <span className="sr-only"> {t("chat_opens_in_new_tab")}</span>
-                  </a>
-                ) : source.mcpSnippet ? (
-                  <McpSnippetButton
-                    source={source}
-                    snippet={source.mcpSnippet}
-                    className={cn(titleClass, "hover:underline")}
-                  />
-                ) : source.infoBlob ? (
-                  <DocumentSourceButton
-                    title={source.title}
-                    blob={source.infoBlob}
-                    className={cn(titleClass, "hover:underline")}
-                  />
-                ) : (
-                  <span className="text-[13px] leading-snug font-medium break-words">
-                    {source.title}
-                  </span>
-                )}
-              </span>
-              {meta && <span className="text-ax-text-secondary ps-[22px] text-xs">{meta}</span>}
-              {preview && (
-                <span className="text-ax-text-secondary ps-[22px] text-xs leading-relaxed break-words">
-                  {preview}
-                </span>
-              )}
-            </span>
+                    <span className="flex min-w-0 items-start gap-1.5">
+                      <Icon
+                        aria-hidden="true"
+                        className="text-ax-text-secondary mt-px size-4 shrink-0"
+                      />
+                      {source.url ? (
+                        <a
+                          href={source.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={cn(titleClass, "hover:underline")}
+                        >
+                          {source.title}
+                          <ExternalLink
+                            aria-hidden="true"
+                            className="ms-1 inline size-3 align-[-1px]"
+                          />
+                          <span className="sr-only"> {t("chat_opens_in_new_tab")}</span>
+                        </a>
+                      ) : source.mcpSnippet ? (
+                        <McpSnippetButton
+                          source={source}
+                          snippet={source.mcpSnippet}
+                          className={cn(titleClass, "hover:underline")}
+                        />
+                      ) : source.infoBlob ? (
+                        <DocumentSourceButton
+                          title={source.title}
+                          blob={source.infoBlob}
+                          className={cn(titleClass, "hover:underline")}
+                        />
+                      ) : (
+                        <span className="text-[13px] leading-snug font-medium break-words">
+                          {source.title}
+                        </span>
+                      )}
+                    </span>
+                    {meta && (
+                      <span className="text-ax-text-secondary ps-[22px] text-xs">{meta}</span>
+                    )}
+                    {preview && (
+                      <span className="text-ax-text-secondary ps-[22px] text-xs leading-relaxed break-words">
+                        {preview}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </li>
         );
       })}

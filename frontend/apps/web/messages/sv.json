@@ -1414,7 +1414,6 @@
   "answer": "Svar:",
   "unknown_assistant": "Okänd assistent",
   "question": "Fråga:",
-  "favicon_for": "Favicon för",
   "create_from_scratch_or_template": "Skapa en ny {resourceName} från grunden eller kom igång med en färdig {resourceName} från vårt mallgalleri.",
   "template_offers_additional_options": "Denna mall erbjuder ytterligare alternativ. Du kan konfigurera dem i nästa steg.",
   "eneo_apps": "Eneo Appar",

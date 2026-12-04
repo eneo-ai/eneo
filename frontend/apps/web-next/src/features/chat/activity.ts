@@ -1,7 +1,7 @@
 import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
 import { modelDisplayName } from "@/lib/models/model-display-name";
 import type { Schema } from "@/lib/api/models";
-import { citedSourceIndices } from "@/lib/chat/inref";
+import { messageDocuments } from "@eneo/eneo-js/chat/reference-documents";
 import { asString, hostOf } from "@/lib/chat/metadata";
 import type { EneoUIMessage, KnowledgeOrigin, StatedContext } from "@/lib/chat/types";
 import { mcpReferencesFromParts, mergeSources, type SourceChip } from "./message-parts";
@@ -64,13 +64,18 @@ export type ToolCall = {
   references: McpReference[];
 };
 
-export type ActivitySource = SourceChip & {
+export type SourcePassage = SourceChip & {
+  /** The target of this capture's inline button in the activity panel. */
+  captureIndex: number;
+  documentIndex: number;
   /** Where the source lives: collection/website name or web host. */
   origin: string | null;
   viaSpecialist?: string;
   /** The pages it was cited from, when the reference says ("4, 9"). */
   pageRange: string | null;
 };
+
+export type ActivitySource = SourcePassage & { otherPassages?: SourcePassage[] };
 
 export type Activity = {
   /**
@@ -81,6 +86,8 @@ export type Activity = {
   context: StatedContext | null;
   steps: ActivityStep[];
   sources: ActivitySource[];
+  citationSources: SourcePassage[];
+  citationIndex: (id: string) => number | undefined;
   /** The files attached to the turn, so a read of one can be named. */
   files: AttachedFile[];
   /** True when there is something worth opening the panel for. */
@@ -248,22 +255,9 @@ export function modelName(message: EneoUIMessage): string | null {
 }
 
 /** The sources of a message, numbered in citation order, with where they come from. */
-function activitySources(
-  message: EneoUIMessage,
-  knowledge: KnowledgeOrigin[],
-  answerText: string
-): ActivitySource[] {
+function activitySources(message: EneoUIMessage, knowledge: KnowledgeOrigin[], answerText: string) {
   const mcpReferences = mcpReferencesFromParts(message.parts, message.metadata?.mcpToolReferences);
   const chips = mergeSources(message.parts, message.metadata?.webSearchReferences, mcpReferences);
-  const citedIndices = citedSourceIndices(
-    answerText,
-    chips.map((chip) => chip.sourceId)
-  );
-  // The v3 session envelope identifies a live answer even after streaming
-  // ends. Older histories and specialist steps can list sources without tags.
-  const live = message.parts.some((part) => part.type === "data-session");
-  const visibleChips =
-    live || citedIndices.length > 0 ? citedIndices.map((index) => chips[index]!) : chips;
   const specialists = specialistsByReference(
     message.parts.filter((part) => part.type === "data-consultation").map((part) => part.data)
   );
@@ -276,20 +270,54 @@ function activitySources(
       )
       .map((part) => [part.sourceId, sourceDocumentOrigin(part)])
   );
-  return visibleChips.map((chip) => {
+  const passages = chips.map((chip) => {
     const document = documents.get(chip.sourceId);
     const knowledgeName = document
       ? (byId.get(document.groupId ?? "") ?? byId.get(document.websiteId ?? "") ?? null)
       : null;
-    // A section is already part of an MCP source's title.
-    const snippet = chip.mcpSnippet;
     return {
       ...chip,
       viaSpecialist: specialists.get(chip.sourceId),
-      origin: knowledgeName ?? hostOf(chip.url) ?? hostOf(snippet?.uri) ?? null,
-      pageRange: snippet?.pageRange ?? null
+      origin: knowledgeName ?? hostOf(chip.url) ?? hostOf(chip.mcpSnippet?.uri) ?? null,
+      pageRange: chip.mcpSnippet?.pageRange ?? null
     };
   });
+  const tools = new Map(mcpReferences.map((ref) => [ref.id, ref]));
+  const knowledgeRefs = passages
+    .filter((passage) => !tools.has(passage.sourceId))
+    .map((passage) => ({
+      id: passage.sourceId,
+      metadata: { url: passage.url },
+      passage
+    }));
+  const toolRefs = passages.flatMap((passage) => {
+    const ref = tools.get(passage.sourceId);
+    return ref ? [{ ...ref, passage }] : [];
+  });
+  const live = message.parts.some((part) => part.type === "data-session");
+  const index = messageDocuments(
+    { answer: answerText, references: knowledgeRefs, mcp_tool_references: toolRefs },
+    live ? "none" : "all"
+  );
+  // Several buttons can show the same document number. Each still opens the
+  // exact captured passage in the panel and names it for assistive technology.
+  const citationSources: SourcePassage[] = [];
+  const captureIndices = new Map<string, number>();
+  const sources = index.documents.map(({ captures: [first, ...rest] }, documentIndex) => {
+    const register = (ref: typeof first.ref): SourcePassage => {
+      const captureIndex = citationSources.length;
+      const source = { ...ref.passage, documentIndex, captureIndex };
+      citationSources.push(source);
+      captureIndices.set(ref.id, captureIndex);
+      return source;
+    };
+    return { ...register(first.ref), otherPassages: rest.map(({ ref }) => register(ref)) };
+  });
+  const citationIndex = (id: string) => {
+    const hit = index.find(id);
+    return hit && captureIndices.get(hit.source.ref.id);
+  };
+  return { sources, citationSources, citationIndex };
 }
 
 /**
@@ -414,7 +442,7 @@ export function deriveActivity(
     }
   }
 
-  const sources = activitySources(message, knowledge, text);
+  const { sources, citationSources, citationIndex } = activitySources(message, knowledge, text);
   const files = [
     ...knownFiles,
     ...conversationFiles([message]).filter((file) => !knownFiles.some((k) => k.id === file.id))
@@ -432,6 +460,8 @@ export function deriveActivity(
     context: statedContext(message),
     steps,
     sources,
+    citationSources,
+    citationIndex,
     files,
     hasActivity: meaningfulSteps.length > 0 || sources.length > 0,
     running: streaming,

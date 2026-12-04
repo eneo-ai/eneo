@@ -75,6 +75,7 @@ export function citedRecords(content, knowledge, tools) {
 export function displaySession(session) {
   if (!("answer_format" in session)) return session;
   const { answer_format, messages, ...metadata } = session;
+  if (answer_format !== PARTS_FORMAT) throw new Error("Unsupported conversation answer format");
   return {
     ...metadata,
     messages: messages.map(({ answer_content, consultations, ...message }) => {
@@ -101,7 +102,7 @@ export function displayCallbacks(callbacks) {
       const { answer_content, consultations, ...metadata } = data;
       callbacks.onFirstChunk?.({
         ...metadata,
-        answer: displayAnswerText(data),
+        answer: displayAnswer(answer_content),
         consultations: consultations?.map(displayConsultation)
       });
     },
