@@ -1887,7 +1887,7 @@
   "chat_context_time": "Lokal tid",
   "chat_context_time_zone": "Tidszon",
   "chat_context_device_differs": "Din enhet visar {time}. Assistenten utgår från tiden ovan.",
-  "shell_my_recent_chats": "Mina senaste chattar",
+  "shell_recent_chats": "Senaste chattar",
   "admin_overview_users_weekly": "Användare som använt Eneo, per vecka",
   "admin_overview_period": "{from} till {to}",
   "admin_overview_questions_title": "Frågor till assistenter senaste 7 dagarna",
