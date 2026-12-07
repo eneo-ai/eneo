@@ -31,7 +31,8 @@ import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { ChatAppActionScope } from "./actions";
 import { CreateChatAppMenu } from "./create-menu";
 import { ChatAppActions } from "./actions";
-import { ChatAppTile } from "./tile";
+import { ChatAppTile, specialistRoleLabels } from "./tile";
+import { specialistRelations } from "./specialists";
 import { useSectionHeadingLevels } from "@/features/spaces/frame/space-frame";
 
 const DEFAULT_SORT: TableSortState<"name" | "published"> = [
@@ -84,6 +85,13 @@ export function AssistantsPage() {
   });
   const sortPlugin = useTableSortable<ChatAppItem, "name" | "published">(sortConfig);
   const showStatus = !space.personal;
+  const relations = specialistRelations(space);
+  // The list view says in a column what a card says in its tokens, where any assistant has a role.
+  const roleOf = (item: ChatAppItem) => {
+    const role = specialistRoleLabels(item, relations, t);
+    return [role.consults, role.consultedBy].filter((label) => label !== null);
+  };
+  const showRoles = items.some((item) => roleOf(item).length > 0);
   const groupByStatus = can("publish", "assistant");
   // The create control offers what may be created: assistants, group chats or both.
   const canCreate = can("create", "assistant") || can("create", "group_chat");
@@ -100,6 +108,18 @@ export function AssistantsPage() {
         </Link>
       )
     },
+    ...(showRoles
+      ? [
+          {
+            key: "specialists",
+            header: t("specialists"),
+            width: proportional(2),
+            renderCell: (item: ChatAppItem) => (
+              <span className="text-ax-text-secondary">{roleOf(item).join(" · ")}</span>
+            )
+          }
+        ]
+      : []),
     ...(showStatus
       ? [
           {
