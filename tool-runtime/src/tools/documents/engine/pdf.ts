@@ -36,7 +36,12 @@ export async function pdfAvailable(): Promise<boolean> {
 
 export async function renderPdf(
   document: Extract<DocumentSpec, { kind: "markdown" }>,
-  options: { template: Buffer; images: DocumentImages; organisationName?: string },
+  options: {
+    template: Buffer;
+    images: DocumentImages;
+    organisationName?: string;
+    timeZone?: string;
+  },
 ): Promise<Rendered> {
   if (!(await pdfAvailable()))
     throw new RenderError("PDF rendering is not installed on this runtime (WeasyPrint sidecar).");
@@ -75,13 +80,22 @@ export async function renderPdf(
  */
 export async function preparePdf(
   document: Extract<DocumentSpec, { kind: "markdown" }>,
-  options: { template: Buffer; images: DocumentImages; organisationName?: string },
+  options: {
+    template: Buffer;
+    images: DocumentImages;
+    organisationName?: string;
+    timeZone?: string;
+  },
 ): Promise<{ directory: string; html: string; css: string }> {
   const markers = { content: `eneo-content-${randomUUID()}`, title: `eneo-title-${randomUUID()}` };
   const docx = await renderIntoTemplate(
     options.template,
     { ...document, title: markers.title, content: markers.content },
-    { images: new Map(), organisationName: options.organisationName },
+    {
+      images: new Map(),
+      organisationName: options.organisationName,
+      timeZone: options.timeZone,
+    },
   );
   const directory = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "eneo-pdf-"));
   await mkdir(join(directory, "cache"), { recursive: true, mode: 0o700 });

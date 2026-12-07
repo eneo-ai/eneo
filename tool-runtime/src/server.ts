@@ -4,6 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { publicError, ToolError } from "./errors";
 import { Scheduler } from "./scheduler";
 import { callerGroup, checkCancellation, event, work } from "./work";
+import { parseTimeZone } from "./time-zone";
 import { probeUrl } from "./tools/tabular/download";
 import { RichResult, type CallContext, type ToolDefinition } from "./tools/types";
 
@@ -67,9 +68,12 @@ function callContext(request: Request, endpoint: Endpoint): CallContext {
   const tenantId = request.headers.get("x-eneo-tenant-id") ?? "";
   const userId = request.headers.get("x-eneo-user-id") ?? "";
   const fileOrigin = parseOrigin(request.headers.get("x-eneo-file-origin"));
+  // An unknown zone is dropped, as a missing one is: dates are then those of UTC.
+  const timeZone = parseTimeZone(request.headers.get("x-eneo-time-zone"));
   const origin = {
     ...(fileOrigin ? { fileOrigin } : {}),
     ...(request.headers.get("x-eneo-tool-views") === "shown" ? { showsViews: true } : {}),
+    ...(timeZone ? { timeZone } : {}),
   };
   if (UUID.test(tenantId) && UUID.test(userId)) return { tenantId, userId, ...origin };
   if (endpoint.requiresIdentity)

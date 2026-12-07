@@ -58,6 +58,8 @@ export type RenderJob = {
   outputPath: string;
   maxBytes: number;
   organisationName?: string;
+  /** The deployment's IANA time zone, for the date a template takes on its own. */
+  timeZone?: string;
 };
 export type RenderResult = { bytes: number; pages?: number };
 

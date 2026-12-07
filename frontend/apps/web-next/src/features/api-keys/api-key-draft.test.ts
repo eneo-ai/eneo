@@ -223,6 +223,23 @@ describe("draftProblems", () => {
     });
   });
 
+  it("asks a service key that may write for an IP list or an expiry", () => {
+    const base = newApiKeyDraft({ ownership: "service" });
+    const unbounded = {
+      ...base,
+      name: "Nyckel",
+      resourcePermissions: { ...base.resourcePermissions, knowledge: "write" as const }
+    };
+    expect(draftProblems(unbounded, { constraints }, t)).toEqual({
+      expiry: "api_keys_ownership_service_guardrail_hint"
+    });
+    expect(draftProblems({ ...unbounded, allowedIps: ["10.0.0.1"] }, { constraints }, t)).toEqual(
+      {}
+    );
+    expect(draftProblems({ ...unbounded, ownership: "user" }, { constraints }, t)).toEqual({});
+    expect(draftProblems({ ...base, name: "Nyckel" }, { constraints }, t)).toEqual({});
+  });
+
   it("names an invalid entry and a rate limit above the policy's", () => {
     const draft = {
       ...newApiKeyDraft(),

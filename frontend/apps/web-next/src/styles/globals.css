@@ -1059,6 +1059,19 @@
 }
 
 /*
+ * 12e. A SideNavItem's nested rows end a long label in an ellipsis (the
+ *     personal space's "Senaste chattar"). Astryx folds the rows away in a
+ *     one-row grid whose column took the width of the longest label, so a
+ *     long title pushed its row past the nav instead. The column now shrinks
+ *     to the nav.
+ */
+@layer components {
+  .astryx-side-nav-item + [role="group"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
  * 13. The document editor: a generated Markdown document in TipTap, in the
  *    chat side panel. Answers are styled by Streamdown's own components; the
  *    editor paints ProseMirror's plain elements, so the document's typography

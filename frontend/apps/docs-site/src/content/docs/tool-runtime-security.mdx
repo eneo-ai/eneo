@@ -111,6 +111,12 @@ files the call may use.
 - The backend tells the runtime which origin file links come from
   (`X-Eneo-File-Origin`, taken from `FILE_REFERENCE_BASE_URL`), so the model
   cannot steer a download elsewhere by writing a different URL.
+- The backend also sends the deployment's time zone (`X-Eneo-Time-Zone`,
+  taken from `DEFAULT_TIMEZONE`), because the runtime holds no deployment
+  settings of its own. The runtime accepts only an IANA zone name it knows and
+  uses it for one thing: the date and year it writes into a document template.
+  Without the header, or with an unknown name, those are the date and year in
+  UTC.
 - Every result passes the same guards as any MCP server's: a text budget,
   image and file count and size caps, admission of embedded files only for the
   purpose the server serves, and a byte-level check of each accepted document

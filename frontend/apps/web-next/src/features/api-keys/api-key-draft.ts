@@ -316,6 +316,18 @@ export function draftProblems(
   if (!stored && constraints?.require_expiration && !draft.expiresAt) {
     problems.expiry = t("api_keys_exp_required");
   }
+  // The backend refuses a service key that may write unless something bounds
+  // it. Named here, in Swedish, at the field that settles it.
+  if (
+    !stored &&
+    !problems.expiry &&
+    draft.ownership === "service" &&
+    effectivePermission(draft) !== "read" &&
+    draft.allowedIps.length === 0 &&
+    !draft.expiresAt
+  ) {
+    problems.expiry = t("api_keys_ownership_service_guardrail_hint");
+  }
   if (!stored || rateLimitBody(draft) !== (stored.rate_limit ?? null)) {
     const rate = rateLimitProblem(draft, constraints?.max_rate_limit, t);
     if (rate) problems.rateLimit = rate;

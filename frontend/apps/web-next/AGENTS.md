@@ -165,6 +165,10 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
   - Absolutely positioned (screen-reader-only) cell content escapes Table's
     scroll box and widens the page: `globals.css` (section 9) makes the scroll
     box `relative`.
+  - A `SideNavItem` with children holds its rows in a one-row grid sized to
+    the longest label, so a long nested label pushed its row past the nav
+    instead of ending in an ellipsis: `globals.css` (section 12e) lets the
+    column shrink.
   - ScrollableArea's `axis="inline"` adds an `inline` class that collides with
     Tailwind's display utility. `globals.css` restores block layout for its
     viewport so overflowing content stays contained and keyboard-scrollable.

@@ -5,11 +5,12 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
+from importlib.resources import files
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, urlsplit
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import tzdata
 from pydantic import (
     Field,
     ValidationError,
@@ -39,6 +40,11 @@ _LOCAL_MANIFEST = (
 _PROCESS_STARTED_AT = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 _BUILD_ID_ENV_VARS = ("GIT_COMMIT", "BUILD_ID")
 
+
+# The IANA catalog includes aliases and excludes host-specific TZif files such as posixrules.
+_IANA_TIME_ZONES = frozenset(
+    files(tzdata).joinpath("zones").read_text(encoding="utf-8").splitlines()
+)
 
 URL_SIGNING_KEY_MINIMUM_BYTES = 32
 # Absolute upper bound for a login session; a longer-lived captured token
@@ -430,8 +436,10 @@ class Settings(BaseSettings):
     # response, and in a stream each next chunk. A slow model that keeps
     # streaming is never cut off; a provider that stops answering is.
     completion_request_timeout_seconds: float = Field(default=600, gt=0)
-    # IANA zone in which the model is told today's date. No user, tenant or
-    # client supplies a zone, so every completion uses this one.
+    # The deployment's time zone, as an IANA name. No user, tenant or client
+    # supplies a zone, so every completion is told today's date in this one,
+    # and the bundled tool runtime is sent it to date the document templates
+    # it fills.
     default_timezone: str = "Europe/Stockholm"
     mcp_tool_output_max_chars: int = 32768
     # Decoded size cap for a single MCP image content block; larger images
@@ -1105,16 +1113,13 @@ class Settings(BaseSettings):
     @field_validator("default_timezone")
     @classmethod
     def validate_default_timezone(cls, v: str) -> str:
-        try:
-            ZoneInfo(v)
-        # A bare region such as "Europe" is a directory in the zone database,
-        # which surfaces as an OSError rather than a missing zone.
-        except (ValueError, OSError, ZoneInfoNotFoundError) as exc:
+        zone = v.strip()
+        if zone not in _IANA_TIME_ZONES:
             raise ValueError(
                 "DEFAULT_TIMEZONE must be an IANA time zone name "
                 "(for example: Europe/Stockholm)"
-            ) from exc
-        return v
+            )
+        return zone
 
     @field_validator("url_signing_key")
     @classmethod

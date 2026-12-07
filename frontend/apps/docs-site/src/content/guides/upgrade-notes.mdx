@@ -164,6 +164,7 @@ flowchart TB
 | Images have no `apt`; the frontend image also has no `npm`, `npx`, `corepack` or `yarn` | Builds on the images | Install in a separate build stage |
 | The backend needs Python 3.11.5 or a later 3.11 release (`>=3.11.5,<3.12`); 2.3 accepted any 3.11 release | Backends run outside the images | Move to Python 3.11.5 or a later 3.11 release; image-based installations need nothing |
 | `MCP_APP_CONTENT_BASE_URL` is validated at startup | Installations that set it | Nothing; typical values pass |
+| The date and year Eneo fills into a Word template are those of the new setting `DEFAULT_TIMEZONE` (an IANA name, default `Europe/Stockholm`) instead of UTC, so a document created just after midnight is no longer dated the day before. The backend refuses to start with a name it cannot resolve | Installations outside Swedish time | Set `DEFAULT_TIMEZONE`; others nothing |
 | [SharePoint](#sharepoint) | SharePoint installations | Let syncs finish; review Problems; re-import personal sources of deactivated owners |
 | [Web widgets](#widgets) | Operators | Run the sessions check before upgrading |
 | New permission Own Skills (`personal_skills`) for Owner roles | Administrators | Nothing; grant it to other roles if wanted |

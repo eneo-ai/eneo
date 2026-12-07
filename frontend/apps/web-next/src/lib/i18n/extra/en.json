@@ -4695,7 +4695,7 @@
   "chat_context_time": "Local time",
   "chat_context_time_zone": "Time zone",
   "chat_context_device_differs": "Your device shows {time}. The assistant goes by the time above.",
-  "shell_my_recent_chats": "My recent chats",
+  "shell_recent_chats": "Recent chats",
   "admin_overview_users_weekly": "Users who used Eneo, per week",
   "admin_overview_period": "{from} to {to}",
   "admin_overview_questions_title": "Questions to assistants in the last 7 days",
@@ -4717,5 +4717,6 @@
   "assistant_show_specialists": "Show the specialists {name} consults",
   "assistant_specialists_consulted_by": "Specialists {name} consults",
   "chat_start_show_all_specialists": "Show all {count} specialists",
-  "chat_start_show_fewer_specialists": "Show fewer"
+  "chat_start_show_fewer_specialists": "Show fewer",
+  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date."
 }
