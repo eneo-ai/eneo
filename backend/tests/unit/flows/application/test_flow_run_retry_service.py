@@ -56,6 +56,7 @@ def context(monkeypatch):
     run_repo.get_idempotent_run.return_value = None
     run_repo.list_step_results.return_value = results
     review_flags = {}
+    files_removed = {}
     run_repo.list_step_result_identities.side_effect = lambda **kwargs: [
         SimpleNamespace(
             id=result.id,
@@ -64,6 +65,7 @@ def context(monkeypatch):
             status=result.status,
             current_attempt_no=result.current_attempt_no,
             imported_review_established=review_flags.get(result.step_id),
+            runtime_input_files_removed_at=files_removed.get(result.step_id),
         )
         for result in results
     ]
@@ -109,6 +111,7 @@ def context(monkeypatch):
         results=results,
         runtime_steps=runtime_steps,
         review_flags=review_flags,
+        files_removed=files_removed,
         files=files,
         child=child,
         request=dict(flow_id=flow_id, run_id=run_id, idempotency_key=" retry-1 "),
@@ -593,3 +596,35 @@ async def test_retry_keeps_the_steps_that_hold_one_recording(context):
     args = context.service.run_service.create_run.await_args.kwargs
     assert args["step_inputs"][failed.step_id].single_recording is True
     assert args["step_inputs"][completed.step_id].single_recording is False
+
+
+@pytest.mark.parametrize("step_index", [2, 3])
+async def test_a_step_that_would_run_again_without_its_removed_files_is_refused(
+    context, step_index
+):
+    """The failed step and every step after it run again."""
+    step = context.results[step_index]
+    context.files_removed[step.step_id] = datetime.now(timezone.utc)
+
+    with pytest.raises(ConflictException) as exc:
+        await context.service.retry_from_failed_step(**context.request)
+
+    assert exc.value.code == "flow_run_input_files_removed"
+    assert exc.value.context == {"step_order": step.step_order}
+    context.service.run_service.create_run.assert_not_awaited()
+    context.service.audit_service.log.assert_not_awaited()
+
+
+async def test_a_reused_step_whose_files_were_removed_is_imported_without_them(
+    context,
+):
+    reused = context.results[0]
+    context.files_removed[reused.step_id] = datetime.now(timezone.utc)
+    del context.files[reused.id]
+
+    result = await context.service.retry_from_failed_step(**context.request)
+
+    assert result.reused_step_orders == (1, 2)
+    inputs = context.service.run_service.create_run.await_args.kwargs["step_inputs"]
+    assert reused.step_id not in inputs
+    assert set(inputs) == {step.step_id for step in context.results[1:]}

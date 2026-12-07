@@ -16,6 +16,7 @@ from eneo.flows.application.flow_run_service import (
     CreateRunResult,
     FlowRunService,
     find_prefix_seed_replay,
+    refuse_removed_input_files,
 )
 from eneo.flows.application.flow_trace_audit import raise_flow_trace_audit_unavailable
 from eneo.flows.domain.flow import FlowRunStatus, FlowStepResultStatus
@@ -182,6 +183,9 @@ class FlowRunRetryService:
                 step_order=steps[len(prefix)].step_order,
                 reason="non_contiguous_prefix",
             )
+        for step in steps[len(prefix) :]:
+            if step.runtime_input_files_removed_at is not None:
+                refuse_removed_input_files(step_order=step.step_order)
         file_orders = await self.run_repo.list_step_orders_with_result_files(
             run_id=source.id, tenant_id=self.user.tenant_id
         )

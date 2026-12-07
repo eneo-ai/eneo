@@ -30,6 +30,7 @@ from eneo.flows.runtime.speaker_mapping_runtime import (
     mapping_to_names,
     validate_speaker_mapping,
 )
+from eneo.main.exceptions import ConflictException
 
 
 def _source_state(segments, *, source=None):
@@ -790,3 +791,26 @@ async def test_a_name_change_is_a_new_regeneration_request(context):
         seed.provenance["request_hash"]
         != args["prefix_seed"].provenance["request_hash"]
     )
+
+
+async def test_a_transcript_regenerates_after_its_audio_was_removed(context):
+    """The transcription is imported, so the new run needs no audio."""
+    context.results[0].runtime_input_files_removed_at = datetime.now(timezone.utc)
+
+    await context.service.regenerate(**context.request)
+
+    created = context.service.run_service.create_run.await_args.kwargs
+    assert created["step_inputs"] == {}
+    assert created["prefix_seed"].results[0].runtime_input_files_removed_at is not None
+
+
+async def test_a_later_step_without_its_removed_files_stops_the_regeneration(context):
+    """The steps after the transcript run again and would read nothing."""
+    context.results[2].runtime_input_files_removed_at = datetime.now(timezone.utc)
+
+    with pytest.raises(ConflictException) as refused:
+        await context.service.regenerate(**context.request)
+
+    assert refused.value.code == "flow_run_input_files_removed"
+    assert refused.value.context == {"step_order": 3}
+    context.service.run_service.create_run.assert_not_awaited()

@@ -3876,6 +3876,7 @@
   "flow_error_flow_run_retry_source_version_stale": "Flödet har publicerats i en ny version sedan körningen gjordes, så den kan inte köras om från det misslyckade steget. Starta en ny körning.",
   "flow_error_flow_run_retry_nothing_to_reuse": "Inga slutförda steg kan återanvändas. Starta en ny körning.",
   "flow_error_flow_run_retry_prefix_unsupported": "De slutförda stegen kan inte återanvändas. Starta en ny körning.",
+  "flow_error_flow_run_input_files_removed": "Underlaget till ett steg som skulle köras om är gallrat. Starta en ny körning och ladda upp filerna igen.",
   "flow_error_flow_run_step_input_file_too_large": "En eller flera kopplade filer överskrider stegets aktuella gräns. Välj mindre filer.",
   "flow_error_flow_run_step_input_max_files_exceeded": "För många filer kopplades till ett steg. Ta bort några filer och försök igen.",
   "flow_error_flow_run_step_input_mimetype_rejected": "En eller flera kopplade filer har en filtyp som steget inte accepterar. Välj en kompatibel fil.",

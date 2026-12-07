@@ -20,6 +20,7 @@ from eneo.flows.application.flow_run_service import (
     CreateRunResult,
     FlowRunService,
     find_prefix_seed_replay,
+    refuse_removed_input_files,
 )
 from eneo.flows.application.flow_transcript_source_service import (
     FlowTranscriptSourceService,
@@ -311,6 +312,10 @@ class FlowTranscriptRegenerationService:
             for step in downstream
         ):
             _invalid("unsupported_downstream_transcription")
+        for step in downstream:
+            ran = stored.get(step.step_id)
+            if ran is not None and ran.runtime_input_files_removed_at is not None:
+                refuse_removed_input_files(step_order=step.step_order)
         prefix: list[FlowStepResult] = []
         for step in prefix_steps:
             previous = stored.get(step.step_id)

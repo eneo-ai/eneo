@@ -9957,6 +9957,7 @@
   "flow_error_flow_run_retry_source_version_stale": "The flow has been republished since this run, so it cannot be retried from the failed step. Start a new run.",
   "flow_error_flow_run_retry_nothing_to_reuse": "No completed steps can be reused. Start a new run.",
   "flow_error_flow_run_retry_prefix_unsupported": "The completed steps cannot be reused. Start a new run.",
+  "flow_error_flow_run_input_files_removed": "The files for a step that would run again have been removed. Start a new run and upload the files again.",
   "flow_error_flow_run_step_input_file_too_large": "One or more attached files exceed the current step limit. Choose smaller files.",
   "flow_error_flow_run_step_input_max_files_exceeded": "Too many files were attached to a step. Remove some files and try again.",
   "flow_error_flow_run_step_input_mimetype_rejected": "One or more attached files use a file type this step does not accept. Choose a compatible file.",

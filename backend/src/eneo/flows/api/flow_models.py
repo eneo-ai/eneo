@@ -2528,6 +2528,15 @@ class FlowRunStepPublic(BaseModel):
             "`input_payload_json.runtime_input.files`."
         ),
     )
+    runtime_input_files_removed_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When retention removed the files this step read as runtime input "
+            "(the Flow's time for uploaded files). The step then lists no files, "
+            "and a transcribed step has no audio to play; what it wrote stays. "
+            "Null while the files are there, and for a step that read none."
+        ),
+    )
     runtime_input_single_recording: bool = Field(
         default=False,
         description=(
