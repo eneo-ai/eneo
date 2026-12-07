@@ -51,6 +51,7 @@ from eneo.model_providers.infrastructure.outbound_headers_runtime import (
 from eneo.model_providers.infrastructure.tenant_model_credential_resolver import (
     TenantModelCredentialResolver,
 )
+from eneo.rerank_models.infrastructure.litellm_reranker import LiteLLMReranker
 from eneo.scim.constants import SCIM_ENTERPRISE_USER_URN
 from eneo.settings.encryption_service import EncryptionService
 from eneo.transcription_models.infrastructure.adapters import litellm_transcription
@@ -211,6 +212,13 @@ def _serve() -> LoopbackProvider:
                             ],
                             "usage": {"prompt_tokens": 1, "total_tokens": 1},
                         }
+                    ).encode(),
+                )
+            elif self.path.endswith("/rerank"):
+                content_type, payload = (
+                    "application/json",
+                    json.dumps(
+                        {"id": "r", "results": [{"index": 0, "relevance_score": 0.9}]}
                     ).encode(),
                 )
             elif "/images/" in self.path:
@@ -603,13 +611,12 @@ def _audio(tmp_path: Path) -> Path:
 
 
 class TestTranscription:
-    """Register entry: transcription on hosted_vllm is an unsupported combination."""
-
     async def test_litellm_still_drops_extra_headers_on_this_route(
         self, loopback: LoopbackProvider, tmp_path: Path
     ):
-        # If this starts failing, LiteLLM now forwards the headers here: lift
-        # the block in LiteLLMTranscriptionAdapter and flip the test below.
+        # Why the adapter sends the headers on its own client. If this starts
+        # failing, LiteLLM forwards them here and the adapter can use
+        # apply_outbound_headers alone.
         with _audio(tmp_path).open("rb") as file:
             await litellm.atranscription(
                 model="hosted_vllm/whisper",
@@ -621,17 +628,47 @@ class TestTranscription:
         [request] = loopback.captured
         assert request.values("x-probe") == []
 
-    async def test_configured_headers_block_the_request_before_it_is_sent(
-        self, loopback: LoopbackProvider, tmp_path: Path
-    ):
+    async def test_transcription(self, loopback: LoopbackProvider, tmp_path: Path):
         adapter = _transcription_adapter(loopback.base_url, _headers())
 
-        with pytest.raises(ProviderRejectedRequestException) as exc_info:
+        assert await adapter._transcribe_chunk(_audio(tmp_path)) == "hej"
+        [request] = loopback.captured
+        assert request.path.endswith("/audio/transcriptions")
+        _assert_headers_on_wire(request)
+
+    async def test_the_credential_is_sent_as_without_configuration(
+        self, loopback: LoopbackProvider, tmp_path: Path
+    ):
+        await _transcription_adapter(loopback.base_url, None)._transcribe_chunk(
+            _audio(tmp_path)
+        )
+        await _transcription_adapter(loopback.base_url, _headers())._transcribe_chunk(
+            _audio(tmp_path)
+        )
+
+        without, with_headers = loopback.captured
+        assert with_headers.values("authorization") == without.values("authorization")
+
+    async def test_redirects_are_not_followed(
+        self,
+        loopback: LoopbackProvider,
+        second_loopback: LoopbackProvider,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        loopback.redirect_to = f"http://127.0.0.1:{second_loopback.server.server_port}"
+        adapter = _transcription_adapter(loopback.base_url, _headers())
+        # The retry policy is shared by every adapter, so it must be restored.
+        monkeypatch.setattr(
+            adapter._transcribe_chunk.retry,  # type: ignore[attr-defined]
+            "stop",
+            lambda _: True,
+        )
+
+        with pytest.raises(Exception):
             await adapter._transcribe_chunk(_audio(tmp_path))
 
-        assert exc_info.value.details is not None
-        assert exc_info.value.details["reason"] == "transcription_unsupported"
-        assert loopback.captured == []
+        assert second_loopback.captured == []
 
     async def test_without_configuration_transcription_is_unchanged(
         self, loopback: LoopbackProvider, tmp_path: Path
@@ -643,6 +680,46 @@ class TestTranscription:
         # This route goes through the OpenAI SDK (x-stainless-* headers), so its
         # baseline differs from completion's; only assert nothing was added.
         assert not request.names() & set(EXPECTED_ON_WIRE)
+
+
+# --- rerank --------------------------------------------------------------------
+
+
+def _reranker(
+    endpoint: str, outbound: ProviderOutboundHeaders | None
+) -> LiteLLMReranker:
+    return LiteLLMReranker(
+        route="hosted_vllm/spike-rerank",
+        provider_kwargs=build_litellm_provider_kwargs(_resolver(endpoint)),
+        outbound_headers=outbound,
+        timeout_seconds=10,
+    )
+
+
+class TestRerank:
+    async def test_rerank(self, loopback: LoopbackProvider):
+        scores = await _reranker(loopback.base_url, _headers()).rerank("q", ["a"])
+
+        assert scores == [0.9]
+        [request] = loopback.captured
+        assert request.path.endswith("/rerank")
+        _assert_headers_on_wire(request)
+
+    async def test_no_configuration(self, loopback: LoopbackProvider):
+        await _reranker(loopback.base_url, None).rerank("q", ["a"])
+
+        [request] = loopback.captured
+        assert not request.names() & set(EXPECTED_ON_WIRE)
+
+    async def test_redirects_are_not_followed(
+        self, loopback: LoopbackProvider, second_loopback: LoopbackProvider
+    ):
+        loopback.redirect_to = f"http://127.0.0.1:{second_loopback.server.server_port}"
+
+        with pytest.raises(Exception):
+            await _reranker(loopback.base_url, _headers()).rerank("q", ["a"])
+
+        assert second_loopback.captured == []
 
 
 # --- image generation ----------------------------------------------------------
@@ -679,6 +756,18 @@ class TestImageGeneration:
         [request] = loopback.captured
         assert request.path.endswith("/images/edits")
         _assert_headers_on_wire(request)
+
+    async def test_redirects_are_not_followed(
+        self, loopback: LoopbackProvider, second_loopback: LoopbackProvider
+    ):
+        loopback.redirect_to = f"http://127.0.0.1:{second_loopback.server.server_port}"
+
+        with pytest.raises(Exception):
+            await _generate_image(loopback.base_url, _headers())
+        with pytest.raises(Exception):
+            await _generate_image(loopback.base_url, _headers(), [b"reference"])
+
+        assert second_loopback.captured == []
 
     async def test_no_configuration(self, loopback: LoopbackProvider):
         await _generate_image(loopback.base_url, None)
@@ -732,7 +821,7 @@ def eneo_logs() -> Iterator[_Capture]:
 
 
 async def test_no_header_value_reaches_any_log(
-    loopback: LoopbackProvider, eneo_logs: _Capture
+    loopback: LoopbackProvider, eneo_logs: _Capture, tmp_path: Path
 ):
     adapter = _completion_adapter(loopback.base_url, _headers())
     await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
@@ -745,8 +834,14 @@ async def test_no_header_value_reaches_any_log(
         )
     with pytest.raises(Exception):
         await _generate_image(loopback.base_url, _headers())
+    with pytest.raises(Exception):
+        await _reranker(loopback.base_url, _headers()).rerank("q", ["a"])
     loopback.fail_with = None
     await _generate_image(loopback.base_url, _headers())
+    await _reranker(loopback.base_url, _headers()).rerank("q", ["a"])
+    await _transcription_adapter(loopback.base_url, _headers())._transcribe_chunk(
+        _audio(tmp_path)
+    )
     blocked_user = _user()
     blocked_user.scim_extensions[SCIM_ENTERPRISE_USER_URN]["department"] = "LEAK\nvalue"
     with pytest.raises(ProviderRejectedRequestException):

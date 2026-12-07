@@ -1,6 +1,9 @@
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
+import httpx
+import litellm
+from openai import AsyncOpenAI
 from tenacity import (
     retry,
     retry_if_not_exception_type,
@@ -14,6 +17,9 @@ from eneo.model_providers.domain.model_route import resolve_model_route
 from eneo.model_providers.infrastructure import litellm_transport
 from eneo.model_providers.infrastructure.litellm_provider import (
     build_litellm_provider_kwargs,
+)
+from eneo.model_providers.infrastructure.outbound_headers_runtime import (
+    apply_outbound_headers,
 )
 from eneo.observability.error_log import error_facts
 
@@ -69,19 +75,35 @@ class LiteLLMTranscriptionAdapter:
         """Mask API key for safe logging."""
         return f"...{api_key[-4:]}" if len(api_key) > 4 else "***"
 
-    def _prepare_kwargs(self) -> dict[str, object]:
+    def _client_with_headers(
+        self, kwargs: dict[str, Any], headers: dict[str, str]
+    ) -> AsyncOpenAI:
+        """The client LiteLLM would build for this route, with ``headers`` on
+        every request. It follows no redirect, so they reach no other host."""
+        _, _, api_key, api_base = litellm.get_llm_provider(
+            model=self.litellm_model,
+            api_base=kwargs.get("api_base"),
+            api_key=kwargs.get("api_key"),
+        )
+        return AsyncOpenAI(
+            api_key=api_key,
+            base_url=api_base,
+            default_headers=headers,
+            http_client=httpx.AsyncClient(follow_redirects=False),
+        )
+
+    def _prepare_kwargs(self) -> dict[str, Any]:
         """
         Prepare kwargs for LiteLLM transcription call with credentials.
         """
         kwargs = build_litellm_provider_kwargs(self.credential_resolver)
-        if self.outbound_headers is not None and self.outbound_headers.headers:
-            # LiteLLM 1.101's OpenAI-compatible transcription route drops
-            # extra_headers (transport-capture tests pin this). Sending the
-            # request without the configured headers would be a silently
-            # weaker request, so it is refused before anything is sent.
-            # Apply them here (apply_outbound_headers) once LiteLLM forwards
-            # extra_headers on this route.
-            self.outbound_headers.reject(None, "transcription_unsupported")
+        apply_outbound_headers(kwargs, self.outbound_headers)
+        headers = cast("dict[str, str] | None", kwargs.pop("extra_headers", None))
+        if headers:
+            # LiteLLM's OpenAI-compatible transcription route drops
+            # extra_headers (transport-capture tests pin this), so they are
+            # sent by a client of our own.
+            kwargs["client"] = self._client_with_headers(kwargs, headers)
 
         api_key = kwargs.get("api_key")
         if isinstance(api_key, str):
@@ -152,6 +174,7 @@ class LiteLLMTranscriptionAdapter:
             f"[LiteLLM] {self.litellm_model}: Making transcription request for chunk"
         )
 
+        client = cast("AsyncOpenAI | None", kwargs.get("client"))
         try:
             with open(file_path, "rb") as audio_file:
                 response = await litellm_transport.atranscription(
@@ -183,3 +206,6 @@ class LiteLLMTranscriptionAdapter:
                 is_unavailable=litellm_transport.is_provider_unavailable_error,
                 raise_unavailable=litellm_transport.raise_provider_unavailable,
             )
+        finally:
+            if client is not None:
+                await client.close()

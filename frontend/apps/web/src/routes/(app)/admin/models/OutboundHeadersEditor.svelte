@@ -466,10 +466,6 @@
           </Alert.Description>
         </Alert.Root>
       {/if}
-
-      {#if rows.length > 0}
-        <p class="text-muted-foreground text-xs">{m.outbound_headers_blocked_operations_note()}</p>
-      {/if}
     {/if}
   </Field.Set>
 {/if}
