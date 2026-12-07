@@ -66,16 +66,35 @@
           }
         },
         {
-          "id": "group-chats-became-assistants",
+          "id": "group-chats-deprecated",
+          "permissions": {
+            "allOf": ["group_chats"]
+          },
           "type": "improved",
-          "area": "spaces",
+          "area": "assistants",
           "title": {
-            "en": "Group chats are now assistants",
-            "sv": "Gruppchattar är nu assistenter"
+            "en": "Use assistants with specialists instead of group chats",
+            "sv": "Välj assistenter med specialister framför gruppchattar"
           },
           "body": {
-            "en": "To find your group conversations, open the same space, choose Assistants, open the assistant with the group's former name and select History. Its members are now specialists. If you cannot see the assistant, ask your administrator to review your assistant access.",
-            "sv": "Du hittar dina tidigare gruppkonversationer under Assistenter i samma yta. Öppna assistenten med gruppens tidigare namn och välj Historik. Medlemmarna är nu specialister. Om assistenten saknas kan din administratör se över din behörighet till assistenter."
+            "en": "Group chats keep working but get no new features, and your group chats and their conversations stay as they are. For something new, create an assistant and add the assistants it should ask under Specialists. It asks them and writes one answer itself.",
+            "sv": "Gruppchattar fungerar som tidigare men får inga nya funktioner, och dina gruppchattar och deras konversationer finns kvar. Vill du bygga något nytt skapar du en assistent och lägger till de assistenter den ska fråga under Specialister. Den frågar dem och skriver sedan ett samlat svar."
+          }
+        },
+        {
+          "id": "assistants-know-date-and-time",
+          "type": "new",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants"]
+          },
+          "title": {
+            "en": "Ask an assistant what day and time it is",
+            "sv": "Fråga en assistent vilken dag och tid det är"
+          },
+          "body": {
+            "en": "Assistants now know today's date, weekday and week number, and in a chat also the time, so a question such as what day it is or how many days are left until a date gets the right answer. You no longer need to connect a separate time tool for this. If an assistant has an MCP server only to tell it the date and time, you can remove it from the assistant.",
+            "sv": "Assistenter vet nu dagens datum, veckodag och veckonummer, och i en chatt också vad klockan är. Frågor som vilken dag det är eller hur många dagar det är kvar till ett datum får därför rätt svar. Du behöver inte längre koppla in ett separat tidsverktyg: har en assistent en MCP-server bara för datum och tid kan du ta bort den från assistenten."
           }
         },
         {
@@ -317,7 +336,7 @@
           "area": "chat",
           "permissions": {
             "allOf": ["file_creation"],
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "title": {
             "en": "Create, edit and restore documents",
@@ -335,7 +354,7 @@
           "area": "chat",
           "permissions": {
             "allOf": ["file_analysis"],
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "title": {
             "en": "Explore CSV and Excel files in chat",
@@ -353,7 +372,7 @@
           "area": "chat",
           "permissions": {
             "allOf": ["compute", "charts"],
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "title": {
             "en": "Calculate and create charts",
@@ -369,7 +388,7 @@
           "type": "improved",
           "area": "chat",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "title": {
             "en": "Send messages while files are uploading",
@@ -620,7 +639,7 @@
         {
           "id": "knowledge-on-demand",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "improved",
           "area": "chat",
@@ -637,7 +656,7 @@
           "id": "image-variations",
           "permissions": {
             "allOf": ["image_generation"],
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "new",
           "area": "chat",
@@ -653,7 +672,7 @@
         {
           "id": "copy-rich-text",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "new",
           "area": "chat",
@@ -709,7 +728,7 @@
         {
           "id": "model-details",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "improved",
           "area": "chat",
@@ -725,7 +744,7 @@
         {
           "id": "chat-polish",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "improved",
           "area": "chat",
@@ -741,7 +760,7 @@
         {
           "id": "attachments",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "improved",
           "area": "chat",
@@ -773,7 +792,7 @@
         {
           "id": "open-shared-sources",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "fixed",
           "area": "knowledge",
@@ -1019,7 +1038,7 @@
         {
           "id": "rename-conversations",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "new",
           "area": "chat",
@@ -1035,7 +1054,7 @@
         {
           "id": "aborted-answers-saved",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "improved",
           "area": "chat",
@@ -1051,7 +1070,7 @@
         {
           "id": "provider-outage-message",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "improved",
           "area": "chat",
@@ -1067,7 +1086,7 @@
         {
           "id": "webp-avif-uploads",
           "permissions": {
-            "anyOf": ["personal_chat", "assistants"]
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "type": "fixed",
           "area": "chat",

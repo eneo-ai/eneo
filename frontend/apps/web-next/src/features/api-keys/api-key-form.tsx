@@ -278,7 +278,7 @@ export function ApiKeyForm({
                 {t("api_keys_ownership_service_explainer")}
               </p>
             )}
-            {draft.ownership === "service" && scopeType === "tenant" && canWrite(draft) && (
+            {draft.ownership === "service" && canWrite(draft) && (
               <p className="text-ax-warning text-xs">
                 {t("api_keys_ownership_service_guardrail_hint")}
               </p>

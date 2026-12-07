@@ -23,9 +23,13 @@ function Tabs({
 // The tabs start at the list's start: the triggers grow to fill the list, so
 // centring them only ever moved a list too narrow for them, and pushed its
 // first tabs before the scroll origin, where no scrolling reaches them (the
-// admin key states on a 320 px phone).
+// admin key states on a 320 px phone). The list scrolls sideways only: a
+// tab's underline hangs below the list, and with overflow-x alone the browser
+// turns the other axis to auto as well, so every list was one pixel taller
+// inside than out and showed a vertical scrollbar where scrollbars are
+// always drawn.
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex w-fit max-w-full items-center overflow-x-auto rounded-lg p-[3px] text-muted-foreground group-data-[orientation=horizontal]/tabs:h-9 group-data-[orientation=vertical]/tabs:h-fit group-data-[orientation=vertical]/tabs:flex-col data-[variant=line]:rounded-none pointer-coarse:group-data-[orientation=horizontal]/tabs:h-auto",
+  "group/tabs-list inline-flex w-fit max-w-full items-center overflow-x-auto overflow-y-hidden rounded-lg p-[3px] text-muted-foreground group-data-[orientation=horizontal]/tabs:h-9 group-data-[orientation=vertical]/tabs:h-fit group-data-[orientation=vertical]/tabs:flex-col data-[variant=line]:rounded-none pointer-coarse:group-data-[orientation=horizontal]/tabs:h-auto",
   {
     variants: {
       variant: {

@@ -15,7 +15,8 @@ const route = vi.hoisted(() => ({
     organization: false,
     security_classification: null,
     default_assistant: null as unknown,
-    completion_models: []
+    completion_models: [],
+    applications: null as unknown
   }
 }));
 const api = vi.hoisted(() => ({
@@ -92,6 +93,7 @@ afterEach(async () => {
   route.space.personal = false;
   route.space.completion_models = [];
   route.space.default_assistant = null;
+  route.space.applications = null;
 });
 
 function renderRoute(url = "/spaces/space-1/chat", permissions: string[] = []) {
@@ -110,8 +112,9 @@ describe("SpaceChat", () => {
 
   it.each([
     ["assistant", 403, 1],
-    ["assistant", 404, 1],
-    ["assistant", 503, 2]
+    ["group-chat", 404, 1],
+    ["assistant", 503, 2],
+    ["group-chat", 503, 2]
   ] as const)(
     "sends the %s request after a %s %s time(s) in its first second, under the app's retry policy",
     async (type, status, requests) => {
@@ -136,17 +139,40 @@ describe("SpaceChat", () => {
     }
   );
 
-  it("opens a saved group-chat link as the assistant with that id", async () => {
-    // A retired group chat became an assistant with the same id.
+  it("opens a saved group-chat link as the space's assistant with that id once the group chat is gone", async () => {
+    // A group chat converted to an assistant keeps its id.
+    route.space.applications = {
+      assistants: { items: [{ id: "assistant-9", type: "assistant", name: "Avtal" }] }
+    };
+    api.GET.mockImplementation(async (path: string) => ({
+      data: undefined,
+      error: { message: "Failed" },
+      response: new Response(null, { status: path === "/api/v1/group-chats/{id}/" ? 404 : 403 })
+    }));
     renderRoute("/spaces/space-1/chat?type=group-chat&id=assistant-9&session_id=s-1");
     await waitFor(() =>
       expect(api.GET).toHaveBeenCalledWith("/api/v1/assistants/{id}/", {
         params: { path: { id: "assistant-9" } }
       })
     );
+    expect(api.GET).toHaveBeenCalledWith("/api/v1/group-chats/{id}/", {
+      params: { path: { id: "assistant-9" } }
+    });
     expect(router.replace).toHaveBeenCalledWith(
       "/spaces/space-1/chat?type=assistant&id=assistant-9&session_id=s-1"
     );
+  });
+
+  it("keeps a group-chat link whose group chat is gone on the error when no assistant has its id", async () => {
+    api.GET.mockImplementation(async () => ({
+      data: undefined,
+      error: { message: "Failed" },
+      response: new Response(null, { status: 404 })
+    }));
+    renderRoute("/spaces/space-1/chat?type=group-chat&id=group-9");
+    expect(await screen.findByText("Det gick inte att öppna chatten")).toBeTruthy();
+    expect(api.GET).toHaveBeenCalledTimes(1);
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
   it("says so without a retry when the space has no assistant to chat with", () => {
@@ -156,9 +182,9 @@ describe("SpaceChat", () => {
     expect(api.GET).not.toHaveBeenCalled();
   });
 
-  it("projects insight_view from the loaded assistant", async () => {
+  it.each(["assistant", "group-chat"])("projects insight_view from the loaded %s", async (type) => {
     const queryClient = testQueryClient();
-    queryClient.setQueryData(["assistants", "partner-9"], {
+    queryClient.setQueryData([type === "assistant" ? "assistants" : "group-chats", "partner-9"], {
       ...personalSpace.default_assistant,
       id: "partner-9",
       name: "Avtalsgranskning",
@@ -166,10 +192,12 @@ describe("SpaceChat", () => {
       permissions: ["read", "insight_view"],
       groups: [],
       websites: [],
-      integration_knowledge_list: []
+      integration_knowledge_list: [],
+      // A group chat always lists its member assistants (GroupChatPublic.tools).
+      ...(type === "group-chat" && { tools: { assistants: [{ id: "member-1", handle: "avtal" }] } })
     });
     renderInApp(<SpaceChat />, {
-      route: "/spaces/space-1/chat?type=assistant&id=partner-9",
+      route: `/spaces/space-1/chat?type=${type}&id=partner-9`,
       queryClient
     });
     expect(await screen.findByRole("tab", { name: "Insikter" })).toBeTruthy();
@@ -198,8 +226,6 @@ describe("SpaceChat", () => {
     let configurationReads = 0;
     const requests: { signal: AbortSignal; resolve: (data: unknown) => void }[] = [];
     api.GET.mockImplementation(async (path: string) => {
-      if (path === "/api/v1/dashboard/")
-        return { data: { spaces: { items: [] } }, response: new Response() };
       if (path.endsWith("/skills/configuration/")) {
         configurationReads++;
         return {
@@ -382,5 +408,81 @@ describe("SpaceChat", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Chattmodell: GPT-5/ }));
     await screen.findByRole("option", { name: /GPT-5/ });
     expect(screen.queryByRole("radiogroup", { name: "Resonemangsnivå" })).toBeNull();
+  });
+
+  describe("the specialists on the start view", () => {
+    const toolModel = { ...reasoningModel, supports_tool_calling: true };
+    const listed = (...items: { id: string; name: string }[]) => ({
+      assistants: { items, count: items.length, permissions: ["read"] },
+      group_chats: { items: [], count: 0, permissions: ["read"] }
+    });
+
+    it("links an ordinary specialist and leaves out a Help Assistant, whose chat does not open", async () => {
+      Object.assign(route.space, {
+        organization: true,
+        completion_models: [toolModel],
+        applications: listed({ id: "guide", name: "Promptguide" }, { id: "bygg", name: "Bygglov" })
+      });
+      const queryClient = testQueryClient();
+      queryClient.setQueryData(["assistants", "lead"], {
+        ...personalSpace.default_assistant,
+        id: "lead",
+        name: "Företagslotsen",
+        groups: [],
+        websites: [],
+        integration_knowledge_list: [],
+        specialists: [
+          { id: "guide", handle: "Promptguide", is_help_assistant: true },
+          { id: "bygg", handle: "Bygglov", is_help_assistant: false }
+        ]
+      });
+      try {
+        renderInApp(<SpaceChat />, {
+          route: "/spaces/space-1/chat?type=assistant&id=lead",
+          queryClient
+        });
+        const list = await screen.findByRole("list", { name: "Rådfrågar vid behov" });
+        const links = within(list).getAllByRole("link");
+        expect(links.map((link) => link.textContent)).toEqual(["Bygglov"]);
+        expect(links[0]!.getAttribute("href")).toBe("/spaces/space-1/chat?type=assistant&id=bygg");
+      } finally {
+        route.space.organization = false;
+      }
+    });
+
+    it("names the specialists of a space's own assistant, those the space lists for the reader", async () => {
+      Object.assign(route.space, personalSpace, {
+        completion_models: [toolModel],
+        applications: listed({ id: "bygg", name: "Bygglov" }),
+        default_assistant: {
+          ...personalSpace.default_assistant,
+          specialists: [
+            { id: "bygg", handle: "Bygglov" },
+            { id: "utkast", handle: "Utkast" }
+          ]
+        }
+      });
+      renderRoute("/spaces/personal/chat", ["personal_chat"]);
+      const list = await screen.findByRole("list", { name: "Rådfrågar vid behov" });
+      expect(
+        within(list)
+          .getAllByRole("link")
+          .map((link) => link.textContent)
+      ).toEqual(["Bygglov"]);
+    });
+
+    it("names none while the space's own assistant runs a model that cannot call tools", async () => {
+      Object.assign(route.space, personalSpace, {
+        completion_models: [{ ...reasoningModel, supports_tool_calling: false }],
+        applications: listed({ id: "bygg", name: "Bygglov" }),
+        default_assistant: {
+          ...personalSpace.default_assistant,
+          specialists: [{ id: "bygg", handle: "Bygglov" }]
+        }
+      });
+      renderRoute("/spaces/personal/chat", ["personal_chat"]);
+      await screen.findByRole("textbox", { name: "Fråga Personlig assistent" });
+      expect(screen.queryByText("Rådfrågar vid behov")).toBeNull();
+    });
   });
 });

@@ -3,6 +3,7 @@ import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Collection, Mapping, Optional, Protocol, Sequence, cast
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from eneo.ai_models.completion_models.completion_model import (
     MessageToolCall,
     function_definition_to_tool,
 )
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
 )
@@ -29,6 +31,7 @@ from eneo.completion_models.infrastructure.static_prompts import (
     TOOL_DELIVERABLE_INSTRUCTION,
     TOOL_NAMING_INSTRUCTION,
     TRANSCRIPTION_PROMPT,
+    TURN_TIME_INSTRUCTION,
 )
 from eneo.completion_models.infrastructure.table_selection import parse_table_selection
 from eneo.files.file_models import File, FileType
@@ -220,6 +223,25 @@ def count_attachment_tokens(
     return count_tokens(text, model_name) + _image_files_tokens(image_files, model_name)
 
 
+def _with_last_line(text: str, line: str) -> str:
+    return f"{text}\n\n{line}" if text else line
+
+
+def _turn_days(session: Optional[SessionInDB], ambient: AmbientContext) -> list[date]:
+    """The local day each stored turn was sent, oldest first.
+
+    A turn stored without a time takes the day of the turn before it, or today
+    when it is the first.
+    """
+    days: list[date] = []
+    day = ambient.today
+    for turn in session.questions if session is not None else []:
+        if turn.created_at is not None:
+            day = ambient.local_date(turn.created_at)
+        days.append(day)
+    return days
+
+
 def _turn_tokens(
     question: str,
     answer: str | None,
@@ -404,9 +426,13 @@ class _Prompt:
         model_name: str = "",
         has_tools: bool = False,
         has_file_references: bool = False,
+        date_line: str | None = None,
+        turn_times: bool = False,
     ):
         super().__init__()
         self.prompt: str | None = None
+        self.date_line: str | None = date_line
+        self.turn_times: bool = turn_times
         self.knowledge: str | None = None
         self.knowledge_catalog: str | None = None
         self.attachments: str | None = None
@@ -435,6 +461,16 @@ class _Prompt:
         # without tools to pass a url to, hence the has_tools gate.
         if self.has_file_references and self.has_tools:
             components.append(ATTACHED_FILE_REFERENCES_INSTRUCTION)
+
+        # The times themselves ride on the user messages; this only explains
+        # the line that carries them.
+        if self.turn_times:
+            components.append(TURN_TIME_INSTRUCTION)
+
+        # Last of the instructions and ahead of the data blocks: it changes
+        # once a day, so the text before it stays byte-identical across days.
+        if self.date_line:
+            components.append(self.date_line)
 
         # Add references prompt if knowledge exists, but only for version 2
         if self.knowledge and self.version == 2:
@@ -774,14 +810,27 @@ class ContextBuilder:
         vision: bool = True,
         file_reference_urls: dict[UUID, str] | None = None,
         inline_file_text: bool = True,
+        ambient: AmbientContext | None = None,
+        turn_days: Sequence[date] | None = None,
     ) -> tuple[list[Message], int]:
+        """The earlier turns that fit, newest kept first when the budget runs out.
+
+        With ``ambient`` and ``turn_days`` (the day each stored turn was sent),
+        a turn sent on another day than the one before it ends with a line
+        naming its day, so a conversation resumed later shows its age. The
+        oldest turn replayed is measured against today instead: one held on a
+        single day carries no such line at all.
+        """
         if session is None:
             return [], 0
 
         messages: list[Message] = []
         total_tokens = 0
+        turns = session.questions
+        oldest_question = ""
+        oldest_tokens = 0
 
-        for turns_back, message in enumerate(reversed(session.questions)):
+        for turns_back, message in enumerate(reversed(turns)):
             # History replays each turn's files through the same inline-vs-URL
             # rules as the current turn: URL-only files must not have their
             # text re-inlined on follow-ups.
@@ -792,6 +841,14 @@ class ContextBuilder:
                 file_reference_urls=file_reference_urls,
                 inline_file_text=inline_file_text,
             )
+            unmarked_question = question
+            if ambient is not None and turn_days is not None:
+                index = len(turns) - 1 - turns_back
+                day_before = turn_days[index - 1] if index > 0 else ambient.today
+                if turn_days[index] != day_before:
+                    question = _with_last_line(
+                        question, ambient.sent_marker(turn_days[index])
+                    )
             answer = message.answer
             # History can contain images (e.g. after a model switch) — never
             # replay them to a model without vision. Generated images replay
@@ -837,6 +894,32 @@ class ContextBuilder:
             )
 
             total_tokens += message_tokens
+            oldest_question = unmarked_question
+            oldest_tokens = message_tokens
+
+        # Turns were dropped for space, so the oldest one left was measured
+        # against a turn the model never sees. Measure it against today.
+        dropped = len(turns) - len(messages)
+        if ambient is not None and turn_days is not None and messages and dropped:
+            day = turn_days[dropped]
+            if (day != turn_days[dropped - 1]) != (day != ambient.today):
+                oldest = messages[0]
+                question = (
+                    _with_last_line(oldest_question, ambient.sent_marker(day))
+                    if day != ambient.today
+                    else oldest_question
+                )
+                messages[0] = oldest.model_copy(update={"question": question})
+                total_tokens += (
+                    _turn_tokens(
+                        question=question,
+                        answer=oldest.answer,
+                        images=oldest.images + oldest.generated_images,
+                        tool_calls=oldest.tool_calls,
+                        model_name=model_name,
+                    )
+                    - oldest_tokens
+                )
 
         return messages, total_tokens
 
@@ -860,6 +943,8 @@ class ContextBuilder:
         inline_file_text: bool = True,
         knowledge_catalog: str = "",
         url_only_prompt_file_ids: Collection[UUID] = (),
+        ambient: AmbientContext | None = None,
+        turn_times: bool = False,
     ) -> Context:
         if files is None:
             files = []
@@ -895,6 +980,17 @@ class ContextBuilder:
             )
             if attachment_references:
                 _input_string = f"{attachment_references}\n\n{_input_string}"
+        # A chat turn ends with the time it was sent, and with its date when
+        # the turn before it was sent on another day. Ahead of the token count
+        # so the line is budgeted like the rest of the input.
+        turn_days: list[date] | None = None
+        if ambient is not None and turn_times:
+            turn_days = _turn_days(session, ambient)
+            day_before = turn_days[-1] if turn_days else ambient.today
+            _input_string = _with_last_line(
+                _input_string,
+                ambient.time_tail(state_day=day_before != ambient.today),
+            )
         # Attachment images (prompt_files) travel with every request, the same
         # way attachment text does — they ride on the current user message.
         # Pages rendered from a URL-only attachment stay out, like its text.
@@ -932,6 +1028,8 @@ class ContextBuilder:
             model_name=model_name,
             has_tools=bool(tool_dicts),
             has_file_references=bool(file_reference_urls),
+            date_line=ambient.date_line() if ambient is not None else None,
+            turn_times=turn_days is not None,
         )
         _prompt.add_prompt(
             prompt=prompt,
@@ -966,6 +1064,8 @@ class ContextBuilder:
             vision=vision,
             file_reference_urls=file_reference_urls,
             inline_file_text=inline_file_text,
+            ambient=ambient,
+            turn_days=turn_days,
         )
         tokens_used += tokens_used_messages
 

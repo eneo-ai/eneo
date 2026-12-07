@@ -25,7 +25,7 @@ from alembic.config import Config
 
 pytestmark = [pytest.mark.migration_isolation]
 
-PRE_REVISION = "202611201305"
+PRE_REVISION = "202611271000"
 GRANT_REVISION = "202611271100"
 
 

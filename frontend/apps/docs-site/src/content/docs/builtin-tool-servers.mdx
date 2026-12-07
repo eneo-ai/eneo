@@ -175,6 +175,54 @@ Image edits with reference images fit the same rule: the bytes come from the
 content store through `file_references.py`, and the call is still one provider
 request.
 
+### Worked example: today's date
+
+Today's date is **not a tool at all**. A model assumes the present is the
+moment its training data ends, so it does not know that it should ask, and a
+tool that is never called helps nobody. Eneo states the date in the system
+prompt of every completion instead: weekday, date, ISO week and the time zone
+set in `DEFAULT_TIMEZONE` (default `Europe/Stockholm`). The line holds nothing
+finer than the day, so the system prompt is the same for every request of that
+day and a provider's prompt cache keeps the conversation that follows it.
+Title generation leaves the date out.
+
+The clock and the age of a conversation ride on the messages instead, for chat
+and widget turns only. The message being answered ends with a bracketed line
+such as `[Local time: 14:32]`. An earlier turn that was sent on another day
+than the turn before it ends with `[Sent Tuesday 2026-11-03]`, taken from the
+time the question was stored, so a conversation picked up three weeks later
+shows the model how old its first half is. A conversation held within one day
+carries no date line at all. One static instruction in the system prompt
+explains the lines. The stored question keeps the text the user wrote, so the
+lines never show in the chat. They are saved in one place: an assistant with
+extended logging keeps the request as it was sent to the model, and that copy
+includes them. Apps, services and analysis get neither: their input is
+material to process, and a time on its last line would be read as part of it.
+
+What a chat turn tells the model is also shown to the reader. The turn's
+instant is the moment the question was stored, and the same values (date,
+local time, ISO week, zone) ride on the `data-session` part of the chat
+stream as `stated_context`. The chat itself does not repeat them: every answer
+already shows when it was written. The activity panel, open to every reader
+from the answer's menu or its activity pill, shows the values above the
+answer's steps, the way a tool call shows its arguments, and says what the
+reader's own device shows when that differs. The same values are saved with the question
+(`questions.stated_context`) and returned with the conversation history, so
+they are still there after a reload. A turn from before they were recorded
+has none, and the panel then shows nothing rather than a date the model was
+never given. Widget visitors do not receive them. A specialist consulted by another
+assistant is told the date alone: its question does not come from a person.
+
+All of it is rendered from a type that holds the instant and nothing else
+(`completion_models/domain/ambient_context.py`). That is deliberate. Whatever
+is in a prompt can be coaxed out of the model by whoever is chatting, passed
+by the model into an external tool call, and is read by the model provider.
+An assistant published as a widget answers anonymous visitors, so a fact
+about the user, the space or the organisation needs a decision per audience
+before it joins the date, and is never read off the acting user: a visitor or
+a service key acts through a synthetic user whose name and role are internal
+labels.
+
 ## Bundled isolated providers
 
 The tool runtime is a separate Bun service in `tool-runtime/`, released as its
@@ -200,8 +248,8 @@ independently operated one, in the backend's data:
 - Its address comes from `TOOL_RUNTIME_URL` and its bearer from
   `TOOL_RUNTIME_TOKEN` at connect time; the client refuses to connect to any
   other endpoint, so no credential is stored and the connection fields are
-  read-only. Bundled calls carry `X-Eneo-File-Origin`, `X-Eneo-Tool-Views` and
-  opaque user and tenant IDs.
+  read-only. Bundled calls carry `X-Eneo-File-Origin`, `X-Eneo-Tool-Views`,
+  `X-Eneo-Time-Zone` and opaque user and tenant IDs.
 - Tool definitions and views follow the running runtime: the backend caches
   the live catalog per process (`BUNDLED_CATALOG_TTL_SECONDS`), stores a
   changed catalog without review while keeping the administrator's per-tool
