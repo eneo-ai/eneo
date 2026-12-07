@@ -19,6 +19,7 @@
   import { getChatService } from "../../ChatService.svelte";
   import type { McpToolReference } from "@eneo/eneo-js";
   import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
+  import { toolReferencePageRange } from "@eneo/eneo-js/chat/reference-documents";
   import {
     getPartnerKnowledgeMode,
     getPartnerKnowledgeSources,
@@ -46,7 +47,6 @@
   type MetaBag = Record<string, unknown> & {
     sourceType?: string;
     title?: string;
-    pageRange?: string;
     section?: string;
     info_blob_id?: string;
   };
@@ -62,7 +62,7 @@
     return {
       sourceType: meta.sourceType ?? null,
       title: meta.title ?? host,
-      pageRange: meta.pageRange ?? null,
+      pageRange: toolReferencePageRange(ref),
       section: meta.section ?? null,
       infoBlobId: typeof meta.info_blob_id === "string" ? meta.info_blob_id : null
     };

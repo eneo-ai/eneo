@@ -21,18 +21,31 @@ export function knowledgeDocument(reference) {
   return { id, url: typeof url === "string" && HTTP_URL.test(url) ? url : null };
 }
 
-// A tool result from a web page folds into a knowledge source with the same
-// address; passages of one document (`#chunk-N`) fold into one entry, and a
-// knowledge-tool passage keys like the injected knowledge it could also be.
+/** A tool can give the PDF location in metadata or in its link.
+ * @param {import('./reference-documents').McpRefLike} reference
+ */
+export function toolReferencePageRange(reference) {
+  const range = reference.meta?.pageRange;
+  if (typeof range === "string" && range.trim()) return range.trim();
+  const [address = "", fragment] = (reference.uri ?? "").split("#", 2);
+  const isPdf =
+    /^application\/pdf(?:;|$)/i.test(reference.mime_type ?? "") ||
+    /\.pdf$/i.test(address.split("?")[0] ?? "");
+  if (!fragment || !isPdf) return null;
+  const page = new URLSearchParams(fragment).get("page");
+  return page && /^[1-9]\d*$/.test(page) ? page : null;
+}
+
+// Use the document address as the base key. An explicit section or page
+// range identifies a separate reading. Ordinary retrieval chunks share a key.
 /** @param {import('./reference-documents').McpRefLike} reference */
-export function toolDocumentKey(reference) {
+function toolDocumentKey(reference) {
   const document = knowledgeDocument(reference);
   if (document) return document.url ?? document.id;
-  const meta = reference.meta ?? {};
   const uri = (reference.uri ?? "").split("#")[0] || reference.id;
-  return meta.section || meta.pageRange
-    ? [uri, meta.section ?? "", meta.pageRange ?? ""].join("|")
-    : uri;
+  const section = reference.meta?.section;
+  const pages = toolReferencePageRange(reference);
+  return section || pages ? [uri, section ?? "", pages ?? ""].join("|") : uri;
 }
 
 /** Assign a single position to each document, in first-citation order. Keep

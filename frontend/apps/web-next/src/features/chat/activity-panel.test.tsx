@@ -323,12 +323,14 @@ it("lists a document once in a step whose searches return it several times", () 
         passage("r3", "first", `eneo://info-blob/${fees}#chunk-0`, { title: "Avgifter" }),
         passage("r4", "second", `eneo://info-blob/${building}#chunk-0`, { title: "Bygglov" }),
         passage("r5", "second", `eneo://info-blob/${fees}#chunk-0`, { title: "Avgifter" }),
-        // Page ranges of one file are different readings and stay apart.
+        // Distinct readings stay apart whether the page came from metadata or the PDF URL.
         passage("r6", "second", "https://example.org/plan.pdf", {
           title: "Plan",
           pageRange: "1-2"
         }),
-        passage("r7", "second", "https://example.org/plan.pdf", { title: "Plan", pageRange: "7" })
+        passage("r7", "first", "https://example.org/plan.pdf#page=7", { title: "Plan" }),
+        passage("r8", "second", "https://example.org/plan.pdf#zoom=100&page=9", { title: "Plan" }),
+        passage("r9", "second", "https://example.org/plan.pdf", { title: "Plan", pageRange: "7" })
       ]
     }
   });
@@ -336,8 +338,43 @@ it("lists a document once in a step whose searches return it several times", () 
 
   expect(screen.getAllByText("Bygglov")).toHaveLength(1);
   expect(screen.getAllByText("Avgifter")).toHaveLength(1);
-  expect(screen.getAllByText("Plan")).toHaveLength(2);
+  expect(screen.getAllByText("Plan")).toHaveLength(3);
+  expect(screen.getByText("sid. 1-2")).toBeTruthy();
+  expect(screen.getByText("sid. 7")).toBeTruthy();
+  expect(screen.getByText("sid. 9")).toBeTruthy();
   // The step's title gives the number of calls; the group names the server.
   expect(screen.getAllByText(/anrop/)).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Handbok" })).toBeTruthy();
+});
+
+it("labels the disclosure without repeating the call count when servers differ", async () => {
+  const tool = (id: string, title: string, serverName: string): Part => ({
+    type: "dynamic-tool",
+    toolName: id,
+    toolCallId: id,
+    state: "output-available",
+    input: {},
+    output: { status: "succeeded" },
+    callProviderMetadata: { eneo: { title, server_name: serverName, approved: true } }
+  });
+  const activity = deriveActivity({
+    id: "mixed-servers",
+    role: "assistant",
+    parts: [
+      tool("fetch_plan", "Hämta planen", "Arkiv"),
+      tool("read_plan", "Läs planen", "Dokument")
+    ]
+  });
+  const { container } = renderInApp(
+    <StepList activity={activity} durations={null} sessionId={null} />
+  );
+
+  expect(screen.getAllByText("2 verktygsanrop")).toHaveLength(1);
+  const group = screen.getByRole("button", { name: "Verktyg" });
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: /Hämta planen.*Arkiv/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Läs planen.*Dokument/ })).toBeTruthy();
+  fireEvent.click(group);
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  await expectNoAxeViolations(container);
 });

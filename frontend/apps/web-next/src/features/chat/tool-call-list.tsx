@@ -203,7 +203,6 @@ export function ToolCallList({
   }));
   const servers = new Set(presented.map((item) => item.presentation.server));
   const sharedServer = servers.size === 1 ? (presented[0]?.presentation.server ?? null) : null;
-  const serverLine = sharedServer ?? null;
 
   // The rows, with the label span fixes (its first child; the chevron is a
   // span too): it has no min-width, so a long description would push the
@@ -273,13 +272,11 @@ export function ToolCallList({
         // step's title above already gives the count.
         <Collapsible
           defaultIsOpen
-          className="[&>.astryx-collapsible-trigger]:bg-ax-muted [&>.astryx-collapsible-trigger]:text-ax-text-secondary [&>.astryx-collapsible-trigger[aria-expanded=true]]:border-ax-border [&>.astryx-collapsible-trigger]:min-h-8 [&>.astryx-collapsible-trigger]:px-2.5 [&>.astryx-collapsible-trigger]:text-[12px] [&>.astryx-collapsible-trigger]:font-medium [&>.astryx-collapsible-trigger[aria-expanded=true]]:border-b"
+          className="[&>.astryx-collapsible-trigger]:bg-ax-muted [&>.astryx-collapsible-trigger]:text-ax-text-secondary [&>.astryx-collapsible-trigger[aria-expanded=true]]:border-ax-border [&>.astryx-collapsible-trigger]:min-h-8 [&>.astryx-collapsible-trigger]:px-2.5 [&>.astryx-collapsible-trigger]:text-[12px] [&>.astryx-collapsible-trigger]:font-medium pointer-coarse:[&>.astryx-collapsible-trigger]:min-h-11 [&>.astryx-collapsible-trigger[aria-expanded=true]]:border-b"
           trigger={
             <span className="flex items-center gap-2">
               <Wrench aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="truncate">
-                {serverLine ?? t("chat_activity_tool_calls", { count: calls.length })}
-              </span>
+              <span className="truncate">{sharedServer ?? t("tools")}</span>
             </span>
           }
         >
@@ -287,9 +284,9 @@ export function ToolCallList({
         </Collapsible>
       ) : (
         <>
-          {serverLine && (
+          {sharedServer && (
             <p className="text-ax-text-secondary border-ax-border bg-ax-muted border-b px-2.5 py-1.5 text-[12px] font-medium">
-              {serverLine}
+              {sharedServer}
             </p>
           )}
           {rows}

@@ -22,6 +22,8 @@ In one local Haiku 4.5 answer, two specialists held six captured sources and the
 
 A source has one capture identity, distinct from a document's identity. Two specialists can read different passages of the same document. Their capture IDs keep each passage and author separate. The shared client assigns a document number on its first citation, across both knowledge and tool sources. Inline links and the source list use that number in the primary chat, beta chat and widgets. Each captured passage remains available in the beta source list. A repeated citation is a separate occurrence in the answer and refers to the same entry in its source list. Sources are listed in order of first citation.
 
+The beta activity step passes the captures from its tool calls to the same document grouping, in call order. Each tool call keeps its own arguments and result. The shared grouping keeps explicit sections and PDF pages separate, using page metadata when supplied and the PDF link's page otherwise. The chat previews and the activity step also use the shared page reader to label those readings.
+
 An unknown or ambiguous alias yields ordinary claim text. A stored citation whose full ID is no longer visible also yields just the text. For an answer with stored exact IDs, legacy history preserves the saved marker and checks that its original capture is still visible. Filtering out a competing alias can never create a new link. For older rows without stored parts, resolution uses the records that remain available. Resolving a citation says which record the model cited. It does not evaluate whether the record supports the claim.
 
 ## Storage, consumers and rollout
