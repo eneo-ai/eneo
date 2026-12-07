@@ -1910,5 +1910,6 @@
   "assistant_show_specialists": "Show the specialists {name} consults",
   "assistant_specialists_consulted_by": "Specialists {name} consults",
   "chat_start_show_all_specialists": "Show all {count} specialists",
-  "chat_start_show_fewer_specialists": "Show fewer"
+  "chat_start_show_fewer_specialists": "Show fewer",
+  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date."
 }

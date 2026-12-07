@@ -3193,7 +3193,7 @@
   "api_keys_ownership_user_desc": "Kopplad till ditt konto. Återkallas om du förlorar åtkomst.",
   "api_keys_ownership_service_desc": "Oberoende av användare. För integrationer och automatisering.",
   "api_keys_ownership_service_badge": "Tjänst",
-  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv-/administratörsbehörighet på tenantnivå kräver en IP-lista eller utgångsdatum.",
+  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum.",
   "api_keys_ownership_service_explainer": "Tjänstenycklar är gjorda för automatisering och hör inte till någon person. Inom sitt omfång kan de skapa, läsa, ändra och ta bort det som finns i ett space: assistenter, appar, tjänster, promptar, samlingar, webbplatser och kunskap. De kan köra appar, starta crawlningar och synkningar, ladda upp filer och läsa och ta bort sina egna filer. Det de skapar hör till spacet och finns kvar när personer slutar. De kan inte skapa space, roller, MCP-servrar, ikoner eller dokumentmallar, inte använda endpoints som kräver en person (t.ex. \"min profil\") och inte hantera API-nycklar.",
   "api_keys_ownership_service_badge_tooltip": "Tjänstenycklar hör inte till någon person. Inom sitt omfång kan de skapa och hantera det som finns i ett space, och sina egna filer. Space, roller och API-nycklar kräver en person.",
   "api_keys_capability_summary_title": "Vad denna nyckel kan göra",
