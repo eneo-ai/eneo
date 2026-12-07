@@ -1,5 +1,5 @@
 import {
-  consultersOf,
+  listConsulterNames,
   consultsSpecialists,
   listNames,
   specialistAvailability,
@@ -7,14 +7,18 @@ import {
   type SpecialistSpace
 } from "@eneo/eneo-js/assistants/specialist-publication";
 import type { Space } from "@/features/spaces/space";
+import { displayPartnerName } from "@/lib/chat/partner-name";
 
 type Translate = (key: string, values?: Record<string, string>) => string;
 type Named = { id: string; name: string };
 
 export function specialistSpace(space: Space): SpecialistSpace {
   return {
+    name: space.name,
     personal: space.personal,
     organization: space.organization,
+    security_classification: space.security_classification,
+    default_assistant: space.default_assistant,
     completion_models: space.completion_models,
     applications: { assistants: space.applications?.assistants.items ?? [] }
   };
@@ -69,6 +73,15 @@ export function publicationNotices(
   ];
 }
 
+function removalNames(assistant: Named, space: SpecialistSpace, t: Translate, locale: string) {
+  return listConsulterNames(assistant.id, space, locale, (name) =>
+    displayPartnerName(
+      { type: "default-assistant", name, personalSpace: space.personal, spaceName: space.name },
+      t
+    )
+  );
+}
+
 /** Deleting an assistant also removes it from every assistant that consults it. */
 export function deletionNotices(
   assistant: Named,
@@ -76,10 +89,8 @@ export function deletionNotices(
   t: Translate,
   locale: string
 ): string[] {
-  const consulters = consultersOf(assistant.id, space);
-  return consulters.length > 0
-    ? [t("assistant_delete_consulters", { names: listNames(consulters, locale) })]
-    : [];
+  const names = removalNames(assistant, space, t, locale);
+  return names ? [t("assistant_delete_consulters", { names })] : [];
 }
 
 /** Moving an assistant to another space drops its specialist links in both directions. */
@@ -89,12 +100,10 @@ export function moveNotices(
   t: Translate,
   locale: string
 ): string[] {
-  const consulters = consultersOf(assistant.id, space);
+  const names = removalNames(assistant, space, t, locale);
   const listed = space.applications.assistants.find(({ id }) => id === assistant.id);
   return [
-    ...(consulters.length > 0
-      ? [t("assistant_move_consulters", { names: listNames(consulters, locale) })]
-      : []),
+    ...(names ? [t("assistant_move_consulters", { names })] : []),
     ...((listed?.specialist_ids ?? []).length > 0 ? [t("assistant_move_own_specialists")] : [])
   ];
 }

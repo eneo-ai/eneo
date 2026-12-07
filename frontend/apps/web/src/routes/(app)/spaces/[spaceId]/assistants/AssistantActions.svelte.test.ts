@@ -5,6 +5,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { expect, it, vi } from "vitest";
 import { m } from "$lib/paraglide/messages";
+import "../../../../../app.css";
 import AssistantActions from "./AssistantActions.svelte";
 
 const specialist: AssistantSparse = {
@@ -16,10 +17,15 @@ const specialist: AssistantSparse = {
   completion_model_id: "tools"
 };
 
-function spaceWithLead(name: string) {
+function spaceWithLeads(...names: string[]) {
   const assistants = [
     specialist,
-    { ...specialist, id: "lead", name, specialist_ids: [specialist.id] }
+    ...names.map((name, index) => ({
+      ...specialist,
+      id: `lead-${index}`,
+      name,
+      specialist_ids: [specialist.id]
+    }))
   ];
   return {
     id: "space",
@@ -34,7 +40,7 @@ function spaceWithLead(name: string) {
   };
 }
 
-const currentSpace = writable(spaceWithLead("Desk"));
+const currentSpace = writable(spaceWithLeads("Desk"));
 vi.mock("$lib/features/spaces/SpacesManager", () => ({
   getSpacesManager: () => ({ state: { currentSpace, accessibleSpaces: readable([]) } })
 }));
@@ -43,6 +49,23 @@ vi.mock("$lib/features/api-keys/expiringKeysStore", () => ({
   getExpiringKeysStore: () => ({ forceRefresh: vi.fn() })
 }));
 
+it("names the personal assistant in the move dialog when it is the only one using IT", async () => {
+  const personal = {
+    ...spaceWithLeads(),
+    personal: true,
+    default_assistant: { id: "default", name: "Default", specialists: [{ id: specialist.id }] }
+  };
+  currentSpace.set(personal);
+  render(AssistantActions, { assistant: specialist });
+  await page.getByRole("button", { name: m.actions() }).click();
+  await page.getByRole("menuitem", { name: m.move() }).click();
+  await expect
+    .element(page.getByRole("dialog"))
+    .toHaveAccessibleDescription(
+      expect.stringContaining(m.assistant_move_consulters({ names: m.personal_assistant() }))
+    );
+});
+
 it.each([
   { action: m.move(), notice: (name: string) => m.assistant_move_consulters({ names: name }) },
   {
@@ -50,7 +73,7 @@ it.each([
     notice: (name: string) => m.specialist_unpublish_stranded({ names: name })
   }
 ])("reads specialist relations only when the $action dialog opens", async ({ action, notice }) => {
-  const space = spaceWithLead("Desk");
+  const space = spaceWithLeads("Desk");
   const reads = vi.spyOn(space.applications, "assistants", "get");
   currentSpace.set(space);
   render(AssistantActions, { assistant: specialist });
@@ -62,7 +85,7 @@ it.each([
   await dialog.getByRole("button", { name: m.cancel() }).click();
   await expect.element(dialog).not.toBeInTheDocument();
 
-  const refreshed = spaceWithLead("Guide");
+  const refreshed = spaceWithLeads("Guide");
   const refreshedReads = vi.spyOn(refreshed.applications, "assistants", "get");
   currentSpace.set(refreshed);
   await tick();
@@ -72,4 +95,32 @@ it.each([
   await expect
     .element(dialog)
     .toHaveAccessibleDescription(expect.stringContaining(notice("Guide")));
+});
+
+it.each([
+  { action: m.unpublish(), role: "dialog" as const },
+  { action: m.delete(), role: "alertdialog" as const }
+])("keeps $action reachable with a long list on a phone", async ({ action, role }) => {
+  const names = Array.from({ length: 15 }, (_, i) => `Samordnare för verksamhetsområde ${i + 1}`);
+  const before = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(320, 568);
+  try {
+    currentSpace.set(spaceWithLeads(...names));
+    render(AssistantActions, { assistant: specialist });
+    await page.getByRole("button", { name: m.actions() }).click();
+    await page.getByRole("menuitem", { name: action }).click();
+    const dialog = page.getByRole(role);
+    await expect.element(dialog).toHaveAccessibleDescription(expect.stringContaining(names[14]));
+    const confirm = dialog.getByRole("button", { name: action, exact: true }).element();
+    await expect
+      .poll(() => {
+        const { x, y, width, height } = confirm.getBoundingClientRect();
+        return confirm.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })
+      .toBe(true);
+    await dialog.getByRole("button", { name: m.cancel() }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+  } finally {
+    await page.viewport(before.width, before.height);
+  }
 });

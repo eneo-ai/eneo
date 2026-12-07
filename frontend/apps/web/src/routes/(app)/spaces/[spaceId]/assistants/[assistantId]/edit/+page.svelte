@@ -75,8 +75,11 @@
         activation_mode: binding.activation_mode
       })),
       eneo: data.eneo,
-      onUpdateDone(_assistant, changes) {
-        void refreshCurrentSpace("applications");
+      onUpdateDone(assistant, changes) {
+        // The space returns its default assistant separately from the applications list.
+        void refreshCurrentSpace(
+          assistant.id === $currentSpace.default_assistant?.id ? undefined : "applications"
+        );
         if (changes.skill_bindings !== undefined || changes.completion_model !== undefined) {
           void invalidate("space:skills").catch((error) => {
             console.error("Failed to refresh Assistant Skill runtime", error);

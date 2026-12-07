@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { deletionNotices, moveNotices, publicationNotices } from "./specialist-publication";
+import { makeSpace } from "@/features/spaces/testing/space-fixture";
+import {
+  deletionNotices,
+  moveNotices,
+  publicationNotices,
+  specialistSpace
+} from "./specialist-publication";
 
 import {
   specialistAvailability,
@@ -17,8 +23,10 @@ function space(
   kind: Partial<Pick<SpecialistSpace, "personal" | "organization">> = {}
 ): SpecialistSpace {
   return {
+    name: "Space",
     personal: false,
     organization: false,
+    security_classification: null,
     completion_models: [
       { id: TOOLS, can_access: true, supports_tool_calling: true },
       { id: "plain", can_access: true, supports_tool_calling: false }
@@ -70,6 +78,29 @@ describe("publicationNotices", () => {
 });
 
 describe("removal notices", () => {
+  it("names the personal chat when it alone uses the assistant being moved or deleted", () => {
+    const specialist = assistant("HR", true);
+    const personal = specialistSpace(
+      makeSpace({
+        assistants: [specialist],
+        overrides: {
+          personal: true,
+          default_assistant: {
+            id: "default",
+            name: "Default",
+            specialists: [{ id: specialist.id }]
+          }
+        }
+      })
+    );
+    expect(deletionNotices(specialist, personal, t, "sv")).toEqual([
+      "assistant_delete_consulters(personal_assistant)"
+    ]);
+    expect(moveNotices(specialist, personal, t, "sv")).toEqual([
+      "assistant_move_consulters(personal_assistant)"
+    ]);
+  });
+
   it("name every consulter and the moved assistant's own specialists", () => {
     const lead = assistant("Lead", false, ["IT"]);
     const it_ = assistant("IT", true, ["HR"]);

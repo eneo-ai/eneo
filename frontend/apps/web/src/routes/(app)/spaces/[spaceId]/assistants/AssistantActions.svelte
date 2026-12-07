@@ -6,6 +6,7 @@
   import { IconMove } from "@eneo/icons/move";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import MoveToSpaceDialog from "$lib/features/spaces/components/MoveToSpaceDialog.svelte";
   import { getEneo } from "$lib/core/Eneo";
@@ -124,24 +125,23 @@
   </DropdownMenu.Root>
 {/if}
 
-{#snippet deleteDescription()}
-  {m.confirm_delete_assistant({ name: assistant.name })}
-  {#each deleteNotices as notice (notice)}
-    <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
-      >{notice}</span
-    >
-  {/each}
-{/snippet}
-
 <ConfirmDialog
   bind:open={showDeleteDialog}
   title={m.delete_assistant()}
-  description={deleteDescription}
   confirmLabel={m.delete()}
   pendingLabel={m.deleting()}
   errorContext={m.could_not_delete_assistant()}
   onConfirm={deleteAssistant}
-/>
+>
+  <AlertDialog.Description>
+    {m.confirm_delete_assistant({ name: assistant.name })}
+    {#each deleteNotices as notice (notice)}
+      <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
+        >{notice}</span
+      >
+    {/each}
+  </AlertDialog.Description>
+</ConfirmDialog>
 
 <MoveToSpaceDialog
   bind:open={showMoveDialog}

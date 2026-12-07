@@ -1,7 +1,7 @@
 import { m } from "$lib/paraglide/messages";
 import { getLocale } from "$lib/paraglide/runtime";
 import {
-  consultersOf,
+  listConsulterNames,
   consultsSpecialists,
   specialistAvailability,
   listNames,
@@ -64,20 +64,16 @@ export function publicationNotices(
 
 /** Deleting an assistant also removes it from every assistant that consults it. */
 export function deletionNotices(assistant: Named, space: SpecialistSpace): string[] {
-  const consulters = consultersOf(assistant.id, space);
-  return consulters.length > 0
-    ? [m.assistant_delete_consulters({ names: listNames(consulters, getLocale()) })]
-    : [];
+  const names = listConsulterNames(assistant.id, space, getLocale(), () => m.personal_assistant());
+  return names ? [m.assistant_delete_consulters({ names })] : [];
 }
 
 /** Moving an assistant to another space drops its specialist links in both directions. */
 export function moveNotices(assistant: Named, space: SpecialistSpace): string[] {
-  const consulters = consultersOf(assistant.id, space);
+  const names = listConsulterNames(assistant.id, space, getLocale(), () => m.personal_assistant());
   const listed = space.applications.assistants.find(({ id }) => id === assistant.id);
   return [
-    ...(consulters.length > 0
-      ? [m.assistant_move_consulters({ names: listNames(consulters, getLocale()) })]
-      : []),
+    ...(names ? [m.assistant_move_consulters({ names })] : []),
     ...((listed?.specialist_ids ?? []).length > 0 ? [m.assistant_move_own_specialists()] : [])
   ];
 }

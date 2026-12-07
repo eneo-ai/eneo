@@ -1,9 +1,12 @@
 /** @typedef {Pick<import("../types/resources").AssistantSparse, "id" | "name" | "published" | "completion_model_id" | "specialist_ids">} SpaceAssistant */
-/** @typedef {Pick<import("../types/schema").components["schemas"]["CompletionModelPublic"], "id" | "can_access" | "supports_tool_calling">} SpaceModel */
+/** @typedef {Pick<import("../types/schema").components["schemas"]["CompletionModelPublic"], "id" | "can_access" | "supports_tool_calling" | "security_classification">} SpaceModel */
 /**
  * @typedef {object} SpecialistSpace
+ * @property {string} name
  * @property {boolean} personal
  * @property {boolean} organization
+ * @property {import("../types/resources").Space["security_classification"]} security_classification
+ * @property {Pick<import("../types/resources").Assistant, "id" | "name" | "specialists"> | null} [default_assistant]
  * @property {SpaceModel[]} completion_models
  * @property {{ assistants: SpaceAssistant[] }} applications
  */
@@ -28,13 +31,29 @@ export function isDraftSpecialist(id, space) {
 }
 
 /**
+ * @param {SpaceModel} model
+ * @param {SpecialistSpace} space
+ */
+function modelAvailableInSpace(model, space) {
+  const required = space.security_classification;
+  return (
+    model.can_access &&
+    (!required ||
+      (model.security_classification != null &&
+        model.security_classification.security_level >= required.security_level))
+  );
+}
+
+/**
  * @param {SpaceAssistant} assistant
  * @param {SpecialistSpace} space
  */
 export function consultsSpecialists(assistant, space) {
   return space.completion_models.some(
     (model) =>
-      model.id === assistant.completion_model_id && model.can_access && model.supports_tool_calling
+      model.id === assistant.completion_model_id &&
+      model.supports_tool_calling &&
+      modelAvailableInSpace(model, space)
   );
 }
 
@@ -45,7 +64,9 @@ export function consultsSpecialists(assistant, space) {
  */
 function publishedSpecialistsWithModel(space) {
   const models = new Set(
-    space.completion_models.filter((model) => model.can_access).map((model) => model.id)
+    space.completion_models
+      .filter((model) => modelAvailableInSpace(model, space))
+      .map((model) => model.id)
   );
   return new Set(
     space.applications.assistants
@@ -75,14 +96,29 @@ export function specialistAvailability(specialistIds, space, consults) {
 }
 
 /**
- * Every configured link is lost on deletion or transfer, including links on drafts.
  * @param {string} assistantId
  * @param {SpecialistSpace} space
  */
-export function consultersOf(assistantId, space) {
+function listedConsultersOf(assistantId, space) {
   return space.applications.assistants.filter(
     (item) => item.id !== assistantId && item.specialist_ids?.includes(assistantId)
   );
+}
+
+/**
+ * Deletion and transfer also remove links on the separately listed default assistant.
+ * @param {string} assistantId
+ * @param {SpecialistSpace} space
+ * @param {string} locale
+ * @param {(storedName: string) => string} defaultName The name shown in this app's chat.
+ */
+export function listConsulterNames(assistantId, space, locale, defaultName) {
+  const listed = listedConsultersOf(assistantId, space);
+  const defaultAssistant = space.default_assistant;
+  if (defaultAssistant?.specialists?.some(({ id }) => id === assistantId)) {
+    return listNames([...listed, { name: defaultName(defaultAssistant.name) }], locale);
+  }
+  return listNames(listed, locale);
 }
 
 /**
@@ -93,7 +129,7 @@ export function unpublishImpact(assistantId, space) {
   if (!hasViewers(space)) return undefined;
   const available = publishedSpecialistsWithModel(space);
   if (!available.delete(assistantId)) return undefined;
-  const consulters = consultersOf(assistantId, space).filter(
+  const consulters = listedConsultersOf(assistantId, space).filter(
     (lead) => lead.published && consultsSpecialists(lead, space)
   );
   if (!consulters.length) return undefined;

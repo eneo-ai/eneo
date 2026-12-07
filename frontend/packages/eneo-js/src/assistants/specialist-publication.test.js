@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  consultersOf,
+  listConsulterNames,
   isDraftSpecialist,
   listNames,
   specialistAvailability,
@@ -17,8 +17,10 @@ function assistant(name, published, specialist_ids = [], completion_model_id = T
 
 function space(assistants, kind = {}) {
   return {
+    name: "Space",
     personal: false,
     organization: false,
+    security_classification: null,
     completion_models: [
       { id: TOOLS, can_access: true, supports_tool_calling: true },
       { id: NO_TOOLS, can_access: true, supports_tool_calling: false }
@@ -80,6 +82,42 @@ describe("specialistAvailability", () => {
     assert.equal(specialistAvailability(["HR"], space([hr]), true), undefined);
   });
 
+  test("publishing and unpublishing count only models qualified for the space", () => {
+    const lead = assistant("Lead", true, ["HR", "IT"]);
+    const hr = assistant("HR", true);
+    const it = assistant("IT", true, [], NO_TOOLS);
+    for (const classification of [
+      null,
+      { security_level: 1 },
+      { security_level: 2 },
+      { security_level: 3 }
+    ]) {
+      const shared = space([lead, hr, it], {
+        security_classification: { security_level: 2 },
+        completion_models: [
+          {
+            id: TOOLS,
+            can_access: true,
+            supports_tool_calling: true,
+            security_classification: { security_level: 2 }
+          },
+          {
+            id: NO_TOOLS,
+            can_access: true,
+            supports_tool_calling: false,
+            security_classification: classification
+          }
+        ]
+      });
+      const qualifies = classification !== null && classification.security_level >= 2;
+      assert.deepEqual(
+        specialistAvailability(["IT"], shared, true),
+        qualifies ? undefined : { drafts: [], noneAvailable: true }
+      );
+      assert.deepEqual(unpublishImpact("HR", shared)?.stranded, qualifies ? [] : [lead]);
+    }
+  });
+
   test("is silent when the assistant does not consult specialists", () => {
     assert.equal(specialistAvailability(["IT"], space([it]), false), undefined);
   });
@@ -131,12 +169,20 @@ describe("unpublishImpact", () => {
   });
 });
 
-describe("consultersOf", () => {
+describe("listConsulterNames", () => {
   test("lists every assistant that consults it, drafts included", () => {
     const it = assistant("IT", true, ["IT"]);
     const lead = assistant("Lead", false, ["IT"]);
     const other = assistant("Other", true, ["HR"]);
-    assert.deepEqual(consultersOf("IT", space([it, lead, other], { personal: true })), [lead]);
+    assert.equal(
+      listConsulterNames(
+        "IT",
+        space([it, lead, other], { personal: true }),
+        "en",
+        () => "Personal assistant"
+      ),
+      "Lead"
+    );
   });
 });
 

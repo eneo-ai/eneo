@@ -100,7 +100,8 @@
   <Dialog.Content class={dialogLayout.content()} closeLabel={m.close()}>
     <Dialog.Header class={dialogLayout.header}>
       <Dialog.Title>{strings.action} {resource.name}</Dialog.Title>
-      <!-- Inside the description, so the dialog announces what viewers lose. -->
+    </Dialog.Header>
+    <div class={dialogLayout.body}>
       <Dialog.Description>
         {strings.description}
         {#each specialistNotices as notice (notice)}
@@ -109,13 +110,10 @@
           >
         {/each}
       </Dialog.Description>
-    </Dialog.Header>
-
-    {#if autoFollowHint}
-      <div class={dialogLayout.body}>
+      {#if autoFollowHint}
         <p class="text-muted text-xs">{autoFollowHint}</p>
-      </div>
-    {/if}
+      {/if}
+    </div>
 
     <Dialog.Footer class={dialogLayout.footer}>
       <Dialog.Close class={buttonVariants({ variant: "outline" })}>{m.cancel()}</Dialog.Close>
