@@ -1911,6 +1911,7 @@
   "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
   "chat_start_show_all_specialists": "Visa alla {count} specialister",
   "chat_start_show_fewer_specialists": "Visa färre",
+  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum.",
   "move_blocked_title": "Assistenten kan inte flyttas än",
   "move_blocked_description": "{count, plural, one {En fil som assistenten använder används också av annat.} other {# filer som assistenten använder används också av annat.}} En fil hör hemma i en yta och kan inte följa med så länge något annat använder den. Ta bort användningarna nedan, eller filerna från assistenten, och försök igen.",
   "move_blocked_assistant": "Assistenten {name} har filen bifogad",

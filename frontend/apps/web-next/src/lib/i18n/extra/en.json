@@ -1911,6 +1911,7 @@
   "assistant_specialists_consulted_by": "Specialists {name} consults",
   "chat_start_show_all_specialists": "Show all {count} specialists",
   "chat_start_show_fewer_specialists": "Show fewer",
+  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date.",
   "move_blocked_title": "The assistant cannot be moved yet",
   "move_blocked_description": "{count, plural, one {A file the assistant uses is also used by something else.} other {# files the assistant uses are also used by something else.}} A file belongs to one space and cannot follow while something else uses it. Remove the uses below, or the files from the assistant, and try again.",
   "move_blocked_assistant": "The assistant {name} has the file attached",
