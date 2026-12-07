@@ -46,14 +46,6 @@ const ACCEPTED = [
       "only remote functions parse the affected form data, and neither web nor ui turns on kit.experimental.remoteFunctions. Fixed only in SvelteKit 3.1.1",
     check: "scripts/remote-functions-off.test.mjs",
   },
-  {
-    name: "deepmerge",
-    url: "https://github.com/advisories/GHSA-gcqx-w48m-w2h4",
-    vulnerable_versions: ">=4.2.0 <=4.3.1",
-    expires: "2026-11-27",
-    reason:
-      "build-time only: @sveltejs/vite-plugin-svelte and adapter-node's @rollup/plugin-node-resolve merge the build's own config, never request input, and nothing ships it to the runtime. No fixed release exists (4.3.1 is the latest)",
-  },
 ];
 export function evaluate(report, now = new Date(), failedChecks = []) {
   assert.ok(
