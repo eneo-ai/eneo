@@ -1910,5 +1910,6 @@
   "assistant_show_specialists": "Visa specialisterna som {name} rådfrågar",
   "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
   "chat_start_show_all_specialists": "Visa alla {count} specialister",
-  "chat_start_show_fewer_specialists": "Visa färre"
+  "chat_start_show_fewer_specialists": "Visa färre",
+  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum."
 }
