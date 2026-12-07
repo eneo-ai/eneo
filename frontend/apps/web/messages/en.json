@@ -5761,7 +5761,7 @@
   "chat_answer_failed_execution_limit": "This question reached its execution limit. The answer is based on the specialist steps that completed; expand the steps to see what is missing.",
   "chat_answer_failed_access_changed": "Your access or an assistant's configuration changed during this question. Ask it again.",
   "consultations_summary": "View steps · assistants: {assistants} · questions: {count}",
-  "consultation_question": "Question from the orchestrator",
+  "consultation_question": "Question to the specialist",
   "consultation_answer": "Specialist reply",
   "consultation_approval": "Awaiting approval",
   "consultation_denied": "Access denied",

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import ExcelJS from "exceljs";
 import { documentConfigSchema } from "../../src/tools/documents/config";
 import { executeRender } from "../../src/tools/documents/execute";
@@ -620,6 +620,37 @@ describe("tools", () => {
     ).rejects.toThrow("Only .docx");
   });
 
+  test("a template's date is that of the time zone Eneo sent with the call", async () => {
+    sources.set("dated", {
+      bytes: await makeTemplate("Datum: {{datum}}, år {{år}}"),
+      contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+    const dated = async (ctx: CallContext) => {
+      const result = (await tools.create_document!.execute(
+        {
+          title: "Daterad",
+          content: "Text.",
+          template: { url: sourceUrl("dated"), filename: "mall.docx" },
+        },
+        ctx,
+      )) as RichResult;
+      const file = Buffer.from(result.files[0]!.blob, "base64");
+      return (await unzipText(file, "word/document.xml")).replace(/<[^>]+>/g, "");
+    };
+    // 00:30 on New Year's Day in Stockholm, when UTC is still on New Year's Eve.
+    setSystemTime(new Date("2026-12-31T23:30:00Z"));
+    try {
+      expect(await dated({ ...withOrigin, timeZone: "Europe/Stockholm" })).toContain(
+        "Datum: 2027-01-01, år 2027",
+      );
+      expect(requests.at(-1)!.timeZone).toBe("Europe/Stockholm");
+      // A call without a time zone, as an older Eneo sends it, is dated in UTC.
+      expect(await dated(withOrigin)).toContain("Datum: 2026-12-31, år 2026");
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("a filled template comes back in the template's own format and name", async () => {
     sources.set("txt", { bytes: Buffer.from("Hej {{namn}}!"), contentType: "text/plain" });
     const template = { url: sourceUrl("txt"), filename: "Brev mall.txt" };
@@ -827,5 +858,31 @@ describe("tools", () => {
     });
     expect(buffer.subarray(0, 5).toString()).toBe("%PDF-");
     expect(pages).toBe(1);
+  });
+
+  test("a sandbox child dates a template in the time zone it is given", async () => {
+    const childRender = fileRenderer(
+      async (job) => (await runIsolated({ job }, 25_000)) as { bytes: number },
+    );
+    const template = await makeTemplate("Datum: {{datum}}");
+    const dateIn = async (timeZone: string) => {
+      const { buffer } = await childRender({
+        format: "docx",
+        document: {
+          kind: "markdown",
+          title: "Barn",
+          content: "Hej",
+          language: "sv",
+          template: { index: 0 },
+        },
+        sources: [template],
+        maxBytes: config.max_export_bytes,
+        timeZone,
+      });
+      const text = (await unzipText(buffer, "word/document.xml")).replace(/<[^>]+>/g, "");
+      return /Datum: (\d{4}-\d{2}-\d{2})/.exec(text)![1];
+    };
+    // The two zones are 25 hours apart, so at no moment do they share a date.
+    expect(await dateIn("Pacific/Kiritimati")).not.toBe(await dateIn("Pacific/Pago_Pago"));
   });
 });

@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
  * the Svelte app's `assets/provider-logos`). `provider` accepts either a model
  * vendor/org ("OpenAI", "Anthropic", "Google") or a hosting `provider_type`
  * ("azure", "bedrock_converse"); aliases map vendors without their own asset
- * onto the closest logo. Falls back to a neutral grid glyph.
+ * onto the closest logo. Falls back to a neutral grid glyph, or to nothing
+ * with `fallback={false}` (where the logo is an extra, not a marker).
  */
 const LOGO_FILES: Record<string, string> = {
   ai21: "ai21.svg",
@@ -94,9 +95,11 @@ function resolveLogo(provider: string | null | undefined): string | undefined {
 
 export function ProviderLogo({
   provider,
+  fallback = true,
   className
 }: {
   provider: string | null | undefined;
+  fallback?: boolean;
   className?: string;
 }) {
   const url = resolveLogo(provider);
@@ -111,6 +114,8 @@ export function ProviderLogo({
       />
     );
   }
+
+  if (!fallback) return null;
 
   return (
     <svg

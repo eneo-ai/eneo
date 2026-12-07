@@ -311,6 +311,56 @@
       ]
     },
     {
+      "name": "ordered-list-continuation",
+      "provider": "10. Villkor\n\n    Ansök inom 30 dagar.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "10. Villkor\n\n    Ansök inom 30 dagar."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "quoted-nested-list-continuation",
+      "provider": "> 10. Villkor\n>     - Ansökan\n>\n>       <inref id=\"abcde123\">Sök i tid.</inref>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "> 10. Villkor\n>     - Ansökan\n>\n>       Sök i tid."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
+      "name": "indented-code-in-list",
+      "provider": "10. Villkor\n\n        <inref id=\"abcde123\"/>\n\n    Ansök inom 30 dagar.<inref id=\"abcde123\"/>\n\nUtanför.<inref id=\"abcde123\"/>",
+      "parts": [
+        {
+          "type": "text",
+          "text": "10. Villkor\n\n        <inref id=\"abcde123\"/>\n\n    Ansök inom 30 dagar."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        },
+        {
+          "type": "text",
+          "text": "\n\nUtanför."
+        },
+        {
+          "type": "citation",
+          "source_id": "abcde123-3333-3333-3333-333333333333"
+        }
+      ]
+    },
+    {
       "name": "fence-in-list",
       "provider": "- ~~~xml\n  <inref id=\"abcde123\"/>\n  ~~~\n\nOutside.<inref id=\"abcde123\"/>",
       "parts": [

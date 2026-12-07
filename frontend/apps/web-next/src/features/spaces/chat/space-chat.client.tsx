@@ -15,6 +15,7 @@ import { ChatPage } from "@/features/chat/chat-page";
 import { partnerCompletionModel } from "@/features/chat/partner-model";
 import { chatPartnerSwitcherItems } from "@/features/chat/partner-switcher";
 import { partnerKnowledge } from "@/features/chat/partner-knowledge";
+import { partnerSpecialists } from "@/features/chat/partner-specialists";
 import { queuePartnerUpdate } from "@/features/chat/partner-updates";
 import {
   ModelReasoningPicker,
@@ -260,6 +261,7 @@ export function SpaceChat() {
       knowledgeMode: assistant.knowledge_mode,
       ...spaceInfo,
       hasSpecialists: !!assistant.specialists?.length,
+      specialists: partnerSpecialists(assistant.specialists ?? [], space, routeId),
       mcpServers: assistant.mcp_servers ?? [],
       enabledCapabilities: assistant.enabled_capabilities,
       availableCapabilities: assistant.available_capabilities,
@@ -280,6 +282,10 @@ export function SpaceChat() {
         knowledgeMode: assistant.knowledge_mode,
         ...spaceInfo,
         hasSpecialists: !!assistant.specialists?.length,
+        // The space's response carries its own assistant's links as stored.
+        specialists: partnerSpecialists(assistant.specialists ?? [], space, routeId, {
+          listedOnly: true
+        }),
         mcpServers: assistant.mcp_servers ?? [],
         enabledCapabilities: assistant.enabled_capabilities,
         availableCapabilities: assistant.available_capabilities,
