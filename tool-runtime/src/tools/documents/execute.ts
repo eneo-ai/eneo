@@ -21,6 +21,7 @@ export async function executeRender(job: RenderJob): Promise<RenderResult> {
   try {
     rendered = await renderDocument(job.format, document, {
       organisationName: job.organisationName,
+      timeZone: job.timeZone,
       ...(templatePath ? { template: await readFile(templatePath) } : {}),
     });
   } catch (error) {
