@@ -2738,6 +2738,16 @@ class AssistantService:
             assistant_id
         )
 
+    async def help_assistant_ids(self, assistant_ids: Collection[UUID]) -> set[UUID]:
+        """Which of ``assistant_ids`` currently fill a Help Assistant role.
+
+        The same rule as ``is_help_assistant``, for several assistants in one
+        statement.
+        """
+        return await self.org_space_assistant_role_repo.active_assistant_ids(
+            assistant_ids
+        )
+
     async def get_help_assistant(self, assistant_id: UUID) -> Assistant:
         """Load a Help Assistant by id, bypassing the space-actor read gate.
 
