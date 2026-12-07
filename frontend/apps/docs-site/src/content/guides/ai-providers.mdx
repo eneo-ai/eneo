@@ -438,6 +438,7 @@ When a call to a model provider fails, chat users see a message that names the c
 | `provider_connection_lost` | The connection broke before the answer was complete | Provider or network path | Yes |
 | `provider_rate_limited` | The provider refused the request with 429 | Provider quota or your usage tier | After a short wait |
 | `provider_model_not_found` | The provider answered 404 for the configured model | Model configuration: the model was removed or renamed, or the deployment name is wrong | No; correct the model under **Admin → Models** |
+| `provider_permission_denied` | The provider denied access to the configured model (403) | The provider account or model deployment permissions | No. Check that the configured credentials have access to the model. |
 | `provider_rejected_request` | The provider refused the request as invalid (400) | The request or the model configuration | No |
 | `stream_error` | Eneo failed while handling the answer | Eneo | Report it with the time it happened |
 

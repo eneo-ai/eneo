@@ -591,6 +591,22 @@ class TestEmbedding:
         assert request.path.endswith("/embeddings")
         _assert_headers_on_wire(request)
 
+    async def test_permission_denied_is_not_retried(self, loopback: LoopbackProvider):
+        loopback.fail_with = 403
+
+        with pytest.raises(ProviderRejectedRequestException) as exc_info:
+            await _embedding_adapter(loopback.base_url, None).get_embedding_for_query(
+                "q"
+            )
+
+        assert exc_info.value.code == "provider_permission_denied"
+        assert exc_info.value.details == {
+            "reason": "provider_permission_denied",
+            "retryable": False,
+        }
+        assert "upstream failure" not in str(exc_info.value)
+        assert [request.path for request in loopback.captured] == ["/v1/embeddings"]
+
     async def test_no_configuration(self, loopback: LoopbackProvider):
         await _embedding_adapter(loopback.base_url, None).get_embedding_for_query("q")
 

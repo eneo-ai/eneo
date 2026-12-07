@@ -202,6 +202,19 @@
           }
         },
         {
+          "id": "model-provider-permission-denied",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "See when a model provider denies access",
+            "sv": "Se när en modellleverantör nekar åtkomst"
+          },
+          "body": {
+            "en": "If the AI provider denies access to the model, the error message tells you to contact your administrator.",
+            "sv": "Om AI-leverantören nekar åtkomst till modellen får du ett meddelande om att kontakta din administratör."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",

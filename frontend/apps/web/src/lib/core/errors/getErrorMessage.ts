@@ -139,6 +139,7 @@ const ANSWER_FAILURE_MESSAGES: Record<string, () => string> = {
   provider_connection_lost: () => m.provider_failure_connection_lost(),
   provider_rate_limited: () => m.provider_failure_rate_limited(),
   provider_model_not_found: () => m.provider_failure_model_not_found(),
+  provider_permission_denied: () => m.provider_failure_permission_denied(),
   provider_rejected_request: () => m.provider_failure_rejected_request(),
   provider_error: () => m.eneo_error_9010(),
   stream_error: () => m.chat_answer_failed_internal(),

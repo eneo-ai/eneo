@@ -681,6 +681,7 @@
   "provider_failure_connection_lost": "The connection to the AI provider was lost before the answer was complete. Please try again.",
   "provider_failure_rate_limited": "The AI provider is not accepting more requests right now because a usage limit has been reached. Wait a moment and try again.",
   "provider_failure_model_not_found": "The AI provider does not offer this model. It may have been removed or renamed. Contact your administrator.",
+  "provider_failure_permission_denied": "The AI provider denied access to the model. Contact your administrator.",
   "provider_failure_rejected_request": "The AI provider rejected the request. Contact your administrator if the problem persists.",
   "chat_answer_failed_internal": "An error in Eneo interrupted the answer. Please try again.",
   "chat_answer_failed": "We encountered an error processing your request.",

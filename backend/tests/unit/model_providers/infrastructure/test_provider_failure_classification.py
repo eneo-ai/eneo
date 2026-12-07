@@ -129,6 +129,7 @@ async def _fail(
         ("504", "provider_timeout"),
         ("429", "provider_rate_limited"),
         ("404", "provider_model_not_found"),
+        ("403", "provider_permission_denied"),
         ("400", "provider_rejected_request"),
         ("hang", "provider_timeout"),
     ],

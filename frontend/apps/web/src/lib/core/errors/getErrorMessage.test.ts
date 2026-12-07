@@ -32,6 +32,7 @@ vi.mock("$lib/paraglide/messages", () => ({
     provider_failure_connection_lost: () => "The connection was lost.",
     provider_failure_rate_limited: () => "A usage limit was reached.",
     provider_failure_model_not_found: () => "The provider does not offer this model.",
+    provider_failure_permission_denied: () => "The provider denied access to the model.",
     provider_failure_rejected_request: () => "The provider rejected the request.",
     job_failure_tenant_quota_exceeded: () => "The organization's quota is full.",
     job_failure_user_quota_exceeded: () => "Your quota is full.",
@@ -195,6 +196,12 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage(httpError("provider_model_not_found"))).toBe(
       "The provider does not offer this model."
     );
+    expect(getErrorMessage(httpError("provider_permission_denied", 9041))).toBe(
+      "The provider denied access to the model."
+    );
+    expect(getAnswerFailureMessage(streamError("provider_permission_denied"))).toBe(
+      "The provider denied access to the model."
+    );
     expect(getErrorMessage(httpError("provider_rejected_request", 9041))).toBe(
       "The provider rejected the request."
     );
@@ -221,6 +228,7 @@ describe("getErrorMessage", () => {
       "provider_failure_connection_lost",
       "provider_failure_rate_limited",
       "provider_failure_model_not_found",
+      "provider_failure_permission_denied",
       "provider_failure_rejected_request",
       "chat_answer_failed_internal",
       "chat_answer_failed"

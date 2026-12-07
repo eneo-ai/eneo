@@ -60,9 +60,7 @@ class ProviderFailure:
 
     def to_exception(self) -> OpenAIException:
         exception_type = (
-            ProviderRejectedRequestException
-            if self.code == PROVIDER_REJECTED_REQUEST.code
-            else OpenAIException
+            ProviderRejectedRequestException if self.status == 400 else OpenAIException
         )
         return exception_type(
             self.message,
@@ -113,6 +111,13 @@ PROVIDER_MODEL_NOT_FOUND = ProviderFailure(
     retryable=False,
     unavailable=False,
 )
+PROVIDER_PERMISSION_DENIED = ProviderFailure(
+    code="provider_permission_denied",
+    message="The AI provider denied access to the configured model. Contact your administrator.",
+    retryable=False,
+    unavailable=False,
+    status=400,
+)
 PROVIDER_REJECTED_REQUEST = ProviderFailure(
     code="provider_rejected_request",
     message=INVALID_REQUEST_MESSAGE,
@@ -135,6 +140,7 @@ _FAILURES_BY_CODE = {
         PROVIDER_CONNECTION_LOST,
         PROVIDER_RATE_LIMITED,
         PROVIDER_MODEL_NOT_FOUND,
+        PROVIDER_PERMISSION_DENIED,
         PROVIDER_REJECTED_REQUEST,
         PROVIDER_ERROR,
     )
@@ -347,6 +353,8 @@ def classify_provider_failure(exc: BaseException) -> ProviderFailure:
     # wrap it as BadRequestError, so this precedes the rejection check.
     if 404 in statuses or any(isinstance(c, NotFoundError) for c in chain):
         return PROVIDER_MODEL_NOT_FOUND
+    if 403 in statuses:
+        return PROVIDER_PERMISSION_DENIED
     if any(status >= 500 for status in statuses) or any(
         isinstance(c, _UNAVAILABLE_FALLBACKS) for c in chain
     ):
