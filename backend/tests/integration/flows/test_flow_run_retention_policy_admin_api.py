@@ -1192,6 +1192,11 @@ async def test_the_time_for_uploaded_files_is_set_cleared_and_logged(
     assert run_time.json()["input_files"] == {"hours": 70}
     read = await client.get(flow_path, headers=headers)
     assert read.json()["input_files"] == {"hours": 70}
+    # The flow itself says it, to everyone who may read the flow.
+    flow = await client.get(f"/api/v1/flows/{flow_id}/", headers=headers)
+    assert flow.status_code == 200, flow.text
+    assert flow.json()["run_input_file_retention_hours"] == 70
+    assert "flow_run_input_file_retention_hours" not in flow.json()
 
     refused = await client.put(
         path,

@@ -3326,6 +3326,9 @@ def test_openapi_flow_read_models_expose_discriminated_retention_projection(
     for schema_name in ("FlowSparsePublic", "FlowPublic"):
         flow_schema = schemas[schema_name]
         assert "run_history_retention" in flow_schema.get("required", [])
+        files_time = flow_schema["properties"]["run_input_file_retention_hours"]
+        assert _schema_allows_null(files_time)
+        assert "flow_run_input_file_retention_hours" not in flow_schema["properties"]
         projection = flow_schema["properties"]["run_history_retention"]
         assert projection["discriminator"] == {
             "propertyName": "state",

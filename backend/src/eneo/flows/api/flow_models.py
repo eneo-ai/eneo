@@ -385,6 +385,7 @@ FLOW_SPARSE_PUBLIC_EXAMPLE: dict[str, Any] = {
         "source": "flow",
         "contributors": {"space": {"days": 90}, "flow": {"days": 30}},
     },
+    "run_input_file_retention_hours": 70,
     "permissions": {
         "can_edit": True,
         "can_publish": True,
@@ -1065,6 +1066,18 @@ class FlowSparsePublic(BaseModel):
     metadata_json: dict[str, Any] | None = None
     run_history_retention: FlowRunRetentionProjection = Field(
         description=FLOW_RUN_RETENTION_PROJECTION_DESCRIPTION,
+    )
+    run_input_file_retention_hours: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "run_input_file_retention_hours", "flow_run_input_file_retention_hours"
+        ),
+        description=(
+            "Hours after the upload at which a file uploaded as input to a run "
+            "of the Flow is removed automatically, while the run and what it "
+            "produced stay until the run's own time. Null when uploaded files "
+            "stay as long as the run."
+        ),
     )
     permissions: FlowPermissionsPublic = Field(
         description=(

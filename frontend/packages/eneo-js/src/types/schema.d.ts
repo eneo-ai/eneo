@@ -8938,7 +8938,7 @@ export interface paths {
     };
     /**
      * Get a Flow run-history retention policy
-     * @description Return the Flow's own time, its Space's time and the time that applies. The Space's time caps every Flow in the Space, and a Flow may choose a shorter one: with the Space at 60 days, a Flow can keep 30, and a stored 90 applies as 60. Reading the policy never deletes run data. A deleted Flow is accepted.
+     * @description Return the Flow's own time, its Space's time and the time that applies. The Space's time caps every Flow in the Space, and a Flow may choose a shorter one: with the Space at 60 days, a Flow can keep 30, and a stored 90 applies as 60. `input_files` is the Flow's time, in hours, for files uploaded as input to its runs. Reading the policy never deletes run data. A deleted Flow is accepted.
      */
     get: operations["get_flow_run_retention_policy"];
     /**
@@ -8946,6 +8946,26 @@ export interface paths {
      * @description Replace the Flow's own time, or clear it to follow the Space. Operational retention remains editable after a Flow definition is published because it does not mutate the published definition. A run that started while its shared Space had a time is removed automatically once the shorter of the Space's and the Flow's time has passed, as long as the Space keeps its time. Without a Space time, only an explicit administrator purge removes runs. A deleted Flow is accepted. The change waits for an open history deletion to finish. A change sent with `expected_effective_days` is refused when the time that applies is another, and one sent with `expected_inherited_days` when the Space's time is another (409 `retention_time_changed`).
      */
     put: operations["replace_flow_run_retention_policy"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace a Flow's retention time for uploaded run files
+     * @description Replace the Flow's time for files uploaded as input to its runs, or clear it to keep them as long as the run. The time is in hours and counted from the upload. A file older than the time is removed automatically, also one uploaded before the time was set and one that was never used in a run. The run, its transcript and what its steps produced stay until the run's own time. A file waits while a step that reads it is queued or running, and while a legal hold covers the Flow or a run that used it. A step whose files were removed says when in `runtime_input_files_removed_at`. A deleted Flow is accepted. The change waits for an open history deletion to finish.
+     */
+    put: operations["replace_flow_run_input_file_retention"];
     post?: never;
     delete?: never;
     options?: never;
@@ -19304,6 +19324,7 @@ export interface components {
       | "flow_run_retry_source_version_stale"
       | "flow_run_retry_nothing_to_reuse"
       | "flow_run_retry_prefix_unsupported"
+      | "flow_run_input_files_removed"
       | "flow_run_required_step_input_missing"
       | "flow_document_runtime_required"
       | "flow_step_read_lost_producer"
@@ -21354,6 +21375,7 @@ export interface components {
      *         "source": "flow",
      *         "state": "configured"
      *       },
+     *       "run_input_file_retention_hours": 70,
      *       "space_id": "00000000-0000-0000-0000-000000000020",
      *       "space_name": "HR",
      *       "step_count": 2,
@@ -21429,6 +21451,11 @@ export interface components {
       run_history_retention:
         | components["schemas"]["FlowRunRetentionOff"]
         | components["schemas"]["FlowRunRetentionConfigured"];
+      /**
+       * Run Input File Retention Hours
+       * @description Hours after the upload at which a file uploaded as input to a run of the Flow is removed automatically, while the run and what it produced stay until the run's own time. Null when uploaded files stay as long as the run.
+       */
+      run_input_file_retention_hours?: number | null;
       /**
        * Space Id
        * Format: uuid
@@ -25070,6 +25097,31 @@ export interface components {
       text: string;
     };
     /**
+     * FlowRunInputFileRetention
+     * @example {
+     *       "hours": 70
+     *     }
+     */
+    FlowRunInputFileRetention: {
+      /**
+       * Hours
+       * @description Age in hours, counted from the upload, after which a file uploaded as input to a run of the Flow is removed. The run and what it produced stay until the run's own time. At most the run's time, when it has one.
+       */
+      hours: number;
+    };
+    /**
+     * FlowRunInputFileRetentionReplaceRequest
+     * @example {
+     *       "input_files": {
+     *         "hours": 70
+     *       }
+     *     }
+     */
+    FlowRunInputFileRetentionReplaceRequest: {
+      /** @description The Flow's time for files uploaded as input to its runs, or null to keep them as long as the run. */
+      input_files: components["schemas"]["FlowRunInputFileRetention"] | null;
+    };
+    /**
      * FlowRunLifecycleSource
      * @enum {string}
      */
@@ -25756,6 +25808,9 @@ export interface components {
      *       "inherited_policy": {
      *         "days": 7
      *       },
+     *       "input_files": {
+     *         "hours": 70
+     *       },
      *       "local_policy": {
      *         "days": 3
      *       },
@@ -25773,6 +25828,8 @@ export interface components {
         | components["schemas"]["FlowRunRetentionConfigured"];
       /** @description The Space's time, which caps this Flow, or null when the Space has none. */
       inherited_policy: components["schemas"]["FlowRunRetentionPolicy"] | null;
+      /** @description The Flow's time for files uploaded as input to its runs, or null when they stay as long as the run. It is the Flow's alone: no other level sets it. */
+      input_files: components["schemas"]["FlowRunInputFileRetention"] | null;
       /** @description The Flow's own time, or null when it follows its Space. */
       local_policy: components["schemas"]["FlowRunRetentionPolicy"] | null;
       /**
@@ -27134,6 +27191,11 @@ export interface components {
        */
       runtime_input_files?: components["schemas"]["FlowRunStepInputFilePublic"][] | null;
       /**
+       * Runtime Input Files Removed At
+       * @description When retention removed the files this step read as runtime input (the Flow's time for uploaded files). The step then lists no files, and a transcribed step has no audio to play; what it wrote stays. Null while the files are there, and for a step that read none.
+       */
+      runtime_input_files_removed_at?: string | null;
+      /**
        * Runtime Input Live Transcript Id
        * @description The live transcript the run submitted for this step (`live_transcript_id`), whether or not it could be used. Send it again beside `streamed` when starting a new run with the same files in the same order. Read by the step outputs endpoint; null in evidence reads.
        */
@@ -28279,6 +28341,7 @@ export interface components {
      *         "source": "flow",
      *         "state": "configured"
      *       },
+     *       "run_input_file_retention_hours": 70,
      *       "space_id": "00000000-0000-0000-0000-000000000020",
      *       "space_name": "HR",
      *       "step_count": 2,
@@ -28323,6 +28386,11 @@ export interface components {
       run_history_retention:
         | components["schemas"]["FlowRunRetentionOff"]
         | components["schemas"]["FlowRunRetentionConfigured"];
+      /**
+       * Run Input File Retention Hours
+       * @description Hours after the upload at which a file uploaded as input to a run of the Flow is removed automatically, while the run and what it produced stay until the run's own time. Null when uploaded files stay as long as the run.
+       */
+      run_input_file_retention_hours?: number | null;
       /**
        * Space Id
        * Format: uuid
@@ -29945,6 +30013,7 @@ export interface components {
      *           "source": "flow",
      *           "state": "configured"
      *         },
+     *         "run_input_file_retention_hours": 70,
      *         "space_id": "00000000-0000-0000-0000-000000000020",
      *         "space_name": "HR",
      *         "step_count": 2,
@@ -64628,6 +64697,7 @@ export interface operations {
            *             "source": "flow",
            *             "state": "configured"
            *           },
+           *           "run_input_file_retention_hours": 70,
            *           "space_id": "00000000-0000-0000-0000-000000000020",
            *           "space_name": "HR",
            *           "step_count": 2,
@@ -78612,6 +78682,89 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+    };
+  };
+  replace_flow_run_input_file_retention: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        flow_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FlowRunInputFileRetentionReplaceRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FlowRunRetentionPolicySettings"];
+        };
+      };
+      /** @description The time is longer than the time that applies to the Flow's runs (`retention_exceeds_space`). `context` names that time in days and the level it comes from. Nothing changed. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "retention_exceeds_space",
+           *       "eneo_error_code": 9086,
+           *       "message": "The retention period is longer than the limit that applies here."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Caller lacks retention_manage (`retention_permission_required`), or used an API key: retention is changed or stopped by signed-in people only (`retention_person_required`). A Flow's time also needs the role that sets retention in its Space: a space admin in a shared space, or in a personal space its owner with the right to edit Flows (`forbidden_action`). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "retention_permission_required",
+           *       "eneo_error_code": 9001,
+           *       "message": "Need permission retention_manage."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Flow not found in the administrator's Organization. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "not_found",
+           *       "eneo_error_code": 9000,
+           *       "message": "Flow not found."
+           *     }
+           */
           "application/json": components["schemas"]["GeneralError"];
         };
       };
