@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@0dddb1b7c4ca
+translationSource: guides/upgrade-notes.mdx@fc3bd77c6743
 ---
 
 import { Callout } from "nextra/components";
@@ -292,7 +292,7 @@ Migrering `202612071000` lägger till en kolumn i `browser_sessions` och en i `s
 
 **Gör:** ingenting vid uppgraderingen. När en regel är satt måste automation som ersätter inställningarna med `PUT` skicka `mfa`, annars tas regeln bort och organisationens alla sessioner förlorar MFA.
 
-**Återställning:** `alembic downgrade 202611201305` tar bort båda kolumnerna och vägras så länge något space kräver MFA. Regeln ligger kvar i de lagrade inställningarna och den tidigare versionen bortser från den.
+**Återställning:** `alembic downgrade 202611271000` tar bort båda kolumnerna och vägras så länge något space kräver MFA. Regeln ligger kvar i de lagrade inställningarna och den tidigare versionen bortser från den.
 
 ### Att spara leverantörsinställningar kontrollerar det inloggningen kontrollerar [#provider-save-checks-sign-in]
 

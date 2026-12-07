@@ -287,7 +287,7 @@ Migration `202612071000` adds one column to `browser_sessions` and one to `space
 
 **Do:** nothing at the upgrade. Once a rule is set, automation that replaces the settings with `PUT` must send `mfa`, or the rule is removed and every session of the organisation loses MFA.
 
-**Rollback:** `alembic downgrade 202611201305` removes both columns and is refused while a space requires MFA. The rule stays in the stored settings and the earlier release ignores it.
+**Rollback:** `alembic downgrade 202611271000` removes both columns and is refused while a space requires MFA. The rule stays in the stored settings and the earlier release ignores it.
 
 ### Saving provider settings checks what sign-in checks [#provider-save-checks-sign-in]
 
