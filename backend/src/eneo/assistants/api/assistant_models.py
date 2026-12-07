@@ -126,6 +126,15 @@ class AssistantSpecialistInput(ModelId):
 class AssistantSpecialistPublic(ToolAssistant):
     default_description: Optional[str] = None
     user_description: Optional[str] = None
+    is_help_assistant: bool = Field(
+        default=False,
+        description=(
+            "True when the specialist currently fills a Help Assistant role. "
+            "Such a specialist is left out of every question and has no chat "
+            "of its own. Only the single-assistant GET and update responses "
+            "compute it; other responses default to False."
+        ),
+    )
 
 
 class AssistantGuard(BaseModel):
@@ -447,6 +456,15 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
     completion_model_id: Optional[UUID] = Field(
         default=None,
         description="ID of the completion model, or None if not configured",
+    )
+    specialist_ids: list[UUID] = Field(
+        default_factory=list[UUID],
+        description=(
+            "IDs of the assistants in the same space this one consults before "
+            "answering, limited to those in the same list. Filled in a space's "
+            "application list; empty where an assistant is embedded elsewhere. "
+            "Consulting needs a model that supports tool calling."
+        ),
     )
 
 
