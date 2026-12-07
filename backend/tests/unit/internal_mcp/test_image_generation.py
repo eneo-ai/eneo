@@ -512,11 +512,7 @@ class TestGenerateImageReferences:
 
 
 class TestGenerateImageOutboundHeaders:
-    async def test_configured_headers_block_the_request_before_it_is_sent(
-        self, monkeypatch
-    ):
-        # LiteLLM's image routes are not verified to forward extra_headers, so
-        # a provider with headers configured must never be called without them.
+    async def test_configured_headers_are_sent_with_the_request(self, monkeypatch):
         tenant_id = uuid4()
         server = MCPServer(
             id=uuid4(),
@@ -545,16 +541,60 @@ class TestGenerateImageOutboundHeaders:
             "load_active_litellm_provider",
             AsyncMock(return_value=provider),
         )
-        load_references = AsyncMock()
+        monkeypatch.setattr(
+            image_generation,
+            "build_litellm_provider_kwargs",
+            lambda _resolver: {"api_base": "http://127.0.0.1:8000/v1"},
+        )
+        generate = AsyncMock(return_value="result")
+        monkeypatch.setattr(image_generation, "generate_with_litellm", generate)
+
+        assert await generate_image("a cat", object()) == "result"
+
+        assert generate.await_args.kwargs["provider_kwargs"]["extra_headers"] == {
+            "X-Org-Unit": "eu-north"
+        }
+
+    async def test_headers_that_cannot_be_applied_block_the_request(self, monkeypatch):
+        tenant_id = uuid4()
+        server = MCPServer(
+            id=uuid4(),
+            tenant_id=tenant_id,
+            name="Images",
+            http_url="http://localhost/internal-mcp/image_generation/mcp",
+            http_auth_type="internal",
+            purpose="image_generation",
+            is_enabled=True,
+            image_model_id=uuid4(),
+        )
+        _patch_tool_context(monkeypatch, server=server, tenant_id=tenant_id)
+        # A provider type that may not carry headers.
+        headers = ProviderOutboundHeaders(
+            provider_id=uuid4(),
+            provider_type="openai",
+            headers=(OutboundHeader(id="1", name="X-Org-Unit", value="eu-north"),),
+            user=None,
+        )
+        provider = SimpleNamespace(
+            provider_type="openai",
+            create_credential_resolver=lambda _enc: None,
+            create_outbound_headers=lambda _enc, _user: headers,
+        )
+        monkeypatch.setattr(
+            image_generation,
+            "load_active_litellm_provider",
+            AsyncMock(return_value=provider),
+        )
+        monkeypatch.setattr(
+            image_generation,
+            "build_litellm_provider_kwargs",
+            lambda _resolver: {"api_base": "http://127.0.0.1:8000/v1"},
+        )
         generate = AsyncMock()
-        monkeypatch.setattr(image_generation, "load_reference_images", load_references)
         monkeypatch.setattr(image_generation, "generate_with_litellm", generate)
 
         with pytest.raises(ProviderRejectedRequestException) as exc_info:
-            await generate_image("a cat", object(), reference_images=["https://x/1"])
+            await generate_image("a cat", object())
 
         assert exc_info.value.code == "outbound_headers_blocked"
-        assert exc_info.value.details is not None
-        assert exc_info.value.details["reason"] == "image_generation_unsupported"
-        load_references.assert_not_awaited()
         generate.assert_not_awaited()

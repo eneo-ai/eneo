@@ -11,6 +11,7 @@ Route: hosted_vllm, the only one v1 allows headers on.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import threading
@@ -40,6 +41,9 @@ from eneo.main.config import get_settings
 from eneo.main.exceptions import ProviderRejectedRequestException
 from eneo.model_providers.domain.outbound_headers import OutboundHeader
 from eneo.model_providers.infrastructure import outbound_headers_runtime
+from eneo.model_providers.infrastructure.litellm_provider import (
+    build_litellm_provider_kwargs,
+)
 from eneo.model_providers.infrastructure.outbound_headers_runtime import (
     ProviderOutboundHeaders,
     apply_outbound_headers,
@@ -55,6 +59,7 @@ from eneo.transcription_models.infrastructure.adapters.litellm_transcription imp
 )
 
 DEPARTMENT = "Miljö och hälsa"
+_IMAGE_B64 = base64.b64encode(b"image-bytes").decode()
 CREDENTIAL = "sk-bf-aGVsbG8="
 EXPECTED_ON_WIRE = {
     "x-org-unit": "Milj%C3%B6 och h%C3%A4lsa",
@@ -206,6 +211,13 @@ def _serve() -> LoopbackProvider:
                             ],
                             "usage": {"prompt_tokens": 1, "total_tokens": 1},
                         }
+                    ).encode(),
+                )
+            elif "/images/" in self.path:
+                content_type, payload = (
+                    "application/json",
+                    json.dumps(
+                        {"created": 1, "data": [{"b64_json": _IMAGE_B64}]}
                     ).encode(),
                 )
             else:
@@ -633,6 +645,48 @@ class TestTranscription:
         assert not request.names() & set(EXPECTED_ON_WIRE)
 
 
+# --- image generation ----------------------------------------------------------
+
+
+async def _generate_image(
+    endpoint: str,
+    outbound: ProviderOutboundHeaders | None,
+    reference_images: list[bytes] | None = None,
+) -> Any:
+    kwargs = build_litellm_provider_kwargs(_resolver(endpoint))
+    apply_outbound_headers(kwargs, outbound)
+    return await image_generation.generate_with_litellm(
+        route="hosted_vllm/spike-image",
+        provider_kwargs=kwargs,
+        prompt="a cat",
+        params={},
+        provider_type="hosted_vllm",
+        reference_images=reference_images,
+    )
+
+
+class TestImageGeneration:
+    async def test_generation(self, loopback: LoopbackProvider):
+        await _generate_image(loopback.base_url, _headers())
+
+        [request] = loopback.captured
+        assert request.path.endswith("/images/generations")
+        _assert_headers_on_wire(request)
+
+    async def test_edit(self, loopback: LoopbackProvider):
+        await _generate_image(loopback.base_url, _headers(), [b"reference"])
+
+        [request] = loopback.captured
+        assert request.path.endswith("/images/edits")
+        _assert_headers_on_wire(request)
+
+    async def test_no_configuration(self, loopback: LoopbackProvider):
+        await _generate_image(loopback.base_url, None)
+
+        [request] = loopback.captured
+        assert not request.names() & set(EXPECTED_ON_WIRE)
+
+
 # --- logs --------------------------------------------------------------------
 
 
@@ -689,7 +743,10 @@ async def test_no_header_value_reaches_any_log(
         await _completion_adapter(loopback.base_url, _headers()).get_response(
             context=SimpleNamespace(), model_kwargs={}
         )
+    with pytest.raises(Exception):
+        await _generate_image(loopback.base_url, _headers())
     loopback.fail_with = None
+    await _generate_image(loopback.base_url, _headers())
     blocked_user = _user()
     blocked_user.scim_extensions[SCIM_ENTERPRISE_USER_URN]["department"] = "LEAK\nvalue"
     with pytest.raises(ProviderRejectedRequestException):

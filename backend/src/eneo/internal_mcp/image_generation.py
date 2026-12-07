@@ -57,6 +57,9 @@ from eneo.model_providers.infrastructure.litellm_provider import (
     build_litellm_provider_kwargs,
     load_active_litellm_provider,
 )
+from eneo.model_providers.infrastructure.outbound_headers_runtime import (
+    apply_outbound_headers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -375,16 +378,14 @@ async def generate_image(
             provider_id=model.provider_id,
             tenant_id=tool_ctx.user.tenant_id,
         )
-        # LiteLLM's image routes are not verified to forward `extra_headers`,
-        # so a provider with configured headers is refused rather than sent a
-        # request without them.
         outbound_headers = provider.create_outbound_headers(
             container.encryption_service(), tool_ctx.user
         )
-        if outbound_headers is not None and outbound_headers.headers:
-            outbound_headers.reject(None, "image_generation_unsupported")
         resolver = provider.create_credential_resolver(container.encryption_service())
         provider_kwargs = build_litellm_provider_kwargs(resolver)
+        # LiteLLM forwards `extra_headers` on the image generation and image
+        # edit routes; the transport-capture tests pin this.
+        apply_outbound_headers(provider_kwargs, outbound_headers)
         route = resolve_model_route(
             model_name=model.name, provider_type=provider.provider_type
         )

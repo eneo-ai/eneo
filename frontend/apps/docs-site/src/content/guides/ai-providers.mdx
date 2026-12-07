@@ -188,7 +188,7 @@ Outbound headers are available for the self-hosted OpenAI-compatible provider ty
 | Every completion (chat, assistants, apps and other text generation), streamed and not, including tool-call follow-ups | Yes |
 | Embeddings, for search queries, uploads and website crawls | Yes |
 | Transcription | **No: the request is blocked** while headers are configured, because LiteLLM does not forward headers on this route. Use a separate provider for transcription models |
-| Image generation | **No: the request is blocked** while headers are configured, because it is not verified that LiteLLM forwards headers on this route. Use a separate provider for image models |
+| Image generation, including edits of an existing image | Yes |
 | Connectivity tests, model validation and model listing in the admin UI | No; these are not user traffic |
 
 A provider with no headers configured sends exactly what it sent before.
