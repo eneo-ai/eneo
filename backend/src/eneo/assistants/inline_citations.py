@@ -75,7 +75,9 @@ class InlineCitations:
         self._fence = ""
         self._fence_quotes = 0
         self._fence_indent = 0
-        self._list_indent = 0
+        self._list_indents: list[int] = []
+        self._list_quotes = 0
+        self._line_list_indent = 0
         self._list_prefix: str = ""
         self._closing_fence = False
         self._quotes = 0
@@ -108,10 +110,25 @@ class InlineCitations:
         elif self._at_line_start and width >= 3:
             self._fence = char * width
             self._fence_quotes = self._quotes
-            self._fence_indent = self._list_indent
+            self._fence_indent = self._line_list_indent
         elif char == "`" and width and can_open_span:
             self._span_width = width
         return ""
+
+    def _continue_list(self) -> None:
+        # A blank line can belong to a list item. Resolve the container only
+        # at the first content on this line, once its indentation is known.
+        if self._indent is None or self._line_list_indent or self._fence:
+            return
+        if self._list_quotes != self._quotes:
+            self._list_indents.clear()
+            self._list_quotes = self._quotes
+        while self._list_indents and self._list_indents[-1] > self._indent:
+            self._list_indents.pop()
+        if self._list_indents:
+            self._line_list_indent = self._list_indents[-1]
+            self._indent -= self._line_list_indent
+        self._indented_code = self._can_indent and self._indent >= 4
 
     def _plain(self, text: str) -> None:
         if self._indent is None:
@@ -134,11 +151,15 @@ class InlineCitations:
         while text:
             content = text.lstrip(" ")
             self._indent += len(text) - len(content)
+            if content:
+                self._continue_list()
+                assert self._indent is not None
             if not self._fence and self._indent <= 3:
-                # A bullet or an ordered list marker can precede a fence on
-                # the same line. Its own indentation belongs to the container.
+                # The marker sets the content column for this item, including
+                # a same-line fence and any subsequent paragraphs or blocks.
                 if marker := _LIST_MARKER.match(content):
-                    self._list_indent += self._indent + marker.end()
+                    self._line_list_indent += self._indent + marker.end()
+                    self._list_indents.append(self._line_list_indent)
                     self._indent = 0
                     text = content[marker.end() :]
                     continue
@@ -219,6 +240,8 @@ class InlineCitations:
                     yield "".join(output)
                     output.clear()
                 yield from self._unmatched_span()
+            if char in ("`", "~", "<"):
+                self._continue_list()
             if char in ("`", "~") and not self._indented_code:
                 if char == self._delimiter:
                     self._width += len(value)
@@ -265,7 +288,7 @@ class InlineCitations:
                 self._can_indent = self._indent is not None or self._indented_code
                 self._indent = 0
                 self._quotes = 0
-                self._list_indent = 0
+                self._line_list_indent = 0
                 self._list_prefix = ""
                 self._after_quote = False
                 self._indented_code = False
