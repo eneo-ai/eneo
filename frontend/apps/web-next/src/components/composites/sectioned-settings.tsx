@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { IndexGroup, IndexRow } from "./index-rows";
 import { inPlaceLink } from "./in-place-link";
 import { SaveStatusIndicator } from "./save-status";
+import { useSectionInView } from "./section-in-view";
 
 export type SettingsSection = {
   id: string;
@@ -67,6 +68,11 @@ type SectionedSettingsProps = {
    * header's content, the pages' shared column, instead of centring.
    */
   isFramed?: boolean;
+  /**
+   * About the whole resource rather than one section: above the sections, on the form's
+   * column, and on a phone above its index and every section, so no view leaves it out.
+   */
+  notice?: ReactNode;
 };
 
 /**
@@ -321,31 +327,13 @@ function SettingsLayout({
   navigationLabel,
   sections,
   isFramed = false,
+  notice,
   views
 }: Omit<SectionedSettingsProps, "phone"> & { views?: PhoneViews }) {
-  const [activeId, setActiveId] = useState(sections[0]?.id ?? "");
-  const sectionIds = sections.map((section) => section.id).join(",");
+  const [activeId, pickSection] = useSectionInView(sections.map((section) => section.id));
   const visibleActiveId = sections.some((section) => section.id === activeId)
     ? activeId
     : (sections[0]?.id ?? "");
-
-  useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActiveId(visible[0].target.id);
-      },
-      { rootMargin: "-128px 0px -55% 0px" }
-    );
-    for (const id of sectionIds.split(",")) {
-      const element = document.getElementById(id);
-      if (element) observer.observe(element);
-    }
-    return () => observer.disconnect();
-  }, [sectionIds]);
 
   // The header's height, for the anchors' scroll margin and the list's sticky
   // offset: taller with the strip below 1024 px than without it. A phone hides
@@ -389,8 +377,12 @@ function SettingsLayout({
     <div
       ref={views?.rootRef}
       data-space-full-bleed
+      // The sections' cards read this: from 768 px their heading rows are tinted.
+      data-sectioned-settings=""
       data-editor-view={views ? (shown ? "section" : "index") : undefined}
       onClickCapture={views ? openFailedField : undefined}
+      // The form stays on the page's white surface: a grey ground behind the
+      // cards read as the whole page having turned grey.
       className="flex shrink-0 flex-col"
     >
       {views ? (
@@ -474,7 +466,7 @@ function SettingsLayout({
           {header}
           <TabList
             value={visibleActiveId}
-            onChange={setActiveId}
+            onChange={pickSection}
             overflow="scroll"
             aria-label={navigationLabel}
             className="-mb-px lg:hidden"
@@ -491,6 +483,18 @@ function SettingsLayout({
           </TabList>
         </div>
       </header>
+      {notice ? (
+        // The rail's column stays empty beside it, so it starts on the form's line.
+        <div
+          className={cn(
+            "w-full px-6 pt-8 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-x-8",
+            width,
+            views && "phone:px-4 phone:pt-4"
+          )}
+        >
+          <div className="max-w-4xl min-w-0 lg:col-start-2">{notice}</div>
+        </div>
+      ) : null}
       {views ? (
         <PhoneIndex
           label={navigationLabel}
@@ -525,7 +529,7 @@ function SettingsLayout({
                 icon={section.icon}
                 href={`#${section.id}`}
                 isSelected={section.id === visibleActiveId}
-                onClick={() => setActiveId(section.id)}
+                onClick={() => pickSection(section.id)}
               />
             ));
             return group.label ? (

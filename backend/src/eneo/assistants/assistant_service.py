@@ -41,6 +41,7 @@ from eneo.assistants.reference_tags import (
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
 from eneo.authentication.auth_service import AuthService
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
     ExecutionLimitReached,
@@ -81,6 +82,7 @@ from eneo.internal_mcp import (
     resolve_internal_mcp_availability,
 )
 from eneo.internal_mcp.builtin_tools import with_live_builtin_tools
+from eneo.main.config import get_settings
 from eneo.main.exceptions import (
     BadRequestException,
     FileTooLargeException,
@@ -2730,6 +2732,16 @@ class AssistantService:
             assistant_id
         )
 
+    async def help_assistant_ids(self, assistant_ids: Collection[UUID]) -> set[UUID]:
+        """Which of ``assistant_ids`` currently fill a Help Assistant role.
+
+        The same rule as ``is_help_assistant``, for several assistants in one
+        statement.
+        """
+        return await self.org_space_assistant_role_repo.active_assistant_ids(
+            assistant_ids
+        )
+
     async def get_help_assistant(self, assistant_id: UUID) -> Assistant:
         """Load a Help Assistant by id, bypassing the space-actor read gate.
 
@@ -4031,6 +4043,7 @@ class AssistantService:
         num_chunks_override: int | None = None,
         prompt_addendum: str | None = None,
         question_may_contain_uploads: bool = False,
+        ambient: AmbientContext | None = None,
     ) -> tuple["CompletionModelResponse", "DatastoreResult"]:
         """Execute with short preparation reads when no caller transaction exists."""
         db_session = self.repo.session
@@ -4061,6 +4074,7 @@ class AssistantService:
             internal_mcp_servers=(
                 [resources.files] if resources.files is not None else []
             ),
+            ambient=ambient,
         )
 
         return response, datastore_result
@@ -4359,6 +4373,7 @@ class AssistantService:
         self,
         question: str,
         assistant_id: "UUID",
+        group_chat_id: Optional["UUID"] = None,
         session_id: "UUID | None" = None,
         file_ids: list["UUID"] | None = None,
         stream: bool = False,
@@ -4397,6 +4412,7 @@ class AssistantService:
         # answers alone.
         if (
             delegation_plan is None
+            and group_chat_id is None
             and tool_assistant_id is None
             and assistant_to_ask.specialists
             and effective_completion_model.supports_tool_calling
@@ -4446,28 +4462,53 @@ class AssistantService:
         is_new_session = session_id is None
         if not is_new_session:
             assert session_id is not None
-            session = await self.session_service.get_session_by_uuid(
-                id=session_id, assistant_id=assistant_id
-            )
+            if group_chat_id is not None:
+                session = await self.session_service.get_session_by_uuid(
+                    id=session_id, group_chat_id=group_chat_id
+                )
+            else:
+                session = await self.session_service.get_session_by_uuid(
+                    id=session_id, assistant_id=assistant_id
+                )
         else:
             # Set the name as the question or the filenames
             name = question
             if not name and files:
                 name = " ".join(file.name for file in files)
-            (
-                session,
-                question_id,
-                question_created_at,
-            ) = await self.session_service.create_session_with_question_placeholder(
-                name=name,
-                question=question,
-                files=files,
-                session_assistant_id=active_assistant.id,
-                question_assistant_id=assistant_to_ask.id,
-                completion_model=cast("AICompletionModel", effective_completion_model),
-                skill_provenance=skill_composition.provenance or None,
-                skill_activation=skill_activation,
-            )
+            if group_chat_id is not None:
+                (
+                    session,
+                    question_id,
+                    question_created_at,
+                ) = await self.session_service.create_session_with_question_placeholder(
+                    name=name,
+                    question=question,
+                    files=files,
+                    question_assistant_id=assistant_to_ask.id,
+                    group_chat_id=group_chat_id,
+                    completion_model=cast(
+                        "AICompletionModel", effective_completion_model
+                    ),
+                    skill_provenance=skill_composition.provenance or None,
+                    skill_activation=skill_activation,
+                )
+            else:
+                (
+                    session,
+                    question_id,
+                    question_created_at,
+                ) = await self.session_service.create_session_with_question_placeholder(
+                    name=name,
+                    question=question,
+                    files=files,
+                    session_assistant_id=active_assistant.id,
+                    question_assistant_id=assistant_to_ask.id,
+                    completion_model=cast(
+                        "AICompletionModel", effective_completion_model
+                    ),
+                    skill_provenance=skill_composition.provenance or None,
+                    skill_activation=skill_activation,
+                )
 
         assert session is not None
         for _question in session.questions:
@@ -4497,6 +4538,13 @@ class AssistantService:
                 skill_activation=skill_activation,
             )
         assert question_id is not None
+        # The present as this turn states it: the moment the question was
+        # stored, so what the reader is shown is what the model was told.
+        ambient = AmbientContext.at(
+            timezone=get_settings().default_timezone, instant=question_created_at
+        )
+        stated_context = ambient.stated(with_time=True)
+        await self.session_service.record_stated_context(question_id, stated_context)
 
         if delegation_plan is not None:
             delegation = await self._create_delegation(
@@ -4533,6 +4581,7 @@ class AssistantService:
                                     require_tool_approval=require_tool_approval,
                                     num_chunks_override=num_chunks_override,
                                     prompt_addendum=prompt_addendum,
+                                    ambient=ambient,
                                 )
                                 handled = await self._handle_response(
                                     response=response,
@@ -4616,6 +4665,7 @@ class AssistantService:
             # same execution before serialization.
             return AssistantResponse(
                 created_at=question_created_at,
+                stated_context=stated_context,
                 question=question,
                 files=files,
                 session=session,
@@ -4643,6 +4693,7 @@ class AssistantService:
                 require_tool_approval=require_tool_approval,
                 num_chunks_override=num_chunks_override,
                 prompt_addendum=prompt_addendum,
+                ambient=ambient,
             )
         except Exception:
             failed_snapshot = skill_runtime.snapshot()
@@ -4708,6 +4759,7 @@ class AssistantService:
 
         final_response = AssistantResponse(
             created_at=question_created_at,
+            stated_context=stated_context,
             question=question,
             files=files,
             generated_files=generated_files,

@@ -15,8 +15,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.migration_isolation]
 
 _REVISION = "202611021100"
 _PREVIOUS_REVISION = "202610291900"
-_MFA_REVISION = "202611271000"
-_BEFORE_MFA_REVISION = "202611201305"
+_MFA_REVISION = "202612071000"
+_BEFORE_MFA_REVISION = "202611271000"
 
 
 @pytest.fixture(scope="session", autouse=True)

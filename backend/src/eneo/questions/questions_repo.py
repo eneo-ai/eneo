@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from pydantic import TypeAdapter
 from sqlalchemy.orm import selectinload, undefer
 
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.data_retention.derivations import copy_session_valid, readable_sessions
 from eneo.database.database import AsyncSession
 from eneo.database.repositories.base import BaseRepositoryDelegate
@@ -52,6 +53,7 @@ class StoredSkillActivation(NamedTuple):
 
 class QuestionSessionPartner(NamedTuple):
     assistant_id: UUID | None
+    group_chat_id: UUID | None
 
 
 class QuestionRepository:
@@ -86,6 +88,20 @@ class QuestionRepository:
             sa.update(Questions)
             .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
             .values(consultations=[item.storage_record() for item in consultations])
+        )
+
+    async def set_stated_context(
+        self,
+        *,
+        question_id: UUID,
+        tenant_id: UUID,
+        stated_context: StatedContext,
+    ) -> None:
+        """Keep what the turn told the model about the present."""
+        await self.session.execute(
+            sa.update(Questions)
+            .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
+            .values(stated_context=dict(stated_context))
         )
 
     async def _hydrate_questions(
@@ -270,7 +286,7 @@ class QuestionRepository:
         tenant_id: UUID,
     ) -> QuestionSessionPartner | None:
         result = await self.session.execute(
-            sa.select(Sessions.assistant_id)
+            sa.select(Sessions.assistant_id, Sessions.group_chat_id)
             .select_from(Questions)
             .join(Sessions, Sessions.id == Questions.session_id)
             .where(
@@ -281,8 +297,11 @@ class QuestionRepository:
         row = result.one_or_none()
         if row is None:
             return None
-        (assistant_id,) = row
-        return QuestionSessionPartner(assistant_id=assistant_id)
+        assistant_id, group_chat_id = row
+        return QuestionSessionPartner(
+            assistant_id=assistant_id,
+            group_chat_id=group_chat_id,
+        )
 
     async def get_with_skill_activation(
         self,

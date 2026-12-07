@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
   Document,
   Footer,
@@ -284,6 +284,38 @@ describe("rendering into templates", () => {
     expect(xml).not.toContain(
       '<w:pStyle w:val="Title"/></w:pPr><w:r><w:t xml:space="preserve">Rapport',
     );
+  });
+  describe("the date and year the template takes on its own", () => {
+    afterEach(() => {
+      setSystemTime();
+    });
+    const line = (name: string) => `<w:p><w:r><w:t>{{${name}}}</w:t></w:r></w:p>`;
+    const dated = async (timeZone?: string) => {
+      const buffer = await renderIntoTemplate(
+        await controlTemplate(DOCUMENT_BODY, ["date", "datum", "year", "år"].map(line).join("")),
+        document,
+        { ...NO_IMAGES, ...(timeZone ? { timeZone } : {}) },
+      );
+      const header = await partOf(buffer, "word/header1.xml");
+      return [...header.matchAll(/<w:t[^>]*>([^<]+)<\/w:t>/g)].map((match) => match[1]);
+    };
+    test("are those of the deployment's time zone, just after its midnight", async () => {
+      // 00:30 on New Year's Day in Stockholm, when UTC is still on New Year's Eve.
+      setSystemTime(new Date("2026-12-31T23:30:00Z"));
+      expect(await dated("Europe/Stockholm")).toEqual(["2027-01-01", "2027-01-01", "2027", "2027"]);
+      // Summer time puts Stockholm two hours ahead: 01:30 on the first of July.
+      setSystemTime(new Date("2026-06-30T23:30:00Z"));
+      expect(await dated("Europe/Stockholm")).toEqual(["2026-07-01", "2026-07-01", "2026", "2026"]);
+      // A zone behind UTC is still on the day before when UTC has turned.
+      setSystemTime(new Date("2027-01-01T03:00:00Z"));
+      expect(await dated("America/New_York")).toEqual(["2026-12-31", "2026-12-31", "2026", "2026"]);
+    });
+    test("are those of UTC when no time zone, or an unknown one, is given", async () => {
+      setSystemTime(new Date("2026-12-31T23:30:00Z"));
+      const utc = ["2026-12-31", "2026-12-31", "2026", "2026"];
+      expect(await dated()).toEqual(utc);
+      expect(await dated("Europe/Ingenstans")).toEqual(utc);
+    });
   });
 });
 

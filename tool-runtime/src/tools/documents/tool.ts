@@ -226,6 +226,7 @@ async function produce(
   document: DocumentRequest,
   sources: Buffer[] = [],
   replaces?: string,
+  timeZone?: string,
 ): Promise<RichResult> {
   const { buffer, pages } = await render({
     format,
@@ -233,6 +234,7 @@ async function produce(
     sources,
     maxBytes: config.max_export_bytes,
     organisationName: config.organisation_name,
+    ...(timeZone ? { timeZone } : {}),
   });
   return deliver(format, name, buffer, pages, replaces);
 }
@@ -473,6 +475,7 @@ export function documentTools(
           },
           sources,
           args.revises?.filename,
+          ctx.timeZone,
         );
       },
     },

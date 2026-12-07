@@ -8,11 +8,12 @@ tools.
 
 ## Configure specialists
 
-Open the assistant's settings and add **Specialists** under Tools. Only
-assistants in the same Space can be chosen, and an assistant cannot be its own
-specialist. Describe what each specialist should be consulted for; an empty
-description falls back to the specialist's own description. Give the
-orchestrating assistant instructions for the kind of final answer you want.
+Open the assistant's settings and go to **Specialists** (in the Svelte app,
+**Specialists** sits under **Tools**). Only assistants in the same Space can be
+chosen, and an assistant cannot be its own specialist. Describe what each
+specialist should be consulted for; an empty description falls back to the
+specialist's own description. Give the orchestrating assistant instructions for
+the kind of final answer you want.
 
 Consulting specialists needs a model that supports tool calling. If the
 assistant's model cannot call tools, the settings say so and the assistant
@@ -26,6 +27,33 @@ an assistant to another Space clears its specialist links in both directions.
 Changing a specialist's availability, model, classification or tool
 configuration during a turn can stop that turn; ask again after the
 configuration has been corrected.
+
+## See the relation in a Space
+
+In the React app (beta), a Space's **Assistants** page shows how its assistants
+relate to each other:
+
+- An assistant that consults specialists is marked **Consults N specialists**,
+  with the specialists' icons beside it. The card shows a few icons and the
+  number of the rest; select them to list every specialist by name and open
+  one's chat.
+- A specialist is marked **Specialist for** and the assistant that consults it,
+  or the number of assistants when several do. One assistant can carry both
+  marks.
+- The list view says the same in a **Specialists** column.
+
+The marks follow what happens when you ask. A specialist you may not use is not
+counted, and an assistant whose model cannot call tools is not marked, since it
+answers on its own. Those who can edit such an assistant see **Specialists are
+not consulted** instead.
+
+A new conversation with an assistant that consults specialists names them under
+**Consults when needed**, in the personal chat too. Each name opens that
+specialist's own chat. A long list starts with the first five; **Show all**
+brings the rest. A Help Assistant linked as a specialist is not named: it is
+left out of every question and has no chat of its own.
+
+The Svelte app lists the assistants without these marks.
 
 ## Read the answer and its steps
 
@@ -111,32 +139,35 @@ and must identify missing evidence.
 
 This version is available through interactive user sessions. An API key asking
 an assistant that has specialists receives `400` with
-`code: "orchestration_requires_session"`.
+`code: "orchestration_requires_session"`. Group chats are unchanged: they route
+each question to one member assistant.
 
-## Former group chats
+## Coming from group chats
 
-Group chats no longer exist as a separate kind of application. Every group chat
-became an assistant with the same id, in the same Space, with the same owner,
-name, icon, publication and insight setting, and its members became that
-assistant's specialists with their routing descriptions.
+Group chats are deprecated in favour of assistants with specialists. They keep
+working as before and get no new features. Both bring several assistants
+together, and they answer in different ways:
 
-To find your earlier messages, open the same Space, choose **Assistants**, open
-the assistant with the group's former name and select **History**. Each conversation
-keeps its session ID and messages. Saved conversation links open that session.
-The assistant's ordinary access rules apply to History and Insights. If the
-assistant is missing, ask your administrator to review your assistant access.
-Administrators should also review who can read shared transcripts through Insights.
+- A group chat hands each question to one member, and that member's answer is
+  the answer.
+- An assistant with specialists asks the specialists it needs and writes the
+  answer itself. It therefore needs its own model, one that supports tool
+  calling, and its own instructions for the kind of answer you want.
+- **Mentions** (choosing which member answers) and **Response labels** have no
+  counterpart. **View steps** under the answer shows which specialists were
+  asked and what they replied.
+- An API key can reach a group chat but cannot ask an assistant with
+  specialists in this version (see [Access and limits](#access-and-limits)).
 
-To continue an old session that now uses specialists, sign in to Eneo. Sending a
-new turn to an orchestrating assistant with an API key returns HTTP 400 with
-`orchestration_requires_session`. Integrations that need an API key can start a
-new conversation with a standalone assistant within the key's scope.
+To set up the same thing as an assistant with specialists:
 
-The migrated assistant uses the oldest eligible tool-capable model from its
-Space's catalog. If none qualifies, an editor must choose an eligible model.
-It has no instructions, so review each former group: give it a prompt that says
-what the combined answer should look like, and check the specialists and their
-descriptions. Mentions (`@assistant`) and the "show response labels" setting are
-gone. Earlier messages show the recorded author when it differs from the chat assistant.
-For new turns, open **View steps** in either web app to see who said what. Calls to the old
-`/api/v1/group-chats/` endpoints answer `410` with `code: "group_chats_retired"`.
+1. Create an assistant in the group chat's Space. Choose a model that supports
+   tool calling and write instructions for the final answer.
+2. Under **Specialists** (under **Tools** in the Svelte app), add the group
+   chat's members. Give each one the description it has in the group chat, so
+   the assistant knows what to ask whom.
+3. Publish the assistant if the group chat is published, and turn on insights
+   if the group chat has them.
+
+The new assistant starts without history: the group chat's conversations stay
+with the group chat. Deleting the group chat also deletes its conversations.

@@ -23,6 +23,21 @@ class AssistantApplicationsProjection:
     icon_id: UUID | None
     completion_model_id: UUID | None
     insight_enabled: bool
+    # Every configured link; the assembler narrows it to what the reader may use.
+    specialist_ids: tuple[UUID, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class GroupChatApplicationsProjection:
+    id: UUID
+    created_at: datetime
+    updated_at: datetime
+    name: str
+    user_id: UUID
+    published: bool
+    metadata_json: dict[str, object] | None
+    icon_id: UUID | None
+    insight_enabled: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,5 +67,6 @@ class ServiceApplicationsProjection:
 class SpaceApplicationsProjection:
     access: SpaceAccessFacts
     assistants: tuple[AssistantApplicationsProjection, ...]
+    group_chats: tuple[GroupChatApplicationsProjection, ...]
     apps: tuple[AppApplicationsProjection, ...]
     services: tuple[ServiceApplicationsProjection, ...]

@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { ModelSelector } from "@/components/ai-elements/model-selector";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
-import { unwrap } from "@/lib/api/errors";
+import { EneoApiError, unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import type { ChatPartner } from "@/lib/chat/types";
 import { selectEffectiveModelId } from "@/features/ai-models/select-effective-chat-model";
@@ -15,6 +15,7 @@ import { ChatPage } from "@/features/chat/chat-page";
 import { partnerCompletionModel } from "@/features/chat/partner-model";
 import { chatPartnerSwitcherItems } from "@/features/chat/partner-switcher";
 import { partnerKnowledge } from "@/features/chat/partner-knowledge";
+import { partnerSpecialists } from "@/features/chat/partner-specialists";
 import { queuePartnerUpdate } from "@/features/chat/partner-updates";
 import {
   ModelReasoningPicker,
@@ -152,18 +153,31 @@ export function SpaceChat() {
   const searchParams = useSearchParams();
 
   const requestedType = searchParams.get("type") ?? "default-assistant";
-  // A retired group chat lives on as the assistant with the same id, so a
-  // saved `type=group-chat` link opens that assistant (and the URL follows).
-  const type = requestedType === "group-chat" ? "assistant" : requestedType;
   const partnerId = searchParams.get("id");
   const sessionId = searchParams.get("session_id");
 
+  const groupChatQuery = useQuery({
+    queryKey: ["group-chats", partnerId],
+    enabled: requestedType === "group-chat" && partnerId !== null,
+    queryFn: () =>
+      unwrap(browserApi.GET("/api/v1/group-chats/{id}/", { params: { path: { id: partnerId! } } }))
+  });
+  // A group chat converted to an assistant keeps its id. A saved group chat
+  // link whose group chat is gone opens the space's assistant with that id,
+  // and the URL follows.
+  const convertedGroupChat =
+    requestedType === "group-chat" &&
+    groupChatQuery.error instanceof EneoApiError &&
+    groupChatQuery.error.status === 404 &&
+    (space.applications?.assistants.items.some((item) => item.id === partnerId) ?? false);
+  const type = convertedGroupChat ? "assistant" : requestedType;
+
   useEffect(() => {
-    if (requestedType !== "group-chat") return;
+    if (!convertedGroupChat) return;
     const params = new URLSearchParams(searchParams.toString());
     params.set("type", "assistant");
     router.replace(`/spaces/${routeId}/chat?${params}`);
-  }, [requestedType, routeId, router, searchParams]);
+  }, [convertedGroupChat, routeId, router, searchParams]);
 
   const defaultAssistant = space.default_assistant;
   const defaultModel = defaultAssistant
@@ -189,7 +203,14 @@ export function SpaceChat() {
   });
 
   // The query that loads a non-default partner (null for the space's own assistant).
-  const partnerQuery = partnerId !== null && type === "assistant" ? assistantQuery : null;
+  const partnerQuery =
+    partnerId === null
+      ? null
+      : type === "assistant"
+        ? assistantQuery
+        : type === "group-chat"
+          ? groupChatQuery
+          : null;
 
   if (type === "assistant" && assistantQuery.data?.is_help_assistant) throw notFound();
 
@@ -205,7 +226,27 @@ export function SpaceChat() {
   };
 
   let partner: ChatPartner | null = null;
-  if (type === "assistant" && assistantQuery.data) {
+  if (type === "group-chat" && groupChatQuery.data) {
+    const groupChat = groupChatQuery.data;
+    partner = {
+      type: "group-chat",
+      id: groupChat.id,
+      name: groupChat.name,
+      allowedAttachments: groupChat.allowed_attachments,
+      insightEnabled: groupChat.insight_enabled,
+      permissions: groupChat.permissions,
+      iconId: groupChat.icon_id ?? null,
+      ...spaceInfo,
+      showResponseLabel: groupChat.show_response_label,
+      assistantCount: groupChat.tools.assistants.length,
+      mentionableAssistants: groupChat.allow_mentions
+        ? groupChat.tools.assistants.map((assistant) => ({
+            id: assistant.id,
+            handle: assistant.handle
+          }))
+        : []
+    };
+  } else if (type === "assistant" && assistantQuery.data) {
     const assistant = assistantQuery.data;
     partner = {
       type: "assistant",
@@ -220,6 +261,7 @@ export function SpaceChat() {
       knowledgeMode: assistant.knowledge_mode,
       ...spaceInfo,
       hasSpecialists: !!assistant.specialists?.length,
+      specialists: partnerSpecialists(assistant.specialists ?? [], space, routeId),
       mcpServers: assistant.mcp_servers ?? [],
       enabledCapabilities: assistant.enabled_capabilities,
       availableCapabilities: assistant.available_capabilities,
@@ -240,6 +282,10 @@ export function SpaceChat() {
         knowledgeMode: assistant.knowledge_mode,
         ...spaceInfo,
         hasSpecialists: !!assistant.specialists?.length,
+        // The space's response carries its own assistant's links as stored.
+        specialists: partnerSpecialists(assistant.specialists ?? [], space, routeId, {
+          listedOnly: true
+        }),
         mcpServers: assistant.mcp_servers ?? [],
         enabledCapabilities: assistant.enabled_capabilities,
         availableCapabilities: assistant.available_capabilities,
@@ -286,7 +332,9 @@ export function SpaceChat() {
   const editHref =
     type === "assistant" && assistantQuery.data?.permissions?.includes("edit")
       ? `/spaces/${routeId}/assistants/${partner.id}/edit`
-      : null;
+      : type === "group-chat" && groupChatQuery.data?.permissions?.includes("edit")
+        ? `/spaces/${routeId}/group-chats/${partner.id}/edit`
+        : null;
 
   return (
     <ChatPage
