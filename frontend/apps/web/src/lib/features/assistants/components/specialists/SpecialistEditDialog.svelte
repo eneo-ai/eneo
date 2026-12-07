@@ -34,8 +34,11 @@
 <Dialog.Root bind:open={isOpen}>
   <Dialog.Trigger>
     {#snippet child({ props })}
-      <Button {...props} variant="outline" size="icon" aria-label={m.edit_specialist()}
-        ><IconCog></IconCog></Button
+      <Button
+        {...props}
+        variant="outline"
+        size="icon"
+        aria-label={`${m.edit_specialist()} ${specialist.handle}`}><IconCog></IconCog></Button
       >
     {/snippet}
   </Dialog.Trigger>

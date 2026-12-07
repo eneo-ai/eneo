@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { loadConfig } from "../src/config";
 import { createHandler, parseOrigin } from "../src/server";
+import { parseTimeZone } from "../src/time-zone";
 import { computeConfigSchema } from "../src/tools/compute/config";
 import { runJavaScript } from "../src/tools/compute/engine/quickjs";
 import type { ComputeJob } from "../src/tools/compute/ports";
 import { computeTools } from "../src/tools/compute/tool";
+import type { CallContext } from "../src/tools/types";
 
 const TOKEN = "t".repeat(40);
 const compute = computeConfigSchema.parse({ max_code_chars: 200, max_input_bytes: 1024 });
@@ -152,6 +154,67 @@ describe("file origin header", () => {
     expect(parseOrigin("https://eneo.example/")).toBe("https://eneo.example");
     for (const bad of [null, "", "http://backend:8000/api", "ftp://x", "http://u:p@x", "junk"])
       expect(parseOrigin(bad)).toBeUndefined();
+  });
+});
+
+describe("time zone header", () => {
+  test("accepts only IANA zone names the runtime knows", () => {
+    for (const zone of ["Europe/Stockholm", "America/Argentina/Buenos_Aires", "Etc/GMT+1", "UTC"])
+      expect(parseTimeZone(zone)).toBe(zone);
+    const refused = ["", "Europe/Ingenstans", "+01:00", "Europe/Stockholm\n", "../etc"];
+    for (const bad of [null, ...refused, "x".repeat(65)])
+      expect(parseTimeZone(bad)).toBeUndefined();
+  });
+  test("reaches the tool, and an unknown zone is left out", async () => {
+    const seen: CallContext[] = [];
+    const probe = createHandler({
+      token: TOKEN,
+      maxConcurrency: 1,
+      endpoints: [
+        {
+          slug: "probe",
+          toolTimeoutMs: 5_000,
+          tools: [
+            {
+              name: "probe",
+              title: "Probe",
+              description: "Records what Eneo said about the call.",
+              inputSchema: {},
+              readOnly: true,
+              execute: async (_, ctx) => {
+                seen.push(ctx);
+                return {};
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const call = (headers: Record<string, string>) =>
+      probe(
+        new Request("http://tool-runtime:3010/mcp/probe", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${TOKEN}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            ...headers,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "probe", arguments: {} },
+          }),
+        }),
+      );
+    const sent: Record<string, string>[] = [
+      { "x-eneo-time-zone": "Europe/Stockholm" },
+      { "x-eneo-time-zone": "Europe/Ingenstans" },
+      {},
+    ];
+    for (const headers of sent) expect((await call(headers)).status).toBe(200);
+    expect(seen.map((ctx) => ctx.timeZone)).toEqual(["Europe/Stockholm", undefined, undefined]);
   });
 });
 

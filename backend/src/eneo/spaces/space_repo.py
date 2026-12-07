@@ -28,6 +28,7 @@ from eneo.database.tables.app_template_table import AppTemplates
 from eneo.database.tables.assistant_table import (
     Assistants,
     AssistantsFiles,
+    AssistantSpecialists,
 )
 from eneo.database.tables.assistant_template_table import AssistantTemplates
 from eneo.database.tables.capabilities_table import SpaceCapabilities
@@ -1470,6 +1471,25 @@ class SpaceRepository:
                 .order_by(Assistants.created_at)
             )
         ).all()
+        # One query for the whole space: the list shows who consults whom.
+        specialist_ids_by_assistant: dict[UUID, list[UUID]] = {}
+        for assistant_id, specialist_id in (
+            await self.session.execute(
+                sa.select(
+                    AssistantSpecialists.assistant_id,
+                    AssistantSpecialists.specialist_id,
+                )
+                .join(Assistants, Assistants.id == AssistantSpecialists.assistant_id)
+                .where(Assistants.space_id == id)
+                .order_by(
+                    AssistantSpecialists.created_at,
+                    AssistantSpecialists.specialist_id,
+                )
+            )
+        ).tuples():
+            specialist_ids_by_assistant.setdefault(assistant_id, []).append(
+                specialist_id
+            )
         group_chats = (
             await self.session.scalars(
                 sa.select(GroupChatsTable).where(GroupChatsTable.space_id == id)
@@ -1492,6 +1512,7 @@ class SpaceRepository:
             member_roles=member_roles,
             group_member_roles=group_member_roles,
             assistants_in_db=assistants,
+            specialist_ids_by_assistant=specialist_ids_by_assistant,
             group_chats_in_db=group_chats,
             apps_in_db=apps,
             services_in_db=services,

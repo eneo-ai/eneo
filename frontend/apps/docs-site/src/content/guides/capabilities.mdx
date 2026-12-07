@@ -791,7 +791,9 @@ template's body is replaced and only its page furniture remains. Other fields
 are content controls as Word's Developer tab makes them (a text control takes
 one value) or `{{name}}` placeholders. Title, date, year and organisation are
 filled from the call; the assistant supplies the rest through `fields`, and an
-empty value removes a control. A PDF follows the same template: its page
+empty value removes a control. The date and year are those of the deployment's
+time zone (`DEFAULT_TIMEZONE`, default `Europe/Stockholm`), so a document
+created just after midnight carries the new day's date. A PDF follows the same template: its page
 setup, fonts, header, footer and logo become the layout of a tagged PDF/UA
 document.
 
