@@ -556,6 +556,7 @@ REQUIRED_PATHS: dict[str, set[str]] = {
     "/api/v1/settings/flow-evidence-policy": {"get", "patch"},
     "/api/v1/settings/flow-retention-policy": {"get", "patch"},
     "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}": {"get", "put"},
+    "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files": {"put"},
     "/api/v1/settings/flow-run-retention-policy/purge": {"post"},
     "/api/v1/settings/flow-run-retention-policy/spaces/{space_id}/purge": {"post"},
     "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/purge": {"post"},
@@ -695,6 +696,10 @@ NON_RUNTIME_REQUIRED_OPERATION_IDS: dict[tuple[str, str], str] = {
         "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}",
         "put",
     ): "replace_flow_run_retention_policy",
+    (
+        "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
+        "put",
+    ): "replace_flow_run_input_file_retention",
 }
 
 REQUIRED_OPERATION_IDS: dict[tuple[str, str], str] = {
@@ -866,6 +871,10 @@ REQUIRED_ERROR_RESPONSES: dict[tuple[str, str], set[str]] = {
         "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}",
         "put",
     ): {"400", "403", "404", "422"},
+    (
+        "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
+        "put",
+    ): {"400", "403", "404", "422"},
 }
 
 FLOW_SETTINGS_INVALID_PAYLOAD_MESSAGES: dict[str, str] = {
@@ -990,6 +999,10 @@ REQUIRED_TYPED_ERROR_CODES: dict[tuple[str, str], set[str]] = {
     ): {"403", "404"},
     (
         "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}",
+        "put",
+    ): {"400", "403", "404"},
+    (
+        "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
         "put",
     ): {"400", "403", "404"},
 }

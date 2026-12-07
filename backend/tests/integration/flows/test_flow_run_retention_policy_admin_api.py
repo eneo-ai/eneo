@@ -331,6 +331,7 @@ async def test_admin_replaces_and_clears_the_flow_time_under_the_space_cap(
             "source": "flow",
             "contributors": {"space": {"days": 7}, "flow": {"days": 3}},
         },
+        "input_files": None,
     }
     unchanged = await client.put(
         flow_path, json={"policy": {"days": 3}}, headers=admin_headers
@@ -1147,6 +1148,183 @@ async def test_a_longer_flow_time_stored_before_the_cap_is_refused_on_a_resend(
     )
     assert response.status_code == 400, response.text
     assert response.json()["context"] == {"cap_days": 7, "cap_origin": "space"}
+
+
+async def _input_file_hours(db_container, flow_id) -> int | None:
+    async with db_container() as container:
+        return await container.session().scalar(
+            sa.select(Flows.flow_run_input_file_retention_hours).where(
+                Flows.id == flow_id
+            )
+        )
+
+
+async def test_the_time_for_uploaded_files_is_set_cleared_and_logged(
+    client,
+    admin_token,
+    regular_token,
+    published_flow_ids,
+    admin_is_space_admin,
+    db_container,
+    admin_user,
+) -> None:
+    """The time is the Flow's alone and leaves the run's time as it is.
+    Mutants: the same time saved twice is logged twice; clearing logs nothing;
+    a person without the permission saves it."""
+    _, flow_id = published_flow_ids
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    flow_path = f"/api/v1/settings/flow-run-retention-policy/flows/{flow_id}"
+    path = f"{flow_path}/input-files"
+
+    saved = await client.put(path, json={"input_files": {"hours": 70}}, headers=headers)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["input_files"] == {"hours": 70}
+    assert saved.json()["local_policy"] is None
+    assert saved.json()["effective"]["effective_days"] == 7
+    again = await client.put(path, json={"input_files": {"hours": 70}}, headers=headers)
+    assert again.status_code == 200, again.text
+
+    # The run's time is saved on its own and does not clear the files' time.
+    run_time = await client.put(
+        flow_path, json={"policy": {"days": 5}}, headers=headers
+    )
+    assert run_time.status_code == 200, run_time.text
+    assert run_time.json()["input_files"] == {"hours": 70}
+    read = await client.get(flow_path, headers=headers)
+    assert read.json()["input_files"] == {"hours": 70}
+
+    refused = await client.put(
+        path,
+        json={"input_files": {"hours": 1}},
+        headers={"Authorization": f"Bearer {regular_token}"},
+    )
+    assert refused.status_code == 403, refused.text
+    assert await _input_file_hours(db_container, flow_id) == 70
+
+    cleared = await client.put(path, json={"input_files": None}, headers=headers)
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["input_files"] is None
+    assert await _input_file_hours(db_container, flow_id) is None
+
+    async with db_container() as container:
+        rows = list(
+            (
+                await container.session().execute(
+                    sa.select(AuditLog.entity_type, AuditLog.log_metadata)
+                    .where(AuditLog.action == "flow_run_retention_policy_changed")
+                    .where(AuditLog.entity_id == flow_id)
+                    .order_by(AuditLog.timestamp.asc())
+                )
+            ).all()
+        )
+    changes = [
+        (
+            row.entity_type,
+            row.log_metadata["scope"],
+            row.log_metadata["scope_id"],
+            row.log_metadata["previous_value"],
+            row.log_metadata["new_value"],
+        )
+        for row in rows
+        if row.log_metadata.get("setting") == "input_file_retention_hours"
+    ]
+    assert changes == [
+        ("flow", "flow", str(flow_id), None, 70),
+        ("flow", "flow", str(flow_id), 70, None),
+    ]
+
+
+async def test_the_time_for_uploaded_files_is_at_most_the_time_of_the_run(
+    client, admin_token, published_flow_ids, admin_is_space_admin, db_container
+) -> None:
+    """The published Space keeps 7 days, which is 168 hours. Mutants: a longer
+    time is saved; the time of the run itself is refused; the Flow's own
+    shorter time does not lower the cap; a run without a time caps the files."""
+    space_id, flow_id = published_flow_ids
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    flow_path = f"/api/v1/settings/flow-run-retention-policy/flows/{flow_id}"
+    path = f"{flow_path}/input-files"
+
+    refused = await client.put(
+        path, json={"input_files": {"hours": 169}}, headers=headers
+    )
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["code"] == "retention_exceeds_space"
+    assert refused.json()["context"] == {"cap_days": 7, "cap_origin": "space"}
+    assert await _input_file_hours(db_container, flow_id) is None
+
+    equal = await client.put(
+        path, json={"input_files": {"hours": 168}}, headers=headers
+    )
+    assert equal.status_code == 200, equal.text
+
+    shorter_run = await client.put(
+        flow_path, json={"policy": {"days": 2}}, headers=headers
+    )
+    assert shorter_run.status_code == 200, shorter_run.text
+    over_the_flow = await client.put(
+        path, json={"input_files": {"hours": 49}}, headers=headers
+    )
+    assert over_the_flow.status_code == 400, over_the_flow.text
+    assert over_the_flow.json()["context"] == {"cap_days": 2, "cap_origin": "flow"}
+    assert await _input_file_hours(db_container, flow_id) == 168
+
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(Spaces)
+            .where(Spaces.id == space_id)
+            .values(data_retention_days=None)
+        )
+        await container.session().execute(
+            sa.update(Flows)
+            .where(Flows.id == flow_id)
+            .values(flow_run_history_retention_days=None)
+        )
+    uncapped = await client.put(
+        path, json={"input_files": {"hours": 2000}}, headers=headers
+    )
+    assert uncapped.status_code == 200, uncapped.text
+    assert uncapped.json()["input_files"] == {"hours": 2000}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"input_files": {}},
+        {"input_files": {"hours": 0}},
+        {"input_files": {"hours": 61321}},
+        {"input_files": {"hours": 1.5}},
+        {"input_files": {"days": 3}},
+        {"input_files": {"hours": 70}, "policy": {"days": 3}},
+    ],
+)
+async def test_a_time_for_uploaded_files_outside_its_form_changes_nothing(
+    client, admin_token, published_flow_ids, admin_is_space_admin, db_container, body
+) -> None:
+    _, flow_id = published_flow_ids
+    response = await client.put(
+        f"/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
+        json=body,
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert response.status_code == 422, response.text
+    assert await _input_file_hours(db_container, flow_id) is None
+
+
+async def test_only_who_sets_the_time_of_the_run_sets_the_time_for_its_files(
+    client, admin_token, published_flow_ids, db_container
+) -> None:
+    """Without the space admin role the permission alone does not reach."""
+    _, flow_id = published_flow_ids
+    response = await client.put(
+        f"/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
+        json={"input_files": {"hours": 70}},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "forbidden_action"
+    assert await _input_file_hours(db_container, flow_id) is None
 
 
 async def _flow_audits(db_container, flow_id) -> int:
