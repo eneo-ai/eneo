@@ -1888,7 +1888,7 @@
   "chat_context_time": "Local time",
   "chat_context_time_zone": "Time zone",
   "chat_context_device_differs": "Your device shows {time}. The assistant goes by the time above.",
-  "shell_my_recent_chats": "My recent chats",
+  "shell_recent_chats": "Recent chats",
   "admin_overview_users_weekly": "Users who used Eneo, per week",
   "admin_overview_period": "{from} to {to}",
   "admin_overview_questions_title": "Questions to assistants in the last 7 days",
@@ -1901,5 +1901,14 @@
   "admin_overview_models_retiring": "Retiring soon",
   "admin_overview_models_deprecated": "Deprecated, still active",
   "admin_overview_models_empty": "No models are deprecated or about to be retired",
-  "admin_overview_models_link": "View models"
+  "admin_overview_models_link": "View models",
+  "assistant_consults_specialists": "Consults {count, plural, one {# specialist} other {# specialists}}",
+  "assistant_specialists_not_consulted": "Specialists are not consulted",
+  "assistant_specialist_of": "Specialist for {name}",
+  "assistant_specialist_of_several": "Specialist for {count, plural, one {# assistant} other {# assistants}}",
+  "chat_start_consults": "Consults when needed",
+  "assistant_show_specialists": "Show the specialists {name} consults",
+  "assistant_specialists_consulted_by": "Specialists {name} consults",
+  "chat_start_show_all_specialists": "Show all {count} specialists",
+  "chat_start_show_fewer_specialists": "Show fewer"
 }

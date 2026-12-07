@@ -205,8 +205,28 @@ def test_default_timezone_accepts_iana_zones(zone: str) -> None:
     assert settings.default_timezone == zone
 
 
+def test_default_timezone_ignores_surrounding_spaces() -> None:
+    settings = Settings.model_validate(
+        {**get_settings().model_dump(), "default_timezone": " America/New_York "}
+    )
+
+    assert settings.default_timezone == "America/New_York"
+
+
 @pytest.mark.parametrize(
-    "zone", ["", "Stockholm", "Europe", "Europe/Atlantis", "../etc/passwd"]
+    "zone",
+    [
+        "",
+        "   ",
+        "Stockholm",
+        "Europe",
+        "Europe/Atlantis",
+        "+01:00",
+        "../etc/passwd",
+        "posixrules",
+        "localtime",
+        "right/Europe/Stockholm",
+    ],
 )
 def test_default_timezone_rejects_what_is_not_an_iana_zone(zone: str) -> None:
     with pytest.raises(ValidationError, match="DEFAULT_TIMEZONE"):

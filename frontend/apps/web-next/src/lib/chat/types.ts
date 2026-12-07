@@ -34,6 +34,8 @@ export type ChatPartner = {
   /** MCP servers that can be toggled for this partner when no policy overrides them. */
   mcpServers?: Schema<"MCPServerPublicDict">[];
   hasSpecialists?: boolean;
+  /** The specialists the reader may use, by name, each with a link to its own chat. */
+  specialists?: { id: string; name: string; iconId?: string | null; href: string }[];
   enabledCapabilities?: Schema<"AssistantPublic">["enabled_capabilities"];
   availableCapabilities?: Schema<"AssistantPublic">["available_capabilities"];
   /** Personal-assistant governance hints, including enforced MCP defaults. */
