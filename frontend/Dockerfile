@@ -23,6 +23,8 @@ RUN bun run --filter @eneo/ui build && bun run --filter @eneo/web build
 # Required ENV vars, see README.md
 # ORIGIN, JWT_SECRET, PUBLIC_API_URL
 FROM node:22.23.5-bookworm-slim AS runner
+RUN --mount=type=bind,source=scripts/upgrade-debian-runtime-packages.sh,target=/tmp/upgrade-debian-runtime-packages.sh \
+    sh /tmp/upgrade-debian-runtime-packages.sh
 # The runtime only executes node. Drop the bundled package managers: their vendored
 # dependencies lag behind advisories and would fail the release image vulnerability gate.
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
