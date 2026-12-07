@@ -16,7 +16,12 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from eneo.authentication.principal_types import PrincipalType
-from eneo.data_retention.constants import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS
+from eneo.data_retention.constants import (
+    MAX_RETENTION_DAYS,
+    MAX_RETENTION_HOURS,
+    MIN_RETENTION_DAYS,
+    MIN_RETENTION_HOURS,
+)
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.base_class import (
     BaseCrossReference,
@@ -83,6 +88,11 @@ FLOW_RUN_HISTORY_RETENTION_DAYS_RANGE_CHECK = (
     "flow_run_history_retention_days IS NULL OR "
     f"(flow_run_history_retention_days >= {MIN_RETENTION_DAYS} "
     f"AND flow_run_history_retention_days <= {MAX_RETENTION_DAYS})"
+)
+FLOW_RUN_INPUT_FILE_RETENTION_HOURS_RANGE_CHECK = (
+    "flow_run_input_file_retention_hours IS NULL OR "
+    f"(flow_run_input_file_retention_hours >= {MIN_RETENTION_HOURS} "
+    f"AND flow_run_input_file_retention_hours <= {MAX_RETENTION_HOURS})"
 )
 FLOW_RUN_REVIEW_CHECKPOINT_STATE_VALUES = tuple(
     item.value for item in FlowRunReviewCheckpointState
@@ -250,6 +260,12 @@ class Flows(BasePublic):
     flow_run_history_retention_days: Mapped[Optional[int]] = mapped_column(
         nullable=True
     )
+    # Hours after its upload that a file given to a run of this flow is
+    # removed, while the run stays until its own time. Null: the files stay
+    # as long as the runs that use them.
+    flow_run_input_file_retention_hours: Mapped[Optional[int]] = mapped_column(
+        nullable=True
+    )
     snapshot_allocation_high_water_mark: Mapped[int] = mapped_column(
         nullable=False, server_default="0"
     )
@@ -260,6 +276,10 @@ class Flows(BasePublic):
         CheckConstraint(
             FLOW_RUN_HISTORY_RETENTION_DAYS_RANGE_CHECK,
             name="ck_flows_flow_run_history_retention_days_range",
+        ),
+        CheckConstraint(
+            FLOW_RUN_INPUT_FILE_RETENTION_HOURS_RANGE_CHECK,
+            name="ck_flows_flow_run_input_file_retention_hours_range",
         ),
         UniqueConstraint("id", "tenant_id", name="uq_flows_id_tenant_id"),
         UniqueConstraint(
@@ -1337,6 +1357,11 @@ class FlowStepResults(BasePublic):
         sa.DateTime(timezone=True), nullable=True
     )
     finished_at: Mapped[Optional[datetime]] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
+    )
+    # When the files this step received were removed by the flow's time for
+    # them. The step's result stays; the files cannot be read or reused.
+    runtime_input_files_removed_at: Mapped[Optional[datetime]] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
 

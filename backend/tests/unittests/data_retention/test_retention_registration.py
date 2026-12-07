@@ -46,6 +46,9 @@ from eneo.files.unused_file_retention_task import UNUSED_FILES_TASK
 from eneo.flows.application.flow_run_history_retention_task import (
     FLOW_RUN_HISTORY_TASK,
 )
+from eneo.flows.application.flow_run_input_file_retention_task import (
+    FLOW_RUN_INPUT_FILES_TASK,
+)
 from eneo.main.config import Settings, get_settings
 from eneo.main.retention_tasks import (
     EXISTING_WITHOUT_CHOICE,
@@ -89,6 +92,7 @@ def test_registered_tasks_replace_the_removal_crons():
         "files.unused",
         "retention.jobs",
         "flows.run_history",
+        "flows.run_input_files",
     }
 
 
@@ -105,10 +109,12 @@ def test_only_listed_removals_run_without_a_choice():
 
     # Conversation history removes only what an assistant, app, space or
     # organisation period selects; with none set it keeps everything. Flow run
-    # history removes only runs started while their space had a time.
+    # history removes only runs started while their space had a time, and
+    # uploaded files go only from a flow that has chosen a time for them.
     chosen = {
         "conversations.history": "retention_conversations_history_enabled",
         "flows.run_history": "retention_flow_run_history_enabled",
+        "flows.run_input_files": "retention_flow_run_input_files_enabled",
     }
     assert on_by_default == {*chosen, *EXISTING_WITHOUT_CHOICE, *FOLLOWS_A_REMOVAL}
     for task, switch in {
@@ -250,6 +256,7 @@ def test_registrations_match_their_tasks():
         assert registration.name == registration.build(AsyncSession()).name
 
 
+_FLOW_TASKS = (FLOW_RUN_HISTORY_TASK, FLOW_RUN_INPUT_FILES_TASK)
 _ROWS = "retention_conversations_max_unit_rows"
 _FILES = "retention_max_files_per_run"
 
@@ -285,7 +292,7 @@ def test_a_unit_kept_for_its_size_names_the_settings_that_can_hold_it(
             Settings.model_validate(values)
         )
         if "unit_exceeds_budget" in registration.limited_by
-        and registration.name != FLOW_RUN_HISTORY_TASK
+        and registration.name not in _FLOW_TASKS
     }
 
     assert named == {limits}
@@ -324,21 +331,22 @@ _CHUNK = "retention_chunk_rows"
 def test_a_run_kept_for_its_size_names_the_settings_that_can_hold_it(
     changes: dict[str, int], limits: tuple[str, ...]
 ):
-    """A Flow run must fit one call of its step: the larger of the chunk and
-    one family plus discovery, within the execution's rows and files. Mutant:
-    health names a setting that does not change that room, or misses one."""
+    """A Flow run, like a file uploaded to one, must fit one call of its step:
+    the larger of the chunk and one family plus discovery, within the
+    execution's rows and files. Mutant: health names a setting that does not
+    change that room, or misses one."""
     values = get_settings().model_dump()
     values.update(changes)
 
-    [registration] = [
-        registration
+    room = {
+        registration.name: registration.limited_by
         for registration in retention_task_registrations(
             Settings.model_validate(values)
         )
-        if registration.name == FLOW_RUN_HISTORY_TASK
-    ]
+        if registration.name in _FLOW_TASKS
+    }
 
-    assert registration.limited_by == {"unit_exceeds_budget": limits}
+    assert room == dict.fromkeys(_FLOW_TASKS, {"unit_exceeds_budget": limits})
 
 
 @pytest.mark.parametrize(
@@ -499,6 +507,8 @@ def test_a_registration_runs_daily_unless_it_says_otherwise():
     # Run history is checked every five minutes, so a run goes soon after its
     # time instead of up to a day later.
     assert cadences["flows.run_history"] == "frequent"
+    # So are uploaded files: a time in hours means little when checked daily.
+    assert cadences["flows.run_input_files"] == "frequent"
 
 
 def test_a_frequent_task_needs_a_due_probe_and_reports_no_overdue_work():

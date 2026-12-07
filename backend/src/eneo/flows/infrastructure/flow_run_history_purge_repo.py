@@ -32,6 +32,7 @@ from eneo.database.tables.flow_tables import (
     FlowRunStepResultFiles,
     FlowRuntimeUploadedFiles,
     FlowRunWebhookDeliveries,
+    Flows,
     FlowStepAttemptResolvedInputs,
     FlowStepAttempts,
     FlowStepResults,
@@ -47,7 +48,14 @@ from eneo.files.file_retention import FileRetentionReason
 from eneo.files.file_usage import FileUsageRepository
 from eneo.files.unused_file_cleanup import delete_unused_root_files
 from eneo.flows.enums import TERMINAL_FLOW_RUN_STATUS_VALUES
-from eneo.flows.infrastructure.flow_retention_hold_repo import flow_run_held_predicate
+from eneo.flows.infrastructure.flow_retention_hold_repo import (
+    flow_run_held_predicate,
+    flow_runtime_upload_held_predicate,
+)
+from eneo.flows.infrastructure.flow_run_retention_policy_query import (
+    flow_run_input_file_due_predicates,
+    flow_runtime_upload_needed,
+)
 from eneo.flows.infrastructure.flow_version_repo import (
     scan_flow_version_template_references,
 )
@@ -235,6 +243,62 @@ class _Work:
             files=min(self.files, max_files),
             error=error,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class FlowInputFileRemoval:
+    """One uploaded file's removal: the file with every use of it, or nothing
+    (its savepoint rolled back).
+
+    ``rows`` and ``files`` are the work charged, reads included, also for a
+    file that rolled back; the counts below are zero unless it was removed."""
+
+    outcome: FlowRunRemovalOutcome
+    rows: int
+    files: int = 0
+    error: Exception | None = None
+    tenant_id: UUID | None = None
+    bindings_deleted: int = 0
+    steps_marked: int = 0
+    live_transcripts_deleted: int = 0
+    roots_deleted: int = 0
+    files_deleted: int = 0
+    file_dependencies_deleted: int = 0
+    # The file's primary size, before storage confirms that the bytes are gone.
+    input_primary_bytes: int = 0
+
+
+def flow_run_input_file_removable_predicates(
+    *, now: datetime
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """An upload joined to its Flow that the flow's time for uploaded files may
+    take: due, read by every run that received it, and under no hold. The
+    selection, its probe and the recheck under the upload's lock share it."""
+    return (
+        *flow_run_input_file_due_predicates(now=now),
+        sa.not_(flow_runtime_upload_needed(FlowRuntimeUploadedFiles.file_id)),
+        sa.not_(
+            flow_runtime_upload_held_predicate(
+                file_id=FlowRuntimeUploadedFiles.file_id,
+                flow_id=FlowRuntimeUploadedFiles.flow_id,
+            )
+        ),
+    )
+
+
+def flow_run_input_file_removal_candidates(*, now: datetime) -> sa.Select[tuple[UUID]]:
+    """The uploads the removal may take, before order and limit."""
+    return (
+        sa.select(FlowRuntimeUploadedFiles.file_id.label("file_id"))
+        .join(
+            Flows,
+            sa.and_(
+                Flows.id == FlowRuntimeUploadedFiles.flow_id,
+                Flows.tenant_id == FlowRuntimeUploadedFiles.tenant_id,
+            ),
+        )
+        .where(*flow_run_input_file_removable_predicates(now=now))
+    )
 
 
 def flow_run_owned_row_count(run_id: UUID, ceiling: int) -> sa.Select[tuple[int]]:
@@ -663,6 +727,192 @@ class FlowRunHistoryPurgeRepository:
                 input_sizes[file_id] for file_id in unbound & released_inputs
             ),
             files_kept=kept,
+        )
+
+    async def purge_due_input_file(
+        self,
+        file_id: UUID,
+        *,
+        now: datetime,
+        max_rows: int,
+        max_files: int,
+        max_family_rows: int,
+    ) -> FlowInputFileRemoval:
+        """Remove one selected upload with every use of it, or nothing.
+
+        The caller holds the gallring lock and passes ``max_rows >= 1``. The
+        upload's row is the fence: a run that is being started on the file
+        holds a key-share lock on it until it commits, and the removal of a
+        run locks it before it releases the file. It is locked without
+        waiting, like the bindings, the step results and the live texts, so a
+        row another transaction holds gives LOCKED instead of a wait. The runs
+        that received the file stay: their steps record when it went. Anything
+        but REMOVED rolls the savepoint back, so a step is never marked while
+        its file can still be read."""
+        work = _Work()
+
+        def stopped(charged: FlowRunRemoval) -> FlowInputFileRemoval:
+            return FlowInputFileRemoval(
+                outcome=charged.outcome,
+                rows=charged.rows,
+                files=charged.files,
+                error=charged.error,
+            )
+
+        try:
+            async with self.session.begin_nested() as unit:
+                removal = await self._remove_input_file(
+                    file_id,
+                    work,
+                    now=now,
+                    max_rows=max_rows,
+                    max_files=max_files,
+                    max_family_rows=max_family_rows,
+                )
+                if isinstance(removal, FlowRunRemovalOutcome):
+                    await unit.rollback()
+                    return stopped(
+                        work.charged(removal, max_rows=max_rows, max_files=max_files)
+                    )
+        except Exception as error:
+            # Leaving the block rolled the savepoint back. Only the database's
+            # own lock wait counts as locked.
+            if isinstance(error, DBAPIError) and is_lock_wait_timeout(error):
+                return stopped(
+                    work.charged(
+                        FlowRunRemovalOutcome.LOCKED,
+                        max_rows=max_rows,
+                        max_files=max_files,
+                    )
+                )
+            return stopped(
+                work.charged(
+                    FlowRunRemovalOutcome.FAILED,
+                    max_rows=max_rows,
+                    max_files=max_files,
+                    error=error,
+                )
+            )
+        return removal
+
+    async def _remove_input_file(
+        self,
+        file_id: UUID,
+        work: _Work,
+        *,
+        now: datetime,
+        max_rows: int,
+        max_files: int,
+        max_family_rows: int,
+    ) -> FlowInputFileRemoval | FlowRunRemovalOutcome:
+        """The removal, or the outcome that stops it and rolls it back."""
+        tenant_id = await self.session.scalar(
+            sa.select(FlowRuntimeUploadedFiles.tenant_id)
+            .where(FlowRuntimeUploadedFiles.file_id == file_id)
+            .with_for_update(of=FlowRuntimeUploadedFiles, skip_locked=True)
+        )
+        if tenant_id is None:
+            work.rows = 2
+            held = await self.session.scalar(
+                sa.select(sa.literal(True)).where(
+                    FlowRuntimeUploadedFiles.file_id == file_id
+                )
+            )
+            return (
+                FlowRunRemovalOutcome.LOCKED
+                if held
+                else FlowRunRemovalOutcome.NOT_PURGEABLE
+            )
+        # The upload's lock, and the recheck: a run started on the file, a
+        # hold or a new time may have committed after the selection.
+        work.rows = 2
+        still_removable = await self.session.scalar(
+            sa.select(
+                flow_run_input_file_removal_candidates(now=now)
+                .where(FlowRuntimeUploadedFiles.file_id == file_id)
+                .exists()
+            )
+        )
+        if not still_removable:
+            return FlowRunRemovalOutcome.NOT_PURGEABLE
+
+        bound = FlowRunStepInputFiles.file_id == file_id
+        received = (
+            sa.select(sa.literal(1))
+            .select_from(FlowRunStepInputFiles)
+            .where(
+                bound,
+                FlowRunStepInputFiles.flow_run_id == FlowStepResults.flow_run_id,
+                FlowRunStepInputFiles.step_id == FlowStepResults.step_id,
+            )
+            .exists()
+        )
+        live_texts = FlowLiveTranscripts.bound_file_ids.overlap(
+            sa.bindparam(
+                "input_file_live_transcript_file_ids",
+                value=[file_id],
+                type_=postgresql.ARRAY(postgresql.UUID(as_uuid=True)),
+            )
+        )
+        counts: list[int] = []
+        for uses in (
+            sa.select(FlowRunStepInputFiles.id).where(bound),
+            sa.select(FlowStepResults.id).where(received),
+            sa.select(FlowLiveTranscripts.id).where(live_texts),
+        ):
+            cap = max_rows - work.rows
+            used, locked = await self._lock_all(uses, cap=cap)
+            work.rows += used
+            if not locked:
+                return (
+                    FlowRunRemovalOutcome.SHORT
+                    if used > cap
+                    else FlowRunRemovalOutcome.LOCKED
+                )
+            counts.append(used)
+        bindings, steps, _ = counts
+        if max_files == 0:
+            return FlowRunRemovalOutcome.SHORT
+
+        sizes = await self._primary_file_sizes({file_id})
+        # The steps first: the mark is found through the bindings it outlives.
+        await self.session.execute(
+            sa.update(FlowStepResults)
+            .where(received)
+            .values(runtime_input_files_removed_at=sa.func.now())
+        )
+        await self.session.execute(sa.delete(FlowRunStepInputFiles).where(bound))
+        # The live text and the upload row use the File; they go before it.
+        live_deleted = await self._delete_released_live_transcripts({file_id})
+        if not await self._delete_unreferenced_runtime_uploads({file_id}):
+            raise RuntimeError("A locked, removable upload was not deleted.")
+
+        work.attempt = min(max_rows - work.rows, max_family_rows)
+        result = await FileUsageRepository(self.session).delete_unused_root(
+            file_id,
+            max_rows=max_rows - work.rows,
+            max_files=max_files - work.files,
+            max_family_rows=max_family_rows,
+        )
+        work.attempt = 0
+        work.rows += result.rows
+        work.files += result.files
+        if result.reason is not FileRetentionReason.DELETED:
+            # A file that stays would leave its steps marked while it can
+            # still be read, so every other answer rolls the unit back.
+            return _REFUSALS.get(result.reason, FlowRunRemovalOutcome.REFUSED)
+        return FlowInputFileRemoval(
+            outcome=FlowRunRemovalOutcome.REMOVED,
+            rows=work.rows,
+            files=work.files,
+            tenant_id=tenant_id,
+            bindings_deleted=bindings,
+            steps_marked=steps,
+            live_transcripts_deleted=live_deleted,
+            roots_deleted=result.deleted_roots,
+            files_deleted=result.deleted_members,
+            file_dependencies_deleted=result.deleted_references,
+            input_primary_bytes=sizes[file_id],
         )
 
     async def _lock_all(
