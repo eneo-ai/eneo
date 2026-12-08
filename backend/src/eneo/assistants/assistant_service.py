@@ -4429,6 +4429,7 @@ class AssistantService:
         skill_activation = prepared.skill_activation
         model_route = prepared.model_route
 
+        session: SessionInDB | None = None
         is_new_session = session_id is None
         if not is_new_session:
             assert session_id is not None
