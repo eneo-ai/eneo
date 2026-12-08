@@ -135,6 +135,64 @@ def test_draft_save_keeps_a_mapped_step_without_its_contracts() -> None:
     validate_steps([_reader(None), _item_map(None, None)])
 
 
+def _later_reader(**updates: object) -> FlowStep:
+    return _step(
+        2,
+        input_type="text",
+        input_config={
+            "runtime_input": {
+                "enabled": True,
+                "input_format": "document",
+                "execution_mode": "per_source",
+                "max_files": 2,
+            }
+        },
+        output_contract=_DOCUMENTS,
+    ).model_copy(update=updates)
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        pytest.param({}, id="previous-step-as-text"),
+        pytest.param({"input_type": "any"}, id="previous-step-as-any"),
+        pytest.param({"input_source": "all_previous_steps"}, id="all-previous-steps"),
+    ],
+)
+def test_publish_accepts_a_later_step_that_reads_each_upload_on_its_own(
+    updates: dict[str, object],
+) -> None:
+    _publish([_step(1, output_type="text"), _later_reader(**updates)])
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        # JSON input is the previous step's value alone, so no call would
+        # read the uploaded file.
+        pytest.param({"input_type": "json"}, id="json-input"),
+        pytest.param(
+            {
+                "input_config": {
+                    "runtime_input": {
+                        "enabled": True,
+                        "input_format": "audio",
+                        "execution_mode": "per_source",
+                        "max_files": 2,
+                    }
+                }
+            },
+            id="audio-upload",
+        ),
+    ],
+)
+def test_publish_refuses_a_later_per_source_step_whose_calls_read_no_upload(
+    updates: dict[str, object],
+) -> None:
+    with pytest.raises(FlowStepValidationError, match="Per-source mapped execution"):
+        _publish([_step(1, output_type="text"), _later_reader(**updates)])
+
+
 @pytest.mark.parametrize("input_format", ["document", "file"])
 def test_save_refuses_an_audio_step_that_takes_other_uploads(input_format: str) -> None:
     step = _step(

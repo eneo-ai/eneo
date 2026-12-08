@@ -39,7 +39,6 @@ from eneo.flows.domain.transcript_source import TranscriptSourceReference
 from eneo.flows.enums import FlowOutputMode
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
-from eneo.flows.flow_run_provenance import FlowResolvedInputEdge
 from eneo.flows.output_modes import speaker_mapping_violation
 from eneo.flows.runtime.speaker_mapping_runtime import (
     SpeakerMappingValidationError,
@@ -58,6 +57,7 @@ from eneo.flows.runtime.step_execution_runtime import (
 )
 from eneo.flows.runtime.step_handlers.base import (
     ActivatePreparedAssistantStepsFn,
+    ActivateResolvedInputEdgesFn,
     PreparedAssistantStep,
     PreviewAssistantStepFn,
 )
@@ -67,11 +67,6 @@ PersistTranscriptFn = Callable[[FlowRun, InlineTranscript], Awaitable[None]]
 TranscriptSourceForStepFn = Callable[
     [FlowRun, FlowStepResult], Awaitable[TranscriptSourceReference | None]
 ]
-ActivateResolvedInputEdgesFn = Callable[
-    [FlowRun, RuntimeStep, RunExecutionState, int, tuple[FlowResolvedInputEdge, ...]],
-    Awaitable[None],
-]
-
 SPEAKER_MAPPING_PAYLOAD_KEY = "speaker_mapping"
 
 

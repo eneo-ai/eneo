@@ -28,6 +28,7 @@ from eneo.flows.flow_run_provenance import (
     MappedProviderCallProvenance,
     sum_complete_token_counts,
 )
+from eneo.flows.runtime.contract_check import check_contract_in_child
 from eneo.flows.runtime.step_deadline import (
     record_step_phase,
     record_step_progress,
@@ -47,6 +48,7 @@ from eneo.flows.runtime.step_failure_evidence import (
 )
 from eneo.flows.runtime.step_handlers.base import (
     ActivatePreparedAssistantStepsFn,
+    ActivateResolvedInputEdgesFn,
     ListStepInputFileIdsFn,
     PreparedAssistantStep,
     PreviewAssistantStepFn,
@@ -67,6 +69,7 @@ from eneo.flows.source_identity import (
     has_required_runtime_managed_source_fields,
     without_runtime_managed_source_json_fields,
 )
+from eneo.flows.type_policies import INPUT_TYPE_POLICIES
 from eneo.main.exceptions import TypedIOValidationException
 
 logger = logging.getLogger(__name__)
@@ -102,6 +105,7 @@ async def execute_per_source_reader(
     attempt_no: int,
     preview_assistant_step: PreviewAssistantStepFn,
     activate_prepared_assistant_steps: ActivatePreparedAssistantStepsFn,
+    activate_resolved_input_edges: ActivateResolvedInputEdgesFn,
     list_step_input_file_ids: ListStepInputFileIdsFn,
     mapped_execution_policy: FlowMappedExecutionPolicy,
     rag_evidence_policy: FlowRagEvidencePolicy,
@@ -144,9 +148,17 @@ async def execute_per_source_reader(
             code=FlowApiErrorCode.TYPED_IO_CONTRACT_VIOLATION.value,
         )
     if not file_ids:
-        raise TypedIOValidationException(
-            f"Step {step.step_order}: per-source reader received no source files.",
-            code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
+        if runtime_input.required or _uploads_are_the_whole_input(step):
+            raise TypedIOValidationException(
+                f"Step {step.step_order}: per-source reader received no source files.",
+                code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
+            )
+        return await _complete_without_sources(
+            step=step,
+            run=run,
+            state=state,
+            attempt_no=attempt_no,
+            activate_resolved_input_edges=activate_resolved_input_edges,
         )
     per_call_output_contract = _source_local_output_contract(step.output_contract)
     per_call_step = replace(step, output_contract=per_call_output_contract)
@@ -282,6 +294,92 @@ async def execute_per_source_reader(
         if partial is not None:
             attach_failure_evidence(exc, rag_metadata=partial)
         raise
+
+
+def _uploads_are_the_whole_input(step: RuntimeStep) -> bool:
+    """Whether the step has nothing to pass on without an uploaded file: a
+    document or file step reads its uploads as its whole input, where a step
+    that reads earlier steps reads its uploads beside them."""
+
+    policy = INPUT_TYPE_POLICIES.get(step.input_type)
+    return policy is not None and policy.requires_extraction
+
+
+async def _complete_without_sources(
+    *,
+    step: RuntimeStep,
+    run: FlowRun,
+    state: RunExecutionState,
+    attempt_no: int,
+    activate_resolved_input_edges: ActivateResolvedInputEdgesFn,
+) -> StepExecutionResult:
+    """Finish a step whose optional upload field was left empty.
+
+    With no file there is nothing to ask the model, so the step passes on an
+    empty documents list, checked against its contract like any other output.
+    """
+
+    # No provider call happens and nothing was read; the attempt is still
+    # recorded as started.
+    await activate_resolved_input_edges(run, step, state, attempt_no, ())
+    record_step_progress("0 of 0 sources completed", completed_items=0, total_items=0)
+    record_step_phase(FlowStepPhase.FINALIZATION)
+    structured: dict[str, Any] = {"documents": []}
+    # A constant far below any inline limit, so it is never spilled to a file.
+    full_text = structured_output_json(structured)
+    input_text = _per_source_input_text_summary([])
+    runtime_metadata = _per_source_runtime_metadata([])
+    assert step.output_contract is not None
+    try:
+        await check_contract_in_child(
+            structured,
+            step.output_contract,
+            label=f"Step {step.step_order} output",
+            side="output",
+        )
+    except TypedIOValidationException as exc:
+        raise attach_typed_failure_context(
+            exc,
+            input_payload_for_result={
+                "text": input_text,
+                "source_text": "",
+                "input_source": step.input_source,
+                "used_question_binding": False,
+                "runtime_input": runtime_metadata,
+            },
+            effective_prompt="",
+        ) from exc
+    return StepExecutionResult(
+        output=StepExecutionOutput(
+            input_text=input_text,
+            source_text="",
+            input_source=step.input_source,
+            used_question_binding=False,
+            full_text=full_text,
+            persisted_text=full_text,
+            generated_file_ids=[],
+            tool_calls_metadata=None,
+            num_tokens_input=0,
+            num_tokens_output=0,
+            effective_prompt="",
+            model_parameters_json={
+                "runtime_input_execution_mode": "per_source",
+                "per_source_call_count": 0,
+            },
+            structured_output=structured,
+            diagnostics=[
+                StepDiagnostic(
+                    code="runtime_input_per_source_no_sources",
+                    message=(
+                        f"Step {step.step_order}: the optional upload field was "
+                        "left empty, so no file was read and no model was called."
+                    ),
+                    severity="info",
+                )
+            ],
+            runtime_input_metadata=runtime_metadata,
+        )
+    )
 
 
 async def _execute_one_source(

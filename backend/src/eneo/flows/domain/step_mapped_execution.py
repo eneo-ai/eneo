@@ -10,10 +10,15 @@ from eneo.flows.domain.long_material import long_material_config
 from eneo.flows.domain.runtime_input import build_runtime_input_config
 from eneo.flows.domain.step_item_map import build_step_item_map_config
 from eneo.flows.domain.text_processing import text_processing_config
+from eneo.flows.enums import FlowRuntimeInputFormat
 
 FlowStepMappedExecutionMode = Literal["per_source", "per_item"]
 
 _MAPPED_COMPLETION_OUTPUT_MODES = frozenset({"pass_through", "http_post"})
+_EARLIER_STEP_INPUT_SOURCES = frozenset({"previous_step", "all_previous_steps"})
+_UPLOADS_READ_AS_TEXT = frozenset(
+    {FlowRuntimeInputFormat.DOCUMENT, FlowRuntimeInputFormat.FILE}
+)
 
 
 class FlowStepMappedExecutionConfigurationError(ValueError):
@@ -86,13 +91,18 @@ def resolve_step_mapped_execution(
     if per_source_configured:
         if not (
             supports_mapped_completion
-            and input_source == "flow_input"
-            and input_type in {"document", "file"}
             and output_type == "json"
+            and _reads_each_upload_on_its_own(
+                input_source=input_source,
+                input_type=input_type,
+                upload_format=runtime_input.input_format,
+            )
         ):
             raise FlowStepMappedExecutionConfigurationError(
-                "Per-source mapped execution requires flow_input document or file "
-                "input and JSON output on a completion step."
+                "Per-source mapped execution requires JSON output on a completion "
+                "step that reads flow_input document or file input, or that reads "
+                "earlier steps as text (input_type text or any) and takes document "
+                "or file uploads of its own."
             )
         return FlowStepMappedExecution(
             execution_mode="per_source",
@@ -116,6 +126,29 @@ def resolve_step_mapped_execution(
         )
 
     return None
+
+
+def _reads_each_upload_on_its_own(
+    *,
+    input_source: str,
+    input_type: str,
+    upload_format: FlowRuntimeInputFormat,
+) -> bool:
+    """Whether every call of a per-source step reads one uploaded file.
+
+    The first step reads the uploads as its whole input. A later step reads
+    them beside the earlier steps' text, which every call repeats. JSON input
+    on a later step is the previous step's value alone, so an upload there
+    would never reach the model.
+    """
+
+    if input_source == "flow_input":
+        return input_type in {"document", "file"}
+    return (
+        input_source in _EARLIER_STEP_INPUT_SOURCES
+        and input_type in {"text", "any"}
+        and upload_format in _UPLOADS_READ_AS_TEXT
+    )
 
 
 def single_mapped_array_key(contract: dict[str, Any] | None) -> str | None:
