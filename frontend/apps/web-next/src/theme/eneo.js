@@ -492,11 +492,6 @@ export const eneoTheme = {
       "base": {
         "--color-border-emphasized": "var(--eneo-color-border-control)"
       }
-    },
-    "chat-composer": {
-      "base": {
-        "--color-border-emphasized": "var(--eneo-color-border-control)"
-      }
     }
   },
   __onDark: {

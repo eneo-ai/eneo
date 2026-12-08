@@ -22,7 +22,6 @@ import { displayPartnerName } from "@/lib/chat/partner-name";
 import type { ChatPartner } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import type { ChatPartnerSwitcherItem } from "./partner-switcher";
-import { BrandMark } from "./start-state";
 import { CHAT_PANEL_IDS, type ChatTab } from "./chat-url";
 
 /**
@@ -43,6 +42,22 @@ function AppMenuButton() {
 }
 
 type SwitcherVariant = "header" | "token" | "mobile";
+
+// The Eneo mark, decorative: the partner's name is beside it.
+const MARK_PATH =
+  "M58.907 25.2079C92.3974 -8.28227 146.632 -7.74821 180.04 25.6601C213.448 59.0684 213.981 113.302 180.491 146.792C147.001 180.282 92.7675 179.749 59.3591 146.341L42.3884 129.37L102.728 69.0302C112.101 59.6577 127.297 59.6577 136.67 69.0302C146.042 78.4027 146.042 93.5982 136.67 102.971L116.21 123.431C127.132 124.616 138.361 121.04 146.55 112.852C160.964 98.4371 161.094 74.5971 146.098 59.6015C131.103 44.6059 107.262 44.7349 92.8474 59.1493L75.8767 76.1191L41.9362 42.1786L58.907 25.2079ZM66.3328 85.7548L32.5876 119.5L1.67155 88.583C0.109466 87.0209 0.109504 84.4888 1.67155 82.9267L32.5876 52.0097L66.3328 85.7548Z";
+
+function BrandMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 -21 214 214"
+      aria-hidden="true"
+      className={cn("text-ax-text-accent", className)}
+    >
+      <path d={MARK_PATH} fill="currentColor" />
+    </svg>
+  );
+}
 
 function PartnerTile({
   partner,
