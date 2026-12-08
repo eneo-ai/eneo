@@ -421,7 +421,8 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 - `border-ax-border` and `-strong` are decorative (dividers, container edges)
   and below 3:1. Inputs, selects, checkboxes, radios and switch tracks use the
   control border; Astryx controls get it from the theme's `components`
-  overrides.
+  overrides. The chat composer is the exception and keeps the lighter border
+  (`ACCESSIBILITY.md`, section 5).
 - `--color-*` custom properties are Astryx tokens (`--color-accent` is the blue);
   `--accent` is the shadcn hover tint. Don't mix them up in `var()`.
 - Filled controls darken on hover with `bg-ax-hover-overlay` (an overlay on the
