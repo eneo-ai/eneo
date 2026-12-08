@@ -1677,6 +1677,7 @@ class FlowRunExecutor:
                     activate_prepared_assistant_steps=(
                         self._activate_prepared_assistant_steps
                     ),
+                    activate_resolved_input_edges=self._activate_resolved_input_edges,
                     mapped_execution_policy=self.mapped_execution_policy,
                     rag_evidence_policy=self.rag_evidence_policy,
                 )
@@ -1696,6 +1697,9 @@ class FlowRunExecutor:
                         list_step_input_file_ids=self._list_step_input_file_ids,
                         activate_prepared_assistant_steps=(
                             self._activate_prepared_assistant_steps
+                        ),
+                        activate_resolved_input_edges=(
+                            self._activate_resolved_input_edges
                         ),
                         mapped_execution_policy=self.mapped_execution_policy,
                         rag_evidence_policy=self.rag_evidence_policy,

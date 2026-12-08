@@ -21,6 +21,7 @@ from eneo.flows.runtime.step_execution_result import StepExecutionResult
 from eneo.flows.runtime.step_execution_runtime import complete_step_execution
 from eneo.flows.runtime.step_handlers.base import (
     ActivatePreparedAssistantStepsFn,
+    ActivateResolvedInputEdgesFn,
     ListStepInputFileIdsFn,
     PrepareAssistantStepFn,
     PreviewAssistantStepFn,
@@ -44,6 +45,7 @@ class PassThroughStepHandler:
     preview_assistant_step: PreviewAssistantStepFn | None = None
     list_step_input_file_ids: ListStepInputFileIdsFn | None = None
     activate_prepared_assistant_steps: ActivatePreparedAssistantStepsFn | None = None
+    activate_resolved_input_edges: ActivateResolvedInputEdgesFn | None = None
     mapped_execution_policy: FlowMappedExecutionPolicy = (
         resolve_flow_mapped_execution_policy(None)
     )
@@ -104,7 +106,10 @@ class PassThroughStepHandler:
                 raise RuntimeError(
                     "Per-source reader execution requires side-effect-free preview."
                 )
-            if self.activate_prepared_assistant_steps is None:
+            if (
+                self.activate_prepared_assistant_steps is None
+                or self.activate_resolved_input_edges is None
+            ):
                 raise RuntimeError(
                     "Per-source reader execution requires attempt activation."
                 )
@@ -118,6 +123,7 @@ class PassThroughStepHandler:
                 activate_prepared_assistant_steps=(
                     self.activate_prepared_assistant_steps
                 ),
+                activate_resolved_input_edges=self.activate_resolved_input_edges,
                 list_step_input_file_ids=self.list_step_input_file_ids,
                 mapped_execution_policy=self.mapped_execution_policy,
                 rag_evidence_policy=self.rag_evidence_policy,

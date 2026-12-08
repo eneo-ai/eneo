@@ -2833,6 +2833,83 @@ async def test_per_source_reader_on_a_later_step_rejects_textless_file_before_pr
     assistant.get_response.assert_not_awaited()
 
 
+async def test_per_source_reader_on_a_later_step_passes_on_an_empty_list_when_its_optional_field_is_empty(
+    user,
+):
+    executor, _, flow_run_repo, _ = _build_executor(user)
+    flow_run_repo.list_step_input_file_ids = AsyncMock(return_value=[])
+    assistant = _mock_assistant_for_execute_step()
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    state = _state_after_first_step(run, text="Inventory from the first step")
+    step = _later_step_reader(max_files=2)
+
+    output = (
+        await executor._execute_step(step=step, run=run, state=state, attempt_no=1)
+    ).output
+
+    assert output.structured_output == {"documents": []}
+    assert json.loads(output.persisted_text) == {"documents": []}
+    assert output.num_tokens_input == 0
+    assert output.runtime_input_metadata is not None
+    assert output.runtime_input_metadata["files_count"] == 0
+    assert "runtime_input_per_source_no_sources" in {
+        diagnostic.code for diagnostic in output.diagnostics
+    }
+    assistant.preflight_response_context.assert_not_awaited()
+    assistant.get_response.assert_not_awaited()
+    flow_run_repo.activate_step_attempt.assert_awaited_once()
+    activation = flow_run_repo.activate_step_attempt.await_args.kwargs
+    assert activation["attempt_input"] is None
+    assert not activation["resolved_input_edges"].edges
+    assert (step.step_id, 1) in state.activated_attempts
+
+
+async def test_per_source_reader_on_a_later_step_rejects_an_empty_required_field(user):
+    executor, _, flow_run_repo, _ = _build_executor(user)
+    flow_run_repo.list_step_input_file_ids = AsyncMock(return_value=[])
+    assistant = _mock_assistant_for_execute_step()
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    state = _state_after_first_step(run, text="Inventory from the first step")
+    step = _later_step_reader(max_files=2)
+    step = replace(
+        step,
+        input_config={
+            "runtime_input": {**step.input_config["runtime_input"], "required": True}
+        },
+    )
+
+    with pytest.raises(TypedIOValidationException) as exc_info:
+        await executor._execute_step(step=step, run=run, state=state, attempt_no=1)
+
+    assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+    assistant.get_response.assert_not_awaited()
+
+
+async def test_per_source_reader_checks_the_empty_list_against_the_step_contract(user):
+    executor, _, flow_run_repo, _ = _build_executor(user)
+    flow_run_repo.list_step_input_file_ids = AsyncMock(return_value=[])
+    assistant = _mock_assistant_for_execute_step()
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    state = _state_after_first_step(run, text="Inventory from the first step")
+    step = _later_step_reader(max_files=2)
+    contract = json.loads(json.dumps(step.output_contract))
+    contract["properties"]["documents"]["minItems"] = 1
+
+    with pytest.raises(TypedIOValidationException) as exc_info:
+        await executor._execute_step(
+            step=replace(step, output_contract=contract),
+            run=run,
+            state=state,
+            attempt_no=1,
+        )
+
+    assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_CONTRACT_VIOLATION.value
+    assistant.get_response.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_per_source_reader_applies_aggregate_minimum_after_three_calls(user):
     executor, _, flow_run_repo, _ = _build_executor(user)

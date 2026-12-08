@@ -8,6 +8,7 @@ from uuid import UUID
 from eneo.flows.domain.flow import FlowRun
 from eneo.flows.domain.runtime import RunExecutionState, RuntimeStep, StepInputValue
 from eneo.flows.enums import FlowOutputMode
+from eneo.flows.flow_run_provenance import FlowResolvedInputEdge
 from eneo.flows.runtime.step_execution_result import StepExecutionResult
 from eneo.flows.runtime.step_execution_runtime import (
     PreparedStepExecution,
@@ -30,6 +31,13 @@ ActivatePreparedAssistantStepsFn = Callable[
         Sequence[PreparedAssistantStep],
     ],
     Awaitable[tuple[PreparedAssistantStep, ...]],
+]
+
+
+# Records an attempt that makes no provider call, with the sources it read.
+ActivateResolvedInputEdgesFn = Callable[
+    [FlowRun, RuntimeStep, RunExecutionState, int, tuple[FlowResolvedInputEdge, ...]],
+    Awaitable[None],
 ]
 
 
