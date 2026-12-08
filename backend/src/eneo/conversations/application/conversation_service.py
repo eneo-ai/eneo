@@ -537,6 +537,8 @@ class ConversationService:
             model=completion_model,  # pyright: ignore[reportArgumentType]  # domain CompletionModel aliases ai_models one
             prompt=SET_TITLE_OF_CONVERSATION_PROMPT,
             session=session,
+            # A title summarises what was said; today's date adds nothing.
+            state_date=False,
         )
 
         return await self.session_service.update_session(

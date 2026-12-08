@@ -3,6 +3,7 @@
 -->
 
 <script lang="ts">
+  import { tick } from "svelte";
   import { IconAssistant } from "@eneo/icons/assistant";
   import { IconTrash } from "@eneo/icons/trash";
   import type { Assistant } from "@eneo/eneo-js";
@@ -49,13 +50,22 @@
     specialists = [...specialists, specialist];
   }
 
-  function removeSpecialist(specialist: { id: string }) {
+  let list = $state<HTMLUListElement>();
+
+  async function removeSpecialist(specialist: { id: string }, index: number) {
     specialists = specialists.filter(({ id }) => id !== specialist.id);
+    // The focused button left with its row: keep keyboard users in the list.
+    await tick();
+    const removeButtons = list?.querySelectorAll<HTMLElement>("[data-remove-specialist]") ?? [];
+    const next =
+      removeButtons[Math.min(index, removeButtons.length - 1)] ??
+      list?.parentElement?.querySelector<HTMLElement>("[data-add-specialist]");
+    next?.focus();
   }
 </script>
 
-<ul class="flex flex-col" aria-label={m.specialists()}>
-  {#each specialists as specialist (specialist.id)}
+<ul bind:this={list} class="flex flex-col" aria-label={m.specialists()}>
+  {#each specialists as specialist, index (specialist.id)}
     <li class="item">
       <IconAssistant></IconAssistant>
       <span class="truncate px-2">
@@ -66,10 +76,9 @@
       <Button
         variant="destructive"
         size="icon"
-        aria-label={m.remove_specialist()}
-        onclick={() => {
-          removeSpecialist(specialist);
-        }}><IconTrash /></Button
+        aria-label={`${m.remove_specialist()} ${specialist.handle}`}
+        data-remove-specialist
+        onclick={() => removeSpecialist(specialist, index)}><IconTrash /></Button
       >
     </li>
   {/each}

@@ -64,8 +64,9 @@ test("one page link stays current across a saved chat and administration", async
   await expect(conversationLog(page).getByText(MOCK_REPLY)).toBeVisible();
   await expect(page).toHaveURL(/\/spaces\/personal\/chat\?session_id=/);
   const sessionId = new URL(page.url()).searchParams.get("session_id");
-  // A saved conversation belongs to the personal space's Chatt, as in the Svelte app's space menu.
-  const chat = "/spaces/personal/chat?tab=chat";
+  // A saved conversation is current on its own row under "Senaste chattar" while that
+  // list shows it, and Chatt is then not marked too: one current link.
+  const chat = `/spaces/personal/chat?session_id=${sessionId}`;
   const current = page.locator('a[aria-current="page"]');
   await page.reload();
   await expect(conversationLog(page).getByText(MOCK_REPLY)).toBeVisible();
