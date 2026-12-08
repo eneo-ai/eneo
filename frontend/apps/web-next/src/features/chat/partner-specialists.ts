@@ -8,21 +8,23 @@ const swedishCompare = new Intl.Collator("sv").compare;
 /**
  * The specialists a chat's start view names, each with the icon the space lists
  * for it and a link to its own chat. A Help Assistant is left out: it is never
- * consulted and has no chat of its own. `listedOnly` keeps the specialists the
- * space lists for this reader, for links the server has not filtered.
+ * consulted and has no chat of its own. Chat uses the space's consumable links;
+ * assistant settings retain the full editable configuration.
  */
 export function partnerSpecialists(
   specialists: Schema<"AssistantSpecialistPublic">[],
   space: Space,
   routeId: SpaceRouteId,
-  { listedOnly = false }: { listedOnly?: boolean } = {}
+  eligibleIds?: readonly string[]
 ): NonNullable<ChatPartner["specialists"]> {
-  const icons = new Map(
-    (space.applications?.assistants.items ?? []).map((item) => [item.id, item.icon_id ?? null])
+  const listed = space.applications?.assistants.items ?? [];
+  const eligible = new Set(
+    eligibleIds ?? listed.filter((item) => space.personal || item.published).map((item) => item.id)
   );
+  const icons = new Map(listed.map((item) => [item.id, item.icon_id ?? null]));
   return specialists
     .filter((specialist) => !specialist.is_help_assistant)
-    .filter((specialist) => !listedOnly || icons.has(specialist.id))
+    .filter((specialist) => eligible.has(specialist.id))
     .map((specialist) => ({
       id: specialist.id,
       name: specialist.handle,

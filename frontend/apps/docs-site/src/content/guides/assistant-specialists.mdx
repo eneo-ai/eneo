@@ -98,9 +98,12 @@ assistant's ordinary access rules.
 
 In the Svelte editor, **Specialists** marks draft assistants. Editors can choose
 **Test with drafts** to start a separate conversation with the saved configuration.
-Only editors can start or continue this test, and it can include only drafts
-they may read. Ordinary conversations, including an editor's own, use published
-specialists. Editors with publishing rights can publish a draft from the list.
+Testing requires at least one linked specialist and a model that supports tools.
+Only current editors can start, reopen or continue their own test conversations.
+Tests can include drafts they may read and are excluded from Insights. Ordinary
+conversations in a shared Space use published specialists. Editors with publishing
+rights can publish a draft from the list. In a personal Space, the owner can
+consult their own specialists without publishing them.
 
 If a specialist is unavailable, the orchestrator is told that expertise is
 missing and should explain any resulting gap. If all linked specialists are

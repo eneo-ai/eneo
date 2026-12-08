@@ -550,7 +550,7 @@
             excludeIds={[$resource.id]}
             publishing={data.eneo.assistants}
           />
-          {#if $resource.specialists?.length && !$currentChanges.hasUnsavedChanges}
+          {#if !$currentSpace.personal && toolModel?.supports_tool_calling && $resource.specialists?.length && !$currentChanges.hasUnsavedChanges}
             <Button
               class="mt-2"
               variant="outline"
