@@ -477,6 +477,41 @@ async def test_closing_an_unstarted_completion_releases_what_was_prepared():
 
 
 @pytest.mark.asyncio
+async def test_unstarted_metered_widget_stream_closes_the_dispatched_provider(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    provider = _ClosableStream()
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion",
+        AsyncMock(return_value=provider),
+    )
+
+    class PreparingAdapter(_DummyAdapter):
+        async def prepare_streaming(self, **kwargs):
+            stream = await _acompletion_call(
+                model="gpt-4",
+                messages=[{"role": "user", "content": "Hello"}],
+                stream=True,
+            )
+            return SimpleNamespace(stream=stream, _eneo_context={"has_tools": False})
+
+    model = _make_completion_model()
+    service = _service(PreparingAdapter(model=model))
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind(), ExecutionBudget().bind():
+        response = await service.get_response(model=model, text_input="hi", stream=True)
+        await response.completion.aclose()
+    assert provider.closed
+    assert len(tokens.calls) == 1 and not tokens.calls[0].finished
+
+
+@pytest.mark.asyncio
 async def test_a_failing_prepared_stream_close_still_releases_the_proxy():
     proxy = _FakeProxy()
 

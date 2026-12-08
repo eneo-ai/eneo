@@ -1304,6 +1304,7 @@ class Container(containers.DeclarativeContainer):
     )
     widget_service = providers.Factory(
         WidgetService,
+        rerank_service=rerank_service,
         user=user,
         repo=widget_repo,
         template_repo=widget_template_repo,

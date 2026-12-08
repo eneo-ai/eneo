@@ -1611,6 +1611,22 @@ class SpaceRepository:
 
         return await self._get_from_query(query, with_document_counts=True)
 
+    async def load_assistant_attachments(
+        self, assistant_id: UUID, files: Sequence[File]
+    ) -> list[File]:
+        group = FileAttachmentGroup(
+            owner_kind="assistant",
+            owner_id=assistant_id,
+            tenant_id=self.user.tenant_id,
+            files=tuple(
+                FileMetadata.model_validate(file, from_attributes=True)
+                for file in files
+            ),
+        )
+        return (await self.file_content_loader.load_attachment_groups([group]))[
+            group.key
+        ]
+
     async def get_space_by_assistant(
         self, assistant_id: UUID, *, tool_assistant_id: UUID | None = None
     ) -> Space:

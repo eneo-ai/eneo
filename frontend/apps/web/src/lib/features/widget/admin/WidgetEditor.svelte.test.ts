@@ -492,12 +492,13 @@ describe("WidgetEditor", () => {
   test("visitor access lists what visitors get and what they never get", async () => {
     renderEditor(
       widget({
+        visitor_capabilities: ["web_search"],
         external_tools: [
           { id: "m1", name: "Kommunens ärenden", tools: [{ id: "t1", name: "Sök ärende" }] }
         ]
       } as unknown as Partial<Widget>),
       {
-        enabled_capabilities: ["web_search", "image_generation"]
+        enabled_capabilities: ["image_generation"]
       } as unknown as Partial<Assistant>
     );
     await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
@@ -568,8 +569,8 @@ describe("WidgetEditor", () => {
   });
 
   test("tools that run with activity off are marked as not shown", async () => {
-    renderEditor(widget({ show_tool_activity: false }), {
-      enabled_capabilities: ["web_search"]
+    renderEditor(widget({ show_tool_activity: false, visitor_capabilities: ["web_search"] }), {
+      enabled_capabilities: []
     } as unknown as Partial<Assistant>);
     await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
     await expect

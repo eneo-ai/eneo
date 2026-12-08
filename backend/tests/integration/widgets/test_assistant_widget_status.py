@@ -145,11 +145,23 @@ async def test_two_widgets_warn_the_specialist_and_its_collection_until_both_pau
     second_root = (
         await client.post(apps, json={"name": "Second assistant"}, headers=headers)
     ).json()["id"]
+    ready = (
+        await client.post(apps, json={"name": "Available specialist"}, headers=headers)
+    ).json()["id"]
+    published = await client.post(
+        f"/api/v1/assistants/{ready}/publish/",
+        params={"published": "true"},
+        headers=headers,
+    )
+    assert published.status_code == 200
     for root in (active_widget["target_id"], second_root):
         updated = await client.post(
             f"/api/v1/assistants/{root}/",
             json={
-                "specialists": [{"id": child, "user_description": "Policy questions"}]
+                "specialists": [
+                    {"id": child, "user_description": "Policy questions"},
+                    {"id": ready, "user_description": "General questions"},
+                ]
             },
             headers=headers,
         )

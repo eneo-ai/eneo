@@ -6,6 +6,7 @@
 import contextlib
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import (
     TYPE_CHECKING,
@@ -219,6 +220,14 @@ def is_external_tool_call(call: ToolCallMetadata) -> bool:
     return call.is_internal is not True and call.purpose is None
 
 
+@dataclass(frozen=True)
+class _ExternalAttempt:
+    tool: ToolCallMetadata
+    assistant_id: UUID | None = None
+    consultation_id: UUID | None = None
+    step_id: UUID | None = None
+
+
 class ExternalToolCallAudit:
     """Record each approved external tool attempt, even at zero retention.
 
@@ -245,7 +254,7 @@ class ExternalToolCallAudit:
         self.preview = preview
         # Approved calls by id, oldest first: a provider may reuse an id in
         # a later round, or even within one.
-        self._in_flight: dict[str, list[ToolCallMetadata]] = {}
+        self._in_flight: dict[str, list[_ExternalAttempt]] = {}
         self._specialist_status: dict[UUID, str | None] = {}
 
     async def observe(self, chunk: Completion) -> None:
@@ -256,7 +265,15 @@ class ExternalToolCallAudit:
                 ):
                     if self._specialist_status.get(step_id) != call.result_status:
                         self._specialist_status[step_id] = call.result_status
-                        await self._observe_call(call, str(step_id))
+                        await self._observe_call(
+                            _ExternalAttempt(
+                                call,
+                                consultation.assistant_id,
+                                consultation.id,
+                                step_id,
+                            ),
+                            str(step_id),
+                        )
             return
         if chunk.response_type not in (
             ResponseType.TOOL_CALL,
@@ -264,15 +281,18 @@ class ExternalToolCallAudit:
         ):
             return
         for call in chunk.tool_calls_metadata or []:
-            await self._observe_call(call, call.tool_call_id)
+            await self._observe_call(_ExternalAttempt(call), call.tool_call_id)
 
-    async def _observe_call(self, call: ToolCallMetadata, call_id: str | None) -> None:
+    async def _observe_call(
+        self, attempt: _ExternalAttempt, call_id: str | None
+    ) -> None:
+        call = attempt.tool
         # The model adapter refuses a round with missing IDs before approval.
         if not call_id or not is_external_tool_call(call):
             return
         status = call.result_status
         if status == APPROVED_STATUS:
-            self._in_flight.setdefault(call_id, []).append(call)
+            self._in_flight.setdefault(call_id, []).append(attempt)
         elif status in DENIED_STATUSES:
             self._take_approved(call_id)
         elif status in ENDED_STATUSES:
@@ -280,7 +300,7 @@ class ExternalToolCallAudit:
             if approved is not None:
                 await self._record(approved, status)
 
-    def _take_approved(self, call_id: str) -> ToolCallMetadata | None:
+    def _take_approved(self, call_id: str) -> _ExternalAttempt | None:
         waiting = self._in_flight.get(call_id)
         if not waiting:
             return None
@@ -302,8 +322,18 @@ class ExternalToolCallAudit:
                     self._log_missing("cut off", self._metadata(lost, UNKNOWN_STATUS))
                 raise
 
-    def _metadata(self, call: ToolCallMetadata, status: str) -> dict[str, object]:
+    def _metadata(self, attempt: _ExternalAttempt, status: str) -> dict[str, object]:
+        call = attempt.tool
         return {
+            **(
+                {
+                    "assistant_id": str(attempt.assistant_id),
+                    "consultation_id": str(attempt.consultation_id),
+                    "step_id": str(attempt.step_id),
+                }
+                if attempt.step_id is not None
+                else {}
+            ),
             "public_id": self.widget.public_id,
             "visitor_id": str(self.visitor_id),
             "session_id": str(self.session_id),
@@ -327,9 +357,10 @@ class ExternalToolCallAudit:
             extra=fields,
         )
 
-    async def _record(self, call: ToolCallMetadata, status: str) -> None:
+    async def _record(self, attempt: _ExternalAttempt, status: str) -> None:
+        call = attempt.tool
         assert self.widget.id is not None
-        metadata = self._metadata(call, status)
+        metadata = self._metadata(attempt, status)
         try:
             job = await self.audit_service.log_async(
                 tenant_id=self.widget.tenant_id,
@@ -543,7 +574,7 @@ class WidgetAskService:
                         spent_in, spent_out = tokens.charge((0, 0), completed=False)
                         await self.budget.settle(
                             reservation,
-                            max(spent_in, reservation.reserved_tokens - spent_out),
+                            spent_in,
                             spent_out,
                         )
                     else:
@@ -653,11 +684,11 @@ class WidgetAskService:
                         (prompt_tokens, completion_tokens), completed=True
                     )
                 await self.budget.settle(reservation, prompt_tokens, completion_tokens)
-            elif tokens and tokens.calls:
+            elif tokens is not None and (tokens.orchestrated or tokens.calls):
                 spent_in, spent_out = tokens.charge((0, 0), completed=False)
                 await self.budget.settle(
                     reservation,
-                    max(spent_in, reservation.reserved_tokens - spent_out),
+                    spent_in,
                     spent_out,
                 )
         except Exception:

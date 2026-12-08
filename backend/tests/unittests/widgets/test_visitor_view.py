@@ -1004,8 +1004,10 @@ def test_a_streamed_knowledge_reference_names_only_the_document():
 @pytest.mark.parametrize("show_answers", [False, True])
 @pytest.mark.parametrize("show_sources", [False, True])
 @pytest.mark.parametrize("show_activity", [False, True])
+@pytest.mark.parametrize("injected", [False, True])
+@pytest.mark.parametrize("status", ["complete", "incomplete"])
 def test_specialist_visibility_is_identical_in_stream_and_history(
-    show_answers, show_sources, show_activity
+    show_answers, show_sources, show_activity, status, injected
 ):
     view = VisitorView(
         _widget(
@@ -1015,13 +1017,20 @@ def test_specialist_visibility_is_identical_in_stream_and_history(
         )
     )
     ref = _mcp_ref()
+    public_url = ref.uri
+    if injected:
+        ref = replace(
+            ref,
+            uri=f"eneo://info-blob/{ref.id}",
+            meta={"title": "IT policy", "url": public_url},
+        )
     item = AssistantConsultation(
         id=uuid4(),
         ordinal=1,
         assistant_id=uuid4(),
         assistant_name="Library",
         question="Private assignment",
-        status="complete",
+        status=status,
         answer=f'Open today <inref id="{str(ref.id)[:8]}"/>.',
         step_ids=[uuid4()],
         tool_calls=[_tool_call()],
@@ -1051,12 +1060,12 @@ def test_specialist_visibility_is_identical_in_stream_and_history(
                 "ordinal": 1,
                 "name": "Library",
                 "answer": "Open today.",
-                "sources": [{"title": ref.meta["title"], "url": ref.uri}]
+                "sources": [{"title": ref.meta["title"], "url": public_url}]
                 if show_sources
                 else [],
                 "activity": ["Search case files"] if show_activity else [],
             }
         ]
-        if show_answers
+        if show_answers and status == "complete"
         else []
     )

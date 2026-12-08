@@ -55,7 +55,7 @@ from eneo.files.attachment_budget import (
     assert_prompt_and_files_fit_context,
     attachment_token_ceiling,
 )
-from eneo.files.file_models import File, FileType
+from eneo.files.file_models import File, FileType, FileWithoutContent
 from eneo.files.file_reference import (
     inline_file_text_for_model,
     inlined_attachments,
@@ -114,7 +114,6 @@ from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
 from eneo.mcp_servers.domain.entities.mcp_server import (
-    CAPABILITY_PURPOSES,
     GENERAL_PURPOSE,
     allowed_capability_purposes,
     duplicate_capability_purposes,
@@ -182,7 +181,11 @@ from eneo.users.user_repo import UsersRepository
 from eneo.widgets.application.widget_authentication_service import (
     WidgetAuthenticationService,
 )
+from eneo.widgets.application.widget_question_tokens import (
+    current_widget_question_tokens,
+)
 from eneo.widgets.domain.exceptions import WidgetPublicError
+from eneo.widgets.domain.visitor import VISITOR_CAPABILITY_PURPOSES
 from eneo.workflows.step_repo import StepRepository
 
 logger = get_logger(__name__)
@@ -200,17 +203,6 @@ _UNAVAILABLE_CANDIDATE: tuple[type[Exception], ...] = (
     SecurityClassificationMismatchException,
     BadRequestException,
 )
-
-# What a widget visitor can run. A visitor is a synthetic principal with no
-# users row. Loopback servers accept its widget-scoped token, but a generated
-# file is owned by a user, so a visitor gets no image generation, no file
-# creation, no charts and no built-in provider, and files other MCP tools
-# return are dropped; file analysis has nothing to read, since visitors
-# cannot attach files. The assistant's knowledge, its own MCP servers and an
-# external web search provider serve visitors as configured. An allowlist, so
-# a new purpose is kept from anonymous visitors until it is admitted here.
-VISITOR_CAPABILITY_PURPOSES: frozenset[str] = frozenset({"web_search"})
-assert VISITOR_CAPABILITY_PURPOSES <= frozenset(CAPABILITY_PURPOSES)
 
 _IMAGE_EXTENSIONS = {
     "image/jpeg": "jpeg",
@@ -375,13 +367,46 @@ class _PreparedAssistantTurn:
     is_personal_default: bool
     specialist_of_id: UUID | None = None
 
+    def provider_policy(self) -> tuple[object, ...]:
+        return (
+            self.effective_completion_model.id,
+            self.effective_completion_model.provider_id,
+            self.model_route,
+            self.assistant_to_ask.updated_at,
+            self.prompt_override,
+            self.skill_plan,
+            self.model_kwargs_override,
+            tuple(
+                (
+                    server.id,
+                    server.is_enabled,
+                    server.http_url,
+                    server.http_auth_type,
+                    server.security_classification,
+                    tuple(
+                        (
+                            tool.name,
+                            tool.is_enabled_by_default,
+                            tool.requires_approval,
+                            tool.removed_from_remote,
+                        )
+                        for tool in server.tools
+                    ),
+                )
+                for server in [
+                    *self.mcp_servers_override,
+                    *self.capability_mcp_servers,
+                ]
+            ),
+        )
+
 
 @dataclass(frozen=True)
 class _ResolvedDelegation:
     """The specialists bound for one question and their expected policies."""
 
     plan: AssistantDelegationPlan
-    expected: dict[UUID, _PreparedAssistantTurn]
+    policies: dict[UUID, tuple[object, ...]]
     unavailable_candidates: int
 
 
@@ -3586,6 +3611,7 @@ class AssistantService:
         disabled_mcp_server_ids: list[UUID] | None = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         specialist_of: AssistantDelegationPlan | None = None,
+        space: "Space | None" = None,
     ) -> _PreparedAssistantTurn:
         """Resolve the ordinary ask policy without creating conversation rows."""
         # PRD §6 "Critical tests #2": defense-in-depth — never run a Help
@@ -3605,9 +3631,10 @@ class AssistantService:
                 history_repo=self.help_assistant_assignment_history_repo,
             )
 
-        space = await self.space_repo.get_space_by_assistant(
-            assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
-        )
+        if space is None:
+            space = await self.space_repo.get_space_by_assistant(
+                assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
+            )
         active_assistant = space.get_assistant(assistant_id=assistant_id)
         actor = self.actor_manager.get_space_actor_from_space(space=space)
 
@@ -3656,6 +3683,19 @@ class AssistantService:
             assistant_to_ask = tool_assistant
         else:
             assistant_to_ask = active_assistant
+
+        # A package snapshot carries metadata for its siblings' files. Materialize
+        # only this authorized specialist while checking its context window.
+        if specialist_of is not None and any(
+            isinstance(file, FileWithoutContent)
+            for file in assistant_to_ask.attachments
+        ):
+            assistant_to_ask = copy.copy(assistant_to_ask)
+            assistant_to_ask.attachments = (
+                await self.space_repo.load_assistant_attachments(
+                    assistant_to_ask.id, assistant_to_ask.attachments
+                )
+            )
 
         cleaned_question = clean_eneo_tag(question)
         files = await self.file_service.get_files_by_ids(file_ids=file_ids or [])
@@ -4134,7 +4174,7 @@ class AssistantService:
         ):
             raise BadRequestException("Invalid orchestration configuration.")
 
-        expected: dict[UUID, _PreparedAssistantTurn] = {plan.orchestrator_id: prepared}
+        policies = {plan.orchestrator_id: prepared.provider_policy()}
         candidates: list[AssistantCandidate] = []
         unavailable = 0
         for candidate in plan.candidates:
@@ -4142,6 +4182,7 @@ class AssistantService:
                 child = await self._prepare_turn(
                     question="",
                     assistant_id=candidate.id,
+                    space=prepared.space,
                     specialist_of=plan,
                     disabled_mcp_server_ids=disabled_mcp_server_ids,
                     disabled_capabilities=disabled_capabilities,
@@ -4161,7 +4202,7 @@ class AssistantService:
                 continue
             if child.space.id != plan.space_id:
                 raise UnauthorizedException("Specialist is outside this space.")
-            expected[candidate.id] = child
+            policies[candidate.id] = child.provider_policy()
             candidates.append(candidate)
         if not candidates:
             raise BadRequestException(
@@ -4170,7 +4211,7 @@ class AssistantService:
             )
         return _ResolvedDelegation(
             plan=replace(plan, candidates=tuple(candidates)),
-            expected=expected,
+            policies=policies,
             unavailable_candidates=unavailable,
         )
 
@@ -4228,48 +4269,10 @@ class AssistantService:
                 disabled_capabilities=disabled_capabilities,
             )
         plan = resolved.plan
-        expected = resolved.expected
-
-        def provider_policy(turn: _PreparedAssistantTurn) -> tuple[object, ...]:
-            return (
-                turn.effective_completion_model.id,
-                turn.effective_completion_model.provider_id,
-                turn.model_route,
-                turn.assistant_to_ask.updated_at,
-                turn.prompt_override,
-                turn.skill_plan,
-                turn.model_kwargs_override,
-                tuple(
-                    (
-                        server.id,
-                        server.is_enabled,
-                        server.http_url,
-                        server.http_auth_type,
-                        server.security_classification,
-                        tuple(
-                            (
-                                tool.name,
-                                tool.is_enabled_by_default,
-                                tool.requires_approval,
-                                tool.removed_from_remote,
-                            )
-                            for tool in server.tools
-                        ),
-                    )
-                    for server in [
-                        *turn.mcp_servers_override,
-                        *turn.capability_mcp_servers,
-                    ]
-                ),
-            )
-
-        policies = {
-            assistant_id: provider_policy(turn)
-            for assistant_id, turn in expected.items()
-        }
+        policies = resolved.policies
 
         async def authorize(assistant_id: UUID) -> None:
-            if assistant_id not in expected:
+            if assistant_id not in policies:
                 raise UnauthorizedException("Specialist is unavailable.")
             # Widget requests may own an outer transaction for zero retention.
             db = self.repo.session
@@ -4277,7 +4280,7 @@ class AssistantService:
                 await self._authorize_delegation_principal(assistant_id)
                 try:
                     current_space = await self.space_repo.get_space_by_assistant(
-                        assistant_id=plan.orchestrator_id
+                        assistant_id=assistant_id
                     )
                     orchestrator = current_space.get_assistant(plan.orchestrator_id)
                 except NotFoundException as exc:
@@ -4310,6 +4313,7 @@ class AssistantService:
                 fresh = await self._prepare_turn(
                     question="",
                     assistant_id=assistant_id,
+                    space=current_space,
                     specialist_of=plan
                     if assistant_id != plan.orchestrator_id
                     else None,
@@ -4319,7 +4323,7 @@ class AssistantService:
                 await self._require_delegation_reranker(fresh)
                 if (
                     fresh.space.id != plan.space_id
-                    or provider_policy(fresh) != policies[assistant_id]
+                    or fresh.provider_policy() != policies[assistant_id]
                 ):
                     raise UnauthorizedException(
                         "Assistant configuration changed; start a new turn."
@@ -4362,47 +4366,51 @@ class AssistantService:
                 version=version,
                 require_tool_approval=require_tool_approval,
             )
-            if knowledge.chunks:
-                references = [
-                    McpToolReference(
-                        id=_injected_blob_reference_id(blob.id),
-                        tool_call_id=None,
-                        mcp_tool_name=None,
-                        uri=f"eneo://info-blob/{blob.id}",
-                        mime_type="text/plain",
-                        content="\n\n".join(
-                            chunk.text
-                            for chunk in knowledge.chunks
-                            if chunk.info_blob_id == blob.id
-                        ),
-                        meta={"title": blob.title, "info_blob_id": str(blob.id)},
-                        order=index,
-                    )
-                    for index, blob in enumerate(knowledge.info_blobs)
-                ]
-                yield Completion(
-                    response_type=ResponseType.TOOL_CALL,
-                    tool_calls_metadata=[
-                        ToolCallMetadata(
-                            server_name="knowledge",
-                            upload_free_reference_ids=tuple(
-                                ref.id for ref in references
-                            ),
-                            tool_name="retrieve",
-                            # The model-written query already lives on the consultation.
-                            # This shareable step contains only configured knowledge.
-                            arguments={"mode": "inject"},
-                            result_status="succeeded",
-                            is_internal=True,
-                            result="\n\n".join(
-                                chunk.text for chunk in knowledge.chunks
-                            ),
-                        )
-                    ],
-                    mcp_tool_references=references,
-                )
             child_stream = cast(AsyncGenerator[Completion, None], result.completion)
             async with aclosing(child_stream):
+                if knowledge.chunks:
+                    references = [
+                        McpToolReference(
+                            id=_injected_blob_reference_id(blob.id),
+                            tool_call_id=None,
+                            mcp_tool_name=None,
+                            uri=f"eneo://info-blob/{blob.id}",
+                            mime_type="text/plain",
+                            content="\n\n".join(
+                                chunk.text
+                                for chunk in knowledge.chunks
+                                if chunk.info_blob_id == blob.id
+                            ),
+                            meta={
+                                "title": blob.title,
+                                "info_blob_id": str(blob.id),
+                                **({"url": blob.url} if blob.url else {}),
+                            },
+                            order=index,
+                        )
+                        for index, blob in enumerate(knowledge.info_blobs)
+                    ]
+                    yield Completion(
+                        response_type=ResponseType.TOOL_CALL,
+                        tool_calls_metadata=[
+                            ToolCallMetadata(
+                                server_name="knowledge",
+                                upload_free_reference_ids=tuple(
+                                    ref.id for ref in references
+                                ),
+                                tool_name="retrieve",
+                                # The model-written query already lives on the consultation.
+                                # This shareable step contains only configured knowledge.
+                                arguments={"mode": "inject"},
+                                result_status="succeeded",
+                                is_internal=True,
+                                result="\n\n".join(
+                                    chunk.text for chunk in knowledge.chunks
+                                ),
+                            )
+                        ],
+                        mcp_tool_references=references,
+                    )
                 async for chunk in child_stream:
                     yield chunk
 
@@ -4628,6 +4636,8 @@ class AssistantService:
         await self.session_service.record_stated_context(question_id, stated_context)
 
         if delegation_plan is not None:
+            if (tokens := current_widget_question_tokens()) is not None:
+                tokens.orchestrated = True
             delegation = await self._create_delegation(
                 plan=delegation_plan,
                 prepared=prepared,

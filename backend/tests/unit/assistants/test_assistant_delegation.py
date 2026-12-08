@@ -432,7 +432,11 @@ async def test_model_limit_prevents_another_outbound_request(
     assert provider.await_count == 1
 
 
-async def test_revoked_parent_receives_no_partial_evidence_after_child_timeout():
+@pytest.mark.parametrize("revoke_child", [True, False])
+@pytest.mark.parametrize("timeout", [True, False])
+async def test_revoked_package_member_cannot_release_specialist_evidence(
+    revoke_child, timeout
+):
     parent, child = uuid4(), uuid4()
     revoked = False
 
@@ -440,10 +444,11 @@ async def test_revoked_parent_receives_no_partial_evidence_after_child_timeout()
         nonlocal revoked
         yield Completion(text="Protected evidence", response_type=ResponseType.TEXT)
         revoked = True
-        raise TimeoutError()
+        if timeout:
+            raise TimeoutError()
 
     async def authorize(assistant_id: UUID) -> None:
-        if assistant_id == parent and revoked:
+        if assistant_id == (child if revoke_child else parent) and revoked:
             raise UnauthorizedException()
 
     runtime = AssistantDelegation(
@@ -593,6 +598,36 @@ async def test_specialist_configuration_is_projected_for_each_reader(turn: TurnF
         turn.assistant.id
     )
     assert [link.id for link in edited.specialists] == [hidden.id]
+
+
+async def test_package_preflight_uses_one_space_for_multiple_specialists(
+    turn: TurnFixture,
+):
+    first, second = copy.deepcopy(turn.assistant), copy.deepcopy(turn.assistant)
+    first.id, second.id = uuid4(), uuid4()
+    give_specialists(turn, first, second)
+    prepared = await turn.service._prepare_turn(
+        question="", assistant_id=turn.assistant.id
+    )
+    plan = AssistantDelegationPlan(
+        turn.space.id,
+        turn.assistant.id,
+        tuple(
+            AssistantCandidate(child.id, child.name, "Review")
+            for child in (first, second)
+        ),
+    )
+    resolved = await turn.service._resolve_delegation_candidates(
+        prepared=prepared,
+        plan=plan,
+        disabled_mcp_server_ids=None,
+        disabled_capabilities=None,
+    )
+    assert [candidate.id for candidate in resolved.plan.candidates] == [
+        first.id,
+        second.id,
+    ]
+    assert turn.service.space_repo.get_space_by_assistant.await_count == 1
 
 
 @pytest.mark.parametrize("role", ["viewer", "editor"])
@@ -774,6 +809,52 @@ async def test_a_widget_without_package_activation_is_answered_by_its_target_alo
         getattr(skipped, "assistant_id"),
         getattr(skipped, "specialist_count"),
     ) == (str(widget.id), str(turn.assistant.id), 1)
+
+
+async def test_closing_after_injected_sources_releases_the_unread_specialist_stream(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    async with turn.service.repo.session.begin():
+        prepared = await turn.service._prepare_turn(
+            question="Test", assistant_id=turn.assistant.id
+        )
+        runtime = await turn.service._create_delegation(
+            plan=plan,
+            prepared=prepared,
+            session=turn.session,
+            version=2,
+            require_tool_approval=False,
+            disabled_mcp_server_ids=None,
+            disabled_capabilities=None,
+        )
+
+    source_id = uuid4()
+    public_url = "https://example.org/hours"
+    provider = AsyncMock()
+    source = SimpleNamespace(id=source_id, title="Hours", url=public_url)
+    chunk = SimpleNamespace(info_blob_id=source_id, text="Open today")
+    monkeypatch.setattr(
+        turn.service,
+        "_execute_turn",
+        AsyncMock(
+            return_value=(
+                SimpleNamespace(completion=provider),
+                SimpleNamespace(chunks=[chunk], info_blobs=[source]),
+            )
+        ),
+    )
+    stream = runtime.execute(
+        ConsultationRequest(assistant_id=specialist.id, question="Hours?")
+    )
+    assert (await anext(stream)).execution_model_id == specialist.completion_model.id
+    evidence = await anext(stream)
+    assert evidence.mcp_tool_references[0].meta["url"] == public_url
+    await stream.aclose()
+    provider.aclose.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -1111,6 +1192,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         version_state="current",
         text=evidence,
         title="IT policy",
+        url="https://example.org/it",
         score=1,
     )
     chunk = InfoBlobChunkInDBWithScore(
@@ -1246,6 +1328,8 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         assert clients[0].disconnect_task is not None
         saved = partial_save.call_args.kwargs["consultations"][0]
         assert saved.status == "cancelled"
+        assert saved.answer == saved.question == ""
+        assert not saved.references and not saved.tool_calls
         assert (saved.input_tokens, saved.output_tokens) == (40, 14)
         assert partial_save.call_args.kwargs["num_tokens_question"] == 20
         assert partial_save.call_args.kwargs["num_tokens_answer"] == 7
@@ -1280,6 +1364,8 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
     assert evidence in saved.answer
     assert len(saved.references) == 1
     assert saved.references[0].content == evidence
+    if knowledge_mode == "inject":
+        assert saved.references[0].meta["url"] == "https://example.org/it"
     skill_step = next(step for step in saved.tool_calls if step.server_name == "skills")
     assert skill_step.upload_free_reference_ids == ()
     knowledge_step = next(
@@ -1963,50 +2049,6 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         await asyncio.sleep(0.2)
     assert "".join(texts) == "One two three."
     turn.history.complete_question_with_answer.assert_awaited_once()
-
-
-async def test_widget_provider_rounds_share_admission_and_preserve_the_final_reserve(
-    monkeypatch,
-):
-    from eneo.tokens.token_utils import measure_provider_input_tokens
-    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
-
-    messages = [{"role": "user", "content": "Opening hours?"}]
-    measured = measure_provider_input_tokens(messages, [], "gpt-4").tokens
-    usage = SimpleNamespace(prompt_tokens=measured, completion_tokens=5)
-
-    async def fragments():
-        yield SimpleNamespace(usage=usage, choices=[])
-
-    provider = AsyncMock(
-        side_effect=[
-            RuntimeError("provider interruption"),
-            fragments(),
-            SimpleNamespace(usage=usage),
-        ]
-    )
-    monkeypatch.setattr(
-        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
-    )
-    tokens = WidgetQuestionTokens(1000)
-    budget = ExecutionBudget()
-    with tokens.bind(), budget.bind():
-        with pytest.raises(RuntimeError, match="provider interruption"):
-            await dispatch_completion(model="gpt-4", messages=messages, max_tokens=50)
-        with budget.child_scope():
-            stream = await dispatch_completion(
-                model="gpt-4", messages=messages, max_tokens=1000, stream=True
-            )
-            assert [chunk.usage async for chunk in stream] == [usage]
-        await dispatch_completion(model="gpt-4", messages=messages, max_tokens=1000)
-        assert (
-            provider.await_args_list[1].kwargs["max_tokens"] == 750 - 50 - 2 * measured
-        )
-        assert (
-            provider.await_args_list[2].kwargs["max_tokens"] == 1000 - 55 - 3 * measured
-        )
-        assert all(call.kwargs["num_retries"] == 0 for call in provider.await_args_list)
-    assert tokens.charge((2 * measured, 10), completed=True) == (3 * measured, 60)
 
 
 async def test_widget_without_orchestration_keeps_its_configured_output_limit(

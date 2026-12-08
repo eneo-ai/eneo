@@ -27113,6 +27113,13 @@ export interface components {
       /** @description Set when the widget follows a template. */
       template?: components["schemas"]["WidgetTemplateLinkPublic"] | null;
       /**
+       * Visitor Capabilities
+       * @description Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.
+       */
+      visitor_capabilities?: (
+        "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
+      )[];
+      /**
        * External Tools
        * @description The assistant’s enabled tools on external MCP servers.
        */

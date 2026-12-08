@@ -188,6 +188,7 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
     for assistant_id in space.assistant_ids:
         repo.target_spaces.setdefault(assistant_id, space.id)
     return WidgetService(
+        rerank_service=AsyncMock(),
         user=user,
         repo=repo,
         template_repo=template_repo or _InMemoryTemplateRepo(),
@@ -201,7 +202,14 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
 
 @pytest.fixture
 def assistant():
-    return SimpleNamespace(id=uuid4(), published=True, mcp_servers=[])
+    return SimpleNamespace(
+        id=uuid4(),
+        published=True,
+        orchestrates=False,
+        enabled_capabilities=[],
+        completion_model=SimpleNamespace(supports_tool_calling=True),
+        mcp_servers=[],
+    )
 
 
 async def test_create_requires_widgets_permission_and_space_edit_rights(assistant):
@@ -1066,6 +1074,37 @@ async def _activatable(service, space, assistant):
             revision=view.widget.revision, allowed_origins=["https://www.kommun.se"]
         ),
     )
+
+
+async def test_widget_activation_and_visitor_view_follow_the_available_specialists(
+    assistant,
+):
+    child = SimpleNamespace(
+        id=uuid4(),
+        published=False,
+        completion_model=assistant.completion_model,
+        enabled_capabilities=["web_search"],
+        mcp_servers=[_external_server("Office", ["search"])],
+        rerank_model_id=uuid4(),
+    )
+    assistant.specialist_ids = {child.id}
+    assistant.orchestrates = True
+    space, _ = _space(uuid4(), assistant)
+    space.assistants = [assistant, child]
+    space.enabled_capabilities = ["web_search"]
+    admin = _service(_user(Permission.ADMIN, Permission.WIDGETS), space)
+    view = await _activatable(admin, space, assistant)
+    assert "no_available_specialists" in view.activation_blockers
+    assert not view.external_tools and not view.visitor_capabilities
+    child.published = True
+    admin.rerank_service.selectable.return_value = False
+    with pytest.raises(WidgetServingBlockedError):
+        await admin.activate_widget(view.widget.id)
+    admin.rerank_service.selectable.return_value = True
+    live = await admin.activate_widget(view.widget.id)
+    assert not live.activation_blockers
+    assert [tool.name for tool in live.external_tools] == ["Office"]
+    assert live.visitor_capabilities == ["web_search"]
 
 
 async def test_activation_lists_the_enabled_external_tools(assistant):

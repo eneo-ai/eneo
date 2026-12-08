@@ -50,6 +50,7 @@ class WidgetAssembler:
             show_tool_activity=widget.show_tool_activity,
             show_specialist_answers=widget.show_specialist_answers,
             specialists_enabled=widget.specialists_enabled,
+            visitor_capabilities=view.visitor_capabilities,
             activation_blockers=list(view.activation_blockers),
             template=template,
             external_tools=[

@@ -33,10 +33,10 @@ export function describeWidgetError(error: unknown): string {
         : m.widget_error_rate_limited();
     case "budget_exhausted":
       return m.widget_error_budget();
-    case "widget_not_active":
-    case "rate_limit_unavailable":
     case "no_available_specialists":
       return m.widget_error_specialists_unavailable();
+    case "widget_not_active":
+    case "rate_limit_unavailable":
     case "answer_unavailable":
       return m.widget_error_unavailable();
     case "session_turns_exceeded":

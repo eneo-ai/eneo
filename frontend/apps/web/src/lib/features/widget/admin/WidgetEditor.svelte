@@ -218,7 +218,6 @@
   });
 
   const blockers = $derived(current.activation_blockers ?? []);
-  const VISITOR_CAPABILITIES: ReadonlySet<string> = new Set(["web_search"]);
   const visitorServers = $derived(current.external_tools ?? []);
   const externalToolsAllowed = $derived(!blockers.includes("external_tools_not_allowed"));
   const reachableServers = $derived(externalToolsAllowed ? visitorServers : []);
@@ -226,9 +225,9 @@
   // active widget detaching is an admin's call (the API refuses editors too).
   const detachLocked = $derived(current.status === "active" && !isAdmin);
   const visitorCapabilities = $derived(
-    (assistant.enabled_capabilities ?? [])
-      .filter((purpose) => VISITOR_CAPABILITIES.has(purpose))
-      .map((purpose) => getCapability(purpose)?.label() ?? purpose)
+    (current.visitor_capabilities ?? []).map(
+      (purpose) => getCapability(purpose)?.label() ?? purpose
+    )
   );
   const showPreview = $derived(tab.value === "content" || tab.value === "appearance");
 </script>

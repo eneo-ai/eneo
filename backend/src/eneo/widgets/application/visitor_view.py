@@ -279,7 +279,7 @@ class VisitorView:
         for item in consultations:
             # Show finished answers as they arrive. Partial markup and private
             # parent-to-specialist questions never reach the visitor stream.
-            if not item.answer or item.status not in ("complete", "incomplete"):
+            if not item.answer or item.status != "complete":
                 continue
             sources: list[WidgetSpecialistSource] = []
             if self.widget.show_sources:
