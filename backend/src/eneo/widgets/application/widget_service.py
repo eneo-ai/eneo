@@ -53,7 +53,6 @@ from eneo.widgets.domain.widget_template_repo import WidgetTemplateRepo
 if TYPE_CHECKING:
     from eneo.actors.actor_manager import ActorManager
     from eneo.assistants.assistant import Assistant
-    from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
     from eneo.spaces.space import Space
     from eneo.spaces.space_repo import SpaceRepository
     from eneo.spaces.space_service import SpaceService
@@ -240,7 +239,10 @@ class WidgetService:
 
     @staticmethod
     def _external_tools(
-        space: "Space", target: Optional["Assistant"]
+        space: "Space",
+        target: Optional["Assistant"],
+        *,
+        include_specialists: bool = False,
     ) -> list[ExternalToolServer]:
         """The target's MCP servers outside Eneo that a visitor turn reaches.
 
@@ -253,19 +255,36 @@ class WidgetService:
         """
         if target is None:
             return []
-        attached: Sequence["MCPServer"] = target.mcp_servers
-        servers = general_servers_for_space(attached, space.security_classification)
-        external: list[ExternalToolServer] = []
-        for server in servers:
-            tools = [
-                ExternalTool(tool.id, tool.display_name or tool.title or tool.name)
-                for tool in external_tools_for_widget(server)
-            ]
-            if not tools:
-                continue
-            tools.sort(key=lambda tool: tool.name.casefold())
-            external.append(ExternalToolServer(server.id, server.name, tools))
-        return sorted(external, key=lambda server: server.name.casefold())
+        assistants = [target]
+        if include_specialists:
+            assistants.extend(
+                child
+                for child in space.assistants
+                if child.id in target.specialist_ids and child.published
+            )
+        # Different assistants can enable different tools on the same server.
+        selections: dict[UUID, dict[UUID, ExternalTool]] = {}
+        names: dict[UUID, str] = {}
+        for assistant in assistants:
+            for server in general_servers_for_space(
+                assistant.mcp_servers, space.security_classification
+            ):
+                tools = external_tools_for_widget(server)
+                if tools:
+                    names[server.id] = server.name
+                    selected = selections.setdefault(server.id, {})
+                    for tool in tools:
+                        selected[tool.id] = ExternalTool(
+                            tool.id, tool.display_name or tool.title or tool.name
+                        )
+        return [
+            ExternalToolServer(
+                id,
+                names[id],
+                sorted(selections[id].values(), key=lambda tool: tool.name.casefold()),
+            )
+            for id in sorted(selections, key=lambda id: names[id].casefold())
+        ]
 
     def _activation_blockers(
         self,
@@ -276,7 +295,7 @@ class WidgetService:
     ) -> list[str]:
         target = self._target(space, widget)
         if external is None:
-            external = self._external_tools(space, target)
+            external = self._external_tools(space, target, include_specialists=True)
         blockers = widget.activation_blockers(
             target_published=target is not None and bool(target.published)
         )
@@ -305,7 +324,12 @@ class WidgetService:
         *,
         previous: Optional[Widget] = None,
     ) -> WidgetView:
-        external = self._external_tools(space, self._target(space, widget))
+        external = self._external_tools(
+            space,
+            self._target(space, widget),
+            include_specialists=widget.specialists_enabled
+            or widget.status != WidgetStatus.ACTIVE,
+        )
         blockers = self._activation_blockers(space, widget, external=external)
         blockers.extend(self.get_policy().violations(widget))
         return WidgetView(

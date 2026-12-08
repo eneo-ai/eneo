@@ -48,6 +48,8 @@ class WidgetAssembler:
             bot_protection=widget.bot_protection,
             show_sources=widget.show_sources,
             show_tool_activity=widget.show_tool_activity,
+            show_specialist_answers=widget.show_specialist_answers,
+            specialists_enabled=widget.specialists_enabled,
             activation_blockers=list(view.activation_blockers),
             template=template,
             external_tools=[

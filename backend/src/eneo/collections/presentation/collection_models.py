@@ -42,5 +42,9 @@ class CollectionPublic(ResourcePermissionsMixin, BaseResponse):
         )
 
 
+class CollectionDetailsPublic(CollectionPublic):
+    serves_active_widget: bool = False
+
+
 class CollectionUpdate(BaseModel):
     name: str

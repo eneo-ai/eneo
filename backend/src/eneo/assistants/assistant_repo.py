@@ -893,13 +893,15 @@ class AssistantRepository:
         return inputs
 
     async def lock(self, assistant_id: UUID, space_id: UUID) -> None:
+        # Configuration writers exclude each other without blocking on the KEY SHARE
+        # held by an in-flight question referencing this assistant. Its ID is immutable.
         record = await self.session.scalar(
             sa.select(Assistants.id)
             .where(
                 Assistants.id == assistant_id,
                 Assistants.space_id == space_id,
             )
-            .with_for_update()
+            .with_for_update(key_share=True)  # PostgreSQL FOR NO KEY UPDATE
         )
         if record is None:
             raise NotFoundException("Assistant not found")

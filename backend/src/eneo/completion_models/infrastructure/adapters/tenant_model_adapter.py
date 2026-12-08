@@ -98,6 +98,9 @@ from eneo.model_providers.infrastructure.tenant_model_credential_resolver import
 )
 from eneo.observability.error_log import log_error
 from eneo.tokens.token_utils import count_tokens, measure_provider_input_tokens
+from eneo.widgets.application.widget_question_tokens import (
+    current_widget_question_tokens,
+)
 
 logger = get_logger(__name__)
 
@@ -542,7 +545,57 @@ async def _acompletion_call(**kwargs: Any) -> Any:
         )
         budget.reserve_model_request(len(payload.encode("utf-8")))
     kwargs.setdefault("timeout", get_settings().completion_request_timeout_seconds)
-    return await litellm_transport.acompletion(**kwargs)
+    question = current_widget_question_tokens()
+    # A standalone assistant and a widget activated before packages keep their
+    # existing provider settings. Only an orchestrated widget turn has both scopes.
+    if question is None or budget is None:
+        return await litellm_transport.acompletion(**kwargs)
+
+    prompt = measure_provider_input_tokens(
+        kwargs["messages"], kwargs.get("tools") or [], kwargs["model"]
+    ).tokens
+    output_param = (
+        "max_completion_tokens"
+        if kwargs.get("max_completion_tokens") is not None
+        else "max_tokens"
+    )
+    maximum = kwargs.get(output_param) or 4096
+    call = question.admit(prompt, maximum, specialist=budget.child_active)
+    kwargs[output_param] = call.output_tokens
+    # Each retry must pass admission. The selected output limit must reach the provider.
+    kwargs["num_retries"] = 0
+    kwargs["allowed_openai_params"] = [
+        *(kwargs.get("allowed_openai_params") or []),
+        output_param,
+    ]
+    response = await litellm_transport.acompletion(**kwargs)
+    if not kwargs.get("stream"):
+        usage = getattr(response, "usage", None)
+        call.finish(
+            getattr(usage, "prompt_tokens", None),
+            getattr(usage, "completion_tokens", None),
+        )
+        return response
+
+    async def metered_stream() -> AsyncIterator[_LiteLLMStreamChunk]:
+        prompt_tokens: int | None = None
+        output_tokens: int | None = None
+        try:
+            async for chunk in response:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    if usage.prompt_tokens is not None:
+                        prompt_tokens = (prompt_tokens or 0) + usage.prompt_tokens
+                    if usage.completion_tokens is not None:
+                        output_tokens = (output_tokens or 0) + usage.completion_tokens
+                yield chunk
+            call.finish(prompt_tokens, output_tokens)
+        finally:
+            close = getattr(response, "aclose", None)
+            if close is not None:
+                await close()
+
+    return metered_stream()
 
 
 def _tool_request_message(

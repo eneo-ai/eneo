@@ -115,3 +115,97 @@ async def test_someone_who_cannot_read_the_assistant_learns_nothing(
     resp = await _status(client, outsider_token, active_widget["target_id"])
     assert resp.status_code in (403, 404), resp.text
     assert "serves_active_widget" not in resp.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_two_widgets_warn_the_specialist_and_its_collection_until_both_pause(
+    client, db_container, admin_token, active_widget
+):
+    """The editor can see exposure without being able to administer either widget."""
+    space = active_widget["space_id"]
+    headers = _auth(admin_token)
+    apps = f"/api/v1/spaces/{space}/applications/assistants/"
+    child = (
+        await client.post(apps, json={"name": "Policy specialist"}, headers=headers)
+    ).json()["id"]
+    collection = (
+        await client.post(
+            f"/api/v1/spaces/{space}/knowledge/groups/",
+            json={"name": "Policy notes"},
+            headers=headers,
+        )
+    ).json()["id"]
+    updated = await client.post(
+        f"/api/v1/assistants/{child}/",
+        json={"groups": [{"id": collection}]},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+    second_root = (
+        await client.post(apps, json={"name": "Second assistant"}, headers=headers)
+    ).json()["id"]
+    for root in (active_widget["target_id"], second_root):
+        updated = await client.post(
+            f"/api/v1/assistants/{root}/",
+            json={
+                "specialists": [{"id": child, "user_description": "Policy questions"}]
+            },
+            headers=headers,
+        )
+        assert updated.status_code == 200, updated.text
+    await client.post(
+        f"/api/v1/assistants/{second_root}/publish/",
+        params={"published": "true"},
+        headers=headers,
+    )
+    second = (
+        await client.post(
+            f"/api/v1/spaces/{space}/widgets/",
+            json={"target_id": second_root, "name": "Second widget"},
+            headers=headers,
+        )
+    ).json()
+    configured = await client.patch(
+        f"/api/v1/widgets/{second['id']}/",
+        json={
+            "revision": second["revision"],
+            "allowed_origins": ["https://example.org"],
+        },
+        headers=headers,
+    )
+    assert configured.status_code == 200, configured.text
+    activated = await client.post(
+        f"/api/v1/widgets/{second['id']}/activate/", headers=headers
+    )
+    assert activated.status_code == 200, activated.text
+
+    editor_id, editor = await _user_token(
+        db_container, [Permission.ASSISTANTS, Permission.COLLECTIONS]
+    )
+    added = await client.post(
+        f"/api/v1/spaces/{space}/members/",
+        json={"id": editor_id, "role": "editor"},
+        headers=headers,
+    )
+    assert added.status_code == 200, added.text
+    assert (
+        await client.get(f"/api/v1/spaces/{space}/widgets/", headers=_auth(editor))
+    ).status_code == 403
+    for paused, expected in (
+        (None, True),
+        (active_widget["id"], True),
+        (second["id"], False),
+    ):
+        if paused:
+            assert (
+                await client.post(f"/api/v1/widgets/{paused}/pause/", headers=headers)
+            ).status_code == 200
+        assert (await _status(client, editor, child)).json() == {
+            "serves_active_widget": expected
+        }
+        detail = await client.get(
+            f"/api/v1/groups/{collection}/", headers=_auth(editor)
+        )
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["serves_active_widget"] is expected

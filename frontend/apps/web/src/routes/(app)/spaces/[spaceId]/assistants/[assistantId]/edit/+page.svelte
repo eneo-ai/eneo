@@ -216,6 +216,11 @@
 
   <Page.Main>
     <Settings.Page>
+      {#if data.servesActiveWidget}
+        <WidgetPublishedNotice
+          href={hasPermission(data.user)("admin") ? localizeHref("/admin/widgets") : undefined}
+        />
+      {/if}
       <Settings.Group title={m.general()}>
         <Settings.Row
           title={m.name()}
@@ -489,17 +494,7 @@
       </Settings.Group>
 
       <Settings.Group title={m.tools()}>
-        {#if data.servesActiveWidget}
-          <WidgetPublishedNotice
-            href={hasPermission(data.user)("widgets")
-              ? localizeHref(
-                  `/spaces/${$currentSpace.routeId}/assistants/${data.assistant.id}/widget`
-                )
-              : hasPermission(data.user)("admin")
-                ? localizeHref("/admin/widgets")
-                : undefined}
-          />
-        {:else}
+        {#if !data.servesActiveWidget}
           <p class="text-secondary text-sm">
             {#if data.servesActiveWidget === null}{m.widget_admin_assistant_status_unknown()}{/if}
             {m.widget_admin_assistant_notice_conditional()}

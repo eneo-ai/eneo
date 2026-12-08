@@ -120,6 +120,8 @@ class WidgetPublic(BaseModel):
     bot_protection: BotProtection
     show_sources: bool
     show_tool_activity: bool
+    show_specialist_answers: bool = False
+    specialists_enabled: bool = False
     activation_blockers: list[str] = Field(
         description="Empty when the widget can be activated as configured."
     )
