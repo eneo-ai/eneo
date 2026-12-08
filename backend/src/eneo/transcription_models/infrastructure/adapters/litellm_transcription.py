@@ -1,8 +1,6 @@
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
-import litellm
 from openai import AsyncOpenAI
 from tenacity import (
     retry,
@@ -75,23 +73,6 @@ class LiteLLMTranscriptionAdapter:
         """Mask API key for safe logging."""
         return f"...{api_key[-4:]}" if len(api_key) > 4 else "***"
 
-    def _client_with_headers(
-        self, kwargs: dict[str, Any], headers: dict[str, str]
-    ) -> AsyncOpenAI:
-        """The client LiteLLM would build for this route, with ``headers`` on
-        every request. It follows no redirect, so they reach no other host."""
-        _, _, api_key, api_base = litellm.get_llm_provider(
-            model=self.litellm_model,
-            api_base=kwargs.get("api_base"),
-            api_key=kwargs.get("api_key"),
-        )
-        return AsyncOpenAI(
-            api_key=api_key,
-            base_url=api_base,
-            default_headers=headers,
-            http_client=httpx.AsyncClient(follow_redirects=False),
-        )
-
     def _prepare_kwargs(self) -> dict[str, Any]:
         """
         Prepare kwargs for LiteLLM transcription call with credentials.
@@ -103,7 +84,9 @@ class LiteLLMTranscriptionAdapter:
             # LiteLLM's OpenAI-compatible transcription route drops
             # extra_headers (transport-capture tests pin this), so they are
             # sent by a client of our own.
-            kwargs["client"] = self._client_with_headers(kwargs, headers)
+            kwargs["client"] = litellm_transport.openai_client_without_redirects(
+                self.litellm_model, kwargs, headers
+            )
 
         api_key = kwargs.get("api_key")
         if isinstance(api_key, str):

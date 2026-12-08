@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import re
 import socket
 from dataclasses import dataclass
@@ -236,6 +237,37 @@ async def aimage_generation(**kwargs: Any) -> Any:
 async def aimage_edit(**kwargs: Any) -> Any:
     call = cast(Callable[..., Any], getattr(litellm, "aimage_edit"))
     return await call(**kwargs)
+
+
+def client_without_redirects(provider_type: str) -> Any:
+    """LiteLLM's cached HTTP client for the provider, except that it follows
+    no redirect."""
+    handlers = importlib.import_module("litellm.llms.custom_httpx.http_handler")
+    return handlers.get_async_httpx_client(
+        llm_provider=provider_type, params={"follow_redirects": False}
+    )
+
+
+def openai_client_without_redirects(
+    route: str, kwargs: dict[str, Any], headers: dict[str, str] | None = None
+) -> openai.AsyncOpenAI:
+    """The client LiteLLM would build where it calls through the OpenAI SDK,
+    except that it follows no redirect. ``headers`` go on every request. The
+    caller closes it."""
+    handlers = importlib.import_module("litellm.llms.custom_httpx.http_handler")
+    _, _, api_key, api_base = litellm.get_llm_provider(
+        model=route,
+        api_base=kwargs.get("api_base"),
+        api_key=kwargs.get("api_key"),
+    )
+    return openai.AsyncOpenAI(
+        api_key=api_key,
+        base_url=api_base,
+        default_headers=headers,
+        http_client=httpx.AsyncClient(
+            verify=handlers.get_ssl_configuration(), follow_redirects=False
+        ),
+    )
 
 
 # LiteLLM's pre-call refusal ("Setting `response_format` is not supported by

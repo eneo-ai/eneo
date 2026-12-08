@@ -25,6 +25,7 @@ from eneo.integration.domain.entities.integration_knowledge import (
     IntegrationKnowledge,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import error_facts
 from eneo.tokens.token_utils import count_tokens
 from eneo.users.user import UserInDB
 
@@ -313,9 +314,15 @@ class Datastore:
                 raise ValueError(
                     f"reranker returned {len(scores)} scores for {len(candidates)} candidates"
                 )
-        except Exception:
-            logger.exception(
-                f"Rerank model {spec.model_name} failed; using vector order"
+        except Exception as exc:
+            # A provider's error can quote a header it rejected.
+            facts = error_facts(exc)
+            logger.error(
+                "Rerank model %s failed; using vector order: %s (status %s)",
+                spec.model_name,
+                facts["error_type"],
+                facts["error_status"],
+                extra=facts,
             )
             return None
         rescored = [
