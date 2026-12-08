@@ -134,6 +134,21 @@ function leavingAsks(): boolean {
 }
 
 describe("WidgetEditor", () => {
+  test("the specialist answer switch starts off and saves independently", async () => {
+    const { update } = renderEditor(widget());
+    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_content/ }));
+    const toggle = page.getByRole("switch", { name: "widget_admin_show_specialist_answers" });
+    await expect.element(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({ show_specialist_answers: true })
+        })
+      )
+    );
+  });
+
   test("an edit made while the widget pauses is saved with the revision the pause returned", async () => {
     const current = widget({ revision: 3 });
     let finishPause!: (paused: Widget) => void;

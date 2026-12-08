@@ -664,14 +664,12 @@ async def test_only_editor_can_start_and_continue_a_draft_test(
     turn.history.create_question_placeholder.assert_not_awaited()
 
 
-async def test_a_widget_visitor_is_answered_by_the_assistant_alone(
+async def test_a_widget_without_package_activation_is_answered_by_its_target_alone(
     turn: TurnFixture,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Each consultation is authorized against the asker's user row, which a
-    widget visitor does not have; the widget's assistant answers without its
-    specialists instead of failing."""
+    """Previously approved widgets keep their original deployment scope."""
     from eneo.actors import ActorFactory, ActorManager
     from eneo.widgets.application.visitor_user import build_visitor_user
     from eneo.widgets.domain.widget import Widget
@@ -1919,3 +1917,67 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         await asyncio.sleep(0.2)
     assert "".join(texts) == "One two three."
     turn.history.complete_question_with_answer.assert_awaited_once()
+
+
+async def test_widget_provider_rounds_share_admission_and_preserve_the_final_reserve(
+    monkeypatch,
+):
+    from eneo.tokens.token_utils import measure_provider_input_tokens
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    measured = measure_provider_input_tokens(messages, [], "gpt-4").tokens
+    usage = SimpleNamespace(prompt_tokens=measured, completion_tokens=5)
+
+    async def fragments():
+        yield SimpleNamespace(usage=usage, choices=[])
+
+    provider = AsyncMock(
+        side_effect=[
+            RuntimeError("provider interruption"),
+            fragments(),
+            SimpleNamespace(usage=usage),
+        ]
+    )
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+    tokens = WidgetQuestionTokens(1000)
+    budget = ExecutionBudget()
+    with tokens.bind(), budget.bind():
+        with pytest.raises(RuntimeError, match="provider interruption"):
+            await dispatch_completion(model="gpt-4", messages=messages, max_tokens=50)
+        with budget.child_scope():
+            stream = await dispatch_completion(
+                model="gpt-4", messages=messages, max_tokens=1000, stream=True
+            )
+            assert [chunk.usage async for chunk in stream] == [usage]
+        await dispatch_completion(model="gpt-4", messages=messages, max_tokens=1000)
+        assert (
+            provider.await_args_list[1].kwargs["max_tokens"] == 750 - 50 - 2 * measured
+        )
+        assert (
+            provider.await_args_list[2].kwargs["max_tokens"] == 1000 - 55 - 3 * measured
+        )
+        assert all(call.kwargs["num_retries"] == 0 for call in provider.await_args_list)
+    assert tokens.charge((2 * measured, 10), completed=True) == (3 * measured, 60)
+
+
+async def test_widget_without_orchestration_keeps_its_configured_output_limit(
+    monkeypatch,
+):
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    provider = AsyncMock(return_value=response("Hello"))
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind():
+        await dispatch_completion(
+            model="gpt-4",
+            messages=[{"role": "user", "content": "Hello"}],
+            max_tokens=2000,
+        )
+    assert provider.await_args.kwargs["max_tokens"] == 2000
+    assert tokens.calls == []

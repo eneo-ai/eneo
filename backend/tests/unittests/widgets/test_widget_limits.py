@@ -350,3 +350,23 @@ async def test_the_turn_hold_follows_the_limiter_fail_policy():
     assert await opened.hold_turn(widget, uuid4()) is None
     await opened.release_turn(widget, uuid4(), None)
     await opened.release_turn(widget, uuid4(), "abc")
+
+
+def test_model_admission_reserves_the_final_answer_and_charges_an_interrupted_retry():
+    from eneo.completion_models.domain.execution_budget import ExecutionLimitReached
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    tokens = WidgetQuestionTokens(1000)
+    tokens.admit(100, 200, specialist=False).finish(95, 55)
+    interrupted = tokens.admit(100, 200, specialist=True)
+    assert not interrupted.finished
+    retried = tokens.admit(100, 500, specialist=True)
+    assert retried.output_tokens == 200
+    with pytest.raises(ExecutionLimitReached):
+        tokens.admit(1, 1, specialist=True)
+    retried.finish(100, 60)
+    final = tokens.admit(100, 1000, specialist=False)
+    assert final.output_tokens == 290
+    final.finish(100, 50)
+    assert tokens.charge((295, 165), completed=True) == (395, 365)
+    assert tokens.charge((0, 0), completed=False) == (395, 365)

@@ -115,6 +115,14 @@ class WidgetProtectionUnavailableError(WidgetPublicError):
         )
 
 
+class WidgetSpecialistsUnavailableError(WidgetPublicError):
+    status_code = 503
+    code = "no_available_specialists"
+
+    def __init__(self) -> None:
+        super().__init__("The assistant's specialists are currently unavailable.")
+
+
 class WidgetAnswerUnavailableError(WidgetPublicError):
     """The assistant could not answer; the visitor learns no more than that.
 

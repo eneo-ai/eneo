@@ -9,7 +9,9 @@ and feedback) runs for real against PostgreSQL.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from hashlib import sha256
 from types import SimpleNamespace
 from typing import Any
@@ -139,6 +141,8 @@ class _Pipeline:
         self.proxies: list[tuple[list[Any], dict[str, str]]] = []
         # Replaces the model's canned stream when a test sets it.
         self.stream: list[Completion] | None = None
+        self.specialist_id: str | None = None
+        self.before_follow_up: Callable[[], Awaitable[None]] | None = None
 
 
 @pytest.fixture
@@ -295,6 +299,33 @@ async def visitor_pipeline(
             return object()
 
         async def iterate_stream(self, **kwargs):
+            if seen.specialist_id is not None:
+                from eneo.assistants.delegation import current_assistant_delegation
+
+                delegation = current_assistant_delegation()
+                if delegation is not None:
+                    for call_id in ("first", "follow-up"):
+                        if call_id == "follow-up" and seen.before_follow_up is not None:
+                            async with asyncio.timeout(8):
+                                await seen.before_follow_up()
+                        arguments = json.dumps(
+                            {
+                                "assistant_id": seen.specialist_id,
+                                "question": "private handoff",
+                                "attachment_ids": [],
+                            }
+                        )
+                        async for event in delegation.call(
+                            call_id=call_id, arguments=arguments
+                        ):
+                            yield event
+                    yield Completion(text="Combined public answer")
+                else:
+                    yield Completion(text="Published specialist answer")
+                yield Completion(
+                    stop=True, usage=TokenUsage(prompt_tokens=30, completion_tokens=7)
+                )
+                return
             if seen.stream is not None:
                 for chunk in seen.stream:
                     yield chunk
@@ -829,3 +860,181 @@ async def test_an_oversized_open_with_tool_attachment_refuses_the_visitor_turn(
     assert resp.json()["detail"]["code"] == "answer_unavailable"
     assert seen.completion_kwargs == []
     assert await question_rows() == before
+
+
+@pytest.fixture
+async def package_specialist(client, admin_token, active_widget, visitor_pipeline):
+    headers = _auth(admin_token)
+    root = active_widget["target_id"]
+    response = await client.post(
+        f"/api/v1/spaces/{active_widget['space_id']}/applications/assistants/",
+        json={"name": "Library specialist"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    child = response.json()["id"]
+    published = await client.post(
+        f"/api/v1/assistants/{child}/publish/",
+        params={"published": "true"},
+        headers=headers,
+    )
+    assert published.status_code == 200, published.text
+    linked = await client.post(
+        f"/api/v1/assistants/{root}/",
+        json={"specialists": [{"id": child, "user_description": "Library questions"}]},
+        headers=headers,
+    )
+    assert linked.status_code == 200, linked.text
+    visitor_pipeline["seen"].specialist_id = child
+    return child
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_widget_consults_a_live_package_and_charges_one_message(
+    client, admin_token, active_widget, package_specialist
+):
+    """Two handoffs share one visitor receipt and the same safe history view."""
+    headers = _auth(admin_token)
+    public = active_widget["public_id"]
+    widget_id = active_widget["id"]
+    child = package_specialist
+    await _set_visibility(client, admin_token, widget_id, show_specialist_answers=True)
+    token = await _mint(client, public)
+    events = await _ask(client, public, token)
+    answers = [
+        a
+        for kind, data in events
+        if kind == "widget_specialist_answer"
+        for a in data["widget_specialist_answers"]
+    ]
+    assert [a["answer"] for a in answers] == ["Published specialist answer"] * 2, events
+    assert "private handoff" not in json.dumps(events) and child not in json.dumps(
+        events
+    )
+    session_id = events[0][1]["session_id"]
+    history = f"/api/v1/widgets/{public}/sessions/{session_id}/"
+    restored = await client.get(history, headers=_auth(token))
+    assert restored.status_code == 200, restored.text
+    [message] = restored.json()["messages"]
+    assert message["widget_specialist_answers"] == answers
+    assert message["consultations"] == []
+    usage = (
+        await client.get(f"/api/v1/widgets/{widget_id}/usage/", headers=headers)
+    ).json()
+    assert usage["budget_used_today"] == 3 * (30 + 7), usage
+    assert sum(day["questions"] for day in usage["days"]) == 1, usage
+
+    await _set_visibility(client, admin_token, widget_id, show_specialist_answers=False)
+    hidden = await client.get(history, headers=_auth(token))
+    assert hidden.json()["messages"][0]["widget_specialist_answers"] == []
+    removed = await client.post(
+        f"/api/v1/assistants/{child}/publish/",
+        params={"published": "false"},
+        headers=headers,
+    )
+    assert removed.status_code == 200, removed.text
+    follow_up = await client.post(
+        f"/api/v1/widgets/{public}/ask/",
+        json={"question": "Again?", "session_id": session_id},
+        headers=_auth(token),
+    )
+    assert (
+        follow_up.status_code == 503 and "no_available_specialists" in follow_up.text
+    ), follow_up.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["pause", "unpublish", "unlink"])
+async def test_live_widget_change_between_consultations_stops_the_next_call(
+    client, admin_token, active_widget, visitor_pipeline, package_specialist, operation
+):
+    headers = _auth(admin_token)
+    public = active_widget["public_id"]
+    widget = active_widget["id"]
+    await _set_visibility(client, admin_token, widget, show_specialist_answers=True)
+    changes: list[int] = []
+
+    async def revoke():
+        if operation == "pause":
+            result = await client.post(
+                f"/api/v1/widgets/{widget}/pause/", headers=headers
+            )
+        elif operation == "unpublish":
+            result = await client.post(
+                f"/api/v1/assistants/{package_specialist}/publish/",
+                params={"published": "false"},
+                headers=headers,
+            )
+        else:
+            result = await client.post(
+                f"/api/v1/assistants/{active_widget['target_id']}/",
+                json={"specialists": []},
+                headers=headers,
+            )
+        changes.append(result.status_code)
+        assert result.status_code == 200, result.text
+
+    visitor_pipeline["seen"].before_follow_up = revoke
+    events = await _ask(client, public, await _mint(client, public))
+    assert changes == [200], events
+    assert [
+        a["ordinal"]
+        for kind, data in events
+        if kind == "widget_specialist_answer"
+        for a in data["widget_specialist_answers"]
+    ] == [1], events
+    assert (
+        len(visitor_pipeline["seen"].completion_kwargs) == 2
+    )  # Parent and first specialist.
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_specialists_external_tools_follow_the_widget_policy(
+    client, admin_token, active_widget, visitor_pipeline, package_specialist
+):
+    headers = _auth(admin_token)
+    root = UUID(active_widget["target_id"])
+    server = visitor_pipeline["casefiles_id"]
+    child = UUID(package_specialist)
+    async with sessionmanager.session() as db, db.begin():
+        await db.execute(
+            sa.update(AssistantMCPServers)
+            .where(
+                AssistantMCPServers.assistant_id == root,
+                AssistantMCPServers.mcp_server_id == server,
+            )
+            .values(assistant_id=child)
+        )
+        await db.execute(
+            sa.update(AssistantMCPServerTools)
+            .where(
+                AssistantMCPServerTools.assistant_id == root,
+                AssistantMCPServerTools.mcp_server_tool_id
+                == visitor_pipeline["casefiles_tool_id"],
+            )
+            .values(assistant_id=child)
+        )
+    widget = await client.get(
+        f"/api/v1/widgets/{active_widget['id']}/", headers=headers
+    )
+    assert server in {UUID(s["id"]) for s in widget.json()["external_tools"]}
+    token = await _mint(client, active_widget["public_id"])
+    for allowed in (True, False):
+        policy = await client.patch(
+            "/api/v1/admin/widget-policy/",
+            json={"allow_external_tools": allowed},
+            headers=headers,
+        )
+        assert policy.status_code == 200
+        seen = visitor_pipeline["seen"]
+        seen.proxies.clear()
+        await _ask(client, active_widget["public_id"], token)
+        with_external = [
+            servers
+            for servers, _ in seen.proxies
+            if any(s.id == server for s in servers)
+        ]
+        assert len(with_external) == (2 if allowed else 0)

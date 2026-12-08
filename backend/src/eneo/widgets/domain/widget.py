@@ -385,6 +385,7 @@ class WidgetUpdate(BaseModel):
     bot_protection: BotProtection | SkipJsonSchema[None] = None
     show_sources: bool | SkipJsonSchema[None] = None
     show_tool_activity: bool | SkipJsonSchema[None] = None
+    show_specialist_answers: bool | SkipJsonSchema[None] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -440,6 +441,8 @@ class Widget(BaseModel):
     # Tools always run; this only decides whether visitors see which tools
     # and MCP servers the answer used.
     show_tool_activity: bool = True
+    show_specialist_answers: bool = False
+    specialists_enabled: bool = False
     # The template this widget follows; None for a stand-alone widget. Only
     # the link/detach commands change it, never a plain update.
     template_id: Optional[UUID] = None
@@ -557,6 +560,12 @@ class Widget(BaseModel):
         self.activated_by_user_id = by
         self.paused_at = None
         self.status = WidgetStatus.ACTIVE
+        self.specialists_enabled = True
+
+    def can_consult_specialists(self, *, preview: bool) -> bool:
+        return (self.status == WidgetStatus.ACTIVE and self.specialists_enabled) or (
+            self.status == WidgetStatus.DRAFT and preview
+        )
 
     def pause(self, *, now: Optional[datetime] = None) -> None:
         if self.status != WidgetStatus.ACTIVE:
@@ -590,6 +599,7 @@ class Widget(BaseModel):
             "bot_protection",
             "show_sources",
             "show_tool_activity",
+            "show_specialist_answers",
         }
         unknown = set(changes) - editable
         if unknown:

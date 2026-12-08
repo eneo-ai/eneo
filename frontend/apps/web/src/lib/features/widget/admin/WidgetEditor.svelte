@@ -390,6 +390,23 @@
                     onCheckedChange={(checked) => autosave.patch({ show_tool_activity: checked })}
                   />
                 </Field.Field>
+                <Field.Field orientation="horizontal" class="sm:col-span-2">
+                  <Field.Content>
+                    <Field.Label for="widget-show-specialist-answers"
+                      >{m.widget_admin_show_specialist_answers()}</Field.Label
+                    >
+                    <Field.Description id="widget-show-specialist-answers-help"
+                      >{m.widget_admin_show_specialist_answers_description()}</Field.Description
+                    >
+                  </Field.Content>
+                  <Switch
+                    id="widget-show-specialist-answers"
+                    aria-describedby="widget-show-specialist-answers-help"
+                    checked={current.show_specialist_answers ?? false}
+                    onCheckedChange={(checked) =>
+                      autosave.patch({ show_specialist_answers: checked })}
+                  />
+                </Field.Field>
               </Field.Group>
             </Card.Content>
           </Card.Root>
@@ -596,6 +613,11 @@
                     <li class="text-secondary">{m.widget_admin_visitor_access_hidden()}</li>
                   {/if}
                 </ul>
+                <p class="text-secondary text-sm">
+                  {current.status === "active" && !current.specialists_enabled
+                    ? m.widget_specialists_legacy_activation()
+                    : m.widget_admin_visitor_access_specialists()}
+                </p>
                 <p class="text-secondary text-sm">{m.widget_admin_visitor_access_never()}</p>
               </section>
             </Card.Content>

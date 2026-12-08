@@ -18,6 +18,7 @@ from eneo.authentication.endpoint_access import (
     endpoint_access,
 )
 from eneo.collections.presentation.collection_models import (
+    CollectionDetailsPublic,
     CollectionPublic,
     CollectionUpdate,
 )
@@ -77,7 +78,7 @@ async def get_groups(
 
 @router.get(
     "/{id}/",
-    response_model=CollectionPublic,
+    response_model=CollectionDetailsPublic,
     responses=responses.get_responses([404]),
 )
 @endpoint_access(
@@ -92,7 +93,12 @@ async def get_group_by_id(
     service = container.collection_crud_service()
     collection = await service.get_collection(id)
 
-    return CollectionPublic.from_domain(collection=collection)
+    detail = CollectionDetailsPublic.from_domain(collection=collection)
+    if container.user().active_api_key is None:
+        detail.serves_active_widget = await container.widget_repo().serves_collection(
+            collection.tenant_id, id
+        )
+    return detail
 
 
 @router.post(

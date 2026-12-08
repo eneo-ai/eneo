@@ -196,6 +196,7 @@ def _service(*, ask_result=None, session_questions=0, tokens=(120, 80)):
     audit.log_async = AsyncMock()
     settings = SimpleNamespace(
         widget_budget_reservation_tokens=8_000,
+        widget_question_token_limit=64_000,
         widget_budget_timezone="Europe/Stockholm",
         widget_retrieval_chunks=30,
     )
@@ -510,13 +511,24 @@ async def test_settlement_reads_the_cumulative_tokens_of_every_provider_round():
     session = MagicMock()
     # Three tool rounds billed 4 800 prompt tokens; the last request alone
     # had 1 800.
-    session.execute = AsyncMock(return_value=await row(4_800, 300, 1_800, 120))
-    assert await WidgetAskService._question_tokens(session, uuid4()) == (4_800, 300)
+    session.execute = AsyncMock(
+        return_value=await row(
+            4_800,
+            300,
+            1_800,
+            120,
+            [
+                {"input_tokens": 400, "output_tokens": 10},
+                {"input_tokens": 350, "output_tokens": 20},
+            ],
+        )
+    )
+    assert await WidgetAskService._question_tokens(session, uuid4()) == (5_550, 330)
 
-    session.execute = AsyncMock(return_value=await row(None, None, 1_800, 120))
+    session.execute = AsyncMock(return_value=await row(None, None, 1_800, 120, None))
     assert await WidgetAskService._question_tokens(session, uuid4()) == (1_800, 120)
 
-    session.execute = AsyncMock(return_value=await row(None, None, None, None))
+    session.execute = AsyncMock(return_value=await row(None, None, None, None, []))
     assert await WidgetAskService._question_tokens(session, uuid4()) == (0, 0)
 
 
@@ -1297,3 +1309,36 @@ async def test_a_persona_name_is_presentation_in_the_prompt_addendum():
     assert 'under the name "Sigge"' in addendum
     assert "remain an AI assistant" in addendum
     assert module.widget_prompt_addendum(_widget()) == module.WIDGET_STYLE_PROMPT
+
+
+async def test_specialist_external_calls_are_audited_once_even_when_answers_are_hidden():
+    from eneo.ai_models.completion_models.completion_model import AssistantConsultation
+
+    step = uuid4()
+
+    async def stream():
+        item = AssistantConsultation(
+            id=uuid4(),
+            ordinal=1,
+            assistant_id=uuid4(),
+            assistant_name="Office",
+            question="Internal request",
+            step_ids=[step],
+        )
+        for status in ("approved", "approved", "succeeded", "succeeded"):
+            item.tool_calls = [_external_call(result_status=status)]
+            yield Completion(
+                response_type=ResponseType.CONSULTATION, consultations=[item]
+            )
+
+    widget = _widget(show_specialist_answers=False)
+    service, deps = _service(ask_result=_ask_result(_stored_session(0), stream()))
+    response = await service.ask(
+        _principal(widget), question="Opening hours?", session_id=None, client_ip=None
+    )
+    await _drain(response)
+    deps.audit.log_async.assert_awaited_once()
+    assert (
+        deps.audit.log_async.await_args.kwargs["metadata"]["result_status"]
+        == "succeeded"
+    )

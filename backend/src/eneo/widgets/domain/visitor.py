@@ -44,6 +44,7 @@ class WidgetVisitorContext(BaseModel):
     # session service keeps placeholders inside the request transaction.
     never_persist: bool = False
     # Request-scoped policy supplied by build_visitor_user, also for previews.
+    allow_specialists: bool = Field(default=False, exclude=True)
     allow_external_tools: bool = Field(default=False, exclude=True)
 
     def reachable_servers(self, servers: Sequence["MCPServer"]) -> list["MCPServer"]:

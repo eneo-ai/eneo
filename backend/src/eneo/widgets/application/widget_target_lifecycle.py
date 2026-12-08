@@ -39,6 +39,7 @@ def audit_snapshot(widget: Widget) -> dict[str, Any]:
         "subtitle": widget.texts.subtitle,
         "show_sources": widget.show_sources,
         "show_tool_activity": widget.show_tool_activity,
+        "show_specialist_answers": widget.show_specialist_answers,
         "template_id": str(widget.template_id) if widget.template_id else None,
     }
 

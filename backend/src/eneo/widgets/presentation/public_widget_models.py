@@ -44,6 +44,7 @@ class WidgetPublicConfig(BaseModel):
             " the visitor's view; the tools run either way."
         )
     )
+    show_specialist_answers: bool = False
     collects_feedback_text: bool = Field(
         description=(
             "True when the widget stores what a visitor writes with a vote; the"

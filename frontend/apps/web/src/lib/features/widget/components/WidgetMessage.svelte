@@ -34,6 +34,7 @@
     showSources?: boolean;
     /** Off when the widget keeps the tools behind an answer out of view. */
     showActivity?: boolean;
+    showSpecialists?: boolean;
     /** Who answers; null when the widget has no persona. */
     persona?: PersonaView | null;
   };
@@ -45,6 +46,7 @@
     isLoading,
     showSources = true,
     showActivity = true,
+    showSpecialists = false,
     persona = null
   }: Props = $props();
 
@@ -114,6 +116,22 @@
   );
 </script>
 
+{#snippet sourceLink(href: string, title: string, number: number)}
+  <!-- eslint-disable svelte/no-navigation-without-resolve -- external source URL from reference metadata -->
+  <a
+    class="text-accent-default inline-flex items-center gap-1 break-words underline-offset-2 hover:underline"
+    {href}
+    target="_blank"
+    rel="noopener noreferrer"
+  >
+    <span class="sr-only">{number}. </span>
+    <span class="min-w-0 break-words">{title}</span>
+    <ExternalLink class="size-3.5 shrink-0" aria-hidden="true" />
+    <span class="sr-only"> ({m.widget_open_source()})</span>
+  </a>
+  <!-- eslint-enable svelte/no-navigation-without-resolve -->
+{/snippet}
+
 <li class="widget-enter flex flex-col gap-3">
   <WidgetQuestionBubble text={message.question} />
 
@@ -127,6 +145,35 @@
       <div aria-label={m.widget_activity()} role="group">
         <WidgetToolActivity {steps} working={stepsWorking} />
       </div>
+    {/if}
+    {#if showSpecialists}
+      {#each message.widget_specialist_answers ?? [] as specialist (specialist.ordinal)}
+        <details class="text-primary rounded-md border border-default p-2 text-sm">
+          <summary class="min-h-6 cursor-pointer"
+            >{m.widget_specialist_answer_by({ name: specialist.name })}</summary
+          >
+          <p class="mt-2 whitespace-pre-wrap">{specialist.answer}</p>
+          {#if showSources && specialist.sources?.length}
+            <ul aria-label={m.widget_references()} class="list-disc ps-5">
+              {#each specialist.sources as source, position (position)}
+                {@const href = sanitizeWebHref(source.url)}
+                <li>
+                  {#if href}{@render sourceLink(
+                      href,
+                      source.title,
+                      position + 1
+                    )}{:else}{source.title}{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if showActivity && specialist.activity?.length}
+            <ul aria-label={m.widget_activity()} class="list-disc ps-5">
+              {#each specialist.activity as step, position (position)}<li>{step}</li>{/each}
+            </ul>
+          {/if}
+        </details>
+      {/each}
     {/if}
     {#if waiting && steps.length === 0}
       <!-- The chat announces the wait once; the dots stay silent. -->
@@ -179,18 +226,7 @@
                   </span>
                   <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                     {#if href}
-                      <!-- eslint-disable svelte/no-navigation-without-resolve -- external source URL from reference metadata -->
-                      <a
-                        class="text-accent-default inline-flex items-center gap-1 break-words underline-offset-2 hover:underline"
-                        {href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <span class="sr-only">{sourceIndex + 1}. </span>
-                        <span class="min-w-0 break-words">{source.title}</span>
-                        <ExternalLink class="size-3.5 shrink-0" aria-hidden="true" />
-                        <span class="sr-only"> ({m.widget_open_source()})</span>
-                      </a>
+                      {@render sourceLink(href, source.title, sourceIndex + 1)}
                       <span class="text-secondary text-xs">{linkHost(source.url ?? "")}</span>
                     {:else}
                       <span class="text-primary inline-flex items-center gap-1.5 break-words">

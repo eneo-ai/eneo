@@ -10,7 +10,11 @@ from uuid import UUID
 import sqlalchemy as sa
 
 from eneo.database.database import AsyncSession
-from eneo.database.tables.assistant_table import Assistants
+from eneo.database.tables.assistant_table import (
+    Assistants,
+    AssistantsGroups,
+    AssistantSpecialists,
+)
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.widgets_table import Widgets
 from eneo.main.exceptions import NotFoundException
@@ -53,6 +57,8 @@ def to_entity(row: Widgets) -> Widget:
         bot_protection=BotProtection(row.bot_protection),
         show_sources=row.show_sources,
         show_tool_activity=row.show_tool_activity,
+        show_specialist_answers=row.show_specialist_answers,
+        specialists_enabled=row.specialists_enabled,
         template_id=row.template_id,
         created_by_user_id=row.created_by_user_id,
         activated_by_user_id=row.activated_by_user_id,
@@ -83,6 +89,8 @@ def _to_values(widget: Widget) -> dict[str, Any]:
         "bot_protection": widget.bot_protection.value,
         "show_sources": widget.show_sources,
         "show_tool_activity": widget.show_tool_activity,
+        "show_specialist_answers": widget.show_specialist_answers,
+        "specialists_enabled": widget.specialists_enabled,
         "template_id": widget.template_id,
         "created_by_user_id": widget.created_by_user_id,
         "activated_by_user_id": widget.activated_by_user_id,
@@ -112,7 +120,11 @@ class WidgetRepoImpl:
         here never change the key, so they must not queue behind that stream;
         the kill switch has to land at once. Writers still exclude each other.
         """
-        stmt = sa.select(Widgets).where(Widgets.id == widget_id)
+        stmt = (
+            sa.select(Widgets)
+            .where(Widgets.id == widget_id)
+            .execution_options(populate_existing=True)
+        )
         if for_update:
             stmt = stmt.with_for_update(key_share=True)
         row = await self.session.scalar(stmt)
@@ -160,15 +172,53 @@ class WidgetRepoImpl:
         )
         return [to_entity(row) for row in rows]
 
-    async def serves_target(self, tenant_id: UUID, target_id: UUID) -> bool:
+    @staticmethod
+    def _exposed_assistants(tenant_id: UUID):
+        active = sa.select(Widgets.target_id).where(
+            Widgets.tenant_id == tenant_id,
+            Widgets.target_type == WidgetTargetType.ASSISTANT.value,
+            Widgets.status == WidgetStatus.ACTIVE.value,
+        )
+        specialists = sa.select(AssistantSpecialists.specialist_id).where(
+            AssistantSpecialists.assistant_id.in_(
+                active.where(Widgets.specialists_enabled)
+            ),
+        )
+        return active.union(specialists)
+
+    async def serves_collection(self, tenant_id: UUID, collection_id: UUID) -> bool:
         return bool(
             await self.session.scalar(
                 sa.select(
                     sa.exists().where(
-                        Widgets.tenant_id == tenant_id,
-                        Widgets.target_type == WidgetTargetType.ASSISTANT.value,
-                        Widgets.target_id == target_id,
-                        Widgets.status == WidgetStatus.ACTIVE.value,
+                        AssistantsGroups.group_id == collection_id,
+                        AssistantsGroups.assistant_id.in_(
+                            self._exposed_assistants(tenant_id)
+                        ),
+                    )
+                )
+            )
+        )
+
+    async def serves_target(self, tenant_id: UUID, target_id: UUID) -> bool:
+        return bool(
+            await self.session.scalar(
+                sa.select(
+                    sa.literal(target_id).in_(self._exposed_assistants(tenant_id))
+                )
+            )
+        )
+
+    async def is_published_specialist(self, widget: Widget, assistant_id: UUID) -> bool:
+        return bool(
+            await self.session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        AssistantSpecialists.assistant_id == widget.target_id,
+                        AssistantSpecialists.specialist_id == assistant_id,
+                        Assistants.id == AssistantSpecialists.specialist_id,
+                        Assistants.space_id == widget.space_id,
+                        Assistants.published,
                     )
                 )
             )

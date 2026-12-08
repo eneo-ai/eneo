@@ -179,6 +179,10 @@ from eneo.templates.assistant_template.assistant_template_service import (
 from eneo.tokens.token_utils import log_token_count_drift, measure_provider_input_tokens
 from eneo.users.user import UserInDB, UserState
 from eneo.users.user_repo import UsersRepository
+from eneo.widgets.application.widget_authentication_service import (
+    WidgetAuthenticationService,
+)
+from eneo.widgets.domain.exceptions import WidgetPublicError
 from eneo.workflows.step_repo import StepRepository
 
 logger = get_logger(__name__)
@@ -369,6 +373,7 @@ class _PreparedAssistantTurn:
     model_route: str
     initial_skill_context_tokens: int
     is_personal_default: bool
+    specialist_of_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -544,6 +549,7 @@ class AssistantService:
         api_key_scope_revoker: ApiKeyScopeRevoker | None = None,
         effective_config_service: "EffectiveConfigService | None" = None,
         rerank_service: "RerankService | None" = None,
+        widget_authentication: WidgetAuthenticationService | None = None,
     ):
         super().__init__()
         self.repo = repo
@@ -568,6 +574,7 @@ class AssistantService:
             help_assistant_assignment_history_repo
         )
         self.auth_service = auth_service
+        self.widget_authentication = widget_authentication
         self.skill_service = skill_service
         self.api_key_scope_revoker = api_key_scope_revoker
         self.effective_config_service = effective_config_service
@@ -3875,6 +3882,7 @@ class AssistantService:
             skill_activation=skill_activation,
             model_route=model_route,
             initial_skill_context_tokens=initial_skill_snapshot.measurement.tokens,
+            specialist_of_id=specialist_of.orchestrator_id if specialist_of else None,
             is_personal_default=is_personal_default,
         )
 
@@ -3910,6 +3918,7 @@ class AssistantService:
                     self.user,
                     assistant_id=assistant_to_ask.id,
                     table_tools=table_tools_attached,
+                    widget_orchestrator_id=prepared.specialist_of_id,
                     derived_from=self.user.credential,
                 )
             return scoped_token
@@ -4170,6 +4179,39 @@ class AssistantService:
             unavailable_candidates=unavailable,
         )
 
+    async def _authorize_delegation_principal(self, assistant_id: UUID) -> None:
+        if self.user.active_widget is not None:
+            if self.widget_authentication is None:
+                raise UnauthorizedException("Widget authentication is unavailable.")
+            try:
+                visitor = await self.widget_authentication.revalidate_execution_scope(
+                    self.user.active_widget, assistant_id=assistant_id
+                )
+            except WidgetPublicError as exc:
+                raise UnauthorizedException("Widget is no longer available.") from exc
+            if (
+                visitor.active_widget is None
+                or not visitor.active_widget.allow_specialists
+                or visitor.active_widget.allow_external_tools
+                != self.user.active_widget.allow_external_tools
+                or visitor.tenant.security_enabled != self.user.tenant.security_enabled
+            ):
+                raise UnauthorizedException("The widget policy has changed.")
+            return
+        current_user = await UsersRepository(
+            self.repo.session
+        ).get_user_by_id_and_tenant_id(self.user.id, self.user.tenant_id)
+        if (
+            current_user is None
+            or not current_user.is_active
+            or current_user.state != UserState.ACTIVE
+            or current_user.credential_version != self.user.credential_version
+            or current_user.permissions != self.user.permissions
+            or current_user.user_groups_ids != self.user.user_groups_ids
+            or current_user.tenant.security_enabled != self.user.tenant.security_enabled
+        ):
+            raise UnauthorizedException("The user session is no longer eligible.")
+
     async def _create_delegation(
         self,
         *,
@@ -4181,6 +4223,7 @@ class AssistantService:
         disabled_mcp_server_ids: list[UUID] | None,
         disabled_capabilities: list[CapabilityPurpose] | None,
         resolved: _ResolvedDelegation | None = None,
+        visitor_retrieval_chunks: int | None = None,
     ) -> AssistantDelegation:
         if resolved is None:
             resolved = await self._resolve_delegation_candidates(
@@ -4233,26 +4276,10 @@ class AssistantService:
         async def authorize(assistant_id: UUID) -> None:
             if assistant_id not in expected:
                 raise UnauthorizedException("Specialist is unavailable.")
-            # No model or tool request runs inside this transaction. A fresh
-            # transaction also prevents a long-lived ORM snapshot from acting
-            # as an authorization grant for the rest of the run.
-            async with self.repo.session.begin():
-                current_user = await UsersRepository(
-                    self.repo.session
-                ).get_user_by_id_and_tenant_id(self.user.id, self.user.tenant_id)
-                if (
-                    current_user is None
-                    or not current_user.is_active
-                    or current_user.state != UserState.ACTIVE
-                    or current_user.credential_version != self.user.credential_version
-                    or current_user.permissions != self.user.permissions
-                    or current_user.user_groups_ids != self.user.user_groups_ids
-                    or current_user.tenant.security_enabled
-                    != self.user.tenant.security_enabled
-                ):
-                    raise UnauthorizedException(
-                        "The user session is no longer eligible."
-                    )
+            # Widget requests may own an outer transaction for zero retention.
+            db = self.repo.session
+            async with nullcontext() if db.in_transaction() else db.begin():
+                await self._authorize_delegation_principal(assistant_id)
                 try:
                     current_space = await self.space_repo.get_space_by_assistant(
                         assistant_id=plan.orchestrator_id
@@ -4313,7 +4340,8 @@ class AssistantService:
             # The parent owns history and approvals. The specialist receives
             # only its focused question and explicitly delegated attachments.
             child_session = session.model_copy(update={"questions": []})
-            async with self.repo.session.begin():
+            db = self.repo.session
+            async with nullcontext() if db.in_transaction() else db.begin():
                 child = await self._prepare_turn(
                     question=request.question,
                     assistant_id=request.assistant_id,
@@ -4334,6 +4362,7 @@ class AssistantService:
                 child_session,
                 inputs,
                 question_may_contain_uploads=parent_may_contain_uploads,
+                num_chunks_override=visitor_retrieval_chunks,
                 stream=True,
                 version=version,
                 require_tool_approval=require_tool_approval,
@@ -4411,6 +4440,16 @@ class AssistantService:
         delegation_plan: AssistantDelegationPlan | None = None,
         test_draft_specialists: bool = False,
     ):
+        visitor = self.user.active_widget
+        if visitor is not None and (
+            assistant_id != visitor.target_id
+            or tool_assistant_id is not None
+            or group_chat_id is not None
+            or delegation_plan is not None
+        ):
+            raise UnauthorizedException(
+                "This widget can only ask its target assistant."
+            )
         prepared = await self._prepare_turn(
             question=question,
             assistant_id=assistant_id,
@@ -4455,40 +4494,40 @@ class AssistantService:
                     "Testing draft specialists requires assistant edit access."
                 )
 
-        # An assistant with specialists orchestrates its own answer when its
-        # effective model can call tools; a mention (tool_assistant_id) asks
-        # one assistant directly, as before. A widget visitor has no user row
-        # to authorize each consultation against, so a widget's assistant
-        # answers alone.
+        if (
+            visitor is not None
+            and not visitor.allow_specialists
+            and assistant_to_ask.specialists
+        ):
+            logger.info(
+                "Answered a widget visitor without consulting specialists",
+                extra={
+                    "widget_id": str(visitor.widget_id),
+                    "assistant_id": str(assistant_to_ask.id),
+                    "specialist_count": len(assistant_to_ask.specialists),
+                },
+            )
+        # Existing active widgets gain specialist access at their next activation.
         if (
             delegation_plan is None
             and group_chat_id is None
             and tool_assistant_id is None
             and assistant_to_ask.specialists
             and effective_completion_model.supports_tool_calling
+            and (visitor is None or visitor.allow_specialists)
         ):
-            if self.user.active_widget is not None:
-                logger.info(
-                    "Answered a widget visitor without consulting specialists",
-                    extra={
-                        "widget_id": str(self.user.active_widget.widget_id),
-                        "assistant_id": str(assistant_to_ask.id),
-                        "specialist_count": len(assistant_to_ask.specialists),
-                    },
-                )
-            else:
-                assert prepared.space.id is not None
-                delegation_plan = AssistantDelegationPlan(
-                    space_id=prepared.space.id,
-                    orchestrator_id=assistant_to_ask.id,
-                    include_drafts=test_draft_specialists,
-                    candidates=tuple(
-                        AssistantCandidate(
-                            specialist.id, specialist.name, specialist.description
-                        )
-                        for specialist in assistant_to_ask.specialists
-                    ),
-                )
+            assert prepared.space.id is not None
+            delegation_plan = AssistantDelegationPlan(
+                space_id=prepared.space.id,
+                orchestrator_id=assistant_to_ask.id,
+                include_drafts=test_draft_specialists,
+                candidates=tuple(
+                    AssistantCandidate(
+                        specialist.id, specialist.name, specialist.description
+                    )
+                    for specialist in assistant_to_ask.specialists
+                ),
+            )
         if delegation_plan is not None and self.user.active_api_key is not None:
             raise BadRequestException(
                 "Consulting specialists currently requires an interactive user session.",
@@ -4597,6 +4636,7 @@ class AssistantService:
                 disabled_mcp_server_ids=disabled_mcp_server_ids,
                 disabled_capabilities=disabled_capabilities,
                 resolved=resolved_delegation,
+                visitor_retrieval_chunks=num_chunks_override if visitor else None,
             )
 
             async def orchestrated_answer() -> AsyncGenerator[Completion, None]:

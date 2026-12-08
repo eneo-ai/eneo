@@ -62,6 +62,9 @@
     {/if}
   </Page.Header>
   <Page.Main>
+    {#if data.collection.serves_active_widget}
+      <p class="text-secondary mb-4 text-sm">{m.widget_specialist_collection_notice()}</p>
+    {/if}
     <BlobTable blobs={data.blobs} canEdit={!data.readonly}></BlobTable>
   </Page.Main>
 </Page.Root>

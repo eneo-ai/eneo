@@ -7,7 +7,14 @@ import contextlib
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import date, datetime, timezone
-from typing import TYPE_CHECKING, AsyncIterator, Optional, Protocol, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    AsyncIterator,
+    Optional,
+    Protocol,
+    cast,
+    runtime_checkable,
+)
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -25,7 +32,11 @@ from eneo.audit.domain.entity_types import EntityType
 from eneo.database.database import AsyncSession, sessionmanager
 from eneo.database.tables.questions_table import Questions
 from eneo.main.config import Settings, get_settings
-from eneo.main.exceptions import NotFoundException, UnauthorizedException
+from eneo.main.exceptions import (
+    BadRequestException,
+    NotFoundException,
+    UnauthorizedException,
+)
 from eneo.main.logging import get_logger
 from eneo.main.stream_lifecycle import finalizing
 from eneo.observability.error_log import error_facts
@@ -36,11 +47,13 @@ from eneo.widgets.application.widget_limits import (
     WidgetBudget,
     WidgetLimiter,
 )
+from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
 from eneo.widgets.domain.exceptions import (
     WidgetAnswerUnavailableError,
     WidgetBudgetExhaustedError,
     WidgetPublicError,
     WidgetRateLimitedError,
+    WidgetSpecialistsUnavailableError,
 )
 from eneo.widgets.domain.visitor import WidgetPrincipal
 from eneo.widgets.domain.widget import Widget
@@ -88,11 +101,13 @@ class WidgetAnswer(AsyncIterator[Completion]):
         view: VisitorView,
         finish: Callable[[bool], Awaitable[None]],
         observer: Optional[AnswerObserver] = None,
+        tokens: WidgetQuestionTokens | None = None,
     ) -> None:
         self._answer = answer
         self._view = view
         self._finish = finish
         self._observer = observer
+        self._tokens = tokens
         self._stream = self._visible()
         self._closed = False
 
@@ -105,14 +120,24 @@ class WidgetAnswer(AsyncIterator[Completion]):
     async def _visible(self) -> AsyncGenerator[Completion]:
         completed = False
         try:
-            async for chunk in self._answer:
+            failed = False
+            while True:
+                with (
+                    self._tokens.bind()
+                    if self._tokens is not None
+                    else contextlib.nullcontext()
+                ):
+                    chunk = await anext(self._answer, None)
+                if chunk is None:
+                    break
+                failed |= chunk.response_type == ResponseType.ERROR
                 if self._observer is not None:
                     await self._observer.observe(chunk)
                 for visible in self._view.events(chunk):
                     yield visible
             for visible in self._view.finish():
                 yield visible
-            completed = True
+            completed = not failed
         finally:
             await self._settle(completed)
 
@@ -221,27 +246,39 @@ class ExternalToolCallAudit:
         # Approved calls by id, oldest first: a provider may reuse an id in
         # a later round, or even within one.
         self._in_flight: dict[str, list[ToolCallMetadata]] = {}
+        self._specialist_status: dict[UUID, str | None] = {}
 
     async def observe(self, chunk: Completion) -> None:
+        if chunk.response_type == ResponseType.CONSULTATION:
+            for consultation in chunk.consultations or []:
+                for step_id, call in zip(
+                    consultation.step_ids, consultation.tool_calls, strict=True
+                ):
+                    if self._specialist_status.get(step_id) != call.result_status:
+                        self._specialist_status[step_id] = call.result_status
+                        await self._observe_call(call, str(step_id))
+            return
         if chunk.response_type not in (
             ResponseType.TOOL_CALL,
             ResponseType.TOOL_APPROVAL_TIMEOUT,
         ):
             return
         for call in chunk.tool_calls_metadata or []:
-            call_id = call.tool_call_id
-            # The model adapter refuses a round with missing IDs before approval.
-            if not call_id or not is_external_tool_call(call):
-                continue
-            status = call.result_status
-            if status == APPROVED_STATUS:
-                self._in_flight.setdefault(call_id, []).append(call)
-            elif status in DENIED_STATUSES:
-                self._take_approved(call_id)
-            elif status in ENDED_STATUSES:
-                approved = self._take_approved(call_id)
-                if approved is not None:
-                    await self._record(approved, status)
+            await self._observe_call(call, call.tool_call_id)
+
+    async def _observe_call(self, call: ToolCallMetadata, call_id: str | None) -> None:
+        # The model adapter refuses a round with missing IDs before approval.
+        if not call_id or not is_external_tool_call(call):
+            return
+        status = call.result_status
+        if status == APPROVED_STATUS:
+            self._in_flight.setdefault(call_id, []).append(call)
+        elif status in DENIED_STATUSES:
+            self._take_approved(call_id)
+        elif status in ENDED_STATUSES:
+            approved = self._take_approved(call_id)
+            if approved is not None:
+                await self._record(approved, status)
 
     def _take_approved(self, call_id: str) -> ToolCallMetadata | None:
         waiting = self._in_flight.get(call_id)
@@ -493,14 +530,24 @@ class WidgetAskService:
             await self._audit_budget_exhausted(widget)
             raise
 
+        tokens = WidgetQuestionTokens(self.settings.widget_question_token_limit)
         try:
-            response = await self._start_turn(widget, cleaned, session_id)
+            with tokens.bind():
+                response = await self._start_turn(widget, cleaned, session_id)
         except BaseException:
             # No stream owns the reservation yet. Cleanup must also run on a
             # disconnected client, without hiding the error being raised.
             with finalizing("widget reservation release"):
                 try:
-                    await self.budget.release(reservation)
+                    if tokens.calls:
+                        spent_in, spent_out = tokens.charge((0, 0), completed=False)
+                        await self.budget.settle(
+                            reservation,
+                            max(spent_in, reservation.reserved_tokens - spent_out),
+                            spent_out,
+                        )
+                    else:
+                        await self.budget.release(reservation)
                 except Exception:
                     logger.exception("Widget budget release failed")
             raise
@@ -528,10 +575,12 @@ class WidgetAskService:
                 response.question_id,
                 reservation,
                 completed=completed,
+                tokens=tokens,
                 asked_in=session_id,
                 hold=hold,
             ),
             observer=audit,
+            tokens=tokens,
         )
         return visible
 
@@ -556,6 +605,11 @@ class WidgetAskService:
         except WidgetPublicError:
             raise
         except Exception as exc:
+            if (
+                isinstance(exc, BadRequestException)
+                and exc.code == "no_available_specialists"
+            ):
+                raise WidgetSpecialistsUnavailableError() from exc
             # Every other failure carries text written for the people running
             # the assistant, with its model, provider or configuration.
             logger.exception(
@@ -572,6 +626,7 @@ class WidgetAskService:
         reservation: BudgetReservation,
         *,
         completed: bool,
+        tokens: WidgetQuestionTokens | None = None,
         asked_in: UUID | None = None,
         hold: Optional[str] = None,
     ) -> None:
@@ -593,7 +648,18 @@ class WidgetAskService:
                 prompt_tokens, completion_tokens = await self._question_tokens(
                     usage.session, question_id
                 )
+                if tokens is not None:
+                    prompt_tokens, completion_tokens = tokens.charge(
+                        (prompt_tokens, completion_tokens), completed=True
+                    )
                 await self.budget.settle(reservation, prompt_tokens, completion_tokens)
+            elif tokens and tokens.calls:
+                spent_in, spent_out = tokens.charge((0, 0), completed=False)
+                await self.budget.settle(
+                    reservation,
+                    max(spent_in, reservation.reserved_tokens - spent_out),
+                    spent_out,
+                )
         except Exception:
             logger.exception(
                 "Widget answer settlement failed",
@@ -620,18 +686,36 @@ class WidgetAskService:
                     Questions.num_tokens_answer,
                     Questions.context_prompt_tokens,
                     Questions.context_completion_tokens,
+                    Questions.consultations,
                 ).where(Questions.id == question_id)
             )
         ).first()
         if row is None:
             raise RuntimeError("Widget answer usage is missing; reservation retained.")
-        question_tokens, answer_tokens, prompt_tokens, completion_tokens = row
+        (
+            question_tokens,
+            answer_tokens,
+            prompt_tokens,
+            completion_tokens,
+            stored_consultations,
+        ) = row
+        consultations = cast(list[dict[str, object]] | None, stored_consultations) or []
+        child_input = 0
+        child_output = 0
+        for item in consultations:
+            used_in, used_out = item.get("input_tokens"), item.get("output_tokens")
+            if isinstance(used_in, int):
+                child_input += used_in
+            if isinstance(used_out, int):
+                child_output += used_out
         # The num_tokens_* columns add up every provider request of the turn,
         # tool rounds included, which is what the provider bills. The context
         # columns keep only the final request and serve headroom, not cost.
         return (
-            int(question_tokens if question_tokens is not None else prompt_tokens or 0),
-            int(answer_tokens if answer_tokens is not None else completion_tokens or 0),
+            int(question_tokens if question_tokens is not None else prompt_tokens or 0)
+            + child_input,
+            int(answer_tokens if answer_tokens is not None else completion_tokens or 0)
+            + child_output,
         )
 
     async def _record_blocked(
