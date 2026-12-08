@@ -682,6 +682,36 @@ async def test_aborted_stream_retains_uncertain_charge_but_deletes_private_conte
     deps.usage.delete_session.assert_awaited_once_with(deps.session.id)
 
 
+@pytest.mark.parametrize("send_call", [False, True])
+async def test_interrupted_orchestration_settles_only_dispatched_calls(send_call):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.widgets.application.widget_question_tokens import (
+        current_widget_question_tokens,
+    )
+
+    service, deps = _service()
+    prepared = deps.assistant_service.ask.return_value
+
+    def start(**_kwargs):
+        tokens = current_widget_question_tokens()
+        assert tokens is not None
+        tokens.orchestrated = True
+        if send_call:
+            tokens.admit(100, 25, budget=ExecutionBudget(), input_bytes=500).finish(
+                95, 10
+            )
+        return prepared
+
+    deps.assistant_service.ask.side_effect = start
+    response = await service.ask(
+        _principal(_widget()), question="q", session_id=None, client_ip=None
+    )
+    await response.answer.aclose()
+    deps.budget.settle.assert_awaited_once_with(
+        deps.budget.reserve.return_value, *((95, 10) if send_call else (0, 0))
+    )
+
+
 async def test_retention_failure_is_not_silently_committed():
     service, deps = _service()
     deps.usage.delete_session.side_effect = RuntimeError("Delete failed")
@@ -1314,31 +1344,43 @@ async def test_a_persona_name_is_presentation_in_the_prompt_addendum():
 async def test_specialist_external_calls_are_audited_once_even_when_answers_are_hidden():
     from eneo.ai_models.completion_models.completion_model import AssistantConsultation
 
-    step = uuid4()
+    identities = [(uuid4(), uuid4(), uuid4()), (uuid4(), uuid4(), uuid4())]
 
     async def stream():
-        item = AssistantConsultation(
-            id=uuid4(),
-            ordinal=1,
-            assistant_id=uuid4(),
-            assistant_name="Office",
-            question="Internal request",
-            step_ids=[step],
-        )
-        for status in ("approved", "approved", "succeeded", "succeeded"):
-            item.tool_calls = [_external_call(result_status=status)]
-            yield Completion(
-                response_type=ResponseType.CONSULTATION, consultations=[item]
+        for ordinal, (assistant_id, consultation_id, step) in enumerate(
+            identities, start=1
+        ):
+            item = AssistantConsultation(
+                id=consultation_id,
+                ordinal=ordinal,
+                assistant_id=assistant_id,
+                assistant_name="Office",
+                question="Internal request",
+                step_ids=[step],
             )
+            for status in (
+                ("approved", "approved", "succeeded", "succeeded")
+                if ordinal == 1
+                else ("approved",)
+            ):
+                item.tool_calls = [_external_call(result_status=status)]
+                yield Completion(
+                    response_type=ResponseType.CONSULTATION, consultations=[item]
+                )
 
-    widget = _widget(show_specialist_answers=False)
+    widget = _widget(
+        show_specialist_answers=False, privacy=WidgetPrivacy(retention_days=0)
+    )
     service, deps = _service(ask_result=_ask_result(_stored_session(0), stream()))
     response = await service.ask(
         _principal(widget), question="Opening hours?", session_id=None, client_ip=None
     )
     await _drain(response)
-    deps.audit.log_async.assert_awaited_once()
-    assert (
-        deps.audit.log_async.await_args.kwargs["metadata"]["result_status"]
-        == "succeeded"
-    )
+    records = [call.kwargs["metadata"] for call in deps.audit.log_async.await_args_list]
+    assert [row["result_status"] for row in records] == ["succeeded", "unknown"]
+    assert [
+        (row["assistant_id"], row["consultation_id"], row["step_id"]) for row in records
+    ] == [tuple(map(str, identity)) for identity in identities]
+    assert [row["tool_call_id"] for row in records] == ["call_9", "call_9"]
+    assert "Internal request" not in json.dumps(records)
+    deps.usage.delete_session.assert_awaited_once()

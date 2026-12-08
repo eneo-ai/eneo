@@ -2745,3 +2745,109 @@ async def test_closing_after_a_tool_round_closes_the_follow_up_stream():
 
     assert follow_up.closed
     assert not first.closed, "the exhausted first-round stream needs no close"
+
+
+@pytest.mark.asyncio
+async def test_widget_provider_rounds_share_admission_and_preserve_the_final_reserve(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call as dispatch_completion,
+    )
+    from eneo.tokens.token_utils import measure_provider_input_tokens
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    measured = measure_provider_input_tokens(messages, [], "gpt-4").tokens
+    usage = SimpleNamespace(prompt_tokens=measured, completion_tokens=5)
+
+    async def fragments():
+        yield SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=measured, completion_tokens=2),
+            choices=[],
+        )
+        yield SimpleNamespace(usage=usage, choices=[])
+
+    provider = AsyncMock(
+        side_effect=[
+            RuntimeError("provider interruption"),
+            fragments(),
+            SimpleNamespace(usage=usage, choices=[]),
+        ]
+    )
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+    adapter = _make_completion_adapter()
+    adapter.litellm_model = "gpt-4"
+    adapter._create_messages_from_context.return_value = messages
+    tokens = WidgetQuestionTokens(1000)
+    budget = ExecutionBudget()
+    with tokens.bind(), budget.bind():
+        with pytest.raises(RuntimeError, match="provider interruption"):
+            await dispatch_completion(model="gpt-4", messages=messages, max_tokens=50)
+        with budget.child_scope():
+            stream = await dispatch_completion(
+                model="gpt-4", messages=messages, max_tokens=1000, stream=True
+            )
+            outputs = await _collect(
+                adapter, PreparedModelStream(stream, messages, {}, None, False)
+            )
+            assert outputs[-1].usage.prompt_tokens == measured
+            assert outputs[-1].usage.completion_tokens == 5
+        await adapter.get_response(
+            context=SimpleNamespace(), model_kwargs={"max_tokens": 1000}
+        )
+        assert (
+            provider.await_args_list[1].kwargs["max_tokens"] == 750 - 50 - 2 * measured
+        )
+        assert (
+            provider.await_args_list[2].kwargs["max_tokens"] == 1000 - 55 - 3 * measured
+        )
+        assert all(call.kwargs["num_retries"] == 0 for call in provider.await_args_list)
+    assert tokens.charge((2 * measured, 10), completed=True) == (3 * measured, 60)
+
+
+@pytest.mark.asyncio
+async def test_widget_finishes_a_round_without_provider_usage_from_the_actual_output(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    provider = AsyncMock(
+        return_value=_AsyncChunkStream(
+            [_reasoning_chunk("checking"), _text_chunk("Open", "stop")]
+        )
+    )
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    adapter = _make_adapter()
+    adapter.litellm_model = "gpt-4"
+    tokens = WidgetQuestionTokens(1000)
+    budget = ExecutionBudget()
+    with tokens.bind(), budget.bind():
+        stream = await _acompletion_call(
+            model="gpt-4", messages=messages, max_tokens=900, stream=True
+        )
+        measured = await _collect(
+            adapter, PreparedModelStream(stream, messages, {}, None, False)
+        )
+        assert tokens.calls[0].finished
+        assert (
+            0
+            < tokens.calls[0].output_tokens
+            == measured[-1].output_token_estimate
+            < 900
+        )
+        with budget.child_scope():
+            await _acompletion_call(
+                model="gpt-4", messages=messages, max_tokens=600, stream=True
+            )
+    assert provider.await_count == 2

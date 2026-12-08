@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.widgets.domain.widget import (
     MAX_DAILY_TOKEN_BUDGET,
     BotProtection,
@@ -128,6 +129,10 @@ class WidgetPublic(BaseModel):
     template: Optional[WidgetTemplateLinkPublic] = Field(
         default=None,
         description="Set when the widget follows a template.",
+    )
+    visitor_capabilities: list[CapabilityPurpose] = Field(
+        default_factory=list[CapabilityPurpose],
+        description="Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.",
     )
     external_tools: list[WidgetExternalToolServerPublic] = Field(
         description="The assistant’s enabled tools on external MCP servers."

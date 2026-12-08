@@ -4,7 +4,7 @@
 
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
 
@@ -21,6 +21,7 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.mcp_servers.application.capability_resolver import general_servers_for_space
+from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.roles.permissions import Permission, validate_permission
 from eneo.users.user import UserInDB
 from eneo.widgets.application.visitor_token_service import VisitorTokenService
@@ -33,7 +34,10 @@ from eneo.widgets.domain.exceptions import (
     WidgetServingBlockedError,
     WidgetTemplateNotPublishedError,
 )
-from eneo.widgets.domain.visitor import external_tools_for_widget
+from eneo.widgets.domain.visitor import (
+    VISITOR_CAPABILITY_PURPOSES,
+    external_tools_for_widget,
+)
 from eneo.widgets.domain.widget import (
     GOVERNED_FIELDS,
     LIFECYCLE_FIELDS,
@@ -53,6 +57,7 @@ from eneo.widgets.domain.widget_template_repo import WidgetTemplateRepo
 if TYPE_CHECKING:
     from eneo.actors.actor_manager import ActorManager
     from eneo.assistants.assistant import Assistant
+    from eneo.rerank_models.application.rerank_service import RerankService
     from eneo.spaces.space import Space
     from eneo.spaces.space_repo import SpaceRepository
     from eneo.spaces.space_service import SpaceService
@@ -87,6 +92,9 @@ class WidgetView:
     widget: Widget
     activation_blockers: list[str]
     external_tools: list[ExternalToolServer]
+    visitor_capabilities: list[CapabilityPurpose] = field(
+        default_factory=list[CapabilityPurpose]
+    )
     # The template the widget follows, when any; carries the lock groups the
     # editor must show as read-only.
     template: Optional[WidgetTemplate] = None
@@ -114,6 +122,7 @@ class WidgetService:
         tenant_service: "TenantService",
         icon_repo: IconRepository,
         space_repo: "SpaceRepository",
+        rerank_service: "RerankService",
         token_service: Optional[VisitorTokenService] = None,
     ) -> None:
         self.user = user
@@ -121,6 +130,7 @@ class WidgetService:
         self.template_repo = template_repo
         self.space_service = space_service
         self.actor_manager = actor_manager
+        self.rerank_service = rerank_service
         self.tenant_service = tenant_service
         self.icon_repo = icon_repo
         self.space_repo = space_repo
@@ -237,35 +247,51 @@ class WidgetService:
             return False
         return True
 
-    @staticmethod
-    def _external_tools(
+    async def _reachable_assistants(
+        self,
         space: "Space",
         target: Optional["Assistant"],
         *,
-        include_specialists: bool = False,
-    ) -> list[ExternalToolServer]:
-        """The target's MCP servers outside Eneo that a visitor turn reaches.
-
-        The general-purpose servers attached to the assistant within the
-        space's security classification, as AssistantService hands them to a
-        turn. The tenant selects and reviews the tools of its web search
-        provider separately. Eneo's own loopback
-        servers are out of scope. As in WidgetVisitorContext.reachable_servers,
-        only servers with enabled tools are included.
-        """
+        include_specialists: bool,
+    ) -> list["Assistant"]:
         if target is None:
             return []
+        if not include_specialists or not target.orchestrates:
+            return [target]
+        linked = target.specialist_ids
         assistants = [target]
-        if include_specialists:
-            assistants.extend(
-                child
-                for child in space.assistants
-                if child.id in target.specialist_ids and child.published
-            )
+        selectable: dict[UUID, bool] = {}
+        for child in space.assistants:
+            if (
+                child.id not in linked
+                or not child.published
+                or not self._can_answer(space, child)
+            ):
+                continue
+            model_id = child.rerank_model_id
+            if model_id is not None:
+                if model_id not in selectable:
+                    selectable[model_id] = await self.rerank_service.selectable(
+                        model_id, space.security_classification
+                    )
+                if not selectable[model_id]:
+                    continue
+            assistants.append(child)
+        return assistants
+
+    @staticmethod
+    def _external_tools(
+        space: "Space", assistants: Sequence["Assistant"]
+    ) -> list[ExternalToolServer]:
         # Different assistants can enable different tools on the same server.
         selections: dict[UUID, dict[UUID, ExternalTool]] = {}
         names: dict[UUID, str] = {}
         for assistant in assistants:
+            if (
+                not assistant.completion_model
+                or not assistant.completion_model.supports_tool_calling
+            ):
+                continue
             for server in general_servers_for_space(
                 assistant.mcp_servers, space.security_classification
             ):
@@ -291,16 +317,23 @@ class WidgetService:
         space: "Space",
         widget: Widget,
         *,
-        external: Optional[list[ExternalToolServer]] = None,
+        assistants: Sequence["Assistant"],
+        include_specialists: bool,
+        external: Sequence[ExternalToolServer],
     ) -> list[str]:
-        target = self._target(space, widget)
-        if external is None:
-            external = self._external_tools(space, target, include_specialists=True)
+        target = assistants[0] if assistants else None
         blockers = widget.activation_blockers(
             target_published=target is not None and bool(target.published)
         )
         if target is not None and not self._can_answer(space, target):
             blockers.append("target_cannot_answer")
+        if (
+            target is not None
+            and include_specialists
+            and target.orchestrates
+            and len(assistants) == 1
+        ):
+            blockers.append("no_available_specialists")
         if external and not self.get_policy().allow_external_tools:
             blockers.append("external_tools_not_allowed")
         # Widget visitors are viewers. Organization spaces grant viewers no
@@ -316,7 +349,7 @@ class WidgetService:
             blockers.append("personal_space_unsupported")
         return blockers
 
-    def _view(
+    async def _view(
         self,
         space: "Space",
         widget: Widget,
@@ -324,19 +357,38 @@ class WidgetService:
         *,
         previous: Optional[Widget] = None,
     ) -> WidgetView:
-        external = self._external_tools(
-            space,
-            self._target(space, widget),
-            include_specialists=widget.specialists_enabled
-            or widget.status != WidgetStatus.ACTIVE,
+        include_specialists = (
+            widget.specialists_enabled or widget.status != WidgetStatus.ACTIVE
         )
-        blockers = self._activation_blockers(space, widget, external=external)
+        assistants = await self._reachable_assistants(
+            space, self._target(space, widget), include_specialists=include_specialists
+        )
+        external = self._external_tools(space, assistants)
+        blockers = self._activation_blockers(
+            space,
+            widget,
+            assistants=assistants,
+            include_specialists=include_specialists,
+            external=external,
+        )
+        visitor_capabilities: list[CapabilityPurpose] = [
+            purpose
+            for purpose in sorted(VISITOR_CAPABILITY_PURPOSES)
+            if purpose in space.enabled_capabilities
+            and any(
+                assistant.completion_model
+                and assistant.completion_model.supports_tool_calling
+                and purpose in assistant.enabled_capabilities
+                for assistant in assistants
+            )
+        ]
         blockers.extend(self.get_policy().violations(widget))
         return WidgetView(
             widget=widget,
             activation_blockers=blockers,
             template=template,
             external_tools=external,
+            visitor_capabilities=visitor_capabilities,
             previous=previous,
         )
 
@@ -348,7 +400,7 @@ class WidgetService:
     async def _view_with_template(
         self, space: "Space", widget: Widget, *, previous: Optional[Widget] = None
     ) -> WidgetView:
-        return self._view(
+        return await self._view(
             space, widget, await self._template_of(widget), previous=previous
         )
 
@@ -363,7 +415,7 @@ class WidgetService:
             for template in await self.template_repo.list_by_tenant(self.user.tenant_id)
         }
         return [
-            self._view(space, widget, templates.get(widget.template_id))
+            await self._view(space, widget, templates.get(widget.template_id))
             for widget in widgets
         ]
 
@@ -384,7 +436,7 @@ class WidgetService:
         for widget in widgets:
             if widget.space_id not in spaces:
                 spaces[widget.space_id] = await self._space_as_admin(widget.space_id)
-            view = self._view(spaces[widget.space_id], widget)
+            view = await self._view(spaces[widget.space_id], widget)
             details[widget.id] = WidgetOverviewDetails(
                 activation_blockers=view.activation_blockers,
                 external_tools=view.external_tools,
@@ -441,7 +493,7 @@ class WidgetService:
         if template is not None:
             self._link(widget, template)
         widget = await self.repo.add(widget)
-        return self._view(space, widget, template)
+        return await self._view(space, widget, template)
 
     @staticmethod
     def _link(widget: Widget, template: WidgetTemplate) -> None:
@@ -505,7 +557,7 @@ class WidgetService:
         await self.icon_repo.release_replaced(
             before.persona.avatar_icon_id, widget.persona.avatar_icon_id
         )
-        return self._view(space, widget, template, previous=before)
+        return await self._view(space, widget, template, previous=before)
 
     def _require_admin_while_active(
         self, widget: Widget, changed: Iterable[str]
@@ -567,7 +619,7 @@ class WidgetService:
         await self.icon_repo.release_replaced(
             before.persona.avatar_icon_id, widget.persona.avatar_icon_id
         )
-        return self._view(space, widget, template, previous=before)
+        return await self._view(space, widget, template, previous=before)
 
     async def activate_widget(self, widget_id: UUID) -> WidgetView:
         """Publish the configured assistant for anonymous visitors. Tenant admins only."""
@@ -577,7 +629,16 @@ class WidgetService:
         violations = self.get_policy().violations(widget)
         if violations:
             raise WidgetPolicyViolationError(violations)
-        blockers = self._activation_blockers(space, widget)
+        assistants = await self._reachable_assistants(
+            space, self._target(space, widget), include_specialists=True
+        )
+        blockers = self._activation_blockers(
+            space,
+            widget,
+            assistants=assistants,
+            include_specialists=True,
+            external=self._external_tools(space, assistants),
+        )
         if blockers:
             raise WidgetServingBlockedError(blockers)
         widget.activate(by=self.user.id)

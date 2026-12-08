@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@28e4003714ff
+translationSource: guides/embed-widget.mdx@f914fccf636e
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -70,11 +70,11 @@ kontextfönster avvisas besökarnas frågor och servern loggar en varning; se ti
 att bilagorna ryms eller välj en modell med större fönster.
 Publicera bara kunskap och verktyg som är lämpliga för anonyma besökare.
 
-**Specialister.** Vid aktivering får widgeten använda assistentens kopplade, publicerade specialister. Även en förhandsvisning använder publicerade specialister. Publicering och bortkoppling gäller från nästa konsultation, även i en öppen chatt. En äldre aktiv widget använder huvudassistenten ensam tills en administratör pausar och aktiverar den igen. Att skapa och aktivera en widget följer de befintliga widgetbehörigheterna.
+**Specialister.** Vid aktivering får widgeten använda assistentens kopplade, publicerade specialister. Om huvudassistenten är inställd på att rådfråga specialister kräver aktiveringen minst en tillgänglig publicerad specialist. Även en förhandsvisning använder publicerade specialister. Publicering och bortkoppling gäller från nästa konsultation, även i en öppen chatt. En äldre aktiv widget använder huvudassistenten ensam tills en administratör pausar och aktiverar den igen. Att skapa och aktivera en widget följer de befintliga widgetbehörigheterna.
 
-**Visa specialistsvar** är avstängt från början. Slå på reglaget om besökaren ska kunna fälla ut specialistens namn och svar. **Visa källor** styr vilka citerade källor som visas och **Visa verktygsaktivitet** styr om verktygens namn syns i specialistsvaret. Slutsvaret kan bygga på specialistens kunskap i båda lägena. Redaktören ser i assistenten och samlingen om innehåll kan nå en publik widget.
+**Visa specialistsvar** är avstängt från början. Slå på reglaget om besökaren ska kunna fälla ut specialistens namn och färdiga svar. Ett avbrutet specialistsvar döljs. **Visa källor** styr vilka citerade källor som visas och **Visa verktygsaktivitet** styr om verktygens namn syns i specialistsvaret. Slutsvaret kan bygga på specialistens kunskap i båda lägena. Redaktören ser i assistenten och samlingen om innehåll kan nå en publik widget. Publiceringsdialogen varnar när en kopplad assistent kan nå anonyma besökare. Widgetredigeraren visar huvudassistentens och de tillgängliga specialisternas externa verktyg och konfigurerade webbsökning.
 
-Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token från huvudassistenten, specialisterna och modellens verktygsrundor. Widgeten reserverar en uppskattad kostnad när frågan kommer in. Dyra eller samtidiga svar kan därför överskrida dagsbudgeten. En widgetfråga som använder orkestrering har också en gemensam gräns (`WIDGET_QUESTION_TOKEN_LIMIT`) på som standard 64 000 token för indata och utdata. Före varje modellanrop reserveras uppmätt indata och begränsat svarsutrymme. En specialist måste lämna en fjärdedel av gränsen till slutsvaret. En reservation kan ligga kvar vid avbrott eller när mätvärden saknas.
+Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token från huvudassistenten, specialisterna och modellens verktygsrundor. Widgeten reserverar en uppskattad kostnad när frågan kommer in. Dyra eller samtidiga svar kan därför överskrida dagsbudgeten. En widgetfråga som använder orkestrering har också en gemensam gräns (`WIDGET_QUESTION_TOKEN_LIMIT`) på som standard 64 000 token för indata och utdata. Före varje modellanrop reserveras uppmätt indata och begränsat svarsutrymme. En specialist måste lämna en fjärdedel av gränsen till slutsvaret. För ett slutfört anrop används leverantörens tokenstatistik eller en uppskattning utifrån begäran och svaret. Ett avbrutet modellanrop behåller sin reservation. Om orkestreringen avbryts före det första modellanropet används noll token.
 
 <Callout type="warning">
   En ändring av assistentens MCP-servrar eller funktioner ändrar direkt vad en

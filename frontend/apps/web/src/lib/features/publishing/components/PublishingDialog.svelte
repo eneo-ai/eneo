@@ -63,6 +63,14 @@
     }
   }
 
+  $: exposure =
+    $openController && resourceKind === "assistant" && !resource.published
+      ? (endpoints
+          .getWidgetStatus?.({ id: resource.id })
+          .then((result) => result.serves_active_widget)
+          .catch(() => null) ?? Promise.resolve(null))
+      : null;
+
   $: strings = updateStrings(resource);
   $: autoFollowHint =
     !resource.published && resourceKind === "assistant"
@@ -94,6 +102,22 @@
       <Dialog.Title>{strings.action} {resource.name}</Dialog.Title>
       <Dialog.Description>{strings.description}</Dialog.Description>
     </Dialog.Header>
+
+    {#if exposure}
+      <div class={dialogLayout.body} aria-live="polite">
+        {#await exposure}
+          <p class="text-muted text-sm">{m.widget_specialist_publish_conditional()}</p>
+        {:then exposed}
+          {#if exposed || exposed === null}
+            <p class="text-warning-stronger text-sm">
+              {exposed
+                ? m.widget_specialist_publish_notice()
+                : m.widget_specialist_publish_conditional()}
+            </p>
+          {/if}
+        {/await}
+      </div>
+    {/if}
 
     {#if autoFollowHint}
       <div class={dialogLayout.body}>
