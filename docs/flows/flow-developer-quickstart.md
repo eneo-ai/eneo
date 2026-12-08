@@ -265,7 +265,12 @@ request reads name `prompt` or the configuration path in `context.field`.
 Publish also refuses step shapes the run cannot execute. A step that reads each
 uploaded file on its own (`runtime_input.execution_mode` `per_source`) must
 write one `documents` array whose items declare the source fields the run fills
-in (`source_label`, `source_file_id`, `extraction_warnings`). A step that maps
+in (`source_label`, `source_file_id`, `extraction_warnings`). Such a step is
+either the step that reads the flow's input as documents or files, or a later
+step that reads earlier steps as text (`input_type` `text` or `any`) and takes
+document or file uploads of its own. On the later step every call gets one file
+beside the earlier steps' text, and an optional upload field left empty gives an
+empty `documents` list with no model call. A step that maps
 the previous step's items (`input_config.item_map`) needs an `input_contract`
 and an `output_contract` that each have exactly one top-level property, an
 array of objects. An `audio` step that takes uploads must set
