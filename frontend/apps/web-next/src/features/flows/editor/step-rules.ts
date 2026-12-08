@@ -118,6 +118,15 @@ export function validInputSources(position: number): InputSource[] {
     : ["previous_step", "all_previous_steps", "http_get", "tool"];
 }
 
+/**
+ * Whether a step reading `source` may also take uploaded files. A step whose
+ * whole input is fetched from outside the flow takes none; a step that reads
+ * the flow's own material may, whichever place it has in the flow.
+ */
+export function sourceTakesUploads(source: InputSource): boolean {
+  return source !== "http_get" && source !== "tool";
+}
+
 export function validInputTypes(
   source: InputSource,
   previousOutputType: OutputType | null,
@@ -397,7 +406,7 @@ function syncUploads(step: StepConfig, previousType: InputType): StepConfig {
   }
   if (
     runtime.enabled &&
-    (step.input_source !== "flow_input" ||
+    (!sourceTakesUploads(step.input_source) ||
       (wasFile && previousType !== step.input_type && !customised))
   ) {
     return {

@@ -41,7 +41,7 @@ import {
   outputTypeLabel,
   reviewChoiceLabel
 } from "./step-labels";
-import { stepUsesModel } from "./step-rules";
+import { sourceTakesUploads, stepUsesModel } from "./step-rules";
 import type { AssistantConfig, FlowPublic, StepConfig } from "./step-types";
 
 // ponytail: a length guess, not a measured overflow; a text under it is never clamped, so nothing hides.
@@ -253,7 +253,7 @@ export function StepReadOnly({
         <MetadataListItem label={t("flow_step_input_type")}>
           {inputTypeLabel(step.input_type, t)}
         </MetadataListItem>
-        {step.input_source === "flow_input" && (
+        {sourceTakesUploads(step.input_source) && (
           <MetadataListItem label={t("flow_step_editor_uploads_enabled")}>
             {runtime.enabled
               ? runtime.required
