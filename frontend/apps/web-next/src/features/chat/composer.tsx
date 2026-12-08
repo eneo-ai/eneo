@@ -409,7 +409,10 @@ export function Composer({
           elevation="none"
           className={cn(
             "rounded-ax-chat [&>div:has(textarea)]:shadow-ax-med",
-            variant === "start" && "[&>div:has(textarea)]:rounded-[1.375rem]"
+            // On the start page the composer is the only thing on the page: the
+            // faintest edge, and the shadow carries its shape.
+            variant === "start" &&
+              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]"
           )}
           drawer={
             hasAttachments || quote ? (
