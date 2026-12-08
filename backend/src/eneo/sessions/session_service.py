@@ -502,10 +502,12 @@ class SessionService:
         name: str,
         assistant_id: UUID | None,
         group_chat_id: UUID | None,
+        test_draft_specialists: bool = False,
     ) -> SessionAdd:
         user_id, api_key_id, widget_id, visitor_id = self._principal_columns()
         return SessionAdd(
             name=name,
+            test_draft_specialists=test_draft_specialists,
             user_id=user_id,
             api_key_id=api_key_id,
             widget_id=widget_id,
@@ -565,6 +567,7 @@ class SessionService:
         question: str,
         files: Sequence[File] | None = None,
         session_assistant_id: UUID | None = None,
+        test_draft_specialists: bool = False,
         question_assistant_id: UUID | None = None,
         group_chat_id: UUID | None = None,
         completion_model: CompletionModel | None = None,
@@ -576,6 +579,7 @@ class SessionService:
             name=name,
             assistant_id=session_assistant_id,
             group_chat_id=group_chat_id,
+            test_draft_specialists=test_draft_specialists,
         )
         async with self._placeholder_transaction() as db_session:
             session_record = await self._session_repository(db_session).add(session_add)

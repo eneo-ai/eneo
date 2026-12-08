@@ -380,6 +380,7 @@ export class ChatService {
     eneo: Eneo;
     chatPartner: ChatPartner;
     initialConversation?: Conversation | null;
+    testDraftSpecialists?: boolean;
     initialHistory?: Paginated<ConversationSparse>;
     missingConversation?: boolean;
   }) {
@@ -393,7 +394,10 @@ export class ChatService {
       this.totalConversations = data.initialHistory?.total_count ?? 0;
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
 
-      this.currentConversation = data.initialConversation ?? emptyConversation();
+      this.currentConversation = data.initialConversation ?? {
+        ...emptyConversation(),
+        test_draft_specialists: data.testDraftSpecialists ?? false
+      };
       this.missingConversation = data.missingConversation ?? false;
       if (data.initialConversation) {
         this.#seedLockedFromHistory();
@@ -898,6 +902,9 @@ export class ChatService {
           tools,
           abortController,
           requireToolApproval,
+          testDraftSpecialists: this.currentConversation.id
+            ? undefined
+            : this.currentConversation.test_draft_specialists,
           disabledMcpServerIds: disabledMcpServerIds?.filter((id) => !id.startsWith("capability:")),
           disabledCapabilities: disabledMcpServerIds
             ?.filter((id) => id.startsWith("capability:"))

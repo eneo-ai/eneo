@@ -10,8 +10,8 @@ vi.mock("$lib/features/spaces/SpacesManager", () => ({
       currentSpace: readable({
         applications: {
           assistants: [
-            { id: "barista", name: "Barista", description: "Coffee questions" },
-            { id: "gardener", name: "Gardener", description: null },
+            { id: "barista", name: "Barista", description: "Coffee questions", published: false },
+            { id: "gardener", name: "Gardener", description: null, published: true },
             { id: "cook", name: "Cook", description: "Weeknight dinners" }
           ]
         }
@@ -43,6 +43,16 @@ const removeButton = (name: string) =>
   page.getByRole("button", { name: `${m.remove_specialist()} ${name}` });
 
 describe("SpecialistList", () => {
+  it("marks the linked draft and clears the notice when it is removed", async () => {
+    render(SpecialistList, { specialists: specialists() });
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_drafts_notice({ count: 1, total: 2 }));
+    await expect.element(page.getByText(m.draft(), { exact: true })).toBeVisible();
+    await removeButton("Barista").click();
+    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
+  });
+
   it("keeps keyboard focus in the list when a specialist is removed", async () => {
     render(SpecialistList, { specialists: specialists() });
     await expect

@@ -32,6 +32,7 @@ class SessionBase(BaseModel):
 
 
 class SessionAdd(SessionBase):
+    test_draft_specialists: bool = False
     # Exactly one of user_id (real user) or api_key_id (service-key principal)
     # is set per session. The session_service write paths enforce this invariant.
     user_id: Optional[UUID] = None
@@ -48,6 +49,7 @@ class SessionUpdate(SessionBase):
 
 
 class SessionInDB(SessionBase, InDB):
+    test_draft_specialists: bool = False
     user_id: Optional[UUID] = None
     api_key_id: Optional[UUID] = None
     widget_id: Optional[UUID] = None
@@ -71,6 +73,7 @@ class SessionMetadataPublic(SessionUpdateRequest, DateTimeModelMixin):
 
 
 class SessionPublic(SessionMetadataPublic):
+    test_draft_specialists: bool = False
     messages: list[Message]
     feedback: Optional[SessionFeedback] = None
 

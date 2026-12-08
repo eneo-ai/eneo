@@ -595,6 +595,75 @@ async def test_specialist_configuration_is_projected_for_each_reader(turn: TurnF
     assert [link.id for link in edited.specialists] == [hidden.id]
 
 
+@pytest.mark.parametrize("role", ["viewer", "editor"])
+async def test_normal_package_uses_only_published_specialists(
+    turn: TurnFixture, role: str
+):
+    from eneo.main.exceptions import BadRequestException
+    from eneo.spaces.api.space_models import SpaceRoleValue
+
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    specialist.published = False
+    give_specialists(turn, specialist)
+    turn.space.members[turn.user.id].role = SpaceRoleValue(role)
+    async with turn.service.repo.session.begin():
+        with pytest.raises(BadRequestException) as unavailable:
+            await turn.service.ask(question="Review", assistant_id=turn.assistant.id)
+    assert unavailable.value.code == "no_available_specialists"
+    turn.history.create_session_with_question_placeholder.assert_not_awaited()
+
+    specialist.published = True
+    prepared = await turn.service._prepare_turn(
+        question="", assistant_id=turn.assistant.id
+    )
+    plan = AssistantDelegationPlan(
+        turn.space.id,
+        turn.assistant.id,
+        (AssistantCandidate(specialist.id, specialist.name, "Review"),),
+    )
+    resolved = await turn.service._resolve_delegation_candidates(
+        prepared=prepared,
+        plan=plan,
+        disabled_mcp_server_ids=None,
+        disabled_capabilities=None,
+    )
+    assert [candidate.id for candidate in resolved.plan.candidates] == [specialist.id]
+
+
+async def test_only_editor_can_start_and_continue_a_draft_test(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
+):
+    from eneo.spaces.api.space_models import SpaceRoleValue
+
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    specialist.published = False
+    specialist_plan(turn, monkeypatch, specialist)
+    turn.provider.side_effect = lambda **kwargs: response("Reviewed", stream=True)
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="Test",
+            assistant_id=turn.assistant.id,
+            test_draft_specialists=True,
+            stream=True,
+        )
+    events = [event async for event in reply.answer]
+    assert not [event for event in events if event.response_type == ResponseType.ERROR]
+    assert turn.history.create_session_with_question_placeholder.call_args.kwargs[
+        "test_draft_specialists"
+    ]
+    turn.space.members[turn.user.id].role = SpaceRoleValue.VIEWER
+    turn.history.get_session_by_uuid.return_value.test_draft_specialists = True
+    for target in ({"test_draft_specialists": True}, {"session_id": reply.session.id}):
+        async with turn.service.repo.session.begin():
+            with pytest.raises(UnauthorizedException):
+                await turn.service.ask(
+                    question="Test", assistant_id=turn.assistant.id, **target
+                )
+    turn.history.create_question_placeholder.assert_not_awaited()
+
+
 async def test_a_widget_visitor_is_answered_by_the_assistant_alone(
     turn: TurnFixture,
     caplog: pytest.LogCaptureFixture,

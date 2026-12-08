@@ -13874,6 +13874,12 @@ export interface components {
       stream?: boolean;
       tools?: components["schemas"]["UseTools"] | null;
       /**
+       * Test Draft Specialists
+       * @description Start a separate assistant editor conversation including readable drafts.
+       * @default false
+       */
+      test_draft_specialists?: boolean;
+      /**
        * Require Tool Approval
        * @default false
        */
@@ -22128,6 +22134,11 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /**
+       * Test Draft Specialists
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       /** Messages */
       messages: components["schemas"]["Message"][];
       feedback?: components["schemas"]["SessionFeedback"] | null;
