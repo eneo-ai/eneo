@@ -41,7 +41,7 @@ function AppMenuButton() {
   );
 }
 
-type SwitcherVariant = "header" | "token" | "mobile";
+type SwitcherVariant = "header" | "mobile";
 
 // The Eneo mark, decorative: the partner's name is beside it.
 const MARK_PATH =
@@ -105,8 +105,7 @@ const asSentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`
  * face leaves out for room and what the button does. On a phone (decision 2):
  * "Upphandlingsanalys mot LOU. Upphandlingsassistenten Intern. I Upphandling.
  * Byt assistent"; from 768 px: "Upphandlingsassistenten. Upphandling · Claude
- * Haiku 4.5. Byt assistent"; the composer's token: "Upphandlingsassistenten. Byt
- * assistent".
+ * Haiku 4.5. Byt assistent".
  */
 function switcherName(
   t: ReturnType<typeof useTranslations>,
@@ -118,17 +117,15 @@ function switcherName(
   const name = displayPartnerName(partner, t);
   const space = partnerSpace(partner);
   const parts =
-    variant === "token"
-      ? [name]
-      : variant === "header"
-        ? [name, subtitle]
-        : [
-            title,
-            [name, title === null ? space : null, partner.securityClassification]
-              .filter(Boolean)
-              .join(" "),
-            title !== null && space ? t("chat_header_space_tail", { space }) : null
-          ];
+    variant === "header"
+      ? [name, subtitle]
+      : [
+          title,
+          [name, title === null ? space : null, partner.securityClassification]
+            .filter(Boolean)
+            .join(" "),
+          title !== null && space ? t("chat_header_space_tail", { space }) : null
+        ];
   return parts
     .filter((part): part is string => !!part)
     .map(asSentence)
@@ -204,15 +201,6 @@ function SwitcherFace({
       </span>
     );
   }
-  if (variant === "token") {
-    return (
-      <span className="flex min-w-0 items-center gap-1.5">
-        <PartnerTile partner={partner} size="sm" />
-        <span className="truncate">{name}</span>
-        {chevron}
-      </span>
-    );
-  }
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <PartnerTile partner={partner} size="md" />
@@ -233,8 +221,6 @@ function SwitcherFace({
 const SWITCHER_CLASS: Record<SwitcherVariant, string> = {
   header:
     "text-ax-text flex h-[42px] max-w-[min(22rem,40vw)] min-w-0 items-center justify-start rounded-ax-element ps-1.5 pe-2 text-start text-sm pointer-coarse:h-11",
-  token:
-    "text-ax-text border-ax-border-control flex h-8 max-w-[min(16rem,40vw)] min-w-0 items-center justify-start rounded-full border ps-1 pe-2 text-[13px] font-semibold pointer-coarse:h-11",
   // Start-aligned (one control before it, two after); on an iPad held
   // upright no wider than its lines need.
   mobile:
@@ -253,7 +239,7 @@ function itemValue(item: Pick<ChatPartnerSwitcherItem, "type" | "id">): string {
  * Picking another opens its chat. Without switcher items it is a static
  * identity.
  */
-export function PartnerSwitcher({
+function PartnerSwitcher({
   partner,
   items,
   title = null,
@@ -273,7 +259,7 @@ export function PartnerSwitcher({
 
   if (!interactive) {
     return (
-      <div className={cn(SWITCHER_CLASS[variant], variant === "token" && "border-transparent")}>
+      <div className={SWITCHER_CLASS[variant]}>
         <SwitcherFace
           partner={partner}
           title={title}

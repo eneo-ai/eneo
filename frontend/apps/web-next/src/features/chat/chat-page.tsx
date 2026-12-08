@@ -10,7 +10,7 @@ import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { mapSessionMessages } from "@/lib/chat/map-session";
 import type { ChatPartner, EneoUIMessage } from "@/lib/chat/types";
-import { ChatHeader, PartnerSwitcher, type HeaderMenuItem } from "./chat-header";
+import { ChatHeader, type HeaderMenuItem } from "./chat-header";
 import { ChatView, type ActivityState, type ChatDebugHandle } from "./chat-view";
 import { setContextUsagePinned, useContextUsagePinned } from "./context-usage-bar";
 import { HistoryAside, HistoryTab } from "./history-panel";
@@ -344,11 +344,6 @@ export function ChatPage({
       : [])
   ];
 
-  const partnerToken =
-    isPersonal && (switcherItems?.length ?? 0) > 1 ? (
-      <PartnerSwitcher partner={partner} items={switcherItems} subtitle={null} variant="token" />
-    ) : undefined;
-
   return (
     <div className="bg-ax-surface relative flex min-h-0 flex-1 flex-col">
       <ChatHeader
@@ -440,7 +435,6 @@ export function ChatPage({
                 focusComposerIfLost={active.focusComposer}
                 modelSelector={modelSelector}
                 withSkills={withSkills}
-                partnerToken={partnerToken}
                 onNewConversation={newConversation}
                 onStartedChange={(value) =>
                   setActive((current) =>

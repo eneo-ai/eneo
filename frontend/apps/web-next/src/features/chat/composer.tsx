@@ -253,8 +253,6 @@ export type ComposerProps = {
   mention?: ReactNode;
   /** Personal assistant: model picker on the right. */
   modelSelector?: ReactNode;
-  /** Start state for the personal assistant: the assistant selector as a token. */
-  partnerToken?: ReactNode;
   /** Context-usage bar, shown under the composer. */
   contextBar?: ReactNode;
   /** A passage quoted from a file or a view, sent as the opening lines of the question. */
@@ -342,7 +340,6 @@ export function Composer({
   tools,
   mention,
   modelSelector,
-  partnerToken,
   contextBar,
   quote = null,
   variant = "docked",
@@ -445,9 +442,6 @@ export function Composer({
           }
           footerActions={
             <div className="flex min-w-0 flex-wrap items-center gap-1">
-              {/* Not on a phone: its header already carries this switcher, and the pill only
-                  took footer width the other controls need. */}
-              {partnerToken && <span className="contents max-md:hidden">{partnerToken}</span>}
               {canAttach && (
                 <button
                   type="button"

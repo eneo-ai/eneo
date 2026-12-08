@@ -7,7 +7,7 @@ import { router } from "@/test/navigation";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import { OPEN_NAV_EVENT } from "@/components/shell/routes";
-import { ChatHeader, PartnerSwitcher } from "./chat-header";
+import { ChatHeader } from "./chat-header";
 import { CHAT_PANEL_IDS } from "./chat-url";
 import type { ChatPartnerSwitcherItem } from "./partner-switcher";
 
@@ -320,14 +320,6 @@ describe("ChatHeader below 1024px (decision 2)", () => {
       );
       cleanup();
     }
-  });
-
-  it("names the composer's assistant token by the name it shows, then what it does", () => {
-    const name = "Upphandlingsassistenten. Byt assistent";
-    renderInApp(
-      <PartnerSwitcher partner={partner} items={items} subtitle={null} variant="token" />
-    );
-    expectNameToHoldVisibleText(screen.getByRole("button", { name }), name);
   });
 
   it("shows the same lines without a menu when there is no other assistant to switch to", () => {
