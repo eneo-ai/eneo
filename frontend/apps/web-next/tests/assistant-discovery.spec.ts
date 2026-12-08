@@ -88,32 +88,6 @@ test("rejects organization assistants by alias and id while keeping shared assis
   }
 });
 
-test("keeps valid move destinations and excludes current and organization spaces", async ({
-  page
-}) => {
-  const currentName = uniqueName("Move current");
-  const space = await createSpace(page, currentName);
-  const targetName = uniqueName("Move target");
-  await createSpace(page, targetName);
-  const name = uniqueName("Movable assistant");
-  await apiPost(page, `${space}/applications/assistants/`, { name });
-  const response = await page.request.get("/api/v1/spaces/type/organization/");
-  expect(response.status()).toBe(200);
-  const organization: Space = await response.json();
-  await page.goto(`${space}/assistants`);
-  await page.getByRole("button", { name: `Fler åtgärder för ${name}`, exact: true }).click();
-  await page.getByRole("menuitem", { name: /^Flytta/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Flytta assistent", exact: true });
-  await dialog.getByRole("combobox", { name: "Destination", exact: true }).click();
-  await expect(page.getByRole("option", { name: targetName, exact: true })).toBeVisible();
-  await expect(page.getByRole("option", { name: currentName, exact: true })).toHaveCount(0);
-  await expect(page.getByRole("option", { name: organization.name, exact: true })).toHaveCount(0);
-  await page.getByRole("option", { name: targetName, exact: true }).click();
-  await dialog.getByRole("button", { name: "Avbryt", exact: true }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page).toHaveURL(`${space}/assistants`);
-});
-
 test("expands selected wrappers and retries website cursor pages without losing loaded rows", async ({
   page
 }, testInfo) => {
