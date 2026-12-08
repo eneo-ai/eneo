@@ -27,7 +27,8 @@ import { confirmationMatches } from "./confirmation-match";
  * confirmation a caller opens itself. While `pending`, neither Cancel, Escape
  * nor an outside click closes it, and the confirm button stays enabled (so it
  * keeps focus) but ignores a press. `children` renders under the description
- * (an impact or risk list, a hint).
+ * (an impact or risk list, a hint). `notices` are warnings that belong to the
+ * description, so the dialog announces them with it.
  */
 export function ConfirmDialogControlled({
   open,
@@ -38,6 +39,7 @@ export function ConfirmDialogControlled({
   variant = "destructive",
   pending,
   onConfirm,
+  notices = [],
   children
 }: {
   open: boolean;
@@ -48,6 +50,7 @@ export function ConfirmDialogControlled({
   variant?: "default" | "destructive";
   pending?: boolean;
   onConfirm: () => void;
+  notices?: readonly string[];
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -61,7 +64,17 @@ export function ConfirmDialogControlled({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          <AlertDialogDescription>
+            {description}
+            {notices.map((notice) => (
+              <span
+                key={notice}
+                className="bg-ax-warning-muted text-ax-text mt-3 block rounded-lg px-3 py-2"
+              >
+                {notice}
+              </span>
+            ))}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>

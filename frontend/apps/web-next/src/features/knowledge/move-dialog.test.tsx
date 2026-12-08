@@ -43,12 +43,16 @@ it("shows a missing destination at its picker on move, which takes focus", async
       open
       onOpenChange={() => {}}
       title="Flytta assistent"
+      hint="Ekonomi förlorar sin specialist."
       confirmLabel="Flytta"
       pending={false}
       onMove={onMove}
     />
   );
-  const dialog = screen.getByRole("dialog", { name: "Flytta assistent" });
+  const dialog = screen.getByRole("dialog", {
+    name: "Flytta assistent",
+    description: /Ekonomi förlorar sin specialist/
+  });
   const move = within(dialog).getByRole("button", { name: "Flytta" });
   // Never disabled: a disabled button says nothing about what is missing.
   expect((move as HTMLButtonElement).disabled).toBe(false);

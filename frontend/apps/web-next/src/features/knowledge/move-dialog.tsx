@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle
@@ -104,10 +105,10 @@ export function MoveResourceDialog({
           </Select>
           <FieldProblem id={destinationId} problem={destinationProblem} />
           {hint && (
-            <p className="text-muted-foreground text-sm">
+            <DialogDescription>
               <span className="font-medium">{t("hint")}: </span>
               {hint}
-            </p>
+            </DialogDescription>
           )}
         </div>
         <DialogFooter>

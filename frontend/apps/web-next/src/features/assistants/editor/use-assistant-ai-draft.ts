@@ -56,14 +56,14 @@ export function useAssistantAiDraft(assistant: Assistant) {
   });
   const effectiveModel =
     space.completion_models.find((candidate) => candidate.id === toolModel?.id) ?? null;
-  const confirmed =
-    !update.isPending &&
-    toolModel?.id === assistantToolModel(space.completion_models, assistant)?.id;
+  const savedToolModel = assistantToolModel(space.completion_models, assistant);
+  const confirmed = !update.isPending && toolModel?.id === savedToolModel?.id;
   return {
     modelId,
     kwargs,
     model,
     toolModel,
+    savedToolModel,
     effectiveModel,
     confirmed,
     persist,

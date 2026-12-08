@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useMutation } from "@tanstack/react-query";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import type { Space } from "@/features/spaces/space";
@@ -24,11 +24,11 @@ afterEach(cleanup);
 
 const REASON = "Endast ytans administratörer kan växla insikter.";
 
-function show(permissions: string[]) {
+function show(permissions: NonNullable<Assistant["permissions"]>) {
   state.space = makeSpace({ permissions: ["read", "edit"] });
   return renderInApp(
     <PublishingSection
-      assistant={{ id: "assistant", insight_enabled: false, permissions } as unknown as Assistant}
+      assistant={{ id: "assistant", name: "Assistent", insight_enabled: false, permissions }}
     />
   );
 }
@@ -55,3 +55,47 @@ describe("the insights switch", () => {
     );
   });
 });
+
+it.each([
+  {
+    id: "lead",
+    name: "Desk",
+    published: false,
+    action: "Publicera",
+    warning: /Visare kan inte ställa frågor till Desk/
+  },
+  {
+    id: "it",
+    name: "IT",
+    published: true,
+    action: "Avpublicera",
+    warning: /Visare kan då inte ställa frågor till Desk/
+  }
+])(
+  "warns before $action when the alternative specialist has lost its model",
+  async ({ id, name, published, action, warning }) => {
+    state.space = makeSpace({
+      assistants: [
+        {
+          id: "lead",
+          name: "Desk",
+          published: id !== "lead",
+          completion_model_id: "tools",
+          specialist_ids: ["it", "retired"]
+        },
+        { id: "it", name: "IT", published: id === "it", completion_model_id: "tools" },
+        { id: "retired", name: "Arkiv", published: true, completion_model_id: "removed" }
+      ],
+      overrides: {
+        completion_models: [{ id: "tools", can_access: true, supports_tool_calling: true }]
+      }
+    });
+    renderInApp(
+      <PublishingSection
+        assistant={{ id, name, published, permissions: ["publish"], insight_enabled: false }}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    expect(await screen.findByRole("alertdialog", { description: warning })).toBeTruthy();
+  }
+);

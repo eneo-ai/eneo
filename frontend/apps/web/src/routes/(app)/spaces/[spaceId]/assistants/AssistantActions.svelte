@@ -6,6 +6,7 @@
   import { IconMove } from "@eneo/icons/move";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import MoveToSpaceDialog from "$lib/features/spaces/components/MoveToSpaceDialog.svelte";
   import { getEneo } from "$lib/core/Eneo";
@@ -16,6 +17,10 @@
   import { IconArrowDownToLine } from "@eneo/icons/arrow-down-to-line";
   import { m } from "$lib/paraglide/messages";
   import { localizeHref } from "$lib/paraglide/runtime";
+  import {
+    deletionNotices,
+    moveNotices
+  } from "$lib/features/assistants/specialists/specialistNotices";
 
   export let assistant: AssistantSparse;
 
@@ -43,6 +48,11 @@
   let showActions = (["edit", "publish", "delete"] as const).some((permission) =>
     assistant.permissions?.includes(permission)
   );
+
+  $: deleteNotices = showDeleteDialog ? deletionNotices(assistant, $currentSpace) : [];
+  $: moveHint = showMoveDialog
+    ? [m.move_assistant_knowledge_hint(), ...moveNotices(assistant, $currentSpace)].join(" ")
+    : undefined;
 </script>
 
 {#if showActions}
@@ -118,18 +128,26 @@
 <ConfirmDialog
   bind:open={showDeleteDialog}
   title={m.delete_assistant()}
-  description={m.confirm_delete_assistant({ name: assistant.name })}
   confirmLabel={m.delete()}
   pendingLabel={m.deleting()}
   errorContext={m.could_not_delete_assistant()}
   onConfirm={deleteAssistant}
-/>
+>
+  <AlertDialog.Description>
+    {m.confirm_delete_assistant({ name: assistant.name })}
+    {#each deleteNotices as notice (notice)}
+      <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
+        >{notice}</span
+      >
+    {/each}
+  </AlertDialog.Description>
+</ConfirmDialog>
 
 <MoveToSpaceDialog
   bind:open={showMoveDialog}
   title={m.move_assistant()}
   submitLabel={m.move_assistant()}
-  hint={m.move_assistant_knowledge_hint()}
+  hint={moveHint}
   onMove={moveAssistant}
 />
 

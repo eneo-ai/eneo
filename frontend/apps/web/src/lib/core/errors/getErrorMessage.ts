@@ -141,7 +141,10 @@ const ANSWER_FAILURE_MESSAGES: Record<string, () => string> = {
   provider_model_not_found: () => m.provider_failure_model_not_found(),
   provider_rejected_request: () => m.provider_failure_rejected_request(),
   provider_error: () => m.eneo_error_9010(),
-  stream_error: () => m.chat_answer_failed_internal()
+  stream_error: () => m.chat_answer_failed_internal(),
+  // Refused before anything is saved: every specialist is a draft for this user
+  // or otherwise unusable, so the user needs whoever manages the assistant.
+  no_available_specialists: () => m.chat_answer_failed_no_available_specialists()
 };
 
 /**
