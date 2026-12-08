@@ -90,6 +90,16 @@ describe("changing one setting keeps the step valid", () => {
     expect(toTool.input_config?.runtime_input).toMatchObject({ enabled: false, label: "Ansökan" });
   });
 
+  it("keeps a later step's uploads until its source leaves the flow", () => {
+    const uploading = later({
+      input_config: { runtime_input: { enabled: true, required: false, input_format: "document" } }
+    });
+    const enabled = (step: StepConfig) => readRuntimeInput(step.input_config).enabled;
+    expect(enabled(applyInputTypeChange(uploading, "json"))).toBe(true);
+    expect(enabled(applyInputSourceChange(uploading, "all_previous_steps", "text"))).toBe(true);
+    expect(enabled(applyInputSourceChange(uploading, "http_get", "text"))).toBe(false);
+  });
+
   it("fetching over HTTP starts an authored config, keeps other input settings and drops an underlag", () => {
     const step = applyInputSourceChange(
       later({ input_bindings: { question: "Hej" }, input_config: { future: 1 } }),

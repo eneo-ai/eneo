@@ -52,7 +52,8 @@ import {
   applyInputTypeChange,
   chainIssue,
   inputSourceOptions,
-  inputTypeOptions
+  inputTypeOptions,
+  sourceTakesUploads
 } from "./step-rules";
 import { ToolFields } from "./step-tool-fields";
 import type { FlowPublic, InputSource, InputType, OutputType, StepConfig } from "./step-types";
@@ -646,7 +647,7 @@ export function StepInputSection({
         </Text>
       )}
 
-      {draft.input_source === "flow_input" && (
+      {sourceTakesUploads(draft.input_source) && (
         <Uploads
           formId={formId}
           draft={draft}
