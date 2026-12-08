@@ -68,6 +68,7 @@ from eneo.settings.settings import (
     FlowRetentionPolicyUpdate,
     FlowRunHistoryPurgePublic,
     FlowRunHistoryPurgeRequest,
+    FlowRunInputFileRetentionReplaceRequest,
     FlowRunRetentionPolicyReplaceRequest,
     FlowRuntimePolicyPublic,
     FlowRuntimePolicyUpdate,
@@ -1190,7 +1191,8 @@ async def list_flow_run_retention_flow_targets(
         "Return the Flow's own time, its Space's time and the time that applies. "
         "The Space's time caps every Flow in the Space, and a Flow may choose a "
         "shorter one: with the Space at 60 days, a Flow can keep 30, and a stored "
-        "90 applies as 60. Reading the policy never deletes run data."
+        "90 applies as 60. `input_files` is the Flow's time, in hours, for files "
+        "uploaded as input to its runs. Reading the policy never deletes run data."
         " A deleted Flow is accepted."
     ),
     responses={
@@ -1268,6 +1270,55 @@ async def replace_flow_run_retention_policy(
             if "expected_inherited_days" in payload.model_fields_set
             else NOT_PROVIDED
         ),
+    )
+
+
+@flow_settings_admin_router.put(
+    "/flow-run-retention-policy/flows/{flow_id}/input-files",
+    response_model=FlowRunRetentionPolicySettings,
+    operation_id="replace_flow_run_input_file_retention",
+    summary="Replace a Flow's retention time for uploaded run files",
+    description=(
+        "Replace the Flow's time for files uploaded as input to its runs, or "
+        "clear it to keep them as long as the run. The time is in hours and "
+        "counted from the upload. A file older than the time is removed "
+        "automatically, also one uploaded before the time was set and one that "
+        "was never used in a run. The run, its transcript and what its steps "
+        "produced stay until the run's own time. A file waits while a step that "
+        "reads it is queued or running, and while a legal hold covers the Flow "
+        "or a run that used it. A step whose files were removed says when in "
+        "`runtime_input_files_removed_at`."
+        " A deleted Flow is accepted. The change waits for an open history "
+        "deletion to finish."
+    ),
+    responses={
+        400: _settings_error_response(
+            description=(
+                "The time is longer than the time that applies to the Flow's "
+                "runs (`retention_exceeds_space`). `context` names that time in "
+                "days and the level it comes from. Nothing changed."
+            ),
+            message="The retention period is longer than the limit that applies here.",
+            eneo_error_code=ErrorCodes.RETENTION_EXCEEDS_SPACE,
+            code="retention_exceeds_space",
+        ),
+        403: _retention_forbidden_response("manage", space_role=True),
+        404: _flow_retention_not_found_response("Flow"),
+    },
+)
+@endpoint_access(
+    authentication=Authentication.USER,
+    authorization=Authorization.AUTHENTICATED,
+    reason=_RETENTION_ACCESS_REASON,
+)
+async def replace_flow_run_input_file_retention(
+    flow_id: UUID,
+    payload: FlowRunInputFileRetentionReplaceRequest,
+    container: FlowRetentionMutationContainer,
+) -> FlowRunRetentionPolicySettings:
+    return await container.flow_run_retention_policy_service().replace_flow_input_files(
+        flow_id=flow_id,
+        input_files=payload.input_files,
     )
 
 

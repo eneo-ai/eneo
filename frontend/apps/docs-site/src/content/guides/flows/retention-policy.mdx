@@ -21,6 +21,7 @@ A Flow run that starts while its space has a time is due once it is older than t
 - The organisation sets no time for Flows.
 - Changing a shared space's time and a Flow's own time, and purging, need `retention_manage`; the two times also need the person's role in the space: its admin, or for a Flow in a personal space its owner if they may edit Flows; placing, reviewing and releasing holds need `retention_holds` (see [Who may change or stop retention](#who-may-change-or-stop-retention)).
 - A Flow's time can be changed after the Flow is published.
+- A Flow can also have a time of its own, in hours, for the files uploaded to its runs, such as a recording. They are then removed before the run. See [A shorter time for uploaded files](#uploaded-files).
 
 Three database revisions bring this. Revision `202611231030` cleared every Flow's own time without an audit row, along with every organisation's run-history time and every retention mode, so the space's time applies to its Flows. Revision `202611241000` brings automatic removal and only adds a record, on each run, of whether its space had a time when the run started. The upgraded service writes that record when it starts a run, so a space that already has a time starts removing the runs the upgraded service starts; an administrator should check the spaces' times before upgrading. Runs that started before the upgrade are never removed automatically. During a rolling upgrade, a replica of the old version can still start runs after `202611241000`: they are recorded as started without a space time, are never removed automatically, and only [the explicit purge](#the-explicit-purge) removes them. Revision `202611241100` adds the index the removal reads, built `CONCURRENTLY` so that writes to runs go on.
 
@@ -129,7 +130,7 @@ These stay:
 - a file that another remaining run still uses. A rerun, or a new run from a reviewed transcription, shares its source run's audio file. Each run counts from its own time, and the file goes with the last of them. A run that started while the space had no time is never removed automatically, so it keeps the shared file, and it has its own copy of the transcript;
 - audit rows, which can name a removed run's files. They follow the audit log's own retention.
 
-The space's time does not reach content that never became part of a run. The upload window under **Admin > Flow retention** sets when live text that is never bound to a run expires (fixed when the text is created), and the explicit purge removes such expired live text. No scheduled task removes audio uploaded for a run that was never started, and neither does the explicit purge. The debug-evidence time on the same page is saved, but in this version nothing is removed when it has passed. When a run is removed, its debug evidence (step results with their stored prompts) is removed with it, and so are its files that nothing else uses.
+The space's time does not reach content that never became part of a run. The upload window under **Admin > Flow retention** sets when live text that is never bound to a run expires (fixed when the text is created), and the explicit purge removes such expired live text. Audio uploaded for a run that was never started is removed only when the Flow has [a time for uploaded files](#uploaded-files); without one, no scheduled task removes it, and neither does the explicit purge. The debug-evidence time on the same page is saved, but in this version nothing is removed when it has passed. When a run is removed, its debug evidence (step results with their stored prompts) is removed with it, and so are its files that nothing else uses.
 
 Create-run idempotency is tied to the run row. Once a run is removed, a request with the same `Idempotency-Key` creates a new run; if the upload it names has been removed too, that request can be refused when its input is checked.
 
@@ -152,6 +153,52 @@ Whether a run started under a time is restored with the run, so a restored, due 
 ### Copies outside Eneo's reach
 
 Removal does not reach what a Flow's HTTP POST step or result delivery has sent to another system, text a browser has kept, recordings kept on a device, what a speaker identification service keeps (Vemsa deletes the audio when its job ends and keeps the result for 72 hours by default), or database backups until they expire. See [Copies outside Eneo's reach](/guides/data-retention#copies-outside-eneos-reach).
+
+## A shorter time for uploaded files [#uploaded-files]
+
+A Flow can keep what a run wrote longer than what the run was given. The files uploaded as input to a run, such as a recording or a document, have a time of their own on the Flow, in hours. When it has passed, the files are removed, while the run, its transcript, its steps' results and its generated documents stay until the run's own time.
+
+An example: a recording must be gone within 72 hours, and the minutes written from it are kept for four months. The space or the Flow keeps runs for 120 days, and the Flow's time for uploaded files is 70 hours. A check runs every five minutes and can be delayed by a lock or a running step, so choose a time a little under the limit you must meet.
+
+<Callout type="warning">
+
+**The time covers files that are already there, and they cannot be restored.**
+
+When a time is set or shortened, every upload of the Flow older than it is removed at a coming check, also in runs that already exist. In the new web app the change says which uploads go (those made before a given time) and is saved only after a confirmation.
+
+</Callout>
+
+### The rules
+
+- **Hours, counted from the upload.** From 1 to 61320, counted from when the file was uploaded, not from when the run finished.
+- **At most the run's time.** A time longer than the time that applies to the Flow's runs is refused with code 9086 (`retention_exceeds_space`); `context` names the run's time in days and the level it comes from (`space` or `flow`). The check is made when the time is saved. If the run's time is shortened later, the files go with the run.
+- **Only the Flow sets it.** There is no such time on a space or the organisation, and a Flow without one keeps its uploaded files as long as the run.
+- **Every space.** Unlike the removal of runs, it does not wait for the space to have a time, and it covers personal spaces.
+- **Every upload of the Flow.** Also a file that was uploaded but never used in a run, and a file uploaded before the time was set.
+- **A run waiting for review does not keep the files.** Neither does a failed or cancelled run. A file waits only while a step that reads it is queued or running.
+- **A legal hold keeps the files.** A hold on the Flow keeps all its uploads, and a hold on a run keeps the files that run used.
+- **A file used by several runs goes for all of them.** A rerun, or a new run from a reviewed transcript, shares its source run's files.
+
+### What the run looks like afterwards
+
+- Each step that read the files says when they were removed (`runtime_input_files_removed_at` on the step). The step lists no files, so their names are gone too.
+- The transcript stays, with its corrections and speaker names. The recording can no longer be played beside it, so a review that needs to listen must be done before the time has passed.
+- Live text streamed while the recording was made is removed with the recording. The transcript the run wrote from it stays.
+- Text that a step read out of an uploaded document stays in the step's input until the run is removed.
+- A new run from the reviewed transcript still works, and so does a retry of a failed run from a later step: a step whose result is reused needs no files. A step that would run again without its removed files is refused with 409 `flow_run_input_files_removed`; start a new run and upload the files again.
+- A request to create a run that is sent again with the same `Idempotency-Key` after its files were removed is refused when its input is checked (400), instead of answering with the run it created.
+
+### How it runs
+
+The retention task `flows.run_input_files` checks every five minutes. Each upload is one unit, rolled back whole when any part fails. The operator can switch the task off with `RETENTION_FLOW_RUN_INPUT_FILES_ENABLED` (on by default); see [Settings](/docs/audit-logging#settings). Each pass that runs is recorded with the retention engine's audit events, with counts and without content. `GET /api/healthz` shows the task with `blocked_reasons` such as `input_files.input_file_locked`, `input_files.input_file_failed` and `input_files.unit_exceeds_budget`, as it does for runs.
+
+Object content storage deletes the bytes in the background after the file is removed. Copies outside Eneo are not reached: see [Copies outside Eneo's reach](#copies-outside-eneos-reach).
+
+### Set it
+
+In the new web app, open the **Retention** section of the Flow's settings and use **Change time for uploaded files** in the **Uploaded files** row. Whoever may set the Flow's time for its runs may set this one.
+
+Through the API, `PUT /settings/flow-run-retention-policy/flows/{flow_id}/input-files` with `{"input_files": {"hours": 70}}` sets it and `{"input_files": null}` clears it. The Flow's retention read answers with `input_files`, and the Flow itself carries `run_input_file_retention_hours`, so everyone who can read the Flow sees it.
 
 ## Configure it
 
@@ -178,6 +225,7 @@ The reference prefix is `/api/v1`. A deployment can configure another API prefix
 | ----- | --------------------------------------------------------- | --------------------------------------------------------- |
 | Space | `GET /spaces/{id}/` (`data_retention_days`)               | `PATCH /spaces/{id}/` (`data_retention_days`)             |
 | Flow  | `GET /settings/flow-run-retention-policy/flows/{flow_id}` | `PUT /settings/flow-run-retention-policy/flows/{flow_id}` |
+| Flow, uploaded files | `GET /settings/flow-run-retention-policy/flows/{flow_id}` (`input_files`) | `PUT /settings/flow-run-retention-policy/flows/{flow_id}/input-files` |
 
 ### Administrative target discovery
 
@@ -362,11 +410,13 @@ Every time change requires `retention_manage` (see above). Space and Flow lookup
 
 The audit metadata records the scope, scope identifier, and the old and new time; for a Flow also the resulting effective time and source. It does not copy Flow run content into the audit log. Saving the same value again is a no-op and does not create a misleading change event.
 
+A change of a Flow's time for uploaded files writes the same required action, with `setting` set to `input_file_retention_hours` and the old and new number of hours in `previous_value` and `new_value`.
+
 ## What this policy does not govern
 
 Flow run-history retention is separate from:
 
-- never-attached runtime uploads;
+- never-attached runtime uploads of a Flow without [a time for uploaded files](#uploaded-files);
 - a time of its own for debug evidence (a run's debug evidence is removed with the run);
 - conversation and App history, including flow authoring chats;
 - audit-log retention;

@@ -811,6 +811,21 @@ describe("RunSteps step details", () => {
       expect(screen.getByText(fact)).toBeTruthy();
     }
   });
+
+  it("says when retention removed a step's files, in place of their names", () => {
+    const steps = runStepViews(makeRunGraph([{ order: 1, label: "Läs", status: "completed" }]), [
+      makeRunStep(1, {
+        runtime_input_file_ids: [],
+        runtime_input_files: [],
+        runtime_input_files_removed_at: "2026-12-07T08:30:00Z"
+      })
+    ]);
+    renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+    expect(screen.getByText(messages.flow_runs_step_input_files)).toBeTruthy();
+    expect(
+      screen.getByText(/^Filerna togs bort 7 december 2026 .+ enligt flödets gallring\.$/)
+    ).toBeTruthy();
+  });
 });
 
 describe("RunSteps after a failure", () => {

@@ -144,6 +144,28 @@ time when the run started; the cleared times and modes above belong to
   edit Flows. Anyone else,
   a space editor too, gets 403 `forbidden_action`.
 
+### A Flow's time for uploaded files
+
+From `202612071000`, a Flow can remove the files uploaded to its runs, such as
+a recording, before the runs themselves. The revision adds the Flow's time in
+hours and, on each step result, when its uploaded files were removed. An
+upgrade removes nothing: no Flow has such a time until someone sets one.
+
+- The time counts from the upload and is at most the time that applies to the
+  Flow's runs (400 with code 9086 otherwise). It needs no space time and
+  covers personal spaces.
+- Setting it covers the uploads that already exist, also ones never used in a
+  run and ones of a run awaiting review. They cannot be restored.
+- The retention task `flows.run_input_files` checks every five minutes. An
+  operator can switch it off with `RETENTION_FLOW_RUN_INPUT_FILES_ENABLED` (on
+  by default).
+- It is set with `PUT /api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files`
+  by whoever may change the Flow's own time, and in web-next under the Flow's
+  retention section.
+- A run whose files were removed keeps its transcript and results. A retry or
+  a transcript regeneration that would run a step again without its files is
+  refused with 409 `flow_run_input_files_removed`.
+
 ## Starting points
 
 | What | Commit |

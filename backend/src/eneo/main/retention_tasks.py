@@ -49,6 +49,10 @@ from eneo.flows.application.flow_run_history_retention_task import (
     UNIT_EXCEEDS_BUDGET,
     FlowRunHistoryRetentionTask,
 )
+from eneo.flows.application.flow_run_input_file_retention_task import (
+    FLOW_RUN_INPUT_FILES_TASK,
+    FlowRunInputFileRetentionTask,
+)
 from eneo.main.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -242,6 +246,22 @@ def retention_task_registrations(
             budget=budget,
             limited_by=_run_room(settings),
             build=lambda session: FlowRunHistoryRetentionTask(
+                session,
+                now=observed_at,
+                family_rows=settings.retention_max_family_rows,
+                chunk_rows=settings.retention_chunk_rows,
+                execution_rows=budget.rows,
+                execution_files=budget.files,
+                gather_seconds=settings.retention_chunk_gather_seconds,
+            ),
+            every="frequent",
+        ),
+        RetentionTaskRegistration(
+            name=FLOW_RUN_INPUT_FILES_TASK,
+            enabled=settings.retention_flow_run_input_files_enabled,
+            budget=budget,
+            limited_by=_run_room(settings),
+            build=lambda session: FlowRunInputFileRetentionTask(
                 session,
                 now=observed_at,
                 family_rows=settings.retention_max_family_rows,

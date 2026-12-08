@@ -202,6 +202,8 @@ class FlowSparse(BaseModel):
     published_version: Optional[int] = None
     metadata_json: FlowPersistedJsonObject | None = None
     run_history_retention: FlowRunRetentionProjection | None = None
+    # The Flow's time for files uploaded to its runs, read from the flow row.
+    flow_run_input_file_retention_hours: Optional[int] = None
     draft_revision: int = 0
     # Sparse list projection of `steps` (see `_derived_step_projection` in
     # infrastructure/flow_repo.py). Not auto-derived from `steps` — a
@@ -492,6 +494,7 @@ class FlowStepResult(BaseModel):
     flow_step_execution_hash: Optional[str] = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
+    runtime_input_files_removed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 

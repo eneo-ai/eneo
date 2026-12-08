@@ -446,6 +446,44 @@ describe("the retention section", () => {
   });
 });
 
+describe("the uploaded files' row of the retention section", () => {
+  const withFiles = (hours: number | null, action?: React.ReactNode) => {
+    renderInApp(
+      <SettingsSummary
+        flow={makeFlow({
+          run_history_retention: retentionOf(60, null),
+          run_input_file_retention_hours: hours
+        })}
+        transcription={resources}
+        retentionAction={action}
+      />
+    );
+    return screen.getByRole("region", { name: "Gallring" });
+  };
+
+  it("says uploaded files stay as long as the run, to someone who may not change it", () => {
+    const section = withFiles(null);
+    expect(rowValue(section, "Uppladdade filer")).toBe("Sparas lika länge som körningen");
+    expect(
+      within(section).queryByRole("button", { name: "Ändra tid för uppladdade filer" })
+    ).toBeNull();
+  });
+
+  it("says when uploaded files are removed, and opens their time for who changes retention", async () => {
+    const section = withFiles(70, changeButton);
+    expect(rowValue(section, "Uppladdade filer")).toContain(
+      "Tas bort 70 timmar efter uppladdningen. Körningen och det den har skrivit står kvar."
+    );
+    fireEvent.click(
+      within(section).getByRole("button", { name: "Ändra tid för uppladdade filer" })
+    );
+    const field = (await screen.findByRole("textbox", {
+      name: "Timmar tills uppladdade filer tas bort"
+    })) as HTMLInputElement;
+    expect(field.value).toBe("70");
+  });
+});
+
 describe("flow retention", () => {
   it("offers the change only as the page decided, which is who may change it", () => {
     renderSettings(["retention_manage"], false);

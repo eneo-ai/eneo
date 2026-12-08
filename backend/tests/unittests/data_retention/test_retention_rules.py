@@ -65,6 +65,17 @@ def test_flow_run_history_has_its_task_levels_and_caps():
     )
 
 
+def test_uploaded_flow_files_have_their_task_and_only_the_flow_chooses():
+    """Mutants: no task removes the files uploaded to a flow's runs, or the
+    run history task does; a space or an organisation gives a flow a time for
+    its uploaded files."""
+    disposition = rule_task(RetentionRule.FLOW_RUN_INPUT_FILES)
+
+    assert disposition.task == "flows.run_input_files"
+    assert disposition.levels == (PolicyLevel.FLOW,)
+    assert disposition.bounding == frozenset()
+
+
 def test_an_organisation_time_gives_flows_no_period():
     """Mutant: an empty space lets its flows inherit the organisation's time."""
     resolved = resolve_period(

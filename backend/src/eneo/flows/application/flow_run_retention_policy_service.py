@@ -13,6 +13,7 @@ from eneo.flows.application.flow_retention_authz import (
 )
 from eneo.flows.domain.flow_retention_hold import FlowRetentionHoldReviewLimit
 from eneo.flows.domain.flow_run_retention_policy import (
+    FlowRunInputFileRetention,
     FlowRunRetentionFlowTargetPage,
     FlowRunRetentionPolicy,
     FlowRunRetentionPolicySettings,
@@ -107,6 +108,41 @@ class FlowRunRetentionPolicyService:
             expected_inherited_days=expected_inherited_days,
         )
         await self._audit_change(change)
+        return change.after
+
+    async def replace_flow_input_files(
+        self,
+        *,
+        flow_id: UUID,
+        input_files: FlowRunInputFileRetention | None,
+    ) -> FlowRunRetentionPolicySettings:
+        """The time for a Flow's uploaded run files is set by whoever sets the
+        Flow's time for its runs."""
+        require_retention_manage(self.user)
+        await self._require_space_retention_role(flow_id)
+        change = await self.repository.replace_flow_input_files(
+            tenant_id=self.user.tenant_id,
+            flow_id=flow_id,
+            input_files=input_files,
+        )
+        before, after = change.before.input_files, change.after.input_files
+        if before != after:
+            await self.audit_service.log(
+                tenant_id=self.user.tenant_id,
+                user=self.user,
+                action=ActionType.FLOW_RUN_RETENTION_POLICY_CHANGED,
+                entity_type=EntityType.FLOW,
+                entity_id=flow_id,
+                description="Changed the retention time for a Flow's uploaded run files.",
+                metadata={
+                    "scope": FlowRunRetentionScope.FLOW.value,
+                    "scope_id": str(flow_id),
+                    "setting": "input_file_retention_hours",
+                    "previous_value": before.hours if before is not None else None,
+                    "new_value": after.hours if after is not None else None,
+                },
+                required=True,
+            )
         return change.after
 
     async def _require_space_retention_role(self, flow_id: UUID) -> None:

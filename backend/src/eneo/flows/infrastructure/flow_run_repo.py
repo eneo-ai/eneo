@@ -586,6 +586,7 @@ class FlowStepResultIdentity:
     status: FlowStepResultStatus
     current_attempt_no: int | None
     imported_review_established: bool | None
+    runtime_input_files_removed_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -871,6 +872,9 @@ class FlowRunRepository:
                 num_tokens_output=0,
                 started_at=now,
                 finished_at=now,
+                # The step imports a result whose files are gone, so it says
+                # so too; files still there are marked when they are removed.
+                runtime_input_files_removed_at=source.runtime_input_files_removed_at,
             )
             updated = await self.session.execute(
                 sa.update(FlowStepResults)
@@ -2102,6 +2106,7 @@ class FlowRunRepository:
                     FlowStepResults.step_order,
                     FlowStepResults.status,
                     FlowStepResults.current_attempt_no,
+                    FlowStepResults.runtime_input_files_removed_at,
                     FlowStepAttempts.provenance_json["kind"].astext.label(
                         "import_kind"
                     ),
@@ -2138,6 +2143,7 @@ class FlowRunRepository:
                     if row.import_kind is not None
                     else None
                 ),
+                runtime_input_files_removed_at=row.runtime_input_files_removed_at,
             )
             for row in rows
         ]

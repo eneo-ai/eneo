@@ -262,6 +262,7 @@ async def test_the_flow_shows_the_space_time_as_its_cap(
             "source": "space",
             "contributors": {"space": {"days": 7}, "flow": None},
         },
+        "input_files": None,
     }
 
     async with db_container() as container:

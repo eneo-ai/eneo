@@ -283,6 +283,12 @@ FLOW_ROUTE_AUDIT_CONTRACTS: dict[str, FlowAuditContract] = {
         metadata_keys=("scope", "scope_id", "setting", "previous_value", "new_value"),
         idempotency="an unchanged limit emits no event",
     ),
+    "replace_flow_run_input_file_retention": _required_transaction(
+        ActionType.FLOW_RUN_RETENTION_POLICY_CHANGED,
+        owner="FlowRunRetentionPolicyService",
+        metadata_keys=("scope", "scope_id", "setting", "previous_value", "new_value"),
+        idempotency="an unchanged time emits no event",
+    ),
     "extend_flow_retention_hold_review": _required_transaction(
         ActionType.FLOW_RETENTION_HOLD_REVIEW_EXTENDED,
         owner="FlowRetentionHoldService",

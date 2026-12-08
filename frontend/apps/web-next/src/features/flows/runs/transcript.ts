@@ -37,7 +37,10 @@ export type TranscriptTarget = {
   stepId: string;
   stepOrder: number;
   attemptNo: number;
+  /** The audio files, in upload order; none once retention has removed them. */
   fileIds: string[];
+  /** When retention removed the audio, so the transcript says why nothing plays. */
+  filesRemovedAt?: string;
 };
 
 export type TranscriptSegment = {
@@ -91,7 +94,11 @@ export function transcriptTargets(
           stepId: step.step_id,
           stepOrder: step.step_order,
           attemptNo,
-          fileIds: files.filter((id): id is string => typeof id === "string")
+          // The step's input still names the files it read; removed ones cannot be played.
+          fileIds: step.runtime_input_files_removed_at
+            ? []
+            : files.filter((id): id is string => typeof id === "string"),
+          filesRemovedAt: step.runtime_input_files_removed_at ?? undefined
         }
       ];
     })

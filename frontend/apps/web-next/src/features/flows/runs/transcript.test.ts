@@ -74,6 +74,26 @@ describe("transcriptTargets", () => {
       { stepId: "step-1", stepOrder: 1, attemptNo: 2, fileIds: ["f1"] }
     ]);
   });
+
+  it("keeps the transcript of a step whose audio retention removed, with nothing to play", () => {
+    // The step's input still names the files it read.
+    const steps = [
+      makeRunStep(1, {
+        step_id: "step-1",
+        input_payload_json: { transcription: { file_ids: ["f1"], source: { attempt_no: 1 } } },
+        runtime_input_files_removed_at: "2026-12-07T08:30:00Z"
+      })
+    ];
+    expect(transcriptTargets(steps)).toEqual([
+      {
+        stepId: "step-1",
+        stepOrder: 1,
+        attemptNo: 1,
+        fileIds: [],
+        filesRemovedAt: "2026-12-07T08:30:00Z"
+      }
+    ]);
+  });
 });
 
 describe("reviewTranscriptTarget", () => {

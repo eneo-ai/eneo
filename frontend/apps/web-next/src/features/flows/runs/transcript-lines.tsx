@@ -10,7 +10,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
 import { Token } from "@astryxdesign/core/Token";
 import { Download, Pencil, Undo2, Volume2 } from "lucide-react";
-import { useTranslations } from "use-intl";
+import { useFormatter, useTranslations } from "use-intl";
 import {
   memo,
   useCallback,
@@ -1031,6 +1031,7 @@ export function TranscriptLines({
   children?: React.ReactNode;
 }) {
   const t = useTranslations();
+  const format = useFormatter();
   const announce = useAnnounce();
   /**
    * The reviewer's own changes, latest last: the set before each and the set
@@ -1396,6 +1397,19 @@ export function TranscriptLines({
         }}
       />
       {playback?.player}
+      {target.filesRemovedAt ? (
+        <Banner
+          status="info"
+          title={t("flow_transcript_audio_removed_title")}
+          description={t("flow_transcript_audio_removed", {
+            date: format.dateTime(new Date(target.filesRemovedAt), {
+              dateStyle: "long",
+              timeStyle: "short"
+            })
+          })}
+          collapsible={false}
+        />
+      ) : null}
       {/* While the player sticks above them, focus and following playback stop below it
           (WCAG 2.4.11). */}
       <div className="flex flex-col gap-4 [&_*]:scroll-mt-[calc(var(--transcript-player-h,0px)+0.5rem)] [&>p]:max-w-prose">

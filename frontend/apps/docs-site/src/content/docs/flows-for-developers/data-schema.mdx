@@ -109,6 +109,14 @@ respecting legal holds and delivery blockers. See
 [Flow run-history retention](/guides/flows/retention-policy#automatic-removal)
 for the removal and audit contract.
 
+A third column, `flows.flow_run_input_file_retention_hours`, is a Flow's time
+for the files uploaded to its runs (rule `RetentionRule.FLOW_RUN_INPUT_FILES`,
+Flow level only). An upload is due when `flow_runtime_uploaded_files.created_at`
+plus the hours has passed. The task `flows.run_input_files` removes the file,
+its step bindings, its upload row and live text bound to it, and stamps
+`flow_step_results.runtime_input_files_removed_at` on each step that read it.
+See [A shorter time for uploaded files](/guides/flows/retention-policy#uploaded-files).
+
 ## JSONB columns
 
 Flow JSONB columns are declared in

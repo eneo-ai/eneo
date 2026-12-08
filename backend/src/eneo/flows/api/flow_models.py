@@ -385,6 +385,7 @@ FLOW_SPARSE_PUBLIC_EXAMPLE: dict[str, Any] = {
         "source": "flow",
         "contributors": {"space": {"days": 90}, "flow": {"days": 30}},
     },
+    "run_input_file_retention_hours": 70,
     "permissions": {
         "can_edit": True,
         "can_publish": True,
@@ -1065,6 +1066,18 @@ class FlowSparsePublic(BaseModel):
     metadata_json: dict[str, Any] | None = None
     run_history_retention: FlowRunRetentionProjection = Field(
         description=FLOW_RUN_RETENTION_PROJECTION_DESCRIPTION,
+    )
+    run_input_file_retention_hours: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "run_input_file_retention_hours", "flow_run_input_file_retention_hours"
+        ),
+        description=(
+            "Hours after the upload at which a file uploaded as input to a run "
+            "of the Flow is removed automatically, while the run and what it "
+            "produced stay until the run's own time. Null when uploaded files "
+            "stay as long as the run."
+        ),
     )
     permissions: FlowPermissionsPublic = Field(
         description=(
@@ -2526,6 +2539,15 @@ class FlowRunStepPublic(BaseModel):
             "same order, for files in the run's tenant. Read by the step outputs "
             "endpoint; null in evidence reads, which carry the same names in "
             "`input_payload_json.runtime_input.files`."
+        ),
+    )
+    runtime_input_files_removed_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When retention removed the files this step read as runtime input "
+            "(the Flow's time for uploaded files). The step then lists no files, "
+            "and a transcribed step has no audio to play; what it wrote stays. "
+            "Null while the files are there, and for a step that read none."
         ),
     )
     runtime_input_single_recording: bool = Field(
