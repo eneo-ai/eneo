@@ -46,10 +46,12 @@
   });
 
   const draftSpecialists = $derived(
-    $currentSpace.applications.assistants.filter(
-      (assistant) =>
-        assistant.published === false && specialists.some(({ id }) => id === assistant.id)
-    )
+    $currentSpace.personal
+      ? []
+      : $currentSpace.applications.assistants.filter(
+          (assistant) =>
+            assistant.published === false && specialists.some(({ id }) => id === assistant.id)
+        )
   );
 
   function updateSpecialist(updated: Specialist) {

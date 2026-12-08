@@ -292,6 +292,7 @@ class QuestionRepository:
             .where(
                 Questions.id == id,
                 Questions.tenant_id == tenant_id,
+                Sessions.test_draft_specialists.is_(False),
             )
         )
         row = result.one_or_none()

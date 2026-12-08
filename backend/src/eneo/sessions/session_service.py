@@ -50,7 +50,9 @@ from eneo.skills.domain.skill import (
 from eneo.users.user import UserInDB
 
 if TYPE_CHECKING:
+    from eneo.actors.actor_manager import ActorManager
     from eneo.ai_models.completion_models.completion_model import McpToolReference
+    from eneo.spaces.space_repo import SpaceRepository
 
 logger = get_logger(__name__)
 
@@ -209,12 +211,16 @@ class SessionService:
             Callable[[AsyncSession], FileContentLoader] | None
         ) = None,
         *,
+        space_repo: "SpaceRepository",
+        actor_manager: "ActorManager",
         include_user_uploads: bool,
     ):
         super().__init__()
         # The principal's ``files`` read grant, as the injected repositories
         # got it; the repositories built here per transaction follow it.
         self._include_user_uploads = include_user_uploads
+        self.space_repo = space_repo
+        self.actor_manager = actor_manager
         self.session_repo = session_repo
         self.question_repo = question_repo
         self.user = user
@@ -314,7 +320,22 @@ class SessionService:
             return session.api_key_id == api_key_id
         return False
 
-    def _check_owned(
+    async def can_read_draft_tests(self, assistant_id: UUID | None) -> bool:
+        if (
+            assistant_id is None
+            or self.user.active_widget is not None
+            or self.user.active_api_key is not None
+        ):
+            return False
+        space_id = await self.space_repo.get_space_id_for_resource(
+            "assistant", assistant_id
+        )
+        if space_id is None:
+            return False
+        facts = await self.space_repo.get_space_access_facts(space_id)
+        return self.actor_manager.get_space_actor(facts).can_test_draft_specialists()
+
+    async def _check_owned(
         self,
         owner: SessionOwnership | None,
         assistant_id: UUID | None = None,
@@ -343,15 +364,19 @@ class SessionService:
         if group_chat_id is not None and owner.group_chat_id != group_chat_id:
             raise NotFoundException("Session belongs to another group chat")
 
+        if owner.test_draft_specialists and not await self.can_read_draft_tests(
+            owner.assistant_id
+        ):
+            raise NotFoundException("Session not found")
         return owner
 
-    def _check_exists_and_belongs_to_user(
+    async def _check_exists_and_belongs_to_user(
         self,
         session: SessionInDB | None,
         assistant_id: UUID | None = None,
         group_chat_id: UUID | None = None,
     ) -> SessionInDB:
-        self._check_owned(
+        await self._check_owned(
             None
             if session is None
             else SessionOwnership(
@@ -361,6 +386,7 @@ class SessionService:
                 visitor_id=session.visitor_id,
                 assistant_id=session.assistant.id if session.assistant else None,
                 group_chat_id=session.group_chat_id,
+                test_draft_specialists=session.test_draft_specialists,
             ),
             assistant_id=assistant_id,
             group_chat_id=group_chat_id,
@@ -376,7 +402,7 @@ class SessionService:
     ) -> SessionInDB:
         session = await self.session_repo.get(id=id)
 
-        return self._check_exists_and_belongs_to_user(
+        return await self._check_exists_and_belongs_to_user(
             session, assistant_id=assistant_id, group_chat_id=group_chat_id
         )
 
@@ -398,7 +424,7 @@ class SessionService:
     ) -> SessionOwnership:
         """``get_session_by_uuid`` for callers that need only the owner and chat
         partner: the same refusals, without reading the turns."""
-        return self._check_owned(
+        return await self._check_owned(
             await self.session_repo.get_ownership(id),
             assistant_id=assistant_id,
             group_chat_id=group_chat_id,
@@ -441,6 +467,7 @@ class SessionService:
     ) -> tuple[list[SessionMetadataPublic], int]:
         user_id, api_key_id, widget_id, visitor_id = self._principal_columns()
         return await self.session_repo.get_metadata_by_assistant(
+            include_draft_tests=await self.can_read_draft_tests(assistant_id),
             assistant_id=assistant_id,
             user_id=user_id,
             api_key_id=api_key_id,
@@ -455,6 +482,7 @@ class SessionService:
     async def update_session(
         self, session_update: SessionUpdate, *, title_from_turns_at: int | None = None
     ) -> SessionInDB:
+        await self.get_session_ownership(session_update.id)
         session = await self.session_repo.update(
             session_update, title_from_turns_at=title_from_turns_at
         )
@@ -462,7 +490,7 @@ class SessionService:
             # A turn the title was made from was removed meanwhile: the title
             # is dropped and the conversation keeps the name it has.
             return await self.get_session_by_uuid(session_update.id)
-        return self._check_exists_and_belongs_to_user(session)
+        return await self._check_exists_and_belongs_to_user(session)
 
     async def delete(
         self,
@@ -750,7 +778,10 @@ class SessionService:
             user_id=user_id,
             api_key_id=api_key_id,
         )
-        if partner is None:
+        if partner is None or (
+            partner.test_draft_specialists
+            and not await self.can_read_draft_tests(partner.assistant_id)
+        ):
             raise NotFoundException("Message not found.")
         return partner
 

@@ -631,6 +631,52 @@ async def test_normal_package_uses_only_published_specialists(
     assert [candidate.id for candidate in resolved.plan.candidates] == [specialist.id]
 
 
+async def test_personal_owner_can_consult_their_unpublished_specialist(
+    turn: TurnFixture,
+):
+    turn.space.user_id = turn.user.id
+    turn.space.members = {}
+    turn.assistant.published = False
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    give_specialists(turn, specialist)
+    prepared = await turn.service._prepare_turn(
+        question="", assistant_id=turn.assistant.id
+    )
+    plan = AssistantDelegationPlan(
+        turn.space.id,
+        turn.assistant.id,
+        (AssistantCandidate(specialist.id, specialist.name, "Review"),),
+    )
+    resolved = await turn.service._resolve_delegation_candidates(
+        prepared=prepared,
+        plan=plan,
+        disabled_mcp_server_ids=None,
+        disabled_capabilities=None,
+    )
+    assert [candidate.id for candidate in resolved.plan.candidates] == [specialist.id]
+
+
+@pytest.mark.parametrize("linked", [True, False])
+async def test_draft_test_requires_effective_orchestration(
+    turn: TurnFixture, linked: bool
+):
+    if linked:
+        specialist = copy.deepcopy(turn.assistant)
+        specialist.id = uuid4()
+        give_specialists(turn, specialist)
+        turn.assistant.completion_model.supports_tool_calling = False
+    async with turn.service.repo.session.begin():
+        with pytest.raises(BadRequestException) as refusal:
+            await turn.service.ask(
+                question="Test",
+                assistant_id=turn.assistant.id,
+                test_draft_specialists=True,
+            )
+    assert refusal.value.code == "draft_test_requires_orchestration"
+    turn.history.create_session_with_question_placeholder.assert_not_awaited()
+
+
 async def test_only_editor_can_start_and_continue_a_draft_test(
     turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
 ):

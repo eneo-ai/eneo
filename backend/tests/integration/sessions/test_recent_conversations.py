@@ -69,6 +69,66 @@ async def _token(db_container, user: UserInDB) -> str:
         return container.auth_service().create_access_token_for_user(user)
 
 
+async def test_draft_test_visibility_follows_current_edit_rights(
+    client, db_container, admin_user, member, patch_auth_service_jwt
+):
+    headers = {"Authorization": f"Bearer {await _token(db_container, member)}"}
+    async with db_container() as container:
+        db = container.session()
+        org = await _org_space(db, member.tenant_id)
+        space = await _space(
+            db, tenant_id=member.tenant_id, org_space_id=org, name="Editor tests"
+        )
+        await _member_of(db, space_id=space, user_id=member.id, role="editor")
+        assistant = await _assistant(
+            db, space_id=space, owner_id=admin_user.id, name="Parent"
+        )
+        ids = [
+            await _conversation(
+                db,
+                user=member,
+                name=name,
+                created=timedelta(days=days),
+                assistant_id=assistant,
+            )
+            for name, days in [("Ordinary", 2), ("Draft test", 1)]
+        ]
+        await db.execute(
+            sa.update(Sessions)
+            .where(Sessions.id == ids[1])
+            .values(test_draft_specialists=True)
+        )
+
+    async def visible():
+        history = await client.get(
+            "/api/v1/conversations/",
+            params={"assistant_id": str(assistant)},
+            headers=headers,
+        )
+        recent = await client.get("/api/v1/conversations/recent/", headers=headers)
+        assert history.status_code == recent.status_code == 200
+        assert history.json()["total_count"] == len(history.json()["items"])
+        return [
+            [item["id"] for item in page.json()["items"]] for page in [history, recent]
+        ]
+
+    expected = [str(ids[1]), str(ids[0])]
+    assert await visible() == [expected, expected]
+    url = f"/api/v1/conversations/{ids[1]}/"
+    assert (await client.get(url, headers=headers)).status_code == 200
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(SpacesUsers)
+            .where(SpacesUsers.space_id == space, SpacesUsers.user_id == member.id)
+            .values(role="viewer")
+        )
+    assert await visible() == [[str(ids[0])], [str(ids[0])]]
+    assert (await client.get(url, headers=headers)).status_code == 404
+    assert (
+        await client.get(f"/api/v1/conversations/{ids[0]}/", headers=headers)
+    ).status_code == 200
+
+
 async def _org_space(db, tenant_id: UUID) -> UUID:
     space_id = await db.scalar(
         sa.select(Spaces.id).where(

@@ -3612,13 +3612,8 @@ class AssistantService:
             if (
                 space.id != specialist_of.space_id
                 or assistant_id not in access_target.specialist_ids
-                or (
-                    not active_assistant.published
-                    and not (
-                        specialist_of.include_drafts
-                        and actor.can_edit_assistants()
-                        and actor.can_read_assistant(active_assistant)
-                    )
+                or not actor.can_consult_specialist(
+                    active_assistant, include_drafts=specialist_of.include_drafts
                 )
             ):
                 raise UnauthorizedException("Specialist is unavailable.")
@@ -4276,7 +4271,7 @@ class AssistantService:
                 if (
                     current_space.id != plan.space_id
                     or not can_use
-                    or (plan.include_drafts and not actor.can_edit_assistants())
+                    or (plan.include_drafts and not actor.can_test_draft_specialists())
                     or (
                         assistant_id != plan.orchestrator_id
                         and assistant_id not in orchestrator.specialist_ids
@@ -4445,14 +4440,20 @@ class AssistantService:
         if test_draft_specialists:
             actor = self.actor_manager.get_space_actor_from_space(prepared.space)
             if (
-                self.user.active_widget is not None
-                or self.user.active_api_key is not None
-                or group_chat_id is not None
+                group_chat_id is not None
                 or tool_assistant_id is not None
-                or not actor.can_edit_assistants()
+                or not actor.can_test_draft_specialists()
             ):
                 raise UnauthorizedException(
                     "Testing draft specialists requires assistant edit access."
+                )
+            if (
+                not assistant_to_ask.specialists
+                or not effective_completion_model.supports_tool_calling
+            ):
+                raise BadRequestException(
+                    "Testing draft specialists requires linked specialists and a tool-calling model.",
+                    code="draft_test_requires_orchestration",
                 )
 
         # An assistant with specialists orchestrates its own answer when its

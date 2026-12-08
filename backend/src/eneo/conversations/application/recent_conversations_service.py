@@ -61,6 +61,14 @@ class RecentConversationsService:
                 for partner in readable.values()
                 if partner.assistant_id is not None
             ],
+            draft_test_assistant_ids=[
+                partner.id
+                for partner in readable.values()
+                if partner.assistant_id is not None
+                and self.actor_manager.get_space_actor(
+                    partner.space
+                ).can_test_draft_specialists()
+            ],
             group_chat_ids=[
                 partner.group_chat_id
                 for partner in readable.values()

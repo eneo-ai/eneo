@@ -43,6 +43,7 @@ def _user(permissions=CHAT_PERMISSIONS, group_ids: frozenset[UUID] = frozenset()
         permissions=set(permissions),
         user_groups_ids=set(group_ids),
         active_api_key=None,
+        active_widget=None,
     )
 
 

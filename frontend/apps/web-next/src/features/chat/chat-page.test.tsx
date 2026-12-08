@@ -76,6 +76,7 @@ const api = vi.hoisted(() => ({
         return {
           data: {
             id,
+            test_draft_specialists: id === "s-test",
             name: id === "s-untitled" ? "" : `Samtal ${id}`,
             feedback: null,
             messages: [
@@ -210,6 +211,14 @@ function h1Texts() {
 }
 
 describe("ChatPage", () => {
+  it("marks a restored draft test until the reader opens an ordinary conversation", async () => {
+    const rerender = renderPage("s-test");
+    expect(await screen.findByText(/Testkonversation med utkast/)).toBeTruthy();
+    rerender("s-1");
+    await screen.findByText("Svar i s-1");
+    expect(screen.queryByText(/Testkonversation med utkast/)).toBeNull();
+  });
+
   it("follows ?session_id= on the same route and starts fresh without one", async () => {
     const rerender = renderPage(null);
     expect(screen.getByRole("heading", { level: 1, name: "Upphandlingsassistenten" })).toBeTruthy();

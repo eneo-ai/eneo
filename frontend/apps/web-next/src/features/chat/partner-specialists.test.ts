@@ -7,8 +7,8 @@ describe("partnerSpecialists", () => {
   it("links each specialist to its own chat, by name, with the icon the space lists for it", () => {
     const space = makeSpace({
       assistants: [
-        { id: "miljo", name: "Miljö", icon_id: "icon-miljo" },
-        { id: "bygg", name: "Bygglov", icon_id: null }
+        { id: "miljo", name: "Miljö", published: true, icon_id: "icon-miljo" },
+        { id: "bygg", name: "Bygglov", published: true, icon_id: null }
       ]
     });
     const specialists = partnerSpecialists(
@@ -43,8 +43,8 @@ describe("partnerSpecialists", () => {
       ],
       makeSpace({
         assistants: [
-          { id: "guide", name: "Promptguide" },
-          { id: "bygg", name: "Bygglov" }
+          { id: "guide", name: "Promptguide", published: true },
+          { id: "bygg", name: "Bygglov", published: true }
         ]
       }),
       "organization" as SpaceRouteId
@@ -54,19 +54,24 @@ describe("partnerSpecialists", () => {
     ]);
   });
 
-  it("keeps only the specialists the space lists for the reader when asked to", () => {
-    const space = makeSpace({ assistants: [{ id: "bygg", name: "Bygglov" }] });
+  it("uses the consultable links in a shared chat and keeps private specialists available", () => {
+    const space = makeSpace({ assistants: [{ id: "bygg", name: "Bygglov", published: true }] });
     const links = [
       { id: "utkast", handle: "Utkast" },
       { id: "bygg", handle: "Bygglov" }
     ];
     const routeId = "space-1" as SpaceRouteId;
-    expect(partnerSpecialists(links, space, routeId).map(({ id }) => id)).toEqual([
-      "bygg",
-      "utkast"
-    ]);
+    space.applications!.assistants.items.push({
+      ...space.applications!.assistants.items[0]!,
+      id: "utkast",
+      published: false
+    });
+    expect(partnerSpecialists(links, space, routeId).map(({ id }) => id)).toEqual(["bygg"]);
     expect(
-      partnerSpecialists(links, space, routeId, { listedOnly: true }).map(({ id }) => id)
-    ).toEqual(["bygg"]);
+      partnerSpecialists(links, { ...space, personal: true }, routeId).map(({ id }) => id)
+    ).toEqual(["bygg", "utkast"]);
+    expect(partnerSpecialists(links, space, routeId, ["bygg"]).map(({ id }) => id)).toEqual([
+      "bygg"
+    ]);
   });
 });

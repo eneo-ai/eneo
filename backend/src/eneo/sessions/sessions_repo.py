@@ -54,6 +54,7 @@ from eneo.user_groups.user_group import UserGroupState
 class OwnedChatPartner(NamedTuple):
     assistant_id: UUID | None
     group_chat_id: UUID | None
+    test_draft_specialists: bool = False
 
 
 class SessionOwnership(NamedTuple):
@@ -65,6 +66,7 @@ class SessionOwnership(NamedTuple):
     visitor_id: UUID | None
     assistant_id: UUID | None
     group_chat_id: UUID | None
+    test_draft_specialists: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +335,7 @@ class SessionRepository:
                 Sessions.visitor_id,
                 Sessions.assistant_id,
                 Sessions.group_chat_id,
+                Sessions.test_draft_specialists,
             ).where(Sessions.id == id)
         )
         row = (await self.session.execute(query)).one_or_none()
@@ -347,7 +350,11 @@ class SessionRepository:
     ) -> OwnedChatPartner | None:
         """Read only the partner IDs required to authorize diagnostics."""
         query = (
-            sa.select(Sessions.assistant_id, Sessions.group_chat_id)
+            sa.select(
+                Sessions.assistant_id,
+                Sessions.group_chat_id,
+                Sessions.test_draft_specialists,
+            )
             .join(Users, Sessions.user_id == Users.id)
             .where(Sessions.id == session_id)
             .where(Sessions.user_id == user_id)
@@ -360,6 +367,7 @@ class SessionRepository:
         return OwnedChatPartner(
             assistant_id=row.assistant_id,
             group_chat_id=row.group_chat_id,
+            test_draft_specialists=row.test_draft_specialists,
         )
 
     async def get_chat_partners_of_user(
@@ -505,6 +513,7 @@ class SessionRepository:
         assistant_ids: Collection[UUID],
         group_chat_ids: Collection[UUID],
         limit: int,
+        draft_test_assistant_ids: Collection[UUID] = (),
     ) -> list[RecentSessionRow]:
         """The user's own conversations with these partners, latest activity first.
 
@@ -534,6 +543,12 @@ class SessionRepository:
                     Sessions.group_chat_id,
                 )
                 .where(Sessions.user_id == user_id)
+                .where(
+                    sa.or_(
+                        Sessions.test_draft_specialists.is_(False),
+                        Sessions.assistant_id.in_(draft_test_assistant_ids),
+                    )
+                )
                 .where(
                     sa.or_(
                         sa.and_(
@@ -609,6 +624,7 @@ class SessionRepository:
         query = self._owned_message(
             Sessions.assistant_id,
             Sessions.group_chat_id,
+            Sessions.test_draft_specialists,
             session_id=session_id,
             message_id=message_id,
             tenant_id=tenant_id,
@@ -621,6 +637,7 @@ class SessionRepository:
         return OwnedChatPartner(
             assistant_id=row.assistant_id,
             group_chat_id=row.group_chat_id,
+            test_draft_specialists=row.test_draft_specialists,
         )
 
     async def set_message_feedback(
@@ -714,55 +731,6 @@ class SessionRepository:
             await self.delegate.get_model_from_query(query)
         )
 
-    async def _get_total_count(
-        self,
-        assistant_id: UUID | None = None,
-        user_id: UUID | None = None,
-        api_key_id: UUID | None = None,
-        widget_id: UUID | None = None,
-        visitor_id: UUID | None = None,
-        group_chat_id: UUID | None = None,
-        name_filter: str | None = None,
-        start_date: datetime | None = None,
-        end_date: datetime | None = None,
-        tenant_id: UUID | None = None,
-    ) -> int:
-        query = sa.select(sa.func.count()).select_from(Sessions)
-
-        if tenant_id is not None:
-            query = self._filter_by_tenant(query, tenant_id)
-        query = self._exclude_unreadable_copies(
-            self._exclude_helper_run_sessions(query)
-        )
-
-        if assistant_id is not None:
-            query = query.where(Sessions.assistant_id == assistant_id)
-        if group_chat_id is not None:
-            query = query.where(Sessions.group_chat_id == group_chat_id)
-
-        # Principal scoping: user_id and api_key_id are mutually exclusive in
-        # session_service callers (exactly one is non-None per request).
-        if user_id is not None:
-            query = query.where(Sessions.user_id == user_id)
-        if api_key_id is not None:
-            query = query.where(Sessions.api_key_id == api_key_id)
-        if widget_id is not None:
-            query = query.where(
-                Sessions.widget_id == widget_id, Sessions.visitor_id == visitor_id
-            )
-
-        if name_filter is not None:
-            query = query.where(Sessions.name.ilike(f"%{name_filter}%"))
-
-        if start_date is not None:
-            query = query.where(Sessions.created_at >= start_date)
-
-        if end_date is not None:
-            query = query.where(Sessions.created_at <= end_date)
-
-        count = await self.session.scalar(query)
-        return count if count is not None else 0
-
     @staticmethod
     def _to_session_metadata(
         items: Sequence[tuple[UUID, str, datetime | None, datetime | None]],
@@ -780,6 +748,8 @@ class SessionRepository:
     async def get_metadata_by_assistant(
         self,
         assistant_id: UUID,
+        *,
+        include_draft_tests: bool = False,
         user_id: UUID | None = None,
         api_key_id: UUID | None = None,
         widget_id: UUID | None = None,
@@ -796,6 +766,8 @@ class SessionRepository:
         query = sa.select(
             Sessions.id, Sessions.name, Sessions.created_at, Sessions.updated_at
         ).where(Sessions.assistant_id == assistant_id)
+        if not include_draft_tests:
+            query = query.where(Sessions.test_draft_specialists.is_(False))
 
         if tenant_id is not None:
             query = self._filter_by_tenant(query, tenant_id)
@@ -821,17 +793,11 @@ class SessionRepository:
         if end_date is not None:
             query = query.where(Sessions.created_at <= end_date)
 
-        total_count = await self._get_total_count(
-            assistant_id=assistant_id,
-            user_id=user_id,
-            api_key_id=api_key_id,
-            widget_id=widget_id,
-            visitor_id=visitor_id,
-            name_filter=normalized_name_filter,
-            start_date=start_date,
-            end_date=end_date,
-            tenant_id=tenant_id,
-        )
+        total_count = (
+            await self.session.execute(
+                sa.select(sa.func.count()).select_from(query.subquery())
+            )
+        ).scalar_one()
 
         if cursor is not None:
             if previous:
@@ -904,17 +870,11 @@ class SessionRepository:
         if end_date is not None:
             query = query.where(Sessions.created_at <= end_date)
 
-        total_count = await self._get_total_count(
-            group_chat_id=group_chat_id,
-            user_id=user_id,
-            api_key_id=api_key_id,
-            widget_id=widget_id,
-            visitor_id=visitor_id,
-            name_filter=normalized_name_filter,
-            start_date=start_date,
-            end_date=end_date,
-            tenant_id=tenant_id,
-        )
+        total_count = (
+            await self.session.execute(
+                sa.select(sa.func.count()).select_from(query.subquery())
+            )
+        ).scalar_one()
 
         if cursor is not None:
             if previous:

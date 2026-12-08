@@ -540,7 +540,7 @@ class SpaceAssembler:
         self,
         assistant: AssistantApplicationsProjection,
         permissions: list[ResourcePermission],
-        listed_assistant_ids: frozenset[UUID],
+        consultable_assistant_ids: frozenset[UUID],
     ) -> AssistantSparse:
         return AssistantSparse(
             created_at=assistant.created_at,
@@ -557,12 +557,10 @@ class SpaceAssembler:
             metadata_json=assistant.metadata_json,
             icon_id=assistant.icon_id,
             completion_model_id=assistant.completion_model_id,
-            # A specialist this reader is not shown is left out of their
-            # questions too, so the list names only the ones it returns.
             specialist_ids=[
                 specialist_id
                 for specialist_id in assistant.specialist_ids
-                if specialist_id in listed_assistant_ids
+                if specialist_id in consultable_assistant_ids
             ],
         )
 
@@ -613,8 +611,10 @@ class SpaceAssembler:
             if actor.can_read_assistant(assistant=assistant)
             and (not only_published or assistant.published)
         ]
-        listed_assistant_ids = frozenset(
-            assistant.id for assistant in listed_assistants
+        consultable_assistant_ids = frozenset(
+            assistant.id
+            for assistant in listed_assistants
+            if actor.can_consult_specialist(assistant)
         )
         return Applications(
             assistants=PaginatedPermissions[AssistantSparse](
@@ -622,7 +622,7 @@ class SpaceAssembler:
                     self._get_assistant_model(
                         assistant,
                         actor.get_assistant_permissions(assistant),
-                        listed_assistant_ids,
+                        consultable_assistant_ids,
                     )
                     for assistant in listed_assistants
                 ],
