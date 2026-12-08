@@ -315,7 +315,6 @@ export function ChatPage({
     : detail.isError
       ? null
       : t("chat_loading_conversation");
-  const isPersonal = partner.type === "default-assistant";
   // The context meter under the composer shows itself only when the window
   // is filling up; this pins it for people who want to watch it.
   const contextUsagePinned = useContextUsagePinned();
@@ -370,7 +369,6 @@ export function ChatPage({
         historyOpen={historyOpen}
         onToggleHistory={toggleHistory}
         onNewConversation={newConversation}
-        minimal={isPersonal && !started && pendingSessionId === null && viewTab === "chat"}
         menuItems={menuItems}
       />
       <div ref={rowRef} className="flex min-h-0 flex-1">

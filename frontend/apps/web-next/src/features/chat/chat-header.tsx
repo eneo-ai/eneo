@@ -366,8 +366,6 @@ export type ChatHeaderProps = {
   editHref?: string | null;
   /** Felsökning; isEnabled is false until a saved answer exists to inspect. */
   debug?: { isEnabled: boolean; onOpen: (trigger: HTMLElement) => void } | null;
-  /** A space's default assistant before its first question: the selector lives in the composer. */
-  minimal?: boolean;
 };
 
 /**
@@ -390,10 +388,12 @@ export function ChatHeader({
   onNewConversation,
   menuItems,
   editHref = null,
-  debug = null,
-  minimal = false
+  debug = null
 }: ChatHeaderProps) {
   const t = useTranslations();
+  // The personal chat has no switcher, at any width: it shows who answers, and
+  // the other assistants are in the navigation.
+  const personal = partner.type === "default-assistant" && partner.personalSpace === true;
   const compact = useMediaQuery(`not all and ${MEDIA.xl}`);
   // Felsökning waits for a saved answer with its reason in a tooltip, which
   // touch cannot reach: on touch it shows once it can be opened.
@@ -431,7 +431,7 @@ export function ChatHeader({
         className="wide:flex hidden min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5 ps-4 pe-3"
       >
         <div className="flex min-w-48 flex-1 items-center gap-3">
-          {(partner.type === "default-assistant" && partner.personalSpace) || minimal ? (
+          {personal ? (
             <span className="min-w-0 truncate text-lg font-bold">
               {displayPartnerName(partner, t)}
             </span>
@@ -520,7 +520,7 @@ export function ChatHeader({
         {title !== null && <h1 className="sr-only">{title}</h1>}
         <PartnerSwitcher
           partner={partner}
-          items={switcherItems}
+          items={personal ? undefined : switcherItems}
           title={title}
           subtitle={subtitle}
           variant="mobile"
