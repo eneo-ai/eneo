@@ -23,4 +23,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Keep a concurrent first test from committing between the check and DDL.
+    op.execute("LOCK TABLE sessions IN ACCESS EXCLUSIVE MODE")
+    op.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM sessions WHERE test_draft_specialists) THEN
+                RAISE EXCEPTION 'Cannot discard the classification of saved specialist draft tests';
+            END IF;
+        END $$;
+    """)
     op.drop_column("sessions", "test_draft_specialists")

@@ -21,11 +21,25 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 
-from eneo.database.tables.assistant_table import Assistants
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
+from eneo.ai_models.completion_models.completion_model import (
+    Completion,
+    CompletionModelResponse,
+    ResponseType,
+)
+from eneo.completion_models.infrastructure.completion_service import CompletionService
+from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
 from eneo.database.tables.group_chats_table import GroupChatsTable
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
-from eneo.database.tables.spaces_table import Spaces, SpacesUserGroups, SpacesUsers
+from eneo.database.tables.spaces_table import (
+    Spaces,
+    SpacesCompletionModels,
+    SpacesUserGroups,
+    SpacesUsers,
+)
 from eneo.database.tables.user_groups_table import UserGroups
 from eneo.database.tables.users_table import usergroups_users_table
 from eneo.main.models import ModelId
@@ -49,6 +63,7 @@ async def member(db_container, admin_user) -> UserInDB:
                     Permission.ASSISTANTS,
                     Permission.GROUP_CHATS,
                     Permission.PERSONAL_CHAT,
+                    Permission.INSIGHTS,
                 ],
                 tenant_id=admin_user.tenant_id,
             )
@@ -70,7 +85,13 @@ async def _token(db_container, user: UserInDB) -> str:
 
 
 async def test_draft_test_visibility_follows_current_edit_rights(
-    client, db_container, admin_user, member, patch_auth_service_jwt
+    client,
+    db_container,
+    admin_user,
+    member,
+    patch_auth_service_jwt,
+    completion_model_factory,
+    monkeypatch,
 ):
     headers = {"Authorization": f"Bearer {await _token(db_container, member)}"}
     async with db_container() as container:
@@ -83,21 +104,61 @@ async def test_draft_test_visibility_follows_current_edit_rights(
         assistant = await _assistant(
             db, space_id=space, owner_id=admin_user.id, name="Parent"
         )
-        ids = [
-            await _conversation(
-                db,
-                user=member,
-                name=name,
-                created=timedelta(days=days),
-                assistant_id=assistant,
-            )
-            for name, days in [("Ordinary", 2), ("Draft test", 1)]
-        ]
-        await db.execute(
-            sa.update(Sessions)
-            .where(Sessions.id == ids[1])
-            .values(test_draft_specialists=True)
+        draft = await _assistant(
+            db, space_id=space, owner_id=admin_user.id, name="Draft"
         )
+        model = await completion_model_factory(db, f"draft-{uuid4().hex[:8]}")
+        model.supports_tool_calling = True
+        db.add(SpacesCompletionModels(space_id=space, completion_model_id=model.id))
+        db.add(AssistantSpecialists(assistant_id=assistant, specialist_id=draft))
+        await db.execute(
+            sa.update(Assistants)
+            .where(Assistants.id.in_([assistant, draft]))
+            .values(completion_model_id=model.id, insight_enabled=True)
+        )
+        await db.execute(
+            sa.update(Assistants).where(Assistants.id == draft).values(published=False)
+        )
+        ordinary = await _conversation(
+            db,
+            user=member,
+            name="Ordinary",
+            created=timedelta(days=2),
+            assistant_id=assistant,
+        )
+
+    async def completion(self, *, model, **kwargs):
+        async def chunks():
+            yield Completion(text="Editor answer", response_type=ResponseType.TEXT)
+            yield Completion(stop=True)
+
+        return CompletionModelResponse(
+            completion=chunks(),
+            model=model,
+            total_token_count=1,
+            usage=None,
+            extended_logging=None,
+        )
+
+    monkeypatch.setattr(CompletionService, "get_response", completion)
+    started = await client.post(
+        "/api/v1/conversations/",
+        json={
+            "assistant_id": str(assistant),
+            "question": "Draft test",
+            "test_draft_specialists": True,
+        },
+        headers=headers,
+    )
+    assert started.status_code == 200, started.text
+    ids = [ordinary, UUID(started.json()["session_id"])]
+    insights = "/api/v1/analysis/conversation-insights/sessions/"
+    assert (
+        await client.get(f"{insights}{ordinary}/", headers=headers)
+    ).status_code == 200
+    assert (
+        await client.get(f"{insights}{ids[1]}/", headers=headers)
+    ).status_code == 404
 
     async def visible():
         history = await client.get(
@@ -115,7 +176,10 @@ async def test_draft_test_visibility_follows_current_edit_rights(
     expected = [str(ids[1]), str(ids[0])]
     assert await visible() == [expected, expected]
     url = f"/api/v1/conversations/{ids[1]}/"
-    assert (await client.get(url, headers=headers)).status_code == 200
+    reopened = await client.get(url, headers=headers)
+    assert reopened.status_code == 200
+    assert reopened.json()["test_draft_specialists"] is True
+    assert reopened.json()["messages"][0]["answer"] == "Editor answer"
     async with db_container() as container:
         await container.session().execute(
             sa.update(SpacesUsers)
@@ -127,6 +191,41 @@ async def test_draft_test_visibility_follows_current_edit_rights(
     assert (
         await client.get(f"/api/v1/conversations/{ids[0]}/", headers=headers)
     ).status_code == 200
+
+
+@pytest.mark.parametrize("has_draft_test", [False, True])
+async def test_downgrade_preserves_draft_classification(db_container, has_draft_test):
+    def downgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            ScriptDirectory("alembic").get_revision("202612081100").module.downgrade()
+
+    async with db_container() as container:
+        db = container.session()
+        await db.execute(
+            sa.text(
+                "CREATE TEMP TABLE sessions (id integer, test_draft_specialists boolean) ON COMMIT DROP"
+            )
+        )
+        await db.execute(
+            sa.text("INSERT INTO sessions VALUES (1, :draft)"),
+            {"draft": has_draft_test},
+        )
+        connection = await db.connection()
+        if has_draft_test:
+            with pytest.raises(sa.exc.DBAPIError, match="saved specialist draft tests"):
+                async with db.begin_nested():
+                    await connection.run_sync(downgrade)
+            assert await db.scalar(
+                sa.text("SELECT test_draft_specialists FROM sessions WHERE id = 1")
+            )
+        else:
+            await connection.run_sync(downgrade)
+            assert await db.scalar(sa.text("SELECT id FROM sessions")) == 1
+            assert await db.scalar(
+                sa.text(
+                    "SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'pg_temp.sessions'::regclass AND attname = 'test_draft_specialists' AND NOT attisdropped)"
+                )
+            )
 
 
 async def _org_space(db, tenant_id: UUID) -> UUID:

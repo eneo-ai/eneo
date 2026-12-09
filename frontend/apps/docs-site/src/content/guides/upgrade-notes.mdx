@@ -6,6 +6,8 @@ This page is for operators, administrators and API consumers who upgrade from 2.
 
 The general update procedure is in [Updating Eneo](/guides/deployment#updating-eneo). The changes in 2.3.0 to 2.3.2 are in their [release notes](https://github.com/eneo-ai/eneo/releases); changes up to 2.2 are in [Upgrading to 2.2.0](/guides/upgrade-2-2-0) and [Upgrading to 1.7.0](/guides/upgrade-1-7-0).
 
+Before rolling back a deployment that supports specialist draft tests, stop the application and workers. A previous backend may list saved tests as ordinary conversations. The session migration refuses to downgrade while draft tests exist. Restore the matching pre-upgrade backup before starting the previous backend, or use a database verified to contain no draft tests.
+
 ## Do this before you upgrade [#before-you-upgrade]
 
 <Callout type="warning">

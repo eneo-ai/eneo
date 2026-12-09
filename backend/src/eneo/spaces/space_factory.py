@@ -543,6 +543,8 @@ class SpaceFactory:
                     name=records_by_id[row.specialist_id].name,
                     default_description=records_by_id[row.specialist_id].description,
                     user_description=row.description,
+                    available_in_chat=space_in_db.user_id is not None
+                    or records_by_id[row.specialist_id].published,
                 )
                 for row in record.assistant_specialists
                 if row.specialist_id in records_by_id
