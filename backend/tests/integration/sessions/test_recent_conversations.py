@@ -213,7 +213,7 @@ async def test_downgrade_preserves_draft_classification(db_container, has_draft_
         connection = await db.connection()
         if has_draft_test:
             with pytest.raises(sa.exc.DBAPIError, match="saved specialist draft tests"):
-                async with db.begin_nested():
+                async with connection.begin_nested():
                     await connection.run_sync(downgrade)
             assert await db.scalar(
                 sa.text("SELECT test_draft_specialists FROM sessions WHERE id = 1")
