@@ -645,7 +645,12 @@ describe("ChatSkills", () => {
     fireEvent.click(trigger);
     let popover = await screen.findByRole("dialog", { name: "Verktyg och Skills" });
     fireEvent.click(within(popover).getByRole("tab", { name: "Skills" }));
+    // Astryx's arrow-key hint for the tabs shows a moment after focus lands on
+    // them and takes one Escape for itself; the next one closes the panel.
     fireEvent.keyDown(popover, { key: "Escape" });
+    if (trigger.getAttribute("aria-expanded") === "true") {
+      fireEvent.keyDown(popover, { key: "Escape" });
+    }
     await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
 
     fireEvent.click(trigger);

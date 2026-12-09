@@ -75,10 +75,11 @@ export function modelFacts(model: CompletionModel, showPricing: boolean, t: Tran
  * The composer's footer cannot shrink its send actions, so the compact
  * trigger caps the model's name, and below 640 px shows only the provider's
  * logo: beside a long assistant name in the footer's other half, a name here
- * pushed the send button off a 390 px screen. The full name stays in the
- * trigger's accessible name and in the list.
+ * pushed the send button off a 390 px screen. Astryx names the trigger by this
+ * text, so it is hidden from sight only: `hidden` would take the model out of
+ * the name.
  */
-const COMPACT_NAME = "max-w-[min(12rem,30vw)] max-sm:hidden";
+const COMPACT_NAME = "max-w-[min(12rem,30vw)] max-sm:sr-only";
 
 function ModelValue({ model, compact }: { model: ModelRef; compact: boolean }) {
   return (
@@ -218,9 +219,10 @@ export function ModelSelector({
     <>
       <Selector
         {...shared}
-        // With a search field the trigger is a plain button that Astryx 0.6.3
-        // names by its label alone, so the chosen model would not be read out.
-        aria-label={t("legacy_model_selector_trigger", { label, model: valueText })}
+        // One name even when a settings row labels the trigger as well. With a
+        // search field the trigger is a plain button, and Astryx adds the
+        // chosen model (or the placeholder) to this name.
+        aria-label={label}
         options={options}
         value={selected?.id}
         onChange={(next) => {

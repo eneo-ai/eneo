@@ -26,19 +26,19 @@ const astryxWrappedImports = [
     name: "@astryxdesign/core/Table",
     importNames: ["Table"],
     message:
-      'Use `Table` from "@/components/astryx/table": it must be named, and names its scroll region.'
+      'Use `Table` from "@/components/astryx/table": it must be named, and keeps pinned columns in place.'
   },
   {
     name: "@astryxdesign/core/Typeahead",
     importNames: ["Typeahead"],
     message:
-      'Use `Typeahead` from "@/components/astryx/typeahead": Astryx does not set aria-invalid on an error status.'
+      'Use `Typeahead` from "@/components/astryx/typeahead": its input takes a KEYBOARD preset.'
   },
   {
     name: "@astryxdesign/core/Tokenizer",
     importNames: ["Tokenizer"],
     message:
-      'Use `Tokenizer` from "@/components/astryx/tokenizer": Astryx does not set aria-invalid on an error status.'
+      'Use `Tokenizer` from "@/components/astryx/tokenizer": it stays a field on a phone, and its input takes a KEYBOARD preset.'
   },
   {
     name: "@astryxdesign/core/TextInput",

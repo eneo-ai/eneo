@@ -1,7 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
-import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -307,48 +306,37 @@ function History({
                           </p>
                         )}
                         <div className="flex flex-wrap gap-2">
-                          <Tooltip
-                            content={author ? undefined : t("only_author_can_change_description")}
-                          >
-                            <span tabIndex={author ? undefined : 0}>
-                              <Button
-                                ref={editButton}
-                                label={t(
-                                  prompt.description ? "edit_description" : "add_description"
-                                )}
-                                isDisabled={!author}
-                                onClick={() => {
-                                  if (!author || !selected) return;
-                                  mutation.reset();
-                                  setDescription(prompt.description ?? "");
-                                  setStep({
-                                    kind: "description",
-                                    target: selected,
-                                    originalDescription: prompt.description ?? ""
-                                  });
-                                }}
-                              />
-                            </span>
-                          </Tooltip>
-                          <Tooltip
-                            content={author ? undefined : t("prompt_only_author_can_delete")}
-                          >
-                            <span tabIndex={author ? undefined : 0}>
-                              <Button
-                                label={t("delete_prompt")}
-                                isDisabled={!author || selected?.is_selected}
-                                onClick={() => {
-                                  if (!author || !selected || selected.is_selected) return;
-                                  mutation.reset();
-                                  setStep({
-                                    kind: "delete",
-                                    target: selected,
-                                    originalDescription: prompt.description ?? ""
-                                  });
-                                }}
-                              />
-                            </span>
-                          </Tooltip>
+                          {/* A disabled Button keeps its Tab stop, so it carries its own reason. */}
+                          <Button
+                            ref={editButton}
+                            label={t(prompt.description ? "edit_description" : "add_description")}
+                            isDisabled={!author}
+                            tooltip={author ? undefined : t("only_author_can_change_description")}
+                            onClick={() => {
+                              if (!author || !selected) return;
+                              mutation.reset();
+                              setDescription(prompt.description ?? "");
+                              setStep({
+                                kind: "description",
+                                target: selected,
+                                originalDescription: prompt.description ?? ""
+                              });
+                            }}
+                          />
+                          <Button
+                            label={t("delete_prompt")}
+                            isDisabled={!author || selected?.is_selected}
+                            tooltip={author ? undefined : t("prompt_only_author_can_delete")}
+                            onClick={() => {
+                              if (!author || !selected || selected.is_selected) return;
+                              mutation.reset();
+                              setStep({
+                                kind: "delete",
+                                target: selected,
+                                originalDescription: prompt.description ?? ""
+                              });
+                            }}
+                          />
                           <Button
                             label={t("restore_this_version")}
                             variant="primary"

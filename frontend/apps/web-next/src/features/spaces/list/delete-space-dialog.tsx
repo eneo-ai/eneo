@@ -11,6 +11,7 @@ import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import { confirmationMatches } from "@/components/composites/confirmation-match";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
+import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { useRemovalMutation } from "@/features/spaces/removal";
 import { invalidateDeletedSpace, type SpaceSparse } from "@/features/spaces/space";
 
@@ -49,6 +50,10 @@ export function DeleteSpaceDialog({
   const [typed, setTyped] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Opened from a card's menu. After a delete the card is gone, and Astryx
+  // would focus a stand-in of its own: the list's rescue takes focus instead.
+  const noTrigger = useRef<HTMLElement | null>(null);
+  useReturnFocus(space !== null, noTrigger);
 
   const deleteSpace = useRemovalMutation({
     mutationFn: (id: string) =>

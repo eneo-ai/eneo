@@ -25,18 +25,20 @@ export function tap(element: HTMLElement, pointerType: PointerType = "touch") {
 }
 
 /**
- * Opens the menu of `button` as a finger does and returns it, checking that
- * the press alone opened nothing (2.5.2: a menu opens on release, so a finger
- * that slides off cancels) and that the menu itself has focus: a pointer open
- * highlights no item, unlike a keyboard open, which focuses the first one.
+ * Opens the menu of `button` as a finger does and returns it. Astryx opens a
+ * menu as it is pressed, as the browser's own select does, and runs nothing
+ * until a row is picked: the helper checks that the lift where the finger
+ * pressed leaves the menu open with no row picked (2.5.2: an action runs on
+ * release, and a finger that never reached a row runs none), and that the menu
+ * itself has focus. A pointer open highlights no item, unlike a keyboard open,
+ * which focuses the first one.
  */
-export async function openMenuOnRelease(button: HTMLElement, pointerType: PointerType = "touch") {
+export async function openMenuByTouch(button: HTMLElement, pointerType: PointerType = "touch") {
   const id = button.getAttribute("aria-controls") ?? "";
   // Astryx mounts the menu a render after its button. Opened before that, the menu
   // opens but never takes focus; a person cannot press that fast, a test can.
   await waitFor(() => expect(document.getElementById(id)).not.toBeNull());
   fireEvent(button, pointerEvent("pointerdown", pointerType));
-  expect(button.getAttribute("aria-expanded")).toBe("false");
   fireEvent(button, pointerEvent("pointerup", pointerType));
   fireEvent.click(button, { detail: 1 });
   await waitFor(() => expect(button.getAttribute("aria-expanded")).toBe("true"));
@@ -46,6 +48,7 @@ export async function openMenuOnRelease(button: HTMLElement, pointerType: Pointe
   await menuFocus(id);
   const menu = document.getElementById(id)!;
   expect(document.activeElement).toBe(menu);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
   return menu;
 }
 

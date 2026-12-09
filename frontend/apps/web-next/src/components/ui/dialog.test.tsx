@@ -11,7 +11,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
-import { openMenuOnRelease, tap } from "@/test/menus";
+import { openMenuByTouch, tap } from "@/test/menus";
 import { renderInApp } from "@/test/render";
 import {
   AlertDialog,
@@ -219,7 +219,7 @@ describe("Dialog", () => {
     }
     renderInApp(<MenuDialog />);
     const menuButton = screen.getByRole("button", { name: "Åtgärder" });
-    const menu = await openMenuOnRelease(menuButton);
+    const menu = await openMenuByTouch(menuButton);
     // A tap: the menu closes and leaves focus nowhere (Astryx blurs its button
     // after a pointer), so only the tapped item says what opened the dialog.
     const item = within(menu).getByRole("menuitem", { name: "Byt namn" });

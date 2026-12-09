@@ -77,7 +77,9 @@ describe("states", () => {
     renderInApp(<FederationPage />);
 
     const retry = await screen.findByRole("button", { name: /Försök igen/ });
-    expect(retry.closest('[role="alert"]')?.textContent).toContain(
+    // The retry sits beside the alert (the banner's message) in the same banner.
+    const banner = retry.closest<HTMLElement>(".astryx-banner-frame")!;
+    expect(within(banner).getByRole("alert").textContent).toContain(
       "Inloggningsinställningarna kunde inte hämtas"
     );
     fireEvent.click(retry);

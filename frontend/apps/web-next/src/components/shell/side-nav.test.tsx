@@ -459,8 +459,7 @@ describe("DesktopSideNav on a tablet or a small laptop", () => {
     expect(expanded()).toBe(true);
   });
 
-  it("moves focus to the toggle when narrowing below 1280 px replaces the focused control", async () => {
-    setViewport({ width: 1280, height: 800, pointer: "fine" });
+  const renderSpaceNav = () => {
     setRoute("/spaces/s1/overview");
     const queryClient = seededClient();
     queryClient.setQueryData(
@@ -468,13 +467,35 @@ describe("DesktopSideNav on a tablet or a small laptop", () => {
       makeSpace({ overrides: { id: "s1", name: "Upphandling" } })
     );
     renderInApp(<SpaceSideNav />, { queryClient, appContext: testAppContext() });
+  };
+
+  it("keeps focus in the rail when narrowing below 1280 px replaces the focused control", async () => {
+    setViewport({ width: 1280, height: 800, pointer: "fine" });
+    renderSpaceNav();
     // The space switcher's trigger is another element in the icon rail.
-    const trigger = screen.getByRole("button", { name: "Öppna meny" });
+    const trigger = screen.getByRole("button", { name: "Upphandling, Öppna meny" });
     trigger.focus();
 
     act(() => setViewport({ width: 1279, height: 800, pointer: "fine" }));
 
-    const toggle = screen.getByRole("button", { name: "Fäll ut sidomenyn" });
+    // Astryx moves the focus its collapse lost, to the nearest row the rail keeps: the only
+    // toggle it knows is its own SideNavCollapseButton.
+    expect(trigger.isConnected).toBe(false);
+    const row = screen.getByRole("link", { name: "Översikt" });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it("moves focus to the toggle when widening to 1280 px replaces the focused control", async () => {
+    setViewport({ width: 1279, height: 800, pointer: "fine" });
+    renderSpaceNav();
+    // The rail's switcher; its closed menu repeats the name on a button of its own.
+    const trigger = screen.getByRole("button", { name: "Upphandling", expanded: false });
+    trigger.focus();
+
+    act(() => setViewport({ width: 1280, height: 800, pointer: "fine" }));
+
+    expect(trigger.isConnected).toBe(false);
+    const toggle = screen.getByRole("button", { name: "Fäll ihop sidomenyn" });
     await waitFor(() => expect(document.activeElement).toBe(toggle));
   });
 

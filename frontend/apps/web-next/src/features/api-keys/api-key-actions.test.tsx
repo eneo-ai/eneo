@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Schema } from "@/lib/api/models";
 import { expectNoAxeViolations } from "@/test/axe";
-import { openMenuOnRelease } from "@/test/menus";
+import { openMenuByTouch } from "@/test/menus";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 
 const api = vi.hoisted(() => ({
@@ -138,13 +138,14 @@ describe("ApiKeyActions", () => {
     ]);
   });
 
-  it("opens its menu on release, and Escape closes it back onto the button (2.5.2)", async () => {
+  it("opens its menu under a finger or a key, and Escape closes it back onto the button", async () => {
     serve();
     show();
     const more = screen.getByRole("button", { name: "Fler åtgärder för Webbwidget" });
-    await openMenuOnRelease(more);
-    fireEvent.click(more);
+    const menu = await openMenuByTouch(more);
+    fireEvent.keyDown(menu, { key: "Escape" });
     await waitFor(() => expect(more.getAttribute("aria-expanded")).toBe("false"));
+    await waitFor(() => expect(document.activeElement).toBe(more));
 
     await openMenu();
     // A keyboard open focuses the first item a step later; Escape from there.

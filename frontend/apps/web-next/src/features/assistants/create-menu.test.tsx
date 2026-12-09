@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openMenuOnRelease, tap } from "@/test/menus";
+import { openMenuByTouch, tap } from "@/test/menus";
 import { router } from "@/test/navigation";
 import { renderInApp, testAppContext } from "@/test/render";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -32,14 +32,12 @@ afterEach(() => {
 });
 
 describe("CreateChatAppMenu", () => {
-  it("names the split button's menu after what it offers, and opens it on release", async () => {
+  it("names the split button's menu after what it offers, and opens it under a finger", async () => {
     renderInApp(<CreateChatAppMenu />, {
       appContext: testAppContext({ settings: { using_templates: true } })
     });
 
-    const menu = await openMenuOnRelease(
-      screen.getByRole("button", { name: "Fler sätt att skapa" })
-    );
+    const menu = await openMenuByTouch(screen.getByRole("button", { name: "Fler sätt att skapa" }));
     expect(
       within(menu)
         .getAllByRole("menuitem")
@@ -210,7 +208,7 @@ describe("CreateChatAppMenu", () => {
       // A tap: the menu closes and leaves focus on its own hidden list, which
       // the dialog would otherwise return focus to.
       tap(
-        within(await openMenuOnRelease(more)).getByRole("menuitem", { name: "Skapa ny gruppchatt" })
+        within(await openMenuByTouch(more)).getByRole("menuitem", { name: "Skapa ny gruppchatt" })
       );
       const dialog = await screen.findByRole("dialog", { name: "Skapa en ny gruppchatt" });
 

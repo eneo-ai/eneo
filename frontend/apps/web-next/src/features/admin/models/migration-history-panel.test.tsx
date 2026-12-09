@@ -111,8 +111,10 @@ it("announces a failed read as an error with its retry, not as an empty status",
   const alert = title.closest<HTMLElement>('[role="alert"]');
   expect(alert).not.toBeNull();
   expect(title.closest('[role="status"]')).toBeNull();
+  // The alert is the banner's message; the retry sits beside it and names what it retries.
+  const banner = alert!.closest<HTMLElement>(".astryx-banner-frame")!;
   expect(
-    within(alert!).getByRole("button", {
+    within(banner).getByRole("button", {
       name: "Försök igen: Det gick inte att ladda migrationshistoriken"
     })
   ).toBeTruthy();

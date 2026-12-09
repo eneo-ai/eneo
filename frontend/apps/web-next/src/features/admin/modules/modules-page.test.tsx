@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
@@ -79,7 +79,8 @@ it("reports a failed read once, in the user's language, with a retry", async () 
   renderInApp(<ModulesPage title="Moduler" />);
 
   const retry = await screen.findByRole("button", { name: "Försök igen" });
-  const alert = retry.closest<HTMLElement>('[role="alert"]')!;
+  // The retry sits beside the alert (the banner's message) in the same banner.
+  const alert = within(retry.closest<HTMLElement>(".astryx-banner-frame")!).getByRole("alert");
   expect(alert.textContent).not.toContain("Internal server error");
   expect(alert.textContent).toContain("Innehållet kunde inte hämtas");
   expect(screen.getAllByText("Innehållet kunde inte hämtas")).toHaveLength(1);

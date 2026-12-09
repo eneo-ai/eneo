@@ -1,14 +1,15 @@
 import * as React from "react";
-import { isFocusLost, notifyFocusLost } from "@/lib/focus-rescue";
+import { isFocusLost, notifyFocusLost, notifyOpenerGone } from "@/lib/focus-rescue";
 
 /*
  * Focus return for dialogs (ACCESSIBILITY.md rule 2: when the focused element
  * disappears, move focus somewhere logical). Astryx Dialog returns focus to
  * the element that was focused when it opened; this module covers the cases
  * it cannot, for every dialog in the app. When the opener is gone too (the
- * dialog confirmed deleting its own row), the page behind the dialog is told
- * at that moment (`notifyFocusLost`) and rescues focus itself
- * (src/lib/focus-rescue.ts).
+ * dialog confirmed deleting its own row), Astryx focuses a stand-in for it
+ * (a neighbour, an ancestor, the page's main region). The page behind the
+ * dialog is told at that moment (`notifyOpenerGone`, or `notifyFocusLost`
+ * when nothing took focus) and rescues focus itself (src/lib/focus-rescue.ts).
  */
 
 /**
@@ -113,7 +114,12 @@ export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLEl
 
   React.useEffect(
     () => () => {
-      if (openRef.current) returnFocusTo(targetRef.current);
+      if (!openRef.current) return;
+      const target = targetRef.current;
+      returnFocusTo(target);
+      // Astryx repairs the focus of a dialog removed while open a microtask
+      // after its own cleanup, which follows this one.
+      queueMicrotask(() => queueMicrotask(() => returnFocusTo(target)));
     },
     []
   );
@@ -121,6 +127,7 @@ export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLEl
 
 /** Places focus on `target` when it is lost; when it stays lost, the page is told. */
 function returnFocusTo(target: HTMLElement | null) {
+  if (target && !target.isConnected) notifyOpenerGone();
   if (!isFocusLost()) return;
   if (target?.isConnected) target.focus();
   if (isFocusLost()) notifyFocusLost();
