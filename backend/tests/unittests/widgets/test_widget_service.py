@@ -206,6 +206,7 @@ def assistant():
         id=uuid4(),
         published=True,
         orchestrates=False,
+        rerank_model_id=None,
         enabled_capabilities=[],
         completion_model=SimpleNamespace(supports_tool_calling=True),
         mcp_servers=[],
@@ -1100,7 +1101,15 @@ async def test_widget_activation_and_visitor_view_follow_the_available_specialis
     admin.rerank_service.selectable.return_value = False
     with pytest.raises(WidgetServingBlockedError):
         await admin.activate_widget(view.widget.id)
-    admin.rerank_service.selectable.return_value = True
+    assistant.rerank_model_id = uuid4()
+    admin.rerank_service.selectable.side_effect = (
+        lambda model_id, _: model_id != assistant.rerank_model_id
+    )
+    blocked = await admin.get_widget(view.widget.id)
+    assert blocked.activation_blockers == ["target_cannot_answer"]
+    with pytest.raises(WidgetServingBlockedError):
+        await admin.activate_widget(view.widget.id)
+    assistant.rerank_model_id = None
     live = await admin.activate_widget(view.widget.id)
     assert not live.activation_blockers
     assert [tool.name for tool in live.external_tools] == ["Office"]

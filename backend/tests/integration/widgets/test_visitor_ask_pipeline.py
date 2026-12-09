@@ -891,6 +891,43 @@ async def package_specialist(client, admin_token, active_widget, visitor_pipelin
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_package_preflight_and_consultations_load_the_specialists_own_attachment(
+    client,
+    admin_token,
+    active_widget,
+    visitor_pipeline,
+    package_specialist,
+    reference_base_url,
+):
+    upload = await client.post(
+        "/api/v1/files/",
+        files={"upload_file": ("fee.txt", FEE_TEXT.encode(), "text/plain")},
+        headers=_auth(admin_token),
+    )
+    assert upload.status_code == 200, upload.text
+    file_id = upload.json()["id"]
+    configured = await client.post(
+        f"/api/v1/assistants/{package_specialist}/",
+        json={"attachments": [{"id": file_id, "inline_text": False}]},
+        headers=_auth(admin_token),
+    )
+    assert configured.status_code == 200, configured.text
+    public = active_widget["public_id"]
+    await _ask(client, public, await _mint(client, public))
+    completions = visitor_pipeline["seen"].completion_kwargs
+    assert not completions[0]["prompt_files"]
+    specialist_files = [
+        file
+        for completion in completions
+        for file in completion["prompt_files"] or ()
+        if str(file.id) == file_id
+    ]
+    assert len(specialist_files) == 2
+    assert all(FEE_TEXT in (file.text or "") for file in specialist_files)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_widget_consults_a_live_package_and_charges_one_message(
     client, admin_token, active_widget, package_specialist
 ):
