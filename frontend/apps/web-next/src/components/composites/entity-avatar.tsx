@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { entityAccent, ENTITY_TONE_CLASSES, type EntityTone } from "@/lib/entity-accent";
 import { cn } from "@/lib/utils";
 
@@ -17,7 +18,11 @@ export type EntityAvatarProps = {
   id?: string;
   /** Force a tone instead of deriving it from `id`. */
   tone?: EntityTone;
-  /** Image URL (e.g. an uploaded assistant icon); covers the tile. */
+  /**
+   * Image URL (e.g. an uploaded assistant icon); covers the tile. An image that
+   * fails to load (a dead link, or another origin under production's CSP)
+   * gives way to the fallback content.
+   */
   src?: string | null;
   /** Fallback glyph instead of initials, e.g. `<Bot />`. */
   icon?: React.ReactNode;
@@ -57,8 +62,10 @@ export function EntityAvatar({
   label,
   className
 }: EntityAvatarProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const image = src && src !== failedSrc ? src : null;
   const toneClasses = tone ? ENTITY_TONE_CLASSES[tone] : entityAccent(id ?? name);
-  const content = src ? null : (icon ?? entityInitials(name));
+  const content = image ? null : (icon ?? entityInitials(name));
   // Initials are drawn by CSS, not written as text: axe reads hidden text as part of the visible
   // label of a control around the tile, which its name then has to repeat (WCAG 2.5.3).
   const initials = typeof content === "string" ? content : undefined;
@@ -75,8 +82,13 @@ export function EntityAvatar({
         className
       )}
     >
-      {src ? (
-        <img src={src} alt="" className="size-full object-cover" />
+      {image ? (
+        <img
+          src={image}
+          alt=""
+          className="size-full object-cover"
+          onError={() => setFailedSrc(image)}
+        />
       ) : initials ? null : (
         content
       )}

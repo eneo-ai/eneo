@@ -12,7 +12,7 @@ import {
   fieldProblemProps,
   revealProblems
 } from "@/components/composites/field-problem";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -41,8 +41,8 @@ import { toastApiError } from "@/lib/api/toast";
 import { useSecretMutation } from "@/lib/api/use-secret-mutation";
 import { toast } from "@/lib/toast";
 import { createMcpServer, MCP_KEY, type McpAuthType, type McpServerCreatePayload } from "./mcp";
-import { initials } from "./mcp-helpers";
 import { TagInput } from "./tag-input";
+import { McpLogo } from "@/features/capabilities/mcp-logo";
 import { sendsCredentialOverPlainHttp } from "./credential-transport";
 import {
   catalogDraft,
@@ -203,7 +203,10 @@ function McpServerForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{t("add_mcp_server")}</DialogTitle>
+        <DialogTitle className="flex items-center gap-2">
+          <McpLogo aria-hidden="true" className="size-5 shrink-0" />
+          {t("add_mcp_server")}
+        </DialogTitle>
         <DialogDescription>{t("mcp_add_validates_hint")}</DialogDescription>
       </DialogHeader>
 
@@ -364,12 +367,7 @@ function McpServerForm({
           <div className="flex flex-col gap-2">
             <Label htmlFor="mcp-icon">{t("mcp_icon_url")}</Label>
             <div className="flex items-center gap-3">
-              <Avatar className="size-9 rounded-md">
-                {iconUrl.trim() ? <AvatarImage src={iconUrl.trim()} alt="" /> : null}
-                <AvatarFallback className="rounded-md text-xs font-medium">
-                  {initials(name || "?")}
-                </AvatarFallback>
-              </Avatar>
+              <EntityAvatar name={name.trim() || "?"} src={iconUrl.trim() || null} size="lg" />
               <Input
                 id="mcp-icon"
                 type="url"

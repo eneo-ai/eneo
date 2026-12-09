@@ -1,4 +1,5 @@
-import { Package, Server, Sparkles } from "lucide-react";
+import { Package, Sparkles, type LucideIcon } from "lucide-react";
+import { McpLogo } from "@/features/capabilities/mcp-logo";
 import { getCapability } from "@/features/capabilities/capabilities";
 import type { Schema } from "@/lib/api/models";
 
@@ -13,10 +14,10 @@ export type RuntimeStatus = Schema<"RuntimeStatus">;
  */
 export type SourceKind = "internal" | "bundled" | "external";
 
-export const SOURCE_KINDS: Record<SourceKind, { icon: typeof Server; label: string }> = {
+export const SOURCE_KINDS: Record<SourceKind, { icon: LucideIcon; label: string }> = {
   internal: { icon: Sparkles, label: "mcp_auth_internal" },
   bundled: { icon: Package, label: "mcp_auth_bundled" },
-  external: { icon: Server, label: "tools_source_external" }
+  external: { icon: McpLogo, label: "tools_source_external" }
 };
 
 /**

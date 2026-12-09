@@ -11,14 +11,6 @@ export function hostFromUrl(url: string | null | undefined): string | null {
   }
 }
 
-/** Up to two uppercase initials for an avatar fallback. */
-export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
-  return (words[0]![0]! + words[words.length - 1]![0]!).toUpperCase();
-}
-
 /** Tools awaiting admin review (new / changed / removed-from-remote). */
 export function pendingTools(tools: readonly McpServerTool[]): McpServerTool[] {
   return tools.filter((tool) => tool.requires_approval);

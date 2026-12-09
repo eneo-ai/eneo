@@ -84,12 +84,14 @@ export function SettingsGroup({
  * better beside its label on one line. Pass `htmlFor` when the row wraps a single
  * labelable control so the title is a real `<label>`; omit it for groups, lists,
  * or custom widgets and the title labels the control region via `role="group"`.
- * `id` gives a save error a direct link to this row.
+ * `id` gives a save error a direct link to this row. `titleIcon` is a decorative
+ * mark before the title; it stays out of the row's accessible name.
  * Omit `title` entirely for a row whose label would just repeat the card header.
  */
 export function SettingsRow({
   id,
   title,
+  titleIcon,
   tour,
   description,
   htmlFor,
@@ -98,6 +100,7 @@ export function SettingsRow({
 }: {
   id?: string;
   title?: string;
+  titleIcon?: React.ReactNode;
   tour?: string;
   description?: string;
   htmlFor?: string;
@@ -109,17 +112,26 @@ export function SettingsRow({
   const descriptionId = description ? `${reactId}-desc` : undefined;
   const hasLabel = Boolean(title || description);
 
+  const titleText = htmlFor ? (
+    <label htmlFor={htmlFor} className="text-sm font-medium">
+      {title}
+    </label>
+  ) : (
+    <span id={titleId} className="text-sm font-medium">
+      {title}
+    </span>
+  );
+
   const label = hasLabel ? (
     <div className="flex flex-col gap-0.5">
       {title ? (
-        htmlFor ? (
-          <label htmlFor={htmlFor} className="text-sm font-medium">
-            {title}
-          </label>
-        ) : (
-          <span id={titleId} className="text-sm font-medium">
-            {title}
+        titleIcon ? (
+          <span className="flex items-center gap-2">
+            {titleIcon}
+            {titleText}
           </span>
+        ) : (
+          titleText
         )
       ) : null}
       {description ? (

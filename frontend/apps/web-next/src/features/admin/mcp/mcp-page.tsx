@@ -20,7 +20,7 @@ import { invalidateSpaces } from "@/features/spaces/space";
 import { getCapability } from "@/features/capabilities/capabilities";
 import { EmptyState } from "@/components/composites/empty-state";
 import { PageHeader } from "@/components/composites/page-header";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -41,7 +41,7 @@ import { matchesSearch } from "@/lib/search";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { McpServerDialog } from "./mcp-dialog";
-import { activationState, hostFromUrl, initials, pendingTools } from "./mcp-helpers";
+import { activationState, hostFromUrl, pendingTools } from "./mcp-helpers";
 import {
   bundledToolsQueryOptions,
   createBundledMcpServer,
@@ -154,12 +154,7 @@ function McpServerCard({
   return (
     <Card className="gap-0 overflow-hidden p-0">
       <div className="flex items-center gap-3 px-4 py-3.5">
-        <Avatar className="size-9 rounded-md">
-          {server.icon_url ? <AvatarImage src={server.icon_url} alt="" /> : null}
-          <AvatarFallback className="rounded-md text-xs font-medium">
-            {initials(server.name)}
-          </AvatarFallback>
-        </Avatar>
+        <EntityAvatar name={server.name} src={server.icon_url} size="lg" />
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">

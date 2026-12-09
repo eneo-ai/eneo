@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { McpServer } from "./mcp";
-import { activationState, hostFromUrl, initials, readableParams, toolRisk } from "./mcp-helpers";
+import { activationState, hostFromUrl, readableParams, toolRisk } from "./mcp-helpers";
 
 describe("server activation", () => {
   const base = {
@@ -49,14 +49,6 @@ describe("hostFromUrl", () => {
     expect(hostFromUrl("not a url")).toBeNull();
     expect(hostFromUrl(null)).toBeNull();
     expect(hostFromUrl("")).toBeNull();
-  });
-});
-
-describe("initials", () => {
-  it("derives up to two uppercase initials", () => {
-    expect(initials("Diariesök")).toBe("DI");
-    expect(initials("Kommunens dokument MCP")).toBe("KM");
-    expect(initials("  ")).toBe("?");
   });
 });
 

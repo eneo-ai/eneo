@@ -1,4 +1,6 @@
 import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { Sparkles } from "lucide-react";
+import { McpLogo } from "@/features/capabilities/mcp-logo";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { PageHeader } from "@/components/composites/page-header";
@@ -54,8 +56,18 @@ export function ToolsPage({ tab }: { tab: ToolsTab }) {
         overflow="scroll"
         aria-label={t("tools")}
       >
-        <Tab value="functions" href={TOOLS_TAB_HREF.functions} label={t("tools_functions")} />
-        <Tab value="mcp-servers" href={TOOLS_TAB_HREF["mcp-servers"]} label={t("mcp_servers")} />
+        <Tab
+          value="functions"
+          href={TOOLS_TAB_HREF.functions}
+          label={t("tools_functions")}
+          icon={<Sparkles aria-hidden="true" className="size-4" />}
+        />
+        <Tab
+          value="mcp-servers"
+          href={TOOLS_TAB_HREF["mcp-servers"]}
+          label={t("mcp_servers")}
+          icon={<McpLogo aria-hidden="true" className="size-4" />}
+        />
       </TabList>
       {tab === "functions" ? <CapabilityProvidersPage embedded /> : <McpServersPage embedded />}
     </div>

@@ -12,10 +12,10 @@ import {
   Send,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
-  Wrench
+  Sparkles
 } from "lucide-react";
 import Link from "@/lib/link";
+import { McpLogo } from "@/features/capabilities/mcp-logo";
 import { useTranslations } from "use-intl";
 import { SaveStatusProvider } from "@/components/composites/save-status";
 import {
@@ -147,7 +147,7 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
     {
       id: "mcp",
       label: t("mcp_servers"),
-      icon: Wrench,
+      icon: McpLogo,
       group: content,
       summary: summary.chosen(assistant.mcp_servers?.length ?? 0),
       node: <McpSection assistant={assistant} />

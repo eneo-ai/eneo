@@ -2,7 +2,7 @@
 import { cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { renderInApp } from "@/test/render";
-import { SettingsGroup } from "./settings-rows";
+import { SettingsGroup, SettingsRow } from "./settings-rows";
 
 afterEach(cleanup);
 
@@ -35,4 +35,19 @@ it("keeps the action at the top beside a title and a description", () => {
     </SettingsGroup>
   );
   expect(headerLine("API-nycklar").className).toContain("items-start");
+});
+
+it("shows a title icon beside the title and keeps it out of the row's name", () => {
+  renderInApp(
+    <SettingsRow
+      title="MCP-servrar"
+      titleIcon={<svg aria-hidden="true" data-mark="" />}
+      description="Aktivera servrar."
+    >
+      <p>Servrar</p>
+    </SettingsRow>
+  );
+  const group = screen.getByRole("group", { name: "MCP-servrar" });
+  const title = document.getElementById(group.getAttribute("aria-labelledby")!)!;
+  expect(title.previousElementSibling?.hasAttribute("data-mark")).toBe(true);
 });
