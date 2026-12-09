@@ -69,7 +69,7 @@ describe("SpecialistList", () => {
     async (exposure) => {
       const getWidgetStatus = vi.fn(async () => {
         if (exposure === null) throw new Error("Status unavailable");
-        return { serves_active_widget: exposure };
+        return { serves_active_widget: false, exposed_on_publication: exposure };
       });
       render(SpecialistList, {
         specialists: specialists(),

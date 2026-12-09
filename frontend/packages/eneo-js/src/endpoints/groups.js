@@ -54,7 +54,7 @@ export function initGroups(client) {
     /**
      * Get info of a group via its id.
      * @param  {{id: string} | Group} group group
-     * @returns {Promise<Group & Pick<import("../types/schema").components["schemas"]["CollectionDetailsPublic"], "serves_active_widget">>} Full info about the queried group
+     * @returns {Promise<Group & Pick<import("../types/schema").components["schemas"]["CollectionDetailsPublic"], "serves_active_widget" | "exposed_on_publication">>} Full info about the queried group
      * @throws {EneoError}
      * */
     get: async (group) => {
