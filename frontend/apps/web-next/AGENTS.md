@@ -142,12 +142,17 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     the opener (its neighbour, an ancestor, `main`) that the app cannot
     choose. `src/components/ui/dialog-focus.ts` reports it, and the page's
     `useFocusRescue` target takes focus instead, or `main` for a hidden opener.
+    `Dialog` from `@/components/ui/dialog` makes that report; a dialog built on
+    Astryx `Dialog` directly must call `useReturnFocus` itself, or a row it
+    removes leaves focus on the stand-in.
   - On a touch screen Astryx scrolls a focused TextInput, TextArea or
     NumberInput into view itself (it keeps the field above the on-screen
     keyboard) and measures against the scroller's box, not its
     `scroll-padding`: a field reached from further down lands under the sticky
     page bar. `src/lib/field-reveal.ts` moves it back inside the padding
     (WCAG 2.4.11; `tests/responsive-contract.spec.ts` Tabs through each screen).
+    It leaves a field in a dialog, a popover or a fixed or stuck bar alone:
+    scrolling the page does not move those.
   - Menus and select lists open as a finger presses, and pick on release
     (ACCESSIBILITY.md rule 9). Only DropdownMenu and MoreMenu can be told
     otherwise (`presentation="popover"`); we follow Astryx.

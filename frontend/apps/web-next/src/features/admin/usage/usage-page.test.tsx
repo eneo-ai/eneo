@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { router, setRoute } from "@/test/navigation";
 import { expectNoAxeViolations } from "@/test/axe";
+import { bannerOf } from "@/test/banners";
 import { renderInApp } from "@/test/render";
 
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
@@ -445,7 +446,7 @@ describe("UsagePage", () => {
     const { container } = renderInApp(<UsagePage />, { route: "/admin/usage" });
 
     // The alert is the message alone; the banner's controls sit beside it.
-    const banner = (await findError()).closest<HTMLElement>(".astryx-banner-frame")!;
+    const banner = bannerOf(await findError());
     fireEvent.click(within(banner).getByRole("button", { name: "Expandera" }));
     expect(screen.getByText("Fel-ID: 8bc91e0a")).toBeTruthy();
     expect(screen.getByText("Spårnings-ID: trace-123")).toBeTruthy();

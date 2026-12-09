@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import en from "@/lib/i18n/messages/en.json";
 import sv from "@/lib/i18n/messages/sv.json";
 import { expectNoAxeViolations } from "@/test/axe";
+import { bannerOf } from "@/test/banners";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 import type { FederationView } from "./federation";
 
@@ -78,7 +79,7 @@ describe("states", () => {
 
     const retry = await screen.findByRole("button", { name: /Försök igen/ });
     // The retry sits beside the alert (the banner's message) in the same banner.
-    const banner = retry.closest<HTMLElement>(".astryx-banner-frame")!;
+    const banner = bannerOf(retry);
     expect(within(banner).getByRole("alert").textContent).toContain(
       "Inloggningsinställningarna kunde inte hämtas"
     );

@@ -75,4 +75,59 @@ describe("keepFieldsClearOfBars", () => {
     hidden.focus();
     expect(hidden.scrollIntoView).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { holder: "a dialog", wrap: () => document.createElement("dialog") },
+    {
+      holder: "a popover",
+      wrap: () => {
+        const layer = document.createElement("div");
+        layer.setAttribute("popover", "manual");
+        return layer;
+      }
+    },
+    {
+      holder: "a bar stuck to the top",
+      wrap: () => {
+        const bar = document.createElement("div");
+        bar.style.position = "sticky";
+        bar.style.top = "0px";
+        return bar;
+      }
+    },
+    {
+      holder: "a fixed bar",
+      wrap: () => {
+        const bar = document.createElement("div");
+        bar.style.position = "fixed";
+        return bar;
+      }
+    }
+  ])("leaves a field in $holder, which scrolling the page does not move", ({ wrap }) => {
+    setViewport("phone");
+    stop = keepFieldsClearOfBars();
+    const field = fieldAt(0);
+    const holder = wrap();
+    field.replaceWith(holder);
+    holder.append(field);
+
+    field.focus();
+
+    expect(field.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("still moves a field in a column pinned sideways, which the page scrolls past its bar", () => {
+    setViewport("phone");
+    stop = keepFieldsClearOfBars();
+    const field = fieldAt(0);
+    const cell = document.createElement("div");
+    cell.style.position = "sticky";
+    cell.style.left = "0px";
+    field.replaceWith(cell);
+    cell.append(field);
+
+    field.focus();
+
+    expect(field.scrollIntoView).toHaveBeenCalled();
+  });
 });

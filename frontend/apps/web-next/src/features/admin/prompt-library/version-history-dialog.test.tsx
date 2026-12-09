@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
+import { bannerOf } from "@/test/banners";
 import { renderInApp } from "@/test/render";
 import type { Entry, Version } from "./prompt-library";
 
@@ -220,7 +221,7 @@ describe("VersionHistoryDialog", () => {
     expect(alert.textContent).toContain("Refused");
 
     // The alert is the banner's message; its retry sits beside it in the same banner.
-    const banner = alert.closest<HTMLElement>(".astryx-banner-frame")!;
+    const banner = bannerOf(alert);
     fireEvent.click(within(banner).getByRole("button", { name: "Försök igen" }));
     expect(await within(dialog).findByRole("button", { name: "Visa version 1" })).toBeTruthy();
   });

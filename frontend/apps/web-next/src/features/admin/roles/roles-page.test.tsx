@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionKeys } from "@/lib/api/session";
 import { expectNoAxeViolations } from "@/test/axe";
+import { bannerOf } from "@/test/banners";
 
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
@@ -88,7 +89,7 @@ describe("role administration", () => {
     expect(screen.queryByRole("list", { name: "roles" })).toBeNull();
 
     // The alert is the banner's message; its retry sits beside it in the same banner.
-    const banner = alert.closest<HTMLElement>(".astryx-banner-frame")!;
+    const banner = bannerOf(alert);
     fireEvent.click(within(banner).getByRole("button", { name: "retry" }));
     expect(await screen.findByRole("list", { name: "roles" })).toBeTruthy();
   });

@@ -25,12 +25,21 @@ export function isInScrollPadding(
   return field.top < top || field.bottom > bottom;
 }
 
+/**
+ * The scroller whose padding the page's bars reserve for `element`: its nearest scrolling
+ * ancestor. None for a field that scrolling the page cannot move: one in a dialog or popover
+ * (the top layer), or in a bar that is itself fixed or stuck to an edge.
+ */
 function scrollerOf(element: Element): HTMLElement | null {
   for (let node = element.parentElement; node; node = node.parentElement) {
-    const { overflowY } = getComputedStyle(node);
+    const { overflowY, position, top, bottom } = getComputedStyle(node);
     if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) {
       return node;
     }
+    // Stuck up or down the page; a column pinned sideways still scrolls with it.
+    const isStuck =
+      position === "sticky" && [top, bottom].some((inset) => inset !== "auto" && inset !== "");
+    if (position === "fixed" || isStuck || node.matches("dialog, [popover]")) return null;
   }
   return null;
 }

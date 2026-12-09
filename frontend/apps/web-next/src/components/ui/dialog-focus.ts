@@ -6,10 +6,16 @@ import { isFocusLost, notifyFocusLost, notifyOpenerGone } from "@/lib/focus-resc
  * disappears, move focus somewhere logical). Astryx Dialog returns focus to
  * the element that was focused when it opened; this module covers the cases
  * it cannot, for every dialog in the app. When the opener is gone too (the
- * dialog confirmed deleting its own row, or the layout now hides it), Astryx focuses a stand-in for it
- * (a neighbour, an ancestor, the page's main region). The page behind the
- * dialog is told at that moment (`notifyOpenerGone`, or `notifyFocusLost`
- * when nothing took focus) and rescues focus itself (src/lib/focus-rescue.ts).
+ * dialog confirmed deleting its own row, or the layout now hides it), Astryx
+ * focuses a stand-in for it (a neighbour, an ancestor, the page's main
+ * region). The page behind the dialog is told at that moment
+ * (`notifyOpenerGone`, or `notifyFocusLost` when nothing took focus) and
+ * rescues focus itself (src/lib/focus-rescue.ts).
+ *
+ * `Dialog` from `@/components/ui/dialog` does all of this. A dialog built on
+ * Astryx `Dialog` directly calls `useReturnFocus` itself (with an empty ref
+ * when it has no trigger of its own): without it the page is never told, and
+ * focus stays on Astryx's stand-in.
  */
 
 /**
@@ -126,11 +132,16 @@ export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLEl
 }
 
 /**
- * Whether the layout draws nothing of `element` (`display: none` on it or above it). jsdom
- * lays nothing out and has no `checkVisibility`: there every element counts as drawn.
+ * Whether the layout draws nothing of `element` (`display: none` on it or above it). Where
+ * `checkVisibility` is missing (Safari before 17.4, and jsdom, which lays nothing out) the
+ * computed display answers. Never `getClientRects()`: jsdom has none for any element.
  */
 function isUndrawn(element: HTMLElement): boolean {
-  return typeof element.checkVisibility === "function" && !element.checkVisibility();
+  if (typeof element.checkVisibility === "function") return !element.checkVisibility();
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if (getComputedStyle(node).display === "none") return true;
+  }
+  return false;
 }
 
 /** Places focus on `target` when it is lost; when it stays lost, the page is told. */
@@ -143,7 +154,5 @@ function returnFocusTo(target: HTMLElement | null) {
   if (target?.isConnected) target.focus();
   if (isFocusLost()) notifyFocusLost();
   // A hidden opener takes no focus: the page does.
-  if (isFocusLost() && target?.isConnected && target.getClientRects().length === 0) {
-    document.getElementById("main-content")?.focus();
-  }
+  if (isFocusLost() && isHidden) document.getElementById("main-content")?.focus();
 }

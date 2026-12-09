@@ -5,6 +5,7 @@ import { IntlProvider } from "use-intl";
 import { afterEach, expect, it, vi } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { expectNoAxeViolations } from "@/test/axe";
+import { bannerOf } from "@/test/banners";
 import { MigrationHistoryPanel } from "./migration-history-panel";
 import { MODEL_MIGRATION_HISTORY_KEY, type ModelMigrationHistory } from "./models";
 
@@ -112,7 +113,7 @@ it("announces a failed read as an error with its retry, not as an empty status",
   expect(alert).not.toBeNull();
   expect(title.closest('[role="status"]')).toBeNull();
   // The alert is the banner's message; the retry sits beside it and names what it retries.
-  const banner = alert!.closest<HTMLElement>(".astryx-banner-frame")!;
+  const banner = bannerOf(alert!);
   expect(
     within(banner).getByRole("button", {
       name: "Försök igen: Det gick inte att ladda migrationshistoriken"
