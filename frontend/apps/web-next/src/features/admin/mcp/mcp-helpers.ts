@@ -1,5 +1,19 @@
 import type { McpServer, McpServerTool } from "./mcp";
 
+/**
+ * The icon field's value to preview: a whole absolute http(s) URL or nothing,
+ * so a half-typed value is never requested (a relative one would hit the app).
+ */
+export function iconPreviewUrl(value: string): string | null {
+  const trimmed = value.trim();
+  try {
+    const { protocol } = new URL(trimmed);
+    return protocol === "https:" || protocol === "http:" ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Host portion of a server URL for display ("api.github.com"), null if unparseable. */
 export function hostFromUrl(url: string | null | undefined): string | null {
   if (!url) return null;

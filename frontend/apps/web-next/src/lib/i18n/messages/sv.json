@@ -6357,7 +6357,7 @@
   "space_retention_invalid": "Ange ett helt antal dagar från 1 till 2555, eller lämna fältet tomt för obegränsat.",
   "space_security_load_failed": "Kunde inte läsa in säkerhetsklassningar för ytan.",
   "space_mcp_servers_load_failed": "Kunde inte läsa in MCP-servrar för ytan.",
-  "space_mcp_tools_enable_server_first": "Slå på servern för att välja verktyg.",
+  "space_mcp_tools_enable_server_first": "Alla verktyg slås på med servern. Sedan kan du stänga av dem du inte behöver.",
   "space_models_load_failed": "Kunde inte läsa in modeller för ytan.",
   "space_synced_column": "Senast synkad",
   "space_files_pagination_label": "Bläddra bland filer",

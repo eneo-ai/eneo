@@ -21,6 +21,8 @@ import { MCP_KEY, type McpServer, type McpServerUpdatePayload, updateMcpServer }
 import { TagInput } from "../tag-input";
 import { sendsCredentialOverPlainHttp } from "../credential-transport";
 import { catalogDraft, catalogProblems, CATALOG_LIMITS } from "../mcp-settings";
+import { iconPreviewUrl } from "../mcp-helpers";
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { CAPABILITIES } from "@/features/capabilities/capabilities";
 import { useSettingSwitch } from "@/features/admin/use-setting-switch";
 import { invalidateSpaces } from "@/features/spaces/space";
@@ -102,6 +104,7 @@ export function OverviewTab({ server }: { server: McpServer }) {
     normalize: trim,
     save: (value) => save({ icon_url: value || null })
   });
+  const iconPreview = useDebouncedValue(iconPreviewUrl(iconField.value));
 
   const docsField = useAutosaveField({
     key: "mcp-docs",
@@ -253,7 +256,7 @@ export function OverviewTab({ server }: { server: McpServer }) {
         </SettingsRow>
         <SettingsRow title={t("mcp_icon_url")} htmlFor="mcp-icon-input">
           <div className="flex items-center gap-3">
-            <EntityAvatar name={server.name} src={iconField.value.trim() || null} size="lg" />
+            <EntityAvatar id={server.id} name={server.name} src={iconPreview} size="lg" />
             <Input
               id="mcp-icon-input"
               type="url"

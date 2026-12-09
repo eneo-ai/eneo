@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { McpServer } from "./mcp";
-import { activationState, hostFromUrl, readableParams, toolRisk } from "./mcp-helpers";
+import {
+  activationState,
+  hostFromUrl,
+  iconPreviewUrl,
+  readableParams,
+  toolRisk
+} from "./mcp-helpers";
 
 describe("server activation", () => {
   const base = {
@@ -49,6 +55,19 @@ describe("hostFromUrl", () => {
     expect(hostFromUrl("not a url")).toBeNull();
     expect(hostFromUrl(null)).toBeNull();
     expect(hostFromUrl("")).toBeNull();
+  });
+});
+
+describe("iconPreviewUrl", () => {
+  it("previews only a whole absolute http(s) URL", () => {
+    expect(iconPreviewUrl(" https://cdn.example.test/icon.png ")).toBe(
+      "https://cdn.example.test/icon.png"
+    );
+    expect(iconPreviewUrl("h")).toBeNull();
+    expect(iconPreviewUrl("https:/")).toBeNull();
+    expect(iconPreviewUrl("/api/v1/icons/a/")).toBeNull();
+    expect(iconPreviewUrl("javascript:alert(1)")).toBeNull();
+    expect(iconPreviewUrl("")).toBeNull();
   });
 });
 

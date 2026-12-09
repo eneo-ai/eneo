@@ -154,7 +154,7 @@ function McpServerCard({
   return (
     <Card className="gap-0 overflow-hidden p-0">
       <div className="flex items-center gap-3 px-4 py-3.5">
-        <EntityAvatar name={server.name} src={server.icon_url} size="lg" />
+        <EntityAvatar id={server.id} name={server.name} src={server.icon_url} size="lg" />
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">

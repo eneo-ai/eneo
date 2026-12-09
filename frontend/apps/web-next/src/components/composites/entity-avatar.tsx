@@ -19,9 +19,9 @@ export type EntityAvatarProps = {
   /** Force a tone instead of deriving it from `id`. */
   tone?: EntityTone;
   /**
-   * Image URL (e.g. an uploaded assistant icon); covers the tile. An image that
-   * fails to load (a dead link, or another origin under production's CSP)
-   * gives way to the fallback content.
+   * Image URL (e.g. an uploaded assistant icon); covers the tile. An image on
+   * another origin, which production's CSP blocks, is never requested, and one
+   * that fails to load gives way to the fallback content.
    */
   src?: string | null;
   /** Fallback glyph instead of initials, e.g. `<Bot />`. */
@@ -36,6 +36,20 @@ export type EntityAvatarProps = {
 };
 
 /** Up to two initials: first letters of the first two words. */
+// Production's CSP loads images only from this origin, data: and blob: (img-src in
+// backend/src/eneo/server/web_app.py). Anything else would be blocked and reported, and
+// a relative value resolves against the page, so a broken one is a request to the app.
+function loadableImage(src: string | null | undefined): string | null {
+  if (!src) return null;
+  try {
+    const url = new URL(src, window.location.href);
+    if (url.protocol === "data:" || url.protocol === "blob:") return src;
+    return url.origin === window.location.origin ? src : null;
+  } catch {
+    return null;
+  }
+}
+
 export function entityInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   return words
@@ -63,7 +77,8 @@ export function EntityAvatar({
   className
 }: EntityAvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const image = src && src !== failedSrc ? src : null;
+  const loadable = loadableImage(src);
+  const image = loadable && loadable !== failedSrc ? loadable : null;
   const toneClasses = tone ? ENTITY_TONE_CLASSES[tone] : entityAccent(id ?? name);
   const content = image ? null : (icon ?? entityInitials(name));
   // Initials are drawn by CSS, not written as text: axe reads hidden text as part of the visible

@@ -825,11 +825,13 @@ function SpaceMcpServerRow({
     canEdit && !selected ? (reason ?? t("space_mcp_tools_enable_server_first")) : null;
 
   async function changeServer(enabled: boolean) {
-    if (readingForAddition.current || tools.isFetching || !canEdit || (enabled && reason)) return;
-    if (!enabled || !server.needsTools || tools.data !== undefined) {
+    if (readingForAddition.current || !canEdit || (enabled && reason)) return;
+    if (!enabled || !server.needsTools) {
       onServerChange(enabled, availableTools);
       return;
     }
+    // Turning a server on saves a setting for each of its tools, so the catalog is read now:
+    // a preview's copy may be old, and a read still running must not swallow the click.
     readingForAddition.current = true;
     try {
       const result = await tools.refetch();
@@ -856,7 +858,7 @@ function SpaceMcpServerRow({
           isDisabled={!hasTools}
           onClick={() => setExpanded((open) => !open)}
         />
-        <EntityAvatar name={server.name} src={server.icon_url} />
+        <EntityAvatar id={server.id} name={server.name} src={server.icon_url} />
         <div className="min-w-0 flex-1 space-y-2">
           <SettingSwitch
             label={server.name}

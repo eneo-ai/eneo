@@ -42,6 +42,8 @@ import { useSecretMutation } from "@/lib/api/use-secret-mutation";
 import { toast } from "@/lib/toast";
 import { createMcpServer, MCP_KEY, type McpAuthType, type McpServerCreatePayload } from "./mcp";
 import { TagInput } from "./tag-input";
+import { iconPreviewUrl } from "./mcp-helpers";
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { McpLogo } from "@/features/capabilities/mcp-logo";
 import { sendsCredentialOverPlainHttp } from "./credential-transport";
 import {
@@ -126,6 +128,7 @@ function McpServerForm({
   const [catalog, setCatalog] = useState(catalogDraft);
   const [tags, setTags] = useState<string[]>([]);
   const [iconUrl, setIconUrl] = useState("");
+  const iconPreview = useDebouncedValue(iconPreviewUrl(iconUrl));
   const [documentationUrl, setDocumentationUrl] = useState("");
   const [classificationId, setClassificationId] = useState<string>(NO_CLASSIFICATION);
   const [submitted, setSubmitted] = useState(false);
@@ -367,7 +370,9 @@ function McpServerForm({
           <div className="flex flex-col gap-2">
             <Label htmlFor="mcp-icon">{t("mcp_icon_url")}</Label>
             <div className="flex items-center gap-3">
-              <EntityAvatar name={name.trim() || "?"} src={iconUrl.trim() || null} size="lg" />
+              {/* A new server has no id, so its colour in the list is not known yet: one
+                  tone keeps the preview still while the name is typed. */}
+              <EntityAvatar name={name.trim() || "?"} tone="blue" src={iconPreview} size="lg" />
               <Input
                 id="mcp-icon"
                 type="url"
