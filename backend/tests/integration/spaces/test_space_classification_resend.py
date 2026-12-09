@@ -15,6 +15,7 @@ from eneo.database.tables.mcp_server_table import MCPServers, SpacesMCPServers
 from eneo.database.tables.security_classifications_table import SecurityClassification
 from eneo.database.tables.spaces_table import Spaces, SpacesCompletionModels
 from eneo.database.tables.tenant_table import Tenants
+from tests.integration.fixtures.locks import wait_until_blocked
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -191,6 +192,13 @@ async def test_another_classification_at_the_same_level_keeps_the_links(
     await _patch(client, admin_headers, setup, _classification(twin_id))
 
     assert await _links(db_container, setup) == (True, True)
+    async with db_container() as container:
+        saved = await container.session().scalar(
+            sa.select(Spaces.security_classification_id).where(
+                Spaces.id == setup["space_id"]
+            )
+        )
+    assert saved == twin_id
 
 
 async def test_the_preview_of_the_same_level_reports_nothing(
@@ -342,8 +350,7 @@ async def test_a_save_that_waits_compares_with_the_level_the_other_save_left(
         waiting = asyncio.create_task(
             _patch(client, admin_headers, setup, _classification(setup["high"]))
         )
-        await asyncio.sleep(0.5)
-        assert not waiting.done()
+        await wait_until_blocked(session, waiting)
         await session.execute(
             sa.update(Spaces)
             .where(Spaces.id == setup["space_id"])
