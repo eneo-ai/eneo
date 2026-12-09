@@ -5690,7 +5690,7 @@
   "document_template_choice_none_available": "The organisation has no templates of its own yet.",
   "document_template_status": "Document template: {name}",
   "document_template_status_default": "Document template: {name} (organisation default)",
-  "document_template_choice_help": "Word and PDF files the assistant creates follow the template. A Word template attached in the chat always takes precedence.",
+  "document_template_choice_help": "Word and PDF files the assistant creates follow the template. A Word file that a user attaches in a conversation does not replace the template. A template among the assistant's own attachments is used when the instructions ask for it.",
   "document_template_could_not_save": "The template could not be saved",
   "document_template_could_not_delete": "The template could not be removed",
   "document_template_could_not_download": "The template could not be downloaded",
