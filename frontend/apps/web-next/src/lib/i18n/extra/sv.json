@@ -1911,5 +1911,13 @@
   "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
   "chat_start_show_all_specialists": "Visa alla {count} specialister",
   "chat_start_show_fewer_specialists": "Visa färre",
-  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum."
+  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum.",
+  "admin_integrations_sharepoint_not_configured": "Anslut Eneo till en app-registrering i Microsoft Entra ID. Sedan kan redaktörer importera kunskap från SharePoint till delade ytor.",
+  "admin_integrations_sharepoint_menu": "Fler åtgärder för SharePoint",
+  "admin_integrations_sharepoint_client_id_placeholder": "00000000-0000-0000-0000-000000000000",
+  "sharepoint_auth_method_permanent": "Metoden går inte att byta senare utan att ta bort integrationen och all kunskap som importerats från SharePoint.",
+  "sharepoint_method_recommended": "Rekommenderas",
+  "sharepoint_setup_guide_link": "Så registrerar du appen i Microsoft Entra ID",
+  "update_secret": "Byt klienthemlighet",
+  "new_client_secret": "Ny klienthemlighet"
 }

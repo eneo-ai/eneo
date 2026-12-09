@@ -1,28 +1,25 @@
-import { Button as AstryxButton } from "@astryxdesign/core/Button";
-import { blockingError, ListError, RefreshError } from "@/components/composites/query-state";
-import {
-  MicrosoftAuthErrorGuidance,
-  SharePointAuthBadge,
-  useServiceAccountReauthentication,
-  useStoredSharePointConnectionTest
-} from "./sharepoint-connection-health";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { Heading } from "@astryxdesign/core/Heading";
+import { useAnnounce } from "@astryxdesign/core/hooks";
+import { Link } from "@astryxdesign/core/Link";
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
+import { Text } from "@astryxdesign/core/Text";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KEYBOARD } from "@/components/astryx/keyboard-hints";
-import { useTranslations } from "use-intl";
-import { useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
+import { useLocale, useTranslations } from "use-intl";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { LoadingState } from "@/components/composites/loading-state";
+import { KEYBOARD } from "@/components/astryx/keyboard-hints";
+import { TextInput } from "@/components/astryx/text-input";
 import {
   ConfirmedSecretInput,
   confirmedSecretProblem
 } from "@/components/composites/confirmed-secret-input";
-import {
-  FieldProblem,
-  fieldProblemProps,
-  revealProblems
-} from "@/components/composites/field-problem";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { revealProblems } from "@/components/composites/field-problem";
+import { LoadingState } from "@/components/composites/loading-state";
+import { blockingError, ListError, RefreshError } from "@/components/composites/query-state";
 import {
   Dialog,
   DialogContent,
@@ -31,27 +28,191 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from "@/components/ui/select";
 import { integrationCallbackUrl } from "@/features/integrations/callback-message";
 import { browserApi } from "@/lib/api/browser";
-import { unwrap } from "@/lib/api/errors";
+import { getErrorMessage, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { toastApiError } from "@/lib/api/toast";
+import { docsUrl } from "@/lib/docs";
 import { useSecretMutation } from "@/lib/api/use-secret-mutation";
 import { toast } from "@/lib/toast";
-import { SHAREPOINT_APP_KEY, sharepointAppQueryOptions } from "./integrations";
+import { SHAREPOINT_APP_KEY, type SharePointApp, sharepointAppQueryOptions } from "./integrations";
 import { followServiceAccountSignIn, toastSignInError } from "./service-account-sign-in";
+import {
+  classifyMicrosoftAuthError,
+  MicrosoftErrorDetails,
+  microsoftErrorText,
+  SharePointAuthBadge,
+  testFailureMessage,
+  useServiceAccountReauthentication,
+  useStoredSharePointConnectionTest
+} from "./sharepoint-connection-health";
 
 type AuthMethod = "service_account" | "tenant_app";
+type TestResult = Schema<"TenantAppTestResult">;
 
+/**
+ * A connection test's outcome. A failure leads with what to do about the
+ * Microsoft error when it is a known one, the raw message behind "Tekniska
+ * detaljer". The outcome is announced where the test ran, so the banner has
+ * no live region of its own.
+ */
+function ConnectionTestResult({
+  result,
+  successTitle
+}: {
+  result: TestResult;
+  successTitle: string;
+}) {
+  const t = useTranslations();
+  if (result.success) {
+    return (
+      <Banner status="success" title={successTitle} description={result.details || undefined} />
+    );
+  }
+  const message = testFailureMessage(result);
+  return (
+    <Banner
+      status="error"
+      title={t("connection_failed")}
+      description={microsoftErrorText(t, message, "") || undefined}
+      collapsible={false}
+    >
+      {classifyMicrosoftAuthError(message) ? (
+        <MicrosoftErrorDetails message={message} />
+      ) : undefined}
+    </Banner>
+  );
+}
+
+function ConfigRow({
+  label,
+  children,
+  mono
+}: {
+  label: string;
+  children: ReactNode;
+  mono?: boolean;
+}) {
+  // Label above value on a narrow screen, so a long id keeps the dialog's width.
+  return (
+    <div className="grid grid-cols-1 items-baseline gap-x-4 gap-y-0.5 sm:grid-cols-[11rem_minmax(0,1fr)]">
+      <dt className="text-ax-text-secondary">{label}</dt>
+      <dd className={mono ? "min-w-0 font-mono text-xs break-all" : "min-w-0 break-words"}>
+        {children}
+      </dd>
+    </div>
+  );
+}
+
+/** A lasting condition worth knowing before acting; it says nothing new, so no live region. */
+function CautionNote({ children }: { children: ReactNode }) {
+  return (
+    <div className="bg-ax-warning-muted rounded-ax-element flex items-start gap-2 p-3 text-sm">
+      <TriangleAlert className="text-ax-warning mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <p>{children}</p>
+    </div>
+  );
+}
+
+/** The saved app: what it is, a test of the stored sign-in and, for a service account, a new sign-in. */
+function CurrentConfiguration({ config }: { config: SharePointApp }) {
+  const t = useTranslations();
+  const headingId = useId();
+  const testHintId = useId();
+  const reauthHintId = useId();
+  const storedTest = useStoredSharePointConnectionTest();
+  const reauth = useServiceAccountReauthentication();
+  // Stays busy after success: the browser is on its way to Microsoft.
+  const redirecting = reauth.isPending || reauth.isSuccess;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section
+        aria-labelledby={headingId}
+        className="border-ax-border rounded-ax-container flex flex-col gap-3 border p-4"
+      >
+        <Heading level={3} id={headingId} className="text-sm">
+          {t("current_configuration")}
+        </Heading>
+        <dl className="flex flex-col gap-2 text-sm">
+          <ConfigRow label={t("auth_method")}>
+            {config.auth_method === "service_account"
+              ? t("service_account_option")
+              : t("tenant_app_option")}
+          </ConfigRow>
+          <ConfigRow label={t("client_id")} mono>
+            {config.client_id}
+          </ConfigRow>
+          <ConfigRow label={t("client_secret")} mono>
+            {config.client_secret_masked}
+          </ConfigRow>
+          <ConfigRow label={t("tenant_id_or_domain")}>{config.tenant_domain}</ConfigRow>
+          {config.service_account_email ? (
+            <ConfigRow label={t("service_account_email")}>{config.service_account_email}</ConfigRow>
+          ) : null}
+          <ConfigRow label={t("status")}>
+            <Badge
+              variant={config.is_active ? "success" : "error"}
+              label={config.is_active ? t("active") : t("inactive")}
+            />
+          </ConfigRow>
+          <ConfigRow label={t("sharepoint_credentials")}>
+            <SharePointAuthBadge config={config} />
+          </ConfigRow>
+        </dl>
+      </section>
+
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button
+            label={t("sharepoint_health_test_title")}
+            isLoading={storedTest.runTest.isPending}
+            isInterruptible
+            aria-describedby={testHintId}
+            onClick={() => {
+              if (!storedTest.runTest.isPending) storedTest.runTest.mutate();
+            }}
+          />
+          <Text type="supporting" id={testHintId} className="min-w-0 flex-[1_1_14rem]">
+            {t("sharepoint_stored_connection_description")}
+          </Text>
+        </div>
+        {storedTest.result ? (
+          <ConnectionTestResult
+            result={storedTest.result}
+            successTitle={t("sharepoint_stored_connection_ok")}
+          />
+        ) : null}
+      </div>
+
+      {config.auth_method === "service_account" ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button
+            label={redirecting ? t("redirecting") : t("sharepoint_reauth_with_microsoft")}
+            isLoading={redirecting}
+            isInterruptible
+            aria-describedby={reauthHintId}
+            onClick={() => {
+              if (!redirecting) reauth.mutate();
+            }}
+          />
+          <Text type="supporting" id={reauthHintId} className="min-w-0 flex-[1_1_14rem]">
+            {t("sharepoint_reauth_description")}
+          </Text>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The SharePoint app: the saved configuration with its test, re-sign-in,
+ * a new client secret and the way to delete it; or, before there is one, the
+ * method (service account, recommended, or tenant app), the app's
+ * credentials and the step that saves them (Microsoft sign-in, or a save
+ * after an optional test).
+ */
 export function SharePointAppConfigDialog({
   open,
   onOpenChange,
@@ -62,15 +223,14 @@ export function SharePointAppConfigDialog({
   onRequestDelete: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const announce = useAnnounce();
   const queryClient = useQueryClient();
   const configQuery = useQuery({
     ...sharepointAppQueryOptions(browserApi),
     enabled: open
   });
   const { data: config, isPending } = configQuery;
-  const storedTest = useStoredSharePointConnectionTest();
-  const reauth = useServiceAccountReauthentication();
-  const redirecting = reauth.isPending || reauth.isSuccess;
 
   const [authMethod, setAuthMethod] = useState<AuthMethod>("service_account");
   const [clientId, setClientId] = useState("");
@@ -79,12 +239,14 @@ export function SharePointAppConfigDialog({
   const [tenantDomain, setTenantDomain] = useState("");
   const [updatingSecret, setUpdatingSecret] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message?: string } | null>(null);
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
   const clientIdRef = useRef<HTMLInputElement>(null);
   const secretRef = useRef<HTMLInputElement>(null);
   const secretConfirmationRef = useRef<HTMLInputElement>(null);
   const tenantDomainRef = useRef<HTMLInputElement>(null);
   const updateSecretRef = useRef<HTMLButtonElement>(null);
+  // Which draft test counts: a close, another method or an edited field makes a pending one moot.
+  const draftRun = useRef(0);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: SHAREPOINT_APP_KEY });
   const clientIdProblem = clientId.trim() ? null : t("required_field");
@@ -103,8 +265,22 @@ export function SharePointAppConfigDialog({
     setSubmitted(false);
   }
 
+  function forgetDraftTest() {
+    draftRun.current += 1;
+    setTestResult(null);
+  }
+
+  function changeOpen(next: boolean) {
+    if (!next) {
+      clearClientSecret();
+      setUpdatingSecret(false);
+      forgetDraftTest();
+    }
+    onOpenChange(next);
+  }
+
   // The button pressed disappears, so focus moves to what replaced it: the
-  // new secret's field, and back to "Uppdatera secret" once the fields go.
+  // new secret's field, and back to "Byt klienthemlighet" once the fields go.
   function startUpdatingSecret() {
     flushSync(() => {
       clearClientSecret();
@@ -142,7 +318,8 @@ export function SharePointAppConfigDialog({
     return false;
   }
 
-  const test = useMutation({
+  // The variable is the run it belongs to (see draftRun).
+  const draftTest = useMutation<TestResult, Error, number>({
     mutationFn: () =>
       unwrap(
         browserApi.POST("/api/v1/admin/sharepoint/app/test", {
@@ -153,9 +330,22 @@ export function SharePointAppConfigDialog({
           }
         })
       ),
-    onSuccess: (result) =>
-      setTestResult({ ok: result.success, message: result.error_message ?? result.details ?? "" }),
-    onError: (error) => toastApiError(error, t)
+    onMutate: () => setTestResult(null),
+    onSuccess: (result, run) => {
+      if (run !== draftRun.current) return;
+      setTestResult(result);
+      announce(
+        result.success
+          ? t("connection_successful")
+          : microsoftErrorText(t, testFailureMessage(result), t("connection_failed"))
+      );
+    },
+    onError: (error, run) => {
+      if (run !== draftRun.current) return;
+      const message = getErrorMessage(error, t);
+      setTestResult({ success: false, error_message: message });
+      announce(message);
+    }
   });
 
   // The body holds the client secret.
@@ -167,6 +357,7 @@ export function SharePointAppConfigDialog({
       void invalidate();
       clearClientSecret();
       setUpdatingSecret(false);
+      setTestResult(null);
       onOpenChange(false);
     },
     onError: (error) => toastApiError(error, t)
@@ -187,22 +378,43 @@ export function SharePointAppConfigDialog({
     onSuccess: (start) => followServiceAccountSignIn(start, t),
     onError: (error) => toastSignInError(error, t)
   });
+  // Stays busy after success: the browser is on its way to Microsoft.
+  const signingIn = startOAuth.isPending || startOAuth.isSuccess;
+
+  function saveDraft() {
+    if (save.isPending || !checkFields()) return;
+    save.mutate({
+      client_id: clientId.trim(),
+      client_secret: clientSecret,
+      tenant_domain: tenantDomain.trim()
+    });
+  }
+
+  const loaded = !isPending && !blockingError(configQuery);
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) {
-          clearClientSecret();
-          setUpdatingSecret(false);
-        }
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent className="overflow-y-auto sm:max-w-lg">
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogContent className="overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("configure_sharepoint_app_title")}</DialogTitle>
-          <DialogDescription>{t("sharepoint_app_config_description")}</DialogDescription>
+          {loaded && !config ? (
+            <>
+              <DialogDescription>{t("sharepoint_app_config_description")}</DialogDescription>
+              <Link
+                href={docsUrl(
+                  "guides/sharepoint-integration",
+                  locale,
+                  "creating-a-microsoft-entra-id-application"
+                )}
+                isExternalLink
+                hasUnderline
+                newTabLabel={t("chat_opens_in_new_tab")}
+                className="inline-flex min-h-6 items-center self-start text-sm pointer-coarse:min-h-11"
+              >
+                {t("sharepoint_setup_guide_link")}
+              </Link>
+            </>
+          ) : null}
         </DialogHeader>
 
         <RefreshError queries={[configQuery]} />
@@ -214,68 +426,15 @@ export function SharePointAppConfigDialog({
             onRetry={() => void configQuery.refetch()}
           />
         ) : isPending ? (
-          <LoadingState rows={1} height={160} />
+          <LoadingState rows={1} height={160} label={t("loading_configuration")} />
         ) : config ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
-              <span className="font-medium">{t("current_configuration")}</span>
-              <Field
-                label={t("auth_method")}
-                value={
-                  config.auth_method === "service_account"
-                    ? t("service_account_option")
-                    : t("tenant_app_option")
-                }
-              />
-              <Field label={t("client_id")} value={config.client_id} mono />
-              <Field label={t("client_secret")} value={config.client_secret_masked} mono />
-              <Field label={t("tenant_id_or_domain")} value={config.tenant_domain} />
-              {config.service_account_email && (
-                <Field label={t("service_account_email")} value={config.service_account_email} />
-              )}
-              <SharePointAuthBadge config={config} />
-              <Badge variant={config.is_active ? "default" : "secondary"} className="w-fit">
-                {config.is_active ? t("active") : t("inactive")}
-              </Badge>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <AstryxButton
-                label={t("sharepoint_health_test_title")}
-                variant="secondary"
-                isLoading={storedTest.runTest.isPending}
-                isInterruptible
-                onClick={() => {
-                  if (!storedTest.runTest.isPending) storedTest.runTest.mutate();
-                }}
-              />
-              {config.auth_method === "service_account" && (
-                <AstryxButton
-                  label={redirecting ? t("redirecting") : t("sharepoint_reauth_with_microsoft")}
-                  variant="secondary"
-                  isLoading={redirecting}
-                  isInterruptible
-                  onClick={() => {
-                    if (!redirecting) reauth.mutate();
-                  }}
-                />
-              )}
-            </div>
-            {storedTest.result && (
-              <div className="flex flex-col gap-2">
-                <p className="text-sm break-words">
-                  {storedTest.result.success
-                    ? t("sharepoint_stored_connection_ok")
-                    : (storedTest.result.error_message ?? t("connection_failed"))}
-                </p>
-                {!storedTest.result.success && (
-                  <MicrosoftAuthErrorGuidance message={storedTest.result.error_message} />
-                )}
-              </div>
-            )}
+          <div className="flex flex-col gap-4">
+            <CurrentConfiguration config={config} />
             {updatingSecret ? (
               <ConfirmedSecretInput
                 label={t("new_client_secret")}
                 confirmLabel={t("confirm_client_secret")}
+                description={t("client_secret_description")}
                 value={clientSecret}
                 confirmation={clientSecretConfirmation}
                 onValueChange={setClientSecret}
@@ -290,43 +449,69 @@ export function SharePointAppConfigDialog({
                 confirmationRef={secretConfirmationRef}
               />
             ) : (
-              <p className="text-muted-foreground text-xs">{t("sharepoint_change_auth_warning")}</p>
+              <CautionNote>{t("sharepoint_change_auth_warning")}</CautionNote>
             )}
           </div>
         ) : (
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="sp-auth-method">{t("service_account_option")}</Label>
-              <Select value={authMethod} onValueChange={(v) => setAuthMethod(v as AuthMethod)}>
-                <SelectTrigger id="sp-auth-method" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="service_account">
-                    {t("service_account_option")} · {t("recommended")}
-                  </SelectItem>
-                  <SelectItem value="tenant_app">{t("tenant_app_option")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <Labeled label={t("client_id")} htmlFor="sp-client-id">
-              <Input
-                ref={clientIdRef}
-                id="sp-client-id"
-                {...KEYBOARD.identifier}
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                {...fieldProblemProps("sp-client-id", shown(clientIdProblem))}
+          <div className="flex flex-col gap-5">
+            <RadioList
+              label={t("choose_auth_method")}
+              description={t("sharepoint_auth_method_permanent")}
+              value={authMethod}
+              onChange={(value) => {
+                setAuthMethod(value as AuthMethod);
+                forgetDraftTest();
+              }}
+            >
+              <RadioListItem
+                value="service_account"
+                align="start"
+                label={
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {t("service_account_option")}
+                    <Badge variant="info" label={t("sharepoint_method_recommended")} />
+                  </span>
+                }
+                description={t("service_account_description")}
               />
-              <FieldProblem id="sp-client-id" problem={shown(clientIdProblem)} />
-            </Labeled>
+              <RadioListItem
+                value="tenant_app"
+                align="start"
+                label={t("tenant_app_option")}
+                description={t("tenant_app_description")}
+              />
+            </RadioList>
+            <TextInput
+              ref={clientIdRef}
+              label={t("client_id")}
+              description={t("client_id_description")}
+              placeholder={t("admin_integrations_sharepoint_client_id_placeholder")}
+              value={clientId}
+              onChange={(value) => {
+                setClientId(value);
+                forgetDraftTest();
+              }}
+              isRequired
+              autoComplete="off"
+              {...KEYBOARD.identifier}
+              status={
+                shown(clientIdProblem) ? { type: "error", message: t("required_field") } : undefined
+              }
+            />
             <ConfirmedSecretInput
               label={t("client_secret")}
               confirmLabel={t("confirm_client_secret")}
+              description={t("client_secret_description")}
               value={clientSecret}
               confirmation={clientSecretConfirmation}
-              onValueChange={setClientSecret}
-              onConfirmationChange={setClientSecretConfirmation}
+              onValueChange={(value) => {
+                setClientSecret(value);
+                forgetDraftTest();
+              }}
+              onConfirmationChange={(value) => {
+                setClientSecretConfirmation(value);
+                forgetDraftTest();
+              }}
               mismatchMessage={t("secret_values_do_not_match")}
               autoComplete="off"
               isRequired
@@ -336,42 +521,46 @@ export function SharePointAppConfigDialog({
               valueRef={secretRef}
               confirmationRef={secretConfirmationRef}
             />
-            <Labeled label={t("tenant_id_or_domain")} htmlFor="sp-tenant-domain">
-              <Input
-                ref={tenantDomainRef}
-                id="sp-tenant-domain"
-                {...KEYBOARD.identifier}
-                placeholder={t("sharepoint_tenant_domain_placeholder")}
-                value={tenantDomain}
-                onChange={(event) => setTenantDomain(event.target.value)}
-                {...fieldProblemProps("sp-tenant-domain", shown(tenantDomainProblem))}
-              />
-              <FieldProblem id="sp-tenant-domain" problem={shown(tenantDomainProblem)} />
-            </Labeled>
-            {testResult && (
-              <p
-                className={
-                  testResult.ok
-                    ? "border-success/30 bg-success/10 text-success rounded-md border px-3 py-2 text-sm"
-                    : "border-destructive/30 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-sm"
-                }
-              >
-                {testResult.ok ? t("connection_successful") : t("connection_failed")}
-                {testResult.message ? ` — ${testResult.message}` : ""}
-              </p>
-            )}
+            <TextInput
+              ref={tenantDomainRef}
+              label={t("tenant_id_or_domain")}
+              description={t("tenant_id_or_domain_description")}
+              placeholder={t("sharepoint_tenant_domain_placeholder")}
+              value={tenantDomain}
+              onChange={(value) => {
+                setTenantDomain(value);
+                forgetDraftTest();
+              }}
+              isRequired
+              autoComplete="off"
+              {...KEYBOARD.identifier}
+              status={
+                shown(tenantDomainProblem)
+                  ? { type: "error", message: t("required_field") }
+                  : undefined
+              }
+            />
+            {testResult ? (
+              <ConnectionTestResult result={testResult} successTitle={t("connection_successful")} />
+            ) : null}
           </div>
         )}
 
         <DialogFooter className="flex-wrap gap-2">
-          {isPending || blockingError(configQuery) ? null : config ? (
+          {/* Nothing to cancel while the saved configuration is only shown. */}
+          <Button
+            label={t(config && !updatingSecret ? "close" : "cancel")}
+            onClick={() => changeOpen(false)}
+          />
+          {!loaded ? null : config ? (
             updatingSecret ? (
               <>
-                <Button variant="outline" onClick={stopUpdatingSecret}>
-                  {t("back")}
-                </Button>
+                <Button label={t("back")} onClick={stopUpdatingSecret} />
                 <Button
-                  aria-busy={save.isPending || undefined}
+                  label={t("save")}
+                  variant="primary"
+                  isLoading={save.isPending}
+                  isInterruptible
                   onClick={() => {
                     if (save.isPending || !checkFields()) return;
                     save.mutate({
@@ -380,83 +569,53 @@ export function SharePointAppConfigDialog({
                       tenant_domain: config.tenant_domain
                     });
                   }}
-                >
-                  {t("save")}
-                </Button>
+                />
               </>
             ) : (
               <>
-                <Button ref={updateSecretRef} variant="outline" onClick={startUpdatingSecret}>
-                  {t("update_secret")}
-                </Button>
-                <Button variant="destructive" onClick={onRequestDelete}>
-                  {t("delete_sharepoint_app")}
-                </Button>
+                <Button
+                  ref={updateSecretRef}
+                  label={t("update_secret")}
+                  onClick={startUpdatingSecret}
+                />
+                <Button
+                  label={t("delete_sharepoint_app")}
+                  variant="destructive"
+                  onClick={onRequestDelete}
+                />
               </>
             )
           ) : authMethod === "tenant_app" ? (
             <>
               <Button
-                variant="outline"
-                aria-busy={test.isPending || undefined}
+                label={t("test_connection")}
+                isLoading={draftTest.isPending}
+                isInterruptible
                 onClick={() => {
-                  if (!test.isPending && checkFields()) test.mutate();
+                  if (!draftTest.isPending && checkFields()) draftTest.mutate(draftRun.current);
                 }}
-              >
-                {test.isPending ? t("testing_connection") : t("test_connection")}
-              </Button>
+              />
               <Button
-                aria-busy={save.isPending || undefined}
-                onClick={() => {
-                  if (save.isPending || !checkFields()) return;
-                  save.mutate({
-                    client_id: clientId.trim(),
-                    client_secret: clientSecret,
-                    tenant_domain: tenantDomain.trim()
-                  });
-                }}
-              >
-                {t("save")}
-              </Button>
+                label={t("save")}
+                variant="primary"
+                isLoading={save.isPending}
+                isInterruptible
+                onClick={saveDraft}
+              />
             </>
           ) : (
             <Button
-              aria-busy={startOAuth.isPending || undefined}
+              label={signingIn ? t("redirecting") : t("sign_in_with_microsoft")}
+              variant="primary"
+              isLoading={signingIn}
+              isInterruptible
               onClick={() => {
-                if (!startOAuth.isPending && checkFields()) startOAuth.mutate();
+                if (!signingIn && checkFields()) startOAuth.mutate();
               }}
-            >
-              {t("sign_in_with_microsoft")}
-            </Button>
+            />
           )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Labeled({
-  label,
-  htmlFor,
-  children
-}: {
-  label: string;
-  htmlFor: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={htmlFor}>{label}</Label>
-      {children}
-    </div>
-  );
-}
-
-function Field({ label, value, mono }: { label: string; value?: string | null; mono?: boolean }) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-muted-foreground text-xs">{label}</span>
-      <span className={mono ? "font-mono text-xs" : "text-xs"}>{value || "—"}</span>
-    </div>
   );
 }
