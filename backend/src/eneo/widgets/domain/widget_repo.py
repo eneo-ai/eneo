@@ -4,6 +4,7 @@
 
 
 from collections.abc import Iterable
+from enum import Enum
 from typing import Optional, Protocol
 from uuid import UUID
 
@@ -11,7 +12,17 @@ from eneo.widgets.domain.widget import BotProtection, Widget
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 
 
+class WidgetExposure(str, Enum):
+    NONE = "none"
+    ON_PUBLICATION = "on_publication"
+    ACTIVE = "active"
+
+
 class WidgetRepo(Protocol):
+    async def assistant_exposure(
+        self, tenant_id: UUID, target_id: UUID
+    ) -> WidgetExposure: ...
+
     async def add(self, widget: Widget) -> Widget: ...
 
     async def get(
@@ -28,7 +39,9 @@ class WidgetRepo(Protocol):
         self, widget: Widget, assistant_id: UUID
     ) -> bool: ...
 
-    async def serves_collection(self, tenant_id: UUID, collection_id: UUID) -> bool: ...
+    async def collection_exposure(
+        self, tenant_id: UUID, collection_id: UUID
+    ) -> WidgetExposure: ...
 
     async def policy_for(self, tenant_id: UUID) -> WidgetPolicy: ...
 

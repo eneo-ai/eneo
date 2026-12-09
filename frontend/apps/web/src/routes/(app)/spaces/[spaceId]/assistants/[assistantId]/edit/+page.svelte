@@ -220,6 +220,8 @@
         <WidgetPublishedNotice
           href={hasPermission(data.user)("admin") ? localizeHref("/admin/widgets") : undefined}
         />
+      {:else if data.exposedOnPublication}
+        <p class="text-secondary text-sm">{m.widget_specialist_publish_notice()}</p>
       {/if}
       <Settings.Group title={m.general()}>
         <Settings.Row

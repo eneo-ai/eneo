@@ -472,6 +472,7 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
 
 
 class AssistantWidgetStatus(BaseModel):
+    exposed_on_publication: bool = False
     serves_active_widget: bool = Field(
         description=(
             "Whether an active web widget publishes this assistant to visitors. "

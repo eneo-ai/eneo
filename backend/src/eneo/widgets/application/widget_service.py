@@ -57,6 +57,7 @@ from eneo.widgets.domain.widget_template_repo import WidgetTemplateRepo
 if TYPE_CHECKING:
     from eneo.actors.actor_manager import ActorManager
     from eneo.assistants.assistant import Assistant
+    from eneo.assistants.assistant_service import AssistantService
     from eneo.rerank_models.application.rerank_service import RerankService
     from eneo.spaces.space import Space
     from eneo.spaces.space_repo import SpaceRepository
@@ -123,6 +124,7 @@ class WidgetService:
         icon_repo: IconRepository,
         space_repo: "SpaceRepository",
         rerank_service: "RerankService",
+        assistant_service: "AssistantService",
         token_service: Optional[VisitorTokenService] = None,
     ) -> None:
         self.user = user
@@ -131,6 +133,7 @@ class WidgetService:
         self.space_service = space_service
         self.actor_manager = actor_manager
         self.rerank_service = rerank_service
+        self.assistant_service = assistant_service
         self.tenant_service = tenant_service
         self.icon_repo = icon_repo
         self.space_repo = space_repo
@@ -276,7 +279,8 @@ class WidgetService:
                     )
                 if not selectable[model_id]:
                     continue
-            assistants.append(child)
+            if await self.assistant_service.widget_attachments_fit(child):
+                assistants.append(child)
         return assistants
 
     @staticmethod
@@ -327,11 +331,15 @@ class WidgetService:
         )
         if target is not None:
             orchestrates = include_specialists and target.orchestrates
-            if not self._can_answer(space, target) or (
-                orchestrates
-                and target.rerank_model_id is not None
-                and not await self.rerank_service.selectable(
-                    target.rerank_model_id, space.security_classification
+            if (
+                not self._can_answer(space, target)
+                or not await self.assistant_service.widget_attachments_fit(target)
+                or (
+                    orchestrates
+                    and target.rerank_model_id is not None
+                    and not await self.rerank_service.selectable(
+                        target.rerank_model_id, space.security_classification
+                    )
                 )
             ):
                 blockers.append("target_cannot_answer")

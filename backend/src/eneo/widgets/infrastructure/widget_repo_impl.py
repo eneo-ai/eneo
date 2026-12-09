@@ -33,6 +33,7 @@ from eneo.widgets.domain.widget import (
     WidgetTheme,
 )
 from eneo.widgets.domain.widget_policy import WidgetPolicy
+from eneo.widgets.domain.widget_repo import WidgetExposure
 
 
 def to_entity(row: Widgets) -> Widget:
@@ -186,27 +187,40 @@ class WidgetRepoImpl:
         )
         return active.union(specialists)
 
-    async def serves_collection(self, tenant_id: UUID, collection_id: UUID) -> bool:
-        return bool(
-            await self.session.scalar(
-                sa.select(
-                    sa.exists().where(
-                        AssistantsGroups.group_id == collection_id,
-                        AssistantsGroups.assistant_id.in_(
-                            self._exposed_assistants(tenant_id)
-                        ),
-                    )
-                )
+    async def _exposure(
+        self, tenant_id: UUID, condition: sa.ColumnElement[bool]
+    ) -> WidgetExposure:
+        # bool_or is NULL for no matching link, false for drafts only, and true
+        # as soon as any published assistant exposes the resource.
+        published = await self.session.scalar(
+            sa.select(sa.func.bool_or(Assistants.published)).where(
+                Assistants.id.in_(self._exposed_assistants(tenant_id)), condition
             )
         )
+        if published is None:
+            return WidgetExposure.NONE
+        return WidgetExposure.ACTIVE if published else WidgetExposure.ON_PUBLICATION
+
+    async def collection_exposure(
+        self, tenant_id: UUID, collection_id: UUID
+    ) -> WidgetExposure:
+        return await self._exposure(
+            tenant_id,
+            Assistants.id.in_(
+                sa.select(AssistantsGroups.assistant_id).where(
+                    AssistantsGroups.group_id == collection_id
+                )
+            ),
+        )
+
+    async def assistant_exposure(
+        self, tenant_id: UUID, target_id: UUID
+    ) -> WidgetExposure:
+        return await self._exposure(tenant_id, Assistants.id == target_id)
 
     async def serves_target(self, tenant_id: UUID, target_id: UUID) -> bool:
-        return bool(
-            await self.session.scalar(
-                sa.select(
-                    sa.literal(target_id).in_(self._exposed_assistants(tenant_id))
-                )
-            )
+        return (
+            await self.assistant_exposure(tenant_id, target_id) is WidgetExposure.ACTIVE
         )
 
     async def is_published_specialist(self, widget: Widget, assistant_id: UUID) -> bool:

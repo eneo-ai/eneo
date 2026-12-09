@@ -30,6 +30,11 @@ function streamingClient() {
       mcp_tool_references: []
     };
     callbacks?.onFirstChunk?.(message as never);
+    callbacks?.onEneoEvent?.({
+      session_id: SESSION,
+      eneo_event_type: "widget_specialist_answer",
+      widget_specialist_answers: [{ ordinal: 1, name: "Barista", answer: "15 g kaffe" }]
+    });
     callbacks?.onText?.({ answer: "Pour over:", references: [] } as never);
     return new Promise<typeof message>((resolve, reject) => {
       stream.finish = () => resolve({ ...message, answer: "Pour over: 15 g kaffe." });
@@ -59,6 +64,9 @@ describe("useWidgetConversation", () => {
     });
     expect(result.current.asking).toBe(false);
     expect(result.current.conversation.id).toBe(SESSION);
+    expect(result.current.conversation.messages[0]?.widget_specialist_answers?.[0]?.answer).toBe(
+      "15 g kaffe"
+    );
   });
 
   it.each([

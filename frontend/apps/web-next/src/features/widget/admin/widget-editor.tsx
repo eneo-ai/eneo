@@ -39,9 +39,6 @@ type Assistant = Schema<"AssistantPublic">;
 const TABS = ["content", "appearance", "rules", "publish"] as const;
 type TabId = (typeof TABS)[number];
 
-/** What an active widget exposes besides knowledge, as the backend serves visitors. */
-const VISITOR_CAPABILITIES: ReadonlySet<string> = new Set(["web_search"]);
-
 /** What linking copies from the template's release onto the widget. */
 const RELEASE_GROUPS = ["texts", "theme", "language", "persona"];
 
@@ -220,8 +217,7 @@ export function WidgetEditor({
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
   const detachLocked = current.status === "active" && !isAdmin;
-  const visitorCapabilities = (assistant.enabled_capabilities ?? [])
-    .filter((purpose) => VISITOR_CAPABILITIES.has(purpose))
+  const visitorCapabilities = (current.visitor_capabilities ?? [])
     // The one visitor capability has the same name everywhere in the app.
     .map((purpose) => (purpose === "web_search" ? t("web_search") : purpose));
   const showPreview = tab === "content" || tab === "appearance";
@@ -395,6 +391,15 @@ export function WidgetEditor({
                   labelSpacing="spread"
                   width="100%"
                   onChange={(checked) => autosave.patch({ show_tool_activity: checked })}
+                />
+                <Switch
+                  label={t("widget_admin_show_specialist_answers")}
+                  description={t("widget_admin_show_specialist_answers_description")}
+                  value={current.show_specialist_answers ?? false}
+                  labelPosition="start"
+                  labelSpacing="spread"
+                  width="100%"
+                  onChange={(checked) => autosave.patch({ show_specialist_answers: checked })}
                 />
               </SettingsGroup>
 
@@ -604,6 +609,11 @@ export function WidgetEditor({
                         </li>
                       )}
                   </ul>
+                  <p className="text-ax-text-secondary text-sm">
+                    {current.status === "active" && !current.specialists_enabled
+                      ? t("widget_specialists_legacy_activation")
+                      : t("widget_admin_visitor_access_specialists")}
+                  </p>
                   <p className="text-ax-text-secondary text-sm">
                     {t("widget_admin_visitor_access_never")}
                   </p>

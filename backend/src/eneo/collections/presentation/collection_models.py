@@ -44,6 +44,7 @@ class CollectionPublic(ResourcePermissionsMixin, BaseResponse):
 
 class CollectionDetailsPublic(CollectionPublic):
     serves_active_widget: bool = False
+    exposed_on_publication: bool = False
 
 
 class CollectionUpdate(BaseModel):
