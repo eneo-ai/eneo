@@ -133,7 +133,12 @@ test("manages saved SharePoint credentials and subscriptions, then shows the ser
   const dialog = page.getByRole("dialog", { name: m.configure_sharepoint_app_title });
   await expect(dialog.getByText(m.auth_method, { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: m.sharepoint_health_test_title, exact: true }).click();
-  await expect(dialog.getByText(m.sharepoint_auth_guidance_invalid_client)).toBeVisible();
+  // The guidance is also what the dialog's live region announces; this is the one on screen.
+  await expect(
+    dialog
+      .getByText(m.sharepoint_auth_guidance_invalid_client, { exact: true })
+      .and(dialog.locator(":not([role='status'])"))
+  ).toBeVisible();
   expect(testBodies).toEqual([null]);
   await page.setViewportSize({ width: 390, height: 844 });
   for (const colorScheme of ["light", "dark"] as const) {
