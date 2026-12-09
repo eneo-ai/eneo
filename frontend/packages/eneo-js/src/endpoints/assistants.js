@@ -96,7 +96,7 @@ export function initAssistants(client) {
      * Whether an active web widget publishes the assistant. Anyone who can read
      * the assistant may ask; nothing else about the widget is revealed.
      * @param {{id: string}} params
-     * @returns {Promise<{serves_active_widget: boolean}>}
+     * @returns {Promise<import("../types/schema").components["schemas"]["AssistantWidgetStatus"]>}
      * @throws {EneoError}
      * */
     getWidgetStatus: async ({ id }) => {
