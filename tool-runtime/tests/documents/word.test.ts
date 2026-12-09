@@ -213,6 +213,24 @@ describe("rendering into templates", () => {
     language: "sv" as const,
     content: "## Läge\n\nText.\n\n1. ett\n2. två\n\nMellan.\n\n1. tre\n\n- punkt\n  - under",
   };
+  test("leaves out the link to the template the Word file was made from", async () => {
+    const zip = await JSZip.loadAsync(await swedishTemplate());
+    const settings = await zip.file("word/settings.xml")!.async("string");
+    zip.file(
+      "word/settings.xml",
+      settings.replace(/(<w:settings\b[^>]*>)/, '$1<w:attachedTemplate r:id="rIdMall"/>'),
+    );
+    zip.file(
+      "word/_rels/settings.xml.rels",
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdMall" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="file:///C:/Mallar/Kommunmall.dotx" TargetMode="External"/></Relationships>',
+    );
+    const template = Buffer.from(await zip.generateAsync({ type: "nodebuffer" }));
+    const buffer = await renderIntoTemplate(template, document, NO_IMAGES);
+    const result = await JSZip.loadAsync(buffer);
+    expect(result.file("word/_rels/settings.xml.rels")).toBeNull();
+    expect(await partOf(buffer, "word/settings.xml")).not.toContain("attachedTemplate");
+    expect(await partOf(buffer, "word/document.xml")).toContain("Rapport om trygghet");
+  });
   test("writes the content in the template's own styles and lists", async () => {
     const buffer = await renderIntoTemplate(await swedishTemplate(), document, {
       ...NO_IMAGES,
