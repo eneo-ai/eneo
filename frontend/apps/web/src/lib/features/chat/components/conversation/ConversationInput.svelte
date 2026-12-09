@@ -475,9 +475,7 @@
   const hasMcpTools = $derived(generalMcpServers.length + capabilityServers.length > 0);
   // An assistant with specialists consults them with their own tools, so the
   // approval switch covers those tools even when the assistant has none itself.
-  const hasDelegatedTools = $derived(
-    chat.partner?.type !== "group-chat" && (chat.partner?.specialists?.length ?? 0) > 0
-  );
+  const hasDelegatedTools = $derived(supportsToolCalling && chat.hasDelegatedTools);
 
   // Knowledge sources attached to the partner (read-only indicator; knowledge
   // cannot be toggled per conversation the way MCP servers can).

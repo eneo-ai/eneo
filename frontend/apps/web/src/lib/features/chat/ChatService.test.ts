@@ -68,6 +68,19 @@ function chatService(
 }
 
 describe("ChatService loaded page data", () => {
+  it("offers a linked draft's tools only inside a draft test", () => {
+    const chat = chatService();
+    const chatPartner = assistantPartner({
+      specialists: [{ id: "draft", handle: "Avgifter", available_in_chat: false }]
+    });
+    chat.changeChatPartner(chatPartner);
+    expect(chat.hasDelegatedTools).toBeFalsy();
+    chat.currentConversation.test_draft_specialists = true;
+    expect(chat.hasDelegatedTools).toBe(true);
+    chat.newConversation();
+    expect(chat.hasDelegatedTools).toBeFalsy();
+  });
+
   it("makes the selected conversation and first history page available immediately", () => {
     const conversation = { id: "session-1", name: "Saved", messages: [] };
     const history = {

@@ -12354,6 +12354,12 @@ export interface components {
       id: string;
       /** Handle */
       handle: string;
+      /**
+       * Available In Chat
+       * @description Available through this link in ordinary chat under its publication policy.
+       * @default false
+       */
+      available_in_chat?: boolean;
       /** Default Description */
       default_description?: string | null;
       /** User Description */

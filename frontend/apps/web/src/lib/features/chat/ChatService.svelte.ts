@@ -426,6 +426,18 @@ export class ChatService {
     else leave();
   }
 
+  get hasDelegatedTools() {
+    const partner = this.partner;
+    return (
+      partner?.type !== "group-chat" &&
+      !!partner?.specialists?.some(
+        (link) =>
+          !link.is_help_assistant &&
+          (link.available_in_chat || this.currentConversation.test_draft_specialists)
+      )
+    );
+  }
+
   newConversation() {
     this.#resetConversationDiagnostics();
     this.currentConversation = emptyConversation();
@@ -1442,6 +1454,11 @@ function partnerRuntimeSignature(partner: ChatPartner | undefined) {
       type: partner.type,
       name: partner.name,
       completion_model_id: partner.completion_model?.id ?? null,
+      specialists: partner.specialists?.map(({ id, available_in_chat, is_help_assistant }) => [
+        id,
+        available_in_chat,
+        is_help_assistant
+      ]),
       models_enforced: effectiveConfig?.models_enforced ?? false,
       default_model_id: effectiveConfig?.default_model?.id ?? null,
       locked_model_id: effectiveConfig?.locked_model?.id ?? null,

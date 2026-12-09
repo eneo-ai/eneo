@@ -2352,6 +2352,7 @@ class AssistantService:
                         name=specialist.name,
                         default_description=specialist.description,
                         user_description=user_description or None,
+                        available_in_chat=actor.can_consult_specialist(specialist),
                     )
                 )
 

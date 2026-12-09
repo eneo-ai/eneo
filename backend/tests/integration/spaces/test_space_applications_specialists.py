@@ -68,6 +68,12 @@ async def test_application_lists_name_each_assistants_specialists(client, header
     lead, hr, it = [await _assistant(client, headers, space_id) for _ in range(3)]
     draft = await _assistant(client, headers, space_id, publish=False)
     await _consult(client, headers, lead, [hr, it, draft])
+    detail = await client.get(f"/api/v1/assistants/{lead}/", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert {
+        UUID(link["id"]): link["available_in_chat"]
+        for link in detail.json()["specialists"]
+    } == {hr: True, it: True, draft: False}
     # A specialist may consult the assistant that consults it.
     await _consult(client, headers, hr, [lead])
     expected = {lead: {hr, it}, hr: {lead}, it: set(), draft: set()}
