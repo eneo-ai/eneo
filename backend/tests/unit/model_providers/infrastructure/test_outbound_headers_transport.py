@@ -1089,6 +1089,15 @@ class TestMasking:
 
         assert adapter._get_dropped_params(dict(self.PARAMS)) == set()
 
+    def test_nothing_the_headers_add_is_a_dropped_model_param(self):
+        # Applying the headers also adds the client that follows no redirect.
+        adapter = _completion_adapter("https://gateway.internal/v1", _headers())
+
+        kwargs = adapter._prepare_kwargs(model_kwargs={})
+
+        assert {"extra_headers", "client"} <= set(kwargs)
+        assert adapter._get_dropped_params(kwargs) == set()
+
     def test_embedding_log_params_mask_header_values(self):
         adapter = _embedding_adapter("https://gateway.internal/v1", None)
 
