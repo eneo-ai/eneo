@@ -65,14 +65,20 @@ async def test_a_space_editor_without_widget_access_sees_the_widget_publishes_th
 
     resp = await _status(client, editor_token, assistant_id)
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"serves_active_widget": True}
+    assert resp.json() == {
+        "serves_active_widget": True,
+        "exposed_on_publication": False,
+    }
 
     resp = await client.post(
         f"/api/v1/widgets/{active_widget['id']}/pause/", headers=_auth(admin_token)
     )
     assert resp.status_code == 200, resp.text
     resp = await _status(client, editor_token, assistant_id)
-    assert resp.json() == {"serves_active_widget": False}
+    assert resp.json() == {
+        "serves_active_widget": False,
+        "exposed_on_publication": False,
+    }
 
 
 @pytest.mark.integration
@@ -87,7 +93,10 @@ async def test_only_an_active_widget_of_this_assistant_counts(
     )
     neighbour = resp.json()["id"]
     resp = await _status(client, admin_token, neighbour)
-    assert resp.json() == {"serves_active_widget": False}
+    assert resp.json() == {
+        "serves_active_widget": False,
+        "exposed_on_publication": False,
+    }
 
     resp = await client.post(
         f"/api/v1/spaces/{active_widget['space_id']}/widgets/",
@@ -96,14 +105,20 @@ async def test_only_an_active_widget_of_this_assistant_counts(
     )
     assert resp.status_code == 201, resp.text
     resp = await _status(client, admin_token, neighbour)
-    assert resp.json() == {"serves_active_widget": False}
+    assert resp.json() == {
+        "serves_active_widget": False,
+        "exposed_on_publication": False,
+    }
 
     resp = await client.post(
         f"/api/v1/widgets/{active_widget['id']}/archive/", headers=_auth(admin_token)
     )
     assert resp.status_code == 200, resp.text
     resp = await _status(client, admin_token, active_widget["target_id"])
-    assert resp.json() == {"serves_active_widget": False}
+    assert resp.json() == {
+        "serves_active_widget": False,
+        "exposed_on_publication": False,
+    }
 
 
 @pytest.mark.integration
@@ -204,20 +219,31 @@ async def test_two_widgets_warn_the_specialist_and_its_collection_until_both_pau
     assert (
         await client.get(f"/api/v1/spaces/{space}/widgets/", headers=_auth(editor))
     ).status_code == 403
-    for paused, expected in (
-        (None, True),
-        (active_widget["id"], True),
-        (second["id"], False),
-    ):
-        if paused:
-            assert (
-                await client.post(f"/api/v1/widgets/{paused}/pause/", headers=headers)
-            ).status_code == 200
+
+    async def assert_exposure(active, on_publication):
         assert (await _status(client, editor, child)).json() == {
-            "serves_active_widget": expected
+            "serves_active_widget": active,
+            "exposed_on_publication": on_publication,
         }
         detail = await client.get(
             f"/api/v1/groups/{collection}/", headers=_auth(editor)
         )
         assert detail.status_code == 200, detail.text
-        assert detail.json()["serves_active_widget"] is expected
+        assert detail.json()["serves_active_widget"] is active
+        assert detail.json()["exposed_on_publication"] is on_publication
+
+    await assert_exposure(False, True)
+    for publish in (True, False, True):
+        response = await client.post(
+            f"/api/v1/assistants/{child}/publish/",
+            params={"published": publish},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        await assert_exposure(publish, not publish)
+    for widget_id, still_active in [(active_widget["id"], True), (second["id"], False)]:
+        response = await client.post(
+            f"/api/v1/widgets/{widget_id}/pause/", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        await assert_exposure(still_active, False)

@@ -4893,6 +4893,7 @@
   "widget_admin_blocker_no_specialists": "Publicera minst en kopplad specialist som kan svara eller ändra assistentens inställningar.",
   "widget_specialist_publish_notice": "När du publicerar assistenten kan anonyma besökare använda dess kunskap och verktyg genom en aktiv widget.",
   "widget_specialist_publish_conditional": "Om en aktiv widget använder assistenten kan anonyma besökare få tillgång till dess kunskap och verktyg när du publicerar den.",
+  "widget_specialist_collection_on_publication": "När en länkad specialist publiceras kan en aktiv webbwidget använda kunskap från den här samlingen i svar till anonyma besökare.",
   "widget_specialist_collection_notice": "En aktiv webbwidget kan hämta kunskap från den här samlingen. Även nytt och automatiskt inläst innehåll kan nå anonyma besökare.",
   "widget_admin_show_tool_activity": "Visa verktygsaktivitet",
   "widget_admin_show_tool_activity_description": "På som standard: besökaren ser vilka verktyg och MCP-servrar svaret använde. Stäng av för att hålla dem interna; verktygen används ändå.",

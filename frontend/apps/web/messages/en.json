@@ -4893,6 +4893,7 @@
   "widget_admin_blocker_no_specialists": "Publish at least one linked specialist that can answer, or change the assistant’s configuration.",
   "widget_specialist_publish_notice": "Publishing this assistant makes its knowledge and tools available to anonymous visitors through an active widget.",
   "widget_specialist_publish_conditional": "If an active widget uses this assistant, publishing it can make its knowledge and tools available to anonymous visitors.",
+  "widget_specialist_collection_on_publication": "Publishing a linked specialist can make knowledge from this collection available to anonymous visitors through an active widget.",
   "widget_specialist_collection_notice": "An active web widget can use knowledge from this collection. New material, including automatically imported content, can reach anonymous visitors.",
   "widget_admin_show_tool_activity": "Show tool activity",
   "widget_admin_show_tool_activity_description": "On by default: visitors see which tools and MCP servers the answer used. Turn off to keep them internal; the tools run either way.",

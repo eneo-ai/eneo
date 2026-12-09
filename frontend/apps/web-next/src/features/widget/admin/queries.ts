@@ -61,7 +61,7 @@ export function widgetUsageQueryOptions(api: EneoClient, widgetId: string, days:
 export function assistantWidgetStatusQueryOptions(api: EneoClient, assistantId: string) {
   return queryOptions({
     queryKey: ["assistants", assistantId, "widget-status"],
-    queryFn: (): Promise<{ serves_active_widget: boolean }> =>
+    queryFn: (): Promise<Schema<"AssistantWidgetStatus">> =>
       unwrap(
         api.GET("/api/v1/assistants/{id}/widget-status/", {
           params: { path: { id: assistantId } }

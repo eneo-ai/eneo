@@ -160,6 +160,13 @@ export function useWidgetConversation(client: WidgetClient) {
               references = text.references;
               scheduleFlush();
             },
+            onEneoEvent: (event) => {
+              if (stale() || event.eneo_event_type !== "widget_specialist_answer") return;
+              patch((message) => ({
+                ...message,
+                widget_specialist_answers: event.widget_specialist_answers
+              }));
+            },
             onToolCall: (event) => {
               if (stale()) return;
               if (!started) {

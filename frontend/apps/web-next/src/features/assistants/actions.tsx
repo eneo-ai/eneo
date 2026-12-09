@@ -155,6 +155,7 @@ function ChatAppActionDialog({
         open
         onOpenChange={onOpenChange}
         name={item.name}
+        assistantId={isGroupChat ? undefined : item.id}
         published={item.published ?? false}
         pending={publish.isPending}
         publishHint={isGroupChat ? undefined : t("api_keys_notifications_publish_assistant_hint")}

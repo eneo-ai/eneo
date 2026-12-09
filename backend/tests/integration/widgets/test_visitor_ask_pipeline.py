@@ -928,6 +928,83 @@ async def test_package_preflight_and_consultations_load_the_specialists_own_atta
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fit(
+    client,
+    admin_token,
+    active_widget,
+    visitor_pipeline,
+    package_specialist,
+    reference_base_url,
+):
+    headers = _auth(admin_token)
+    url = f"/api/v1/widgets/{active_widget['id']}/"
+    paused = await client.post(f"{url}pause/", headers=headers)
+    assert paused.status_code == 200, paused.text
+    upload = await client.post(
+        "/api/v1/files/",
+        files={
+            "upload_file": (
+                "taxa.txt",
+                ("Taxa 2026 per ärende. " * 40000).encode(),
+                "text/plain",
+            )
+        },
+        headers=headers,
+    )
+    assert upload.status_code == 200, upload.text
+    updated = await client.post(
+        f"/api/v1/assistants/{package_specialist}/",
+        json={"attachments": [{"id": upload.json()["id"], "inline_text": False}]},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+    detail = await client.get(url, headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert "no_available_specialists" in detail.json()["activation_blockers"]
+    blocked = await client.post(f"{url}activate/", headers=headers)
+    assert blocked.status_code == 400, blocked.text
+    assert "no_available_specialists" in blocked.json()["detail"]["blockers"]
+    sibling = await client.post(
+        f"/api/v1/spaces/{active_widget['space_id']}/applications/assistants/",
+        json={"name": "Available specialist"},
+        headers=headers,
+    )
+    assert sibling.status_code == 201, sibling.text
+    available = sibling.json()["id"]
+    published = await client.post(
+        f"/api/v1/assistants/{available}/publish/",
+        params={"published": "true"},
+        headers=headers,
+    )
+    assert published.status_code == 200, published.text
+    linked = await client.post(
+        f"/api/v1/assistants/{active_widget['target_id']}/",
+        json={"specialists": [{"id": package_specialist}, {"id": available}]},
+        headers=headers,
+    )
+    assert linked.status_code == 200, linked.text
+    activated = await client.post(f"{url}activate/", headers=headers)
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["activation_blockers"] == []
+    visitor_pipeline["seen"].specialist_id = available
+    public = active_widget["public_id"]
+    await _set_visibility(
+        client, admin_token, active_widget["id"], show_specialist_answers=True
+    )
+    events = await _ask(client, public, await _mint(client, public))
+    answers = [
+        answer
+        for kind, data in events
+        if kind == "widget_specialist_answer"
+        for answer in data["widget_specialist_answers"]
+    ]
+    assert [answer["name"] for answer in answers] == ["Available specialist"] * 2, (
+        events
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_widget_consults_a_live_package_and_charges_one_message(
     client, admin_token, active_widget, package_specialist
 ):

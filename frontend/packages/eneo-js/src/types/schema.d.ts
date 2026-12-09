@@ -12575,6 +12575,11 @@ export interface components {
     /** AssistantWidgetStatus */
     AssistantWidgetStatus: {
       /**
+       * Exposed On Publication
+       * @default false
+       */
+      exposed_on_publication?: boolean;
+      /**
        * Serves Active Widget
        * @description Whether an active web widget publishes this assistant to visitors. Visitors get the assistant as configured, so changes to its MCP servers and capabilities reach them immediately.
        */
@@ -13153,6 +13158,11 @@ export interface components {
        * @default false
        */
       serves_active_widget?: boolean;
+      /**
+       * Exposed On Publication
+       * @default false
+       */
+      exposed_on_publication?: boolean;
     };
     /** CollectionMetadata */
     CollectionMetadata: {

@@ -189,6 +189,9 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
         repo.target_spaces.setdefault(assistant_id, space.id)
     return WidgetService(
         rerank_service=AsyncMock(),
+        assistant_service=SimpleNamespace(
+            widget_attachments_fit=AsyncMock(return_value=True)
+        ),
         user=user,
         repo=repo,
         template_repo=template_repo or _InMemoryTemplateRepo(),

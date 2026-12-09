@@ -64,6 +64,8 @@
   <Page.Main>
     {#if data.collection.serves_active_widget}
       <p class="text-secondary mb-4 text-sm">{m.widget_specialist_collection_notice()}</p>
+    {:else if data.collection.exposed_on_publication}
+      <p class="text-secondary mb-4 text-sm">{m.widget_specialist_collection_on_publication()}</p>
     {/if}
     <BlobTable blobs={data.blobs} canEdit={!data.readonly}></BlobTable>
   </Page.Main>

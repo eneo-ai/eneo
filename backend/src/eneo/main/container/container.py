@@ -1302,19 +1302,6 @@ class Container(containers.DeclarativeContainer):
         upload_admission=upload_admission,
         audit_service=audit_service,
     )
-    widget_service = providers.Factory(
-        WidgetService,
-        rerank_service=rerank_service,
-        user=user,
-        repo=widget_repo,
-        template_repo=widget_template_repo,
-        space_service=space_service,
-        actor_manager=actor_manager,
-        tenant_service=tenant_service,
-        icon_repo=icon_repo,
-        space_repo=space_repo,
-        token_service=widget_visitor_token_service,
-    )
     widget_template_service = providers.Factory(
         WidgetTemplateService,
         user=user,
@@ -1434,6 +1421,20 @@ class Container(containers.DeclarativeContainer):
         effective_config_service=effective_config_service,
         skill_service=skill_service,
         rerank_service=rerank_service,
+    )
+    widget_service = providers.Factory(
+        WidgetService,
+        assistant_service=assistant_service,
+        rerank_service=rerank_service,
+        user=user,
+        repo=widget_repo,
+        template_repo=widget_template_repo,
+        space_service=space_service,
+        actor_manager=actor_manager,
+        tenant_service=tenant_service,
+        icon_repo=icon_repo,
+        space_repo=space_repo,
+        token_service=widget_visitor_token_service,
     )
     widget_ask_service = providers.Factory(
         WidgetAskService,

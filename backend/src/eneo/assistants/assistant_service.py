@@ -1841,6 +1841,37 @@ class AssistantService:
             files=persistent_files + message_files,
         )
 
+    async def _with_attachment_content(self, assistant: Assistant) -> Assistant:
+        if any(isinstance(file, FileWithoutContent) for file in assistant.attachments):
+            assistant = copy.copy(assistant)
+            assistant.attachments = await self.space_repo.load_assistant_attachments(
+                assistant.id, assistant.attachments
+            )
+        return assistant
+
+    async def widget_attachments_fit(self, assistant: Assistant) -> bool:
+        """Check the same forced-inline baseline as a visitor turn in a shared space."""
+        model = assistant.completion_model
+        if model is None or not assistant.url_only_attachment_ids(model):
+            return True
+        assistant = await self._with_attachment_content(copy.copy(assistant))
+        plan = await self._create_skill_turn_plan(
+            assistant=assistant,
+            effective_config=None,
+            space_is_personal=False,
+            model=model,
+        )
+        runtime = plan.to_activation_runtime(
+            selected_model_route=model.get_model_route(),
+            max_input_tokens=model.max_input_tokens,
+            supports_tool_calling=model.supports_tool_calling,
+        )
+        try:
+            await self._inline_attachments_for_visitor(assistant, model, runtime.prompt)
+        except BadRequestException:
+            return False
+        return True
+
     async def _inline_attachments_for_visitor(
         self,
         assistant: "Assistant",
@@ -3687,16 +3718,8 @@ class AssistantService:
 
         # A package snapshot carries metadata for its siblings' files. Materialize
         # only this authorized specialist while checking its context window.
-        if specialist_of is not None and any(
-            isinstance(file, FileWithoutContent)
-            for file in assistant_to_ask.attachments
-        ):
-            assistant_to_ask = copy.copy(assistant_to_ask)
-            assistant_to_ask.attachments = (
-                await self.space_repo.load_assistant_attachments(
-                    assistant_to_ask.id, assistant_to_ask.attachments
-                )
-            )
+        if specialist_of is not None:
+            assistant_to_ask = await self._with_attachment_content(assistant_to_ask)
 
         cleaned_question = clean_eneo_tag(question)
         files = await self.file_service.get_files_by_ids(file_ids=file_ids or [])
