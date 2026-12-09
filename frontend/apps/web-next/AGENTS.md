@@ -137,14 +137,15 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     tab, gets no role, and what is new is announced politely with
     `useAnnounce`. Astryx puts the role on the banner's title and
     description, so its buttons are beside the live region, not in it.
-  - A Dialog whose opener is gone when it closes, or hidden by a layout the
-    screen has since changed to, gets its focus from Astryx: a stand-in for
-    the opener (its neighbour, an ancestor, `main`) that the app cannot
-    choose. `src/components/ui/dialog-focus.ts` reports it, and the page's
-    `useFocusRescue` target takes focus instead, or `main` for a hidden opener.
-    `Dialog` from `@/components/ui/dialog` makes that report; a dialog built on
-    Astryx `Dialog` directly must call `useReturnFocus` itself, or a row it
-    removes leaves focus on the stand-in.
+  - A Dialog or AlertDialog whose opener is gone when it closes, or hidden by
+    a layout the screen has since changed to, gets its focus from Astryx: a
+    stand-in for the opener (its neighbour, an ancestor, `main`) that the app
+    cannot choose. `src/components/ui/dialog-focus.ts` reports it, and the
+    page's `useFocusRescue` target takes focus instead, or `main` for a hidden
+    opener. The wrappers in `@/components/astryx/dialog` and
+    `@/components/astryx/alert-dialog` make that report (lint sends both
+    imports there); `Dialog` from `@/components/ui/dialog` renders through the
+    first.
   - On a touch screen Astryx scrolls a focused TextInput, TextArea or
     NumberInput into view itself (it keeps the field above the on-screen
     keyboard) and measures against the scroller's box, not its

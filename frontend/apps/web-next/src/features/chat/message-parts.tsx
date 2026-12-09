@@ -1,12 +1,11 @@
 import { Button as AxButton } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack, Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { ExternalLink, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
 import { ANSWER_TEXT_CLASS, MessageResponse } from "@/components/ai-elements/message";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import type { Schema } from "@/lib/api/models";
 import { asString, hostOf } from "@/lib/chat/metadata";
 import type { EneoUIMessage, SessionData, ToolApprovalData } from "@/lib/chat/types";
@@ -209,9 +208,6 @@ export function McpSnippetButton({
   const externalHref = sanitizeWebHref(snippet.uri);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  // Astryx returns focus to what had it at open; this also covers a tap that
-  // never focused the button (Safari).
-  useReturnFocus(open, triggerRef);
 
   return (
     <>
@@ -225,7 +221,13 @@ export function McpSnippetButton({
         {source.title}
         {excerptLabel && <span className="sr-only"> {excerptLabel}</span>}
       </button>
-      <Dialog isOpen={open} onOpenChange={setOpen} width={672} maxHeight="85dvh">
+      <Dialog
+        isOpen={open}
+        onOpenChange={setOpen}
+        triggerRef={triggerRef}
+        width={672}
+        maxHeight="85dvh"
+      >
         <Layout
           header={
             <DialogHeader

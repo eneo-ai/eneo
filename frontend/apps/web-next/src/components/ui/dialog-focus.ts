@@ -12,10 +12,10 @@ import { isFocusLost, notifyFocusLost, notifyOpenerGone } from "@/lib/focus-resc
  * (`notifyOpenerGone`, or `notifyFocusLost` when nothing took focus) and
  * rescues focus itself (src/lib/focus-rescue.ts).
  *
- * `Dialog` from `@/components/ui/dialog` does all of this. A dialog built on
- * Astryx `Dialog` directly calls `useReturnFocus` itself (with an empty ref
- * when it has no trigger of its own): without it the page is never told, and
- * focus stays on Astryx's stand-in.
+ * The wrappers in `src/components/astryx/` (`dialog.tsx`, `alert-dialog.tsx`)
+ * are the only callers of `useReturnFocus`, and lint sends every import of
+ * Astryx `Dialog` and `AlertDialog` to them: a dialog that skipped the hook
+ * would never tell the page, and focus would stay on Astryx's stand-in.
  */
 
 /**
@@ -97,8 +97,10 @@ export function returnTarget(): HTMLElement | null {
  * covers what it cannot: that element is gone (a menu item), the browser never
  * focused the trigger on click (Safari), or the dialog unmounted while open.
  * It only acts when focus was actually lost, and reports when it stays lost.
+ * `triggerRef` is the control that opens the dialog, for one that renders it:
+ * the target when nothing else says what opened the dialog.
  */
-export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLElement | null>) {
+export function useReturnFocus(open: boolean, triggerRef?: React.RefObject<HTMLElement | null>) {
   const targetRef = React.useRef<HTMLElement | null>(null);
   const openRef = React.useRef(open);
 
@@ -107,7 +109,7 @@ export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLEl
   // Layout effect: runs before Astryx's showModal() moves focus into the dialog.
   React.useLayoutEffect(() => {
     openRef.current = open;
-    if (open) targetRef.current = returnTarget() ?? triggerRef.current;
+    if (open) targetRef.current = returnTarget() ?? triggerRef?.current ?? null;
   }, [open, triggerRef]);
 
   // Passive effect: runs after Astryx Dialog (a child) has closed and refocused.

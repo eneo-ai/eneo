@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { Button as AstryxButton } from "@astryxdesign/core/Button";
-import {
-  Dialog as AstryxDialog,
-  DialogHeader as AstryxDialogHeader
-} from "@astryxdesign/core/Dialog";
 import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  Dialog as AstryxDialog,
+  DialogHeader as AstryxDialogHeader
+} from "@/components/astryx/dialog";
 import { expectNoAxeViolations } from "@/test/axe";
 import { openMenuByTouch, tap } from "@/test/menus";
 import { renderInApp } from "@/test/render";

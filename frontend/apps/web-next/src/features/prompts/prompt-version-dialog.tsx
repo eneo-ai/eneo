@@ -1,9 +1,9 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { useAppContext } from "@/components/providers/app-context";
 import { ClientTime } from "@/components/composites/client-time";
 import { ListError, QueryStateBoundary } from "@/components/composites/query-state";

@@ -1,7 +1,7 @@
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { invalidateSpacesList } from "@/features/spaces/space";
 
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { revealProblems } from "@/components/composites/field-problem";

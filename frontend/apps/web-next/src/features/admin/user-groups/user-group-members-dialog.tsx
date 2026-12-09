@@ -1,7 +1,6 @@
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
@@ -10,10 +9,10 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { Search, Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { revealProblems } from "@/components/composites/field-problem";
 import { LoadMore, QueryStateBoundary } from "@/components/composites/query-state";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { flattenPages } from "@/lib/api/pagination";
@@ -299,9 +298,6 @@ export function UserGroupMembersDialog({
 }) {
   const t = useTranslations();
   const [pending, setPending] = useState(false);
-  // Opened from a row menu: focus goes back to the menu button.
-  const noTrigger = useRef<HTMLElement | null>(null);
-  useReturnFocus(open, noTrigger);
 
   function requestOpenChange(next: boolean) {
     if (!next && pending) return;

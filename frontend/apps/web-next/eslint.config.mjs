@@ -49,6 +49,16 @@ const astryxWrappedImports = [
     name: "@astryxdesign/core/Collapsible",
     message:
       'Use `Collapsible` and `CollapsibleGroup` from "@/components/astryx/collapsible": it glides what follows it in the page or the chat.'
+  },
+  {
+    name: "@astryxdesign/core/Dialog",
+    message:
+      'Use `Dialog` and `DialogHeader` from "@/components/astryx/dialog": it tells the page when its opener is gone, so focus lands where the page chose.'
+  },
+  {
+    name: "@astryxdesign/core/AlertDialog",
+    message:
+      'Use `AlertDialog` from "@/components/astryx/alert-dialog": it tells the page when its opener is gone, so focus lands where the page chose.'
   }
 ];
 

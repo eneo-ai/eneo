@@ -1,12 +1,11 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { revealProblems } from "@/components/composites/field-problem";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
@@ -102,10 +101,6 @@ export function UserGroupDialog({
   const t = useTranslations();
   const formId = useId();
   const [pending, setPending] = useState(false);
-  // Rename is opened from a row menu, whose item is gone by the time the
-  // dialog is up: focus goes back to the menu button.
-  const noTrigger = useRef<HTMLElement | null>(null);
-  useReturnFocus(open, noTrigger);
 
   function requestOpenChange(next: boolean) {
     if (!next && pending) return;
