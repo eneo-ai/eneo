@@ -137,10 +137,17 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     tab, gets no role, and what is new is announced politely with
     `useAnnounce`. Astryx puts the role on the banner's title and
     description, so its buttons are beside the live region, not in it.
-  - A Dialog whose opener is gone when it closes gets its focus from Astryx: a
-    stand-in for the opener (its neighbour, an ancestor, `main`) that the app
-    cannot choose. `src/components/ui/dialog-focus.ts` reports it, and the
-    page's `useFocusRescue` target takes focus instead.
+  - A Dialog whose opener is gone when it closes, or hidden by a layout the
+    screen has since changed to, gets its focus from Astryx: a stand-in for
+    the opener (its neighbour, an ancestor, `main`) that the app cannot
+    choose. `src/components/ui/dialog-focus.ts` reports it, and the page's
+    `useFocusRescue` target takes focus instead, or `main` for a hidden opener.
+  - On a touch screen Astryx scrolls a focused TextInput, TextArea or
+    NumberInput into view itself (it keeps the field above the on-screen
+    keyboard) and measures against the scroller's box, not its
+    `scroll-padding`: a field reached from further down lands under the sticky
+    page bar. `src/lib/field-reveal.ts` moves it back inside the padding
+    (WCAG 2.4.11; `tests/responsive-contract.spec.ts` Tabs through each screen).
   - Menus and select lists open as a finger presses, and pick on release
     (ACCESSIBILITY.md rule 9). Only DropdownMenu and MoreMenu can be told
     otherwise (`presentation="popover"`); we follow Astryx.

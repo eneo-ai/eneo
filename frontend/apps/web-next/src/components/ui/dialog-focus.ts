@@ -6,7 +6,7 @@ import { isFocusLost, notifyFocusLost, notifyOpenerGone } from "@/lib/focus-resc
  * disappears, move focus somewhere logical). Astryx Dialog returns focus to
  * the element that was focused when it opened; this module covers the cases
  * it cannot, for every dialog in the app. When the opener is gone too (the
- * dialog confirmed deleting its own row), Astryx focuses a stand-in for it
+ * dialog confirmed deleting its own row, or the layout now hides it), Astryx focuses a stand-in for it
  * (a neighbour, an ancestor, the page's main region). The page behind the
  * dialog is told at that moment (`notifyOpenerGone`, or `notifyFocusLost`
  * when nothing took focus) and rescues focus itself (src/lib/focus-rescue.ts).
@@ -125,13 +125,24 @@ export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLEl
   );
 }
 
+/**
+ * Whether the layout draws nothing of `element` (`display: none` on it or above it). jsdom
+ * lays nothing out and has no `checkVisibility`: there every element counts as drawn.
+ */
+function isUndrawn(element: HTMLElement): boolean {
+  return typeof element.checkVisibility === "function" && !element.checkVisibility();
+}
+
 /** Places focus on `target` when it is lost; when it stays lost, the page is told. */
 function returnFocusTo(target: HTMLElement | null) {
-  if (target && !target.isConnected) notifyOpenerGone();
+  // An opener the layout now hides (the screen became a phone's) is gone to Astryx as well:
+  // focus is then on its stand-in.
+  const isHidden = target != null && target.isConnected && isUndrawn(target);
+  if (target && (!target.isConnected || isHidden)) notifyOpenerGone();
   if (!isFocusLost()) return;
   if (target?.isConnected) target.focus();
   if (isFocusLost()) notifyFocusLost();
-  // An opener the layout now hides (the screen became a phone's) takes no focus: the page does.
+  // A hidden opener takes no focus: the page does.
   if (isFocusLost() && target?.isConnected && target.getClientRects().length === 0) {
     document.getElementById("main-content")?.focus();
   }
