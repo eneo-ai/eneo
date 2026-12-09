@@ -1911,5 +1911,13 @@
   "assistant_specialists_consulted_by": "Specialists {name} consults",
   "chat_start_show_all_specialists": "Show all {count} specialists",
   "chat_start_show_fewer_specialists": "Show fewer",
-  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date."
+  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date.",
+  "admin_integrations_sharepoint_not_configured": "Connect Eneo to an app registration in Microsoft Entra ID. Editors can then import knowledge from SharePoint into shared spaces.",
+  "admin_integrations_sharepoint_menu": "More actions for SharePoint",
+  "admin_integrations_sharepoint_client_id_placeholder": "00000000-0000-0000-0000-000000000000",
+  "sharepoint_auth_method_permanent": "The method cannot be changed later without removing the integration and all knowledge imported from SharePoint.",
+  "sharepoint_method_recommended": "Recommended",
+  "sharepoint_setup_guide_link": "How to register the app in Microsoft Entra ID",
+  "update_secret": "Change client secret",
+  "new_client_secret": "New client secret"
 }

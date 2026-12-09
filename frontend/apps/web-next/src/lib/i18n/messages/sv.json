@@ -2091,10 +2091,10 @@
   "this_cannot_be_undone": "Denna åtgärd kan inte ångras!",
   "type_to_confirm": "Skriv {word} för att bekräfta",
   "sharepoint_change_auth_warning": "För att byta autentiseringsmetod måste du först ta bort den befintliga integrationen. Detta tar bort all importerad kunskap från SharePoint.",
-  "new_client_secret": "Ny Client Secret",
+  "new_client_secret": "Ny klienthemlighet",
   "enter_new_client_secret": "Ange ny client secret",
   "new_client_secret_description": "Ange den nya client secret från Azure Portal. Befintliga webhooks och importerad kunskap fortsätter fungera.",
-  "update_secret": "Uppdatera secret",
+  "update_secret": "Byt klienthemlighet",
   "choose_auth_method": "Välj autentiseringsmetod",
   "service_account_option": "Tjänstekonto",
   "service_account_description": "Använd ett dedikerat tjänstekonto med delegerade behörigheter. Ger detaljerad åtkomstkontroll och undviker personberoende.",
@@ -7741,5 +7741,11 @@
   "assistant_show_specialists": "Visa specialisterna som {name} rådfrågar",
   "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
   "chat_start_show_all_specialists": "Visa alla {count} specialister",
-  "chat_start_show_fewer_specialists": "Visa färre"
+  "chat_start_show_fewer_specialists": "Visa färre",
+  "admin_integrations_sharepoint_not_configured": "Anslut Eneo till en app-registrering i Microsoft Entra ID. Sedan kan redaktörer importera kunskap från SharePoint till delade ytor.",
+  "admin_integrations_sharepoint_menu": "Fler åtgärder för SharePoint",
+  "admin_integrations_sharepoint_client_id_placeholder": "00000000-0000-0000-0000-000000000000",
+  "sharepoint_auth_method_permanent": "Metoden går inte att byta senare utan att ta bort integrationen och all kunskap som importerats från SharePoint.",
+  "sharepoint_method_recommended": "Rekommenderas",
+  "sharepoint_setup_guide_link": "Så registrerar du appen i Microsoft Entra ID"
 }

@@ -103,7 +103,7 @@ test("manages saved SharePoint credentials and subscriptions, then shows the ser
     return reply(route, current);
   });
   await page.goto("/admin/integrations");
-  const section = page.getByRole("region", { name: m.sharepoint_health_row_title });
+  const section = page.getByRole("region", { name: m.integration_vendor_sharepoint, exact: true });
   await expect(section.getByRole("button", { name: /Försök igen/ })).toBeVisible();
   await expect(
     section.getByRole("button", { name: m.configure_sharepoint_app, exact: true })
@@ -133,9 +133,7 @@ test("manages saved SharePoint credentials and subscriptions, then shows the ser
   const dialog = page.getByRole("dialog", { name: m.configure_sharepoint_app_title });
   await expect(dialog.getByText(m.auth_method, { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: m.sharepoint_health_test_title, exact: true }).click();
-  await expect(
-    dialog.locator("p").filter({ hasText: m.sharepoint_auth_guidance_invalid_client })
-  ).toBeVisible();
+  await expect(dialog.getByText(m.sharepoint_auth_guidance_invalid_client)).toBeVisible();
   expect(testBodies).toEqual([null]);
   await page.setViewportSize({ width: 390, height: 844 });
   for (const colorScheme of ["light", "dark"] as const) {
