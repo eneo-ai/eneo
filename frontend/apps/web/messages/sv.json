@@ -5926,5 +5926,7 @@
   "group_chat_deprecation_title": "Det finns ett nyare sätt: assistenter med specialister",
   "group_chat_deprecation_body": "En assistent kan nu ta hjälp av andra assistenter som specialister och skriva ett samlat svar. Gruppchattar fungerar som tidigare, men får inga nya funktioner.",
   "group_chat_deprecation_link": "Läs om specialister",
-  "group_chat_deprecation_line": "Gruppchattar ersätts av assistenter med specialister."
+  "group_chat_deprecation_line": "Gruppchattar ersätts av assistenter med specialister.",
+  "eneo_error_9083": "Inloggningen gjordes utan flerfaktorsautentisering.",
+  "eneo_error_9084": "Organisationen har inte angett vad som räknas som flerfaktorsautentisering."
 }

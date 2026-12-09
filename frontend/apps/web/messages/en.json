@@ -5926,5 +5926,7 @@
   "group_chat_deprecation_title": "There is a newer way: assistants with specialists",
   "group_chat_deprecation_body": "An assistant can now consult other assistants as specialists and write one answer from what they say. Group chats keep working, but will not get new features.",
   "group_chat_deprecation_link": "Read about specialists",
-  "group_chat_deprecation_line": "Group chats are being replaced by assistants with specialists."
+  "group_chat_deprecation_line": "Group chats are being replaced by assistants with specialists.",
+  "eneo_error_9083": "The sign-in was made without multi-factor authentication.",
+  "eneo_error_9084": "The organisation has not set what counts as multi-factor authentication."
 }
