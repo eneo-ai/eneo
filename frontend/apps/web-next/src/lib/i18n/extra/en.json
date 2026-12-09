@@ -1911,5 +1911,7 @@
   "assistant_specialists_consulted_by": "Specialists {name} consults",
   "chat_start_show_all_specialists": "Show all {count} specialists",
   "chat_start_show_fewer_specialists": "Show fewer",
-  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date."
+  "api_keys_ownership_service_guardrail_hint": "Service keys with write or admin permission require an IP allowlist or an expiration date.",
+  "api_keys_resource_administration": "Administration",
+  "api_keys_resource_administration_desc": "The organization's administration: users, roles and settings. Read views, Write creates and changes, Admin also removes."
 }

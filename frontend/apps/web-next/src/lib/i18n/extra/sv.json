@@ -1911,5 +1911,7 @@
   "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
   "chat_start_show_all_specialists": "Visa alla {count} specialister",
   "chat_start_show_fewer_specialists": "Visa färre",
-  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum."
+  "api_keys_ownership_service_guardrail_hint": "Tjänstenycklar med skriv- eller administratörsbehörighet kräver en IP-lista eller ett utgångsdatum.",
+  "api_keys_resource_administration": "Administration",
+  "api_keys_resource_administration_desc": "Organisationens administration: användare, roller och inställningar. Läs visar, Skriv skapar och ändrar, Admin tar också bort."
 }

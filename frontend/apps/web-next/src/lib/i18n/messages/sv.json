@@ -7741,5 +7741,7 @@
   "assistant_show_specialists": "Visa specialisterna som {name} rådfrågar",
   "assistant_specialists_consulted_by": "Specialister som {name} rådfrågar",
   "chat_start_show_all_specialists": "Visa alla {count} specialister",
-  "chat_start_show_fewer_specialists": "Visa färre"
+  "chat_start_show_fewer_specialists": "Visa färre",
+  "api_keys_resource_administration": "Administration",
+  "api_keys_resource_administration_desc": "Organisationens administration: användare, roller och inställningar. Läs visar, Skriv skapar och ändrar, Admin tar också bort."
 }
