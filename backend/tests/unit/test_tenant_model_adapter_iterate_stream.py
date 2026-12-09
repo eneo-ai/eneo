@@ -2851,3 +2851,46 @@ async def test_widget_finishes_a_round_without_provider_usage_from_the_actual_ou
                 model="gpt-4", messages=messages, max_tokens=600, stream=True
             )
     assert provider.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_disconnect_at_final_tool_arguments_charges_the_finished_round(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    provider = _ClosableChunkStream(
+        [
+            _tool_call_chunk(arguments='{"q":"x"}'),
+            SimpleNamespace(
+                choices=[], usage=SimpleNamespace(prompt_tokens=20, completion_tokens=8)
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion",
+        AsyncMock(return_value=provider),
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind(), ExecutionBudget().bind():
+        raw = await _acompletion_call(
+            model="gpt-4", messages=messages, stream=True, max_tokens=600
+        )
+        answer = _make_adapter().iterate_stream(
+            PreparedModelStream(raw, messages, {}, _FakeMCPProxy(), True)
+        )
+        async for event in answer:
+            if event.response_type == ResponseType.TOOL_CALL_DELTA:
+                assert event.arguments_delta == '{"q":"x"}'
+                break
+        else:
+            pytest.fail("The final tool arguments were never delivered")
+        await answer.aclose()
+    assert provider.closed
+    assert tokens.calls[0].finished
+    assert tokens.charge((0, 0), completed=False) == (20, 8)

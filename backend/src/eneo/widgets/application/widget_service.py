@@ -312,7 +312,7 @@ class WidgetService:
             for id in sorted(selections, key=lambda id: names[id].casefold())
         ]
 
-    def _activation_blockers(
+    async def _activation_blockers(
         self,
         space: "Space",
         widget: Widget,
@@ -325,15 +325,18 @@ class WidgetService:
         blockers = widget.activation_blockers(
             target_published=target is not None and bool(target.published)
         )
-        if target is not None and not self._can_answer(space, target):
-            blockers.append("target_cannot_answer")
-        if (
-            target is not None
-            and include_specialists
-            and target.orchestrates
-            and len(assistants) == 1
-        ):
-            blockers.append("no_available_specialists")
+        if target is not None:
+            orchestrates = include_specialists and target.orchestrates
+            if not self._can_answer(space, target) or (
+                orchestrates
+                and target.rerank_model_id is not None
+                and not await self.rerank_service.selectable(
+                    target.rerank_model_id, space.security_classification
+                )
+            ):
+                blockers.append("target_cannot_answer")
+            if orchestrates and len(assistants) == 1:
+                blockers.append("no_available_specialists")
         if external and not self.get_policy().allow_external_tools:
             blockers.append("external_tools_not_allowed")
         # Widget visitors are viewers. Organization spaces grant viewers no
@@ -364,7 +367,7 @@ class WidgetService:
             space, self._target(space, widget), include_specialists=include_specialists
         )
         external = self._external_tools(space, assistants)
-        blockers = self._activation_blockers(
+        blockers = await self._activation_blockers(
             space,
             widget,
             assistants=assistants,
@@ -632,7 +635,7 @@ class WidgetService:
         assistants = await self._reachable_assistants(
             space, self._target(space, widget), include_specialists=True
         )
-        blockers = self._activation_blockers(
+        blockers = await self._activation_blockers(
             space,
             widget,
             assistants=assistants,
