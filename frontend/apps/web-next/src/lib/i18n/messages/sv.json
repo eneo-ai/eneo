@@ -5983,8 +5983,6 @@
   "days": "dagar",
   "security_classification_description": "Ange den lägsta säkerhetsklassning som krävs för modeller i detta space.",
   "file_type_not_supported": "Filtypen stöds inte",
-  "sharepoint_import_hint": "Importera en webbplats från SharePoint",
-  "confluence_import_hint": "Importera ett Confluence-space till din kunskap",
   "from": "Från",
   "action": "Åtgärd",
   "audit_actor_user": "Användare",
@@ -7322,7 +7320,6 @@
   "form_problem_choose_files": "Välj minst en fil att ladda upp.",
   "form_problem_choose_confluence_space": "Välj en Confluence-yta att importera.",
   "confluence_spaces_label": "Confluence-ytor",
-  "form_problem_choose_sharepoint_site": "Välj en SharePoint-webbplats eller OneDrive.",
   "form_problem_choose_sharepoint_items": "Välj minst en fil eller mapp att importera.",
   "form_problem_choose_provider": "Välj en leverantör.",
   "form_problem_choose_target_model": "Välj en modell att migrera till.",
@@ -7747,5 +7744,9 @@
   "admin_integrations_sharepoint_client_id_placeholder": "00000000-0000-0000-0000-000000000000",
   "sharepoint_auth_method_permanent": "Metoden går inte att byta senare utan att ta bort integrationen och all kunskap som importerats från SharePoint.",
   "sharepoint_method_recommended": "Rekommenderas",
-  "sharepoint_setup_guide_link": "Så registrerar du appen i Microsoft Entra ID"
+  "sharepoint_setup_guide_link": "Så registrerar du appen i Microsoft Entra ID",
+  "import_choose_connection": "Välj källa",
+  "import_choose_site": "Välj webbplats eller OneDrive",
+  "import_search_by_name": "Sök efter namn",
+  "import_choose_content": "Välj innehåll"
 }

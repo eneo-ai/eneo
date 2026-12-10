@@ -60,8 +60,6 @@
   "web_search": "Web search",
   "file_type_not_supported": "File type not supported",
   "open_in_confluence": "Open in Confluence",
-  "sharepoint_import_hint": "Import a site from SharePoint",
-  "confluence_import_hint": "Import a Confluence space into your knowledge",
   "from": "From",
   "action": "Action",
   "audit_actor_user": "User",
@@ -1452,7 +1450,6 @@
   "form_problem_choose_files": "Choose at least one file to upload.",
   "form_problem_choose_confluence_space": "Choose a Confluence space to import.",
   "confluence_spaces_label": "Confluence spaces",
-  "form_problem_choose_sharepoint_site": "Choose a SharePoint site or OneDrive.",
   "form_problem_choose_sharepoint_items": "Choose at least one file or folder to import.",
   "form_problem_choose_provider": "Choose a provider.",
   "form_problem_choose_target_model": "Choose a model to migrate to.",
@@ -1919,5 +1916,9 @@
   "sharepoint_method_recommended": "Recommended",
   "sharepoint_setup_guide_link": "How to register the app in Microsoft Entra ID",
   "update_secret": "Change client secret",
-  "new_client_secret": "New client secret"
+  "new_client_secret": "New client secret",
+  "import_choose_connection": "Choose a source",
+  "import_choose_site": "Choose a site or OneDrive",
+  "import_search_by_name": "Search by name",
+  "import_choose_content": "Choose content"
 }

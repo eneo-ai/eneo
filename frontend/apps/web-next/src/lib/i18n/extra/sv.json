@@ -60,8 +60,6 @@
   "web_search": "Webbsökning",
   "file_type_not_supported": "Filtypen stöds inte",
   "open_in_confluence": "Öppna i Confluence",
-  "sharepoint_import_hint": "Importera en webbplats från SharePoint",
-  "confluence_import_hint": "Importera ett Confluence-space till din kunskap",
   "from": "Från",
   "action": "Åtgärd",
   "audit_actor_user": "Användare",
@@ -1452,7 +1450,6 @@
   "form_problem_choose_files": "Välj minst en fil att ladda upp.",
   "form_problem_choose_confluence_space": "Välj en Confluence-yta att importera.",
   "confluence_spaces_label": "Confluence-ytor",
-  "form_problem_choose_sharepoint_site": "Välj en SharePoint-webbplats eller OneDrive.",
   "form_problem_choose_sharepoint_items": "Välj minst en fil eller mapp att importera.",
   "form_problem_choose_provider": "Välj en leverantör.",
   "form_problem_choose_target_model": "Välj en modell att migrera till.",
@@ -1919,5 +1916,9 @@
   "sharepoint_method_recommended": "Rekommenderas",
   "sharepoint_setup_guide_link": "Så registrerar du appen i Microsoft Entra ID",
   "update_secret": "Byt klienthemlighet",
-  "new_client_secret": "Ny klienthemlighet"
+  "new_client_secret": "Ny klienthemlighet",
+  "import_choose_connection": "Välj källa",
+  "import_choose_site": "Välj webbplats eller OneDrive",
+  "import_search_by_name": "Sök efter namn",
+  "import_choose_content": "Välj innehåll"
 }

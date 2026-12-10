@@ -5983,8 +5983,6 @@
   "days": "days",
   "security_classification_description": "Set the minimum security classification required for models used in this space.",
   "file_type_not_supported": "File type not supported",
-  "sharepoint_import_hint": "Import a site from SharePoint",
-  "confluence_import_hint": "Import a Confluence space into your knowledge",
   "from": "From",
   "action": "Action",
   "audit_actor_user": "User",
@@ -7322,7 +7320,6 @@
   "form_problem_choose_files": "Choose at least one file to upload.",
   "form_problem_choose_confluence_space": "Choose a Confluence space to import.",
   "confluence_spaces_label": "Confluence spaces",
-  "form_problem_choose_sharepoint_site": "Choose a SharePoint site or OneDrive.",
   "form_problem_choose_sharepoint_items": "Choose at least one file or folder to import.",
   "form_problem_choose_provider": "Choose a provider.",
   "form_problem_choose_target_model": "Choose a model to migrate to.",
@@ -7747,5 +7744,9 @@
   "admin_integrations_sharepoint_client_id_placeholder": "00000000-0000-0000-0000-000000000000",
   "sharepoint_auth_method_permanent": "The method cannot be changed later without removing the integration and all knowledge imported from SharePoint.",
   "sharepoint_method_recommended": "Recommended",
-  "sharepoint_setup_guide_link": "How to register the app in Microsoft Entra ID"
+  "sharepoint_setup_guide_link": "How to register the app in Microsoft Entra ID",
+  "import_choose_connection": "Choose a source",
+  "import_choose_site": "Choose a site or OneDrive",
+  "import_search_by_name": "Search by name",
+  "import_choose_content": "Choose content"
 }
