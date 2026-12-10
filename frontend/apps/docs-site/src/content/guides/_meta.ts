@@ -18,6 +18,7 @@ const meta: MetaRecord = {
   "document-processing": "Document Processing",
   "sharepoint-integration": "SharePoint Integration",
   "embed-widget": "Embed an Assistant (Web Widget)",
+  "operational-messages": "Operational Messages",
   "upgrade-notes": "Upgrade Notes",
   "upgrade-2-2-0": "Upgrading to 2.2.0",
   "upgrade-1-7-0": "Upgrading to 1.7.0",

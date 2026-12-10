@@ -96,6 +96,16 @@ describe("admin layout navigation", () => {
     ]);
   });
 
+  test("links to the operational messages under configuration", async () => {
+    await page.viewport(1280, 800);
+    render(AdminLayout);
+
+    const link = page.getByRole("link", { name: "operational_messages" });
+    await expect.element(link).toHaveAttribute("href", "/admin/operational-messages");
+    const configurationLinks = [...link.element().closest("ul")!.querySelectorAll("a")];
+    expect(configurationLinks.at(-1)?.textContent?.trim()).toBe("operational_messages");
+  });
+
   test("opens the mobile drawer and restores focus to its localized trigger", async () => {
     render(AdminLayout);
 

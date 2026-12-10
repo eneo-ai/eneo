@@ -34,6 +34,9 @@ vi.mock("@/features/admin/skills/admin-skills-page", () => ({
 vi.mock("@/features/admin/help-assistants/help-assistants-page", () => ({
   HelpAssistantsPage: () => <h1>Helpers</h1>
 }));
+vi.mock("@/features/admin/operational-messages/operational-messages-page", () => ({
+  OperationalMessagesPage: () => <h1>Operational messages</h1>
+}));
 
 const GENERATION = "Eneo-Session-Generation";
 const context = testAppContext({ permissions: ["admin"], settings: { using_templates: true } });
@@ -77,6 +80,8 @@ beforeEach(async () => {
     ["/api/v1/admin/templates/assistants/", { items: [] }],
     ["/api/v1/admin/templates/apps/", { items: [] }],
     ["/api/v1/admin/prompt-library/", { items: [] }],
+    ["/api/v1/admin/operational-messages/", { items: [] }],
+    ["/api/v1/operational-messages/active/", { items: [], count: 0 }],
     ["/api/v1/admin/governance-policy/", {}],
     ["/api/v1/ai-models/", {}],
     ["/api/v1/admin/model-providers/", []],
@@ -170,6 +175,12 @@ it.each([
     ["/api/v1/admin/templates/assistants/", "/api/v1/admin/templates/apps/"]
   ],
   ["/admin/prompt-library", "Prompts", "governance_tab_prompts", ["/api/v1/admin/prompt-library/"]],
+  [
+    "/admin/operational-messages",
+    "Operational messages",
+    "operational_messages",
+    ["/api/v1/admin/operational-messages/", "/api/v1/operational-messages/active/"]
+  ],
   [
     "/admin/personal-assistant",
     "Governance",

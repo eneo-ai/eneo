@@ -844,6 +844,60 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
     });
 
+    test("admin operational messages, with the banners and the form", async ({ page }) => {
+      // Fixtures, so the scan sees every status and both banner kinds without
+      // telling the rest of the suite's pages about maintenance.
+      const message = (id: string, severity: "info" | "warning", status: string) => ({
+        id,
+        message: `E2E ${status} ${severity}`,
+        severity,
+        starts_at: "2026-11-18T08:00:00Z",
+        ends_at: status === "active" ? null : "2026-11-20T08:00:00Z",
+        status,
+        created_at: "2026-11-17T08:00:00Z",
+        updated_at: "2026-11-17T08:00:00Z"
+      });
+      const items = [
+        message("00000000-0000-4000-8000-000000000001", "warning", "scheduled"),
+        message("00000000-0000-4000-8000-000000000002", "info", "active"),
+        message("00000000-0000-4000-8000-000000000003", "warning", "ended")
+      ];
+      await page.route("**/api/v1/admin/operational-messages/", (route) =>
+        route.fulfill({ headers: sessionResponseHeaders(route), json: { items } })
+      );
+      await page.route("**/api/v1/operational-messages/active/", (route) =>
+        route.fulfill({
+          headers: sessionResponseHeaders(route),
+          json: { items: items.slice(0, 2), count: 2 }
+        })
+      );
+      await scan(page, "/admin/operational-messages", async () => {
+        await expect(
+          page.getByRole("heading", { level: 1, name: /^(Driftmeddelanden|Operational messages)$/ })
+        ).toBeVisible();
+        await expect(
+          page.getByRole("table", { name: /^(Driftmeddelanden|Operational messages)$/ })
+        ).toBeVisible();
+        await expect(
+          page.getByRole("alert").filter({ hasText: "E2E scheduled warning" })
+        ).toBeVisible();
+        await expect(page.getByRole("status").filter({ hasText: "E2E active info" })).toBeVisible();
+      });
+      const create = page.getByRole("button", { name: /^(Nytt meddelande|New message)$/ });
+      await create.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", {
+        name: /^(Nytt driftmeddelande|New operational message)$/
+      });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: /^(Spara|Save)$/ }).click();
+      await expect(dialog.getByText(/^(Skriv ett meddelande\.|Enter a message\.)$/)).toBeVisible();
+      await expectNoAxeViolations(page);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(create).toBeFocused();
+    });
+
     test("account", async ({ page }) => {
       await scan(page, "/account", async () => {
         await expect(page.getByText(/byt lösenord/i).first()).toBeVisible();

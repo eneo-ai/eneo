@@ -8,6 +8,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from eneo.operational_messages.operational_message_models import (
+    OperationalMessageBanner,
+)
 from eneo.widgets.domain.widget import (
     BotProtection,
     WidgetLanguage,
@@ -62,6 +65,13 @@ class WidgetPublicConfig(BaseModel):
             "CSP host sources the embed page may be framed by. Mirrors the"
             " frame-ancestors response header, which is public anyway."
         )
+    )
+    operational_messages: list[OperationalMessageBanner] = Field(
+        default_factory=list[OperationalMessageBanner],
+        description=(
+            "Active operational messages marked for public assistants, for the"
+            " organisation or this widget's assistant: warnings first."
+        ),
     )
 
 

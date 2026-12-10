@@ -38,6 +38,7 @@
   import WidgetPersonaByline from "./WidgetPersonaByline.svelte";
   import WidgetQuestionBubble from "./WidgetQuestionBubble.svelte";
   import TypingIndicator from "$lib/features/chat/components/conversation/TypingIndicator.svelte";
+  import OperationalMessageBanners from "$lib/features/operational-messages/components/OperationalMessageBanners.svelte";
 
   type Props = {
     config: WidgetPublicConfig;
@@ -497,6 +498,12 @@
       {/if}
     </div>
   </header>
+
+  {#if config.operational_messages?.length}
+    <div class="shrink-0 px-4 pt-3">
+      <OperationalMessageBanners messages={config.operational_messages} />
+    </div>
+  {/if}
 
   <!-- The conversation is the page's main landmark; header and footer frame it. -->
   <main class="widget-log min-h-0 flex-1 overflow-y-auto px-4 py-4" bind:this={log}>

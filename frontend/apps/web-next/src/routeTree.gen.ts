@@ -39,6 +39,7 @@ import { Route as AppAdminFederationRouteImport } from "./routes/_app/admin/fede
 import { Route as AppAdminIntegrationsRouteImport } from "./routes/_app/admin/integrations"
 import { Route as AppAdminModelsRouteImport } from "./routes/_app/admin/models"
 import { Route as AppAdminModulesRouteImport } from "./routes/_app/admin/modules"
+import { Route as AppAdminOperationalMessagesRouteImport } from "./routes/_app/admin/operational-messages"
 import { Route as AppAdminPersonalAssistantRouteImport } from "./routes/_app/admin/personal-assistant"
 import { Route as AppAdminPromptLibraryRouteImport } from "./routes/_app/admin/prompt-library"
 import { Route as AppAdminRolesRouteImport } from "./routes/_app/admin/roles"
@@ -243,6 +244,12 @@ const AppAdminModulesRoute = AppAdminModulesRouteImport.update({
   path: "/modules",
   getParentRoute: () => AppAdminRouteRoute,
 } as any)
+const AppAdminOperationalMessagesRoute =
+  AppAdminOperationalMessagesRouteImport.update({
+    id: "/operational-messages",
+    path: "/operational-messages",
+    getParentRoute: () => AppAdminRouteRoute,
+  } as any)
 const AppAdminPersonalAssistantRoute =
   AppAdminPersonalAssistantRouteImport.update({
     id: "/personal-assistant",
@@ -574,6 +581,7 @@ export interface FileRoutesByFullPath {
   "/admin/integrations": typeof AppAdminIntegrationsRoute
   "/admin/models": typeof AppAdminModelsRoute
   "/admin/modules": typeof AppAdminModulesRoute
+  "/admin/operational-messages": typeof AppAdminOperationalMessagesRoute
   "/admin/personal-assistant": typeof AppAdminPersonalAssistantRoute
   "/admin/prompt-library": typeof AppAdminPromptLibraryRoute
   "/admin/roles": typeof AppAdminRolesRoute
@@ -657,6 +665,7 @@ export interface FileRoutesByTo {
   "/admin/integrations": typeof AppAdminIntegrationsRoute
   "/admin/models": typeof AppAdminModelsRoute
   "/admin/modules": typeof AppAdminModulesRoute
+  "/admin/operational-messages": typeof AppAdminOperationalMessagesRoute
   "/admin/personal-assistant": typeof AppAdminPersonalAssistantRoute
   "/admin/prompt-library": typeof AppAdminPromptLibraryRoute
   "/admin/roles": typeof AppAdminRolesRoute
@@ -743,6 +752,7 @@ export interface FileRoutesById {
   "/_app/admin/integrations": typeof AppAdminIntegrationsRoute
   "/_app/admin/models": typeof AppAdminModelsRoute
   "/_app/admin/modules": typeof AppAdminModulesRoute
+  "/_app/admin/operational-messages": typeof AppAdminOperationalMessagesRoute
   "/_app/admin/personal-assistant": typeof AppAdminPersonalAssistantRoute
   "/_app/admin/prompt-library": typeof AppAdminPromptLibraryRoute
   "/_app/admin/roles": typeof AppAdminRolesRoute
@@ -830,6 +840,7 @@ export interface FileRouteTypes {
     | "/admin/integrations"
     | "/admin/models"
     | "/admin/modules"
+    | "/admin/operational-messages"
     | "/admin/personal-assistant"
     | "/admin/prompt-library"
     | "/admin/roles"
@@ -913,6 +924,7 @@ export interface FileRouteTypes {
     | "/admin/integrations"
     | "/admin/models"
     | "/admin/modules"
+    | "/admin/operational-messages"
     | "/admin/personal-assistant"
     | "/admin/prompt-library"
     | "/admin/roles"
@@ -998,6 +1010,7 @@ export interface FileRouteTypes {
     | "/_app/admin/integrations"
     | "/_app/admin/models"
     | "/_app/admin/modules"
+    | "/_app/admin/operational-messages"
     | "/_app/admin/personal-assistant"
     | "/_app/admin/prompt-library"
     | "/_app/admin/roles"
@@ -1283,6 +1296,13 @@ declare module "@tanstack/react-router" {
       path: "/modules"
       fullPath: "/admin/modules"
       preLoaderRoute: typeof AppAdminModulesRouteImport
+      parentRoute: typeof AppAdminRouteRoute
+    }
+    "/_app/admin/operational-messages": {
+      id: "/_app/admin/operational-messages"
+      path: "/operational-messages"
+      fullPath: "/admin/operational-messages"
+      preLoaderRoute: typeof AppAdminOperationalMessagesRouteImport
       parentRoute: typeof AppAdminRouteRoute
     }
     "/_app/admin/personal-assistant": {
@@ -1674,6 +1694,7 @@ interface AppAdminRouteRouteChildren {
   AppAdminIntegrationsRoute: typeof AppAdminIntegrationsRoute
   AppAdminModelsRoute: typeof AppAdminModelsRoute
   AppAdminModulesRoute: typeof AppAdminModulesRoute
+  AppAdminOperationalMessagesRoute: typeof AppAdminOperationalMessagesRoute
   AppAdminPersonalAssistantRoute: typeof AppAdminPersonalAssistantRoute
   AppAdminPromptLibraryRoute: typeof AppAdminPromptLibraryRoute
   AppAdminRolesRoute: typeof AppAdminRolesRoute
@@ -1706,6 +1727,7 @@ const AppAdminRouteRouteChildren: AppAdminRouteRouteChildren = {
   AppAdminIntegrationsRoute: AppAdminIntegrationsRoute,
   AppAdminModelsRoute: AppAdminModelsRoute,
   AppAdminModulesRoute: AppAdminModulesRoute,
+  AppAdminOperationalMessagesRoute: AppAdminOperationalMessagesRoute,
   AppAdminPersonalAssistantRoute: AppAdminPersonalAssistantRoute,
   AppAdminPromptLibraryRoute: AppAdminPromptLibraryRoute,
   AppAdminRolesRoute: AppAdminRolesRoute,

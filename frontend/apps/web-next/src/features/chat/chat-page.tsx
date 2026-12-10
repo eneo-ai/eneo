@@ -19,6 +19,7 @@ import type { ChatPartnerSwitcherItem } from "./partner-switcher";
 import { DeleteSessionDialog, RenameSessionDialog, useSessionMutations } from "./session-actions";
 import { CHAT_PANEL_IDS, readChatTab, type ChatTab } from "./chat-url";
 import { useAppContext } from "@/components/providers/app-context";
+import { AssistantOperationalMessagesBanner } from "@/features/operational-messages/operational-messages-banner";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 
@@ -426,6 +427,10 @@ export function ChatPage({
             tabIndex={-1}
             className="focus-visible:outline-ring flex min-h-0 min-w-0 flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2"
           >
+            {/* Messages for this assistant, its space or its model, above the conversation. */}
+            <div className="mx-auto w-full max-w-[760px] shrink-0">
+              <AssistantOperationalMessagesBanner assistantId={partner.id} />
+            </div>
             {active ? (
               <ChatView
                 key={active.key}

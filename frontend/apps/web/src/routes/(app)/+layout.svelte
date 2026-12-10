@@ -9,6 +9,7 @@
   import { initWhatsNewTour } from "$lib/features/whats-new/tour";
   import { beforeNavigate } from "$app/navigation";
   import WhatsNewAnnouncement from "$lib/features/whats-new/WhatsNewAnnouncement.svelte";
+  import OperationalMessageBanners from "$lib/features/operational-messages/components/OperationalMessageBanners.svelte";
   import ProfileMenu from "./ProfileMenu.svelte";
   import { initEneo } from "$lib/core/Eneo";
   import { initEneoSocket } from "$lib/core/EneoSocket";
@@ -94,6 +95,7 @@
   class="bg-secondary mx-auto flex min-h-[100svh] w-full max-w-[2000px] flex-col p-0 md:px-4 md:pt-3"
   data-sveltekit-preload-data="hover"
 >
+  <OperationalMessageBanners messages={data.operationalMessages} />
   {#if data.featureFlags.showNewAppBanner && data.environment.newAppUrl}
     <aside
       class="bg-accent-dimmer text-primary relative z-10 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-3"

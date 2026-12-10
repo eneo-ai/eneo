@@ -13,6 +13,7 @@ import {
   LayoutTemplate,
   Library,
   LifeBuoy,
+  Megaphone,
   MessageSquareCode,
   Plug,
   Settings,
@@ -41,7 +42,7 @@ export type AdminNavGroup = {
 
 /**
  * The administration navigation in four groups (UX review B6):
- * Uppföljning (what is going on), Styrning (what the organisation allows),
+ * Uppföljning (what is going on, and what users are told about it), Styrning (what the organisation allows),
  * Anslutningar (what Eneo talks to) and Organisation (who and what it
  * manages). Every admin route is here, with the same gating as before:
  * templates only when the tenant uses templates, modules only with the
@@ -65,7 +66,9 @@ export function adminNavGroups({
       items: [
         { href: "/admin", icon: LayoutDashboard, labelKey: "overview" },
         { href: "/admin/insights", icon: ChartColumn, labelKey: "insights" },
-        { href: "/admin/usage", icon: Activity, labelKey: "usage" }
+        { href: "/admin/usage", icon: Activity, labelKey: "usage" },
+        // What everyone in the organisation is told about the service now.
+        { href: "/admin/operational-messages", icon: Megaphone, labelKey: "operational_messages" }
       ]
     },
     {

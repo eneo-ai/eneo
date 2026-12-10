@@ -15,6 +15,10 @@ from eneo.authentication.endpoint_access import (
     endpoint_access,
 )
 from eneo.main.config import get_settings
+from eneo.operational_messages.operational_message_models import (
+    OperationalMessageBanner,
+)
+from eneo.operational_messages.operational_message_service import list_public
 from eneo.server.dependencies.widget_auth import (
     ActiveWidget,
     PublicContainer,
@@ -82,7 +86,15 @@ def _etag(config: WidgetPublicConfig) -> str:
     authorization=Authorization.PUBLIC,
     reason=_PUBLIC_REASON,
 )
-async def get_widget_config(request: Request, response: Response, widget: ActiveWidget):
+async def get_widget_config(
+    request: Request,
+    response: Response,
+    widget: ActiveWidget,
+    container: PublicContainer,
+):
+    messages = await list_public(
+        container.operational_message_repo(), widget.tenant_id, widget.target_id
+    )
     config = WidgetPublicConfig(
         public_id=widget.public_id,
         name=widget.name,
@@ -98,6 +110,9 @@ async def get_widget_config(request: Request, response: Response, widget: Active
         collects_feedback_text=widget.privacy.store_feedback_text,
         single_turn=widget.privacy.never_persists,
         frame_ancestors=frame_ancestor_sources(widget.allowed_origins),
+        operational_messages=[
+            OperationalMessageBanner.from_domain(m) for m in messages
+        ],
     )
     etag = _etag(config)
     response.headers["ETag"] = etag

@@ -11,6 +11,7 @@ import {
   Bot,
   ChevronRight,
   KeyRound,
+  Megaphone,
   Plug,
   ShieldCheck,
   SlidersHorizontal,
@@ -78,6 +79,7 @@ import {
   securityImpactRows,
   securityImpactTotal
 } from "./security-impact";
+import { SpaceOperationalMessagesSection } from "./space-operational-messages-section";
 import { SpaceModelSelect, type ModelKind, type ModelSelectionChange } from "./space-model-select";
 import { SpaceDeletionHint } from "@/features/spaces/list/delete-space-dialog";
 import { useSectionHeadingLevels } from "@/features/spaces/frame/space-frame";
@@ -1040,6 +1042,9 @@ export function SpaceSettings() {
   const summary = editorSummaries(t);
   const isOrgSpace = space.organization;
   const showDanger = !isOrgSpace && can("delete", "space");
+  // A space's administrators tell its users about disruptions; the personal
+  // and organisation spaces have no audience of their own.
+  const showMessages = !space.personal && can("edit", "space");
   // A phone's index lists the sections under these headings (decision 21).
   const own = t("space_settings_group_space");
   const model = t("editor_group_model");
@@ -1065,7 +1070,18 @@ export function SpaceSettings() {
               ? summary.retention(space.data_retention_days)
               : undefined,
             node: <SecuritySection />
-          }
+          },
+          ...(showMessages
+            ? [
+                {
+                  id: "operational-messages",
+                  label: t("operational_messages"),
+                  icon: Megaphone,
+                  group: own,
+                  node: <SpaceOperationalMessagesSection />
+                }
+              ]
+            : [])
         ]
       : []),
     {

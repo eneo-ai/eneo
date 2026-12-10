@@ -32,6 +32,9 @@ class ActionType(str, Enum):
     PROMPT_LIBRARY_ENTRY_CREATED = "prompt_library_entry_created"
     PROMPT_LIBRARY_ENTRY_UPDATED = "prompt_library_entry_updated"
     PROMPT_LIBRARY_ENTRY_DELETED = "prompt_library_entry_deleted"
+    OPERATIONAL_MESSAGE_CREATED = "operational_message_created"
+    OPERATIONAL_MESSAGE_UPDATED = "operational_message_updated"
+    OPERATIONAL_MESSAGE_DELETED = "operational_message_deleted"
     MODULE_ADDED = "module_added"
     # Historical only: emitted by the removed bulk module-set endpoint. Kept
     # so stored audit rows remain renderable and filterable.

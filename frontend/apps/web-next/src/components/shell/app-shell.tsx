@@ -7,6 +7,7 @@ import { usePathname } from "@/lib/navigation";
 import { useTranslations } from "use-intl";
 import { AnimatedLayoutScope } from "@/components/astryx/collapsible";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { OperationalMessagesBanner } from "@/features/operational-messages/operational-messages-banner";
 import { CreateSpaceDialog } from "@/features/spaces/create-space-dialog";
 import { PHONE_SCREEN_QUERY, useTouchTablet } from "@/lib/hooks/use-media-match";
 import { cn } from "@/lib/utils";
@@ -212,6 +213,8 @@ export function AppShellFrame({
               {/* Under the top bar; a page with its own header shows its own
               under that header, and this one gives way. */}
               <ConnectionBanner className="phone:group-has-[[data-own-phone-header]]/shell:hidden group-has-[[data-own-mobile-header]]/shell:hidden" />
+              {/* The organisation's operational messages, on every page above its content. */}
+              <OperationalMessagesBanner className="shrink-0" />
               <AnimatedLayoutScope containerRef={mainRef}>{children}</AnimatedLayoutScope>
             </main>
           </div>

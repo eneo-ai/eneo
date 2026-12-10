@@ -1,0 +1,114 @@
+# Operational Messages
+
+import { Callout } from "nextra/components";
+
+Operational messages are banners in Eneo that tell people about disruptions and
+planned maintenance. A message goes to the whole organisation, or only to the
+people who use one space, assistant or model, so a problem with one service
+reaches the people it affects and nobody else.
+
+<Callout type="info">
+  **TL;DR:** Under **Administration › Operational messages**, add a message,
+  choose who sees it, choose **Info** or **Warning**, and set when it shows.
+  Space administrators can post messages for their own space from the space's
+  settings. A change shows on the user's next page load.
+</Callout>
+
+## Who sees a message
+
+Each message has a target. It decides where the message shows:
+
+| Target             | Shows to                                                                | Example                                                                |
+| ------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Whole organisation | every signed-in user, at the top of Eneo                                | "We upgrade Eneo on 13 December from 08:00 to 12:30."                  |
+| A space            | people chatting with any assistant in that space                        | "The assistants in Building permits are being updated this afternoon." |
+| An assistant       | people chatting with that assistant                                     | "The assistant cannot reach the building permits register right now."  |
+| A model            | people chatting with an assistant that runs on that model, nowhere else | "Our local Llama model answers slowly. We are working on it."          |
+
+A message for the whole organisation shows above the page content on every page
+after sign-in. A message for a space, assistant or model shows above the
+conversation when someone chats with an assistant it applies to.
+
+Several messages can show at once, warnings first and then the newest. An
+assistant can show an organisation-wide message and a warning about its model at
+the same time.
+
+Users cannot close a message. It goes away when it ends or when someone removes
+it. Eneo shows the text as plain text: links and formatting do not work.
+Messages do not show on the login page, and they belong to one organisation:
+other organisations in the same Eneo installation do not see them.
+
+### Public assistants
+
+Visitors to a public or embedded assistant (a widget) are not members of the
+organisation, so a message shows to them only when **Show in public
+assistants** is turned on. It is on by default for a message that targets one
+assistant, and off for every other target. A widget shows the messages for the
+whole organisation and for its own assistant, its space and its model that have
+this setting turned on.
+
+## Add a message as an administrator
+
+You need the **Admin** permission.
+
+1. Go to **Administration › Operational messages** and add a message.
+2. Write the text (at most 1,000 characters).
+3. Under **Show to**, choose **Everyone in the organisation**, or **People using
+   a model** and the model.
+4. Choose the severity: **Info** for news, **Warning** for a disruption or
+   planned downtime.
+5. Set the start. It is _now_ by default. A start in the future schedules the
+   message.
+6. Set the end, or turn on **No end**. A message with no end shows until someone
+   removes it.
+7. Choose whether it also shows in public assistants.
+
+The page has two tabs, each with the number of active messages:
+
+- **Whole organisation**: the messages everyone sees.
+- **Targeted messages**: the messages for a model, and every message posted
+  from a space, with its target and who posted it.
+
+The list shows each message's status: **Scheduled** (start is in the future),
+**Active** or **Ended**. You can edit or remove any message, including those
+posted from a space. The target of a message posted from a space can only be
+changed from that space. Ended messages stay in the list until someone removes
+them.
+
+## Add a message for a space
+
+Space administrators manage the messages for their space under the space's
+**Settings › Operational messages**. A message there targets **Everyone using
+this space** or **People using one assistant** in the space. It cannot target
+the whole organisation or a model, because both reach people outside the space.
+
+A space administrator sees and manages only the messages for their own space.
+Removing the space or the assistant also removes its messages.
+
+## Audit
+
+Creating, changing and removing a message is recorded in the audit log as
+`operational_message_created`, `operational_message_updated` and
+`operational_message_deleted`, in the **Admin actions** category, also when a
+space administrator does it. The record holds the text, severity, start, end,
+target and whether the message shows in public assistants; a change also lists
+the old and new values.
+
+## For developers
+
+- `GET /api/v1/operational-messages/active/` returns the messages for the whole
+  organisation. With `?assistant_id=` it returns only the messages that target
+  that assistant, its space or its model. Both need a browser session.
+- Administrators manage every message through
+  `/api/v1/admin/operational-messages/` (list, create, replace, delete), which
+  also accepts an admin API key. Set `scope_type` (`organisation`, `space`,
+  `assistant` or `model`), `scope_id` for every target but the organisation,
+  and `show_in_public`.
+- Space administrators manage their space's messages through
+  `/api/v1/spaces/{space_id}/operational-messages/`, with `scope_type` `space`
+  or `assistant`.
+- A widget's public configuration, `GET /api/v1/widgets/{public_id}/config/`,
+  includes the messages marked for public assistants in
+  `operational_messages`.
+
+Times are stored in UTC; send them with a time zone.

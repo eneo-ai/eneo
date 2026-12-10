@@ -151,6 +151,7 @@ it("opens on a phone with an index of the sections, as the assistant editor does
   expect(rows.map((row) => row.getAttribute("href"))).toEqual([
     "/?section=general",
     "/?section=security",
+    "/?section=operational-messages",
     "/?section=models",
     "/?section=tools",
     "/?section=capabilities",

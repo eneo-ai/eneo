@@ -602,3 +602,37 @@ describe("WidgetChat", () => {
     });
   });
 });
+
+it("shows the widget's operational messages above the conversation", async () => {
+  const { client } = fakeClient();
+  renderChat(
+    config({
+      operational_messages: [
+        {
+          id: "om-1",
+          message: "Tjänsten underhålls i kväll.",
+          severity: "warning",
+          starts_at: "2026-11-18T04:00:00Z",
+          ends_at: null
+        },
+        {
+          id: "om-2",
+          message: "Nya öppettider.",
+          severity: "info",
+          starts_at: "2026-11-18T04:00:00Z",
+          ends_at: null
+        }
+      ]
+    }),
+    client
+  );
+
+  expect(shownAlerts().join(" ")).toContain("Tjänsten underhålls i kväll.");
+  const status = screen
+    .getAllByRole("status")
+    .find((region) => region.textContent?.includes("Nya öppettider."));
+  expect(status?.textContent).toContain("Info");
+  // Between the header and the conversation.
+  const main = screen.getByRole("main", { name: "Kaffehjälpen" });
+  expect(status!.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

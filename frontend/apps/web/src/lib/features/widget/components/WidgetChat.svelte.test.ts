@@ -381,6 +381,23 @@ describe("WidgetChat", () => {
     await expect.element(composer()).toHaveFocus();
   });
 
+  test("shows the operational messages the configuration carries, a warning as an alert", async () => {
+    renderApp({
+      operational_messages: [
+        {
+          id: "message-1",
+          message: "Bygglovsregistret svarar inte just nu.",
+          severity: "warning",
+          starts_at: "2026-11-30T08:00:00Z",
+          ends_at: null
+        }
+      ]
+    });
+    await expect
+      .element(page.getByRole("alert").filter({ hasText: "Bygglovsregistret svarar inte" }))
+      .toBeVisible();
+  });
+
   test("offers no toggle for a description that fits on two lines", async () => {
     renderApp();
     await expect.element(composer()).toBeVisible();

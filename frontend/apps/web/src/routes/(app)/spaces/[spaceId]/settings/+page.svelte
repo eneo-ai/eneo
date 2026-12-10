@@ -28,6 +28,7 @@
   import IconUpload from "$lib/features/icons/IconUpload.svelte";
   import { createIconEditor } from "$lib/features/icons/createIconEditor.svelte";
   import ApiKeysSettingsSection from "$lib/features/api-keys/ApiKeysSettingsSection.svelte";
+  import SpaceOperationalMessagesSection from "$lib/features/operational-messages/components/SpaceOperationalMessagesSection.svelte";
   import { fade } from "svelte/transition";
   import { untrack } from "svelte";
 
@@ -251,6 +252,24 @@
               scopeType="space"
               scopeId={$currentSpace.id}
               scopeName={$currentSpace.name}
+            />
+          </Settings.Row>
+        </Settings.Group>
+      {/if}
+
+      {#if !isOrgSpace && !$currentSpace.personal && $currentSpace.permissions?.includes("edit")}
+        <Settings.Group title={m.operational_messages()}>
+          <Settings.Row
+            title={m.operational_messages()}
+            description={m.operational_messages_space_intro()}
+            fullWidth
+          >
+            <SpaceOperationalMessagesSection
+              spaceId={$currentSpace.id}
+              assistants={$currentSpace.applications.assistants.map((assistant) => ({
+                id: assistant.id,
+                name: assistant.name
+              }))}
             />
           </Settings.Row>
         </Settings.Group>

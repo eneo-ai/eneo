@@ -901,6 +901,23 @@
       inset: -10px;
     }
   }
+  /* DateTimeInput's date segment has the same toggle (the operational messages' start and end). */
+  .astryx-date-time-input-date-segment > button:has(> .astryx-date-time-input-toggle-icon) {
+    min-inline-size: 24px;
+    min-block-size: 24px;
+    margin: -4px;
+  }
+  @media (pointer: coarse) {
+    .astryx-date-time-input-date-segment > button:has(> .astryx-date-time-input-toggle-icon) {
+      position: relative;
+    }
+    .astryx-date-time-input-date-segment
+      > button:has(> .astryx-date-time-input-toggle-icon)::after {
+      content: "";
+      position: absolute;
+      inset: -10px;
+    }
+  }
   /* DateRangeInput's toggle is built the same way (the audit log's period filter). */
   .astryx-date-range-input > button:has(> .astryx-date-range-input-toggle-icon) {
     min-inline-size: 24px;

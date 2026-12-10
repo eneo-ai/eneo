@@ -7687,6 +7687,122 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/operational-messages/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Operational Messages
+     * @description List all operational messages of the organisation, newest start first.
+     */
+    get: operations["list_operational_messages_api_v1_admin_operational_messages__get"];
+    put?: never;
+    /**
+     * Create Operational Message
+     * @description Create an operational message. Leave ends_at empty for a message with no end.
+     */
+    post: operations["create_operational_message_api_v1_admin_operational_messages__post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/admin/operational-messages/{id}/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update Operational Message
+     * @description Replace an operational message.
+     */
+    put: operations["update_operational_message_api_v1_admin_operational_messages__id___put"];
+    post?: never;
+    /**
+     * Delete Operational Message
+     * @description Delete an operational message. It stops showing at once.
+     */
+    delete: operations["delete_operational_message_api_v1_admin_operational_messages__id___delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/operational-messages/active/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Active Operational Messages
+     * @description List the operational messages that show to users now: warnings first, then the newest. Without assistant_id, the messages for the whole organisation. With it, only the messages that target that assistant, its space or its model.
+     */
+    get: operations["list_active_operational_messages_api_v1_operational_messages_active__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/spaces/{space_id}/operational-messages/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Space Operational Messages
+     * @description List the operational messages for the space and its assistants.
+     */
+    get: operations["list_space_operational_messages_api_v1_spaces__space_id__operational_messages__get"];
+    put?: never;
+    /**
+     * Create Space Operational Message
+     * @description Create an operational message for the space or one of its assistants.
+     */
+    post: operations["create_space_operational_message_api_v1_spaces__space_id__operational_messages__post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/spaces/{space_id}/operational-messages/{id}/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update Space Operational Message
+     * @description Replace an operational message for the space or one of its assistants.
+     */
+    put: operations["update_space_operational_message_api_v1_spaces__space_id__operational_messages__id___put"];
+    post?: never;
+    /**
+     * Delete Space Operational Message
+     * @description Delete an operational message for the space. It stops showing at once.
+     */
+    delete: operations["delete_space_operational_message_api_v1_spaces__space_id__operational_messages__id___delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/governance-policy/": {
     parameters: {
       query?: never;
@@ -10339,6 +10455,9 @@ export interface components {
       | "prompt_library_entry_created"
       | "prompt_library_entry_updated"
       | "prompt_library_entry_deleted"
+      | "operational_message_created"
+      | "operational_message_updated"
+      | "operational_message_deleted"
       | "module_added"
       | "module_set_replaced"
       | "module_added_to_tenant"
@@ -15435,6 +15554,7 @@ export interface components {
       | "tenant_settings"
       | "governance_policy"
       | "prompt_library_entry"
+      | "operational_message"
       | "credential"
       | "federation_config"
       | "api_key"
@@ -18856,6 +18976,128 @@ export interface components {
       /** Expected Previous Revision */
       expected_previous_revision: number;
     };
+    /**
+     * OperationalMessageAdmin
+     * @description Admin view: every field, and the status at the time of the request.
+     */
+    OperationalMessageAdmin: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Message */
+      message: string;
+      severity: components["schemas"]["OperationalMessageSeverity"];
+      /**
+       * Starts At
+       * Format: date-time
+       */
+      starts_at: string;
+      /** Ends At */
+      ends_at: string | null;
+      status: components["schemas"]["OperationalMessageStatus"];
+      scope_type: components["schemas"]["OperationalMessageScope"];
+      /** Scope Id */
+      scope_id: string | null;
+      /**
+       * Scope Name
+       * @description The name of the space, assistant or model the message targets.
+       */
+      scope_name: string | null;
+      /**
+       * Space Id
+       * @description The space of a space or assistant target, for linking to it.
+       */
+      space_id: string | null;
+      /** Show In Public */
+      show_in_public: boolean;
+      /**
+       * Created By
+       * @description The email of whoever created the message, if they still exist.
+       */
+      created_by: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /**
+     * OperationalMessageBanner
+     * @description What a user's banner needs, and nothing more.
+     */
+    OperationalMessageBanner: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Message */
+      message: string;
+      severity: components["schemas"]["OperationalMessageSeverity"];
+      /**
+       * Starts At
+       * Format: date-time
+       */
+      starts_at: string;
+      /** Ends At */
+      ends_at: string | null;
+    };
+    /**
+     * OperationalMessageScope
+     * @description Where a message shows.
+     * @enum {string}
+     */
+    OperationalMessageScope: "organisation" | "space" | "assistant" | "model";
+    /**
+     * OperationalMessageSeverity
+     * @enum {string}
+     */
+    OperationalMessageSeverity: "info" | "warning";
+    /**
+     * OperationalMessageStatus
+     * @enum {string}
+     */
+    OperationalMessageStatus: "scheduled" | "active" | "ended";
+    /**
+     * OperationalMessageWrite
+     * @description Create or replace a message. ``ends_at`` null means "no end".
+     */
+    OperationalMessageWrite: {
+      /** Message */
+      message: string;
+      /** @default info */
+      severity?: components["schemas"]["OperationalMessageSeverity"];
+      /**
+       * Starts At
+       * Format: date-time
+       */
+      starts_at: string;
+      /** Ends At */
+      ends_at?: string | null;
+      /**
+       * @description Where the message shows: to everyone in the organisation, or only where one space, assistant or model is used.
+       * @default organisation
+       */
+      scope_type?: components["schemas"]["OperationalMessageScope"];
+      /**
+       * Scope Id
+       * @description The space, assistant or completion model the message targets. Leave empty for the organisation.
+       */
+      scope_id?: string | null;
+      /**
+       * Show In Public
+       * @description Also show the message in public and embedded widgets, whose visitors are not members of the organisation.
+       * @default false
+       */
+      show_in_public?: boolean;
+    };
     /** OrganizationSkillPublic */
     OrganizationSkillPublic: {
       /**
@@ -19549,6 +19791,32 @@ export interface components {
        * @description List of items returned in the response
        */
       items: components["schemas"]["ModuleInstallation"][];
+      /**
+       * Count
+       * @description Number of items returned in the response
+       */
+      readonly count: number;
+    };
+    /** PaginatedResponse[OperationalMessageAdmin] */
+    PaginatedResponse_OperationalMessageAdmin_: {
+      /**
+       * Items
+       * @description List of items returned in the response
+       */
+      items: components["schemas"]["OperationalMessageAdmin"][];
+      /**
+       * Count
+       * @description Number of items returned in the response
+       */
+      readonly count: number;
+    };
+    /** PaginatedResponse[OperationalMessageBanner] */
+    PaginatedResponse_OperationalMessageBanner_: {
+      /**
+       * Items
+       * @description List of items returned in the response
+       */
+      items: components["schemas"]["OperationalMessageBanner"][];
       /**
        * Count
        * @description Number of items returned in the response
@@ -26867,6 +27135,11 @@ export interface components {
        * @description CSP host sources the embed page may be framed by. Mirrors the frame-ancestors response header, which is public anyway.
        */
       frame_ancestors: string[];
+      /**
+       * Operational Messages
+       * @description Active operational messages marked for public assistants, for the organisation or this widget's assistant: warnings first.
+       */
+      operational_messages?: components["schemas"]["OperationalMessageBanner"][];
     };
     /**
      * WidgetStatus
@@ -54970,6 +55243,457 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["PaginatedResponse_PromptLibraryVersionPublic_"];
         };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_operational_messages_api_v1_admin_operational_messages__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PaginatedResponse_OperationalMessageAdmin_"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+    };
+  };
+  create_operational_message_api_v1_admin_operational_messages__post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OperationalMessageWrite"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OperationalMessageAdmin"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_operational_message_api_v1_admin_operational_messages__id___put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OperationalMessageWrite"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OperationalMessageAdmin"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_operational_message_api_v1_admin_operational_messages__id___delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_active_operational_messages_api_v1_operational_messages_active__get: {
+    parameters: {
+      query?: {
+        assistant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PaginatedResponse_OperationalMessageBanner_"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_space_operational_messages_api_v1_spaces__space_id__operational_messages__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        space_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PaginatedResponse_OperationalMessageAdmin_"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_space_operational_message_api_v1_spaces__space_id__operational_messages__post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        space_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OperationalMessageWrite"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OperationalMessageAdmin"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_space_operational_message_api_v1_spaces__space_id__operational_messages__id___put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        space_id: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OperationalMessageWrite"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OperationalMessageAdmin"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_space_operational_message_api_v1_spaces__space_id__operational_messages__id___delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        space_id: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Forbidden */
       403: {

@@ -189,6 +189,18 @@ const ACTION_MESSAGES = {
     name: m.audit_action_prompt_library_entry_deleted,
     description: m.audit_action_prompt_library_entry_deleted_description
   },
+  operational_message_created: {
+    name: m.audit_action_operational_message_created,
+    description: m.audit_action_operational_message_created_description
+  },
+  operational_message_updated: {
+    name: m.audit_action_operational_message_updated,
+    description: m.audit_action_operational_message_updated_description
+  },
+  operational_message_deleted: {
+    name: m.audit_action_operational_message_deleted,
+    description: m.audit_action_operational_message_deleted_description
+  },
   scim_user_provisioned: {
     name: m.audit_action_scim_user_provisioned,
     description: m.audit_action_scim_user_provisioned_description

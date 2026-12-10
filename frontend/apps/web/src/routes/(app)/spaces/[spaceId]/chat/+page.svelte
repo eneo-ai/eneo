@@ -4,6 +4,7 @@
   import { getAppContext } from "$lib/core/AppContext.js";
   import { initChatService } from "$lib/features/chat/ChatService.svelte";
   import ConversationView from "$lib/features/chat/components/conversation/ConversationView.svelte";
+  import AssistantOperationalMessages from "$lib/features/operational-messages/components/AssistantOperationalMessages.svelte";
   import HistoryTable from "$lib/features/chat/components/history/HistoryTable.svelte";
   import AssistantSwitcher from "$lib/features/chat/components/switcher/AssistantSwitcher.svelte";
   import { getChatQueryParams } from "$lib/features/chat/getChatQueryParams.js";
@@ -174,12 +175,17 @@
 
         <Page.Main>
           <Page.Tab id="chat">
-            <ConversationView
-              onNewConversation={startNewConversation}
-              children={chat.partner.type === "default-assistant"
-                ? defaultAssistantWelcomeMessage
-                : undefined}
-            ></ConversationView>
+            <div class="flex h-full min-h-0 flex-col">
+              <AssistantOperationalMessages assistantId={chat.partner.id} />
+              <div class="min-h-0 flex-1">
+                <ConversationView
+                  onNewConversation={startNewConversation}
+                  children={chat.partner.type === "default-assistant"
+                    ? defaultAssistantWelcomeMessage
+                    : undefined}
+                ></ConversationView>
+              </div>
+            </div>
           </Page.Tab>
 
           <Page.Tab id="history">

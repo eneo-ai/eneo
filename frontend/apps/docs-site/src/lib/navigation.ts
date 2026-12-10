@@ -26,6 +26,7 @@ const swedishTitles: Readonly<Record<string, string>> = {
   "/guides/audit-logging": "Granskningsloggning",
   "/guides/data-retention": "Gallring",
   "/guides/skills": "Färdigheter",
+  "/guides/operational-messages": "Driftmeddelanden",
   "/guides/ai-providers": "Konfigurera AI-leverantörer",
   "/guides/mcp-servers": "MCP-servrar",
   "/guides/capabilities": "Webbsökning och bildgenerering",

@@ -299,6 +299,12 @@ from eneo.modules.module_installation_service import ModuleInstallationService
 from eneo.modules.module_repo import ModuleRepository
 from eneo.object_content.content_service import ObjectContentService
 from eneo.object_content.runtime import object_content_runtime
+from eneo.operational_messages.operational_message_repo import (
+    OperationalMessageRepository,
+)
+from eneo.operational_messages.operational_message_service import (
+    OperationalMessageService,
+)
 from eneo.prompt_library.application.prompt_library_service import (
     PromptLibraryService,
 )
@@ -689,6 +695,9 @@ class Container(containers.DeclarativeContainer):
     )
     settings_repo = providers.Factory(SettingsRepository, session=session)
     whats_new_repo = providers.Factory(WhatsNewRepository, session=session)
+    operational_message_repo = providers.Factory(
+        OperationalMessageRepository, session=session
+    )
     prompt_repo = providers.Factory(
         PromptRepository, session=session, factory=prompt_factory
     )
@@ -1218,6 +1227,12 @@ class Container(containers.DeclarativeContainer):
         WhatsNewService,
         user=user,
         repo=whats_new_repo,
+    )
+    operational_message_service = providers.Factory(
+        OperationalMessageService,
+        user=user,
+        repo=operational_message_repo,
+        space_service=space_service,
     )
     role_service = providers.Factory(
         RolesService, user=user, repo=role_repo, user_repo=user_repo

@@ -56,6 +56,7 @@ export const ROUTES: Record<string, Entry> = {
   },
   "/admin/models": open("/admin/models"),
   "/admin/modules": open("/admin/modules"),
+  "/admin/operational-messages": open("/admin/operational-messages"),
   "/admin/personal-assistant": open("/admin/personal-assistant"),
   "/admin/prompt-library": open("/admin/prompt-library"),
   "/admin/roles": open("/admin/roles"),

@@ -63,9 +63,23 @@ export const load = async (event) => {
     eneo.limits.list(),
     eneo.settings.get(),
     // Non-essential: an older backend during a rolling deploy must not block the app.
-    eneo.whatsNew.getState().catch(() => null)
+    eneo.whatsNew.getState().catch(() => null),
+    // Non-essential too: without them the app shows no operational messages.
+    eneo.client
+      .fetch("/api/v1/operational-messages/active/", { method: "get", params: {} })
+      .then((response) => response.items ?? [])
+      .catch(() => [])
   ]);
-  const [userInfo, user, tenant, backendVersion, limits, settings, whatsNewState] = loaded;
+  const [
+    userInfo,
+    user,
+    tenant,
+    backendVersion,
+    limits,
+    settings,
+    whatsNewState,
+    operationalMessages
+  ] = loaded;
   if (user.password_status?.change_required) {
     redirect(302, passwordChangeUrl(event.url));
   }
@@ -98,6 +112,7 @@ export const load = async (event) => {
     whatsNewVersion: versions.frontend,
     whatsNewSeenVersion: whatsNewState ? whatsNewState.seen_version : undefined,
     whatsNewAnnouncedVersion: whatsNewState ? whatsNewState.announced_version : undefined,
+    operationalMessages,
     featureFlags,
     environment
   };

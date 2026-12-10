@@ -303,6 +303,24 @@
             "en": "An assistant with the Ask a file function can take the pictures out of an attached PDF, Word or PowerPoint file and place them in a new document, for example when moving content into your organisation's template. Charts and diagrams drawn as vector graphics cannot be taken out.",
             "sv": "En assistent med funktionen Fråga fil kan ta ut bilderna ur en bifogad PDF-, Word- eller PowerPoint-fil och placera dem i ett nytt dokument, till exempel när innehåll flyttas till organisationens mall. Diagram och figurer som är ritade som vektorgrafik kan inte tas ut."
           }
+        },
+        {
+          "id": "operational-messages",
+          "type": "new",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Tell people about disruptions where they notice them",
+            "sv": "Berätta om driftstörningar där de märks"
+          },
+          "body": {
+            "en": "Under Administration › Operational messages, you add a message about a disruption or planned maintenance for the whole organisation, or only for the people who use one model. Space administrators post messages for their space or one of its assistants in the space's settings. A message can also show in public assistants.",
+            "sv": "Under Administration › Driftmeddelanden lägger du till ett meddelande om en driftstörning eller ett planerat underhåll, för hela organisationen eller bara för dem som använder en viss modell. Ytadministratörer lägger ut meddelanden för sin yta eller en av dess assistenter under ytans inställningar. Ett meddelande kan också visas i publika assistenter."
+          },
+          "showMe": {
+            "href": "/admin/operational-messages",
+            "anchor": "operational-messages"
+          }
         }
       ]
     },

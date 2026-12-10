@@ -532,7 +532,12 @@ describe("DesktopSideNav (admin)", () => {
       within(within(navigation).getByRole("group", { name }))
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"));
-    expect(hrefsIn("Uppföljning")).toEqual(["/admin", "/admin/insights", "/admin/usage"]);
+    expect(hrefsIn("Uppföljning")).toEqual([
+      "/admin",
+      "/admin/insights",
+      "/admin/usage",
+      "/admin/operational-messages"
+    ]);
     expect(hrefsIn("Styrning")).toEqual([
       "/admin/personal-assistant",
       "/admin/prompt-library",

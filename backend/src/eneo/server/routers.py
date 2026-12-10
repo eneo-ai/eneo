@@ -99,6 +99,15 @@ from eneo.object_content.deployment_policy_router import (
 from eneo.object_content.object_store_connection_router import (
     router as object_store_connection_router,
 )
+from eneo.operational_messages.operational_message_router import (
+    admin_router as operational_messages_admin_router,
+)
+from eneo.operational_messages.operational_message_router import (
+    router as operational_messages_router,
+)
+from eneo.operational_messages.operational_message_router import (
+    space_router as operational_messages_space_router,
+)
 from eneo.prompt_library.presentation.prompt_library_router import (
     router as prompt_library_router,
 )
@@ -658,6 +667,30 @@ router.include_router(
     prefix="/admin/prompt-library",
     tags=["admin", "prompt-library"],
     dependencies=TENANT_ADMIN_API_KEY_GUARDS,
+)
+router.include_router(
+    operational_messages_admin_router,
+    prefix="/admin/operational-messages",
+    tags=["admin", "operational-messages"],
+    dependencies=TENANT_ADMIN_API_KEY_GUARDS,
+)
+# The banner is app UI, so API keys (user-owned or service) are rejected.
+router.include_router(
+    operational_messages_router,
+    prefix="/operational-messages",
+    tags=["operational-messages"],
+)
+# Space admins manage their space's messages in the app; no API keys either.
+router.include_router(
+    operational_messages_space_router,
+    prefix="/spaces",
+    tags=["spaces", "operational-messages"],
+    dependencies=[
+        Depends(require_resource_permission_for_method("spaces")),
+        Depends(
+            require_api_key_scope_check(resource_type="space", path_param="space_id")
+        ),
+    ],
 )
 router.include_router(
     governance_policy_router,

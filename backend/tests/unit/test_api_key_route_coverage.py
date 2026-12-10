@@ -164,6 +164,7 @@ INTENTIONALLY_UNGUARDED = {
     "/document-templates": "Document template library is tenant-admin infrastructure with admin scope + admin key guards; the signed runtime download and the read-only name listing are authenticated per route",
     "/skills": "Skill catalogue and organisation lifecycle endpoints require session authentication; service-layer actor and tenant checks authorize reads, bindings, and admin-only publication",
     "/whats-new": "Per-user What's new read state; session-only (Authentication.SESSION) and scoped to the caller's own row",
+    "/operational-messages": "Active banner list for the caller's own organisation; session-only (Authentication.SESSION), read-only",
     "/auth": "Public federation/auth endpoints — no user auth required",
     "/api-docs": "Public API documentation endpoint",
     "/group-chats": "Retired group chat API: every route answers 410 Gone for signed-in users (Authentication.USER) and touches no resource",

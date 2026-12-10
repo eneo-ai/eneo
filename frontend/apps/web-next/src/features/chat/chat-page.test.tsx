@@ -107,6 +107,23 @@ const api = vi.hoisted(() => ({
           response: new Response()
         };
       }
+      if (path === "/api/v1/operational-messages/active/") {
+        return {
+          data: {
+            items: [
+              {
+                id: "om-1",
+                message: "Modellen svarar långsamt.",
+                severity: "warning",
+                starts_at: "2026-11-18T04:00:00Z",
+                ends_at: null
+              }
+            ],
+            count: 1
+          },
+          response: new Response()
+        };
+      }
       if (path === "/api/v1/analysis/conversation-insights/") {
         return {
           data: {
@@ -706,4 +723,16 @@ describe("ChatPage while an answer streams", () => {
     expect(composer().value).toBe("Vilken gräns gäller?");
     await waitFor(() => expect(document.activeElement).toBe(composer()));
   });
+});
+
+it("shows the operational messages for the assistant above the conversation", async () => {
+  renderPage(null);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Varning");
+  expect(alert.textContent).toContain("Modellen svarar långsamt.");
+  expect(api.GET).toHaveBeenCalledWith("/api/v1/operational-messages/active/", {
+    params: { query: { assistant_id: "assistant-1" } }
+  });
+  expect(document.getElementById(CHAT_PANEL_IDS.chat)!.contains(alert)).toBe(true);
 });

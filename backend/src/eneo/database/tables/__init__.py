@@ -38,6 +38,7 @@ _TABLE_MODULES = (
     "eneo.database.tables.object_content_policy_table",
     "eneo.database.tables.object_store_binding_table",
     "eneo.database.tables.object_store_connection_table",
+    "eneo.database.tables.operational_messages_table",
     "eneo.database.tables.prompt_library_table",
     "eneo.database.tables.prompts_table",
     "eneo.database.tables.questions_table",

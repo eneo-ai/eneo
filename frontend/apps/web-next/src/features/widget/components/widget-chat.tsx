@@ -36,6 +36,7 @@ import { WidgetFeedback } from "./widget-feedback";
 import { WidgetMessage } from "./widget-message";
 import { WidgetPersonaByline } from "./widget-persona-byline";
 import { WidgetQuestionBubble } from "./widget-question-bubble";
+import { OperationalMessageBanners } from "@/features/operational-messages/operational-message-banners";
 
 type Scheme = "light" | "dark" | "auto";
 
@@ -556,6 +557,9 @@ export function WidgetChat({
           )}
         </div>
       </header>
+
+      {/* The organisation's messages for public visitors (outages, maintenance), above the chat. */}
+      <OperationalMessageBanners messages={config.operational_messages} className="shrink-0" />
 
       {/* The conversation is the page's main landmark; header and footer frame it. */}
       <main

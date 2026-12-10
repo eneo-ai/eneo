@@ -18,6 +18,7 @@
   import Landmark from "@lucide/svelte/icons/landmark";
   import LayoutTemplate from "@lucide/svelte/icons/layout-template";
   import LogIn from "@lucide/svelte/icons/log-in";
+  import Megaphone from "@lucide/svelte/icons/megaphone";
   import Lightbulb from "@lucide/svelte/icons/lightbulb";
   import MessageSquareText from "@lucide/svelte/icons/message-square-text";
   import Plug from "@lucide/svelte/icons/plug";
@@ -83,7 +84,8 @@
           ? [navItem("/admin/modules", Boxes, m.module_admin_title())]
           : []),
         navItem("/admin/storage", HardDrive, m.storage_settings_nav()),
-        navItem("/admin/widgets", MessageSquareCode, m.widget_admin_nav())
+        navItem("/admin/widgets", MessageSquareCode, m.widget_admin_nav()),
+        navItem("/admin/operational-messages", Megaphone, m.operational_messages())
       ]
     },
     {

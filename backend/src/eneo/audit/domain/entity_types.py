@@ -15,6 +15,7 @@ class EntityType(str, Enum):
     TENANT_SETTINGS = "tenant_settings"
     GOVERNANCE_POLICY = "governance_policy"
     PROMPT_LIBRARY_ENTRY = "prompt_library_entry"
+    OPERATIONAL_MESSAGE = "operational_message"
     CREDENTIAL = "credential"
     FEDERATION_CONFIG = "federation_config"
     API_KEY = "api_key"

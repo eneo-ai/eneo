@@ -31,6 +31,7 @@ GET /api/v1/admin/modules/
 GET /api/v1/admin/object-content-inventory
 GET /api/v1/admin/object-content-moves
 GET /api/v1/admin/object-store-connection
+GET /api/v1/admin/operational-messages/
 GET /api/v1/admin/password-policy
 GET /api/v1/admin/predefined-roles/
 GET /api/v1/admin/prompt-library/
@@ -139,6 +140,7 @@ GET /api/v1/mcp-servers/settings/
 GET /api/v1/mcp-servers/{id}/
 GET /api/v1/mcp-servers/{id}/tools/
 GET /api/v1/mcp-servers/{id}/tools/{tool_id}/view/
+GET /api/v1/operational-messages/active/
 GET /api/v1/prompts/{id}/
 GET /api/v1/rerank-models/
 GET /api/v1/roles/
@@ -171,6 +173,7 @@ GET /api/v1/spaces/{id}/knowledge/integrations/{integration_knowledge_id}/docume
 GET /api/v1/spaces/{id}/security_classification/{security_classification_id}/impact-analysis/
 GET /api/v1/spaces/{space_id}/apps/{app_id}/skills/
 GET /api/v1/spaces/{space_id}/assistants/{assistant_id}/skills/
+GET /api/v1/spaces/{space_id}/operational-messages/
 GET /api/v1/spaces/{space_id}/skills/
 GET /api/v1/spaces/{space_id}/skills/{skill_id}/
 GET /api/v1/spaces/{space_id}/skills/{skill_id}/revisions/
