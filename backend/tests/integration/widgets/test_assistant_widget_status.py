@@ -1,9 +1,14 @@
 """Assistant editors learn that a widget publishes the assistant, and nothing more."""
 
-from uuid import uuid4
+from dataclasses import dataclass
+from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 
+from eneo.database.database import sessionmanager
+from eneo.database.tables.ai_models_table import CompletionModels
+from eneo.database.tables.assistant_table import Assistants
 from eneo.main.models import ModelId
 from eneo.roles.permissions import Permission
 from eneo.roles.role import RoleCreate
@@ -66,6 +71,7 @@ async def test_a_space_editor_without_widget_access_sees_the_widget_publishes_th
     resp = await _status(client, editor_token, assistant_id)
     assert resp.status_code == 200, resp.text
     assert resp.json() == {
+        "widget_exposure": "active",
         "serves_active_widget": True,
         "exposed_on_publication": False,
     }
@@ -76,6 +82,7 @@ async def test_a_space_editor_without_widget_access_sees_the_widget_publishes_th
     assert resp.status_code == 200, resp.text
     resp = await _status(client, editor_token, assistant_id)
     assert resp.json() == {
+        "widget_exposure": "none",
         "serves_active_widget": False,
         "exposed_on_publication": False,
     }
@@ -94,6 +101,7 @@ async def test_only_an_active_widget_of_this_assistant_counts(
     neighbour = resp.json()["id"]
     resp = await _status(client, admin_token, neighbour)
     assert resp.json() == {
+        "widget_exposure": "none",
         "serves_active_widget": False,
         "exposed_on_publication": False,
     }
@@ -106,6 +114,7 @@ async def test_only_an_active_widget_of_this_assistant_counts(
     assert resp.status_code == 201, resp.text
     resp = await _status(client, admin_token, neighbour)
     assert resp.json() == {
+        "widget_exposure": "none",
         "serves_active_widget": False,
         "exposed_on_publication": False,
     }
@@ -116,6 +125,7 @@ async def test_only_an_active_widget_of_this_assistant_counts(
     assert resp.status_code == 200, resp.text
     resp = await _status(client, admin_token, active_widget["target_id"])
     assert resp.json() == {
+        "widget_exposure": "none",
         "serves_active_widget": False,
         "exposed_on_publication": False,
     }
@@ -132,15 +142,32 @@ async def test_someone_who_cannot_read_the_assistant_learns_nothing(
     assert "serves_active_widget" not in resp.text
 
 
-@pytest.mark.integration
-@pytest.mark.asyncio
-async def test_two_widgets_warn_the_specialist_and_its_collection_until_both_pause(
-    client, db_container, admin_token, active_widget
-):
-    """The editor can see exposure without being able to administer either widget."""
+@dataclass(frozen=True)
+class SharedWidgetPackage:
+    editor_token: str
+    child: str
+    ready: str
+    collection: str
+    widgets: tuple[str, str]
+
+
+@pytest.fixture
+async def shared_package(client, db_container, admin_token, active_widget):
     space = active_widget["space_id"]
     headers = _auth(admin_token)
     apps = f"/api/v1/spaces/{space}/applications/assistants/"
+    async with sessionmanager.session() as db, db.begin():
+        await db.execute(
+            sa.update(CompletionModels)
+            .where(
+                CompletionModels.id
+                == sa.select(Assistants.completion_model_id)
+                .where(Assistants.id == UUID(active_widget["target_id"]))
+                .scalar_subquery()
+            )
+            .values(supports_tool_calling=True)
+        )
+
     child = (
         await client.post(apps, json={"name": "Policy specialist"}, headers=headers)
     ).json()["id"]
@@ -220,30 +247,107 @@ async def test_two_widgets_warn_the_specialist_and_its_collection_until_both_pau
         await client.get(f"/api/v1/spaces/{space}/widgets/", headers=_auth(editor))
     ).status_code == 403
 
-    async def assert_exposure(active, on_publication):
-        assert (await _status(client, editor, child)).json() == {
-            "serves_active_widget": active,
-            "exposed_on_publication": on_publication,
-        }
-        detail = await client.get(
-            f"/api/v1/groups/{collection}/", headers=_auth(editor)
-        )
-        assert detail.status_code == 200, detail.text
-        assert detail.json()["serves_active_widget"] is active
-        assert detail.json()["exposed_on_publication"] is on_publication
+    return SharedWidgetPackage(
+        editor, child, ready, collection, (active_widget["id"], second["id"])
+    )
 
-    await assert_exposure(False, True)
+
+async def assert_exposure(client, package, specialist_state, collection_state=None):
+    collection_state = collection_state or specialist_state
+    response = await _status(client, package.editor_token, package.child)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "widget_exposure": specialist_state,
+        "serves_active_widget": specialist_state == "active",
+        "exposed_on_publication": specialist_state == "on_publication",
+    }
+    detail = await client.get(
+        f"/api/v1/groups/{package.collection}/", headers=_auth(package.editor_token)
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["widget_exposure"] == collection_state
+    assert detail.json()["serves_active_widget"] is (collection_state == "active")
+    assert detail.json()["exposed_on_publication"] is (
+        collection_state == "on_publication"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_editor_sees_exposure_until_both_widgets_pause(
+    client, admin_token, shared_package
+):
+    headers = _auth(admin_token)
+    await assert_exposure(client, shared_package, "on_publication")
     for publish in (True, False, True):
         response = await client.post(
-            f"/api/v1/assistants/{child}/publish/",
+            f"/api/v1/assistants/{shared_package.child}/publish/",
             params={"published": publish},
             headers=headers,
         )
         assert response.status_code == 200, response.text
-        await assert_exposure(publish, not publish)
-    for widget_id, still_active in [(active_widget["id"], True), (second["id"], False)]:
+        await assert_exposure(
+            client, shared_package, "active" if publish else "on_publication"
+        )
+
+    for widget_id, still_active in zip(
+        shared_package.widgets, (True, False), strict=True
+    ):
         response = await client.post(
             f"/api/v1/widgets/{widget_id}/pause/", headers=headers
         )
         assert response.status_code == 200, response.text
-        await assert_exposure(still_active, False)
+        await assert_exposure(
+            client, shared_package, "active" if still_active else "none"
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_one_repaired_specialist_restores_shared_collection_access(
+    client, admin_token, shared_package, reference_base_url
+):
+    headers = _auth(admin_token)
+    published = await client.post(
+        f"/api/v1/assistants/{shared_package.child}/publish/",
+        params={"published": True},
+        headers=headers,
+    )
+    assert published.status_code == 200, published.text
+    child, ready = shared_package.child, shared_package.ready
+    upload = await client.post(
+        "/api/v1/files/",
+        files={
+            "upload_file": (
+                "fees.txt",
+                ("Fee per application. " * 40000).encode(),
+                "text/plain",
+            )
+        },
+        headers=headers,
+    )
+    assert upload.status_code == 200, upload.text
+    for specialist in (child, ready):
+        updated = await client.post(
+            f"/api/v1/assistants/{specialist}/",
+            headers=headers,
+            json={
+                "attachments": [{"id": upload.json()["id"], "inline_text": False}],
+                "groups": [{"id": shared_package.collection}],
+            },
+        )
+        assert updated.status_code == 200, updated.text
+    await assert_exposure(client, shared_package, "unavailable")
+    for specialist in (ready, child):
+        fixed = await client.post(
+            f"/api/v1/assistants/{specialist}/",
+            json={"attachments": []},
+            headers=headers,
+        )
+        assert fixed.status_code == 200, fixed.text
+        await assert_exposure(
+            client,
+            shared_package,
+            "unavailable" if specialist == ready else "active",
+            "active",
+        )

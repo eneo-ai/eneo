@@ -115,7 +115,13 @@
   // Pending edits are saved first and later ones wait, so pause and archive
   // never race the autosave; a save that fails does not stop the kill switch.
   const lifecycle = (action: (params: { id: string }) => Promise<Widget>) => async () => {
-    await autosave.exclusive(() => action({ id: widget.id }));
+    const id = widget.id;
+    await autosave.exclusive(() => action({ id }));
+    if (autosave.widget.activation_blockers?.includes("package_not_checked")) {
+      // The stop is already saved. Refresh readiness independently, preserving
+      // both the paused state and outstanding edits if this read fails.
+      await autosave.exclusive(() => eneo.widgets.get({ id }).catch(() => null));
+    }
   };
 
   // Linking a template overwrites texts and appearance, so it asks first;

@@ -69,6 +69,8 @@ def _service(user, *, mcp_servers=(), capabilities=()):
     assistant.enabled_capabilities = list(capabilities)
     space = service.space_repo.get_space_by_assistant.return_value
     if user.active_widget is not None:
+        service.space_repo.get_widget_package_space = AsyncMock(return_value=space)
+        assistant.deferred_attachment_metadata = ()
         assistant.id = user.active_widget.target_id
         space.id = user.active_widget.space_id
     space.enabled_capabilities = list(capabilities)

@@ -41,6 +41,10 @@ class FileAttachmentGroup:
         return self.owner_kind, self.owner_id
 
 
+class FileContentMissingError(NotFoundException):
+    """The file exists, but an attachment has no readable content reference."""
+
+
 class FileContentTenantMismatchError(RuntimeError):
     """A concrete File relationship crossed its owner's tenant boundary."""
 
@@ -189,7 +193,7 @@ class FileContentLoader:
                 if text_reference is None and primary.media_type.startswith("text/"):
                     text_reference = primary
                 if text_reference is None:
-                    raise NotFoundException(
+                    raise FileContentMissingError(
                         f"File {file.id} has no readable text content"
                     )
                 hydrated_reference = text_reference
@@ -610,7 +614,7 @@ class FileContentLoader:
             )
             if content is not None:
                 return content
-        raise NotFoundException(f"File {file.id} has no durable content")
+        raise FileContentMissingError(f"File {file.id} has no durable content")
 
     @staticmethod
     def _preferred_binary_reference(
@@ -626,7 +630,7 @@ class FileContentLoader:
             )
             if content is not None:
                 return content
-        raise NotFoundException(f"File {file.id} has no readable binary content")
+        raise FileContentMissingError(f"File {file.id} has no readable binary content")
 
     @staticmethod
     def _payload(

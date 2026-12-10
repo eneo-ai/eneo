@@ -6,7 +6,7 @@ import { renderInApp } from "@/test/render";
 import type { Space } from "@/features/spaces/space";
 import { makeCollection } from "@/features/spaces/testing/space-fixture";
 
-const state = vi.hoisted(() => ({ modelEnabled: true }));
+const state = vi.hoisted(() => ({ modelEnabled: true, exposure: "none" }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/features/spaces/use-space", async () => {
   const { useSpaceFromQuery } = await import("@/features/spaces/testing/space-query");
@@ -26,7 +26,7 @@ vi.mock("@/lib/api/browser", () => ({
     GET: (path: string) => {
       const data =
         path === "/api/v1/groups/{id}/"
-          ? makeCollection()
+          ? { ...makeCollection(), widget_exposure: state.exposure }
           : path === "/api/v1/groups/{id}/info-blobs/"
             ? { items: [{ id: "blob-1", metadata: { title: "lou.pdf", size: 2048 } }] }
             : { items: [] };
@@ -40,9 +40,19 @@ import { CollectionDetail } from "@/features/knowledge/detail/collection-detail.
 afterEach(() => {
   cleanup();
   state.modelEnabled = true;
+  state.exposure = "none";
 });
 
 describe("CollectionDetail", () => {
+  it.each([
+    ["unavailable", /Med nuvarande konfiguration kan besökare inte använda innehållet/],
+    ["unknown", /Det gick inte att kontrollera om besökare kan använda innehållet/]
+  ] as const)("shows when widget access is %s", async (exposure, message) => {
+    state.exposure = exposure;
+    renderInApp(<CollectionDetail collectionId="collection-1" />);
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
   it("names the file table after the collection", async () => {
     const { container } = renderInApp(<CollectionDetail collectionId="collection-1" />);
 

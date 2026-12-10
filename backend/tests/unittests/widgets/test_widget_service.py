@@ -168,6 +168,8 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
     actor = MagicMock()
     actor.can_edit_assistants = MagicMock(return_value=can_edit)
     actor_manager = MagicMock()
+    actor.can_read_space = MagicMock(return_value=True)
+    space_service.get_actor_for_read = AsyncMock(return_value=actor)
     actor_manager.get_space_actor_from_space = MagicMock(return_value=actor)
     tenant_service = MagicMock()
     # Stands in for the tenants row: the lock reads it and the update writes
@@ -190,7 +192,7 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
     return WidgetService(
         rerank_service=AsyncMock(),
         assistant_service=SimpleNamespace(
-            widget_attachments_fit=AsyncMock(return_value=True)
+            widget_prompt_fits=AsyncMock(return_value=True)
         ),
         user=user,
         repo=repo,
@@ -199,7 +201,10 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
         actor_manager=actor_manager,
         tenant_service=tenant_service,
         icon_repo=icon_repo or _FakeIconRepo(),
-        space_repo=SimpleNamespace(lock=AsyncMock()),
+        space_repo=SimpleNamespace(
+            lock=AsyncMock(),
+            get_widget_package_space=AsyncMock(return_value=space),
+        ),
     )
 
 
@@ -444,7 +449,12 @@ async def test_pause_is_allowed_for_editors_and_admins(assistant):
 
     editor_user = _user(Permission.WIDGETS)
     editor_user.tenant_id = admin_user.tenant_id
-    paused = await _service(editor_user, space, repo=repo).pause_widget(view.widget.id)
+    viewer = _service(editor_user, space, repo=repo, can_edit=False)
+    with pytest.raises(UnauthorizedException):
+        await viewer.pause_widget(view.widget.id)
+    editor = _service(editor_user, space, repo=repo)
+    paused = await editor.pause_widget(view.widget.id)
+    editor.space_repo.get_widget_package_space.assert_not_awaited()
     assert paused.widget.status == WidgetStatus.PAUSED
     # 1 from the allowed_origins update, 1 from the pause.
     assert paused.widget.token_generation == 2
@@ -1040,7 +1050,9 @@ async def test_blockers_of_many_widgets_load_each_space_once(assistant):
         second.widget.id: ["allowed_origins_empty", "target_cannot_answer"],
     }
     assert all(detail.external_tools == [] for detail in details.values())
-    editor.space_service.repo.one.assert_awaited_once_with(space.id)
+    editor.space_repo.get_widget_package_space.assert_awaited_once_with(
+        space.id, {assistant.id}, include_specialists=True
+    )
 
 
 # --- MCP servers outside Eneo (security audit M1) -----------------------------

@@ -7,6 +7,7 @@ from eneo.embedding_models.presentation.embedding_model_models import (
     EmbeddingModelPublic,
 )
 from eneo.main.models import BaseResponse, ResourcePermissionsMixin
+from eneo.widgets.presentation.widget_models import WidgetExposureStatus
 
 if TYPE_CHECKING:
     from eneo.collections.domain.collection import Collection
@@ -42,9 +43,8 @@ class CollectionPublic(ResourcePermissionsMixin, BaseResponse):
         )
 
 
-class CollectionDetailsPublic(CollectionPublic):
-    serves_active_widget: bool = False
-    exposed_on_publication: bool = False
+class CollectionDetailsPublic(CollectionPublic, WidgetExposureStatus):
+    pass
 
 
 class CollectionUpdate(BaseModel):

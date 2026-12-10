@@ -122,6 +122,10 @@ export function WidgetEditor({
     // The saved-state effect below runs only while mounted; a page left during
     // the request still needs its list to follow the answer.
     if (result.widget) onSaved?.(result.widget);
+    if (result.widget?.activation_blockers?.includes("package_not_checked")) {
+      // The saved pause remains visible even when diagnostics cannot be read.
+      await autosave.exclusive(() => widgetApi.get(widget.id).catch(() => null));
+    }
   };
 
   // Linking a template overwrites texts and appearance, so it asks first;

@@ -11,7 +11,12 @@ function WidgetPublicationNotice({ assistantId }: { assistantId: string }) {
     ...assistantWidgetStatusQueryOptions(browserApi, assistantId),
     refetchOnMount: "always"
   });
-  if (status.isFetching || status.isError) {
+  if (
+    status.isFetching ||
+    status.isError ||
+    status.data?.widget_exposure === "unknown" ||
+    status.data?.widget_exposure === "unavailable"
+  ) {
     return <p>{t("widget_specialist_publish_conditional")}</p>;
   }
   return status.data?.serves_active_widget || status.data?.exposed_on_publication ? (

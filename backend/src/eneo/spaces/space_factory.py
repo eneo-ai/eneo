@@ -15,7 +15,7 @@ from eneo.database.tables.collections_table import CollectionsTable
 from eneo.database.tables.group_chats_table import GroupChatsTable
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.spaces_table import Spaces
-from eneo.files.file_models import File
+from eneo.files.file_models import File, FileMetadata
 from eneo.group_chat.domain.factories.group_chat_factory import GroupChatFactory
 from eneo.integration.domain.entities.integration_knowledge import (
     IntegrationKnowledge,
@@ -300,6 +300,7 @@ class SpaceFactory:
         mcp_servers: Sequence["MCPServer"] | None = None,
         assistants_in_db: Sequence["Assistants"] | None = None,
         assistant_attachments: Mapping[UUID, Sequence[File]] | None = None,
+        defer_assistant_attachments: bool = False,
         group_chats_in_db: Sequence["GroupChatsTable"] | None = None,
         apps_in_db: Sequence["Apps"] | None = None,
         app_attachments: Mapping[UUID, Sequence[File]] | None = None,
@@ -322,7 +323,7 @@ class SpaceFactory:
         apps_in_db = list(apps_in_db or [])
         app_attachments = app_attachments or {}
         services_in_db = list(services_in_db or [])
-        if any(
+        if not defer_assistant_attachments and any(
             assistant.attachments and assistant.id not in assistant_attachments
             for assistant in assistants_in_db
         ):
@@ -537,6 +538,13 @@ class SpaceFactory:
             record = records_by_id.get(assistant.id)
             if record is None:
                 continue
+            if defer_assistant_attachments:
+                # Widget preflight and visitor turns resolve the concrete file
+                # relationship only when checking this particular assistant.
+                assistant.deferred_attachment_metadata = tuple(
+                    FileMetadata.model_validate(link.file)
+                    for link in record.attachments
+                )
             assistant.specialists = [
                 AssistantSpecialist(
                     id=row.specialist_id,

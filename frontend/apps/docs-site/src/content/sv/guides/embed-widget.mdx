@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@b943956a84d6
+translationSource: guides/embed-widget.mdx@ebc200267a55
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -72,7 +72,9 @@ Publicera bara kunskap och verktyg som är lämpliga för anonyma besökare.
 
 **Specialister.** Vid aktivering får widgeten använda assistentens kopplade, publicerade specialister. Om huvudassistenten är inställd på att rådfråga specialister kräver aktiveringen minst en tillgänglig publicerad specialist. En specialist vars bilagor överskrider modellens inmatningsgräns för besökare är otillgänglig. Widgeten kan ändå aktiveras om en annan publicerad specialist kan svara. Även en förhandsvisning använder publicerade specialister. Publicering och bortkoppling gäller från nästa konsultation, även i en öppen chatt. En äldre aktiv widget använder huvudassistenten ensam tills en administratör pausar och aktiverar den igen. Att skapa och aktivera en widget följer de befintliga widgetbehörigheterna.
 
-**Visa specialistsvar** är avstängt från början. Slå på reglaget om besökaren ska kunna fälla ut specialistens namn och färdiga svar. Ett avbrutet specialistsvar döljs. **Visa källor** styr vilka citerade källor som visas och **Visa verktygsaktivitet** styr om verktygens namn syns i specialistsvaret. Slutsvaret kan bygga på specialistens kunskap i båda lägena. Redaktören ser i assistenten och samlingen om innehåll kan nå en publik widget. Publiceringsdialogen varnar när en kopplad assistent kan nå anonyma besökare. Widgetredigeraren visar huvudassistentens och de tillgängliga specialisternas externa verktyg och konfigurerade webbsökning.
+I assistenten och samlingen kan redaktörer se om en aktiv widget kan använda innehållet, om konfigurationen hindrar det eller om Eneo saknar underlag för att avgöra det. Om flera specialister använder samma samling räcker det att en av dem är tillgänglig. När en redaktör rättar specialistens konfiguration uppdateras statusen utan att widgeten behöver aktiveras igen.
+
+**Visa specialistsvar** är avstängt från början. Slå på reglaget om besökaren ska kunna fälla ut specialistens namn och färdiga svar. Ett avbrutet specialistsvar döljs. **Visa källor** styr vilka citerade källor som visas och **Visa verktygsaktivitet** styr om verktygens namn syns i specialistsvaret. Slutsvaret kan bygga på specialistens kunskap i båda lägena. Publiceringsdialogen varnar när en kopplad assistent kan nå anonyma besökare. Widgetredigeraren visar huvudassistentens och de tillgängliga specialisternas externa verktyg och konfigurerade webbsökning.
 
 Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token från huvudassistenten, specialisterna och modellens verktygsrundor. Widgeten reserverar en uppskattad kostnad när frågan kommer in. Dyra eller samtidiga svar kan därför överskrida dagsbudgeten. En widgetfråga som använder orkestrering har också en gemensam gräns (`WIDGET_QUESTION_TOKEN_LIMIT`) på som standard 64 000 token för indata och utdata. Före varje modellanrop reserveras uppmätt indata och begränsat svarsutrymme. En specialist måste lämna en fjärdedel av gränsen till slutsvaret. För ett slutfört anrop används leverantörens tokenstatistik eller en uppskattning utifrån begäran och svaret. Ett avbrutet modellanrop behåller sin reservation. Om orkestreringen avbryts före det första modellanropet används noll token.
 
@@ -211,7 +213,7 @@ och välj att ladda om och kasta osparade ändringar innan du fortsätter. En
 inaktuell sparning kan inte upphäva en paus eller arkivering.
 
 En redaktör kan **pausa** widgeten direkt för alla besökare. **Arkivering**
-kräver administratör och är permanent.
+kräver administratör och är permanent. Båda åtgärderna fungerar även när en bilaga inte går att läsa. Översikten visar vilka paket Eneo inte kunde kontrollera. Vid aktivering kontrolleras paketet igen.
 
 Medan en widget är aktiv är tillåtna webbplatser, integritet, botskydd och
 mallkopplingen organisationsadministratörens beslut: en redaktörs ändring av

@@ -20,7 +20,11 @@ from eneo.ai_models.completion_models.completion_model import (
     function_definition_to_tool,
 )
 from eneo.assistants.api.assistant_models import AssistantResponse, KnowledgeMode
-from eneo.assistants.assistant import Assistant, AssistantSpecialist
+from eneo.assistants.assistant import (
+    Assistant,
+    AssistantSpecialist,
+    require_model_supports_files,
+)
 from eneo.assistants.assistant_factory import AssistantFactory
 from eneo.assistants.assistant_repo import (
     AssistantRepository,
@@ -121,6 +125,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     is_bundled_server,
     is_capability_purpose,
 )
+from eneo.object_content.content import ObjectContentError
 from eneo.prompts.api.prompt_models import PromptCreate
 from eneo.prompts.prompt import Prompt
 from eneo.prompts.prompt_service import PromptService
@@ -202,6 +207,7 @@ _UNAVAILABLE_CANDIDATE: tuple[type[Exception], ...] = (
     KnowledgeModelUnavailableException,
     SecurityClassificationMismatchException,
     BadRequestException,
+    ObjectContentError,
 )
 
 _IMAGE_EXTENSIONS = {
@@ -288,6 +294,7 @@ _ON_DEMAND_CANDIDATE_REJECTION_MESSAGES: dict[
 
 if TYPE_CHECKING:
     from eneo.actors import ActorManager
+    from eneo.actors.actors.space_actor import PublishableResource, SpaceActor
     from eneo.ai_models.completion_models.completion_model import (
         CompletionModel as AICompletionModel,
     )
@@ -1831,7 +1838,7 @@ class AssistantService:
         )
         message_files = (
             await self.file_service.with_derived_images(countable)
-            if model.vision
+            if model.vision and countable
             else countable
         )
         assert_prompt_and_files_fit_context(
@@ -1842,32 +1849,44 @@ class AssistantService:
         )
 
     async def _with_attachment_content(self, assistant: Assistant) -> Assistant:
-        if any(isinstance(file, FileWithoutContent) for file in assistant.attachments):
-            assistant = copy.copy(assistant)
-            assistant.attachments = await self.space_repo.load_assistant_attachments(
-                assistant.id, assistant.attachments
+        deferred = assistant.deferred_attachment_metadata
+        if deferred or any(
+            isinstance(file, FileWithoutContent) for file in assistant.attachments
+        ):
+            files = await self.space_repo.load_assistant_attachments(
+                assistant.id, deferred or assistant.attachments
             )
+            return assistant.with_attachment_content(files)
         return assistant
 
-    async def widget_attachments_fit(self, assistant: Assistant) -> bool:
-        """Check the same forced-inline baseline as a visitor turn in a shared space."""
+    async def widget_prompt_fits(self, assistant: Assistant) -> bool:
+        """Check persistent files and active Skill instructions as a visitor turn would."""
+        assistant = await self._with_attachment_content(assistant)
         model = assistant.completion_model
-        if model is None or not assistant.url_only_attachment_ids(model):
-            return True
-        assistant = await self._with_attachment_content(copy.copy(assistant))
+        if model is None:
+            return False
         plan = await self._create_skill_turn_plan(
             assistant=assistant,
             effective_config=None,
             space_is_personal=False,
             model=model,
         )
+        if not assistant.attachments and not plan.available:
+            return True
         runtime = plan.to_activation_runtime(
             selected_model_route=model.get_model_route(),
             max_input_tokens=model.max_input_tokens,
             supports_tool_calling=model.supports_tool_calling,
         )
         try:
-            await self._inline_attachments_for_visitor(assistant, model, runtime.prompt)
+            await self._inline_attachments_for_visitor(
+                copy.copy(assistant),
+                model,
+                runtime.prompt,
+                validate_persistent_baseline=bool(
+                    plan.active_provenance(runtime.snapshot())
+                ),
+            )
         except BadRequestException:
             return False
         return True
@@ -1877,6 +1896,9 @@ class AssistantService:
         assistant: "Assistant",
         model: "CompletionModel",
         prompt_text: str,
+        *,
+        files: list[File] | None = None,
+        validate_persistent_baseline: bool = False,
     ) -> None:
         """A visitor never gets the files tool, so an "open with tool"
         attachment would reach the model as a link nothing can open: every
@@ -1887,23 +1909,24 @@ class AssistantService:
         that cannot fit is refused and logged for the administrator. The
         choice is made on the turn's assistant copy and read by every later
         step (fit guard, derived pages, completion input)."""
-        if not assistant.url_only_attachment_ids(model):
+        files = files or []
+        if not assistant.attachments and not validate_persistent_baseline and not files:
             return
         assistant.withhold_file_reader()
-        files = await self._completion_prompt_files_for_model(
-            persistent_attachments=assistant.attachments, completion_model=model
-        )
+        require_model_supports_files(model, assistant.attachments + files)
         try:
-            assert_prompt_and_files_fit_context(
-                max_input_tokens=model.max_input_tokens,
-                model_name=model.name,
+            await self._assert_message_attachments_fit(
+                assistant=assistant,
+                model=model,
                 prompt_text=prompt_text,
                 files=files,
+                validate_persistent_baseline=bool(assistant.attachments)
+                or validate_persistent_baseline,
             )
         except BadRequestException:
             logger.warning(
-                "Widget visitor turn refused: the assistant's attachments marked "
-                "'open with tool' do not fit the model's window once inlined",
+                "Widget visitor turn refused: the prompt and attachments "
+                "do not fit the model's context window",
                 extra={"assistant_id": str(assistant.id)},
             )
             raise
@@ -2583,6 +2606,25 @@ class AssistantService:
             and space.default_assistant is not None
             and assistant.id == space.default_assistant.id
         )
+        self._require_assistant_read(
+            actor, assistant, is_personal_default=is_personal_default
+        )
+
+    async def authorize_assistant_read(self, assistant_id: UUID) -> None:
+        facts, assistant = await self.space_repo.get_assistant_read_facts(assistant_id)
+        self._require_assistant_read(
+            self.actor_manager.get_space_actor(facts),
+            assistant,
+            is_personal_default=facts.is_personal() and assistant.is_default,
+        )
+
+    @staticmethod
+    def _require_assistant_read(
+        actor: "SpaceActor",
+        assistant: "PublishableResource",
+        *,
+        is_personal_default: bool,
+    ) -> None:
         can_read = (
             actor.can_read_default_assistant()
             if is_personal_default
@@ -3634,6 +3676,20 @@ class AssistantService:
                     f"Embedding Model {item.embedding_model.name} is not in space."
                 )
 
+    async def _space_for_turn(
+        self, assistant_id: UUID, tool_assistant_id: UUID | None = None
+    ) -> "Space":
+        widget = self.user.active_widget
+        if widget is not None:
+            return await self.space_repo.get_widget_package_space(
+                widget.space_id,
+                widget.target_id,
+                include_specialists=widget.allow_specialists,
+            )
+        return await self.space_repo.get_space_by_assistant(
+            assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
+        )
+
     async def _prepare_turn(
         self,
         question: str,
@@ -3664,9 +3720,7 @@ class AssistantService:
             )
 
         if space is None:
-            space = await self.space_repo.get_space_by_assistant(
-                assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
-            )
+            space = await self._space_for_turn(assistant_id, tool_assistant_id)
         active_assistant = space.get_assistant(assistant_id=assistant_id)
         actor = self.actor_manager.get_space_actor_from_space(space=space)
 
@@ -3718,7 +3772,7 @@ class AssistantService:
 
         # A package snapshot carries metadata for its siblings' files. Materialize
         # only this authorized specialist while checking its context window.
-        if specialist_of is not None:
+        if specialist_of is not None or self.user.active_widget is not None:
             assistant_to_ask = await self._with_attachment_content(assistant_to_ask)
 
         cleaned_question = clean_eneo_tag(question)
@@ -3897,31 +3951,30 @@ class AssistantService:
                 or not is_builtin_provider(server.http_auth_type)
             ]
 
+        validate_baseline = bool(skill_composition.provenance) or bool(
+            effective_config is not None
+            and (effective_config.models_enforced or effective_config.prompt_enforced)
+        )
         if self.user.active_widget is not None:
             # Use the assistant’s current tools within the organisation’s widget policy.
             mcp_servers_override = self.user.active_widget.reachable_servers(
                 mcp_servers_override
             )
             await self._inline_attachments_for_visitor(
-                assistant_to_ask, effective_completion_model, skill_composition.prompt
+                assistant_to_ask,
+                effective_completion_model,
+                skill_composition.prompt,
+                files=files,
+                validate_persistent_baseline=validate_baseline,
             )
-
-        # This message's own uploads have no save-time fit gate and are inlined
-        # whole, so reject an upload that can't fit before any session/question
-        # row is created — same "fail before persisting" carve-out as governance.
-        await self._assert_message_attachments_fit(
-            assistant=assistant_to_ask,
-            model=effective_completion_model,
-            prompt_text=skill_composition.prompt,
-            files=files,
-            validate_persistent_baseline=bool(skill_composition.provenance)
-            or bool(
-                effective_config is not None
-                and (
-                    effective_config.models_enforced or effective_config.prompt_enforced
-                )
-            ),
-        )
+        else:
+            await self._assert_message_attachments_fit(
+                assistant=assistant_to_ask,
+                model=effective_completion_model,
+                prompt_text=skill_composition.prompt,
+                files=files,
+                validate_persistent_baseline=validate_baseline,
+            )
 
         return _PreparedAssistantTurn(
             active_assistant=active_assistant,
@@ -4303,9 +4356,7 @@ class AssistantService:
             async with nullcontext() if db.in_transaction() else db.begin():
                 await self._authorize_delegation_principal(assistant_id)
                 try:
-                    current_space = await self.space_repo.get_space_by_assistant(
-                        assistant_id=assistant_id
-                    )
+                    current_space = await self._space_for_turn(assistant_id)
                     orchestrator = current_space.get_assistant(plan.orchestrator_id)
                 except NotFoundException as exc:
                     raise UnauthorizedException(

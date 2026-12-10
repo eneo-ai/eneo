@@ -222,6 +222,10 @@
         />
       {:else if data.exposedOnPublication}
         <p class="text-secondary text-sm">{m.widget_specialist_publish_notice()}</p>
+      {:else if data.widgetExposure === "unavailable"}
+        <p class="text-secondary text-sm">{m.widget_link_unavailable()}</p>
+      {:else if data.widgetExposure === "unknown"}
+        <p class="text-secondary text-sm">{m.widget_link_unknown()}</p>
       {/if}
       <Settings.Group title={m.general()}>
         <Settings.Row
@@ -496,7 +500,7 @@
       </Settings.Group>
 
       <Settings.Group title={m.tools()}>
-        {#if !data.servesActiveWidget}
+        {#if !data.servesActiveWidget && !data.exposedOnPublication && (!data.widgetExposure || data.widgetExposure === "none")}
           <p class="text-secondary text-sm">
             {#if data.servesActiveWidget === null}{m.widget_admin_assistant_status_unknown()}{/if}
             {m.widget_admin_assistant_notice_conditional()}
