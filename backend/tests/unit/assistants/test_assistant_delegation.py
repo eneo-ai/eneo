@@ -8,7 +8,7 @@ import logging
 from collections.abc import AsyncGenerator
 from functools import partial
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
@@ -115,17 +115,19 @@ def response(
 @pytest.mark.parametrize(
     "stream, conversation, approved",
     [
-        (False, False, None),
-        (True, False, None),
-        (True, True, True),
-        (True, True, False),
+        (False, None, None),
+        (True, None, None),
+        (True, "new", True),
+        (True, "new", False),
+        (True, "restored_draft", True),
+        (True, "restored_draft", False),
     ],
 )
 async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
     turn: TurnFixture,
     monkeypatch: pytest.MonkeyPatch,
     stream: bool,
-    conversation: bool,
+    conversation: Literal["new", "restored_draft"] | None,
     approved: bool | None,
 ):
     procurement = copy.deepcopy(turn.assistant)
@@ -291,21 +293,31 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
 
         approval = Mock()
         approval.request_approval = AsyncMock()
-        approval.wait_for_approval = AsyncMock(
-            return_value=ToolApprovalWaitResult(
+        awaiting_decision = asyncio.Event()
+        decision = asyncio.Event()
+        assert approved is not None
+
+        async def wait_for_approval(approval_id: str) -> ToolApprovalWaitResult:
+            awaiting_decision.set()
+            await decision.wait()
+            return ToolApprovalWaitResult(
                 decisions=[
                     ToolApprovalDecision(
                         tool_call_id="call_reused_across_rounds", approved=approved
                     )
                 ]
             )
-        )
+
+        approval.wait_for_approval = wait_for_approval
         approval.cancel_approval = AsyncMock()
         monkeypatch.setattr(
             "eneo.completion_models.infrastructure.completion_service.get_approval_manager",
             lambda **kwargs: approval,
         )
         turn.service.completion_service.tenant = turn.user.tenant
+        if conversation == "restored_draft":
+            procurement.published = it.published = False
+            turn.session.test_draft_specialists = True
         give_specialists(turn, procurement, it)
         turn.history.record_consultations = AsyncMock()
         monkeypatch.setattr(
@@ -330,10 +342,23 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
                 stream=True,
                 version=2,
                 require_tool_approval=True,
+                session_id=turn.session.id
+                if conversation == "restored_draft"
+                else None,
             )
             assert parent_requests == 0
         assert not isinstance(answer_response.answer, str)
-        events = [event async for event in answer_response.answer]
+
+        async def read_answer():
+            return [event async for event in answer_response.answer]
+
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            reader = group.create_task(read_answer())
+            await awaiting_decision.wait()
+            assert not tool_calls
+            assert not reader.done()
+            decision.set()
+        events = reader.result()
         answer = "".join(event.text or "" for event in events).strip()
         assert not [
             event for event in events if event.response_type == ResponseType.ERROR
@@ -358,7 +383,14 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
             event for event in events if event.response_type == ResponseType.TOKEN_USAGE
         )
         assert usage_event.usage.prompt_tokens == 180  # Parent + five child rounds.
-        assert turn.history.create_session_with_question_placeholder.await_count == 1
+        if conversation == "restored_draft":
+            turn.history.get_session_by_uuid.assert_awaited_once_with(
+                id=turn.session.id, assistant_id=turn.assistant.id
+            )
+            turn.history.create_session_with_question_placeholder.assert_not_awaited()
+            turn.history.create_question_placeholder.assert_awaited_once()
+        else:
+            turn.history.create_session_with_question_placeholder.assert_awaited_once()
         assert turn.history.complete_question_with_answer.await_count == 1
         executed = [item.assistant_id for item in runtime.consultations]
     else:
