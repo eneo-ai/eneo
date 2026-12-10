@@ -67,6 +67,7 @@ const liveModels = [
     supports_vision: true,
     supports_function_calling: true,
     supports_reasoning: true,
+    reasoning_effort_options: ["minimal", "low", "medium", "high"],
     input_cost_per_token: 0.00000125
   },
   { name: "kommun-llama", mode: "completion", supports_vision: false }
@@ -614,9 +615,14 @@ describe("the add-model wizard's catalog", () => {
     fireEvent.click(within(own).getByRole("checkbox", { name: "Modellen kan resonera" }));
     fireEvent.click(within(own).getByRole("checkbox", { name: "Egna resonemangsnivåer" }));
     const levels = within(own).getByRole("group", { name: "Nivåer som modellen tar emot" });
+    // Nothing is known of the model's levels: none is ticked for it.
+    expect(
+      within(levels)
+        .getAllByRole("checkbox")
+        .filter((box) => (box as HTMLInputElement).checked)
+    ).toEqual([]);
     fireEvent.click(within(levels).getByRole("checkbox", { name: /^Ingen/ }));
-    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Låg/ }));
-    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Medel/ }));
+    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Hög/ }));
     await expectNoAxeViolations(document.body);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
@@ -627,6 +633,41 @@ describe("the add-model wizard's catalog", () => {
         name: "kommun-llama",
         reasoning: true,
         reasoning_effort_options: ["none", "high"]
+      })
+    });
+  });
+
+  it("lets a reasoning model the catalog knows have levels of its own", async () => {
+    const { dialog, onOpenChange } = await toModels();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+    const own = within(dialog).getByRole("group", { name: "gpt-5" });
+
+    // The catalog has its limits and says it reasons: only the levels are asked about.
+    expect(within(own).queryByLabelText(/^Max indatatokens/)).toBeNull();
+    expect(within(own).queryByRole("checkbox", { name: "Modellen kan resonera" })).toBeNull();
+    expect(within(own).getByText(/Nu: Minimal, Låg, Medel, Hög\./)).toBeTruthy();
+    fireEvent.click(within(own).getByRole("checkbox", { name: "Egna resonemangsnivåer" }));
+    const levels = within(own).getByRole("group", { name: "Nivåer som modellen tar emot" });
+    // The four levels the catalog lists for the model are ticked to begin
+    // with; which four, the saved levels below say.
+    expect(
+      within(levels)
+        .getAllByRole("checkbox")
+        .filter((box) => (box as HTMLInputElement).checked)
+    ).toHaveLength(4);
+    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Medel/ }));
+    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Extra hög/ }));
+    await expectNoAxeViolations(document.body);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/tenant-models/completion/", {
+      body: expect.objectContaining({
+        name: "gpt-5",
+        max_input_tokens: 272000,
+        reasoning: true,
+        reasoning_effort_options: ["minimal", "low", "high", "xhigh"]
       })
     });
   });

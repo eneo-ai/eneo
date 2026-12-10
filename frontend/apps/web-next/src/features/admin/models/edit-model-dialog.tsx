@@ -48,7 +48,6 @@ import {
 import { reasoningEffortLabel } from "@/features/chat/reasoning-effort";
 import { type AdminModel, MODELS_KEY, type ModelKind, updateTenantModel } from "./models";
 import {
-  FALLBACK_REASONING_LEVELS,
   ReasoningLevelList,
   reasoningLevelsPatch,
   storedReasoningLevels
@@ -190,12 +189,9 @@ function EditModelForm({
   const storedLevels = storedReasoningLevels("supported_model_kwargs" in model ? model : {});
   const [ownLevels, setOwnLevels] = useState(storedLevels.isOwn);
   // Ticked from the start with what the model offers today, so that taking over
-  // the levels changes nothing until a box is touched.
-  const [levels, setLevels] = useState(
-    storedLevels.isOwn || storedLevels.levels.length > 0
-      ? storedLevels.levels
-      : FALLBACK_REASONING_LEVELS
-  );
+  // the levels changes nothing until a box is touched; none for a model that
+  // has none.
+  const [levels, setLevels] = useState(storedLevels.levels);
   const [classificationId, setClassificationId] = useState(
     model.security_classification?.id ?? "__none__"
   );
@@ -278,7 +274,7 @@ function EditModelForm({
           reasoning,
           own: ownLevels,
           levels,
-          wasOwn: storedLevels.isOwn
+          stored: storedLevels
         }),
         ...defaultPatch,
         security_classification

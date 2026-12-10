@@ -35,12 +35,13 @@
     imageSizeLabel
   } from "$lib/features/ai-models/imageModelOptions";
   import {
+    lookedUpReasoningLevels,
     MAX_COST_INPUT,
+    type ModelDraftState,
+    type ModelType,
     perMillionFromTokenCost,
     RERANK_CANDIDATE_FACTOR,
-    RERANK_MAX_CANDIDATES,
-    type ModelDraftState,
-    type ModelType
+    RERANK_MAX_CANDIDATES
   } from "./draft";
 
   let {
@@ -104,6 +105,7 @@
         max_output_tokens?: number | null;
         supports_vision?: boolean;
         supports_reasoning?: boolean;
+        reasoning_effort_options?: string[];
         supports_function_calling?: boolean;
         input_cost_per_token?: number | null;
         output_cost_per_token?: number | null;
@@ -121,6 +123,7 @@
           draft.maxOutputTokensStr = String(result.max_output_tokens);
         draft.vision = result.supports_vision ?? false;
         draft.reasoning = result.supports_reasoning ?? false;
+        Object.assign(draft, lookedUpReasoningLevels(result.reasoning_effort_options));
         draft.supportsToolCalling = result.supports_function_calling ?? false;
       } else if (modelType === "embedding") {
         if (result.max_input_tokens != null) draft.maxInputStr = String(result.max_input_tokens);

@@ -41,8 +41,18 @@ export interface ModelDraftState {
   reasoning: boolean;
   /** The administrator sets the model's reasoning levels; off leaves them to Eneo. */
   ownReasoningLevels: boolean;
-  /** The levels ticked, from least to most effort. Sent only with `ownReasoningLevels`. */
+  /**
+   * The levels ticked, from least to most effort. Sent only with
+   * `ownReasoningLevels`. They start as the levels the model has, so that
+   * taking them over changes nothing until a box is touched, and empty for a
+   * model Eneo knows no levels of.
+   */
   reasoningLevels: ReasoningEffortLevel[];
+  /**
+   * What Eneo finds for the model by itself: the discovered levels saved on
+   * it, or those a lookup gave for a model being added. Empty when it knows none.
+   */
+  knownReasoningLevels: ReasoningEffortLevel[];
   /** What the model had when the draft was made: nothing for a new model. */
   storedReasoningLevels: StoredReasoningLevels;
   supportsToolCalling: boolean;
@@ -91,9 +101,6 @@ export interface StoredReasoningLevels {
   isOwn: boolean;
 }
 
-/** What Eneo gives a reasoning model it cannot look up: the three levels every server knows. */
-export const FALLBACK_REASONING_LEVELS: ReasoningEffortLevel[] = ["low", "medium", "high"];
-
 const NO_STORED_REASONING_LEVELS: StoredReasoningLevels = { levels: [], isOwn: false };
 
 /** The levels a model offers today, and whether an administrator set them by hand. */
@@ -103,17 +110,31 @@ export function storedReasoningLevels(model: {
   const capability = model.supported_model_kwargs?.reasoning_effort;
   const options =
     capability?.supported && capability.control === "select" ? (capability.options ?? []) : [];
-  return {
-    levels: REASONING_EFFORT_LEVELS.filter((level) => options.includes(level)),
-    isOwn: capability?.manual === true
-  };
+  return { levels: namedReasoningLevels(options), isOwn: capability?.manual === true };
+}
+
+function namedReasoningLevels(options: readonly string[]): ReasoningEffortLevel[] {
+  return REASONING_EFFORT_LEVELS.filter((level) => options.includes(level));
+}
+
+/**
+ * Takes what a lookup says of a model's levels: they fill the boxes, and are
+ * no longer the administrator's own. A model the lookup knows no levels of
+ * leaves the boxes empty.
+ */
+export function lookedUpReasoningLevels(
+  options: readonly string[] | undefined
+): Pick<ModelDraftState, "ownReasoningLevels" | "reasoningLevels" | "knownReasoningLevels"> {
+  const levels = namedReasoningLevels(options ?? []);
+  return { ownReasoningLevels: false, reasoningLevels: levels, knownReasoningLevels: levels };
 }
 
 /**
  * What a save says about a model's levels. Nothing for a model that does not
  * reason (the backend drops levels set by hand with the flag) and nothing when
- * the levels are left to Eneo, as they were; `null` gives levels set by hand
- * back to Eneo.
+ * they are as the draft found them: a save of something else must not write
+ * back levels that were changed elsewhere meanwhile. `null` gives levels set
+ * by hand back to Eneo.
  */
 export function reasoningLevelsPatch(
   draft: Pick<
@@ -121,9 +142,12 @@ export function reasoningLevelsPatch(
     "reasoning" | "ownReasoningLevels" | "reasoningLevels" | "storedReasoningLevels"
   >
 ): { reasoning_effort_options?: ReasoningEffortLevel[] | null } {
+  const stored = draft.storedReasoningLevels;
   if (!draft.reasoning) return {};
-  if (draft.ownReasoningLevels) return { reasoning_effort_options: draft.reasoningLevels };
-  return draft.storedReasoningLevels.isOwn ? { reasoning_effort_options: null } : {};
+  if (!draft.ownReasoningLevels) return stored.isOwn ? { reasoning_effort_options: null } : {};
+  // Both lists are in effort order.
+  const untouched = stored.isOwn && draft.reasoningLevels.join() === stored.levels.join();
+  return untouched ? {} : { reasoning_effort_options: draft.reasoningLevels };
 }
 
 export function createEmptyDraft(modelType: ModelType, providerType: string): ModelDraftState {
@@ -135,7 +159,8 @@ export function createEmptyDraft(modelType: ModelType, providerType: string): Mo
     vision: false,
     reasoning: false,
     ownReasoningLevels: false,
-    reasoningLevels: [...FALLBACK_REASONING_LEVELS],
+    reasoningLevels: [],
+    knownReasoningLevels: [],
     storedReasoningLevels: NO_STORED_REASONING_LEVELS,
     supportsToolCalling: false,
     family: modelType === "embedding" ? "openai" : providerType || "openai",
@@ -300,6 +325,8 @@ export interface ModelInfo {
   supports_vision?: boolean;
   supports_function_calling?: boolean;
   supports_reasoning?: boolean;
+  /** The levels the registry lists for the model; empty or absent when it lists none. */
+  reasoning_effort_options?: string[];
   output_vector_size?: number;
   input_cost_per_token?: number | null;
   output_cost_per_token?: number | null;
@@ -326,7 +353,8 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     vision: false,
     reasoning: false,
     ownReasoningLevels: false,
-    reasoningLevels: [...FALLBACK_REASONING_LEVELS],
+    reasoningLevels: [],
+    knownReasoningLevels: [],
     storedReasoningLevels: NO_STORED_REASONING_LEVELS,
     supportsToolCalling: false,
     family: ("family" in model && model.family) || "openai",
@@ -350,12 +378,11 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     base.maxOutputTokensStr = String(model.max_output_tokens ?? "");
     base.vision = model.vision ?? false;
     base.reasoning = model.reasoning ?? false;
-    // Ticked from the start with what the model offers today, so that taking
-    // over the levels changes nothing until a box is touched.
     const stored = storedReasoningLevels(model);
     base.storedReasoningLevels = stored;
     base.ownReasoningLevels = stored.isOwn;
-    if (stored.isOwn || stored.levels.length > 0) base.reasoningLevels = stored.levels;
+    base.reasoningLevels = stored.levels;
+    base.knownReasoningLevels = stored.isOwn ? [] : stored.levels;
     base.supportsToolCalling = model.supports_tool_calling ?? false;
     base.inputCostPerTokenStr = perMillionFromTokenCost(model.input_cost_per_token);
     base.outputCostPerTokenStr = perMillionFromTokenCost(model.output_cost_per_token);
@@ -393,6 +420,7 @@ export function applyCatalogModelToDraft(
     next.maxOutputTokensStr = info.max_output_tokens != null ? String(info.max_output_tokens) : "";
     next.vision = info.supports_vision ?? false;
     next.reasoning = info.supports_reasoning ?? false;
+    Object.assign(next, lookedUpReasoningLevels(info.reasoning_effort_options));
     next.supportsToolCalling = info.supports_function_calling ?? false;
   } else if (modelType === "embedding") {
     next.dimensionsStr = info.output_vector_size != null ? String(info.output_vector_size) : "";

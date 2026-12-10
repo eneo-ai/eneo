@@ -3,7 +3,8 @@
 <!--
   The reasoning levels of a model that is marked as reasoning: left to Eneo
   (discovered, or low/medium/high for a model it cannot look up) or set by
-  hand, for a server whose levels Eneo cannot know.
+  hand, for a server whose levels Eneo cannot know. The boxes start as the
+  levels the model has, and empty when Eneo knows none.
 -->
 
 <script lang="ts">
@@ -24,9 +25,9 @@
   } = $props();
 
   const discovered = $derived(
-    !draft.storedReasoningLevels.isOwn && draft.storedReasoningLevels.levels.length > 0
+    draft.knownReasoningLevels.length > 0
       ? m.model_reasoning_levels_auto_now({
-          levels: draft.storedReasoningLevels.levels.map(getModelKwargOptionLabel).join(", ")
+          levels: draft.knownReasoningLevels.map(getModelKwargOptionLabel).join(", ")
         })
       : m.model_reasoning_levels_auto()
   );

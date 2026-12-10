@@ -31,6 +31,7 @@ from eneo.completion_models.domain.completion_model_repo import (
     CompletionModelRepository,
 )
 from eneo.completion_models.domain.model_kwargs_capabilities import (
+    coerce_model_kwargs_capabilities,
     manual_reasoning_effort_options,
     reasoning_effort_options_from_model_info,
     snapshot_supported_model_kwargs,
@@ -206,6 +207,26 @@ def _manual_levels_after_update(
     return manual_reasoning_effort_options(stored_capabilities)
 
 
+def _with_reasoning_levels_from(
+    stored_capabilities: object | None,
+    refreshed: dict[str, object],
+) -> dict[str, object]:
+    """A stored snapshot with only its reasoning levels taken from a refreshed one.
+
+    The other controls stay as stored: they may be ranges an administrator
+    sent, which discovery cannot give back. Without a usable stored snapshot
+    the refreshed one stands.
+    """
+    stored = coerce_model_kwargs_capabilities(
+        stored_capabilities,
+        completion_model_id=None,
+        tenant_id=None,
+    )
+    if stored is None:
+        return refreshed
+    return {**stored.model_dump(), "reasoning_effort": refreshed["reasoning_effort"]}
+
+
 def _ensure_tenant_owned(model: Any) -> None:
     """Block updates/deletes against rows that escaped the tenant_id filter
     (e.g. global models surfaced through a shared table). The router's
@@ -276,7 +297,11 @@ class TenantCompletionModelService:
         self.audit_service = audit_service
 
     async def create(self, payload: "TenantCompletionModelCreate") -> "CompletionModel":
-        if payload.reasoning_effort_options is not None and not payload.reasoning:
+        if (
+            payload.model_kwargs_capabilities is None
+            and payload.reasoning_effort_options is not None
+            and not payload.reasoning
+        ):
             raise BadRequestException(_LEVELS_NEED_REASONING)
         provider = await _validate_active_provider(
             self.session, payload.provider_id, self.user.tenant_id
@@ -406,38 +431,49 @@ class TenantCompletionModelService:
             model.input_cost_per_token = payload.input_cost_per_token
         if "output_cost_per_token" in provided:
             model.output_cost_per_token = payload.output_cost_per_token
-        levels_provided = "reasoning_effort_options" in provided
-        manual_levels = _manual_levels_after_update(
-            reasoning=model.reasoning,
-            provided=levels_provided,
-            payload_levels=payload.reasoning_effort_options,
-            stored_capabilities=model.model_kwargs_capabilities,
-        )
-        # Name, reasoning or level changes invalidate the stored capability
-        # snapshot; re-discover with the fields settled. An explicit capability
-        # payload below still wins over the refreshed snapshot.
-        if payload.name is not None or payload.reasoning is not None or levels_provided:
-            if model.provider_id is None:
-                raise BadRequestException(
-                    "Tenant completion model is missing its provider"
-                )
-            provider_repo = ModelProviderRepository(
-                session=self.session,
-                tenant_id=self.user.tenant_id,
-            )
-            provider = await provider_repo.get_by_id(model.provider_id)
-            model.model_kwargs_capabilities = _snapshot_completion_capabilities(
-                provider.provider_type,
-                model.name,
-                reasoning=model.reasoning,
-                manual_reasoning_effort_options=manual_levels,
-            )
         if "model_kwargs_capabilities" in provided:
+            # A capability payload is the whole snapshot: it wins over
+            # discovery and over reasoning levels sent with it.
             model.model_kwargs_capabilities = (
                 payload.model_kwargs_capabilities.model_dump()
                 if payload.model_kwargs_capabilities is not None
                 else None
             )
+        else:
+            levels_provided = "reasoning_effort_options" in provided
+            manual_levels = _manual_levels_after_update(
+                reasoning=model.reasoning,
+                provided=levels_provided,
+                payload_levels=payload.reasoning_effort_options,
+                stored_capabilities=model.model_kwargs_capabilities,
+            )
+            # A name or reasoning change invalidates the stored capability
+            # snapshot; re-discover with the fields settled. Levels on their
+            # own replace only their member of it.
+            invalidated = payload.name is not None or payload.reasoning is not None
+            if invalidated or levels_provided:
+                if model.provider_id is None:
+                    raise BadRequestException(
+                        "Tenant completion model is missing its provider"
+                    )
+                provider_repo = ModelProviderRepository(
+                    session=self.session,
+                    tenant_id=self.user.tenant_id,
+                )
+                provider = await provider_repo.get_by_id(model.provider_id)
+                refreshed = _snapshot_completion_capabilities(
+                    provider.provider_type,
+                    model.name,
+                    reasoning=model.reasoning,
+                    manual_reasoning_effort_options=manual_levels,
+                )
+                model.model_kwargs_capabilities = (
+                    refreshed
+                    if invalidated
+                    else _with_reasoning_levels_from(
+                        model.model_kwargs_capabilities, refreshed
+                    )
+                )
         if "is_default" in provided and payload.is_default is not None:
             if payload.is_default:
                 await _unset_other_defaults(

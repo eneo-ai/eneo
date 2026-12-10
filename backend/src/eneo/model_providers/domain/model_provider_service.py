@@ -5,6 +5,9 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+from eneo.completion_models.domain.model_kwargs_capabilities import (
+    reasoning_effort_options_from_model_info,
+)
 from eneo.embedding_models.domain.embedding_model_repo import (
     guard_embedding_provider_update,
 )
@@ -365,6 +368,9 @@ def _enrich_with_litellm_metadata(
             "supports_function_calling", False
         )
         enriched["supports_reasoning"] = info.get("supports_reasoning", False)
+        enriched["reasoning_effort_options"] = reasoning_effort_options_from_model_info(
+            info
+        )
         enriched["input_cost_per_token"] = info.get("input_cost_per_token")
         enriched["output_cost_per_token"] = info.get("output_cost_per_token")
     elif mode == "embedding":

@@ -24,7 +24,7 @@ const level = (name: string) =>
 it("shows what Eneo offers, and the levels to tick once they are taken over", async () => {
   const draft = reasoningDraft({
     reasoningLevels: ["low", "medium", "high"],
-    storedReasoningLevels: { levels: ["low", "medium", "high"], isOwn: false }
+    knownReasoningLevels: ["low", "medium", "high"]
   });
   render(ReasoningLevelsChoice, { draft });
 
@@ -75,17 +75,25 @@ it("says what no ticked level means", async () => {
   expect(draft.reasoningLevels).toEqual([]);
 });
 
-it("is worked with the keyboard", async () => {
+it("starts with no level ticked for a model Eneo knows none of, worked with the keyboard", async () => {
   const draft = reasoningDraft();
   render(ReasoningLevelsChoice, { draft });
+
+  await expect.element(page.getByText(m.model_reasoning_levels_auto())).toBeVisible();
 
   (own().element() as HTMLElement).focus();
   await userEvent.keyboard(" ");
   await expect.element(own()).toBeChecked();
+  await expect.element(page.getByText(m.model_reasoning_levels_none())).toBeVisible();
+  for (const name of ["none", "minimal", "low", "medium", "high", "xhigh", "max"]) {
+    await expect.element(level(name)).not.toBeChecked();
+  }
 
   (level("max").element() as HTMLElement).focus();
   await userEvent.keyboard(" ");
+  (level("low").element() as HTMLElement).focus();
+  await userEvent.keyboard(" ");
 
   await expect.element(level("max")).toBeChecked();
-  expect(draft.reasoningLevels).toEqual(["low", "medium", "high", "max"]);
+  expect(draft.reasoningLevels).toEqual(["low", "max"]);
 });

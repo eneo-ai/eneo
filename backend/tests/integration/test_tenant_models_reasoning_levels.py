@@ -73,6 +73,22 @@ def _levels(model: dict) -> dict:
     return model["supported_model_kwargs"]["reasoning_effort"]
 
 
+# A snapshot an API client sends whole: a range discovery would not give back.
+OWN_TOP_K = {
+    "supported": True,
+    "control": "slider",
+    "minimum": 1,
+    "maximum": 5,
+    "step": 1,
+}
+OWN_SNAPSHOT = {"top_k": OWN_TOP_K}
+
+
+def _top_k(model: dict) -> dict:
+    top_k = model["supported_model_kwargs"]["top_k"]
+    return {key: top_k[key] for key in OWN_TOP_K}
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_levels_set_at_creation_are_stored_in_effort_order(
@@ -123,6 +139,67 @@ async def test_levels_are_replaced_emptied_and_given_back_to_discovery(
     reset = await _update(client, auth, model["id"], reasoning_effort_options=None)
     assert _levels(reset)["options"] == discovered
     assert _levels(reset)["manual"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_save_of_the_levels_alone_keeps_the_other_stored_controls(
+    client, auth, provider_id
+):
+    model = await _create(
+        client, auth, provider_id, model_kwargs_capabilities=OWN_SNAPSHOT
+    )
+    assert _top_k(model) == OWN_TOP_K
+
+    replaced = await _update(
+        client, auth, model["id"], reasoning_effort_options=["high"]
+    )
+    assert _levels(replaced)["options"] == ["high"]
+    assert _levels(replaced)["manual"] is True
+    assert _top_k(replaced) == OWN_TOP_K
+
+    reset = await _update(client, auth, model["id"], reasoning_effort_options=None)
+    assert _levels(reset)["manual"] is False
+    assert _levels(reset)["supported"] is True
+    assert _top_k(reset) == OWN_TOP_K
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_full_snapshot_wins_over_levels_sent_with_it(client, auth, provider_id):
+    """Also for a model that does not reason, where the levels alone are refused."""
+    created = await _create(
+        client,
+        auth,
+        provider_id,
+        reasoning=False,
+        model_kwargs_capabilities=OWN_SNAPSHOT,
+        reasoning_effort_options=["low"],
+    )
+    assert _top_k(created) == OWN_TOP_K
+    assert _levels(created)["supported"] is False
+
+    plain = await _create(client, auth, provider_id, reasoning=False)
+    updated = await _update(
+        client,
+        auth,
+        plain["id"],
+        model_kwargs_capabilities=OWN_SNAPSHOT,
+        reasoning_effort_options=["low"],
+    )
+    assert _top_k(updated) == OWN_TOP_K
+    assert _levels(updated)["supported"] is False
+
+    reasons = await _create(client, auth, provider_id)
+    overridden = await _update(
+        client,
+        auth,
+        reasons["id"],
+        model_kwargs_capabilities=OWN_SNAPSHOT,
+        reasoning_effort_options=["high"],
+    )
+    assert _top_k(overridden) == OWN_TOP_K
+    assert _levels(overridden)["manual"] is False
 
 
 @pytest.mark.integration

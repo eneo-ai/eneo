@@ -19,6 +19,7 @@ from eneo.tenant_models.application import tenant_model_service
 from eneo.tenant_models.application.tenant_model_service import (
     _manual_levels_after_update,
     _snapshot_completion_capabilities,
+    _with_reasoning_levels_from,
 )
 
 
@@ -145,6 +146,29 @@ def test_a_model_that_stops_reasoning_loses_its_levels_set_by_hand():
         )
         is None
     )
+
+
+def test_a_stored_snapshot_takes_only_its_levels_from_a_refreshed_one():
+    stored = snapshot_supported_model_kwargs(
+        ["temperature", "top_k", "reasoning_effort"], reasoning=True
+    ).model_dump()
+    stored["top_k"]["maximum"] = 5
+    refreshed = with_manual_reasoning_effort_options(
+        _discovered(), ["none", "high"]
+    ).model_dump()
+
+    merged = _with_reasoning_levels_from(stored, refreshed)
+
+    assert merged["reasoning_effort"] == refreshed["reasoning_effort"]
+    assert merged["top_k"] == stored["top_k"]
+    assert merged["temperature"] == stored["temperature"]
+
+
+def test_a_refreshed_snapshot_stands_where_the_stored_one_cannot_be_read():
+    refreshed = _discovered().model_dump()
+
+    assert _with_reasoning_levels_from(None, refreshed) == refreshed
+    assert _with_reasoning_levels_from({"top_k": "broken"}, refreshed) == refreshed
 
 
 def test_levels_are_refused_for_a_model_that_does_not_reason():

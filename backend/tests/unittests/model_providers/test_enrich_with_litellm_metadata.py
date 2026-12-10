@@ -39,9 +39,42 @@ def test_enriches_known_completion_model() -> None:
         "supports_vision": True,
         "supports_function_calling": True,
         "supports_reasoning": True,
+        "reasoning_effort_options": ["low", "medium", "high"],
         "input_cost_per_token": 0.000015,
         "output_cost_per_token": 0.000075,
     }
+
+
+def test_carries_the_reasoning_levels_the_registry_lists() -> None:
+    fake = {
+        "gpt-5.2": {
+            "litellm_provider": "openai",
+            "mode": "chat",
+            "supports_reasoning": True,
+            "supports_none_reasoning_effort": True,
+            "supports_xhigh_reasoning_effort": True,
+        },
+        "gpt-4o": {
+            "litellm_provider": "openai",
+            "mode": "chat",
+            "supports_reasoning": False,
+            "supports_xhigh_reasoning_effort": True,
+        },
+    }
+    with _patch_cost_map(fake):
+        reasoning = model_provider_service._enrich_with_litellm_metadata(
+            "gpt-5.2", "openai"
+        )
+        plain = model_provider_service._enrich_with_litellm_metadata("gpt-4o", "openai")
+    assert reasoning is not None and plain is not None
+    assert reasoning["reasoning_effort_options"] == [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+    ]
+    assert plain["reasoning_effort_options"] == []
 
 
 def test_enriches_via_provider_prefix_lookup() -> None:

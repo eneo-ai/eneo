@@ -74,9 +74,11 @@ whatever the server behind it accepts.
 
 Set the levels by hand when that guess is wrong. When you add or edit a model
 with **Reasoning Support** under **Administration › Models**, choose **Own
-reasoning levels** and tick the levels the model takes. The admin API takes the
-same list as `reasoning_effort_options` when a completion model is created or
-updated:
+reasoning levels** and tick the levels the model takes. The boxes start with the
+levels Eneo has for the model, so you only add or remove the ones that differ. A
+model you are adding that the registry does not know starts with none ticked.
+The admin API takes the same list as `reasoning_effort_options` when a
+completion model is created or updated:
 
 | Value | Effect |
 |-------|--------|

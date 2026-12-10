@@ -9,19 +9,22 @@ import type { Schema } from "@/lib/api/models";
 
 export type ReasoningLevel = (typeof REASONING_EFFORT_LEVELS)[number];
 
-/** What Eneo gives a reasoning model it cannot look up: the three levels every server knows. */
-export const FALLBACK_REASONING_LEVELS: ReasoningLevel[] = ["low", "medium", "high"];
+/** The level names Eneo has among `options`, from least to most effort. */
+export function namedReasoningLevels(options: readonly string[] | undefined): ReasoningLevel[] {
+  return REASONING_EFFORT_LEVELS.filter((level) => options?.includes(level));
+}
 
 type ModelWithKwargs = { supported_model_kwargs?: Schema<"SupportedModelKwargs"> | null };
 
+export type StoredReasoningLevels = { levels: ReasoningLevel[]; isOwn: boolean };
+
+/** What a model being added has stored: nothing yet. */
+export const NO_STORED_REASONING_LEVELS: StoredReasoningLevels = { levels: [], isOwn: false };
+
 /** The levels a model offers today, and whether an administrator set them by hand. */
-export function storedReasoningLevels(model: ModelWithKwargs): {
-  levels: ReasoningLevel[];
-  isOwn: boolean;
-} {
-  const options = reasoningEffortOptions(model);
+export function storedReasoningLevels(model: ModelWithKwargs): StoredReasoningLevels {
   return {
-    levels: REASONING_EFFORT_LEVELS.filter((level) => options.includes(level)),
+    levels: namedReasoningLevels(reasoningEffortOptions(model)),
     isOwn: model.supported_model_kwargs?.reasoning_effort?.manual === true
   };
 }
@@ -29,23 +32,26 @@ export function storedReasoningLevels(model: ModelWithKwargs): {
 /**
  * What a save says about a model's levels. Nothing for a model that does not
  * reason (the backend drops levels set by hand with the flag) and nothing when
- * the levels are left to Eneo, as they were; `null` gives levels set by hand
- * back to Eneo.
+ * they are as `stored` has them: a save of something else must not write back
+ * levels that were changed elsewhere meanwhile. `null` gives levels set by
+ * hand back to Eneo.
  */
 export function reasoningLevelsPatch({
   reasoning,
   own,
   levels,
-  wasOwn
+  stored
 }: {
   reasoning: boolean;
   own: boolean;
   levels: ReasoningLevel[];
-  wasOwn: boolean;
+  stored: StoredReasoningLevels;
 }): { reasoning_effort_options?: ReasoningLevel[] | null } {
   if (!reasoning) return {};
-  if (own) return { reasoning_effort_options: levels };
-  return wasOwn ? { reasoning_effort_options: null } : {};
+  if (!own) return stored.isOwn ? { reasoning_effort_options: null } : {};
+  // Both lists are in effort order.
+  const untouched = stored.isOwn && levels.join() === stored.levels.join();
+  return untouched ? {} : { reasoning_effort_options: levels };
 }
 
 /** The levels a model takes, to tick: each with the word it is sent as. */
