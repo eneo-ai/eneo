@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import {
   filterSupportedModelKwargs,
   getModelSpecificKwargNames,
+  orderReasoningEfforts,
+  REASONING_EFFORT_LEVELS,
   shouldShowModelSpecificParametersInfo,
   supportsBehaviorPresets,
   type CompletionModelWithSupportedKwargs
@@ -81,4 +83,19 @@ test("unsupported model kwargs are removed before saving", () => {
       })
     )
   ).toEqual({ reasoning_effort: "high" });
+});
+
+test("orders the levels of several models from least to most effort, each once", () => {
+  expect(
+    orderReasoningEfforts(["low", "medium", "high", "none", "minimal", "low", "xhigh", "max"])
+  ).toEqual([...REASONING_EFFORT_LEVELS]);
+});
+
+test("keeps a level with no known name after the named ones, in the order met", () => {
+  expect(orderReasoningEfforts(["thorough", "high", "eco", "low"])).toEqual([
+    "low",
+    "high",
+    "thorough",
+    "eco"
+  ]);
 });

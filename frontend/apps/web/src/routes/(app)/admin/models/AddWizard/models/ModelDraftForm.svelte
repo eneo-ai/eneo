@@ -27,6 +27,7 @@
   import SelectSecurityClassification from "$lib/features/security-classifications/components/SelectSecurityClassification.svelte";
 
   import HelpTooltip from "$lib/components/HelpTooltip.svelte";
+  import ReasoningLevelsChoice from "./ReasoningLevelsChoice.svelte";
   import {
     IMAGE_QUALITIES,
     IMAGE_SIZES,
@@ -262,6 +263,11 @@
         </Field.Label>
       </Field.Field>
     </div>
+    {#if draft.reasoning}
+      <div class="mt-3">
+        <ReasoningLevelsChoice bind:draft />
+      </div>
+    {/if}
   </fieldset>
 {/if}
 

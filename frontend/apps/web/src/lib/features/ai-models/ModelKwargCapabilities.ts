@@ -75,6 +75,37 @@ export function shouldShowModelSpecificParametersInfo(
   return !supportsBehaviorPresets(model) && hasModelSpecificSettings(model);
 }
 
+/**
+ * Every reasoning level a model can be sent, from least to most effort: the
+ * backend's own list and order (REASONING_EFFORT_LEVELS in
+ * model_kwargs_capabilities.py).
+ */
+export const REASONING_EFFORT_LEVELS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
+] as const;
+
+export type ReasoningEffortLevel = (typeof REASONING_EFFORT_LEVELS)[number];
+
+/**
+ * The levels of several models as one list, from least to most effort, each
+ * once. A level with no known name (the API stores any string) comes after
+ * the named ones, in the order it was met: there is nothing to rank it by.
+ */
+export function orderReasoningEfforts(options: Iterable<string>): string[] {
+  const named: readonly string[] = REASONING_EFFORT_LEVELS;
+  const rank = (option: string) => {
+    const index = named.indexOf(option);
+    return index < 0 ? named.length : index;
+  };
+  return [...new Set(options)].sort((a, b) => rank(a) - rank(b));
+}
+
 export function getModelKwargOptionLabel(option: string): string {
   switch (option) {
     case "none":

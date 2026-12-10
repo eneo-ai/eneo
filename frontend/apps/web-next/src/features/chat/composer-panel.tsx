@@ -12,6 +12,7 @@ import {
   type ReactNode
 } from "react";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
+import { CHOICE_OPTION_SELECTOR } from "./choice-list";
 
 /**
  * The composer's panel pills (Verktyg, Skills): icon, label (icon-only on phones) and count.
@@ -108,6 +109,14 @@ type PillFace =
 
 /** The chosen tab of a tab, or the checked radio of a radio's group, when it is another. */
 function chosenInstead(control: HTMLElement, panel: HTMLElement): HTMLElement | null {
+  // A choice group's options (choice-list.tsx). Astryx's own radio-like controls keep their focus.
+  if (control.matches(CHOICE_OPTION_SELECTOR) && control.getAttribute("aria-checked") !== "true") {
+    return (
+      control
+        .closest('[role="radiogroup"]')
+        ?.querySelector<HTMLElement>(`${CHOICE_OPTION_SELECTOR}[aria-checked="true"]`) ?? null
+    );
+  }
   if (control.getAttribute("role") === "tab" && control.getAttribute("aria-selected") !== "true") {
     return (
       control
@@ -134,18 +143,27 @@ function chosenInstead(control: HTMLElement, panel: HTMLElement): HTMLElement | 
  *
  * The popover focuses its first control as it opens: the first tab or radio,
  * chosen or not. That first focus goes to the chosen one instead, the single
- * tab stop of a tab list and of a radio group. The sheet focuses its own
- * surface, so it passes no control over.
+ * tab stop of a tab list and of a radio group. The popover then tries its
+ * next controls until one keeps the focus, so the chosen one takes it back
+ * for as long as that pass runs (it ends in the same task): otherwise focus
+ * came to rest on whatever followed the first control. The sheet focuses its
+ * own surface, so it passes no control over.
  */
 function PanelContent({ children, popover }: { children: ReactNode; popover: boolean }) {
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = content.current;
     if (!element || !popover) return;
+    let chosen: HTMLElement | null | undefined;
     const toChosen = (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement) chosenInstead(event.target, element)?.focus();
+      if (!(event.target instanceof HTMLElement)) return;
+      if (chosen === undefined) {
+        chosen = chosenInstead(event.target, element);
+        queueMicrotask(() => element.removeEventListener("focusin", toChosen));
+      }
+      if (chosen && event.target !== chosen) chosen.focus();
     };
-    element.addEventListener("focusin", toChosen, { once: true });
+    element.addEventListener("focusin", toChosen);
     return () => element.removeEventListener("focusin", toChosen);
   }, [popover]);
   return (

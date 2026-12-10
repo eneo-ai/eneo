@@ -65,6 +65,36 @@ function tools, including Eneo's MCP tools. Tool calls with reasoning enabled
 require the Responses API; selecting `none` is not a replacement for configuring
 that API when reasoning is needed. See [Azure's reasoning model documentation](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning).
 
+### Reasoning levels for models Eneo cannot look up
+
+Eneo reads a model's reasoning levels from LiteLLM's model registry. A model the
+registry does not know, such as a self-hosted model or a deployment with a
+custom name, gets `low`, `medium` and `high` once it is marked as reasoning,
+whatever the server behind it accepts.
+
+Set the levels by hand when that guess is wrong. When you add or edit a model
+with **Reasoning Support** under **Administration › Models**, choose **Own
+reasoning levels** and tick the levels the model takes. The admin API takes the
+same list as `reasoning_effort_options` when a completion model is created or
+updated:
+
+| Value | Effect |
+|-------|--------|
+| A list, such as `["none", "high"]` | The model offers exactly these levels. |
+| `[]` | The model reasons but takes no level: no level is offered and no `reasoning_effort` is sent. |
+| `null` (update only) | Eneo goes back to the levels it discovers. |
+
+The allowed levels are `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and
+`max`. Eneo sends the chosen level to the model unchanged as `reasoning_effort`,
+so list only levels the server accepts. Levels set by hand are kept when the
+model is saved again, and dropped when the model is no longer marked as
+reasoning.
+
+What a level does is decided by the server. vLLM, for example, turns a model's
+thinking on for `low`, `medium` and `high` and off for `none`, and leaves the
+chat template's own default in place when no level is sent. See
+[vLLM's reasoning documentation](https://docs.vllm.ai/en/stable/features/reasoning_outputs/).
+
 ---
 
 ## How Providers Are Supported

@@ -10,10 +10,9 @@ import { Lock } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useMemo, useState } from "react";
 import type { Schema } from "@/lib/api/models";
-import { cn } from "@/lib/utils";
 import { formatCostPerMillionTokens, formatTokens } from "@/features/ai-models/format-model-stats";
 import { sortModels } from "@/features/ai-models/sort-models";
-import { ProviderLogo } from "./provider-logo";
+import { ProviderLogo, modelLogoProvider } from "./provider-logo";
 
 type CompletionModel = Schema<"CompletionModelPublic">;
 
@@ -71,21 +70,11 @@ export function modelFacts(model: CompletionModel, showPricing: boolean, t: Tran
   return facts.join(" · ");
 }
 
-/**
- * The composer's footer cannot shrink its send actions, so the compact
- * trigger caps the model's name, and below 640 px shows only the provider's
- * logo: beside a long assistant name in the footer's other half, a name here
- * pushed the send button off a 390 px screen. Astryx names the trigger by this
- * text, so it is hidden from sight only: `hidden` would take the model out of
- * the name.
- */
-const COMPACT_NAME = "max-w-[min(12rem,30vw)] max-sm:sr-only";
-
-function ModelValue({ model, compact }: { model: ModelRef; compact: boolean }) {
+function ModelValue({ model }: { model: ModelRef }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <ProviderLogo provider={model.org ?? model.provider_type} />
-      <span className={cn("truncate", compact && COMPACT_NAME)}>{modelName(model)}</span>
+      <ProviderLogo provider={modelLogoProvider(model)} />
+      <span className="truncate">{modelName(model)}</span>
     </span>
   );
 }
@@ -104,8 +93,6 @@ type ModelSelectorProps = {
   /** A model the governance policy pins: shown read-only, with a lock. */
   locked?: ModelRef | null;
   disabled?: boolean;
-  /** `sm`: the borderless trigger for toolbars (the chat composer); default: a form field. */
-  size?: "sm" | "default";
   /** Classes for the trigger. */
   className?: string;
   /** When false, input/output prices are hidden (org-controlled). Defaults to true. */
@@ -113,11 +100,12 @@ type ModelSelectorProps = {
 };
 
 /**
- * The completion-model picker (Astryx Selector): a search over name and
- * vendor, models grouped by vendor with provider logos, and each row saying
- * its context window, capabilities and prices as text. On phones with touch
- * it opens as a bottom sheet. A model pinned by the governance policy shows
- * as a read-only field with a lock.
+ * The completion-model picker of the settings forms (Astryx Selector): a
+ * search over name and vendor, models grouped by vendor with their makers'
+ * logos, and each row saying its context window, capabilities and prices as
+ * text. On phones with touch it opens as a bottom sheet. A model pinned by the
+ * governance policy shows as a read-only field with a lock. The chat's
+ * composer has a picker of its own (`ModelReasoningPicker`).
  */
 export function ModelSelector({
   id,
@@ -126,13 +114,11 @@ export function ModelSelector({
   onSelect,
   locked = null,
   disabled = false,
-  size = "default",
   className,
   showPricing = true
 }: ModelSelectorProps) {
   const t = useTranslations();
   const label = t("completion_model");
-  const compact = size === "sm";
 
   const [pendingId, setPendingId] = useState<string | null>(null);
 
@@ -141,10 +127,10 @@ export function ModelSelector({
   const shownId = pendingId ?? selectedId;
   const selected = shownId ? byId.get(shownId) : undefined;
   const guidance = (locked ? byId.get(locked.id) : selected)?.description?.trim();
-  // The compact composer has no room for help text. Form pickers keep the
-  // administrator's advice visible after the list closes.
-  const guidanceText =
-    !compact && guidance ? <p className="text-ax-text-secondary text-sm">{guidance}</p> : null;
+  // The administrator's advice stays visible after the list closes.
+  const guidanceText = guidance ? (
+    <p className="text-ax-text-secondary text-sm">{guidance}</p>
+  ) : null;
   const options = useMemo<SelectorOptionType[]>(() => {
     const groups = new Map<string, SelectorOptionData[]>();
     for (const model of sorted) {
@@ -173,10 +159,10 @@ export function ModelSelector({
     id,
     label,
     isLabelHidden: true,
-    variant: compact ? "ghost" : "input",
-    // The chat composer's controls are 32 px (md); the settings forms' 36 px (lg).
-    size: compact ? "md" : "lg",
-    width: compact ? undefined : "100%",
+    variant: "input",
+    // The settings forms' controls are 36 px (lg).
+    size: "lg",
+    width: "100%",
     presentation: "adaptive",
     controlClassName: className
     // `satisfies` checks this spread object's keys, which the spread itself hides.
@@ -196,11 +182,7 @@ export function ModelSelector({
           startIcon={Lock}
           options={[{ value: locked.id, label: modelName(locked) }]}
           value={locked.id}
-          renderValue={() => (
-            <span className={cn("block truncate", compact && COMPACT_NAME)}>
-              {modelName(locked)}
-            </span>
-          )}
+          renderValue={() => <span className="block truncate">{modelName(locked)}</span>}
         />
         {guidanceText}
       </>
@@ -242,7 +224,7 @@ export function ModelSelector({
         emptySearchText={t("no_models_found")}
         renderValue={(option) => {
           const model = byId.get(option.value);
-          return model ? <ModelValue model={model} compact={compact} /> : null;
+          return model ? <ModelValue model={model} /> : null;
         }}
         renderOption={(option) => {
           const model = byId.get(option.value);
@@ -251,7 +233,7 @@ export function ModelSelector({
           // one line with an ellipsis, and these must wrap to stay readable.
           return (
             <SelectorOption
-              icon={<ProviderLogo provider={model.org ?? model.provider_type} />}
+              icon={<ProviderLogo provider={modelLogoProvider(model)} />}
               label={<span>{modelName(model)}</span>}
               description={option.description ? <span>{option.description}</span> : undefined}
               // A readable width even under a narrow trigger (the popup takes

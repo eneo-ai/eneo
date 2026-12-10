@@ -195,6 +195,44 @@ describe("reasoning and attachment policy", () => {
     ]);
   });
 
+  it("lists the efforts of several models from least to most, whichever model comes first", () => {
+    const models: CompletionModel[] = [
+      {
+        id: "three",
+        name: "Three levels",
+        can_access: true,
+        supported_model_kwargs: {
+          reasoning_effort: {
+            supported: true,
+            control: "select",
+            options: ["low", "medium", "high"]
+          }
+        }
+      },
+      {
+        id: "six",
+        name: "Six levels",
+        can_access: true,
+        supported_model_kwargs: {
+          reasoning_effort: {
+            supported: true,
+            control: "select",
+            options: ["none", "minimal", "low", "medium", "high", "xhigh"]
+          }
+        }
+      }
+    ];
+    const state = seedEditable(policy(), models, []);
+    expect(reasoningOptions(models, state, new Set())).toEqual([
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]);
+  });
+
   it("activates reasoning without changing other policy dimensions", () => {
     const saved = policy();
     let state = seedEditable(saved, reasoningModels, []);

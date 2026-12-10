@@ -596,6 +596,62 @@ describe("the add-model wizard's catalog", () => {
     expect(toast.success).toHaveBeenCalledWith("1 modell tillagd");
   });
 
+  it("lets a model the catalog does not know be said to reason, with levels of its own", async () => {
+    const { dialog, onOpenChange } = await toModels();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+    const own = within(dialog).getByRole("group", { name: "kommun-llama" });
+    for (const [label, value] of [
+      [/^Max indatatokens/, "32768"],
+      [/^Max utdatatokens/, "4096"]
+    ] as const) {
+      const field = within(own).getByLabelText(label);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    }
+
+    // The fields stay once the limits are in: the reasoning choices are among them.
+    expect(within(own).queryByRole("checkbox", { name: "Egna resonemangsnivåer" })).toBeNull();
+    fireEvent.click(within(own).getByRole("checkbox", { name: "Modellen kan resonera" }));
+    fireEvent.click(within(own).getByRole("checkbox", { name: "Egna resonemangsnivåer" }));
+    const levels = within(own).getByRole("group", { name: "Nivåer som modellen tar emot" });
+    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Ingen/ }));
+    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Låg/ }));
+    fireEvent.click(within(levels).getByRole("checkbox", { name: /^Medel/ }));
+    await expectNoAxeViolations(document.body);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/tenant-models/completion/", {
+      body: expect.objectContaining({
+        name: "kommun-llama",
+        reasoning: true,
+        reasoning_effort_options: ["none", "high"]
+      })
+    });
+  });
+
+  it("leaves the levels to Eneo unless they are set by hand", async () => {
+    const { dialog, onOpenChange } = await toModels();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+    const own = within(dialog).getByRole("group", { name: "kommun-llama" });
+    for (const label of [/^Max indatatokens/, /^Max utdatatokens/]) {
+      const field = within(own).getByLabelText(label);
+      fireEvent.change(field, { target: { value: "4096" } });
+      fireEvent.blur(field);
+    }
+    fireEvent.click(within(own).getByRole("checkbox", { name: "Modellen kan resonera" }));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const body = api.POST.mock.calls.find(
+      ([path]) => path === "/api/v1/admin/tenant-models/completion/"
+    )?.[1].body;
+    expect(body.reasoning).toBe(true);
+    expect(body).not.toHaveProperty("reasoning_effort_options");
+  });
+
   it("adds a model by its id to the top of the list, ticked", async () => {
     const { dialog } = await toModels();
     const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });

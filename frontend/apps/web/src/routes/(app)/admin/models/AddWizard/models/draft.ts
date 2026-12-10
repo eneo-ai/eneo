@@ -12,8 +12,13 @@ import type {
   ImageModel,
   RerankModel,
   SecurityClassification,
+  SupportedModelKwargs,
   TranscriptionModel
 } from "@eneo/eneo-js";
+import {
+  REASONING_EFFORT_LEVELS,
+  type ReasoningEffortLevel
+} from "$lib/features/ai-models/ModelKwargCapabilities";
 import type { WizardModelDraft } from "../wizardState";
 import { PROVIDER_DEFAULT_HOSTING } from "../../modelProviderCapabilities";
 import {
@@ -34,6 +39,12 @@ export interface ModelDraftState {
   maxOutputTokensStr: string;
   vision: boolean;
   reasoning: boolean;
+  /** The administrator sets the model's reasoning levels; off leaves them to Eneo. */
+  ownReasoningLevels: boolean;
+  /** The levels ticked, from least to most effort. Sent only with `ownReasoningLevels`. */
+  reasoningLevels: ReasoningEffortLevel[];
+  /** What the model had when the draft was made: nothing for a new model. */
+  storedReasoningLevels: StoredReasoningLevels;
   supportsToolCalling: boolean;
   family: string;
   dimensionsStr: string;
@@ -74,6 +85,47 @@ export function hasValidRerankCandidateSettings(draft: ModelDraftState): boolean
   );
 }
 
+export interface StoredReasoningLevels {
+  levels: ReasoningEffortLevel[];
+  /** Set by an administrator, not discovered. */
+  isOwn: boolean;
+}
+
+/** What Eneo gives a reasoning model it cannot look up: the three levels every server knows. */
+export const FALLBACK_REASONING_LEVELS: ReasoningEffortLevel[] = ["low", "medium", "high"];
+
+const NO_STORED_REASONING_LEVELS: StoredReasoningLevels = { levels: [], isOwn: false };
+
+/** The levels a model offers today, and whether an administrator set them by hand. */
+export function storedReasoningLevels(model: {
+  supported_model_kwargs?: SupportedModelKwargs | null;
+}): StoredReasoningLevels {
+  const capability = model.supported_model_kwargs?.reasoning_effort;
+  const options =
+    capability?.supported && capability.control === "select" ? (capability.options ?? []) : [];
+  return {
+    levels: REASONING_EFFORT_LEVELS.filter((level) => options.includes(level)),
+    isOwn: capability?.manual === true
+  };
+}
+
+/**
+ * What a save says about a model's levels. Nothing for a model that does not
+ * reason (the backend drops levels set by hand with the flag) and nothing when
+ * the levels are left to Eneo, as they were; `null` gives levels set by hand
+ * back to Eneo.
+ */
+export function reasoningLevelsPatch(
+  draft: Pick<
+    ModelDraftState,
+    "reasoning" | "ownReasoningLevels" | "reasoningLevels" | "storedReasoningLevels"
+  >
+): { reasoning_effort_options?: ReasoningEffortLevel[] | null } {
+  if (!draft.reasoning) return {};
+  if (draft.ownReasoningLevels) return { reasoning_effort_options: draft.reasoningLevels };
+  return draft.storedReasoningLevels.isOwn ? { reasoning_effort_options: null } : {};
+}
+
 export function createEmptyDraft(modelType: ModelType, providerType: string): ModelDraftState {
   return {
     name: "",
@@ -82,6 +134,9 @@ export function createEmptyDraft(modelType: ModelType, providerType: string): Mo
     maxOutputTokensStr: "",
     vision: false,
     reasoning: false,
+    ownReasoningLevels: false,
+    reasoningLevels: [...FALLBACK_REASONING_LEVELS],
+    storedReasoningLevels: NO_STORED_REASONING_LEVELS,
     supportsToolCalling: false,
     family: modelType === "embedding" ? "openai" : providerType || "openai",
     dimensionsStr: "",
@@ -211,6 +266,8 @@ export function draftToWizardModel(draft: ModelDraftState): WizardModelDraft {
     maxOutputTokens: draft.maxOutputTokensStr ? parseInt(draft.maxOutputTokensStr, 10) : undefined,
     vision: draft.vision,
     reasoning: draft.reasoning,
+    reasoningEffortOptions:
+      draft.reasoning && draft.ownReasoningLevels ? draft.reasoningLevels : undefined,
     supportsToolCalling: draft.supportsToolCalling,
     family: draft.family,
     dimensions: draft.dimensionsStr ? parseInt(draft.dimensionsStr, 10) : undefined,
@@ -268,6 +325,9 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     maxOutputTokensStr: "",
     vision: false,
     reasoning: false,
+    ownReasoningLevels: false,
+    reasoningLevels: [...FALLBACK_REASONING_LEVELS],
+    storedReasoningLevels: NO_STORED_REASONING_LEVELS,
     supportsToolCalling: false,
     family: ("family" in model && model.family) || "openai",
     dimensionsStr: "",
@@ -290,6 +350,12 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     base.maxOutputTokensStr = String(model.max_output_tokens ?? "");
     base.vision = model.vision ?? false;
     base.reasoning = model.reasoning ?? false;
+    // Ticked from the start with what the model offers today, so that taking
+    // over the levels changes nothing until a box is touched.
+    const stored = storedReasoningLevels(model);
+    base.storedReasoningLevels = stored;
+    base.ownReasoningLevels = stored.isOwn;
+    if (stored.isOwn || stored.levels.length > 0) base.reasoningLevels = stored.levels;
     base.supportsToolCalling = model.supports_tool_calling ?? false;
     base.inputCostPerTokenStr = perMillionFromTokenCost(model.input_cost_per_token);
     base.outputCostPerTokenStr = perMillionFromTokenCost(model.output_cost_per_token);
