@@ -1094,6 +1094,7 @@
   "npm_servers": "NPM Servers:",
   "npm_servers_description": "Node.js packages that run locally",
   "of": "of",
+  "oidc_correlation_hint": "Reference ID for support",
   "oidc_manual_fallback": "You can also sign in with username and password below.",
   "onedrive_source_group": "OneDrive source: {source}",
   "open_folder": "Open folder",

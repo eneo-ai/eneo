@@ -730,7 +730,7 @@
   "oidc_error_identity_conflict": "Kontot är redan kopplat till en annan inloggning. Kontakta din administratör för hjälp.",
   "oidc_retry_login": "Försök logga in igen",
   "oidc_choose_another_org": "Välj en annan organisation",
-  "oidc_correlation_hint": "Teknisk referens-ID: ",
+  "oidc_correlation_hint": "Referens-ID för support",
   "copy_correlation_id": "Kopiera korrelations-ID till urklipp",
   "copied_to_clipboard": "Kopierat till urklipp",
   "file_too_large_detail": "{fileName}: Filen är {currentSize}, högsta tillåtna storlek är {maxSize}.",

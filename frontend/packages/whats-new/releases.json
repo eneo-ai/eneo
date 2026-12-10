@@ -137,6 +137,19 @@
           }
         },
         {
+          "id": "beta-sign-in-reference-copy",
+          "type": "improved",
+          "area": "account",
+          "title": {
+            "en": "Copy a sign-in reference for support",
+            "sv": "Kopiera inloggningens referens-ID till supporten"
+          },
+          "body": {
+            "en": "In the beta web app, sign-in errors show the reference ID on its own line. Choose Copy to copy it for support. A check mark stays beside the ID you copied.",
+            "sv": "I webbappens beta visas referens-ID:t på en egen rad när inloggningen misslyckas. Välj Kopiera om du behöver skicka det till supporten. En bock visar vilket ID du har kopierat."
+          }
+        },
+        {
           "id": "sso-sign-in-refusal-reasons",
           "type": "improved",
           "area": "platform",
