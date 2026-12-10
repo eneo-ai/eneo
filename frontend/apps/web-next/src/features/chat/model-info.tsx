@@ -4,6 +4,7 @@ import { Info, X } from "lucide-react";
 import { useFormatter, useTranslations } from "use-intl";
 import { Fragment, useEffect, useState } from "react";
 import { modelName, vendorLabel } from "@/components/ai-elements/model-selector";
+import { ProviderLogo, modelLogoProvider } from "@/components/ai-elements/provider-logo";
 import { formatCostPerMillionTokens, formatTokens } from "@/features/ai-models/format-model-stats";
 import type { Schema } from "@/lib/api/models";
 import { cn } from "@/lib/utils";
@@ -136,16 +137,23 @@ export function ModelInfo(props: { model: CompletionModel; showPricing: boolean 
   return <ModelFacts {...props} withVendor />;
 }
 
-/** The model's name over its vendor, which heads its details. */
+/**
+ * The model's name over its vendor, which heads its details, with its maker's
+ * logo as the model's row and the pill have it.
+ */
 function ModelInfoHeading({ model }: { model: CompletionModel }) {
   const t = useTranslations();
   const vendor = vendorLabel(model, t("model_group_other"));
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <p className="text-sm font-semibold wrap-anywhere">{modelName(model)}</p>
-      <p className="text-ax-text-secondary text-[13px]">
-        {model.is_org_default ? t("model_picker_vendor_org_default", { vendor }) : vendor}
-      </p>
+    <div className="flex min-w-0 items-start gap-2">
+      {/* Beside the name's first line, also when the name wraps. */}
+      <ProviderLogo provider={modelLogoProvider(model)} className="mt-0.5" />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="text-sm font-semibold wrap-anywhere">{modelName(model)}</p>
+        <p className="text-ax-text-secondary text-[13px]">
+          {model.is_org_default ? t("model_picker_vendor_org_default", { vendor }) : vendor}
+        </p>
+      </div>
     </div>
   );
 }

@@ -385,6 +385,9 @@ describe("ModelReasoningPicker", () => {
 
       expect(within(details).getByText("För långa dokument och avtal.")).toBeTruthy();
       expect(within(details).getByText("Leverantör B")).toBeTruthy();
+      // The maker's logo heads the details as it heads the row; the vendor is named in text.
+      const logo = within(details).getByText("Modell B").parentElement?.previousElementSibling;
+      expect(logo?.getAttribute("aria-hidden")).toBe("true");
       expect(fact("Driftas i")).toBe("Sverige");
       expect(fact("Kontext")).toBe("128K tokens");
       expect(fact("Kan")).toBe("Läsa bilder och använda verktyg");
