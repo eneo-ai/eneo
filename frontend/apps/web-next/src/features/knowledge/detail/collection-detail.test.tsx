@@ -6,7 +6,7 @@ import { renderInApp } from "@/test/render";
 import type { Space } from "@/features/spaces/space";
 import { makeCollection } from "@/features/spaces/testing/space-fixture";
 
-const state = vi.hoisted(() => ({ modelEnabled: true, exposure: "none" }));
+const state = vi.hoisted(() => ({ modelEnabled: true, onPublication: false, exposure: "none" }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/features/spaces/use-space", async () => {
   const { useSpaceFromQuery } = await import("@/features/spaces/testing/space-query");
@@ -26,7 +26,11 @@ vi.mock("@/lib/api/browser", () => ({
     GET: (path: string) => {
       const data =
         path === "/api/v1/groups/{id}/"
-          ? { ...makeCollection(), widget_exposure: state.exposure }
+          ? {
+              ...makeCollection(),
+              widget_exposure: state.exposure,
+              exposed_on_publication: state.onPublication
+            }
           : path === "/api/v1/groups/{id}/info-blobs/"
             ? { items: [{ id: "blob-1", metadata: { title: "lou.pdf", size: 2048 } }] }
             : { items: [] };
@@ -40,6 +44,7 @@ import { CollectionDetail } from "@/features/knowledge/detail/collection-detail.
 afterEach(() => {
   cleanup();
   state.modelEnabled = true;
+  state.onPublication = false;
   state.exposure = "none";
 });
 
@@ -51,6 +56,14 @@ describe("CollectionDetail", () => {
     state.exposure = exposure;
     renderInApp(<CollectionDetail collectionId="collection-1" />);
     expect(await screen.findByText(message)).toBeTruthy();
+  });
+
+  it("shows both the present blocker and what publishing a draft can expose", async () => {
+    state.exposure = "unavailable";
+    state.onPublication = true;
+    renderInApp(<CollectionDetail collectionId="collection-1" />);
+    expect(await screen.findByText(/Med nuvarande konfiguration/)).toBeTruthy();
+    expect(screen.getByText(/När en länkad specialist publiceras/)).toBeTruthy();
   });
 
   it("names the file table after the collection", async () => {

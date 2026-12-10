@@ -306,7 +306,10 @@ async def get_assistant_widget_status(
 ):
     await container.assistant_service().authorize_assistant_read(id)
     exposure = await container.widget_service().assistant_exposure(id)
-    return AssistantWidgetStatus(widget_exposure=exposure)
+    return AssistantWidgetStatus(
+        widget_exposure=exposure.current,
+        exposed_on_publication=exposure.exposed_on_publication,
+    )
 
 
 def _build_assistant_update_changes(

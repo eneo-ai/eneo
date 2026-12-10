@@ -31,7 +31,7 @@ export function CollectionDetail({ collectionId }: { collectionId: string }) {
 
   const widgetNotice = {
     active: "widget_specialist_collection_notice",
-    on_publication: "widget_specialist_collection_on_publication",
+    on_publication: undefined,
     unavailable: "widget_link_unavailable",
     unknown: "widget_link_unknown",
     none: undefined
@@ -74,6 +74,11 @@ export function CollectionDetail({ collectionId }: { collectionId: string }) {
           </PageHeader>
         </div>
         {notice && <p className="text-ax-text-secondary text-sm">{t(notice)}</p>}
+        {(collection.exposed_on_publication || exposure === "on_publication") && (
+          <p className="text-ax-text-secondary text-sm">
+            {t("widget_specialist_collection_on_publication")}
+          </p>
+        )}
         <BlobTable blobs={blobs} canEdit={!readonly} labelledBy={headingId} />
       </div>
     </RemovalFocusScope>

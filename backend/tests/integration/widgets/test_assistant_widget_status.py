@@ -351,3 +351,52 @@ async def test_one_repaired_specialist_restores_shared_collection_access(
             "unavailable" if specialist == ready else "active",
             "active",
         )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_collection_keeps_its_publication_warning_with_a_blocked_published_route(
+    client, admin_token, shared_package
+):
+    headers = _auth(admin_token)
+    configured = await client.post(
+        f"/api/v1/assistants/{shared_package.ready}/",
+        json={"groups": [{"id": shared_package.collection}]},
+        headers=headers,
+    )
+    assert configured.status_code == 200, configured.text
+
+    async def detail():
+        response = await client.get(
+            f"/api/v1/groups/{shared_package.collection}/",
+            headers=_auth(shared_package.editor_token),
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    live = await detail()
+    assert live["widget_exposure"] == "active"
+    assert live["exposed_on_publication"] is True
+
+    async with sessionmanager.session() as db, db.begin():
+        await db.execute(
+            sa.update(Assistants)
+            .where(Assistants.id == UUID(shared_package.ready))
+            .values(completion_model_id=None)
+        )
+
+    before = await detail()
+    assert before["widget_exposure"] == "unavailable"
+    assert before["serves_active_widget"] is False
+    assert before["exposed_on_publication"] is True
+
+    published = await client.post(
+        f"/api/v1/assistants/{shared_package.child}/publish/",
+        params={"published": True},
+        headers=headers,
+    )
+    assert published.status_code == 200, published.text
+    after = await detail()
+    assert after["widget_exposure"] == "active"
+    assert after["serves_active_widget"] is True
+    assert after["exposed_on_publication"] is False
