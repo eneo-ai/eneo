@@ -299,8 +299,7 @@ class SpaceFactory:
         transcription_models: Sequence["TranscriptionModel"] | None = None,
         mcp_servers: Sequence["MCPServer"] | None = None,
         assistants_in_db: Sequence["Assistants"] | None = None,
-        assistant_attachments: Mapping[UUID, Sequence[File]] | None = None,
-        defer_assistant_attachments: bool = False,
+        assistant_attachments: Mapping[UUID, Sequence[File] | None] | None = None,
         group_chats_in_db: Sequence["GroupChatsTable"] | None = None,
         apps_in_db: Sequence["Apps"] | None = None,
         app_attachments: Mapping[UUID, Sequence[File]] | None = None,
@@ -323,7 +322,7 @@ class SpaceFactory:
         apps_in_db = list(apps_in_db or [])
         app_attachments = app_attachments or {}
         services_in_db = list(services_in_db or [])
-        if not defer_assistant_attachments and any(
+        if any(
             assistant.attachments and assistant.id not in assistant_attachments
             for assistant in assistants_in_db
         ):
@@ -522,7 +521,7 @@ class SpaceFactory:
             item_kind="assistant",
             build_fn=lambda assistant: self.assistant_factory.create_space_assistant_from_db(
                 assistant_in_db=assistant,
-                attachments=assistant_attachments.get(assistant.id, ()),
+                attachments=assistant_attachments.get(assistant.id) or (),
                 completion_models=completion_models,
                 collections=space_collections,
                 websites=space_websites,
@@ -538,9 +537,8 @@ class SpaceFactory:
             record = records_by_id.get(assistant.id)
             if record is None:
                 continue
-            if defer_assistant_attachments:
-                # Widget preflight and visitor turns resolve the concrete file
-                # relationship only when checking this particular assistant.
+            if record.attachments and assistant_attachments[record.id] is None:
+                # Preserve the complete link set until a caller needs the files.
                 assistant.deferred_attachment_metadata = tuple(
                     FileMetadata.model_validate(link.file)
                     for link in record.attachments

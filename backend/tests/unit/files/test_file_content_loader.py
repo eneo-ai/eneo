@@ -7,7 +7,11 @@ from uuid import uuid4
 
 import pytest
 
-from eneo.files.file_content_loader import FileContentLoader
+from eneo.files.file_content_loader import (
+    FileAttachmentGroup,
+    FileContentLoader,
+    FileContentMissingError,
+)
 from eneo.files.file_models import (
     FileContentNotLoadedError,
     FileContentVariant,
@@ -242,3 +246,37 @@ def test_reading_the_content_of_a_file_without_content_raises():
         _ = file.blob
     assert file.model_dump()["name"] == "policy.txt"
     assert "policy.txt" in repr(file)
+
+
+@pytest.mark.asyncio
+async def test_missing_file_defers_the_whole_optional_owner_and_remains_required_on_use():
+    healthy = _metadata(FileType.TEXT)
+    missing = healthy.model_copy(update={"id": uuid4()})
+    reference = _reference(healthy, FileContentVariant.EXTRACTED_TEXT, b"policy")
+    repository = AsyncMock()
+    repository.get_content_references.return_value = [reference]
+    repository.get_legacy_infos.return_value = []
+    objects = AsyncMock()
+    objects.read_content_bytes.return_value = {reference.content_id: b"policy"}
+    loader = FileContentLoader(repository, objects)
+    root = FileAttachmentGroup("assistant", uuid4(), healthy.tenant_id, (healthy,))
+    child = FileAttachmentGroup(
+        "assistant", uuid4(), healthy.tenant_id, (healthy, missing)
+    )
+
+    groups = await loader.load_attachment_groups(
+        [root, child], content_owners=[root.key], deferrable_owners=[child.key]
+    )
+    assert child.key not in groups
+    assert [file.text for file in groups[root.key]] == ["policy"]
+
+    with pytest.raises(FileContentMissingError):
+        await loader.load_attachment_groups(
+            [root, child], content_owners=[child.key], deferrable_owners=[child.key]
+        )
+
+    app = FileAttachmentGroup("app", uuid4(), healthy.tenant_id, (missing,))
+    with pytest.raises(FileContentMissingError):
+        await loader.load_attachment_groups(
+            [root, child, app], content_owners=[root.key], deferrable_owners=[child.key]
+        )

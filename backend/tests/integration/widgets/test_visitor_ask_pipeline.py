@@ -907,6 +907,7 @@ async def test_broken_specialist_attachment_keeps_widgets_visible_and_stoppable(
     admin_token,
     active_widget,
     package_specialist,
+    widget_editor,
     reference_base_url,
     monkeypatch,
 ):
@@ -915,6 +916,13 @@ async def test_broken_specialist_attachment_keeps_widgets_visible_and_stoppable(
     token = await _mint(client, public)
     space_url = f"/api/v1/spaces/{active_widget['space_id']}/"
     url = f"/api/v1/widgets/{active_widget['id']}/"
+    editor_headers = _auth(widget_editor.token)
+    membership = await client.post(
+        f"{space_url}members/",
+        json={"id": str(widget_editor.id), "role": "editor"},
+        headers=headers,
+    )
+    assert membership.status_code == 200, membership.text
     other_assistant = await client.post(
         f"{space_url}applications/assistants/",
         json={"name": "Another target"},
@@ -958,6 +966,26 @@ async def test_broken_specialist_attachment_keeps_widgets_visible_and_stoppable(
             )
         )
 
+    # Follow the editor's entry from the shared space and the orchestrator.
+    # The specialist's own detail still requires the missing file.
+    overview = await client.get(space_url, headers=editor_headers)
+    assert overview.status_code == 200, overview.text
+    listed_ids = {
+        row["id"] for row in overview.json()["applications"]["assistants"]["items"]
+    }
+    assert {active_widget["target_id"], package_specialist} <= listed_ids
+    root_detail = await client.get(
+        f"/api/v1/assistants/{active_widget['target_id']}/", headers=editor_headers
+    )
+    assert root_detail.status_code == 200, root_detail.text
+    assert package_specialist in {
+        child["id"] for child in root_detail.json()["specialists"]
+    }
+    child_detail = await client.get(
+        f"/api/v1/assistants/{package_specialist}/", headers=editor_headers
+    )
+    assert child_detail.status_code == 404, child_detail.text
+
     for list_url in ("/api/v1/admin/widgets/", f"{space_url}widgets/"):
         listed = await client.get(list_url, headers=headers)
         assert listed.status_code == 200, listed.text
@@ -992,7 +1020,7 @@ async def test_broken_specialist_attachment_keeps_widgets_visible_and_stoppable(
     before = await client.get(url, headers=headers)
     assert before.status_code == 200, before.text
     assert before.json()["activation_blockers"] == ["package_unavailable"]
-    paused = await client.post(f"{url}pause/", headers=headers)
+    paused = await client.post(f"{url}pause/", headers=editor_headers)
     assert paused.status_code == 200, paused.text
     assert paused.json()["status"] == "paused"
     assert paused.json()["token_generation"] == before.json()["token_generation"] + 1
