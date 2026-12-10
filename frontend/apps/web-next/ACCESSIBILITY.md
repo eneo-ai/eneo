@@ -263,7 +263,8 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   opens as it is pressed, as the browser's own select does, and opening runs
   nothing: a row is picked on release, a finger that lifts where it pressed or
   off the rows picks none, and a press outside or Escape closes the list
-  (`openMenuByTouch` in `src/test/menus.ts` checks the lift).
+  (`openMenuByTouch` in `src/test/menus.ts` checks the lift in place, and
+  `create-menu.test.tsx` the slide off a row that creates at once).
   `src/test/a11y-source-guards.test.ts` keeps out the legacy Radix menu, which
   gave a finger that slid off no way to cancel.
 

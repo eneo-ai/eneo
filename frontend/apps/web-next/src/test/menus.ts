@@ -7,7 +7,7 @@ type PointerType = "touch" | "mouse";
  * jsdom has no PointerEvent, so a pointer event is a MouseEvent with its name,
  * the button and the pointer type a library reads.
  */
-function pointerEvent(type: "pointerdown" | "pointerup", pointerType: PointerType) {
+function pointerEvent(type: "pointerdown" | "pointermove" | "pointerup", pointerType: PointerType) {
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
   Object.defineProperty(event, "pointerType", { value: pointerType });
   return event;
@@ -23,6 +23,19 @@ export function tap(element: HTMLElement, pointerType: PointerType = "touch") {
   fireEvent(element, pointerEvent("pointerup", pointerType));
   fireEvent.click(element, { detail: 1 });
 }
+
+/**
+ * A finger that stays down, one pointer event at a time, for what `tap` cannot
+ * show: a press that slides off a row before it lifts. jsdom lays nothing out,
+ * so Astryx takes the element an event is fired at for the one under the finger.
+ * No click follows a lift: the browser sends none after a slide, and after a
+ * lift in place the test fires its own.
+ */
+export const finger = {
+  press: (element: Element) => fireEvent(element, pointerEvent("pointerdown", "touch")),
+  slideTo: (element: Element) => fireEvent(element, pointerEvent("pointermove", "touch")),
+  lift: (element: Element) => fireEvent(element, pointerEvent("pointerup", "touch"))
+};
 
 /**
  * Opens the menu of `button` as a finger does and returns it. Astryx opens a
