@@ -1,5 +1,19 @@
 import type { McpServer, McpServerTool } from "./mcp";
 
+/**
+ * The icon field's value to preview: a whole absolute http(s) URL or nothing,
+ * so a half-typed value is never requested (a relative one would hit the app).
+ */
+export function iconPreviewUrl(value: string): string | null {
+  const trimmed = value.trim();
+  try {
+    const { protocol } = new URL(trimmed);
+    return protocol === "https:" || protocol === "http:" ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Host portion of a server URL for display ("api.github.com"), null if unparseable. */
 export function hostFromUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -9,14 +23,6 @@ export function hostFromUrl(url: string | null | undefined): string | null {
     const match = url.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i);
     return match?.[1] ?? null;
   }
-}
-
-/** Up to two uppercase initials for an avatar fallback. */
-export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
-  return (words[0]![0]! + words[words.length - 1]![0]!).toUpperCase();
 }
 
 /** Tools awaiting admin review (new / changed / removed-from-remote). */

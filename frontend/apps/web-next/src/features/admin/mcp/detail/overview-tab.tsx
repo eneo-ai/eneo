@@ -10,7 +10,7 @@ import {
   useAutosaveField,
   useDirtySaveStatus
 } from "@/components/composites/use-autosave";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@astryxdesign/core/Switch";
@@ -18,10 +18,11 @@ import { FieldProblem, fieldProblemProps } from "@/components/composites/field-p
 import { Textarea } from "@/components/ui/textarea";
 import { browserApi } from "@/lib/api/browser";
 import { MCP_KEY, type McpServer, type McpServerUpdatePayload, updateMcpServer } from "../mcp";
-import { initials } from "../mcp-helpers";
 import { TagInput } from "../tag-input";
 import { sendsCredentialOverPlainHttp } from "../credential-transport";
 import { catalogDraft, catalogProblems, CATALOG_LIMITS } from "../mcp-settings";
+import { iconPreviewUrl } from "../mcp-helpers";
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { CAPABILITIES } from "@/features/capabilities/capabilities";
 import { useSettingSwitch } from "@/features/admin/use-setting-switch";
 import { invalidateSpaces } from "@/features/spaces/space";
@@ -103,6 +104,7 @@ export function OverviewTab({ server }: { server: McpServer }) {
     normalize: trim,
     save: (value) => save({ icon_url: value || null })
   });
+  const iconPreview = useDebouncedValue(iconPreviewUrl(iconField.value));
 
   const docsField = useAutosaveField({
     key: "mcp-docs",
@@ -254,12 +256,7 @@ export function OverviewTab({ server }: { server: McpServer }) {
         </SettingsRow>
         <SettingsRow title={t("mcp_icon_url")} htmlFor="mcp-icon-input">
           <div className="flex items-center gap-3">
-            <Avatar className="size-9 rounded-md">
-              {iconField.value.trim() ? <AvatarImage src={iconField.value.trim()} alt="" /> : null}
-              <AvatarFallback className="rounded-md text-xs font-medium">
-                {initials(server.name)}
-              </AvatarFallback>
-            </Avatar>
+            <EntityAvatar id={server.id} name={server.name} src={iconPreview} size="lg" />
             <Input
               id="mcp-icon-input"
               type="url"
