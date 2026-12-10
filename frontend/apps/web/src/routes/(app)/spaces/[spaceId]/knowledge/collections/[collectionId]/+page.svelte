@@ -2,6 +2,7 @@
   import { Page } from "$lib/components/layout";
   import BlobUpload from "./BlobUpload.svelte";
   import BlobCreate from "./BlobCreate.svelte";
+  import CollectionWidgetNotices from "./CollectionWidgetNotices.svelte";
   import BlobTable from "./BlobTable.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
   import { derived } from "svelte/store";
@@ -62,16 +63,7 @@
     {/if}
   </Page.Header>
   <Page.Main>
-    {#if data.collection.serves_active_widget}
-      <p class="text-secondary mb-4 text-sm">{m.widget_specialist_collection_notice()}</p>
-    {:else if data.collection.widget_exposure === "unavailable"}
-      <p class="text-secondary mb-4 text-sm">{m.widget_link_unavailable()}</p>
-    {:else if data.collection.widget_exposure === "unknown"}
-      <p class="text-secondary mb-4 text-sm">{m.widget_link_unknown()}</p>
-    {/if}
-    {#if data.collection.exposed_on_publication}
-      <p class="text-secondary mb-4 text-sm">{m.widget_specialist_collection_on_publication()}</p>
-    {/if}
+    <CollectionWidgetNotices collection={data.collection} />
     <BlobTable blobs={data.blobs} canEdit={!data.readonly}></BlobTable>
   </Page.Main>
 </Page.Root>

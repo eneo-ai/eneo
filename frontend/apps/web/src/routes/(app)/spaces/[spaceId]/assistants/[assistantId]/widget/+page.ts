@@ -1,6 +1,5 @@
 import { error, redirect } from "@sveltejs/kit";
 import { hasPermission } from "$lib/core/hasPermission.js";
-import { m } from "$lib/paraglide/messages";
 import type { PageLoad } from "./$types";
 
 export const load: PageLoad = async (event) => {
@@ -19,7 +18,7 @@ export const load: PageLoad = async (event) => {
     (currentSpace.default_assistant?.id === assistantId
       ? await eneo.assistants.get({ id: assistantId })
       : null);
-  if (!assistant) error(404, m.not_found());
+  if (!assistant) error(404);
 
   const isAdmin = hasPermission(user)("admin");
   // The policy is readable with the widgets permission, so every editor
