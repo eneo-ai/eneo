@@ -33,15 +33,12 @@ class WidgetExposureStatus(BaseModel):
         description="Current reachability through an active widget, evaluated for the visitor configuration.",
     )
 
+    exposed_on_publication: bool = Field(json_schema_extra={"readOnly": True})
+
     @computed_field
     @property
     def serves_active_widget(self) -> bool:
         return self.widget_exposure is WidgetExposure.ACTIVE
-
-    @computed_field
-    @property
-    def exposed_on_publication(self) -> bool:
-        return self.widget_exposure is WidgetExposure.ON_PUBLICATION
 
 
 class WidgetCreate(BaseModel):

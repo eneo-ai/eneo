@@ -22,6 +22,14 @@ class WidgetExposure(str, Enum):
 
 
 @dataclass(frozen=True)
+class WidgetExposureAssessment:
+    """Current visitor reachability and whether publishing a linked draft can add a route."""
+
+    current: WidgetExposure = WidgetExposure.NONE
+    exposed_on_publication: bool = False
+
+
+@dataclass(frozen=True)
 class WidgetExposurePath:
     """A configured route through an active widget. Multiple widgets may share it."""
 

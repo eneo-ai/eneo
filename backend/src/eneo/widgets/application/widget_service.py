@@ -54,6 +54,7 @@ from eneo.widgets.domain.widget import (
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 from eneo.widgets.domain.widget_repo import (
     WidgetExposure,
+    WidgetExposureAssessment,
     WidgetExposurePath,
     WidgetRepo,
 )
@@ -304,17 +305,27 @@ class WidgetService:
                     assistants.append(child)
         return assistants
 
-    async def assistant_exposure(self, assistant_id: UUID) -> WidgetExposure:
+    async def assistant_exposure(self, assistant_id: UUID) -> WidgetExposureAssessment:
         paths = await self.repo.assistant_exposure_paths(
             self.user.tenant_id, assistant_id
         )
-        return await self._current_exposure(paths)
+        return await self._exposure(paths)
 
-    async def collection_exposure(self, collection_id: UUID) -> WidgetExposure:
+    async def collection_exposure(
+        self, collection_id: UUID
+    ) -> WidgetExposureAssessment:
         paths = await self.repo.collection_exposure_paths(
             self.user.tenant_id, collection_id
         )
-        return await self._current_exposure(paths)
+        return await self._exposure(paths)
+
+    async def _exposure(
+        self, paths: Sequence[WidgetExposurePath]
+    ) -> WidgetExposureAssessment:
+        return WidgetExposureAssessment(
+            current=await self._current_exposure(paths),
+            exposed_on_publication=any(not path.published for path in paths),
+        )
 
     async def _current_exposure(
         self, paths: Sequence[WidgetExposurePath]

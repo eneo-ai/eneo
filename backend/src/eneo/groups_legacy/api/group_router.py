@@ -41,6 +41,7 @@ from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
 from eneo.server.models.api import InfoBlobUpsertRequest
 from eneo.server.protocol import responses
+from eneo.widgets.domain.widget_repo import WidgetExposureAssessment
 
 _COLLECTION_SERVICE_ACCESS_REASON = (
     "Collection services enforce collection permissions and space membership."
@@ -93,12 +94,10 @@ async def get_group_by_id(
     service = container.collection_crud_service()
     collection = await service.get_collection(id)
 
-    detail = CollectionDetailsPublic.from_domain(collection=collection)
+    exposure = WidgetExposureAssessment()
     if container.user().active_api_key is None:
-        detail.widget_exposure = await container.widget_service().collection_exposure(
-            id
-        )
-    return detail
+        exposure = await container.widget_service().collection_exposure(id)
+    return CollectionDetailsPublic.from_domain(collection, exposure=exposure)
 
 
 @router.post(

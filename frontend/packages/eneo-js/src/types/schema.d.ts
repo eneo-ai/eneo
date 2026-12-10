@@ -12579,10 +12579,10 @@ export interface components {
        * @default none
        */
       widget_exposure?: components["schemas"]["WidgetExposure"];
-      /** Serves Active Widget */
-      readonly serves_active_widget: boolean;
       /** Exposed On Publication */
       readonly exposed_on_publication: boolean;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
     };
     /** AttachmentLimits */
     AttachmentLimits: {
@@ -13134,6 +13134,8 @@ export interface components {
        * @default none
        */
       widget_exposure?: components["schemas"]["WidgetExposure"];
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
       /** Created At */
       created_at?: string | null;
       /** Updated At */
@@ -13159,8 +13161,6 @@ export interface components {
       space_id: string;
       /** Serves Active Widget */
       readonly serves_active_widget: boolean;
-      /** Exposed On Publication */
-      readonly exposed_on_publication: boolean;
     };
     /** CollectionMetadata */
     CollectionMetadata: {
