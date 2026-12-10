@@ -38,7 +38,11 @@
 <Page.Root>
   <Page.Header>
     <Page.Title title={m.assistants()}></Page.Title>
-    {#if $currentSpace.hasPermission("create", "assistant")}
+    <!--
+      Assistants and group chats have their own create permissions: the control shows when
+      either may be created, and CreateNew offers only the actions the person may take
+    -->
+    {#if $currentSpace.hasPermission("create", "assistant") || $currentSpace.hasPermission("create", "group_chat")}
       <CreateNew {data}></CreateNew>
     {/if}
   </Page.Header>

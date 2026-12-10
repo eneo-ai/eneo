@@ -165,6 +165,9 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   never the only boundary of a control. A field sits on its row's plain
   surface, never on a pressed, stacked or status tint: the border drops below
   3:1 there.
+  The chat composer is the one exception: it keeps the lighter decorative
+  border, for a calmer page, and is told apart by its label, its send button
+  and its shadow; its edge turns accent while focus is in it.
 - Icons that carry meaning use `--color-icon-*` / `text-ax-*` status tokens;
   status dots come from `StatusLabel` / Astryx `StatusDot`.
 - Colour is never the only signal: statuses have text (`StatusLabel`), links

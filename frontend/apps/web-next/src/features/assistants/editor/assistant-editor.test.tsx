@@ -59,10 +59,18 @@ it("lists its sections on a phone's index under the same groups as the app edito
       row.getAttribute("data-editor-row")
     )
   ]);
-  const tools = document.querySelector('[data-editor-section="mcp"]');
-  expect(tools?.querySelector("#specialists")?.textContent).toContain("Specialister");
+  // The side list links to #specialists: one element carries the id, and it is the section.
+  const specialists = document.querySelectorAll("#specialists");
+  expect(specialists).toHaveLength(1);
+  expect(specialists[0]?.getAttribute("data-editor-section")).toBe("specialists");
+  // A section is listed under the heading of the card it opens.
+  expect(specialists[0]?.querySelector("h2")?.textContent).toBe("Specialister");
+  const row = document.querySelector('[data-editor-row="specialists"]');
+  expect(row?.textContent).toContain("Specialister");
+  expect(row?.textContent).toContain("Inga valda");
+  expect(document.querySelector('[data-editor-row="mcp"]')?.textContent).toContain("MCP-servrar");
   expect(groups).toEqual([
-    ["Innehåll", ["general", "instructions", "knowledge", "mcp", "attachments"]],
+    ["Innehåll", ["general", "instructions", "knowledge", "mcp", "specialists", "attachments"]],
     ["Modell och funktioner", ["ai", "capabilities"]],
     ["Åtkomst", ["security", "api-keys", "widget", "publishing"]]
   ]);

@@ -10,7 +10,7 @@ import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { mapSessionMessages } from "@/lib/chat/map-session";
 import type { ChatPartner, EneoUIMessage } from "@/lib/chat/types";
-import { ChatHeader, PartnerSwitcher, type HeaderMenuItem } from "./chat-header";
+import { ChatHeader, type HeaderMenuItem } from "./chat-header";
 import { ChatView, type ActivityState, type ChatDebugHandle } from "./chat-view";
 import { setContextUsagePinned, useContextUsagePinned } from "./context-usage-bar";
 import { HistoryAside, HistoryTab } from "./history-panel";
@@ -35,7 +35,9 @@ type ActiveConversation = {
   focusComposer?: boolean;
 };
 
-function hasInsights(partner: ChatPartner): partner is ChatPartner & { type: "assistant" } {
+function hasInsights(partner: ChatPartner): partner is ChatPartner & {
+  type: "assistant" | "group-chat";
+} {
   return Boolean(
     partner.insightEnabled &&
     partner.permissions?.includes("insight_view") &&
@@ -125,7 +127,7 @@ export function ChatPage({
   const rescueFocus = useFocusRescue();
   const debugRef = useRef<ChatDebugHandle>(null);
   const { can } = useAppContext();
-  const debugAvailable = can("assistant_debug");
+  const debugAvailable = can("assistant_debug") && partner.type !== "group-chat";
 
   /** Opens a saved conversation: the current view goes until it has loaded. */
   function openSession(sessionId: string) {
@@ -314,7 +316,6 @@ export function ChatPage({
     : detail.isError
       ? null
       : t("chat_loading_conversation");
-  const isPersonal = partner.type === "default-assistant";
   // The context meter under the composer shows itself only when the window
   // is filling up; this pins it for people who want to watch it.
   const contextUsagePinned = useContextUsagePinned();
@@ -343,11 +344,6 @@ export function ChatPage({
       : [])
   ];
 
-  const partnerToken =
-    isPersonal && (switcherItems?.length ?? 0) > 1 ? (
-      <PartnerSwitcher partner={partner} items={switcherItems} subtitle={null} variant="token" />
-    ) : undefined;
-
   return (
     <div className="bg-ax-surface relative flex min-h-0 flex-1 flex-col">
       <ChatHeader
@@ -374,7 +370,6 @@ export function ChatPage({
         historyOpen={historyOpen}
         onToggleHistory={toggleHistory}
         onNewConversation={newConversation}
-        minimal={isPersonal && !started && pendingSessionId === null && viewTab === "chat"}
         menuItems={menuItems}
       />
       <div ref={rowRef} className="flex min-h-0 flex-1">
@@ -443,7 +438,6 @@ export function ChatPage({
                 focusComposerIfLost={active.focusComposer}
                 modelSelector={modelSelector}
                 withSkills={withSkills}
-                partnerToken={partnerToken}
                 onNewConversation={newConversation}
                 onStartedChange={(value) =>
                   setActive((current) =>

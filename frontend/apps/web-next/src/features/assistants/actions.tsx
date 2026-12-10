@@ -1,7 +1,7 @@
 import type { DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownToLine, ArrowUpToLine, FolderInput, Pencil, Trash2 } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Pencil, Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
 import type { ReactNode, RefObject } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
@@ -9,7 +9,6 @@ import { createResourceActions } from "@/components/composites/resource-action-s
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
-import { MoveResourceDialog } from "@/features/knowledge/move-dialog";
 import { useRemovalMutation } from "@/features/spaces/removal";
 import { useSpace } from "@/features/spaces/use-space";
 import type { ChatAppItem } from "./assistants";
@@ -22,7 +21,7 @@ function useSpaceInvalidation() {
   return () => queryClient.invalidateQueries({ queryKey: ["spaces", routeId] });
 }
 
-/** Edit, publish/unpublish, move and delete, as far as the user may. */
+/** Edit, publish/unpublish and delete, as far as the user may. */
 function chatAppMenuItems(
   t: ReturnType<typeof useTranslations>,
   permissions: string[],
@@ -30,13 +29,11 @@ function chatAppMenuItems(
     published,
     editHref,
     onPublish,
-    onMove,
     onDelete
   }: {
     published: boolean;
     editHref: string;
     onPublish: () => void;
-    onMove?: () => void;
     onDelete: () => void;
   }
 ): DropdownMenuOption[] {
@@ -61,9 +58,6 @@ function chatAppMenuItems(
       : []),
     ...(permissions.includes("delete")
       ? [
-          ...(onMove
-            ? [{ label: t("move"), icon: <FolderInput aria-hidden="true" />, onClick: onMove }]
-            : []),
           {
             label: t("delete"),
             icon: <Trash2 aria-hidden="true" />,
@@ -75,7 +69,7 @@ function chatAppMenuItems(
   ];
 }
 
-type ChatAppAction = "publish" | "move" | "delete";
+type ChatAppAction = "publish" | "delete";
 
 const { ResourceActionScope, useOpenResourceAction } = createResourceActions<
   ChatAppItem,
@@ -83,20 +77,26 @@ const { ResourceActionScope, useOpenResourceAction } = createResourceActions<
 >();
 
 function publishRequest(item: ChatAppItem): Promise<unknown> {
-  return unwrap(
-    browserApi.POST("/api/v1/assistants/{id}/publish/", {
-      params: { path: { id: item.id }, query: { published: !item.published } }
-    })
-  );
+  return item.type === "group-chat"
+    ? unwrap(
+        browserApi.POST("/api/v1/group-chats/{id}/publish/", {
+          params: { path: { id: item.id }, query: { published: !item.published } }
+        })
+      )
+    : unwrap(
+        browserApi.POST("/api/v1/assistants/{id}/publish/", {
+          params: { path: { id: item.id }, query: { published: !item.published } }
+        })
+      );
 }
 
 function deleteRequest(item: ChatAppItem): Promise<unknown> {
-  return unwrap(
-    browserApi.DELETE("/api/v1/assistants/{id}/", { params: { path: { id: item.id } } })
-  );
+  return item.type === "group-chat"
+    ? unwrap(browserApi.DELETE("/api/v1/group-chats/{id}/", { params: { path: { id: item.id } } }))
+    : unwrap(browserApi.DELETE("/api/v1/assistants/{id}/", { params: { path: { id: item.id } } }));
 }
 
-/** The publish, move and delete dialogs of an assistant's menu, held above the rows and cards that open them. */
+/** The publish and delete dialogs of an assistant's or group chat's menu, held above the rows and cards that open them. */
 function ChatAppActionDialog({
   kind,
   resource: item,
@@ -109,27 +109,16 @@ function ChatAppActionDialog({
   const t = useTranslations();
   const invalidate = useSpaceInvalidation();
   const queryClient = useQueryClient();
+  const isGroupChat = item.type === "group-chat";
 
   const publish = useMutation({
     mutationFn: () => publishRequest(item),
     onSuccess: () => {
       void invalidate();
-      void invalidateExpiringApiKeys(queryClient);
+      if (!isGroupChat) void invalidateExpiringApiKeys(queryClient);
       onClose();
     },
     onError: (error) => toastApiError(error, t)
-  });
-
-  const move = useRemovalMutation({
-    mutationFn: (targetSpaceId: string) =>
-      unwrap(
-        browserApi.POST("/api/v1/assistants/{id}/transfer/", {
-          params: { path: { id: item.id } },
-          body: { target_space_id: targetSpaceId }
-        })
-      ),
-    refresh: invalidate,
-    onRemoved: onClose
   });
 
   const remove = useRemovalMutation({
@@ -150,21 +139,8 @@ function ChatAppActionDialog({
         name={item.name}
         published={item.published ?? false}
         pending={publish.isPending}
-        publishHint={t("api_keys_notifications_publish_assistant_hint")}
+        publishHint={isGroupChat ? undefined : t("api_keys_notifications_publish_assistant_hint")}
         onConfirm={() => publish.mutate()}
-      />
-    );
-  }
-  if (kind === "move") {
-    return (
-      <MoveResourceDialog
-        open
-        onOpenChange={onOpenChange}
-        title={t("move_assistant")}
-        hint={t("move_assistant_knowledge_hint")}
-        confirmLabel={t("move_assistant")}
-        pending={move.isPending}
-        onMove={(targetSpaceId) => move.mutate(targetSpaceId)}
       />
     );
   }
@@ -172,8 +148,12 @@ function ChatAppActionDialog({
     <ConfirmDialogControlled
       open
       onOpenChange={onOpenChange}
-      title={t("delete_assistant")}
-      description={t("confirm_delete_assistant", { name: item.name })}
+      title={isGroupChat ? t("delete_group_chat") : t("delete_assistant")}
+      description={
+        isGroupChat
+          ? t("confirm_delete_group_chat", { groupChatName: item.name })
+          : t("confirm_delete_assistant", { name: item.name })
+      }
       confirmLabel={remove.isPending ? t("deleting") : t("delete")}
       pending={remove.isPending}
       onConfirm={() => remove.mutate()}
@@ -182,7 +162,7 @@ function ChatAppActionDialog({
 }
 
 /**
- * Above a collection of assistants: what their menus open. A
+ * Above a collection of assistants and group chats: what their menus open. A
  * turn across 768 px replaces the rows with cards and the open dialog stays.
  * `focusTarget` is where focus goes when the control that opened one is gone.
  */
@@ -200,7 +180,11 @@ export function ChatAppActionScope({
   );
 }
 
-/** The menu of an assistant: edit, publish, move and delete, as far as the user may. */
+/**
+ * The menu of an assistant or group chat: edit, publish and delete, as far as
+ * the user may. Moving an assistant to another space is not offered until the
+ * move is reworked; `MoveResourceDialog` and the transfer endpoint remain.
+ */
 export function ChatAppActions({ item }: { item: ChatAppItem }) {
   const t = useTranslations();
   const { routeId } = useSpace();
@@ -211,15 +195,15 @@ export function ChatAppActions({ item }: { item: ChatAppItem }) {
     return null;
   }
 
+  const isGroupChat = item.type === "group-chat";
   return (
     <MoreMenu
       label={t("space_more_actions_for", { name: item.name })}
       alignment="end"
       items={chatAppMenuItems(t, permissions, {
         published: item.published ?? false,
-        editHref: `/spaces/${routeId}/assistants/${item.id}/edit`,
+        editHref: `/spaces/${routeId}/${isGroupChat ? "group-chats" : "assistants"}/${item.id}/edit`,
         onPublish: () => open("publish", item),
-        onMove: () => open("move", item),
         onDelete: () => open("delete", item)
       })}
     />

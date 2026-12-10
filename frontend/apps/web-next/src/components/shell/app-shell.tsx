@@ -10,7 +10,6 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { OperationalMessagesBanner } from "@/features/operational-messages/operational-messages-banner";
 import { CreateSpaceDialog } from "@/features/spaces/create-space-dialog";
 import { PHONE_SCREEN_QUERY, useTouchTablet } from "@/lib/hooks/use-media-match";
-import { cn } from "@/lib/utils";
 import { ConnectionAnnouncer, ConnectionBanner } from "./connection-banner";
 import { MobileTopBar } from "./mobile-top-bar";
 import { isAdminRoute, OPEN_NAV_EVENT, sideNavKind, type NavVariant } from "./routes";
@@ -147,11 +146,11 @@ export function AppShellFrame({
     <ShellContext value={shell}>
       {/* The page runs under the notch and the home indicator
           (viewport-fit=cover): the frame keeps the top and the sides clear,
-          main#main-content the bottom. On phones the surface fills the
-          frame, so the strip under the status bar continues the top bar;
-          otherwise (wide:) the page panel floats on the body colour. group/shell: the
-          top bar hides while the page has its own header. */}
-      <div className="group/shell bg-ax-surface wide:bg-ax-body wide:pt-[max(0.5rem,env(safe-area-inset-top,0px))] wide:pr-[max(0.5rem,env(safe-area-inset-right,0px))] wide:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] wide:pl-[max(0.5rem,env(safe-area-inset-left,0px))] flex h-svh flex-col pt-[env(safe-area-inset-top,0px)] pr-[env(safe-area-inset-right,0px)] pl-[env(safe-area-inset-left,0px)]">
+          and from 768 px the bottom too; on phones main#main-content keeps
+          the bottom clear. The surface fills the window edge to edge at every
+          width: no backdrop shows around it. group/shell: the top bar hides
+          while the page has its own header. */}
+      <div className="group/shell bg-ax-surface wide:pb-[env(safe-area-inset-bottom,0px)] flex h-svh flex-col pt-[env(safe-area-inset-top,0px)] pr-[env(safe-area-inset-right,0px)] pl-[env(safe-area-inset-left,0px)]">
         <a
           href="#main-content"
           className="focus:bg-ax-surface focus:text-ax-text focus:rounded-ax-element focus:border-ax-border-strong focus:shadow-ax-med focus-visible:outline-ring sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:border focus:px-3 focus:py-2 focus-visible:outline-2 focus-visible:outline-offset-2"
@@ -161,16 +160,10 @@ export function AppShellFrame({
         <AppShellMobileContext value={mobileNav}>
           <MobileTopBar />
         </AppShellMobileContext>
-        {/* From 768 px with a mouse, as in the Svelte app: one card holding the
-            top bar above the SideNav and the page panel. A tablet keeps the
-            SideNav on the body colour beside the page panel, its own card. */}
-        <div
-          className={
-            tablet
-              ? "flex min-h-0 flex-1 gap-2"
-              : "wide:rounded-ax-page wide:shadow-ax-low wide:border wide:border-ax-border wide:overflow-hidden flex min-h-0 flex-1 flex-col"
-          }
-        >
+        {/* From 768 px with a mouse: the top bar above the SideNav and the
+            page, one surface with no line between them. A tablet has no top
+            bar and keeps its SideNav on the body colour beside the page. */}
+        <div className={tablet ? "flex min-h-0 flex-1" : "flex min-h-0 flex-1 flex-col"}>
           {isMobile || tablet ? null : (
             <TopBar railCollapsed={rail.collapsed} hasSideNav={sideNav !== null} />
           )}
@@ -181,10 +174,7 @@ export function AppShellFrame({
                   // Pages read the icon rail in CSS (`group-has-[[data-side-nav-rail]]/shell`).
                   // A tablet's rail lists every space: its pages name theirs in their header.
                   data-side-nav-rail={rail.collapsed && !tablet ? "" : undefined}
-                  className={cn(
-                    "wide:flex wide:flex-col hidden min-h-0 shrink-0",
-                    !tablet && "border-ax-border border-e"
-                  )}
+                  className="wide:flex wide:flex-col hidden min-h-0 shrink-0"
                 >
                   <DesktopSideNav kind={sideNav} navId={navId} rail={rail} />
                 </div>
@@ -205,10 +195,7 @@ export function AppShellFrame({
               ref={mainRef}
               id="main-content"
               tabIndex={-1}
-              className={cn(
-                tablet && "rounded-ax-page shadow-ax-low",
-                "bg-ax-surface phone:has-[[data-docked-actions]]:scroll-pb-[var(--docked-actions-height,calc(4.5rem+env(safe-area-inset-bottom,0px)))] phone:has-[[data-docked-actions]]:pb-[var(--docked-actions-height,calc(4.5rem+env(safe-area-inset-bottom,0px)))] phone:has-[[data-phone-page-bar]]:scroll-pt-14 wide:pb-0 relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto pb-[env(safe-area-inset-bottom,0px)] focus:outline-none max-lg:has-[[data-page-bar]]:scroll-pt-14"
-              )}
+              className="bg-ax-surface phone:has-[[data-docked-actions]]:scroll-pb-[var(--docked-actions-height,calc(4.5rem+env(safe-area-inset-bottom,0px)))] phone:has-[[data-docked-actions]]:pb-[var(--docked-actions-height,calc(4.5rem+env(safe-area-inset-bottom,0px)))] phone:has-[[data-phone-page-bar]]:scroll-pt-14 wide:pb-0 relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto pb-[env(safe-area-inset-bottom,0px)] focus:outline-none max-lg:has-[[data-page-bar]]:scroll-pt-14"
             >
               {/* Under the top bar; a page with its own header shows its own
               under that header, and this one gives way. */}

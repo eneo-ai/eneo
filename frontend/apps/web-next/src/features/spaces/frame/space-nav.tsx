@@ -6,7 +6,7 @@ import {
   useNavHeadingCloseContext
 } from "@astryxdesign/core/NavMenu";
 import { Divider } from "@astryxdesign/core/Divider";
-import { SideNavHeading, SideNavItem } from "@astryxdesign/core/SideNav";
+import { SideNavHeading, SideNavItem, useSideNavCollapse } from "@astryxdesign/core/SideNav";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -14,6 +14,7 @@ import {
   BookOpenCheck,
   Building2,
   Check,
+  Clock,
   Focus,
   LayoutGrid,
   MessagesSquare,
@@ -31,13 +32,18 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react
 import { flushSync } from "react-dom";
 import { blockingError } from "@/components/composites/query-state";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
+import { IconTile } from "@/components/composites/icon-tile";
 import { iconUrl } from "@/components/composites/icon-url";
 import { useAppContext } from "@/components/providers/app-context";
+import { useNavTarget, useRecentConversations } from "@/components/shell/nav-data";
+import { NAV_ITEM_CLASSES, SECONDARY_LINK_CLASSES } from "@/components/shell/nav-styles";
+import { RecentConversationItem } from "@/components/shell/recent-conversation-item";
 import { spaceRouteIdFromPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/shell-context";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
 import { usePathname, useSearchParams } from "@/lib/navigation";
+import { cn } from "@/lib/utils";
 import {
   spaceHasPermission,
   spaceQueryOptions,
@@ -84,6 +90,7 @@ function useCurrentItem(): string | null {
   const [, , , section] = usePathname().split("/");
   const hasPartner = useSearchParams().get("type") !== null;
   if (section === "chat") return hasPartner ? "assistants" : "chat";
+  if (section === "group-chats") return "assistants";
   return section ?? null;
 }
 
@@ -285,13 +292,90 @@ export function SpaceNavHeading() {
   );
 }
 
-/** The space's sections in Svelte's groups, a divider between groups. */
+const RECENT_CHATS_COLLAPSED_KEY = "eneo_recent_chats_collapsed";
+
+/** Whether the user folded the latest chats away; remembered in this browser. */
+function useRecentChatsCollapsed() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(RECENT_CHATS_COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const change = (next: boolean) => {
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(RECENT_CHATS_COLLAPSED_KEY, next ? "1" : "0");
+    } catch {
+      // Remembering the choice is a nicety.
+    }
+  };
+  return [collapsed, change] as const;
+}
+
+/**
+ * "Senaste chattar" under the personal space's sections, which folds away:
+ * the user's latest conversations with any assistant or group chat; one that
+ * is not with the personal assistant has a label naming whom it is with. The
+ * list the touch menu's "Senaste" and the ⌘K palette read (one cache entry).
+ * Titles only, so the icon rail has nothing to show.
+ */
+function RecentChats({
+  currentSessionId,
+  isCollapsed,
+  onCollapsedChange
+}: {
+  currentSessionId: string | null;
+  isCollapsed: boolean;
+  onCollapsedChange: (isCollapsed: boolean) => void;
+}) {
+  const t = useTranslations();
+  const conversations = useRecentConversations();
+  if (conversations.length === 0) return null;
+  return (
+    <>
+      <Divider className="my-2" />
+      <div className={cn(NAV_ITEM_CLASSES, SECONDARY_LINK_CLASSES)}>
+        <SideNavItem
+          label={t("shell_recent_chats")}
+          // The space heading's tile, in neutral: a place in the nav, not an entity.
+          icon={<IconTile icon={<Clock />} size="sm" className="size-5 [&_svg]:size-3.5" />}
+          collapsible={{ isCollapsed, onCollapsedChange }}
+          className="font-semibold"
+        >
+          {conversations.map((conversation) => (
+            <RecentConversationItem
+              key={conversation.id}
+              conversation={conversation}
+              isSelected={conversation.id === currentSessionId}
+              hasPartnerLabel
+            />
+          ))}
+        </SideNavItem>
+      </div>
+    </>
+  );
+}
+
+/**
+ * The space's sections in Svelte's groups, a divider between groups; under
+ * the personal space's, after one more divider, the user's latest chats.
+ */
 export function SpaceNavSections() {
   const t = useTranslations();
   const { routeId, query } = useNavSpace();
   const current = useCurrentItem();
+  const target = useNavTarget();
+  const { isCollapsed } = useSideNavCollapse();
+  const [recentCollapsed, setRecentCollapsed] = useRecentChatsCollapsed();
   const space = query.data;
   if (routeId === null || !space) return null;
+  const hasRecentChats = space.personal && !isCollapsed;
+  // One current row: an open conversation the list shows is current there, not
+  // also under Chatt or Assistenter. Folded away, the list shows none of it.
+  const currentSessionId =
+    hasRecentChats && !recentCollapsed && target.kind === "conversation" ? target.sessionId : null;
 
   const can = (action: ResourcePermission, resource: SpaceResource) =>
     spaceHasPermission(space, action, resource);
@@ -308,11 +392,18 @@ export function SpaceNavSections() {
               label={t(item.id)}
               icon={ITEM_ICONS[item.id]}
               href={item.href}
-              isSelected={current === item.id}
+              isSelected={currentSessionId === null && current === item.id}
             />
           ))}
         </Fragment>
       ))}
+      {hasRecentChats && (
+        <RecentChats
+          currentSessionId={currentSessionId}
+          isCollapsed={recentCollapsed}
+          onCollapsedChange={setRecentCollapsed}
+        />
+      )}
     </div>
   );
 }

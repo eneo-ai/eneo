@@ -21,6 +21,7 @@ from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.entity_types import EntityType
 from eneo.audit.domain.removable_names import FILE_DESCRIPTIONS
 from eneo.authentication.signed_urls import build_signed_original_download_url
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.execution_budget import current_execution_budget
 from eneo.completion_models.domain.skill_activation import SkillActivationRuntime
 from eneo.completion_models.infrastructure.adapters.base_adapter import ProviderInput
@@ -224,6 +225,9 @@ class CompletionService:
             ),
         )
 
+    def _ambient_context(self) -> AmbientContext:
+        return AmbientContext.at(timezone=self.config.default_timezone)
+
     async def prepare_skill_activation_preflight(
         self,
         *,
@@ -269,6 +273,7 @@ class CompletionService:
                     mcp_proxy.get_tools_for_llm() if mcp_proxy is not None else None
                 ),
                 vision=model.vision,
+                ambient=self._ambient_context(),
             )
             return adapter.prepare_provider_input(
                 context,
@@ -453,6 +458,9 @@ class CompletionService:
         url_only_prompt_file_ids: Collection[UUID] = (),
         document_template: "DocumentTemplateReference | None" = None,
         question_may_contain_uploads: bool = False,
+        state_date: bool = True,
+        state_turn_times: bool = False,
+        ambient: AmbientContext | None = None,
     ) -> CompletionModelResponse:
         if files is None:
             files = []
@@ -561,8 +569,20 @@ class CompletionService:
             )
             # Tools may only be handed links to the files minted above.
             mcp_proxy.allow_file_references(file_reference_urls)
+            # A Word or PDF file the assistant makes leaves its text as a
+            # Markdown document too, whatever becomes of the file.
+            mcp_proxy.keep_document_text()
             if document_template is not None:
                 mcp_proxy.set_document_template(document_template)
+            # A Word file the assistant made here keeps its layout when it is
+            # revised; an attached one gives way to the library's template.
+            mcp_proxy.note_conversation_documents(
+                file.id for question in history for file in question.generated_files
+            )
+            # A template attached to the assistant itself is its configuration.
+            mcp_proxy.note_assistant_attachments(
+                file.id for file in referenced_prompt_files
+            )
             if model.supports_tool_calling:
                 await mcp_proxy.prepare_tools_for_context()
             logger.debug(
@@ -614,6 +634,15 @@ class CompletionService:
                 file_reference_urls=file_reference_urls,
                 inline_file_text=inline_file_text,
                 url_only_prompt_file_ids={file.id for file in referenced_prompt_files},
+                # Read once per turn: the rounds of a tool loop share this
+                # context, so the date cannot change under a running answer.
+                # A caller that shows the reader what was stated passes the
+                # context it shows, so the two cannot differ.
+                ambient=(ambient or self._ambient_context()) if state_date else None,
+                # Only where a person's message enters: elsewhere the input is
+                # material to process, and a time on its last line would be
+                # read as part of it.
+                turn_times=state_turn_times,
             )
 
             if extended_logging:
@@ -730,6 +759,10 @@ class CompletionService:
                                         chunk.generated_file, session
                                     )
                                 )
+                                if mcp_proxy:
+                                    mcp_proxy.note_conversation_documents(
+                                        [chunk.generated_file.id]
+                                    )
                                 if mcp_proxy and chunk.reference_url:
                                     mcp_proxy.allow_file_references(
                                         {chunk.generated_file.id: chunk.reference_url}

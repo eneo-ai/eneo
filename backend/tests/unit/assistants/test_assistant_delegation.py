@@ -221,6 +221,10 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
         child_tool_offers.append(names)
         assert current_assistant_delegation() is None
         assert CONSULT_ASSISTANT_TOOL not in names
+        # A specialist's question comes from the coordinating assistant, not
+        # from a person: it is told the date, and no time of sending.
+        assert "[Local time: " not in str(messages)
+        assert "Current date: " in prompt
         if "Use the IT inventory." in prompt:
             if messages[-1]["role"] != "tool":
                 return respond(
@@ -547,6 +551,27 @@ def specialist_plan(turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, speciali
         turn.space.id,
         turn.assistant.id,
         (AssistantCandidate(specialist.id, specialist.name, "Specialist"),),
+    )
+
+
+async def test_group_member_answers_in_the_group_session_without_delegating(
+    turn: TurnFixture,
+):
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    give_specialists(turn, specialist)
+    group_id = uuid4()
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="Review", assistant_id=turn.assistant.id, group_chat_id=group_id
+        )
+    assert reply.answer == "Check the policy."
+    assert not turn.requests[0].get("tools")
+    assert (
+        turn.history.create_session_with_question_placeholder.call_args.kwargs[
+            "group_chat_id"
+        ]
+        == group_id
     )
 
 

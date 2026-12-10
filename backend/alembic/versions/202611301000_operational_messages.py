@@ -1,7 +1,7 @@
 """Add operational messages: banners that tell users about disruptions.
 
 Revision ID: 202611301000
-Revises: 202611251000
+Revises: 202611271000
 A new table only; no existing row changes. Downgrade drops the table.
 
 A message targets the whole organisation, or one space, assistant or model.
@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "202611301000"
-down_revision: str = "202611251000"
+down_revision: str = "202611271000"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

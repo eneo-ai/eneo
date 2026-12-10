@@ -565,10 +565,6 @@
     --color-border-emphasized: var(--eneo-color-border-control);
   }
 
-  .astryx-chat-composer {
-    --color-border-emphasized: var(--eneo-color-border-control);
-  }
-
   .astryx-text[data-color="primary"] { color: var(--color-text-primary); }
 
   .astryx-heading[data-color="primary"] { color: var(--color-text-primary); }

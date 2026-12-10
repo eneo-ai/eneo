@@ -35,10 +35,13 @@ const CONFIRM_WORD = "DELETE";
  */
 export function SharePointAppDeleteDialog({
   open,
-  onOpenChange
+  onOpenChange,
+  onDeleted
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** After the app is gone, before the dialog closes. */
+  onDeleted?: () => void;
 }) {
   const t = useTranslations();
   const queryClient = useQueryClient();
@@ -54,6 +57,7 @@ export function SharePointAppDeleteDialog({
         void queryClient.invalidateQueries({ queryKey: key });
       setConfirm("");
       setSubmitted(false);
+      onDeleted?.();
       onOpenChange(false);
     },
     onError: (error) => toastApiError(error, t)
