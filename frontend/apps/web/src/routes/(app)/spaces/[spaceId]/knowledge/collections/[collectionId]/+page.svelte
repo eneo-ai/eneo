@@ -66,6 +66,10 @@
       <p class="text-secondary mb-4 text-sm">{m.widget_specialist_collection_notice()}</p>
     {:else if data.collection.exposed_on_publication}
       <p class="text-secondary mb-4 text-sm">{m.widget_specialist_collection_on_publication()}</p>
+    {:else if data.collection.widget_exposure === "unavailable"}
+      <p class="text-secondary mb-4 text-sm">{m.widget_link_unavailable()}</p>
+    {:else if data.collection.widget_exposure === "unknown"}
+      <p class="text-secondary mb-4 text-sm">{m.widget_link_unknown()}</p>
     {/if}
     <BlobTable blobs={data.blobs} canEdit={!data.readonly}></BlobTable>
   </Page.Main>

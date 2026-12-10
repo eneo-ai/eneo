@@ -240,6 +240,7 @@ def turn(monkeypatch: pytest.MonkeyPatch) -> TurnFixture:
     )
     space_repo = Mock()
     space_repo.get_space_by_assistant = AsyncMock(return_value=space)
+    space_repo.get_widget_package_space = AsyncMock(return_value=space)
     files = Mock()
     files.get_files_by_ids = AsyncMock(return_value=[])
     roles = Mock()

@@ -67,7 +67,11 @@
     $openController && resourceKind === "assistant" && !resource.published
       ? (endpoints
           .getWidgetStatus?.({ id: resource.id })
-          .then((result) => result.serves_active_widget || !!result.exposed_on_publication)
+          .then((result) =>
+            result.widget_exposure === "unknown" || result.widget_exposure === "unavailable"
+              ? null
+              : result.serves_active_widget || !!result.exposed_on_publication
+          )
           .catch(() => null) ?? Promise.resolve(null))
       : null;
 

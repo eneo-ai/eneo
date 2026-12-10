@@ -271,6 +271,20 @@ describe("Assistant edit loader and web widgets", () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  test.each(["unavailable", "unknown"])(
+    "carries a linked widget's %s status to the editor",
+    async (exposure) => {
+      const { event, list } = widgetEvent(
+        vi.fn().mockResolvedValue({
+          widget_exposure: exposure,
+          serves_active_widget: false
+        })
+      );
+      expect((await load(event as never)).widgetExposure).toBe(exposure);
+      expect(list).not.toHaveBeenCalled();
+    }
+  );
+
   test("no active widget, no notice", async () => {
     const { event } = widgetEvent(vi.fn().mockResolvedValue({ serves_active_widget: false }));
     expect((await load(event as never)).servesActiveWidget).toBe(false);

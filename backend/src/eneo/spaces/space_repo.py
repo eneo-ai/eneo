@@ -13,6 +13,7 @@ from sqlalchemy.sql.dml import ReturningInsert, ReturningUpdate
 
 from eneo.actors.actors.space_actor import SpaceAccessFacts, SpaceRoleFact
 from eneo.authentication.auth_models import ApiKeyScopeType
+from eneo.collections.domain.collection import Collection as KnowledgeCollection
 from eneo.database.association_writes import (
     replace_association_ids,
     replace_association_values,
@@ -199,6 +200,13 @@ INTEGRATION_KNOWLEDGE_SOURCE = KnowledgeSource(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class AssistantReadFacts:
+    id: UUID
+    published: bool
+    is_default: bool
+
+
 # id, tenant_id, user_id, tenant_space_id: what access facts need of a space.
 _SpaceRow = tuple[UUID, UUID, UUID | None, UUID | None]
 
@@ -349,27 +357,47 @@ class SpaceRepository:
             scope_type=scope_type, resource_id=scope_id
         )
 
-    async def _get_collections(
-        self, space_ids: list[UUID]
-    ) -> Sequence[tuple[CollectionsTable, int]]:
+    @staticmethod
+    def _select_collections_with_counts():
         c = CollectionsTable
         ib = InfoBlobs
-
-        ib_count_sq = (
+        count = (
             sa.select(sa.func.count(sa.distinct(ib.id)))
             .where(ib.group_id == c.id, active_info_blob_version())
             .correlate(c)
             .scalar_subquery()
         )
+        return sa.select(c, sa.func.coalesce(count, 0).label("infoblob_count"))
 
+    async def get_collection_detail(self, collection_id: UUID) -> KnowledgeCollection:
+        """The collection and its active document count, independent of applications."""
+        query = self._select_collections_with_counts().where(
+            CollectionsTable.id == collection_id,
+            CollectionsTable.tenant_id == self.user.tenant_id,
+        )
+        row = (await self.session.execute(query)).tuples().one_or_none()
+        if row is None:
+            raise NotFoundException()
+        record, count = row
+        assert record.embedding_model_id is not None, (
+            "A collection requires its embedding model"
+        )
+        return KnowledgeCollection.to_domain(
+            record=record,
+            num_info_blobs=count,
+            embedding_model=await self.embedding_model_repo.one(
+                record.embedding_model_id
+            ),
+        )
+
+    async def _get_collections(
+        self, space_ids: list[UUID]
+    ) -> Sequence[tuple[CollectionsTable, int]]:
         stmt = (
-            sa.select(
-                c,
-                sa.func.coalesce(ib_count_sq, 0).label("infoblob_count"),
-            )
+            self._select_collections_with_counts()
             .where(COLLECTION_SOURCE.visible_to(space_ids))
-            .order_by(c.created_at)
-            .options(selectinload(c.embedding_model))
+            .order_by(CollectionsTable.created_at)
+            .options(selectinload(CollectionsTable.embedding_model))
         )
 
         res = await self.session.execute(stmt)
@@ -835,7 +863,13 @@ class SpaceRepository:
             ),
         )
 
-    async def _get_assistants(self, space_ids: Sequence[UUID]) -> Sequence[Assistants]:
+    async def _get_assistants(
+        self,
+        space_ids: Sequence[UUID],
+        *,
+        widget_targets: Collection[UUID] | None = None,
+        include_specialists: bool = False,
+    ) -> Sequence[Assistants]:
         """The assistants of the spaces, oldest first. Assistants created at the
         same instant come in no defined order, as when one space is read."""
         stmt = (
@@ -856,6 +890,14 @@ class SpaceRepository:
             )
             .order_by(Assistants.created_at)
         )
+        if widget_targets is not None:
+            candidates = Assistants.id.in_(widget_targets)
+            if include_specialists:
+                linked = sa.select(AssistantSpecialists.specialist_id).where(
+                    AssistantSpecialists.assistant_id.in_(widget_targets)
+                )
+                candidates = sa.or_(candidates, Assistants.id.in_(linked))
+            stmt = stmt.where(candidates)
         assistant_records = await self.session.execute(stmt)
         assistants = assistant_records.scalars().all()
         if not assistants:
@@ -1165,6 +1207,8 @@ class SpaceRepository:
         *,
         with_document_counts: bool = False,
         content_owners: Collection[tuple[str, UUID]] = (),
+        widget_targets: Collection[UUID] | None = None,
+        include_specialists: bool = False,
     ) -> Space | None:
         entry_in_db = await self._get_record_with_options(query)
         if not entry_in_db:
@@ -1249,17 +1293,26 @@ class SpaceRepository:
                 entry_in_db.id, mcp_servers
             )
 
-        assistants = await self._get_assistants([entry_in_db.id])
-        apps = await self._get_apps([entry_in_db.id])
-        (
-            assistant_attachments,
-            app_attachments,
-        ) = await self._load_application_attachments(
-            space_tenants={entry_in_db.id: entry_in_db.tenant_id},
-            assistants=assistants,
-            apps=apps,
-            content_owners=content_owners,
+        assistants = await self._get_assistants(
+            [entry_in_db.id],
+            widget_targets=widget_targets,
+            include_specialists=include_specialists,
         )
+        apps: Sequence[Apps] = (
+            await self._get_apps([entry_in_db.id]) if widget_targets is None else []
+        )
+        assistant_attachments: dict[UUID, list[File]] = {}
+        app_attachments: dict[UUID, list[File]] = {}
+        if widget_targets is None:
+            (
+                assistant_attachments,
+                app_attachments,
+            ) = await self._load_application_attachments(
+                space_tenants={entry_in_db.id: entry_in_db.tenant_id},
+                assistants=assistants,
+                apps=apps,
+                content_owners=content_owners,
+            )
         group_chats = await self._get_group_chats([entry_in_db.id])
         services = await self._get_services(space_id=entry_in_db.id)
 
@@ -1275,6 +1328,7 @@ class SpaceRepository:
             mcp_servers=mcp_servers,
             assistants_in_db=assistants,
             assistant_attachments=assistant_attachments,
+            defer_assistant_attachments=widget_targets is not None,
             group_chats_in_db=group_chats,
             apps_in_db=apps,
             app_attachments=app_attachments,
@@ -1416,6 +1470,28 @@ class SpaceRepository:
         if space is None:
             raise NotFoundException()
 
+        return space
+
+    async def get_widget_package_space(
+        self,
+        space_id: UUID,
+        target_id: UUID | Collection[UUID],
+        *,
+        include_specialists: bool,
+    ) -> Space:
+        """Read the widget's root and linked assistants in their space.
+
+        Files owned by another package or app cannot prevent a diagnostic
+        read of this one. Only the package's assistants populate the space.
+        """
+        query = self._in_caller_tenant(sa.select(Spaces).where(Spaces.id == space_id))
+        space = await self._get_from_query(
+            query,
+            widget_targets=(target_id,) if isinstance(target_id, UUID) else target_id,
+            include_specialists=include_specialists,
+        )
+        if space is None:
+            raise NotFoundException()
         return space
 
     async def get_applications_projection(
@@ -1612,7 +1688,7 @@ class SpaceRepository:
         return await self._get_from_query(query, with_document_counts=True)
 
     async def load_assistant_attachments(
-        self, assistant_id: UUID, files: Sequence[File]
+        self, assistant_id: UUID, files: Sequence[File | FileMetadata]
     ) -> list[File]:
         group = FileAttachmentGroup(
             owner_kind="assistant",
@@ -1973,6 +2049,33 @@ class SpaceRepository:
             .all()
         )
         return await self._caller_access_facts(spaces)
+
+    async def get_assistant_read_facts(
+        self, assistant_id: UUID
+    ) -> tuple[SpaceAccessFacts, AssistantReadFacts]:
+        """Authorize a status read without fetching any attachment content."""
+        row = (
+            (
+                await self.session.execute(
+                    _select_space_rows()
+                    .add_columns(Assistants.published, Assistants.is_default)
+                    .join(Assistants, Assistants.space_id == Spaces.id)
+                    .where(
+                        Assistants.id == assistant_id,
+                        Spaces.tenant_id == self.user.tenant_id,
+                    )
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            raise NotFoundException("Assistant not found")
+        space_id, tenant_id, owner, tenant_space_id, published, is_default = row
+        facts = await self._caller_access_facts(
+            [(space_id, tenant_id, owner, tenant_space_id)]
+        )
+        return facts[space_id], AssistantReadFacts(assistant_id, published, is_default)
 
     async def get_website_access_facts(self, website_id: UUID) -> SpaceAccessFacts:
         """Load only this caller's facts for website access, not the space aggregate."""

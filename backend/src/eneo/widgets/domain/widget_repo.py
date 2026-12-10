@@ -4,6 +4,7 @@
 
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from enum import Enum
 from typing import Optional, Protocol
 from uuid import UUID
@@ -16,12 +17,25 @@ class WidgetExposure(str, Enum):
     NONE = "none"
     ON_PUBLICATION = "on_publication"
     ACTIVE = "active"
+    UNAVAILABLE = "unavailable"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class WidgetExposurePath:
+    """A configured route through an active widget. Multiple widgets may share it."""
+
+    space_id: UUID
+    target_id: UUID
+    specialists_enabled: bool
+    assistant_id: UUID
+    published: bool
 
 
 class WidgetRepo(Protocol):
-    async def assistant_exposure(
+    async def assistant_exposure_paths(
         self, tenant_id: UUID, target_id: UUID
-    ) -> WidgetExposure: ...
+    ) -> list[WidgetExposurePath]: ...
 
     async def add(self, widget: Widget) -> Widget: ...
 
@@ -39,9 +53,9 @@ class WidgetRepo(Protocol):
         self, widget: Widget, assistant_id: UUID
     ) -> bool: ...
 
-    async def collection_exposure(
+    async def collection_exposure_paths(
         self, tenant_id: UUID, collection_id: UUID
-    ) -> WidgetExposure: ...
+    ) -> list[WidgetExposurePath]: ...
 
     async def policy_for(self, tenant_id: UUID) -> WidgetPolicy: ...
 
@@ -56,7 +70,7 @@ class WidgetRepo(Protocol):
         ...
 
     async def serves_target(self, tenant_id: UUID, target_id: UUID) -> bool:
-        """Whether an active widget publishes the assistant to visitors."""
+        """Whether a published assistant is configured on an active widget (audit metadata)."""
         ...
 
     async def revoke_tokens(

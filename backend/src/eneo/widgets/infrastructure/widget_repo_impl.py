@@ -33,7 +33,7 @@ from eneo.widgets.domain.widget import (
     WidgetTheme,
 )
 from eneo.widgets.domain.widget_policy import WidgetPolicy
-from eneo.widgets.domain.widget_repo import WidgetExposure
+from eneo.widgets.domain.widget_repo import WidgetExposurePath
 
 
 def to_entity(row: Widgets) -> Widget:
@@ -173,38 +173,55 @@ class WidgetRepoImpl:
         )
         return [to_entity(row) for row in rows]
 
-    @staticmethod
-    def _exposed_assistants(tenant_id: UUID):
-        active = sa.select(Widgets.target_id).where(
-            Widgets.tenant_id == tenant_id,
-            Widgets.target_type == WidgetTargetType.ASSISTANT.value,
-            Widgets.status == WidgetStatus.ACTIVE.value,
-        )
-        specialists = sa.select(AssistantSpecialists.specialist_id).where(
-            AssistantSpecialists.assistant_id.in_(
-                active.where(Widgets.specialists_enabled)
-            ),
-        )
-        return active.union(specialists)
-
-    async def _exposure(
+    async def _exposure_paths(
         self, tenant_id: UUID, condition: sa.ColumnElement[bool]
-    ) -> WidgetExposure:
-        # bool_or is NULL for no matching link, false for drafts only, and true
-        # as soon as any published assistant exposes the resource.
-        published = await self.session.scalar(
-            sa.select(sa.func.bool_or(Assistants.published)).where(
-                Assistants.id.in_(self._exposed_assistants(tenant_id)), condition
+    ) -> list[WidgetExposurePath]:
+        roots = (
+            sa.select(Widgets.space_id, Widgets.target_id, Widgets.specialists_enabled)
+            .where(
+                Widgets.tenant_id == tenant_id,
+                Widgets.target_type == WidgetTargetType.ASSISTANT.value,
+                Widgets.status == WidgetStatus.ACTIVE.value,
             )
+            .distinct()
+            .cte()
         )
-        if published is None:
-            return WidgetExposure.NONE
-        return WidgetExposure.ACTIVE if published else WidgetExposure.ON_PUBLICATION
+        root_columns = (
+            roots.c.space_id,
+            roots.c.target_id,
+            roots.c.specialists_enabled,
+        )
+        direct = sa.select(*root_columns, roots.c.target_id.label("assistant_id"))
+        children = (
+            sa.select(*root_columns, AssistantSpecialists.specialist_id)
+            .join_from(
+                roots,
+                AssistantSpecialists,
+                roots.c.target_id == AssistantSpecialists.assistant_id,
+            )
+            .where(roots.c.specialists_enabled)
+        )
+        paths = direct.union_all(children).subquery()
+        rows = await self.session.execute(
+            sa.select(
+                paths.c.space_id,
+                paths.c.target_id,
+                paths.c.specialists_enabled,
+                Assistants.id,
+                Assistants.published,
+            )
+            .join_from(paths, Assistants, Assistants.id == paths.c.assistant_id)
+            .where(Assistants.space_id == paths.c.space_id, condition)
+        )
+        return [
+            WidgetExposurePath(space_id, root, enabled, member, published)
+            for space_id, root, enabled, member, published in rows
+        ]
 
-    async def collection_exposure(
+    async def collection_exposure_paths(
         self, tenant_id: UUID, collection_id: UUID
-    ) -> WidgetExposure:
-        return await self._exposure(
+    ) -> list[WidgetExposurePath]:
+        return await self._exposure_paths(
             tenant_id,
             Assistants.id.in_(
                 sa.select(AssistantsGroups.assistant_id).where(
@@ -213,14 +230,15 @@ class WidgetRepoImpl:
             ),
         )
 
-    async def assistant_exposure(
+    async def assistant_exposure_paths(
         self, tenant_id: UUID, target_id: UUID
-    ) -> WidgetExposure:
-        return await self._exposure(tenant_id, Assistants.id == target_id)
+    ) -> list[WidgetExposurePath]:
+        return await self._exposure_paths(tenant_id, Assistants.id == target_id)
 
     async def serves_target(self, tenant_id: UUID, target_id: UUID) -> bool:
-        return (
-            await self.assistant_exposure(tenant_id, target_id) is WidgetExposure.ACTIVE
+        return any(
+            path.published
+            for path in await self.assistant_exposure_paths(tenant_id, target_id)
         )
 
     async def is_published_specialist(self, widget: Widget, assistant_id: UUID) -> bool:

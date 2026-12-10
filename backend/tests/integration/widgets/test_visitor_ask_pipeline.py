@@ -13,15 +13,14 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from hashlib import sha256
-from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import altcha
 import pytest
 import sqlalchemy as sa
 
-import eneo.files.file_reference as file_reference_mod
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
     GeneratedFile,
@@ -31,6 +30,8 @@ from eneo.ai_models.completion_models.completion_model import (
     ToolCallMetadata,
 )
 from eneo.assistants.references import ReferencesService
+from eneo.audit.application.audit_service import AuditService
+from eneo.audit.domain.action_types import ActionType
 from eneo.completion_models.infrastructure.adapters.base_adapter import ProviderInput
 from eneo.completion_models.infrastructure.completion_service import (
     CompletionService,
@@ -49,6 +50,7 @@ from eneo.database.tables.capabilities_table import (
 )
 from eneo.database.tables.files_table import Files
 from eneo.database.tables.mcp_server_table import MCPServers, MCPServerTools
+from eneo.database.tables.object_content_table import FileContentReferences
 from eneo.database.tables.questions_table import Questions
 from eneo.info_blobs.info_blob import (
     InfoBlobAdd,
@@ -767,20 +769,6 @@ async def test_hidden_tool_activity_still_delivers_tool_sources(
 FEE_TEXT = "Avgiften f\u00f6r bygglov \u00e4r 4 500 kronor."
 
 
-@pytest.fixture
-def reference_base_url(monkeypatch):
-    """ "Open with tool" is only a mode where a signed reference URL can serve
-    the file; CI has no public origin, so the predicate gets one here."""
-    monkeypatch.setattr(
-        file_reference_mod,
-        "get_settings",
-        lambda: SimpleNamespace(
-            file_reference_base_url="http://host.docker.internal:8123",
-            public_origin=None,
-        ),
-    )
-
-
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_an_open_with_tool_attachment_reaches_the_visitor_turn_as_text(
@@ -887,6 +875,150 @@ async def package_specialist(client, admin_token, active_widget, visitor_pipelin
     assert linked.status_code == 200, linked.text
     visitor_pipeline["seen"].specialist_id = child
     return child
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_package_with_only_unpublished_specialists_cannot_reactivate(
+    client, admin_token, active_widget, package_specialist
+):
+    headers = _auth(admin_token)
+    url = f"/api/v1/widgets/{active_widget['id']}/"
+    paused = await client.post(f"{url}pause/", headers=headers)
+    assert paused.status_code == 200, paused.text
+    unpublished = await client.post(
+        f"/api/v1/assistants/{package_specialist}/publish/",
+        params={"published": "false"},
+        headers=headers,
+    )
+    assert unpublished.status_code == 200, unpublished.text
+    detail = await client.get(url, headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert "no_available_specialists" in detail.json()["activation_blockers"]
+    blocked = await client.post(f"{url}activate/", headers=headers)
+    assert blocked.status_code == 400, blocked.text
+    assert "no_available_specialists" in blocked.json()["detail"]["blockers"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_broken_specialist_attachment_keeps_widgets_visible_and_stoppable(
+    client,
+    admin_token,
+    active_widget,
+    package_specialist,
+    reference_base_url,
+    monkeypatch,
+):
+    headers = _auth(admin_token)
+    public = active_widget["public_id"]
+    token = await _mint(client, public)
+    space_url = f"/api/v1/spaces/{active_widget['space_id']}/"
+    url = f"/api/v1/widgets/{active_widget['id']}/"
+    other_assistant = await client.post(
+        f"{space_url}applications/assistants/",
+        json={"name": "Another target"},
+        headers=headers,
+    )
+    assert other_assistant.status_code == 201, other_assistant.text
+    other_widget = await client.post(
+        f"{space_url}widgets/",
+        json={"target_id": other_assistant.json()["id"], "name": "Another widget"},
+        headers=headers,
+    )
+    assert other_widget.status_code == 201, other_widget.text
+    notes = await client.post(
+        f"{space_url}knowledge/groups/",
+        json={"name": "Specialist notes"},
+        headers=headers,
+    )
+    assert notes.status_code == 201, notes.text
+    collection = notes.json()["id"]
+    upload = await client.post(
+        "/api/v1/files/",
+        files={"upload_file": ("fee.txt", FEE_TEXT.encode(), "text/plain")},
+        headers=headers,
+    )
+    assert upload.status_code == 200, upload.text
+    file_id = UUID(upload.json()["id"])
+    attached = await client.post(
+        f"/api/v1/assistants/{package_specialist}/",
+        json={
+            "attachments": [{"id": str(file_id), "inline_text": False}],
+            "groups": [{"id": collection}],
+        },
+        headers=headers,
+    )
+    assert attached.status_code == 200, attached.text
+    # Keep the linked File record while removing its readable representation.
+    async with sessionmanager.session() as db, db.begin():
+        await db.execute(
+            sa.delete(FileContentReferences).where(
+                FileContentReferences.file_id == file_id
+            )
+        )
+
+    for list_url in ("/api/v1/admin/widgets/", f"{space_url}widgets/"):
+        listed = await client.get(list_url, headers=headers)
+        assert listed.status_code == 200, listed.text
+        rows = {item["id"]: item for item in listed.json()["items"]}
+        assert rows[active_widget["id"]]["status"] == "active"
+        assert rows[active_widget["id"]]["activation_blockers"] == [
+            "package_unavailable"
+        ]
+        assert (
+            rows[other_widget.json()["id"]]["activation_blockers"]
+            == other_widget.json()["activation_blockers"]
+        )
+
+    exposure = await client.get(
+        f"/api/v1/assistants/{package_specialist}/widget-status/", headers=headers
+    )
+    assert exposure.status_code == 200, exposure.text
+    assert exposure.json() == {
+        "widget_exposure": "unknown",
+        "serves_active_widget": False,
+        "exposed_on_publication": False,
+    }
+    collection_detail = await client.get(
+        f"/api/v1/groups/{collection}/", headers=headers
+    )
+    assert collection_detail.status_code == 200, collection_detail.text
+    assert collection_detail.json()["widget_exposure"] == "unknown"
+    assert str(file_id) not in collection_detail.text
+
+    log = AsyncMock()
+    monkeypatch.setattr(AuditService, "log_async", log)
+    before = await client.get(url, headers=headers)
+    assert before.status_code == 200, before.text
+    assert before.json()["activation_blockers"] == ["package_unavailable"]
+    paused = await client.post(f"{url}pause/", headers=headers)
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["status"] == "paused"
+    assert paused.json()["token_generation"] == before.json()["token_generation"] + 1
+    old_visitor = await client.post(
+        f"/api/v1/widgets/{public}/ask/",
+        json={"question": "Still open?"},
+        headers=_auth(token),
+    )
+    assert old_visitor.status_code == 404, old_visitor.text
+    assert old_visitor.json()["detail"]["code"] == "widget_not_active"
+    blocked = await client.post(f"{url}activate/", headers=headers)
+    assert blocked.status_code == 400, blocked.text
+    assert blocked.json()["detail"]["blockers"] == ["package_unavailable"]
+    saved = await client.get(url, headers=headers)
+    assert saved.json()["status"] == "paused"
+    assert saved.json()["activation_blockers"] == ["package_unavailable"]
+    archived = await client.post(f"{url}archive/", headers=headers)
+    assert archived.status_code == 200, archived.text
+    assert archived.json()["status"] == "archived"
+    assert (await client.get(url, headers=headers)).json()["status"] == "archived"
+    lifecycle_events = [
+        call.kwargs["action"]
+        for call in log.await_args_list
+        if call.kwargs.get("entity_id") == UUID(active_widget["id"])
+    ]
+    assert lifecycle_events == [ActionType.WIDGET_PAUSED, ActionType.WIDGET_ARCHIVED]
 
 
 @pytest.mark.integration

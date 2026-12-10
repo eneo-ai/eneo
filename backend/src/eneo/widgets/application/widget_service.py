@@ -4,12 +4,13 @@
 
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
+from eneo.files.file_content_loader import FileContentMissingError
 from eneo.icons.icon_repo import IconRepository
 from eneo.main.exceptions import (
     BadRequestException,
@@ -22,6 +23,7 @@ from eneo.main.exceptions import (
 )
 from eneo.mcp_servers.application.capability_resolver import general_servers_for_space
 from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
+from eneo.object_content.content import ObjectContentError
 from eneo.roles.permissions import Permission, validate_permission
 from eneo.users.user import UserInDB
 from eneo.widgets.application.visitor_token_service import VisitorTokenService
@@ -50,7 +52,11 @@ from eneo.widgets.domain.widget import (
     validation_messages,
 )
 from eneo.widgets.domain.widget_policy import WidgetPolicy
-from eneo.widgets.domain.widget_repo import WidgetRepo
+from eneo.widgets.domain.widget_repo import (
+    WidgetExposure,
+    WidgetExposurePath,
+    WidgetRepo,
+)
 from eneo.widgets.domain.widget_template import ALL_LOCK_GROUPS, WidgetTemplate
 from eneo.widgets.domain.widget_template_repo import WidgetTemplateRepo
 
@@ -63,6 +69,11 @@ if TYPE_CHECKING:
     from eneo.spaces.space_repo import SpaceRepository
     from eneo.spaces.space_service import SpaceService
     from eneo.tenants.tenant_service import TenantService
+
+
+# Expected failures when reading otherwise authorized package content. Tenant
+# boundary, authorization and database errors must retain their normal handling.
+PACKAGE_CONTENT_ERRORS = (FileContentMissingError, ObjectContentError)
 
 
 @dataclass(frozen=True)
@@ -194,21 +205,16 @@ class WidgetService:
             )
         return space
 
-    async def _space_for_read(self, space_id: UUID) -> "Space":
-        """Widget configuration is read by those who may change it there.
-
-        The tenant-wide ``widgets`` permission alone does not open another
-        space's origins, limits and usage to a member who only views it;
-        tenant admins read every space they can see.
-        """
-        if Permission.ADMIN in self.user.permissions:
-            return await self.space_service.get_space(space_id)
-        return await self._space_for_edit(space_id)
-
-    async def _space_as_admin(self, space_id: UUID) -> "Space":
-        # Tenant admins run the lifecycle from the admin page, also for widgets
-        # in spaces they are not members of, so no space-level read check.
-        return await self.space_service.repo.one(space_id)
+    async def _require_space_access(
+        self, space_id: UUID, *, require_edit: bool
+    ) -> None:
+        # Membership must remain verifiable even when a file in this space
+        # can no longer be loaded.
+        actor = await self.space_service.get_actor_for_read(space_id)
+        if require_edit and not actor.can_edit_assistants():
+            raise UnauthorizedException(
+                "You do not have permission to manage widgets in this space."
+            )
 
     async def _owned_widget(
         self, widget_id: UUID, *, for_update: bool = False
@@ -250,6 +256,35 @@ class WidgetService:
             return False
         return True
 
+    @staticmethod
+    def _published_specialists(space: "Space", root: "Assistant") -> list["Assistant"]:
+        linked = root.specialist_ids
+        return [
+            assistant
+            for assistant in space.assistants
+            if assistant.id in linked and assistant.published
+        ]
+
+    async def _answerable(
+        self,
+        space: "Space",
+        assistant: "Assistant",
+        *,
+        check_reranker: bool,
+        rerankers: dict[UUID, bool],
+    ) -> bool:
+        if not self._can_answer(space, assistant):
+            return False
+        model_id = assistant.rerank_model_id if check_reranker else None
+        if model_id is not None:
+            if model_id not in rerankers:
+                rerankers[model_id] = await self.rerank_service.selectable(
+                    model_id, space.security_classification
+                )
+            if not rerankers[model_id]:
+                return False
+        return await self.assistant_service.widget_prompt_fits(assistant)
+
     async def _reachable_assistants(
         self,
         space: "Space",
@@ -259,29 +294,110 @@ class WidgetService:
     ) -> list["Assistant"]:
         if target is None:
             return []
-        if not include_specialists or not target.orchestrates:
-            return [target]
-        linked = target.specialist_ids
         assistants = [target]
-        selectable: dict[UUID, bool] = {}
-        for child in space.assistants:
-            if (
-                child.id not in linked
-                or not child.published
-                or not self._can_answer(space, child)
-            ):
-                continue
-            model_id = child.rerank_model_id
-            if model_id is not None:
-                if model_id not in selectable:
-                    selectable[model_id] = await self.rerank_service.selectable(
-                        model_id, space.security_classification
-                    )
-                if not selectable[model_id]:
-                    continue
-            if await self.assistant_service.widget_attachments_fit(child):
-                assistants.append(child)
+        if include_specialists and target.orchestrates:
+            rerankers: dict[UUID, bool] = {}
+            for child in self._published_specialists(space, target):
+                if await self._answerable(
+                    space, child, check_reranker=True, rerankers=rerankers
+                ):
+                    assistants.append(child)
         return assistants
+
+    async def assistant_exposure(self, assistant_id: UUID) -> WidgetExposure:
+        paths = await self.repo.assistant_exposure_paths(
+            self.user.tenant_id, assistant_id
+        )
+        return await self._current_exposure(paths)
+
+    async def collection_exposure(self, collection_id: UUID) -> WidgetExposure:
+        paths = await self.repo.collection_exposure_paths(
+            self.user.tenant_id, collection_id
+        )
+        return await self._current_exposure(paths)
+
+    async def _current_exposure(
+        self, paths: Sequence[WidgetExposurePath]
+    ) -> WidgetExposure:
+        """Only inspect published routes. The calling endpoint authorizes the resource;
+        the result discloses neither widget identities nor the other members of a package."""
+        if not paths:
+            return WidgetExposure.NONE
+        packages_by_space: dict[UUID, dict[tuple[UUID, bool], set[UUID]]] = {}
+        for path in paths:
+            if path.published:
+                packages = packages_by_space.setdefault(path.space_id, {})
+                packages.setdefault(
+                    (path.target_id, path.specialists_enabled), set()
+                ).add(path.assistant_id)
+        if not packages_by_space:
+            return WidgetExposure.ON_PUBLICATION
+
+        result = WidgetExposure.UNAVAILABLE
+        for space_id, packages in packages_by_space.items():
+            try:
+                space = await self.space_repo.get_widget_package_space(
+                    space_id,
+                    {root for root, _ in packages},
+                    include_specialists=any(enabled for _, enabled in packages),
+                )
+            except PACKAGE_CONTENT_ERRORS:
+                result = WidgetExposure.UNKNOWN
+                continue
+            except NotFoundException:
+                # The space can disappear after the relationship query.
+                continue
+            for (root_id, enabled), members in packages.items():
+                try:
+                    status = await self._package_exposure(
+                        space, root_id, enabled, members
+                    )
+                except PACKAGE_CONTENT_ERRORS:
+                    status = WidgetExposure.UNKNOWN
+                if status is WidgetExposure.ACTIVE:
+                    return status
+                if status is WidgetExposure.UNKNOWN:
+                    result = status
+        return result
+
+    async def _package_exposure(
+        self, space: "Space", root_id: UUID, enabled: bool, members: set[UUID]
+    ) -> WidgetExposure:
+        try:
+            root = space.get_assistant(root_id)
+        except NotFoundException:
+            return WidgetExposure.UNAVAILABLE
+        orchestrates = enabled and root.orchestrates
+        rerankers: dict[UUID, bool] = {}
+        if (
+            not space.is_shared()
+            or not root.published
+            or not await self._answerable(
+                space, root, check_reranker=orchestrates, rerankers=rerankers
+            )
+        ):
+            return WidgetExposure.UNAVAILABLE
+        if not orchestrates:
+            return (
+                WidgetExposure.ACTIVE
+                if root_id in members
+                else WidgetExposure.UNAVAILABLE
+            )
+
+        # A match on the root needs any viable child. For a specialist-only
+        # resource, another healthy sibling cannot make that resource reachable.
+        result = WidgetExposure.UNAVAILABLE
+        for child in self._published_specialists(space, root):
+            if root_id not in members and child.id not in members:
+                continue
+            try:
+                if await self._answerable(
+                    space, child, check_reranker=True, rerankers=rerankers
+                ):
+                    return WidgetExposure.ACTIVE
+            except PACKAGE_CONTENT_ERRORS:
+                result = WidgetExposure.UNKNOWN
+        return result
 
     @staticmethod
     def _external_tools(
@@ -331,16 +447,8 @@ class WidgetService:
         )
         if target is not None:
             orchestrates = include_specialists and target.orchestrates
-            if (
-                not self._can_answer(space, target)
-                or not await self.assistant_service.widget_attachments_fit(target)
-                or (
-                    orchestrates
-                    and target.rerank_model_id is not None
-                    and not await self.rerank_service.selectable(
-                        target.rerank_model_id, space.security_classification
-                    )
-                )
+            if not await self._answerable(
+                space, target, check_reranker=orchestrates, rerankers={}
             ):
                 blockers.append("target_cannot_answer")
             if orchestrates and len(assistants) == 1:
@@ -403,6 +511,20 @@ class WidgetService:
             previous=previous,
         )
 
+    async def _read_view(
+        self, space: "Space", widget: Widget, template: Optional[WidgetTemplate] = None
+    ) -> WidgetView:
+        try:
+            return await self._view(space, widget, template)
+        except PACKAGE_CONTENT_ERRORS:
+            pass
+        return WidgetView(
+            widget=widget,
+            activation_blockers=["package_unavailable"],
+            external_tools=[],
+            template=template,
+        )
+
     async def _template_of(self, widget: Widget) -> Optional[WidgetTemplate]:
         if widget.template_id is None:
             return None
@@ -419,22 +541,37 @@ class WidgetService:
 
     async def list_widgets(self, space_id: UUID) -> list[WidgetView]:
         self._require_reader()
-        space = await self._space_for_read(space_id)
+        await self._require_space_access(
+            space_id, require_edit=Permission.ADMIN not in self.user.permissions
+        )
         widgets = await self.repo.list_by_space(space_id)
+        if not widgets:
+            return []
+        space = await self.space_repo.get_widget_package_space(
+            space_id, {widget.target_id for widget in widgets}, include_specialists=True
+        )
         templates = {
             template.id: template
             for template in await self.template_repo.list_by_tenant(self.user.tenant_id)
         }
         return [
-            await self._view(space, widget, templates.get(widget.template_id))
+            await self._read_view(space, widget, templates.get(widget.template_id))
             for widget in widgets
         ]
 
     async def get_widget(self, widget_id: UUID) -> WidgetView:
         self._require_reader()
         widget = await self._owned_widget(widget_id)
-        space = await self._space_for_read(widget.space_id)
-        return await self._view_with_template(space, widget)
+        await self._require_space_access(
+            widget.space_id, require_edit=Permission.ADMIN not in self.user.permissions
+        )
+        space = await self.space_repo.get_widget_package_space(
+            widget.space_id,
+            widget.target_id,
+            include_specialists=widget.specialists_enabled
+            or widget.status != WidgetStatus.ACTIVE,
+        )
+        return await self._read_view(space, widget, await self._template_of(widget))
 
     async def overview_details_of(
         self, widgets: Sequence[Widget]
@@ -442,16 +579,22 @@ class WidgetService:
         """The blockers and external tools of widgets from any space, for the
         tenant admin's overview. What the assistant can do is read from its
         space, so each space is loaded once."""
-        spaces: dict[UUID, "Space"] = {}
-        details: dict[Optional[UUID], WidgetOverviewDetails] = {}
+        by_space: dict[UUID, list[Widget]] = {}
         for widget in widgets:
-            if widget.space_id not in spaces:
-                spaces[widget.space_id] = await self._space_as_admin(widget.space_id)
-            view = await self._view(spaces[widget.space_id], widget)
-            details[widget.id] = WidgetOverviewDetails(
-                activation_blockers=view.activation_blockers,
-                external_tools=view.external_tools,
+            by_space.setdefault(widget.space_id, []).append(widget)
+        details: dict[Optional[UUID], WidgetOverviewDetails] = {}
+        for space_id, space_widgets in by_space.items():
+            space = await self.space_repo.get_widget_package_space(
+                space_id,
+                {widget.target_id for widget in space_widgets},
+                include_specialists=True,
             )
+            for widget in space_widgets:
+                view = await self._read_view(space, widget)
+                details[widget.id] = WidgetOverviewDetails(
+                    activation_blockers=view.activation_blockers,
+                    external_tools=view.external_tools,
+                )
         return details
 
     # --- commands ---------------------------------------------------------
@@ -636,25 +779,20 @@ class WidgetService:
         """Publish the configured assistant for anonymous visitors. Tenant admins only."""
         validate_permission(self.user, Permission.ADMIN)
         widget = await self._owned_widget(widget_id)
-        space = await self._space_as_admin(widget.space_id)
         violations = self.get_policy().violations(widget)
         if violations:
             raise WidgetPolicyViolationError(violations)
-        assistants = await self._reachable_assistants(
-            space, self._target(space, widget), include_specialists=True
-        )
-        blockers = await self._activation_blockers(
-            space,
-            widget,
-            assistants=assistants,
-            include_specialists=True,
-            external=self._external_tools(space, assistants),
-        )
-        if blockers:
-            raise WidgetServingBlockedError(blockers)
+        try:
+            space = await self.space_repo.get_widget_package_space(
+                widget.space_id, widget.target_id, include_specialists=True
+            )
+            view = await self._view(space, widget, await self._template_of(widget))
+        except PACKAGE_CONTENT_ERRORS as exc:
+            raise WidgetServingBlockedError(["package_unavailable"]) from exc
+        if view.activation_blockers:
+            raise WidgetServingBlockedError(view.activation_blockers)
         widget.activate(by=self.user.id)
-        widget = await self.repo.update(widget)
-        return await self._view_with_template(space, widget)
+        return replace(view, widget=await self.repo.update(widget))
 
     async def preview_token(self, widget_id: UUID) -> tuple[str, int]:
         """A visitor token for the editor's live preview.
@@ -680,23 +818,27 @@ class WidgetService:
         widget = await self._owned_widget(widget_id, for_update=True)
         # Pausing is the kill switch: any space editor with the widgets
         # permission may stop a widget, not only tenant admins.
-        if Permission.ADMIN in self.user.permissions:
-            space = await self._space_as_admin(widget.space_id)
-        else:
+        if Permission.ADMIN not in self.user.permissions:
             validate_permission(self.user, Permission.WIDGETS)
-            space = await self._space_for_edit(widget.space_id)
+            await self._require_space_access(widget.space_id, require_edit=True)
         widget.pause()
         widget = await self.repo.update(
             widget, check_revision=False, only=LIFECYCLE_FIELDS
         )
-        return await self._view_with_template(space, widget)
+        return WidgetView(
+            widget,
+            ["package_not_checked"],
+            [],
+            template=await self._template_of(widget),
+        )
 
     async def archive_widget(self, widget_id: UUID) -> WidgetView:
         validate_permission(self.user, Permission.ADMIN)
         widget = await self._owned_widget(widget_id, for_update=True)
-        space = await self._space_as_admin(widget.space_id)
         widget.archive()
         widget = await self.repo.update(
             widget, check_revision=False, only=LIFECYCLE_FIELDS
         )
-        return await self._view_with_template(space, widget)
+        return WidgetView(
+            widget, ["archived"], [], template=await self._template_of(widget)
+        )

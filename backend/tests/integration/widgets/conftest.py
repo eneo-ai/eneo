@@ -1,8 +1,11 @@
 """Shared authenticated widget fixtures."""
 
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+
+import eneo.files.file_reference as file_reference_mod
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -58,3 +61,17 @@ async def active_widget(client, admin_token):
     )
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+@pytest.fixture
+def reference_base_url(monkeypatch):
+    """ "Open with tool" is only a mode where a signed reference URL can serve
+    the file; CI has no public origin, so the predicate gets one here."""
+    monkeypatch.setattr(
+        file_reference_mod,
+        "get_settings",
+        lambda: SimpleNamespace(
+            file_reference_base_url="http://host.docker.internal:8123",
+            public_origin=None,
+        ),
+    )

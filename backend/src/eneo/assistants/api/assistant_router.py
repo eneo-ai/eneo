@@ -65,7 +65,6 @@ from eneo.skills.presentation.skill_assembler import (
     skill_binding_audit_entries,
 )
 from eneo.spaces.api.space_models import TransferRequest
-from eneo.widgets.domain.widget_repo import WidgetExposure
 
 if TYPE_CHECKING:
     from eneo.assistants.assistant import Assistant
@@ -305,14 +304,9 @@ async def get_assistant_widget_status(
     id: UUID,
     container: Annotated[Container, Depends(get_container(with_user=True))],
 ):
-    assistant, _ = await container.assistant_service().get_assistant(id)
-    exposure = await container.widget_repo().assistant_exposure(
-        container.user().tenant_id, assistant.id
-    )
-    return AssistantWidgetStatus(
-        serves_active_widget=exposure is WidgetExposure.ACTIVE,
-        exposed_on_publication=exposure is WidgetExposure.ON_PUBLICATION,
-    )
+    await container.assistant_service().authorize_assistant_read(id)
+    exposure = await container.widget_service().assistant_exposure(id)
+    return AssistantWidgetStatus(widget_exposure=exposure)
 
 
 def _build_assistant_update_changes(

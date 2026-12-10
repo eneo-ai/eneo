@@ -12575,15 +12575,14 @@ export interface components {
     /** AssistantWidgetStatus */
     AssistantWidgetStatus: {
       /**
-       * Exposed On Publication
-       * @default false
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
        */
-      exposed_on_publication?: boolean;
-      /**
-       * Serves Active Widget
-       * @description Whether an active web widget publishes this assistant to visitors. Visitors get the assistant as configured, so changes to its MCP servers and capabilities reach them immediately.
-       */
-      serves_active_widget: boolean;
+      widget_exposure?: components["schemas"]["WidgetExposure"];
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
     };
     /** AttachmentLimits */
     AttachmentLimits: {
@@ -13130,6 +13129,11 @@ export interface components {
     };
     /** CollectionDetailsPublic */
     CollectionDetailsPublic: {
+      /**
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
+       */
+      widget_exposure?: components["schemas"]["WidgetExposure"];
       /** Created At */
       created_at?: string | null;
       /** Updated At */
@@ -13153,16 +13157,10 @@ export interface components {
        * Format: uuid
        */
       space_id: string;
-      /**
-       * Serves Active Widget
-       * @default false
-       */
-      serves_active_widget?: boolean;
-      /**
-       * Exposed On Publication
-       * @default false
-       */
-      exposed_on_publication?: boolean;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
     };
     /** CollectionMetadata */
     CollectionMetadata: {
@@ -26787,6 +26785,11 @@ export interface components {
       /** Revision */
       revision: number;
     };
+    /**
+     * WidgetExposure
+     * @enum {string}
+     */
+    WidgetExposure: "none" | "on_publication" | "active" | "unavailable" | "unknown";
     /** WidgetExternalToolPublic */
     WidgetExternalToolPublic: {
       /**

@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.widgets.domain.widget import (
@@ -23,7 +23,25 @@ from eneo.widgets.domain.widget import (
     WidgetTheme,
 )
 from eneo.widgets.domain.widget import WidgetUpdate as WidgetUpdate
+from eneo.widgets.domain.widget_repo import WidgetExposure
 from eneo.widgets.domain.widget_template import TemplateLockGroup
+
+
+class WidgetExposureStatus(BaseModel):
+    widget_exposure: WidgetExposure = Field(
+        default=WidgetExposure.NONE,
+        description="Current reachability through an active widget, evaluated for the visitor configuration.",
+    )
+
+    @computed_field
+    @property
+    def serves_active_widget(self) -> bool:
+        return self.widget_exposure is WidgetExposure.ACTIVE
+
+    @computed_field
+    @property
+    def exposed_on_publication(self) -> bool:
+        return self.widget_exposure is WidgetExposure.ON_PUBLICATION
 
 
 class WidgetCreate(BaseModel):
