@@ -79,6 +79,7 @@ describe("reasoningEffortLabel", () => {
     expect(reasoningEffortLabel("xhigh", t)).toBe("<parameter_option_extra_high>");
     expect(reasoningEffortLabel("max", t)).toBe("<parameter_option_maximum>");
     expect(reasoningEffortLabel("ultra_deep", t)).toBe("ultra deep");
+    expect(reasoningEffortLabel("constructor", t)).toBe("constructor");
   });
 });
 

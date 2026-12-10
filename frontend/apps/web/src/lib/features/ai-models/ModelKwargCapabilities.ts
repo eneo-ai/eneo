@@ -2,7 +2,8 @@ import type {
   CompletionModel,
   ModelKwargCapability,
   ModelKwargs,
-  SupportedModelKwargs
+  SupportedModelKwargs,
+  TenantCompletionModelUpdate
 } from "@eneo/eneo-js";
 import { m } from "$lib/paraglide/messages";
 
@@ -76,26 +77,40 @@ export function shouldShowModelSpecificParametersInfo(
 }
 
 /**
- * Every reasoning level a model can be sent, from least to most effort: the
- * backend's own list and order (REASONING_EFFORT_LEVELS in
- * model_kwargs_capabilities.py).
+ * A level the API takes when an administrator sets a model's levels: the
+ * backend's own list (REASONING_EFFORT_LEVELS in model_kwargs_capabilities.py),
+ * by way of the generated schema.
  */
-export const REASONING_EFFORT_LEVELS = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max"
-] as const;
+export type ReasoningEffortLevel = NonNullable<
+  TenantCompletionModelUpdate["reasoning_effort_options"]
+>[number];
 
-export type ReasoningEffortLevel = (typeof REASONING_EFFORT_LEVELS)[number];
+/**
+ * The name of each level the app knows, written from least to most effort.
+ * Keyed by the API's levels, so the type check fails here when the backend
+ * gains or loses a level and this list has not followed. A model can still
+ * offer a level that is not here (LiteLLM's registry may list a newer one):
+ * it is shown as it is written, after the named ones.
+ */
+const REASONING_EFFORT_LABELS: Record<ReasoningEffortLevel, () => string> = {
+  none: () => m.none(),
+  minimal: () => m.parameter_option_minimal(),
+  low: () => m.parameter_option_low(),
+  medium: () => m.parameter_option_medium(),
+  high: () => m.parameter_option_high(),
+  xhigh: () => m.parameter_option_extra_high(),
+  max: () => m.parameter_option_maximum()
+};
+
+/** Every reasoning level a model can be sent, from least to most effort. */
+export const REASONING_EFFORT_LEVELS = Object.keys(
+  REASONING_EFFORT_LABELS
+) as ReasoningEffortLevel[];
 
 /**
  * The levels of several models as one list, from least to most effort, each
- * once. A level with no known name (the API stores any string) comes after
- * the named ones, in the order it was met: there is nothing to rank it by.
+ * once. A level the app has no name for comes after the named ones, in the
+ * order it was met: there is nothing to rank it by.
  */
 export function orderReasoningEfforts(options: Iterable<string>): string[] {
   const named: readonly string[] = REASONING_EFFORT_LEVELS;
@@ -106,25 +121,12 @@ export function orderReasoningEfforts(options: Iterable<string>): string[] {
   return [...new Set(options)].sort((a, b) => rank(a) - rank(b));
 }
 
+/** The translated name of a level; a level the app has no name for is shown as it is written. */
 export function getModelKwargOptionLabel(option: string): string {
-  switch (option) {
-    case "none":
-      return m.none();
-    case "minimal":
-      return m.parameter_option_minimal();
-    case "low":
-      return m.parameter_option_low();
-    case "medium":
-      return m.parameter_option_medium();
-    case "high":
-      return m.parameter_option_high();
-    case "xhigh":
-      return m.parameter_option_extra_high();
-    case "max":
-      return m.parameter_option_maximum();
-    default:
-      return option.replaceAll("_", " ");
-  }
+  // Own names only: "constructor" is not a level.
+  return Object.hasOwn(REASONING_EFFORT_LABELS, option)
+    ? REASONING_EFFORT_LABELS[option as ReasoningEffortLevel]()
+    : option.replaceAll("_", " ");
 }
 
 export function filterSupportedModelKwargs(

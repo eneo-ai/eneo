@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError
@@ -85,12 +85,37 @@ def _reasoning_effort_select() -> ModelKwargCapability:
     )
 
 
+def order_reasoning_effort_levels(options: Sequence[str]) -> list[str]:
+    """Order levels from least to most effort, each once.
+
+    A level this module has no name for comes after the named ones, in the
+    order it was given: there is nothing to rank it by.
+    """
+    given = list(dict.fromkeys(options))
+    named = [level for level in REASONING_EFFORT_LEVELS if level in given]
+    return named + [level for level in given if level not in named]
+
+
 def reasoning_effort_options_from_model_info(
     model_info: Mapping[str, object],
 ) -> list[str]:
     """Project LiteLLM reasoning levels, using its standard levels as fallback."""
     if model_info.get("supports_reasoning") is not True:
         return []
+
+    # The registry's own list of a model's levels says more than the flags,
+    # which cannot leave out `medium` or `high`. It is taken as written, so a
+    # level LiteLLM adds reaches the model without a change here. An empty
+    # list is left to the flags: it does not say why no level is listed.
+    listed = model_info.get("reasoning_effort_levels")
+    if isinstance(listed, list):
+        levels = [
+            level
+            for level in cast("list[object]", listed)
+            if isinstance(level, str) and level
+        ]
+        if levels:
+            return order_reasoning_effort_levels(levels)
 
     options: list[str] = []
     if model_info.get("supports_none_reasoning_effort") is True:

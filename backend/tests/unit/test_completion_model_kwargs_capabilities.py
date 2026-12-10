@@ -120,6 +120,56 @@ def test_litellm_reasoning_flags_map_to_exact_supported_options():
     assert options == ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
+def test_the_registrys_own_level_list_wins_over_its_flags():
+    # The flags cannot leave out `medium` or `high`; the list can.
+    options = reasoning_effort_options_from_model_info(
+        {
+            "supports_reasoning": True,
+            "supports_xhigh_reasoning_effort": True,
+            "reasoning_effort_levels": ["high"],
+        }
+    )
+
+    assert options == ["high"]
+
+
+def test_a_level_the_registry_adds_is_kept_after_the_named_ones():
+    info = {
+        "supports_reasoning": True,
+        "reasoning_effort_levels": ["later-word", "high", "none", "high", "", 3],
+    }
+
+    options = reasoning_effort_options_from_model_info(info)
+
+    assert options == ["none", "high", "later-word"]
+    snapshot = snapshot_supported_model_kwargs(
+        ["reasoning_effort"], reasoning=True, reasoning_effort_options=options
+    )
+    assert snapshot.reasoning_effort.accepts("later-word")
+    assert not snapshot.reasoning_effort.accepts("medium")
+
+
+@pytest.mark.parametrize("listed", [[], None, "high"])
+def test_an_empty_or_malformed_level_list_is_left_to_the_flags(listed: object):
+    options = reasoning_effort_options_from_model_info(
+        {
+            "supports_reasoning": True,
+            "supports_none_reasoning_effort": True,
+            "reasoning_effort_levels": listed,
+        }
+    )
+
+    assert options == ["none", "low", "medium", "high"]
+
+
+def test_a_level_list_says_nothing_for_a_model_that_does_not_reason():
+    options = reasoning_effort_options_from_model_info(
+        {"supports_reasoning": False, "reasoning_effort_levels": ["low", "high"]}
+    )
+
+    assert options == []
+
+
 def test_snapshot_does_not_invent_reasoning_options_after_explicit_discovery():
     snapshot = snapshot_supported_model_kwargs(
         ["reasoning_effort"],

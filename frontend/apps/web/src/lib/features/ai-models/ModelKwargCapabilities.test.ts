@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   filterSupportedModelKwargs,
+  getModelKwargOptionLabel,
   getModelSpecificKwargNames,
   orderReasoningEfforts,
   REASONING_EFFORT_LEVELS,
@@ -98,4 +99,24 @@ test("keeps a level with no known name after the named ones, in the order met", 
     "thorough",
     "eco"
   ]);
+});
+
+test("lists the named levels from least to most effort", () => {
+  // The list is the order the names are written in; the type check keeps the
+  // names themselves in step with the API's.
+  expect(REASONING_EFFORT_LEVELS).toEqual([
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ]);
+});
+
+test("shows a level with no known name as it is written", () => {
+  expect(getModelKwargOptionLabel("later_word")).toBe("later word");
+  expect(getModelKwargOptionLabel("constructor")).toBe("constructor");
+  expect(getModelKwargOptionLabel("high")).not.toBe("high");
 });
