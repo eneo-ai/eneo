@@ -257,7 +257,7 @@ class SpaceRepository:
         assistants: Sequence[Assistants],
         apps: Sequence[Apps],
         content_owners: Collection[tuple[str, UUID]] = (),
-    ) -> tuple[dict[UUID, list[File]], dict[UUID, list[File]]]:
+    ) -> tuple[dict[UUID, list[File] | None], dict[UUID, list[File]]]:
         """Attachments of the assistants and apps of several spaces, each
         confined to the tenant of the space that owns it.
 
@@ -280,10 +280,16 @@ class SpaceRepository:
                     )
                 )
         loaded = await self.file_content_loader.load_attachment_groups(
-            groups, content_owners=content_owners
+            groups,
+            content_owners=content_owners,
+            deferrable_owners={
+                ("assistant", record.id)
+                for record in assistants
+                if not record.is_default
+            },
         )
         return (
-            {record.id: loaded[("assistant", record.id)] for record in assistants},
+            {record.id: loaded.get(("assistant", record.id)) for record in assistants},
             {record.id: loaded[("app", record.id)] for record in apps},
         )
 
@@ -1301,9 +1307,11 @@ class SpaceRepository:
         apps: Sequence[Apps] = (
             await self._get_apps([entry_in_db.id]) if widget_targets is None else []
         )
-        assistant_attachments: dict[UUID, list[File]] = {}
+        assistant_attachments: dict[UUID, list[File] | None] = {}
         app_attachments: dict[UUID, list[File]] = {}
-        if widget_targets is None:
+        if widget_targets is not None:
+            assistant_attachments = {assistant.id: None for assistant in assistants}
+        else:
             (
                 assistant_attachments,
                 app_attachments,
@@ -1328,7 +1336,6 @@ class SpaceRepository:
             mcp_servers=mcp_servers,
             assistants_in_db=assistants,
             assistant_attachments=assistant_attachments,
-            defer_assistant_attachments=widget_targets is not None,
             group_chats_in_db=group_chats,
             apps_in_db=apps,
             app_attachments=app_attachments,
@@ -1644,7 +1651,7 @@ class SpaceRepository:
         assistants: dict[UUID, list[Assistants]] = defaultdict(list)
         apps: dict[UUID, list[Apps]] = defaultdict(list)
         group_chats: dict[UUID, list[GroupChatsTable]] = defaultdict(list)
-        assistant_attachments: dict[UUID, list[File]] = {}
+        assistant_attachments: dict[UUID, list[File] | None] = {}
         app_attachments: dict[UUID, list[File]] = {}
         if include_applications and records:
             space_ids = [record.id for record in records]

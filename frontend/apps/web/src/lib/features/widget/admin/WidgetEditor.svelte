@@ -46,7 +46,7 @@
 
   type Props = {
     widget: Widget;
-    assistant: Assistant;
+    assistant: Pick<Assistant, "published" | "icon_id">;
     eneo: Eneo;
     isAdmin: boolean;
     policy: WidgetPolicy | null;
