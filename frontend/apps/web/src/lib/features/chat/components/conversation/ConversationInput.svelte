@@ -245,9 +245,6 @@
             })
           }
         : undefined;
-    // Approval controls external MCP servers only. Eneo's read-only internal
-    // knowledge/files tools are core capabilities and always auto-execute.
-    const toolApprovalEnabled = !autoAcceptTools && (hasMcpTools || hasDelegatedTools);
     // The question is echoed in the conversation as soon as the backend
     // confirms it, so clear the composer now instead of showing it dimmed
     // behind a spinner until the answer finishes. The full draft (mention
@@ -268,7 +265,7 @@
         questionText,
         files,
         tools,
-        toolApprovalEnabled,
+        !autoAcceptTools,
         controller,
         disabledMcpServerIds.size > 0 ? Array.from(disabledMcpServerIds) : undefined
       );

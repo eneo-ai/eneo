@@ -12,18 +12,18 @@ const swedishCompare = new Intl.Collator("sv").compare;
  * assistant settings retain the full editable configuration.
  */
 export function partnerSpecialists(
-  specialists: Schema<"AssistantSpecialistPublic">[],
+  links: Schema<"AssistantSpecialistPublic">[],
   space: Space,
   routeId: SpaceRouteId,
   eligibleIds?: readonly string[]
-): NonNullable<ChatPartner["specialists"]> {
+): Required<Pick<ChatPartner, "specialists" | "hasConfiguredSpecialists">> {
   const listed = space.applications?.assistants.items ?? [];
   const eligible = new Set(
     eligibleIds ?? listed.filter((item) => space.personal || item.published).map((item) => item.id)
   );
   const icons = new Map(listed.map((item) => [item.id, item.icon_id ?? null]));
-  return specialists
-    .filter((specialist) => !specialist.is_help_assistant)
+  const configured = links.filter((specialist) => !specialist.is_help_assistant);
+  const specialists = configured
     .filter((specialist) => eligible.has(specialist.id))
     .map((specialist) => ({
       id: specialist.id,
@@ -32,4 +32,5 @@ export function partnerSpecialists(
       href: chatPartnerHref(routeId, { type: "assistant", id: specialist.id })
     }))
     .sort((a, b) => swedishCompare(a.name, b.name));
+  return { specialists, hasConfiguredSpecialists: configured.length > 0 };
 }

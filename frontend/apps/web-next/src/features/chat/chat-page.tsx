@@ -442,6 +442,7 @@ export function ChatPage({
                 onDebugReadyChange={setDebugReady}
                 partner={partner}
                 initialSessionId={active.sessionId}
+                testDraftSpecialists={active.testDraftSpecialists}
                 initialMessages={active.messages}
                 focusComposerIfLost={active.focusComposer}
                 modelSelector={modelSelector}

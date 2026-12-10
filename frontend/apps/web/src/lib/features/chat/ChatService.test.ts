@@ -40,6 +40,7 @@ function chatService(
     ask?: ReturnType<typeof vi.fn>;
     get?: ReturnType<typeof vi.fn>;
     getTurnDiagnostics?: ReturnType<typeof vi.fn>;
+    chatPartner?: ChatPartner;
     initialConversation?: Conversation | null;
     initialHistory?: Paginated<ConversationSparse>;
     missingConversation?: boolean;
@@ -60,7 +61,7 @@ function chatService(
         })
       }
     } as never,
-    chatPartner: assistantPartner(),
+    chatPartner: overrides.chatPartner ?? assistantPartner(),
     initialConversation: overrides.initialConversation ?? null,
     initialHistory: overrides.initialHistory ?? { items: [], count: 0, total_count: 0 },
     missingConversation: overrides.missingConversation
@@ -68,18 +69,42 @@ function chatService(
 }
 
 describe("ChatService loaded page data", () => {
-  it("offers a linked draft's tools only inside a draft test", () => {
-    const chat = chatService();
-    const chatPartner = assistantPartner({
-      specialists: [{ id: "draft", handle: "Avgifter", available_in_chat: false }]
+  it("sends the approval preference when continuing a draft-only specialist conversation", async () => {
+    const ask = vi.fn();
+    const chat = chatService(vi.fn(), {
+      ask,
+      chatPartner: assistantPartner({
+        specialists: [{ id: "draft", handle: "Avgifter", available_in_chat: false }]
+      }),
+      initialConversation: {
+        id: "session-test",
+        name: "Test",
+        messages: [],
+        test_draft_specialists: true
+      }
     });
-    chat.changeChatPartner(chatPartner);
-    expect(chat.hasDelegatedTools).toBeFalsy();
-    chat.currentConversation.test_draft_specialists = true;
     expect(chat.hasDelegatedTools).toBe(true);
+    await chat.askQuestion("Kontrollera avgiften", undefined, undefined, true);
+    expect(ask).toHaveBeenCalledWith(
+      expect.objectContaining({ conversation: { id: "session-test" }, requireToolApproval: true })
+    );
     chat.newConversation();
     expect(chat.hasDelegatedTools).toBeFalsy();
   });
+
+  it.each([
+    ["assistant", true],
+    ["default-assistant", true],
+    ["group-chat", false]
+  ] as const)(
+    "sends the supported approval preference for a %s without visible tools",
+    async (type, expected) => {
+      const ask = vi.fn();
+      const chat = chatService(vi.fn(), { ask, chatPartner: assistantPartner({ type }) });
+      await chat.askQuestion("Hej", undefined, undefined, true);
+      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ requireToolApproval: expected }));
+    }
+  );
 
   it("makes the selected conversation and first history page available immediately", () => {
     const conversation = { id: "session-1", name: "Saved", messages: [] };

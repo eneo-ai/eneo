@@ -913,7 +913,7 @@ export class ChatService {
           files: files.map((fileRef) => ({ id: fileRef.id })),
           tools,
           abortController,
-          requireToolApproval,
+          requireToolApproval: this.#chatPartner.type !== "group-chat" && requireToolApproval,
           testDraftSpecialists: this.currentConversation.id
             ? undefined
             : this.currentConversation.test_draft_specialists,

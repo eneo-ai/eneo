@@ -11,7 +11,7 @@ describe("partnerSpecialists", () => {
         { id: "bygg", name: "Bygglov", published: true, icon_id: null }
       ]
     });
-    const specialists = partnerSpecialists(
+    const { specialists } = partnerSpecialists(
       [
         { id: "miljo", handle: "Miljö", default_description: null, user_description: null },
         { id: "bygg", handle: "Bygglov", default_description: null, user_description: null }
@@ -36,7 +36,7 @@ describe("partnerSpecialists", () => {
   });
 
   it("leaves out a Help Assistant, which is never consulted and has no chat of its own", () => {
-    const specialists = partnerSpecialists(
+    const { specialists } = partnerSpecialists(
       [
         { id: "guide", handle: "Promptguide", is_help_assistant: true },
         { id: "bygg", handle: "Bygglov", is_help_assistant: false }
@@ -66,12 +66,29 @@ describe("partnerSpecialists", () => {
       id: "utkast",
       published: false
     });
-    expect(partnerSpecialists(links, space, routeId).map(({ id }) => id)).toEqual(["bygg"]);
-    expect(
-      partnerSpecialists(links, { ...space, personal: true }, routeId).map(({ id }) => id)
-    ).toEqual(["bygg", "utkast"]);
-    expect(partnerSpecialists(links, space, routeId, ["bygg"]).map(({ id }) => id)).toEqual([
+    expect(partnerSpecialists(links, space, routeId).specialists.map(({ id }) => id)).toEqual([
       "bygg"
     ]);
+    expect(
+      partnerSpecialists(links, { ...space, personal: true }, routeId).specialists.map(
+        ({ id }) => id
+      )
+    ).toEqual(["bygg", "utkast"]);
+    expect(
+      partnerSpecialists(links, space, routeId, ["bygg"]).specialists.map(({ id }) => id)
+    ).toEqual(["bygg"]);
+  });
+  it("offers delegated tools in a draft test only for configured ordinary specialists", () => {
+    const space = makeSpace({ assistants: [] });
+    const routeId = "space-1" as SpaceRouteId;
+    const help = { id: "guide", handle: "Promptguide", is_help_assistant: true };
+    expect(partnerSpecialists([help], space, routeId)).toEqual({
+      specialists: [],
+      hasConfiguredSpecialists: false
+    });
+    expect(partnerSpecialists([help, { id: "draft", handle: "Utkast" }], space, routeId)).toEqual({
+      specialists: [],
+      hasConfiguredSpecialists: true
+    });
   });
 });
