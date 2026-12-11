@@ -5,12 +5,13 @@ import type { McpServer, McpServerTool } from "./mcp";
  * so a half-typed value is never requested (a relative one would hit the app).
  * The API stores no other scheme (`icon_url` is an `AnyHttpUrl`), so a `data:`
  * value is not previewed either: it would show an icon the save then refuses.
+ * The parsed URL is returned, not the text: `https:/host/icon.png` is absolute
+ * here, but resolved against an https page the same text is a path on the app.
  */
 export function iconPreviewUrl(value: string): string | null {
-  const trimmed = value.trim();
   try {
-    const { protocol } = new URL(trimmed);
-    return protocol === "https:" || protocol === "http:" ? trimmed : null;
+    const { protocol, href } = new URL(value.trim());
+    return protocol === "https:" || protocol === "http:" ? href : null;
   } catch {
     return null;
   }

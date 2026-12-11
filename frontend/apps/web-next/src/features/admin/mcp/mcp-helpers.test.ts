@@ -70,6 +70,12 @@ describe("iconPreviewUrl", () => {
     expect(iconPreviewUrl("")).toBeNull();
   });
 
+  it("returns the URL as parsed, not as typed", () => {
+    expect(iconPreviewUrl("https:/icons.example.test/logo.png")).toBe(
+      "https://icons.example.test/logo.png"
+    );
+  });
+
   it("does not preview an inline image, which the API refuses to store", () => {
     expect(iconPreviewUrl("data:image/png;base64,AAAA")).toBeNull();
   });

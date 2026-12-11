@@ -180,4 +180,20 @@ describe("OverviewTab MCP settings", () => {
     expect(screen.queryByLabelText("URL")).toBeNull();
     expect(screen.queryByRole("switch", { name: "Vidarebefordra användaridentitet" })).toBeNull();
   });
+
+  const iconPreview = () =>
+    document.getElementById("mcp-icon-input")!.parentElement!.querySelector("img");
+
+  it("previews a complete icon URL on this origin", () => {
+    const icon = `${window.location.origin}/api/v1/icons/server/`;
+    renderInApp(<OverviewTab server={{ ...server, icon_url: icon }} />);
+    expect(iconPreview()?.getAttribute("src")).toBe(icon);
+  });
+
+  it("does not read an icon URL with one slash as a path on the app", () => {
+    // The page's own scheme and a single slash resolve against the page as a relative path.
+    const oneSlash = `${window.location.protocol}/icons.example.test/logo.png`;
+    renderInApp(<OverviewTab server={{ ...server, icon_url: oneSlash }} />);
+    expect(iconPreview()).toBeNull();
+  });
 });
