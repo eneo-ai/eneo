@@ -8,6 +8,8 @@ import { MoreHorizontal, Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
 import { QueryStateBoundary } from "@/components/composites/query-state";
+import { useAppContext } from "@/components/providers/app-context";
+import { SharePointSetupDemoLauncher } from "./sharepoint-setup-demo";
 import { VendorIcon } from "@/features/knowledge/integrations/vendor";
 import { browserApi } from "@/lib/api/browser";
 import { useFocusRescue } from "@/lib/focus-rescue";
@@ -24,6 +26,7 @@ import { SharePointAuthBadge, SharePointConnectionHealth } from "./sharepoint-co
  */
 export function SharePointCard() {
   const t = useTranslations();
+  const { settings } = useAppContext();
   const headingId = useId();
   const configQuery = useQuery(sharepointAppQueryOptions(browserApi));
   const config = configQuery.data;
@@ -75,6 +78,7 @@ export function SharePointCard() {
             </QueryStateBoundary>
           </div>
         </div>
+        {settings.sharepoint_fixture_mode_available && <SharePointSetupDemoLauncher />}
         {/* Only once the config is known: a failed first read is not "not configured". */}
         {config !== undefined ? (
           <div className="flex items-center gap-1">

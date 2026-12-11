@@ -69,6 +69,7 @@ it("presents SharePoint with its logo and translated description, and never link
   // The backend's English description and the other providers stay out.
   expect(screen.queryByText(/seamless import/)).toBeNull();
   expect(screen.queryByText("Confluence")).toBeNull();
+  expect(screen.queryByRole("button", { name: "SharePoint-uppsättningsdemo" })).toBeNull();
   // Unlinking the tenant integration cascades to every imported source.
   expect(screen.queryByRole("button", { name: /^(Aktivera|Inaktivera)$/ })).toBeNull();
   expect(

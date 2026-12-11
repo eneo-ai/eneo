@@ -25,6 +25,7 @@ import { RowsOrTable } from "../knowledge-list";
 import { sourceRow } from "../knowledge-rows";
 import { KnowledgeTableControls } from "../table-controls-ui";
 import { IntegrationActions, WrapperActions } from "./actions";
+import { setupGuidance } from "./source-problems";
 import { SourceStateLabel, SourceUpdated, SyncProgress } from "./source-status";
 import {
   countSourceFilters,
@@ -126,15 +127,24 @@ function SourceNameCell({ source }: { source: IntegrationSource }) {
  */
 function SourceStatusCell({ row }: { row: SourceRow }) {
   const t = useTranslations();
-  const { progress, failedItems } = row.summary;
+  const { routeId } = useSpace();
+  const { progress, failedItems, setupIssue } = row.summary;
+  const problemLink =
+    failedItems.length > 0 ? (
+      <Link
+        href={sourceHref(routeId, row.source, { tab: "problems" })}
+        className="text-ax-text-secondary focus-visible:outline-ring rounded-ax-inner inline-flex min-h-6 max-w-full items-center text-xs wrap-anywhere underline focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+      >
+        {t(setupIssue ? setupGuidance[setupIssue].title : "integration_source_show_problems")}
+        <VisuallyHidden> · {row.name}</VisuallyHidden>
+      </Link>
+    ) : null;
   if (!progress) {
     const waiting = waitingLabel(row.summary, t);
     return (
       <span className="flex flex-col items-start gap-1">
         <SourceStateLabel state={row.summary.state} />
-        {row.summary.state === "queued" && failedItems.length > 0 ? (
-          <SourceStateLabel state="attention" />
-        ) : null}
+        {problemLink}
         {waiting ? <span className="text-ax-text-secondary text-xs">{waiting}</span> : null}
       </span>
     );
@@ -142,7 +152,7 @@ function SourceStatusCell({ row }: { row: SourceRow }) {
   return (
     <div className="flex w-44 max-w-full flex-col gap-1.5">
       <SyncProgress progress={progress} name={row.name} />
-      {failedItems.length > 0 ? <SourceStateLabel state="attention" /> : null}
+      {problemLink}
     </div>
   );
 }
@@ -358,9 +368,7 @@ export function SourcesList({
     .map((group) => ({ ...group, rows: group.rows.filter(isVisible) }))
     .filter((group) => group.heading === null || group.rows.length > 0);
   const visibleCount = shown.reduce((sum, group) => sum + group.rows.length, 0);
-  const signInStopped = rows.filter(
-    (row) => row.summary.failedItems.length > 0 && row.summary.credentialsFailed
-  );
+  const signInStopped = rows.filter((row) => row.summary.setupIssue === "credentials");
   // The sources changed under the chosen filter (the failing one recovered, say).
   const noMatch = filter !== "all" && counts[filter] === 0;
   useAnnounceChange(noMatch ? t("integration_filter_no_match") : null);

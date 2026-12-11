@@ -1039,6 +1039,13 @@ test.describe("reflow at 320 px (1.4.10)", () => {
     await expectNoSidewaysPageScroll(page);
   });
 
+  test("SharePoint recovery demo", async ({ page }) => {
+    await page.goto("/spaces/personal/knowledge?sharepoint_fixture=recovery");
+    await expect(page.getByRole("region", { name: sv.sharepoint_demo_source_title })).toBeVisible();
+    await expectNoSidewaysPageScroll(page);
+    await expectNoAxeViolations(page);
+  });
+
   test("admin users", async ({ page }) => {
     await page.goto("/admin/users");
     await expect(
