@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EntityAvatar } from "./entity-avatar";
+
+// Vitest's jsdom environment exposes the page's JSDOM instance under this name.
+declare const jsdom: { reconfigure(options: { url: string }): void };
 
 afterEach(cleanup);
 
@@ -44,4 +47,30 @@ it("shows images from this origin and inline data", () => {
     expect(container.querySelector("img")?.getAttribute("src")).toBe(src);
     unmount();
   }
+});
+
+describe("on an https page, where the content security policy upgrades insecure requests", () => {
+  const page = window.location.href;
+  beforeEach(() => jsdom.reconfigure({ url: "https://eneo.example.test/admin/mcp" }));
+  afterEach(() => jsdom.reconfigure({ url: page }));
+
+  it("shows an http image for the page's host as the https URL the browser would fetch", () => {
+    const { container } = render(
+      <EntityAvatar name="Time MCP" src="http://eneo.example.test/icons/time.png" />
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://eneo.example.test/icons/time.png"
+    );
+  });
+
+  it("requests no http image that is another origin once upgraded", () => {
+    for (const src of [
+      "http://mcp.example.test/icon.png",
+      "http://eneo.example.test:8080/icon.png"
+    ]) {
+      const { container, unmount } = render(<EntityAvatar name="Time MCP" src={src} />);
+      expect(container.querySelector("img")).toBeNull();
+      unmount();
+    }
+  });
 });

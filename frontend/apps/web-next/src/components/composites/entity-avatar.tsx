@@ -38,12 +38,18 @@ export type EntityAvatarProps = {
 // Production's CSP loads images only from this origin, data: and blob: (img-src in
 // backend/src/eneo/server/web_app.py). Anything else would be blocked and reported, and
 // a relative value resolves against the page, so a broken one is a request to the app.
+// The same policy upgrades insecure requests, so an http URL of another origin is judged,
+// and rendered, as the https URL the browser would fetch: on an https page that can be
+// this origin (the page's own host, stored with http).
 function loadableImage(src: string | null | undefined): string | null {
   if (!src) return null;
   try {
     const url = new URL(src, window.location.href);
     if (url.protocol === "data:" || url.protocol === "blob:") return src;
-    return url.origin === window.location.origin ? src : null;
+    if (url.origin === window.location.origin) return src;
+    if (url.protocol !== "http:") return null;
+    url.protocol = "https:";
+    return url.origin === window.location.origin ? url.href : null;
   } catch {
     return null;
   }
