@@ -69,6 +69,10 @@ describe("iconPreviewUrl", () => {
     expect(iconPreviewUrl("javascript:alert(1)")).toBeNull();
     expect(iconPreviewUrl("")).toBeNull();
   });
+
+  it("does not preview an inline image, which the API refuses to store", () => {
+    expect(iconPreviewUrl("data:image/png;base64,AAAA")).toBeNull();
+  });
 });
 
 describe("toolRisk", () => {

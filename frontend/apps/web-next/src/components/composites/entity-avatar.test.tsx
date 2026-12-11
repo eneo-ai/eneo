@@ -16,6 +16,19 @@ it("falls back to the initials when the image does not load", () => {
   expect(tile.getAttribute("data-initials")).toBe("TM");
 });
 
+it("tries a failed image again only once its source has changed and come back", () => {
+  const src = "/api/v1/icons/time/";
+  const { container, rerender } = render(<EntityAvatar name="Time MCP" src={src} />);
+  fireEvent.error(container.querySelector("img")!);
+
+  rerender(<EntityAvatar name="Time MCP" src={src} />);
+  expect(container.querySelector("img")).toBeNull();
+
+  rerender(<EntityAvatar name="Time MCP" src={null} />);
+  rerender(<EntityAvatar name="Time MCP" src={src} />);
+  expect(container.querySelector("img")?.getAttribute("src")).toBe(src);
+});
+
 it("never requests an image the content security policy would block", () => {
   const { container } = render(
     <EntityAvatar id="time" name="Time MCP" src="https://mcp.example.test/icon.png" />

@@ -3,6 +3,8 @@ import type { McpServer, McpServerTool } from "./mcp";
 /**
  * The icon field's value to preview: a whole absolute http(s) URL or nothing,
  * so a half-typed value is never requested (a relative one would hit the app).
+ * The API stores no other scheme (`icon_url` is an `AnyHttpUrl`), so a `data:`
+ * value is not previewed either: it would show an icon the save then refuses.
  */
 export function iconPreviewUrl(value: string): string | null {
   const trimmed = value.trim();

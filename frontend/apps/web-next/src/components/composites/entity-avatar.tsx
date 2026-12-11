@@ -78,6 +78,9 @@ export function EntityAvatar({
 }: EntityAvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const loadable = loadableImage(src);
+  // A failure covers one stay at a source: leaving it forgets the failure, so the same
+  // URL is tried again when it comes back (an icon field cleared and typed again).
+  if (failedSrc !== null && failedSrc !== loadable) setFailedSrc(null);
   const image = loadable && loadable !== failedSrc ? loadable : null;
   const toneClasses = tone ? ENTITY_TONE_CLASSES[tone] : entityAccent(id ?? name);
   const content = image ? null : (icon ?? entityInitials(name));
