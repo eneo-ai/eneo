@@ -2,6 +2,7 @@ import { Button as AxButton } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack, Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { toolReferencePageRange } from "@eneo/eneo-js/chat/reference-documents";
 import { ExternalLink, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
@@ -46,7 +47,6 @@ export type SourceChip = {
 type McpMeta = {
   sourceType?: unknown;
   title?: unknown;
-  pageRange?: unknown;
   section?: unknown;
 };
 
@@ -163,7 +163,7 @@ export function mergeSources(
     .map((ref) => {
       const meta = mcpMeta(ref);
       const sourceType = asString(meta.sourceType);
-      const pageRange = asString(meta.pageRange);
+      const pageRange = toolReferencePageRange(ref);
       const section = asString(meta.section);
       const externalUrl =
         sourceType === "crawl-page" || sourceType === "web-search"

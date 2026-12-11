@@ -7,6 +7,7 @@
   import { getMessageContext } from "../../MessageContext.svelte";
   import { getFaviconUrlService } from "$lib/features/knowledge/FaviconUrlService.svelte";
   import { specialistsByReference } from "@eneo/eneo-js/chat/citation-sources";
+  import { toolReferencePageRange } from "@eneo/eneo-js/chat/reference-documents";
   import { m } from "$lib/paraglide/messages";
   import { sanitizeWebHref } from "$lib/components/markdown/index.js";
   import SourceMetadataList from "$lib/features/knowledge/components/SourceMetadataList.svelte";
@@ -27,7 +28,6 @@
   type MetaBag = Record<string, unknown> & {
     sourceType?: string;
     title?: string;
-    pageRange?: string;
     section?: string;
     source_metadata?: unknown;
   };
@@ -38,7 +38,7 @@
       const meta = (ref.meta ?? {}) as MetaBag;
       const sourceType = meta.sourceType;
       const title = meta.title ?? hostFromUri(ref.uri);
-      const pageRange = meta.pageRange ?? null;
+      const pageRange = toolReferencePageRange(ref);
       const section = meta.section ?? null;
       const labelText = section ? `${title} → ${section}` : title;
       // The snippet carries this passage plus any the folded-away chips beside

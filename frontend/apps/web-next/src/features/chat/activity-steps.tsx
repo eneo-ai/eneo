@@ -13,6 +13,7 @@ import {
   X,
   type LucideIcon
 } from "lucide-react";
+import { messageDocuments, toolReferencePageRange } from "@eneo/eneo-js/chat/reference-documents";
 import { useLocale, useTranslations } from "use-intl";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
@@ -191,7 +192,10 @@ function StepDetails({
         </div>
       );
     case "tool": {
-      const references = step.calls.flatMap((call) => call.references);
+      const { documents } = messageDocuments<never, ToolCall["references"][number]>(
+        { mcp_tool_references: step.calls.flatMap((call) => call.references) },
+        "all"
+      );
       // One approval line when every call got the same decision; a mixed
       // group shows each denial on its row instead.
       const approvals = new Set(step.calls.map((call) => call.approval));
@@ -204,20 +208,20 @@ function StepDetails({
             sessionId={sessionId}
             durations={durations}
           />
-          {references.length > 0 && (
+          {documents.length > 0 && (
             <ul className="flex flex-col gap-1 text-[12.5px]">
-              {references.map((reference) => {
-                const meta = (reference.meta ?? {}) as { title?: unknown; pageRange?: unknown };
-                const title =
-                  typeof meta.title === "string" && meta.title ? meta.title : reference.uri;
-                const pages = typeof meta.pageRange === "string" ? meta.pageRange : null;
+              {documents.map(({ key, captures: [{ ref: reference }] }) => {
+                const title = reference.meta?.title;
+                const pages = toolReferencePageRange(reference);
                 return (
-                  <li key={reference.id} className="flex min-w-0 items-center gap-1.5">
+                  <li key={key} className="flex min-w-0 items-center gap-1.5">
                     <FileText
                       aria-hidden="true"
                       className="text-ax-text-secondary size-3.5 shrink-0"
                     />
-                    <span className="min-w-0 flex-1 truncate">{title}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {typeof title === "string" && title ? title : reference.uri}
+                    </span>
                     {pages && (
                       <span className="text-ax-text-secondary shrink-0">
                         {t("mcp_resource_page_range", { pageRange: pages })}

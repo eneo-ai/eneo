@@ -14,6 +14,8 @@ export type CitationDocument<K, T> = {
   captures: [DocumentCapture<K, T>, ...DocumentCapture<K, T>[]];
 };
 export function knowledgeDocument(reference: McpRefLike): { id: string; url: string | null } | null;
+/** Page range from reference metadata, or the page specified by a PDF link. */
+export function toolReferencePageRange(reference: McpRefLike): string | null;
 export function messageDocuments<K extends KnowledgeDocumentLike, T extends McpRefLike>(
   message: { answer?: string | null; references?: K[] | null; mcp_tool_references?: T[] | null },
   fallback?: "knowledge" | "all" | "none"

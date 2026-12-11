@@ -10,6 +10,7 @@ import {
   PARTS_FORMAT
 } from "../chat/answer-content.js";
 import { citationMatches, replaceCitations, sourceIndex } from "../chat/citation-markers.js";
+import { messageDocuments } from "../chat/reference-documents.js";
 import { mixedMessage } from "./mixed-citation.fixture.js";
 import { messageSources, referenceIndexer } from "../chat/widget-sources.js";
 import { initConversations } from "./conversations.js";
@@ -36,6 +37,38 @@ test("widget inline numbers and source list share the order of a mixed answer", 
 });
 
 const session_id = "11111111-1111-4111-8111-111111111111";
+
+test("groups equivalent PDF page locations and keeps distinct pages addressable", () => {
+  const uri = "https://example.test/download?file=plan";
+  const first = {
+    id: "11111111-1111-4111-8111-111111111111",
+    uri: uri + "#page=2",
+    mime_type: "application/pdf"
+  };
+  const second = {
+    ...first,
+    id: "22222222-2222-4222-8222-222222222222",
+    uri: uri + "#page=7"
+  };
+  const samePage = {
+    ...second,
+    id: "33333333-3333-4333-8333-333333333333",
+    uri,
+    meta: { pageRange: "7" }
+  };
+  const answer = displayAnswer({
+    parts: [first, second, samePage].map(({ id }) => ({ type: "citation", source_id: id })),
+    sources: []
+  });
+  const grouped = messageDocuments({ answer, mcp_tool_references: [first, second, samePage] });
+
+  assert.deepEqual(
+    grouped.documents.map((entry) => entry.captures.map(({ ref }) => ref.id)),
+    [[first.id], [second.id, samePage.id]]
+  );
+  assert.equal(grouped.find(first.id)?.index, 0);
+  assert.equal(grouped.find(second.id)?.index, 1);
+});
 
 test("the display adapter preserves a legacy opening and renders a negotiated opening", () => {
   const received = [];
