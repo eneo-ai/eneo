@@ -44,11 +44,15 @@ test("walks through admin setup and imports from the 24-column development catal
   }
   await page.setViewportSize({ width: 1080, height: 840 });
   await page.goto("/admin/integrations");
-  await page.getByRole("button", { name: m.sharepoint_setup_fixture_open }).click();
+  await page.getByRole("button", { name: m.sharepoint_setup_fixture_open, exact: true }).click();
   await switchTo(m.sharepoint_setup_fixture_scenario_connection_error);
   await fillCredentials();
   await dialog.getByRole("button", { name: m.sharepoint_fixture_simulate_sign_in }).click();
-  await expect(dialog.getByText(m.sharepoint_auth_guidance_invalid_client)).toBeVisible();
+  await expect(
+    dialog
+      .getByText(m.sharepoint_auth_guidance_invalid_client, { exact: true })
+      .and(dialog.locator(":not([role='status'])"))
+  ).toBeVisible();
   await switchTo(m.sharepoint_setup_fixture_scenario_fresh);
   await fillCredentials();
   await dialog.getByRole("button", { name: m.sharepoint_fixture_simulate_sign_in }).click();
@@ -78,7 +82,7 @@ test("walks through admin setup and imports from the 24-column development catal
   await expect(dialog).toHaveCount(0);
 
   await page.goto(space + "/knowledge?tab=integrations");
-  await page.getByRole("button", { name: m.sharepoint_fixture_open }).click();
+  await page.getByRole("button", { name: m.sharepoint_fixture_open, exact: true }).click();
   await switchTo(m.sharepoint_fixture_scenario_empty);
   await expect(dialog.getByText(m.no_matching_sites_found)).toBeVisible();
   await switchTo(m.sharepoint_fixture_scenario_large_tenant);
