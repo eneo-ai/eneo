@@ -24,6 +24,7 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
+from eneo.questions.answer_content import AnswerPart
 from eneo.questions.question import (
     ConsultationInfo,
     MessageFeedback,
@@ -120,6 +121,7 @@ async def persist_partial_question_answer(
     tenant_id: UUID,
     question_id: UUID,
     answer: str,
+    answer_parts: list[AnswerPart] | None = None,
     num_tokens_answer: int,
     num_tokens_question: int | None = None,
     completion_model_id: UUID | None = None,
@@ -127,6 +129,8 @@ async def persist_partial_question_answer(
     skill_provenance: Sequence[SkillExecutionReference] | None = None,
     skill_activation: SkillActivationEvidence | None = None,
     generated_files: Sequence[File] | None = None,
+    info_blob_chunks: list[InfoBlobChunkInDBWithScore] | None = None,
+    mcp_tool_references: list["McpToolReference"] | None = None,
     tool_calls: list[ToolCallInfo] | None = None,
     consultations: list[ConsultationInfo] | None = None,
 ) -> None:
@@ -149,6 +153,7 @@ async def persist_partial_question_answer(
                 question_id=question_id,
                 tenant_id=tenant_id,
                 answer=answer,
+                answer_parts=answer_parts,
                 num_tokens_answer=num_tokens_answer,
                 num_tokens_question=num_tokens_question,
                 completion_model_id=completion_model_id,
@@ -156,6 +161,8 @@ async def persist_partial_question_answer(
                 skill_provenance=skill_provenance,
                 skill_activation=skill_activation,
                 generated_files=list(generated_files) if generated_files else None,
+                info_blob_chunks=info_blob_chunks,
+                mcp_tool_references=mcp_tool_references,
                 tool_calls=tool_calls or None,
                 consultations=consultations,
             )
@@ -662,6 +669,7 @@ class SessionService:
         *,
         question_id: UUID,
         answer: str,
+        answer_parts: list[AnswerPart] | None = None,
         num_tokens_question: int,
         num_tokens_answer: int,
         context_prompt_tokens: int | None = None,
@@ -691,6 +699,7 @@ class SessionService:
                 question_id=question_id,
                 tenant_id=self.user.tenant_id,
                 answer=answer,
+                answer_parts=answer_parts,
                 num_tokens_question=num_tokens_question,
                 num_tokens_answer=num_tokens_answer,
                 context_prompt_tokens=context_prompt_tokens,

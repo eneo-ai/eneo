@@ -16,6 +16,7 @@ from eneo.ai_models.completion_models.completion_model import (
     MessageToolCall,
     function_definition_to_tool,
 )
+from eneo.assistants.inline_citations import source_alias
 from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
@@ -294,7 +295,7 @@ def _source_header(
     meeting note and say so, in the same words retrieval matched on and the
     reference UI shows.
     """
-    header = "source_title: {}, source_id: {}".format(title, str(source_id)[:8])
+    header = "source_title: {}, source_id: {}".format(title, source_alias(source_id))
     properties = format_source_metadata_lines(source_metadata)
     if properties:
         header += "\nsource_properties: " + "; ".join(properties)
@@ -428,6 +429,7 @@ class _Prompt:
         has_file_references: bool = False,
         date_line: str | None = None,
         turn_times: bool = False,
+        knowledge_citation_ids: dict[UUID, UUID] | None = None,
     ):
         super().__init__()
         self.prompt: str | None = None
@@ -436,6 +438,7 @@ class _Prompt:
         self.knowledge: str | None = None
         self.knowledge_catalog: str | None = None
         self.attachments: str | None = None
+        self.knowledge_citation_ids = knowledge_citation_ids or {}
         self._knowledge_tokens: int = 0
         self.version: int = version
         self.model_name: str = model_name
@@ -554,7 +557,9 @@ class _Prompt:
                 header = (
                     _source_header(
                         chunk.info_blob_title,
-                        chunk.info_blob_id,
+                        self.knowledge_citation_ids.get(
+                            chunk.info_blob_id, chunk.info_blob_id
+                        ),
                         chunk.info_blob_source_metadata,
                     )
                     if self.version == 2
@@ -680,8 +685,8 @@ class _Prompt:
 
         raise ValueError(f"Unsupported prompt version: {self.version}")
 
-    @staticmethod
     def _create_information_string(
+        self,
         information_chunks: Sequence[_InformationChunkLike] | None = None,
     ) -> str:
         if information_chunks is None:
@@ -691,7 +696,11 @@ class _Prompt:
 
         return "\n".join(
             '"""{}\n{}"""'.format(
-                _source_header(chunk.title, chunk.id, chunk.source_metadata),
+                _source_header(
+                    chunk.title,
+                    self.knowledge_citation_ids.get(chunk.id, chunk.id),
+                    chunk.source_metadata,
+                ),
                 chunk.content,
             )
             for chunk in information_chunks
@@ -945,6 +954,7 @@ class ContextBuilder:
         url_only_prompt_file_ids: Collection[UUID] = (),
         ambient: AmbientContext | None = None,
         turn_times: bool = False,
+        knowledge_citation_ids: dict[UUID, UUID] | None = None,
     ) -> Context:
         if files is None:
             files = []
@@ -1030,6 +1040,7 @@ class ContextBuilder:
             has_file_references=bool(file_reference_urls),
             date_line=ambient.date_line() if ambient is not None else None,
             turn_times=turn_days is not None,
+            knowledge_citation_ids=knowledge_citation_ids,
         )
         _prompt.add_prompt(
             prompt=prompt,
@@ -1089,6 +1100,12 @@ class ContextBuilder:
         tokens_used += _prompt.get_tokens_of_knowledge()
 
         return Context(
+            reference_prefixes={
+                source_alias(
+                    _prompt.knowledge_citation_ids.get(c.info_blob_id, c.info_blob_id)
+                )
+                for c in info_blob_chunks
+            },
             input=_input_string,
             prompt=prompt_text,
             messages=messages,

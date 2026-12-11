@@ -27,6 +27,7 @@ import litellm
 import pytest
 from cryptography.fernet import Fernet
 
+from eneo.ai_models.completion_models.completion_model import Context
 from eneo.completion_models.infrastructure.adapters import tenant_model_adapter
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     TenantModelAdapter,
@@ -374,7 +375,7 @@ class TestCompletion:
         adapter = _completion_adapter(loopback.base_url, None)
         assert "extra_headers" not in adapter._prepare_kwargs(model_kwargs={})
 
-        await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+        await adapter.get_response(context=Context(input="question"), model_kwargs={})
 
         [request] = loopback.captured
         assert request.names() - OTEL_PROPAGATION_HEADERS == ADAPTER_HEADERS
@@ -383,7 +384,7 @@ class TestCompletion:
         adapter = _completion_adapter(loopback.base_url, _headers())
 
         completion = await adapter.get_response(
-            context=SimpleNamespace(), model_kwargs={}
+            context=Context(input="question"), model_kwargs={}
         )
 
         assert completion.text == "plain answer"
@@ -399,7 +400,7 @@ class TestCompletion:
         adapter = _completion_adapter(loopback.base_url, _headers())
 
         prepared = await adapter.prepare_streaming(
-            context=SimpleNamespace(), model_kwargs={}
+            context=Context(input="question"), model_kwargs={}
         )
         text = "".join(
             [
@@ -418,7 +419,7 @@ class TestCompletion:
         proxy = _FakeMCPProxy()
 
         completion = await adapter.get_response(
-            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=proxy
+            context=Context(input="question"), model_kwargs={}, mcp_proxy=proxy
         )
 
         assert completion.text == "plain answer"
@@ -433,7 +434,7 @@ class TestCompletion:
         proxy = _FakeMCPProxy()
 
         prepared = await adapter.prepare_streaming(
-            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=proxy
+            context=Context(input="question"), model_kwargs={}, mcp_proxy=proxy
         )
         text = "".join(
             [
@@ -456,7 +457,9 @@ class TestCompletion:
         adapter = _completion_adapter(loopback.base_url, _headers())
 
         with pytest.raises(Exception):
-            await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+            await adapter.get_response(
+                context=Context(input="question"), model_kwargs={}
+            )
 
         assert len(loopback.captured) == 1
         assert second_loopback.captured == []
@@ -472,7 +475,9 @@ class TestCompletion:
         adapter = _completion_adapter(loopback.base_url, _headers())
 
         with pytest.raises(ProviderRejectedRequestException) as exc_info:
-            await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+            await adapter.get_response(
+                context=Context(input="question"), model_kwargs={}
+            )
 
         assert exc_info.value.code == "outbound_headers_blocked"
         assert exc_info.value.details == {
@@ -489,7 +494,7 @@ class TestCompletion:
         )
         adapter = _completion_adapter(loopback.base_url, _headers())
 
-        await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+        await adapter.get_response(context=Context(input="question"), model_kwargs={})
 
         [request] = loopback.captured
         _assert_headers_on_wire(request)
@@ -504,7 +509,9 @@ class TestCompletion:
         adapter = _completion_adapter(loopback.base_url, _headers(user))
 
         with pytest.raises(ProviderRejectedRequestException) as exc_info:
-            await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+            await adapter.get_response(
+                context=Context(input="question"), model_kwargs={}
+            )
 
         assert exc_info.value.details is not None
         assert exc_info.value.details["reason"] == "control_character"
@@ -681,13 +688,13 @@ async def test_no_header_value_reaches_any_log(
     loopback: LoopbackProvider, eneo_logs: _Capture
 ):
     adapter = _completion_adapter(loopback.base_url, _headers())
-    await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+    await adapter.get_response(context=Context(input="question"), model_kwargs={})
     await _embedding_adapter(loopback.base_url, _headers()).get_embedding_for_query("q")
     # A provider error goes through logger.exception and the public error mapping.
     loopback.fail_with = 500
     with pytest.raises(Exception):
         await _completion_adapter(loopback.base_url, _headers()).get_response(
-            context=SimpleNamespace(), model_kwargs={}
+            context=Context(input="question"), model_kwargs={}
         )
     loopback.fail_with = None
     blocked_user = _user()
@@ -695,7 +702,7 @@ async def test_no_header_value_reaches_any_log(
     with pytest.raises(ProviderRejectedRequestException):
         await _completion_adapter(
             loopback.base_url, _headers(blocked_user)
-        ).get_response(context=SimpleNamespace(), model_kwargs={})
+        ).get_response(context=Context(input="question"), model_kwargs={})
 
     text = "\n".join(eneo_logs.lines)
     assert "outbound_headers.request_blocked" in text  # the failure is observable
@@ -713,7 +720,7 @@ async def test_warns_once_when_litellm_debug_logging_is_on(
 
     for _ in range(2):
         await _completion_adapter(loopback.base_url, _headers()).get_response(
-            context=SimpleNamespace(), model_kwargs={}
+            context=Context(input="question"), model_kwargs={}
         )
 
     warnings = [

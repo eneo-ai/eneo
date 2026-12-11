@@ -1,5 +1,6 @@
+import { displayCallbacks, displaySession, PARTS_FORMAT } from "@eneo/eneo-js/chat/answer-content";
 import { browser } from "$app/environment";
-import { splitPendingInref } from "./inrefBuffer";
+import { splitPendingInref } from "@eneo/eneo-js/chat/citation-markers";
 import { PAGINATION } from "$lib/core/constants";
 import { getAnswerFailureMessage, toastError } from "$lib/core/errors";
 import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
@@ -750,7 +751,9 @@ export class ChatService {
    */
   async loadConversation(conversation: { id: string }, options?: { rethrow?: boolean }) {
     try {
-      const loaded = await this.#eneo.conversations.get(conversation);
+      const loaded = displaySession(
+        await this.#eneo.conversations.get(conversation, { answerFormat: PARTS_FORMAT })
+      );
       this.#resetConversationDiagnostics();
       this.currentConversation = loaded;
       this.missingConversation = false;
@@ -902,7 +905,8 @@ export class ChatService {
           disabledCapabilities: disabledMcpServerIds
             ?.filter((id) => id.startsWith("capability:"))
             .map((id) => id.slice("capability:".length)) as CapabilityPurpose[] | undefined,
-          callbacks: {
+          answerFormat: PARTS_FORMAT,
+          callbacks: displayCallbacks({
             onOpen: async () => {
               // The backend has taken the question (and persists it before
               // streaming), so from here on the message stays in the list.
@@ -914,7 +918,8 @@ export class ChatService {
               // may already have arrived through an earlier tool event, so
               // they are merged rather than replaced by the chunk's default.
               const { mcp_tool_references, ...stored } = chunk;
-              Object.assign(ref, stored);
+              // The first chunk lists retrieval candidates. Text events carry cited sources.
+              Object.assign(ref, stored, { references: ref.references });
               mergeToolReferences(mcp_tool_references);
               this.#markDiagnosticsPending(ref.id);
               this.currentConversation.id = chunk.session_id;
@@ -1179,7 +1184,7 @@ export class ChatService {
                 }
               }
             }
-          }
+          })
         });
       } catch (error) {
         if (!requestOpened && ref) {

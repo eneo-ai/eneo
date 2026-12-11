@@ -122,3 +122,38 @@ test("draft preview configuration uses its bearer token without cookies", async 
   });
   assert.equal((await widget.config()).public_id, "wgt_draft");
 });
+
+test("a widget can reopen the same negotiated session after leaving feedback", async () => {
+  const calls = [];
+  const session = { id: "session", answer_format: "parts-v1", messages: [] };
+  const widget = createWidgetClient({
+    baseUrl: "https://widget.example",
+    publicId: "widget",
+    getToken: () => "token",
+    fetch: async (input, init) => {
+      const url = new URL(input);
+      calls.push([init.method, url.searchParams.get("answer_format")]);
+      return Response.json(session);
+    }
+  });
+  const conversation = { id: "session" };
+  assert.deepEqual(
+    await widget.conversations.leaveFeedback({
+      conversation,
+      feedback: { value: 1 },
+      answerFormat: "parts-v1"
+    }),
+    session
+  );
+  assert.deepEqual(
+    await widget.conversations.get(conversation, { answerFormat: "parts-v1" }),
+    session
+  );
+  assert.deepEqual(
+    calls.map(([method, format]) => [method.toLowerCase(), format]),
+    [
+      ["post", "parts-v1"],
+      ["get", "parts-v1"]
+    ]
+  );
+});

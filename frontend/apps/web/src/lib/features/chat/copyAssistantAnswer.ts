@@ -1,3 +1,4 @@
+import { replaceCitations } from "@eneo/eneo-js/chat/citation-markers";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
@@ -9,7 +10,7 @@ const DEFAULT_COPY_FORMAT: AssistantCopyFormat = "markdown";
 const COPY_FORMAT_SETTING_KEY = "preferred_text_format";
 
 function sanitizeMarkdownForHtml(markdown: string): string {
-  return markdown.replace(/<inref\s+id="[^"]+"(?:\s*\/?>|\s*><\/inref>)/g, "");
+  return replaceCitations(markdown, () => "", false, true);
 }
 
 function getSanitizedRichTextHtml(markdown: string): string {
@@ -45,7 +46,7 @@ export function setPreferredAssistantCopyFormat(
 
 export async function copyAssistantAnswer(answer: string, format: AssistantCopyFormat) {
   if (format === "markdown") {
-    await navigator.clipboard.writeText(answer);
+    await navigator.clipboard.writeText(sanitizeMarkdownForHtml(answer));
     return;
   }
 

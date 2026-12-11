@@ -102,14 +102,18 @@ describe("Math in answers", () => {
   // plugin, which runs before math, still turns its markers into sources.
   it("keeps a citation after an unfinished formula a source", async () => {
     const sources = [
-      { title: "Upphandlingspolicy 2024", url: "https://intranat.kommun.se/policy" }
+      {
+        documentIndex: 0,
+        title: "Upphandlingspolicy 2024",
+        url: "https://intranat.kommun.se/policy"
+      }
     ];
     function Cited({ text }: { text: string }) {
       const remarkPlugins = useMemo(() => [remarkCitations(sources.length, "msg-1")], []);
       return (
         <CitationSourcesProvider value={sources} prefix="msg-1" onOpenSource={() => {}}>
           <MessageResponse remarkPlugins={remarkPlugins} components={citationComponents}>
-            {resolveInrefs(text, ["a5477f85-1111"])}
+            {resolveInrefs(text, (id) => (id === "a5477f85" ? 0 : undefined))}
           </MessageResponse>
         </CitationSourcesProvider>
       );

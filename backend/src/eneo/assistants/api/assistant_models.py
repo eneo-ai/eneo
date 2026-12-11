@@ -49,6 +49,7 @@ from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
 from eneo.prompts.api.prompt_models import PromptCreate, PromptPublic
+from eneo.questions.answer_content import AnswerPart
 from eneo.questions.question import ToolAssistant, UseTools
 from eneo.sessions.session import SessionInDB
 from eneo.skills.domain.skill import MAX_SKILL_ATTACHMENT_LIMIT
@@ -416,6 +417,7 @@ class AskAssistant(BaseModel):
 
 
 class AssistantResponse(BaseModel):
+    answer_parts: list[AnswerPart] | None = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     session: SessionInDB

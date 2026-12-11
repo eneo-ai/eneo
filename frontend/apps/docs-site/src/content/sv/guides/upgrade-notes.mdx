@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@a34d7861700e
+translationSource: guides/upgrade-notes.mdx@1da6d319da1b
 ---
 
 import { Callout } from "nextra/components";
@@ -179,6 +179,12 @@ flowchart TB
 | Ändring | Vem | Gör |
 |---|---|---|
 | Styrt arbetsflöde för versioner, avstängt tills `RELEASE_MANAGED=true` | Bara underhållare | Inget |
+
+### Chattintegrationer och källhänvisningar
+
+Befintliga HTTP-klienter får samma svarsformat när de utelämnar `answer_format`. I v2/v3 innehåller det färdiga svarets `references` och `mcp_tool_references` nu konsekvent de källor som svaret hänvisar till, även när en begäran om ett samlat JSON-svar använder strömning internt. Bilder för visning behåller sin tidigare hantering. Integrationer som använt dessa listor som förteckning över alla sökträffar behöver läsa sök- eller verktygshändelserna. Med `parts-v1` kopplas hänvisning och källa ihop med hela käll-ID:t. Om ni genererar om er klient från OpenAPI kan ni behöva kontrollera svarstypen innan ni läser `answer`. Se [API-guiden](/docs/api#structured-source-citations).
+
+Kör migreringen som lägger till den valfria kolumnen `questions.answer_parts` före den nya backendversionen. Uppdatera sedan chattklienterna. Befintliga rader kräver ingen konvertering. Vid återställning, gå tillbaka med klienterna först och behåll kolumnen för att bevara exakta källkopplingar.
 
 ## Detaljer: inloggning [#details-sign-in]
 

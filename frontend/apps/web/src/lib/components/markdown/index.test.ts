@@ -1,3 +1,4 @@
+import { displayAnswer } from "@eneo/eneo-js/chat/answer-content";
 import { Marked, type Token } from "marked";
 import { describe, expect, it } from "vitest";
 import { eneoMarkdownLexer } from "./index.js";
@@ -85,4 +86,19 @@ describe("lexing time", () => {
     const tokens = eneo.lex("\\(a ".repeat(20000));
     expect(JSON.stringify(tokens)).not.toContain("eneoMath");
   });
+});
+
+it("lexes a full-ID occurrence in the middle of prose and keeps literal provider markup in code", () => {
+  const id = "33333333-3333-3333-3333-333333333333";
+  const source = displayAnswer({
+    parts: [
+      { type: "text", text: "See " },
+      { type: "citation", source_id: id },
+      { type: "text", text: ' or `<inref id="33333333"/>`.' }
+    ],
+    sources: []
+  });
+  const found = types(eneoMarkdownLexer().lex(source));
+  expect(found.filter((token) => token === "eneoInref")).toHaveLength(1);
+  expect(found).toContain("codespan");
 });

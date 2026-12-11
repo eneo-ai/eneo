@@ -1,3 +1,4 @@
+import { mixedMessage } from "../../../../../../../packages/eneo-js/src/endpoints/mixed-citation.fixture.js";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -58,6 +59,24 @@ function renderMessage(answer = "Svaret.", showSources = true) {
 }
 
 describe("WidgetMessage source links", () => {
+  test("opens the right entry from a repeated citation in a mixed-source answer", async () => {
+    render(WidgetMessage, {
+      message: { ...message(""), ...mixedMessage },
+      index: 0,
+      isLast: true,
+      isLoading: false
+    });
+    const links = page.getByRole("link", { name: /widget_citation_label/ });
+    expect(links.elements().map((link) => link.textContent)).toEqual(["1", "2", "1"]);
+    await links.last().click();
+    expect(document.activeElement?.textContent).toContain("Rapporten");
+    const list = page.getByRole("list");
+    const entries = list
+      .getByRole("link")
+      .elements()
+      .map((link) => link.getAttribute("href"));
+    expect(entries).toEqual(["https://example.test/rapport", "https://example.test/handbok"]);
+  });
   test("a knowledge source links out only to an absolute web address", async () => {
     render(WidgetMessage, {
       message: {
@@ -406,7 +425,7 @@ describe("WidgetMessage sources", () => {
       isLast: true,
       isLoading: false
     });
-    await page.getByRole("button", { name: /widget_sources_count_other/ }).click();
+    await page.getByRole("button", { name: /widget_sources_count_one/ }).click();
     await page.getByRole("button", { name: /Get current time/ }).click();
     await expect.element(page.getByText("Asia/Tokyo")).toBeVisible();
 
@@ -432,7 +451,7 @@ describe("WidgetMessage sources", () => {
     ).toBe("[]");
   });
 
-  test("numbers the tool results an answer cites as sources after the knowledge", async () => {
+  test("numbers cited documents across tools and knowledge and folds adjacent passages", async () => {
     const tool = (
       id: string,
       uri: string,
@@ -449,7 +468,7 @@ describe("WidgetMessage sources", () => {
       message: {
         ...message(
           'Skatten betalas i april <inref id="c0ffee01"/> <inref id="c0ffee02"/>. ' +
-            'Klockan är 14 <inref id="c0ffee03"/>. Källa <inref id="c0ffee05"/>.'
+            `Taxan <inref id="${FILE_ID.slice(0, 8)}"/>. Klockan är 14 <inref id="c0ffee03"/>. Källa <inref id="c0ffee05"/>.`
         ),
         mcp_tool_references: [
           // Two passages of one page cited side by side: one source, one marker.
@@ -482,10 +501,15 @@ describe("WidgetMessage sources", () => {
 
     const citations = page.getByRole("link", { name: /widget_citation_label/ });
     await expect.element(citations.first()).toBeVisible();
-    expect(citations.elements().map((citation) => citation.textContent)).toEqual(["3", "4", "5"]);
+    expect(citations.elements().map((citation) => citation.textContent)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4"
+    ]);
 
     const toggle = page.getByRole("button", { name: /widget_sources_count_other/ });
-    await expect.element(toggle).toHaveTextContent('{"count":5}');
+    await expect.element(toggle).toHaveTextContent('{"count":4}');
     await toggle.click();
     await expect
       .element(page.getByRole("link", { name: /Skatteverket/ }))
@@ -549,13 +573,13 @@ describe("WidgetMessage sources", () => {
     renderMessage(`Bygglov kostar pengar <inref id="${FILE_ID.slice(0, 8)}"/>.`);
 
     const citation = page.getByRole("link", { name: /widget_citation_label/ });
-    await expect.element(citation).toHaveTextContent("2");
+    await expect.element(citation).toHaveTextContent("1");
     expect(page.getByRole("list").elements()).toHaveLength(0);
 
     await userEvent.click(citation);
 
     const entry = page.getByText("Taxa plan- och bygglov.pdf");
     await expect.element(entry).toBeVisible();
-    expect(document.activeElement?.id).toBe("widget-source-0-1");
+    expect(document.activeElement?.id).toBe("widget-source-0-0");
   });
 });

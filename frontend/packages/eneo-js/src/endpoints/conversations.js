@@ -1,3 +1,4 @@
+import { negotiatedSession } from "../chat/answer-content.js";
 /** @typedef {import('../types/resources').Assistant} Assistant */
 /** @typedef {import('../types/resources').GroupChat} GroupChat */
 /** @typedef {import('../types/resources').ChatPartner} ChatPartner */
@@ -51,18 +52,20 @@ export function initConversations(client) {
     },
 
     /**
-     * Get info of an conversatino via its id.
-     * @param  {{id: string} | Conversation} conversation conversation
-     * @returns {Promise<Conversation>} Full info about the queried assistant
-     * @throws {EneoError}
-     * */
-    get: async (conversation) => {
-      const { id: session_id } = conversation;
-      const res = await client.fetch("/api/v1/conversations/{session_id}/", {
+     * Get a conversation with the requested answer representation.
+     * @template {import('../chat/answer-content.js').AnswerFormat | undefined} [Format=undefined]
+     * @param {{id: string}} conversation
+     * @param {{answerFormat?: Format}} [options]
+     */
+    get: async (conversation, options) => {
+      const session = await client.fetch("/api/v1/conversations/{session_id}/", {
         method: "get",
-        params: { path: { session_id } }
+        params: {
+          path: { session_id: conversation.id },
+          query: { answer_format: options?.answerFormat }
+        }
       });
-      return res;
+      return negotiatedSession(session, options?.answerFormat);
     },
 
     /**
@@ -207,6 +210,7 @@ export function initConversations(client) {
     /**
      * Ask an assistant a question. By default the answer is streamed from the backend, you can act on partial answer updates
      * with the onChunk callback. Once the answer has been fully received a complete `Session` object will be returned.
+     * @template {import('../chat/answer-content.js').AnswerFormat | undefined} [Format=undefined]
      * @param {Object} params Ask parameters
      * @param {ChatPartner} [params.chatPartner] Which assistant to ask
      * @param {{id: string} | Conversation} [params.conversation]  Id of a conversation to continue
@@ -216,17 +220,8 @@ export function initConversations(client) {
      * @param {("web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute")[]} [params.disabledCapabilities] Capability purposes disabled for this request
      * @param {string[]} [params.disabledMcpServerIds] MCP server ids the user switched off for this message
      * @param {{assistants: {id: string; handle: string}[]} | undefined} [params.tools] Tool use
-     * @param {Object} [params.callbacks]
-     * @param {(data: import("../types/resources").SSE.FirstChunk) => void} [params.callbacks.onFirstChunk] Callback to run when the first chunk of the answer is received
-     * @param {(data: import("../types/resources").SSE.Text) => void} [params.callbacks.onText] Callback to run when a new token/word of the answer is received
-     * @param {(data: import("../types/resources").SSE.Reasoning) => void} [params.callbacks.onReasoning] Callback to run when a chunk of the model's reasoning/thinking text is received
-     * @param {(data: import("../types/resources").SSE.Files) => void} [params.callbacks.onImage] Callback to run when generated files of the answer is received
-     * @param {(data: import("../types/resources").SSE.TokenUsage | import("../types/resources").SSE.Consultation) => void} [params.callbacks.onEneoEvent] Callback to run when a token-usage event is received
-     * @param {(data: import("../types/resources").SSE.ToolCall) => void} [params.callbacks.onToolCall] Callback to run when MCP tools are being executed
-     * @param {(data: import("../types/resources").SSE.ToolCallDelta) => void} [params.callbacks.onToolCallDelta] Callback to run when the next piece of a pending tool call's arguments is received
-     * @param {(data: import("../types/resources").SSE.ToolApprovalRequired) => void} [params.callbacks.onToolApprovalRequired] Callback to run when MCP tools require user approval
-     * @param {(data: import("../types/resources").SSE.ToolApprovalTimeout) => void} [params.callbacks.onToolApprovalTimeout] Callback to run when a pending tool approval expires
-     * @param {(response: Response) => Promise<void>} [params.callbacks.onOpen] Callback to run once the initial response of the backend is received
+     * @param {Format} [params.answerFormat]
+     * @param {import("./conversation-stream.js").ConversationStreamCallbacks<NoInfer<Format>>} [params.callbacks]
      * @param {AbortController} [params.abortController] Optionally pass in an AbortController that can abort the stream
      * @throws {EneoError}
      * */
@@ -239,6 +234,7 @@ export function initConversations(client) {
       requireToolApproval,
       disabledMcpServerIds,
       disabledCapabilities,
+      answerFormat,
       abortController,
       callbacks
     }) => {
@@ -269,7 +265,7 @@ export function initConversations(client) {
         client,
         "/api/v1/conversations/",
         {
-          params: { query: { version: 2 } },
+          params: { query: { version: 2, ...(answerFormat && { answer_format: answerFormat }) } },
           requestBody: {
             "application/json": {
               ...target,
@@ -288,7 +284,8 @@ export function initConversations(client) {
           }
         },
         callbacks,
-        abortController
+        abortController,
+        answerFormat
       );
 
       return response;

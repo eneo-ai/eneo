@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EneoUIMessage } from "@/lib/chat/types";
-import { mapSessionMessages } from "@/lib/chat/map-session";
+import { displayMessage, mapSessionMessages } from "@/lib/chat/map-session";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
@@ -65,6 +65,47 @@ function renderMessages(ui: React.ReactNode) {
 }
 
 describe("ChatMessage", () => {
+  it("keeps the explanation before an approval and its follow-up after the card", () => {
+    const parts: Part[] = [
+      {
+        type: "data-session",
+        data: {
+          session_id: "s",
+          answer_format: "parts-v1",
+          files: [],
+          web_search_references: [],
+          completion_model: null
+        }
+      },
+      { type: "text", text: "Jag behöver ditt godkännande." },
+      {
+        type: "data-tool-approval",
+        data: {
+          approval_id: "a",
+          status: "pending",
+          tools: [
+            {
+              tool_call_id: "call-1",
+              server_name: "records",
+              tool_name: "search",
+              title: "Sök i diariet"
+            }
+          ]
+        }
+      },
+      { type: "text", text: "Klart." }
+    ];
+    const message = displayMessage({ id: "m", role: "assistant", parts });
+    renderMessages(<ChatMessage message={message} assistant={assistant} />);
+    const explanation = screen.getByText("Jag behöver ditt godkännande.");
+    const card = screen.getByRole("region", { name: "Väntar på godkännande" });
+    const followup = screen.getByText("Klart.");
+    expect(
+      explanation.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(card.compareDocumentPosition(followup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("opens each recorded consultation, including a follow-up to the same specialist, with its own sources", async () => {
     const step = {
       id: "first",
@@ -262,12 +303,12 @@ describe("ChatMessage", () => {
     );
     const text = screen.getByText(/Smak/).closest("p")!;
     const citations = within(text).getAllByRole("button", { name: /^Källa [12]: kaffe_tips/ });
-    expect(citations.map((citation) => citation.textContent)).toEqual(["1", "2"]);
+    expect(citations.map((citation) => citation.textContent)).toEqual(["1", "1"]);
     expect(citations.map((citation) => citation.getAttribute("aria-label"))).toEqual([
       "Källa 1: kaffe_tips · Utdrag 1",
-      "Källa 2: kaffe_tips · Utdrag 3"
+      "Källa 1: kaffe_tips · Utdrag 3"
     ]);
-    expect(screen.getByRole("button", { name: /aktivitet: .*2 källor/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /aktivitet: .*1 källa/i })).toBeTruthy();
     fireEvent.click(citations[1]!);
     expect(onActivityToggle).toHaveBeenCalledWith(citations[1], {
       tab: "sources",

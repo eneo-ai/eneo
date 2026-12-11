@@ -1,7 +1,7 @@
 from uuid import UUID, uuid4
 
 from eneo.ai_models.completion_models.completion_model import McpToolReference
-from eneo.assistants.assistant_service import filter_mcp_tool_references
+from eneo.assistants.reference_tags import filter_mcp_tool_references
 
 
 def _ref(

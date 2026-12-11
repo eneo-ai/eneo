@@ -15,10 +15,9 @@ import { hostOf } from "@/lib/chat/metadata";
 
 /**
  * Inline citations. A remark plugin rewrites private markers generated from
- * validated `<inref>` tags (N a 1-based source index) into `#<prefix>-cite-N`
- * link nodes, and the `a` component override renders exactly those (the
- * message's own prefix, N within its sources) as small numbered chips named
- * "Källa N: <titel>". Other links stay plain links. Operating on the markdown
+ * resolved citations into `#<prefix>-cite-N` links to individual captures.
+ * The button displays the capture's shared document number and names its
+ * exact passage, even when two captures belong to the same document. Other links stay plain links. Operating on the markdown
  * AST (not a string regex) means code blocks and existing links are untouched.
  *
  * Real backend answers cite via `<inref id="…"/>` tags; lib/chat/inref.ts
@@ -107,6 +106,7 @@ export function useCitationRemarkPlugins(sourceCount: number, prefix: string) {
 
 /** The minimal source shape a citation needs to name and preview itself. */
 export type CitationSource = {
+  documentIndex: number;
   title: string;
   url?: string;
   mcpSnippet?: { excerptNumber?: number };
@@ -167,18 +167,17 @@ const CHIP_CLASS =
   "border-ax-border bg-ax-accent-muted text-ax-text-accent hover:bg-ax-accent hover:text-ax-on-accent focus-visible:outline-ring mx-0.5 inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center gap-1 rounded-full border px-1.5 align-middle font-sans text-xs leading-none font-bold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11";
 
 function CitationChip({
-  number,
+  captureIndex,
   source,
-  onOpen,
-  children
+  onOpen
 }: {
-  number: number;
+  captureIndex: number;
   source: CitationSource;
   onOpen: (index: number, trigger: HTMLElement) => void;
-  children: ReactNode;
 }) {
   const t = useTranslations();
   const ref = useRef<HTMLButtonElement>(null);
+  const number = source.documentIndex + 1;
   const host = hostOf(source.url);
   const Icon = source.url ? Globe2 : FileText;
   const excerpt = source.mcpSnippet?.excerptNumber;
@@ -191,11 +190,11 @@ function CitationChip({
         ref={ref}
         type="button"
         aria-label={t("chat_citation_label", { number, title: label })}
-        onClick={(event) => onOpen(number - 1, event.currentTarget)}
+        onClick={(event) => onOpen(captureIndex, event.currentTarget)}
         className={CHIP_CLASS}
       >
         <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-        {children}
+        {number}
       </button>
       {/* Sibling mode: the tooltip portals out, so nothing block-level lands
           inside the answer's <p>. */}
@@ -226,12 +225,10 @@ function CitationLink({
   if (citations && number !== null) {
     return (
       <CitationChip
-        number={number}
+        captureIndex={number - 1}
         source={citations.sources[number - 1]!}
         onOpen={citations.onOpenSource}
-      >
-        {children}
-      </CitationChip>
+      />
     );
   }
 

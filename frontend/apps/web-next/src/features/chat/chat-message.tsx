@@ -564,7 +564,7 @@ function AnswerSources({
               </>
             }
             description={sourceMeta(source, t) || undefined}
-            onClick={(event) => onOpen(index, event.currentTarget as HTMLElement)}
+            onClick={(event) => onOpen(source.captureIndex, event.currentTarget as HTMLElement)}
             startContent={
               <span
                 aria-hidden="true"
@@ -668,8 +668,7 @@ function AssistantMessage({
     [message, isStreaming, knowledge, durations?.tokens]
   );
   const sources = activity.sources;
-  const sourceIds = sources.map((source) => source.sourceId);
-  const citationPlugins = useCitationRemarkPlugins(sources.length, message.id);
+  const citationPlugins = useCitationRemarkPlugins(activity.citationSources.length, message.id);
   const remarkPlugins = useMemo(
     () => [...citationPlugins, ...documentPlugins],
     [citationPlugins, documentPlugins]
@@ -712,7 +711,7 @@ function AssistantMessage({
             return (
               <CitationSourcesProvider
                 key={index}
-                value={sources}
+                value={activity.citationSources}
                 prefix={message.id}
                 onOpenSource={openSource}
               >
@@ -725,7 +724,7 @@ function AssistantMessage({
                   >
                     {resolveInrefs(
                       streamingThis ? trimPartialInref(part.text) : part.text,
-                      sourceIds
+                      activity.citationIndex
                     )}
                   </MessageResponse>
                 </DocumentLinksProvider>

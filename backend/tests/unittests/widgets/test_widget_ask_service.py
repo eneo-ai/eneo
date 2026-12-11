@@ -154,6 +154,11 @@ def _stored_question() -> Question:
             )
         ],
     )
+    blob_alias = str(question.info_blobs[0].id)[:8]
+    ref_alias = str(question.mcp_tool_references[0].id)[:8]
+    question.answer = (
+        f'<inref id="{blob_alias}">10–18.</inref><inref id="{ref_alias}"/>'
+    )
     question.assistant_name = "Intern assistent"
     return question
 
@@ -312,10 +317,10 @@ async def test_ask_streams_then_settles_budget_and_records_usage():
     deps.usage.delete_session.assert_not_awaited()
 
 
-async def _visitor_events(response) -> list[tuple[str, dict]]:
+async def _visitor_events(response, answer_format=None) -> list[tuple[str, dict]]:
     """The SSE events the public ask route sends for this response."""
     sse = await assistant_protocol.to_conversation_response(
-        response=response, stream=True, show_pricing=False
+        response=response, stream=True, show_pricing=False, answer_format=answer_format
     )
     return [(event.event, json.loads(event.data)) async for event in sse.body_iterator]
 
@@ -371,7 +376,7 @@ async def _answer_with_everything():
     )
 
 
-async def _ask_as_visitor(widget: Widget) -> list[tuple[str, dict]]:
+async def _ask_as_visitor(widget: Widget, answer_format=None) -> list[tuple[str, dict]]:
     service, deps = _service()
     deps.assistant_service.ask.return_value = _ask_result(
         deps.session, _answer_with_everything()
@@ -379,7 +384,7 @@ async def _ask_as_visitor(widget: Widget) -> list[tuple[str, dict]]:
     response = await service.ask(
         _principal(widget), question="Hej?", session_id=None, client_ip=None
     )
-    return await _visitor_events(response)
+    return await _visitor_events(response, answer_format)
 
 
 async def test_stream_never_carries_model_reasoning_or_tool_internals():
@@ -452,6 +457,21 @@ async def test_restore_never_carries_model_reasoning_or_tool_internals():
     for leaked in (RESOURCE_CONTENT, "llm.internal", "Intern assistent"):
         assert leaked not in payload
     assert message["references"]
+
+
+async def test_restore_only_shows_sources_cited_in_prose():
+    service, deps = _service(session_questions=1)
+    question = deps.session.questions[0]
+    blob_alias = str(question.info_blobs[0].id)[:8]
+    ref_alias = str(question.mcp_tool_references[0].id)[:8]
+    question.answer = (
+        f'Example: `<inref id="{ref_alias}"/>`. <inref id="{blob_alias}">10–18.</inref>'
+    )
+    restored = await service.get_session(_principal(_widget()), uuid4())
+    message = to_session_public(restored).messages[0]
+    assert [blob.id for blob in message.references] == [question.info_blobs[0].id]
+    assert message.mcp_tool_references == []
+    assert message.answer.endswith(f'10–18.<inref id="{blob_alias}"/>')
 
 
 async def test_restore_strips_every_reference_when_sources_are_hidden():
@@ -1297,3 +1317,19 @@ async def test_a_persona_name_is_presentation_in_the_prompt_addendum():
     assert 'under the name "Sigge"' in addendum
     assert "remain an AI assistant" in addendum
     assert module.widget_prompt_addendum(_widget()) == module.WIDGET_STYLE_PROMPT
+
+
+@pytest.mark.parametrize("show", [True, False])
+async def test_widget_stream_negotiates_after_visitor_filtering(show):
+    from eneo.questions.answer_content import PARTS_FORMAT
+
+    events = await _ask_as_visitor(_widget(show_sources=show), PARTS_FORMAT)
+    first = events[0][1]
+    assert first["answer_format"] == PARTS_FORMAT
+    assert first["answer_content"] == {"parts": [], "sources": []}
+    occurrences = [payload for kind, payload in events if kind == "citation"]
+    assert [item["source_id"] for item in occurrences] == (
+        [str(CITED_RESOURCE_ID)] if show else []
+    )
+    if not show:
+        assert str(CITED_RESOURCE_ID) not in json.dumps(events)

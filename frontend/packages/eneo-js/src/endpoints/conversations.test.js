@@ -38,7 +38,10 @@ test("turn diagnostics uses the conversation-scoped message endpoint", async () 
 test("ordinary chat requests do not send a debug capture field", async () => {
   const calls = [];
   const conversations = initConversations({
-    stream: async (endpoint, request) => calls.push({ endpoint, request })
+    stream: async (endpoint, request, callbacks) => {
+      calls.push({ endpoint, request });
+      callbacks.onMessage({ event: "first_chunk", data: JSON.stringify({ answer: "" }) });
+    }
   });
 
   await conversations.ask({
@@ -54,7 +57,10 @@ test("ordinary chat requests do not send a debug capture field", async () => {
 test("conversation capability opt-outs use purpose fields independently of MCP server IDs", async () => {
   const calls = [];
   const conversations = initConversations({
-    stream: async (endpoint, request) => calls.push({ endpoint, request })
+    stream: async (endpoint, request, callbacks) => {
+      calls.push({ endpoint, request });
+      callbacks.onMessage({ event: "first_chunk", data: JSON.stringify({ answer: "" }) });
+    }
   });
   await conversations.ask({
     chatPartner: { id: "assistant-1", type: "assistant" },

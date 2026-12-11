@@ -24,8 +24,7 @@ def streaming_response(
     if models:
         # If models is provided, use it directly
         schema["oneOf"] = [
-            model.model_json_schema(ref_template="#/components/schemas/{model}")
-            for model in models
+            {"$ref": f"#/components/schemas/{model.__name__}"} for model in models
         ]
     elif model:
         # If only model is provided (backwards compatibility)

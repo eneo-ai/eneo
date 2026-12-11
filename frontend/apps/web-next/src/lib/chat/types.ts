@@ -79,6 +79,7 @@ export type StatedContext = Schema<"StatedContext">;
 
 /** `data-session` part: v3's replacement for the v2 first_chunk metadata. */
 export type SessionData = {
+  answer_format?: Schema<"AskChatParts">["answer_format"];
   session_id: string;
   completion_model: CompletionModelInfo | null;
   files: Schema<"FilePublic">[];
@@ -174,7 +175,8 @@ export type EneoDataParts = {
   "mcp-tool-references": { mcp_tool_references: Schema<"McpToolReferencePublic">[] };
   "token-usage": TokenUsageData;
   "tool-approval": ToolApprovalData;
-  consultation: Schema<"ConsultationInfo">;
+  consultation: Schema<"ConsultationInfo"> | Schema<"ConsultationParts">;
+  citation: Omit<Schema<"SSECitation">, "session_id">;
   error: { code?: number | null; reason?: string | null };
 };
 

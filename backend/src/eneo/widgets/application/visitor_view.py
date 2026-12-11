@@ -3,8 +3,9 @@
 # Licensed under the MIT License.
 
 
+from collections.abc import Iterable
 from dataclasses import replace
-from typing import Any, Optional, cast
+from typing import Any, Optional
 from uuid import UUID
 
 from eneo.ai_models.completion_models.completion_model import (
@@ -14,14 +15,15 @@ from eneo.ai_models.completion_models.completion_model import (
     ToolCallMetadata,
 )
 from eneo.assistants.api.assistant_models import AssistantResponse
+from eneo.assistants.inline_citations import InlineCitations
 from eneo.assistants.reference_tags import (
-    INLINE_REFERENCE_PATTERN,
     InlineReferenceStripper,
     strip_inline_references,
 )
 from eneo.completion_models.domain.skill_activation import SKILL_ACTIVATION_TOOL_NAME
 from eneo.info_blobs.info_blob import InfoBlobInDB, InfoBlobInDBWithScore
 from eneo.internal_mcp.constants import KNOWLEDGE_SERVER_NAME
+from eneo.questions.answer_content import AnswerCitation, AnswerPart, AnswerSources
 from eneo.questions.question import (
     McpToolReferencePublic,
     Question,
@@ -74,10 +76,6 @@ SHOWN_CALL_FIELDS = (
     "is_bundled",
 )
 
-# A citation marker split across two text chunks is found in the tail of the
-# previous chunk plus the next one.
-_MARKER_TAIL = len('<inref id="00000000"/>') - 1
-
 # Stands in for the identifiers a knowledge reference carries but a visitor
 # has no use for; the public shape keeps its required fields.
 _NIL_UUID = UUID(int=0)
@@ -113,8 +111,9 @@ class VisitorView:
 
     def __init__(self, widget: Widget) -> None:
         self.widget = widget
-        self._uncited: dict[str, McpToolReference] = {}
-        self._tail = ""
+        self._uncited: dict[UUID, McpToolReference] = {}
+        self._sources = AnswerSources()
+        self._cited = InlineCitations()
         self._citations = InlineReferenceStripper()
 
     # --- ask ----------------------------------------------------------------
@@ -139,6 +138,7 @@ class VisitorView:
         """The stream events a visitor gets for one pipeline event, in order."""
         if chunk.response_type in (
             ResponseType.REASONING,
+            ResponseType.CONSULTATION,
             # Partial JSON cannot be restricted to the one display argument.
             # Visitors get only the sanitized TOOL_CALL activity below.
             ResponseType.TOOL_CALL_DELTA,
@@ -150,21 +150,19 @@ class VisitorView:
         ):
             return []
         if chunk.response_type == ResponseType.TEXT:
-            cited = self._newly_cited(chunk.text or "")
+            cited = self._newly_cited(chunk)
             if not self.widget.show_sources:
                 chunk = replace(
                     chunk,
                     text=self._citations.strip(chunk.text or ""),
+                    answer_parts=None,
                     reference_chunks=None,
                 )
             elif chunk.reference_chunks:
-                # Text events carry the documents the answer drew on, as
-                # InfoBlobInDBWithScore rows whatever Completion's annotation says.
-                drawn_on = cast("list[InfoBlobInDBWithScore]", chunk.reference_chunks)
                 chunk = replace(
                     chunk,
                     reference_chunks=[
-                        self._visible_drawn_on(blob) for blob in drawn_on
+                        self._visible_drawn_on(blob) for blob in chunk.reference_chunks
                     ],
                 )
             return [*cited, chunk]
@@ -190,6 +188,10 @@ class VisitorView:
         Only for the end of the answer: a tool event can fall inside a citation
         split across two chunks.
         """
+        if self.widget.show_sources:
+            return self._release_cited(
+                self._sources.resolve(self._cited.tokens("", final=True))
+            )
         held = self._citations.flush()
         return [Completion(text=held, response_type=ResponseType.TEXT)] if held else []
 
@@ -210,7 +212,8 @@ class VisitorView:
                 if (ref.mime_type or "").startswith("image/"):
                     shown.append(self._visible_reference(ref))
                 else:
-                    self._uncited.setdefault(str(ref.id)[:8], ref)
+                    self._uncited.setdefault(ref.id, ref)
+                    self._sources.tool(ref)
         if not calls and not shown:
             return []
         return [
@@ -221,16 +224,19 @@ class VisitorView:
             )
         ]
 
-    def _newly_cited(self, text: str) -> list[Completion]:
-        if not self._uncited or not text:
-            self._tail = (self._tail + text)[-_MARKER_TAIL:]
+    def _newly_cited(self, chunk: Completion) -> list[Completion]:
+        if not self.widget.show_sources:
             return []
-        window = self._tail + text
-        self._tail = window[-_MARKER_TAIL:]
+        parts = chunk.answer_parts
+        if parts is None:
+            parts = self._sources.resolve(self._cited.tokens(chunk.text or ""))
+        return self._release_cited(parts)
+
+    def _release_cited(self, parts: Iterable[AnswerPart]) -> list[Completion]:
         cited = [
-            self._uncited.pop(short_id)
-            for short_id in dict.fromkeys(INLINE_REFERENCE_PATTERN.findall(window))
-            if short_id in self._uncited
+            self._uncited.pop(part.source_id)
+            for part in parts
+            if isinstance(part, AnswerCitation) and part.source_id in self._uncited
         ]
         if not cited:
             return []
@@ -254,6 +260,17 @@ class VisitorView:
 
     def _question(self, question: Question) -> Question:
         show_sources = self.widget.show_sources
+        sources = AnswerSources()
+        for blob in question.info_blobs:
+            sources.knowledge(blob.id, blob.title)
+        for ref in question.mcp_tool_references:
+            sources.tool(ref)
+        content = (
+            sources.content(question.answer_parts)
+            if question.answer_parts is not None
+            else sources.read(question.answer)
+        )
+        cited = {source.id for source in content.sources}
         return question.model_copy(
             update={
                 "completion_model": None,
@@ -271,13 +288,19 @@ class VisitorView:
                 # Without them the message's tools name no assistant.
                 "assistant_id": None,
                 "assistant_name": None,
+                "consultations": [],
+                "answer_parts": content.parts if show_sources else None,
                 "answer": (
                     question.answer
                     if show_sources
                     else strip_inline_references(question.answer)
                 ),
                 "info_blobs": (
-                    [self._visible_blob(blob) for blob in question.info_blobs]
+                    [
+                        self._visible_blob(blob)
+                        for blob in question.info_blobs
+                        if blob.id in cited
+                    ]
                     if show_sources
                     else []
                 ),
@@ -285,6 +308,7 @@ class VisitorView:
                     [
                         self._stored_reference(ref)
                         for ref in question.mcp_tool_references
+                        if ref.id in cited or (ref.mime_type or "").startswith("image/")
                     ]
                     if show_sources
                     else []

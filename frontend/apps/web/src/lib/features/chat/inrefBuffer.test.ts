@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitPendingInref } from "./inrefBuffer";
+import { splitPendingInref } from "@eneo/eneo-js/chat/citation-markers";
 
 const A = '<inref id="aaaaaaaa"/>';
 const B = '<inref id="bbbbbbbb"/>';

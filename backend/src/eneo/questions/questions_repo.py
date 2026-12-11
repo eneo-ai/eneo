@@ -29,6 +29,7 @@ from eneo.files.file_models import File
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
 from eneo.logging.logging import LoggingDetails
+from eneo.questions.answer_content import AnswerCitation, AnswerPart
 from eneo.questions.question import ConsultationInfo, Question, QuestionAdd
 from eneo.questions.question_file_projection import attach_question_files
 from eneo.skills.domain.skill import (
@@ -356,6 +357,7 @@ class QuestionRepository:
         question_id: UUID,
         tenant_id: UUID,
         answer: str,
+        answer_parts: list[AnswerPart] | None = None,
         num_tokens_question: int | None = None,
         num_tokens_answer: int | None = None,
         context_prompt_tokens: int | None = None,
@@ -407,7 +409,17 @@ class QuestionRepository:
             if revision != history_revision:
                 logging_details = LoggingDetails(model_kwargs={})
 
-        update_values: dict[str, Any] = {"answer": answer}
+        # Replacing an answer also replaces its exact projection. An older
+        # producer writing this row must never leave the previous links behind.
+        update_values: dict[str, Any] = {
+            "answer": answer,
+            "answer_parts": (
+                [part.model_dump(mode="json") for part in answer_parts]
+                if answer_parts
+                and any(isinstance(part, AnswerCitation) for part in answer_parts)
+                else None
+            ),
+        }
         if num_tokens_question is not None:
             update_values["num_tokens_question"] = num_tokens_question
         if num_tokens_answer is not None:

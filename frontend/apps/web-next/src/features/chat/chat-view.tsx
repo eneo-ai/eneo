@@ -1,3 +1,4 @@
+import { displayMessage } from "@/lib/chat/map-session";
 import { useChat } from "@ai-sdk/react";
 import { Button } from "@astryxdesign/core/Button";
 import { ChatMessageList, ChatSystemMessage } from "@astryxdesign/core/Chat";
@@ -395,112 +396,120 @@ function ConversationView({
   }, [focusComposerIfLost, rescue]);
 
   const transport = useMemo(() => createChatTransport(), []);
-  const { messages, sendMessage, setMessages, status, stop, error, clearError } =
-    useChat<EneoUIMessage>({
-      transport,
-      messages: initialMessages,
-      // Backend forwards one SSE delta per provider token; coalesce UI updates to
-      // ~20/s so fast streams don't re-parse markdown on every token (the Svelte
-      // app frame-buffered for the same reason). Tune up for snappier, down for calmer.
-      experimental_throttle: 50,
-      onData: (part) => {
-        if (part.type === "data-session") {
-          streamStartedRef.current = true;
-          // The question went through: its attachments won't come back.
-          const pending = pendingSendRef.current;
-          if (pending) releasePreviews(pending.attachments.splice(0));
-          if (!sessionIdRef.current) {
-            sessionIdRef.current = part.data.session_id;
-            setSessionId(part.data.session_id);
-            if (mounted.current) onSessionCreated?.(part.data.session_id);
-          }
-          setLiveAnswering(part.data.answering_assistant ?? null);
-        }
-        if (part.type === "data-error") {
-          streamErrorRef.current = part.data;
-          setStreamError(part.data);
-        }
-        const approval = approvalForPart(part);
-        if (approval?.status === "pending" && mounted.current) {
-          const names = approval.tools.map((tool) => tool.title || tool.tool_name).join(", ");
-          announce(t("chat_announce_tool_approval", { tools: names }));
-        }
-        if (part.type === "data-token-usage") {
-          setLockedTokens({
-            input: part.data.prompt_tokens ?? 0,
-            output: part.data.completion_tokens ?? 0
-          });
-          timings.markTokens(part.data.completion_tokens ?? 0);
-          const turnTokens = part.data.turn_tokens ?? 0;
-          if (turnTokens > 0) {
-            setCumulative((current) => ({
-              tokens: current.tokens + turnTokens,
-              turns: current.turns + 1
-            }));
-          }
-        }
-      },
-      onError: (failure) => {
+  const {
+    messages: wireMessages,
+    sendMessage,
+    setMessages,
+    status,
+    stop,
+    error,
+    clearError
+  } = useChat<EneoUIMessage>({
+    transport,
+    messages: initialMessages,
+    // Backend forwards one SSE delta per provider token; coalesce UI updates to
+    // ~20/s so fast streams don't re-parse markdown on every token (the Svelte
+    // app frame-buffered for the same reason). Tune up for snappier, down for calmer.
+    experimental_throttle: 50,
+    onData: (part) => {
+      if (part.type === "data-session") {
+        streamStartedRef.current = true;
+        // The question went through: its attachments won't come back.
         const pending = pendingSendRef.current;
-        pendingSendRef.current = null;
-        if (!mounted.current) {
-          if (pending) releasePreviews(pending.attachments);
-          return;
+        if (pending) releasePreviews(pending.attachments.splice(0));
+        if (!sessionIdRef.current) {
+          sessionIdRef.current = part.data.session_id;
+          setSessionId(part.data.session_id);
+          if (mounted.current) onSessionCreated?.(part.data.session_id);
         }
-        const described = describeChatFailure(failure, streamErrorRef.current, t);
-        announce(described.message);
-        if (!pending) return;
-        if (streamStartedRef.current) {
-          // The accepted turn keeps its server-owned files and history. Only
-          // the rejected question text returns, without replacing a newer draft.
-          if (described.context) setInput((current) => (current.trim() ? current : pending.text));
-          return;
-        }
-        // Failed before the answer started: the question goes back to the
-        // composer, attachments included. A first question takes the view back
-        // to the start state; keep focus in the composer across that swap.
-        setInput((current) => (current.trim() ? current : pending.text));
-        attachments.restore(pending.attachments);
-        setMessages((current) => {
-          const last = current.at(-1);
-          if (
-            last?.role === "user" &&
-            last.parts.some((part) => part.type === "text" && part.text === pending.text)
-          ) {
-            // useChat applies this at once, before the view re-renders.
-            if (current.length === 1) {
-              refocusComposer.current =
-                dockElement.current?.contains(document.activeElement ?? null) ?? false;
-            }
-            return current.slice(0, -1);
-          }
-          return current;
-        });
-      },
-      onFinish: async ({ isAbort, isError }) => {
-        const pending = pendingSendRef.current;
-        pendingSendRef.current = null;
-        if (pending) releasePreviews(pending.attachments);
-        if (mounted.current) {
-          if (isAbort) announce(t("chat_announce_stopped"));
-          else if (!isError) announce(t("chat_announce_answer_ready"));
-        }
-        // Auto-title after the first exchange of a fresh conversation (also when
-        // the view has gone: the history then lists it under its title).
-        if (isNewSession.current && sessionIdRef.current) {
-          isNewSession.current = false;
-          try {
-            const { data } = await browserApi.POST("/api/v1/conversations/{session_id}/title/", {
-              params: { path: { session_id: sessionIdRef.current } }
-            });
-            if (data?.name && mounted.current) onTitle?.(data.name);
-          } catch {
-            // Title generation is a nicety; ignore failures.
-          }
-        }
-        invalidateConversationLists(queryClient, historyQueryKey(partner));
+        setLiveAnswering(part.data.answering_assistant ?? null);
       }
-    });
+      if (part.type === "data-error") {
+        streamErrorRef.current = part.data;
+        setStreamError(part.data);
+      }
+      const approval = approvalForPart(part);
+      if (approval?.status === "pending" && mounted.current) {
+        const names = approval.tools.map((tool) => tool.title || tool.tool_name).join(", ");
+        announce(t("chat_announce_tool_approval", { tools: names }));
+      }
+      if (part.type === "data-token-usage") {
+        setLockedTokens({
+          input: part.data.prompt_tokens ?? 0,
+          output: part.data.completion_tokens ?? 0
+        });
+        timings.markTokens(part.data.completion_tokens ?? 0);
+        const turnTokens = part.data.turn_tokens ?? 0;
+        if (turnTokens > 0) {
+          setCumulative((current) => ({
+            tokens: current.tokens + turnTokens,
+            turns: current.turns + 1
+          }));
+        }
+      }
+    },
+    onError: (failure) => {
+      const pending = pendingSendRef.current;
+      pendingSendRef.current = null;
+      if (!mounted.current) {
+        if (pending) releasePreviews(pending.attachments);
+        return;
+      }
+      const described = describeChatFailure(failure, streamErrorRef.current, t);
+      announce(described.message);
+      if (!pending) return;
+      if (streamStartedRef.current) {
+        // The accepted turn keeps its server-owned files and history. Only
+        // the rejected question text returns, without replacing a newer draft.
+        if (described.context) setInput((current) => (current.trim() ? current : pending.text));
+        return;
+      }
+      // Failed before the answer started: the question goes back to the
+      // composer, attachments included. A first question takes the view back
+      // to the start state; keep focus in the composer across that swap.
+      setInput((current) => (current.trim() ? current : pending.text));
+      attachments.restore(pending.attachments);
+      setMessages((current) => {
+        const last = current.at(-1);
+        if (
+          last?.role === "user" &&
+          last.parts.some((part) => part.type === "text" && part.text === pending.text)
+        ) {
+          // useChat applies this at once, before the view re-renders.
+          if (current.length === 1) {
+            refocusComposer.current =
+              dockElement.current?.contains(document.activeElement ?? null) ?? false;
+          }
+          return current.slice(0, -1);
+        }
+        return current;
+      });
+    },
+    onFinish: async ({ isAbort, isError }) => {
+      const pending = pendingSendRef.current;
+      pendingSendRef.current = null;
+      if (pending) releasePreviews(pending.attachments);
+      if (mounted.current) {
+        if (isAbort) announce(t("chat_announce_stopped"));
+        else if (!isError) announce(t("chat_announce_answer_ready"));
+      }
+      // Auto-title after the first exchange of a fresh conversation (also when
+      // the view has gone: the history then lists it under its title).
+      if (isNewSession.current && sessionIdRef.current) {
+        isNewSession.current = false;
+        try {
+          const { data } = await browserApi.POST("/api/v1/conversations/{session_id}/title/", {
+            params: { path: { session_id: sessionIdRef.current } }
+          });
+          if (data?.name && mounted.current) onTitle?.(data.name);
+        } catch {
+          // Title generation is a nicety; ignore failures.
+        }
+      }
+      invalidateConversationLists(queryClient, historyQueryKey(partner));
+    }
+  });
+  const messages = useMemo(() => wireMessages.map(displayMessage), [wireMessages]);
 
   const busy = status === "submitted" || status === "streaming";
   // The composer is taken from the moment a question leaves it, uploads and

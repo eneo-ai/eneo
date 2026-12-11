@@ -1,3 +1,4 @@
+import { CITATION_START, matchCitation } from "@eneo/eneo-js/chat/citation-markers";
 import { Lexer, Marked, Tokenizer, type Token, type TokenizerAndRendererExtension } from "marked";
 import type { EneoFileToken, EneoInrefToken, EneoMentionToken } from "./CustomComponents";
 import { hideMathDelimiters, mathExtensions, promoteDisplayMath, startsMathFence } from "./math.js";
@@ -23,7 +24,7 @@ const blankLine = / *(?:\n|$)/y;
  */
 function blockStart(src: string) {
   for (let end = src.indexOf("\n"); end !== -1; end = src.indexOf("\n", end + 1)) {
-    if (src[end + 1] === "<") return end;
+    if (src[end + 1] === "<" || src[end + 1] === CITATION_START) return end;
     blankLine.lastIndex = end + 1;
     if (blankLine.test(src)) return -1;
     if (startsMathFence(src, end + 1)) return end + 1;
@@ -61,27 +62,23 @@ export function eneoMarkdownLexer({
   /** Names of the conversation's files; each mention of one becomes a file token. */
   fileNames?: string[];
 } = {}) {
-  const eneoInrefRule = /^<inref\s+id="([^"]+)"(?:\s*\/?>|\s*><\/inref>)/;
-  // Sometimes the llm returns references on their own line with whitespaces before
-  //  -> In that case we render as a block like element
-  const eneoInrefBlockRule = /^[\n\r\s]+<inref\s+id="([^"]+)"(?:\s*\/?>|\s*><\/inref>)/;
   // Mention rule for [[@something]] pattern
   const eneoMentionRule = /^\[\[@(.*?)\]\]/;
 
   const eneoInref: TokenizerAndRendererExtension = {
     name: "eneoInref",
     level: "inline",
-    // No `start`: marked's text already ends at every `<`.
+    start: (src) => src.indexOf(CITATION_START),
     tokenizer(src: string): EneoInrefToken | undefined {
-      const match = src.match(eneoInrefRule);
+      const match = matchCitation(src);
 
       if (match) {
-        const id = match[1];
+        const id = match.id;
 
         return {
           type: "eneoInref",
           level: "inline",
-          raw: match[0],
+          raw: match.raw,
           id
         };
       }
@@ -93,15 +90,15 @@ export function eneoMarkdownLexer({
     level: "block",
     start: blockStart,
     tokenizer(src: string): EneoInrefToken | undefined {
-      const match = src.match(eneoInrefBlockRule);
+      const match = matchCitation(src, true);
 
       if (match) {
-        const id = match[1];
+        const id = match.id;
 
         return {
           type: "eneoInref",
           level: "block",
-          raw: match[0],
+          raw: match.raw,
           id
         };
       }

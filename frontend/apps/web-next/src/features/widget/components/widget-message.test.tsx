@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { mixedMessage } from "../../../../../../packages/eneo-js/src/endpoints/mixed-citation.fixture.js";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderInApp } from "@/test/render";
@@ -30,6 +31,27 @@ function message(references: ReturnType<typeof reference>[]): Message {
 }
 
 describe("WidgetMessage source links", () => {
+  it("uses the same document numbers and source list for mixed captures", () => {
+    renderInApp(
+      <ol>
+        <WidgetMessage
+          message={{ ...message([]), ...mixedMessage }}
+          index={0}
+          isLast
+          isLoading={false}
+        />
+      </ol>
+    );
+    const links = screen.getAllByRole("link", { name: /^Källa [12]$/ });
+    expect(links.map((link) => link.textContent)).toEqual(["1", "2", "1"]);
+    fireEvent.click(links[2]!);
+    const list = screen.getByRole("region", { name: "Källor" });
+    expect(
+      within(list)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+    ).toEqual(["https://example.test/rapport", "https://example.test/handbok"]);
+  });
   it("a knowledge source links out only to an absolute web address", () => {
     renderInApp(
       <ol>

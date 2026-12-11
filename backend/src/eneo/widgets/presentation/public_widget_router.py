@@ -15,6 +15,7 @@ from eneo.authentication.endpoint_access import (
     endpoint_access,
 )
 from eneo.main.config import get_settings
+from eneo.questions.answer_content import PartsFormat
 from eneo.server.dependencies.widget_auth import (
     ActiveWidget,
     PublicContainer,
@@ -22,8 +23,14 @@ from eneo.server.dependencies.widget_auth import (
     client_ip,
 )
 from eneo.server.protocol import responses
-from eneo.sessions.session import AskChatResponse, SessionFeedback, SessionPublic
-from eneo.sessions.session_protocol import to_session_public
+from eneo.sessions.session import (
+    SSE_MODELS,
+    AskChatResponse,
+    SessionFeedback,
+    SessionParts,
+    SessionPublic,
+)
+from eneo.sessions.session_protocol import conversation_history
 from eneo.widgets.domain.exceptions import (
     ChallengeInvalidError,
     VisitorTokenInvalidError,
@@ -215,14 +222,21 @@ def _principal(request: Request) -> WidgetPrincipal:
         " and tool calls follow the widget's `show_sources` and"
         " `show_tool_activity`."
     ),
-    responses=responses.streaming_response(AskChatResponse, [400, 401, 404, 429, 503]),
+    responses=responses.streaming_response(
+        response_codes=[400, 401, 404, 429, 503], models=SSE_MODELS
+    ),
 )
 @endpoint_access(
     authentication=Authentication.WIDGET_VISITOR,
     authorization=Authorization.WIDGET_VISITOR,
     reason=_VISITOR_REASON,
 )
-async def ask_widget(request: Request, body: WidgetAsk, container: VisitorContainer):
+async def ask_widget(
+    request: Request,
+    body: WidgetAsk,
+    container: VisitorContainer,
+    answer_format: PartsFormat | None = None,
+):
     response = await container.widget_ask_service().ask(
         _principal(request),
         question=body.question,
@@ -232,13 +246,13 @@ async def ask_widget(request: Request, body: WidgetAsk, container: VisitorContai
     # Conversation-protocol events (first_chunk/text/...) so the embed page can
     # drive the same ChatService as the rest of the app.
     return await assistant_protocol.to_conversation_response(
-        response=response, stream=True, show_pricing=False
+        response=response, stream=True, show_pricing=False, answer_format=answer_format
     )
 
 
 @router.get(
     "/{public_id}/sessions/{session_id}/",
-    response_model=SessionPublic,
+    response_model=SessionPublic | SessionParts,
     description=(
         "Restore one of the visitor's own sessions after a reload, filtered"
         " like the stream."
@@ -251,17 +265,20 @@ async def ask_widget(request: Request, body: WidgetAsk, container: VisitorContai
     reason=_VISITOR_REASON,
 )
 async def get_widget_session(
-    request: Request, session_id: UUID, container: VisitorContainer
+    request: Request,
+    session_id: UUID,
+    container: VisitorContainer,
+    answer_format: PartsFormat | None = None,
 ):
     session = await container.widget_ask_service().get_session(
         _principal(request), session_id
     )
-    return to_session_public(session)
+    return conversation_history(session, answer_format)
 
 
 @router.post(
     "/{public_id}/sessions/{session_id}/feedback/",
-    response_model=SessionPublic,
+    response_model=SessionPublic | SessionParts,
     description=(
         "Leave feedback on one of the visitor's own sessions. Free text is"
         " dropped unless the widget stores feedback text; a vote without text"
@@ -280,6 +297,7 @@ async def leave_widget_feedback(
     session_id: UUID,
     feedback: WidgetFeedback,
     container: VisitorContainer,
+    answer_format: PartsFormat | None = None,
 ):
     text = (feedback.text or "").strip() or None
     session = await container.widget_ask_service().leave_feedback(
@@ -287,4 +305,4 @@ async def leave_widget_feedback(
         session_id,
         SessionFeedback(value=feedback.value, text=text),
     )
-    return to_session_public(session)
+    return conversation_history(session, answer_format)

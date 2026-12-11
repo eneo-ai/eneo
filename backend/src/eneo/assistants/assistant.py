@@ -2,12 +2,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional, Union, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from eneo.ai_models.completion_models.completion_model import ModelKwargs
 from eneo.assistants.api.assistant_models import AssistantType, KnowledgeMode
+from eneo.assistants.inline_citations import source_alias
 from eneo.base.base_entity import Entity
 from eneo.completion_models.domain.completion_model import CompletionModel
+from eneo.completion_models.domain.execution_budget import current_execution_budget
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.document_templates.domain import DocumentTemplateChoice
 from eneo.files.file_models import File, FileType
@@ -26,6 +28,7 @@ from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
 from eneo.prompts.prompt import Prompt
+from eneo.questions.answer_content import allocate_reference_id
 from eneo.services.service import DatastoreResult
 from eneo.sessions.session import SessionInDB
 from eneo.users.user import UserSparse
@@ -672,6 +675,16 @@ class Assistant(Entity):
         # only; the service attached the loopback files server for them.
         url_only_prompt_file_ids = self.url_only_attachment_ids(effective_model)
 
+        budget = current_execution_budget()
+        reserved = budget.reference_prefixes if budget is not None else set[str]()
+        for blob in datastore_result.info_blobs:
+            preferred = blob.id
+            if budget is not None and budget.child_active:
+                preferred = UUID(hex=source_alias(blob.id) + uuid4().hex[8:])
+            datastore_result.citation_ids[blob.id] = allocate_reference_id(
+                reserved, preferred
+            )
+
         response = await completion_service.get_response(
             model=completion_model,
             text_input=question,
@@ -685,6 +698,7 @@ class Assistant(Entity):
             ),
             prompt_files=prompt_files_for_completion,
             info_blob_chunks=datastore_result.chunks,
+            knowledge_citation_ids=datastore_result.citation_ids,
             session=session,
             stream=stream,
             extended_logging=self.logging_enabled,
