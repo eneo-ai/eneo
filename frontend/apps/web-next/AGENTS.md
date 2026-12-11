@@ -207,6 +207,14 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
   - ScrollableArea's `axis="inline"` adds an `inline` class that collides with
     Tailwind's display utility. `globals.css` restores block layout for its
     viewport so overflowing content stays contained and keyboard-scrollable.
+  - A field with a status (error, warning, success) keeps the status colour
+    on its border while focused, and drew its only sign of focus, the inset
+    ring, in the muted accent (1.2:1): a form that moved focus to its first
+    invalid field showed no focus there. `globals.css` (section 11b) draws
+    that ring in the accent for every field. A theme override cannot: it has
+    no focus state, and the token on the frame would also repaint the
+    selected row of a Typeahead's or Tokenizer's list. A new field type goes
+    in that rule (`field-status-focus.test.tsx` fails until it does).
   - DateInput's calendar toggle is its 16 px icon, below the 24 px target
     size: `globals.css` (section 11) grows it. DateRangeInput's toggle
     (`astryx-date-range-input-toggle-icon`) is as small; extend section 11
