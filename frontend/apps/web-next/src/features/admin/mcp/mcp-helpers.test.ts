@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { McpServer } from "./mcp";
-import { activationState, hostFromUrl, initials, readableParams, toolRisk } from "./mcp-helpers";
+import {
+  activationState,
+  hostFromUrl,
+  iconPreviewUrl,
+  readableParams,
+  toolRisk
+} from "./mcp-helpers";
 
 describe("server activation", () => {
   const base = {
@@ -52,11 +58,26 @@ describe("hostFromUrl", () => {
   });
 });
 
-describe("initials", () => {
-  it("derives up to two uppercase initials", () => {
-    expect(initials("Diariesök")).toBe("DI");
-    expect(initials("Kommunens dokument MCP")).toBe("KM");
-    expect(initials("  ")).toBe("?");
+describe("iconPreviewUrl", () => {
+  it("previews only a whole absolute http(s) URL", () => {
+    expect(iconPreviewUrl(" https://cdn.example.test/icon.png ")).toBe(
+      "https://cdn.example.test/icon.png"
+    );
+    expect(iconPreviewUrl("h")).toBeNull();
+    expect(iconPreviewUrl("https:/")).toBeNull();
+    expect(iconPreviewUrl("/api/v1/icons/a/")).toBeNull();
+    expect(iconPreviewUrl("javascript:alert(1)")).toBeNull();
+    expect(iconPreviewUrl("")).toBeNull();
+  });
+
+  it("returns the URL as parsed, not as typed", () => {
+    expect(iconPreviewUrl("https:/icons.example.test/logo.png")).toBe(
+      "https://icons.example.test/logo.png"
+    );
+  });
+
+  it("does not preview an inline image, which the API refuses to store", () => {
+    expect(iconPreviewUrl("data:image/png;base64,AAAA")).toBeNull();
   });
 });
 

@@ -30,7 +30,7 @@ export type SpaceMcpSelection = {
 export type SpaceMcpServerChoice = McpServer &
   Pick<
     Schema<"MCPServerSettingsPublic">,
-    "tags" | "is_available" | "readiness_reason" | "security_classification"
+    "tags" | "is_available" | "readiness_reason" | "security_classification" | "icon_url"
   > & {
     tools: NonNullable<McpServer["tools"]>;
     needsTools: boolean;
