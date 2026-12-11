@@ -3,8 +3,9 @@ import aiohttp
 from eneo.crawler.destination_policy import DestinationPolicy, PolicyResolver
 from eneo.main.config import LOOPBACK_HOSTS, get_settings
 
-# Every call through the shared session ends after this many seconds. Only
-# calls to identity providers use it, and none may hold a request longer.
+# A call through the shared session ends after this many seconds. Calls to
+# identity providers never hold a request longer; the download of a generated
+# image passes its own deadline with the request.
 REQUEST_TIMEOUT_SECONDS = 5
 
 # Where a call to a provider may connect: private networks yes (the operator
