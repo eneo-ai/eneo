@@ -730,7 +730,7 @@
   "oidc_error_identity_conflict": "This account is already linked to another sign-in. Contact your administrator for help.",
   "oidc_retry_login": "Try logging in again",
   "oidc_choose_another_org": "Choose another organisation",
-  "oidc_correlation_hint": "Reference ID for support: ",
+  "oidc_correlation_hint": "Reference ID for support",
   "copy_correlation_id": "Copy correlation ID to clipboard",
   "copied_to_clipboard": "Copied to clipboard",
   "file_too_large_detail": "{fileName}: File is {currentSize}, maximum allowed is {maxSize}.",
