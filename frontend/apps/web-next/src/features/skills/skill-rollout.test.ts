@@ -14,7 +14,7 @@ beforeEach(() => {
 
 describe("published Skill binding rollout", () => {
   it("uses a fresh personal-chat pin when resuming after an uncertain request", () => {
-    const scope = { assistants: true, apps: true };
+    const scope = { assistants: true, apps: true, personalChat: true };
     const previous = {
       ...initialRollout(scope, null, "published"),
       personalChat: "failed" as const
@@ -47,7 +47,7 @@ describe("published Skill binding rollout", () => {
         outcomes: []
       });
     });
-    const scope = { assistants: true, apps: true };
+    const scope = { assistants: true, apps: true, personalChat: false };
     let receipt = initialRollout(scope, null, "published");
     const options = {
       skillId: "skill",
@@ -86,7 +86,7 @@ describe("published Skill binding rollout", () => {
         next_cursor: options.body.cursor ? null : "next"
       })
     );
-    const scope = { assistants: true, apps: false };
+    const scope = { assistants: true, apps: false, personalChat: false };
     let receipt = initialRollout(scope, null, "published");
     await advancePublishedBindings({
       skillId: "skill",
@@ -139,7 +139,7 @@ describe("published Skill binding rollout", () => {
       skillId: "skill",
       revisionId: "published",
       adoption,
-      scope: { assistants: true, apps: true },
+      scope: { assistants: true, apps: true, personalChat: true },
       stopped: () => false,
       onProgress: (update) => updates.push(update)
     });
@@ -172,7 +172,7 @@ describe("published Skill binding rollout", () => {
       skillId: "skill",
       revisionId: "published",
       adoption: null,
-      scope: { assistants: true, apps: true },
+      scope: { assistants: true, apps: true, personalChat: true },
       stopped: () => stopped,
       onProgress: () => {}
     });
@@ -187,14 +187,15 @@ describe("published Skill binding rollout", () => {
       skillId: "skill",
       revisionId: "published",
       adoption: null,
-      scope: { assistants: true, apps: true },
+      scope: { assistants: true, apps: true, personalChat: true },
       stopped: () => false,
       onProgress: (update) => updates.push(update)
     });
     expect(outcome).toBe("failed");
     expect(updates).toContainEqual({ status: "failed", stage: "done" });
-    expect(initialRollout({ assistants: true, apps: true }, null, "published").personalChat).toBe(
-      "failed"
-    );
+    expect(
+      initialRollout({ assistants: true, apps: true, personalChat: true }, null, "published")
+        .personalChat
+    ).toBe("failed");
   });
 });

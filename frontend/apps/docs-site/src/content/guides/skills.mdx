@@ -203,7 +203,11 @@ provide useful authoring conventions.
 
 In the React beta, use **Save version** under **Content** to save an
 organisation Skill. **Publication** shows the current and approved versions.
-Existing bindings keep their selected version. In a Space, the availability
+On a phone, **Go to Content** takes you to unsaved edits. After saving,
+**Go to Publication** returns to the publication controls. Publishing keeps existing
+bindings on their selected version unless you choose to update them. Open
+**Bindings** for the resources and their versions. **Execution block** controls
+whether the Skill can run. In a Space, the availability
 switch saves immediately. **Discard text changes** applies to the content fields.
 
 Saving changed content creates the next immutable version. Unchanged content
@@ -285,8 +289,9 @@ The run works through the fleet in chunks:
 
 App bindings are eager: every new App run includes the exact Skill versions
 attached to the App. When publishing a version, a tenant admin can explicitly
-include Apps in the binding update. This option is off by default because it
-changes which Skill version future App runs use.
+include Apps in the binding update. In the React beta, the administrator opts
+in. In the primary frontend, the option starts selected. The choice affects the
+Skill version used by future App runs.
 
 The App update follows the same bounded, restartable pattern as the Assistant
 update, with two important guarantees:

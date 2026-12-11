@@ -9,6 +9,7 @@ import {
 } from "@/components/composites/sectioned-settings";
 import { SkillActionsMenu } from "./skill-actions-menu";
 import { LoadingState } from "@/components/composites/loading-state";
+import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/composites/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useAnnounce } from "@astryxdesign/core/hooks";
@@ -112,6 +113,11 @@ export function OrganizationSkillDetailPage({ skillId }: { skillId: string }) {
                 referenceCatalog={skillReferenceCatalog({ type: "organization" }, skillId)}
                 mode="revision"
                 initialValue={value.current_revision}
+                afterSave={
+                  <Button asChild size="sm" variant="link">
+                    <a href="#publication">{t("skills_go_to_publication")}</a>
+                  </Button>
+                }
                 onDirtyChange={setDirty}
                 onSubmit={async (content) => {
                   const revision = await unwrap(
@@ -155,6 +161,11 @@ export function OrganizationSkillDetailPage({ skillId }: { skillId: string }) {
       id: "execution",
       label: t("organization_skills_execution_heading"),
       icon: Shield,
+      summary: t(
+        value.execution_blocked
+          ? "organization_skills_execution_blocked_status"
+          : "organization_skills_execution_available_status"
+      ),
       node: <OrganizationSkillExecution skillId={skillId} />
     });
   sections.push({

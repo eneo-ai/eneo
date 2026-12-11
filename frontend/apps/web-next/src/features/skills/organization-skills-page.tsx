@@ -26,6 +26,7 @@ import {
 import { Table } from "@/components/astryx/table";
 import { TableFrame } from "@/components/composites/table-frame";
 import { EmptyState } from "@/components/composites/empty-state";
+import { useSearchDraft } from "@/lib/hooks/use-search-draft";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { SkillActionsMenu } from "./skill-actions-menu";
@@ -108,7 +109,7 @@ export function OrganizationSkillsPage() {
   const queryClient = useQueryClient();
   const search = searchParams.get("search")?.trim() ?? "";
   const removed = searchParams.get("removed") === "true";
-  const [searchInput, setSearchInput] = useState(search);
+  const { draft: searchInput, setDraft: setSearchInput } = useSearchDraft(search);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [removalTargets, setRemovalTargets] = useState<OrganizationSkill[]>([]);
   const [announcement, setAnnouncement] = useState("");

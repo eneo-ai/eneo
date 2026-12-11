@@ -119,12 +119,10 @@ export function SkillRolloutReceipt({ rollout }: { rollout: RolloutProgress }) {
       `${t("assistants")}: ${t("organization_skills_rollout_progress", { updated: String(rollout.assistants.updated), total: String(rollout.assistants.total) })}`,
     rollout.apps &&
       `${t("organization_skills_rollout_apps_title")}: ${t("organization_skills_rollout_apps_progress", { updated: String(rollout.apps.updated), total: String(rollout.apps.total) })}`
-  ]
-    .filter(Boolean)
-    .join(". ");
+  ].filter(Boolean);
   const announcement = rollout.stopRequested
     ? t("organization_skills_rollout_stop")
-    : `${progress}. ${t(`organization_skills_rollout_status_${rollout.status}`)}`;
+    : [...progress, t(`organization_skills_rollout_status_${rollout.status}`)].join(". ");
   useEffect(() => {
     announce(announcement);
   }, [announce, announcement]);
@@ -134,7 +132,7 @@ export function SkillRolloutReceipt({ rollout }: { rollout: RolloutProgress }) {
         {rollout.assistants && <PhaseReceipt phase={rollout.assistants} apps={false} />}
         {rollout.apps && <PhaseReceipt phase={rollout.apps} apps />}
       </div>
-      {rollout.assistants && (
+      {rollout.personalChat !== "not_applicable" && (
         <p className="text-muted-foreground text-sm">
           {t(`organization_skills_rollout_personal_chat_${rollout.personalChat}`)}
         </p>

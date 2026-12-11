@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
@@ -21,6 +21,7 @@ import { ORGANIZATION_SKILLS_KEY } from "./organization-skills";
 import { SkillRolloutReceipt } from "./skill-rollout-receipt";
 import {
   advancePublishedBindings,
+  bindingsToAdvance,
   initialRollout,
   type RolloutProgress,
   type RolloutScope
@@ -28,6 +29,10 @@ import {
 
 type Skill = Schema<"OrganizationSkillPublic">;
 type Adoption = Schema<"SkillAdoptionProjectionPagePublic">;
+
+const publishOnly: RolloutScope = { assistants: false, apps: false, personalChat: false };
+type PublicationAction =
+  { kind: "publish"; revisionId: string; version: number } | { kind: "unpublish" };
 
 export function OrganizationSkillPublication({
   skill,
@@ -39,11 +44,11 @@ export function OrganizationSkillPublication({
   onRolloutRunningChange?: (running: boolean) => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const queryClient = useQueryClient();
   const stop = useRef(false);
-  const [action, setAction] = useState<"publish" | "unpublish" | null>(null);
-  const [includeAssistants, setIncludeAssistants] = useState(true);
-  const [includeApps, setIncludeApps] = useState(true);
+  const [action, setAction] = useState<PublicationAction | null>(null);
+  const [selected, setSelected] = useState<RolloutScope>(publishOnly);
   // What is running: the publication change, or a rollout started from the
   // restart or the recovery button. Busy, a button stays enabled so it keeps
   // focus; a second press is ignored.
@@ -116,24 +121,52 @@ export function OrganizationSkillPublication({
     await refresh();
   }
 
+  const reviewed = adoption.isSuccess ? adoption.data : null;
+  const targets =
+    action?.kind === "publish" && reviewed?.summary
+      ? bindingsToAdvance(reviewed.summary, action.revisionId)
+      : null;
+  const choices: { key: keyof RolloutScope; label: string }[] = [];
+  if (targets?.assistants)
+    choices.push({
+      key: "assistants",
+      label: t(
+        targets.assistants === 1
+          ? "organization_skills_usage_assistants"
+          : "organization_skills_usage_assistants_plural",
+        { count: String(targets.assistants) }
+      )
+    });
+  if (targets?.apps)
+    choices.push({
+      key: "apps",
+      label: t(
+        targets.apps === 1
+          ? "organization_skills_usage_apps"
+          : "organization_skills_usage_apps_plural",
+        { count: String(targets.apps) }
+      )
+    });
+  if (targets?.personalChat)
+    choices.push({
+      key: "personalChat",
+      label: t("organization_skills_adoption_personal_chat_heading")
+    });
+  const updates = choices.filter(({ key }) => selected[key]);
+
   async function changePublication() {
     if (!action || busy || unsaved || rollout?.status === "running") return;
     setRunning("publication");
     setError(null);
-    const selectedAction = action;
-    const scope = { assistants: includeAssistants, apps: includeApps };
-    let reviewed: Adoption | null = null;
-    if (selectedAction === "publish" && (scope.assistants || scope.apps)) {
-      const current = await adoption.refetch();
-      reviewed = current.data ?? null;
-    }
+    const scope = { ...publishOnly };
+    for (const { key } of updates) scope[key] = true;
     try {
       const next =
-        selectedAction === "publish"
+        action.kind === "publish"
           ? await unwrap(
               browserApi.POST("/api/v1/skills/organization/{skill_id}/publish/", {
                 params: { path: { skill_id: skill.id } },
-                body: { expected_revision_id: skill.current_revision_id }
+                body: { expected_revision_id: action.revisionId }
               })
             )
           : await unwrap(
@@ -144,7 +177,7 @@ export function OrganizationSkillPublication({
       queryClient.setQueryData([...ORGANIZATION_SKILLS_KEY, skill.id], next);
       setAction(null);
       setRunning(null);
-      if (selectedAction === "publish" && (scope.assistants || scope.apps))
+      if (action.kind === "publish" && updates.length > 0)
         await beginRollout(next.current_revision_id, scope, reviewed);
       else {
         setRollout(null);
@@ -162,9 +195,14 @@ export function OrganizationSkillPublication({
         ? skill.current_revision_id
         : published.data?.revision_id;
     const revisionId = currentPublishedRevisionId ?? rollout?.revisionId;
-    const scope = rollout
-      ? { assistants: rollout.assistants !== null, apps: rollout.apps !== null }
-      : { assistants: true, apps: true };
+    const scope =
+      control === "restart" && rollout
+        ? {
+            assistants: rollout.assistants !== null,
+            apps: rollout.apps !== null,
+            personalChat: rollout.personalChat !== "not_applicable"
+          }
+        : { assistants: true, apps: true, personalChat: true };
     if (!revisionId || rollout?.status === "running" || busy) return;
     setRunning(control);
     try {
@@ -172,7 +210,7 @@ export function OrganizationSkillPublication({
       await beginRollout(
         revisionId,
         scope,
-        reviewed.data ?? null,
+        reviewed.isSuccess ? reviewed.data : null,
         control === "restart" ? rollout : null
       );
     } finally {
@@ -221,7 +259,12 @@ export function OrganizationSkillPublication({
             disabled={unavailable}
             onClick={() => {
               setError(null);
-              setAction("publish");
+              setSelected(publishOnly);
+              setAction({
+                kind: "publish",
+                revisionId: skill.current_revision_id,
+                version: skill.current_revision_number
+              });
             }}
           >
             {t(
@@ -237,7 +280,7 @@ export function OrganizationSkillPublication({
             disabled={unavailable}
             onClick={() => {
               setError(null);
-              setAction("unpublish");
+              setAction({ kind: "unpublish" });
             }}
           >
             {t("organization_skills_unpublish_action")}
@@ -245,8 +288,11 @@ export function OrganizationSkillPublication({
         )}
       </div>
       {unsaved && (
-        <p className="text-muted-foreground text-xs">
-          {t("organization_skills_save_before_publication")}
+        <p className="text-muted-foreground text-sm">
+          {t("skills_unsaved_content")}{" "}
+          <a className="text-primary underline" href="#content">
+            {t("skills_go_to_content")}
+          </a>
         </p>
       )}
       {skill.published_revision_number !== null &&
@@ -321,56 +367,47 @@ export function OrganizationSkillPublication({
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t(
-                action === "unpublish"
+                action?.kind === "unpublish"
                   ? "organization_skills_unpublish_title"
                   : "organization_skills_publish_title"
               )}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {action === "unpublish"
+              {action?.kind === "unpublish"
                 ? t("organization_skills_unpublish_description")
                 : t("organization_skills_publish_description", {
-                    revision: String(skill.current_revision_number)
+                    revision: String(
+                      action?.kind === "publish" ? action.version : skill.current_revision_number
+                    )
                   })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {action === "publish" && (
-            <div className="space-y-4">
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="accent-primary mt-1 size-4"
-                  checked={includeAssistants}
-                  disabled={busy}
-                  onChange={(event) => setIncludeAssistants(event.target.checked)}
-                />
-                <span>
-                  <span className="block text-sm font-medium">
-                    {t("organization_skills_publish_update_bindings_label")}
-                  </span>
-                  <span className="text-muted-foreground text-xs">
-                    {t("organization_skills_publish_update_bindings_description")}
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="accent-primary mt-1 size-4"
-                  checked={includeApps}
-                  disabled={busy}
-                  onChange={(event) => setIncludeApps(event.target.checked)}
-                />
-                <span>
-                  <span className="block text-sm font-medium">
-                    {t("organization_skills_publish_update_apps_label")}
-                  </span>
-                  <span className="text-muted-foreground text-xs">
-                    {t("organization_skills_publish_update_apps_description")}
-                  </span>
-                </span>
-              </label>
-            </div>
+          {action?.kind === "publish" && choices.length > 0 && (
+            <fieldset className="min-w-0">
+              <legend className="mb-1 text-sm font-medium">
+                {t("skills_publish_update_also")}
+              </legend>
+              {choices.map(({ key, label }) => (
+                <label
+                  key={key}
+                  className="flex min-h-8 items-center gap-2 text-sm pointer-coarse:min-h-11"
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-primary size-4"
+                    checked={selected[key]}
+                    disabled={busy}
+                    onChange={(event) => setSelected({ ...selected, [key]: event.target.checked })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {action?.kind === "publish" && !targets && (
+            <p className="text-muted-foreground text-sm">
+              {t(adoption.isPending ? "loading" : "skills_publish_usage_unavailable")}
+            </p>
           )}
           {error != null && (
             <ListError error={error} title={t("organization_skills_publication_error_title")} />
@@ -378,17 +415,22 @@ export function OrganizationSkillPublication({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>{t("cancel")}</AlertDialogCancel>
             <Button
-              variant={action === "unpublish" ? "destructive" : "default"}
+              variant={action?.kind === "unpublish" ? "destructive" : "default"}
+              className="h-auto min-h-9 whitespace-normal"
               aria-busy={running === "publication" || undefined}
               onClick={() => void changePublication()}
             >
               {running === "publication"
                 ? t("saving")
-                : t(
-                    action === "unpublish"
-                      ? "organization_skills_unpublish_action"
-                      : "organization_skills_publish_action"
-                  )}
+                : action?.kind === "unpublish"
+                  ? t("organization_skills_unpublish_action")
+                  : updates.length
+                    ? t("skills_publish_with_updates", {
+                        resources: new Intl.ListFormat(locale).format(
+                          updates.map(({ label }) => label)
+                        )
+                      })
+                    : t("organization_skills_publish_action")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

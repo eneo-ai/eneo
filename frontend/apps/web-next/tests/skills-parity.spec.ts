@@ -299,10 +299,8 @@ test("shows separate rollout reasons and resumes an app failure without replayin
     await page.setViewportSize({ width: 1280, height: 900 });
     await receipt.scrollIntoViewIfNeeded();
     await receipt.screenshot({ path: testInfo.outputPath("rollout-reasons-resume.png") });
-    const search = page.getByRole("searchbox", {
-      name: "Sök på resurs, yta eller ägare",
-      exact: true
-    });
+    await page.getByText("Sök och filtrera resurser", { exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Sök", exact: true });
     const searched = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return (
@@ -343,15 +341,40 @@ test("keeps a skill draft across phone sections and focus on save after the revi
     expect(rect!.x + rect!.width).toBeLessThanOrEqual(320);
   }
   await page.goBack();
-  await content.click();
+  await page.getByRole("link", { name: "Publicering", exact: true }).click();
+  await page.getByRole("link", { name: "Gå till Innehåll" }).click();
   await expect(field).toHaveValue(edited);
   await save.focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator("form").getByText("Version 2 sparad.", { exact: true })).toBeVisible();
+  const receipt = page.locator("form").getByText("Version 2 sparad.", { exact: true });
+  await expect(receipt).toBeVisible();
   await expect(save).toBeFocused();
+  await expect(save).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(receipt).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Gå till Publicering" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Publicering", exact: true })).toBeVisible();
+  await page.goBack();
+  await content.click();
   await field.fill("Tillfälligt namn");
   await discard.focus();
   await page.keyboard.press("Enter");
   await expect(field).toHaveValue(edited);
   await expect(save).toBeFocused();
+  await expect(save).toBeDisabled();
+});
+
+test("restores the submitted organisation skill search on Back and Forward", async ({ page }) => {
+  await page.goto("/spaces/organization/skills?search=underlag");
+  const field = page.getByRole("searchbox");
+  await expect(field).toHaveValue("underlag");
+  await field.fill("ekonomi");
+  await field.press("Enter");
+  await expect(page).toHaveURL(/search=ekonomi/);
+  await page.goBack();
+  await expect(field).toHaveValue("underlag");
+  await page.goForward();
+  await expect(field).toHaveValue("ekonomi");
 });

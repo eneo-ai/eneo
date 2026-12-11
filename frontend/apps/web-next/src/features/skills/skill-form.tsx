@@ -3,7 +3,15 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import type { ReferenceCatalog } from "@eneo/skill-instructions";
 import { SkillInstructionEditor } from "./skill-instruction-editor";
-import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type SubmitEvent
+} from "react";
 import {
   FieldProblem,
   fieldProblemProps,
@@ -39,6 +47,7 @@ type Props = {
       mode: "revision";
       onSubmit: (value: SkillContent) => Promise<Revision>;
       initialValue: Revision;
+      afterSave?: ReactNode;
       onDirtyChange?: (dirty: boolean) => void;
     }
 );
@@ -74,6 +83,8 @@ export function SkillForm(props: Props) {
     instructions !== baseline.instructions ||
     (props.mode === "create" && slug !== baseline.slug);
 
+  const cleanRevision = props.mode === "revision" && !dirty;
+
   // Refresh the discard target when the server version changes. Keep an
   // in-progress edit and preserve the focused control across that refresh.
   if (initial?.id !== sourceId) {
@@ -95,14 +106,8 @@ export function SkillForm(props: Props) {
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || cleanRevision) return;
     setError(null);
-    if (props.mode === "revision" && !dirty) {
-      const message = t("form_nothing_to_save");
-      setReceipt({ id: props.initialValue.id, message });
-      announce(message);
-      return;
-    }
     const content = normalizedSkillContent({
       display_name: name,
       description,
@@ -297,11 +302,19 @@ export function SkillForm(props: Props) {
               </Button>
             )}
             {/* Busy, it stays enabled so it keeps focus; submit() ignores a second press. */}
-            <Button ref={saveButton} type="submit" aria-busy={busy || undefined}>
+            <Button
+              ref={saveButton}
+              type="submit"
+              variant={cleanRevision ? "secondary" : "default"}
+              className="aria-disabled:hover:bg-secondary aria-disabled:cursor-default"
+              aria-disabled={cleanRevision || undefined}
+              aria-busy={busy || undefined}
+            >
               {busy
                 ? t(props.mode === "create" ? "skills_creating" : "saving")
                 : t(props.mode === "create" ? "skills_create_action" : "skills_save_version")}
             </Button>
+            {cleanRevision && receipt && props.afterSave}
           </div>
         </div>
       </form>

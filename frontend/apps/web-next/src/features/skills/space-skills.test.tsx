@@ -295,7 +295,8 @@ describe("space Skills", () => {
     const save = screen.getByRole("button", { name: "skills_save_version" });
     expect(document.activeElement).toBe(save);
     fireEvent.click(save);
-    expect(screen.getByText("form_nothing_to_save")).toBeTruthy();
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByText("form_nothing_to_save")).toBeNull();
     expect(post).not.toHaveBeenCalled();
   });
 

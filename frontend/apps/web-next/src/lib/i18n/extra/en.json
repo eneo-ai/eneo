@@ -1973,5 +1973,17 @@
   "skills_section_bindings": "Bindings",
   "skills_sections": "Skill sections",
   "skills_version_saved": "Version {version} saved.",
-  "skills_detach_known_and_remove": "Remove {count, plural, one {skill} other {# skills}} and {bindings, plural, one {# binding} other {# bindings}}"
+  "skills_detach_known_and_remove": "Remove {count, plural, one {skill} other {# skills}} and {bindings, plural, one {# binding} other {# bindings}}",
+  "skills_unsaved_content": "You have unsaved text changes.",
+  "skills_go_to_content": "Go to Content",
+  "skills_go_to_publication": "Go to Publication",
+  "organization_skills_execution_heading": "Execution block",
+  "organization_skills_execution_available_status": "Execution allowed",
+  "skills_publish_update_also": "Also update to this version",
+  "skills_publish_with_updates": "Publish and update {resources}",
+  "skills_publish_usage_unavailable": "Couldn’t load the bindings. You can publish this version and update the bindings later.",
+  "skills_bindings_used_by": "Used by {resources}",
+  "skills_bindings_filter": "Search and filter resources",
+  "skills_bindings_filter_active": "Search and filter resources (filters applied)",
+  "skills_bindings_count_hint": "Counts show which resources have a saved binding. They do not measure how often the skill runs."
 }
