@@ -683,22 +683,25 @@ export function ModelCatalogStep({
 
       {validationFailures.length > 0 && (
         <div className="flex flex-col gap-3">
-          {/* Mounted by the press on the create button: announced as an alert. */}
-          <Banner
-            role="alert"
-            status="warning"
-            title={t("model_validation_warning_title")}
-            collapsible={false}
-          >
-            <ul className="flex flex-col gap-1.5">
-              {validationFailures.map((failure) => (
-                <li key={failure.model} className="flex flex-wrap items-center gap-2 text-sm">
-                  <Token label={failure.model} size="sm" />
-                  <span className="text-ax-text-secondary">{failure.message}</span>
-                </li>
-              ))}
-            </ul>
-          </Banner>
+          {/* Mounted by the press on the create button: announced as an alert. A Banner's
+              own role="alert" covers its title and description only, so the alert is around
+              the banner: which models failed, and why, is its content. */}
+          <div role="alert">
+            <Banner
+              status="warning"
+              title={t("model_validation_warning_title")}
+              collapsible={false}
+            >
+              <ul className="flex flex-col gap-1.5">
+                {validationFailures.map((failure) => (
+                  <li key={failure.model} className="flex flex-wrap items-center gap-2 text-sm">
+                    <Token label={failure.model} size="sm" />
+                    <span className="text-ax-text-secondary">{failure.message}</span>
+                  </li>
+                ))}
+              </ul>
+            </Banner>
+          </div>
           <CheckboxInput
             ref={acknowledgeRef}
             label={t("model_validation_create_anyway_ack")}

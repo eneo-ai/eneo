@@ -2,7 +2,6 @@
 
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
@@ -12,6 +11,7 @@ import { FileText, Palette } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useId, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { PageHeader } from "@/components/composites/page-header";
 import { SaveStatusIndicator, SaveStatusProvider } from "@/components/composites/save-status";

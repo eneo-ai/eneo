@@ -39,7 +39,7 @@ describe("WidgetLiveTest of a paused widget", () => {
       />
     );
     const start = screen.getByRole("button", { name: "Visa widgeten på den här sidan" });
-    expect(start.hasAttribute("disabled")).toBe(true);
+    expect(start.getAttribute("aria-disabled")).toBe("true");
     expect(descriptionOf(start)).toBe(PAUSED);
 
     fireEvent.click(start);

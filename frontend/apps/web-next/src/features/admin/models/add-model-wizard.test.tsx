@@ -338,7 +338,7 @@ describe("the add-provider wizard's credentials", () => {
       await within(dialog).findByRole("button", { name: "Välj en befintlig leverantör" })
     );
     const next = within(dialog).getByRole("button", { name: "Nästa" });
-    expect(next.hasAttribute("disabled")).toBe(false);
+    expect(next.getAttribute("aria-disabled")).toBeNull();
 
     next.focus();
     fireEvent.click(next);
@@ -629,7 +629,11 @@ describe("the add-model wizard's catalog", () => {
       name: "Jag förstår att valideringen misslyckades och vill skapa modellen ändå."
     });
     expect(document.activeElement).toBe(acknowledge);
-    expect(within(dialog).getByRole("alert").textContent).toContain("Model not found: gpt-5");
+    // The alert says which model failed and why, not only that some did.
+    const alert = within(dialog).getByRole("alert");
+    expect(alert.textContent).toContain("Vissa modeller kunde inte verifieras");
+    expect(alert.textContent).toContain("gpt-5");
+    expect(alert.textContent).toContain("Model not found: gpt-5");
     await expectNoAxeViolations(document.body);
 
     // Not acknowledged: the press leads back to the question.

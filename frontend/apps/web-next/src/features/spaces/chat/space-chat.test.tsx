@@ -405,7 +405,7 @@ describe("SpaceChat", () => {
       }
     });
     renderRoute("/spaces/personal/chat");
-    fireEvent.click(await screen.findByRole("button", { name: /^Chattmodell: GPT-5/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Chattmodell GPT-5" }));
     await screen.findByRole("option", { name: /GPT-5/ });
     expect(screen.queryByRole("radiogroup", { name: "Resonemangsnivå" })).toBeNull();
   });

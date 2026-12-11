@@ -259,9 +259,14 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   the file picker), reorderable lists have move up/down actions, resizable
   panels have buttons or keyboard resizing.
 - No path-based or multi-finger gestures without a single-tap alternative.
-  Actions fire on release (native buttons do this, and Astryx menus open and
-  pick on release too; `src/test/a11y-source-guards.test.ts` keeps out the
-  legacy Radix menu, which opened on press).
+  Actions fire on release, as native buttons do. An Astryx menu or select list
+  opens as it is pressed, as the browser's own select does, and opening runs
+  nothing: a row is picked on release, a finger that lifts where it pressed or
+  off the rows picks none, and a press outside or Escape closes the list
+  (`openMenuByTouch` in `src/test/menus.ts` checks the lift in place, and
+  `create-menu.test.tsx` the slide off a row that creates at once).
+  `src/test/a11y-source-guards.test.ts` keeps out the legacy Radix menu, which
+  gave a finger that slid off no way to cancel.
 
 ### 10. Status messages (4.1.3)
 
@@ -413,7 +418,7 @@ is our list of what changes on a touch device. Where we stand on it:
 | 1.4.12 Text spacing                | The reader's own line, letter, word and paragraph spacing              | `tests/responsive-text-size.spec.ts` applies the 1.4.12 values to every screen                                                                                             |
 | 2.4.11 Focus not obscured          | A bar fixed to the screen must not hide the focused control            | `DockedActions` publishes its height and the panel reserves it; toasts lift clear (rule 3)                                                                                 |
 | 2.5.1, 2.5.7 Gestures and dragging | Every swipe, pinch or drag has a single tap alternative                | Rule 9; no multi-finger or path gesture exists                                                                                                                             |
-| 2.5.2 Pointer cancellation         | An action runs on release, so a finger can slide off                   | Native buttons, links and Astryx menus; the few `pointerdown` listeners only track state (a drag handle starts a drag, keys too)                                           |
+| 2.5.2 Pointer cancellation         | An action runs on release, so a finger can slide off                   | Native buttons and links; Astryx menus pick on release (rule 9); the few `pointerdown` listeners only track state (a drag handle starts a drag, keys too)                  |
 | 2.5.3 Label in name                | Voice Control says what the control shows                              | Rule 8: the visible label is in the accessible name; the page scans run `label-content-name-mismatch`                                                                      |
 | 2.5.4 Motion actuation             | Nothing runs on shake or tilt                                          | No device-motion API is used; one that is added needs a button and a way to turn it off                                                                                    |
 | 2.5.8 Target size                  | 24 px is the AA floor                                                  | axe checks 24 px; we hold 44 px on a coarse pointer, measured by the contract                                                                                              |
