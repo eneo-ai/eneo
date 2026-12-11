@@ -7748,5 +7748,8 @@
   "import_choose_connection": "Choose a source",
   "import_choose_site": "Choose a site or OneDrive",
   "import_search_by_name": "Search by name",
-  "import_choose_content": "Choose content"
+  "import_choose_content": "Choose content",
+  "integration_problem_setup_missing_title": "The SharePoint app is not configured",
+  "integration_problem_setup_missing_description": "An administrator needs to configure the SharePoint app under Admin → Integrations. Then sync the source again.",
+  "integration_problem_no_sync_reason": "No more specific reason was recorded for this attempt."
 }

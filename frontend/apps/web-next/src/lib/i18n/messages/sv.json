@@ -7748,5 +7748,8 @@
   "import_choose_connection": "Välj källa",
   "import_choose_site": "Välj webbplats eller OneDrive",
   "import_search_by_name": "Sök efter namn",
-  "import_choose_content": "Välj innehåll"
+  "import_choose_content": "Välj innehåll",
+  "integration_problem_setup_missing_title": "SharePoint-appen är inte konfigurerad",
+  "integration_problem_setup_missing_description": "En administratör behöver konfigurera SharePoint-appen under Administratör → Integrationer. Synka sedan källan på nytt.",
+  "integration_problem_no_sync_reason": "Ingen mer specifik felorsak sparades för det här försöket."
 }

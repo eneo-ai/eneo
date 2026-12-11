@@ -1108,7 +1108,11 @@ describe("Kunskap on a phone", () => {
           makeIntegration({
             id: "i4",
             name: "Mallar",
-            metadata: { size: 0, last_sync_status: "error", last_sync_error: "Okänt fel" }
+            metadata: {
+              size: 0,
+              last_sync_status: "error",
+              last_sync_error: "SharePoint OAuth not configured."
+            }
           })
         ]
       }),
@@ -1119,7 +1123,7 @@ describe("Kunskap on a phone", () => {
     const mallar = within(sources)
       .getByRole("link", { name: /^Mallar/ })
       .closest("li")!;
-    expect(within(mallar).getByText("Behöver åtgärd")).toBeTruthy();
+    expect(within(mallar).getByText("SharePoint-appen är inte konfigurerad")).toBeTruthy();
     expect(within(mallar).getByRole("link", { name: "Åtgärda Mallar" }).getAttribute("href")).toBe(
       "/spaces/space-1/knowledge/integrations/i4?tab=problems"
     );
