@@ -1,4 +1,4 @@
-import { test, expect } from "./csp";
+import { expect, test } from "./csp";
 import { createSpace, uniqueName } from "./helpers";
 import m from "../src/lib/i18n/messages/sv.json";
 
