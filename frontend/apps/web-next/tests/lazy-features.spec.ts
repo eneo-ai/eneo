@@ -122,7 +122,10 @@ test.describe("production lazy features", () => {
       const more = frame.getByRole("button", { name: /Show more rows|Visa fler rader/ });
       if (await more.count()) {
         await more.click();
-        await expect(frame.getByText(/601 rows|601 rader/, { exact: true })).toBeVisible();
+        // The next page is a tool call through the backend, not a redraw.
+        await expect(frame.getByText(/601 rows|601 rader/, { exact: true })).toBeVisible({
+          timeout: 20_000
+        });
       }
     }
     await page.goto("/admin/insights");
