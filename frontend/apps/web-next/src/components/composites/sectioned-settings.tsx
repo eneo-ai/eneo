@@ -51,6 +51,8 @@ export type SettingsPhoneIndex = {
   actions?: ReactNode;
   /** Open on this section instead of the index: a resource just created opens General. */
   openFirst?: string;
+  /** Manual-save forms carry their own receipt in the form. */
+  showSaveStatus?: boolean;
 };
 
 type SectionedSettingsProps = {
@@ -398,7 +400,9 @@ function SettingsLayout({
                 // At large text (under 13 rem) the words no longer fit beside the back link:
                 // the state takes a line under the bar, as on the index.
                 <span data-editor-strip className="pe-2.5 @max-[12.25rem]/page-bar:hidden">
-                  <SaveStatusIndicator isQuiet isCompact />
+                  {views.phone.showSaveStatus !== false && (
+                    <SaveStatusIndicator isQuiet isCompact />
+                  )}
                 </span>
               }
             />
@@ -415,7 +419,9 @@ function SettingsLayout({
               actions={
                 <span className="flex items-center gap-2 pe-2.5">
                   <span data-editor-strip className="contents @max-[18.25rem]/page-bar:hidden">
-                    <SaveStatusIndicator isQuiet isCompact isHiddenWhenSaved />
+                    {views.phone.showSaveStatus !== false && (
+                      <SaveStatusIndicator isQuiet isCompact isHiddenWhenSaved />
+                    )}
                   </span>
                   {views.phone.actions}
                 </span>
@@ -437,19 +443,21 @@ function SettingsLayout({
                 {views.phone.title}
               </PhoneTitle>
             ) : null}
-            <div
-              data-editor-strip
-              className={cn(
-                "flex min-h-11 items-center",
-                shown
-                  ? "px-4 @min-[13rem]/editor-title:hidden"
-                  : views.phone.parent
-                    ? "px-4 @min-[19rem]/editor-title:hidden"
-                    : "absolute end-4 top-2 @max-[19rem]/editor-title:static @max-[19rem]/editor-title:px-4"
-              )}
-            >
-              <SaveStatusIndicator isQuiet isCompact isHiddenWhenSaved />
-            </div>
+            {views.phone.showSaveStatus !== false && (
+              <div
+                data-editor-strip
+                className={cn(
+                  "flex min-h-11 items-center",
+                  shown
+                    ? "px-4 @min-[13rem]/editor-title:hidden"
+                    : views.phone.parent
+                      ? "px-4 @min-[19rem]/editor-title:hidden"
+                      : "absolute end-4 top-2 @max-[19rem]/editor-title:static @max-[19rem]/editor-title:px-4"
+                )}
+              >
+                <SaveStatusIndicator isQuiet isCompact isHiddenWhenSaved />
+              </div>
+            )}
           </div>
         </>
       ) : null}

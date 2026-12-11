@@ -102,17 +102,17 @@ describe("organisation skill detail", () => {
       })
     );
     show(<OrganizationSkillDetailPage skillId="skill-1" />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "ui_more_actions_for" }))[0]!);
     fireEvent.click(
-      await screen.findByRole("button", { name: "organization_skills_remove_action" })
+      (await screen.findAllByRole("menuitem", { name: "organization_skills_remove_action" }))[0]!
     );
     const dialog = screen.getByRole("alertdialog");
     const detach = within(dialog).getByRole("checkbox", {
       name: /organization_skills_remove_detach_label/
     }) as HTMLInputElement;
-    if (!detach.checked) fireEvent.click(detach);
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "organization_skills_remove_action" })
-    );
+    expect(detach.checked).toBe(false);
+    fireEvent.click(detach);
+    fireEvent.click(within(dialog).getByRole("button", { name: "skills_detach_known_and_remove" }));
     expect(
       await screen.findByText(
         /organization_skills_removed_detached_success.*organization_skills_removed_personal_chat_updated/
@@ -238,7 +238,7 @@ describe("organisation skill detail", () => {
       screen.getByLabelText("skills_instructions_label"),
       " Search the archive "
     );
-    fireEvent.click(screen.getByRole("button", { name: "save_changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "skills_save_version" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/v1/skills/organization/{skill_id}/revisions/", {
         params: { path: { skill_id: "skill-1" } },

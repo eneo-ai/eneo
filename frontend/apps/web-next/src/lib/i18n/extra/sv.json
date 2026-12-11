@@ -1942,5 +1942,21 @@
   "model_picker_level_org_now": "Organisationens nivå, nu {level}",
   "model_picker_level_model_own": "Modellens egen nivå",
   "model_picker_level_default_is": "Standard är {level}",
-  "model_reasoning_can": "Modellen kan resonera"
+  "model_reasoning_can": "Modellen kan resonera",
+  "organization_skills_manage_intro": "Skapa, granska och publicera organisationens skills.",
+  "organization_skills_remove_blocked_description": "Välj om även kopplingarna ska tas bort. Du kan också utesluta de skills som används.",
+  "organization_skills_remove_blocked_single_description": "Välj om även kopplingarna ska tas bort. Se vilka resurser som påverkas under skillens namn.",
+  "skills_availability_immediate": "Ändringen sparas direkt.",
+  "skills_availability_saved": "Tillgängligheten har sparats.",
+  "skills_catalogue_empty_hint": "Börja med ett utkast. Du kan publicera det när det är klart.",
+  "skills_changes_discarded": "Ändringarna ångrades.",
+  "skills_detach_and_remove": "{count, plural, one {Koppla loss och ta bort skillen} other {Koppla loss och ta bort # skills}}",
+  "skills_discard_text": "Ångra textändringar",
+  "skills_library_content_description": "Spara namn, beskrivning och instruktioner som en ny version.",
+  "skills_org_version_hint": "Spara en version här. Under Publicering väljer du vilken version organisationen kan använda.",
+  "skills_save_version": "Spara version",
+  "skills_section_bindings": "Kopplingar",
+  "skills_sections": "Skillens avsnitt",
+  "skills_version_saved": "Version {version} sparad.",
+  "skills_detach_known_and_remove": "Ta bort {count, plural, one {skillen} other {# skills}} och {bindings, plural, one {# koppling} other {# kopplingar}}"
 }

@@ -1,8 +1,9 @@
 import { useTranslations } from "use-intl";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import type { ReferenceCatalog } from "@eneo/skill-instructions";
 import { SkillInstructionEditor } from "./skill-instruction-editor";
-import { useEffect, useId, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import {
   FieldProblem,
   fieldProblemProps,
@@ -21,6 +22,8 @@ import {
   type SkillCreation
 } from "./skill-model";
 
+type Revision = SkillContent & { id: string; revision_number: number };
+
 type Props = {
   referenceCatalog?: ReferenceCatalog;
   referencePickerInline?: boolean;
@@ -34,8 +37,8 @@ type Props = {
     }
   | {
       mode: "revision";
-      onSubmit: (value: SkillContent) => Promise<void>;
-      initialValue: SkillContent;
+      onSubmit: (value: SkillContent) => Promise<Revision>;
+      initialValue: Revision;
       onDirtyChange?: (dirty: boolean) => void;
     }
 );
@@ -45,26 +48,42 @@ export function SkillForm(props: Props) {
   const onDirtyChange = props.onDirtyChange;
   const id = useId();
   const initial = props.mode === "revision" ? props.initialValue : null;
-  const [name, setName] = useState(initial?.display_name ?? "");
-  const [description, setDescription] = useState(initial?.description ?? "");
-  const [instructions, setInstructions] = useState(initial?.instructions ?? "");
-  const [slug, setSlug] = useState(deriveSkillSlug(initial?.display_name ?? ""));
-  const [slugCustomized, setSlugCustomized] = useState(false);
-  const [baseline, setBaseline] = useState({
-    name: initial?.display_name ?? "",
+  const announce = useAnnounce();
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const initialDraft = {
+    display_name: initial?.display_name ?? "",
     description: initial?.description ?? "",
     instructions: initial?.instructions ?? "",
     slug: deriveSkillSlug(initial?.display_name ?? "")
-  });
+  };
+  const [draft, setDraft] = useState(initialDraft);
+  const [baseline, setBaseline] = useState(initialDraft);
+  const [sourceId, setSourceId] = useState(initial?.id);
+  const [slugCustomized, setSlugCustomized] = useState(false);
+  const { display_name: name, description, instructions, slug } = draft;
+  const setInstructions = useCallback((instructions: string) => {
+    setDraft((current) => ({ ...current, instructions }));
+  }, []);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [receipt, setReceipt] = useState<{ id?: string; message: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const dirty =
-    name !== baseline.name ||
+    name !== baseline.display_name ||
     description !== baseline.description ||
     instructions !== baseline.instructions ||
     (props.mode === "create" && slug !== baseline.slug);
+
+  // Refresh the discard target when the server version changes. Keep an
+  // in-progress edit and preserve the focused control across that refresh.
+  if (initial?.id !== sourceId) {
+    setSourceId(initial?.id);
+    if (!dirty) setDraft(initialDraft);
+    if (receipt?.id !== initial?.id) setReceipt(null);
+    setBaseline(initialDraft);
+    setAttempted(false);
+    setError(null);
+  }
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
@@ -78,6 +97,12 @@ export function SkillForm(props: Props) {
     event.preventDefault();
     if (busy) return;
     setError(null);
+    if (props.mode === "revision" && !dirty) {
+      const message = t("form_nothing_to_save");
+      setReceipt({ id: props.initialValue.id, message });
+      announce(message);
+      return;
+    }
     const content = normalizedSkillContent({
       display_name: name,
       description,
@@ -99,20 +124,22 @@ export function SkillForm(props: Props) {
       setAttempted(true);
       setBusy(true);
       try {
-        if (props.mode === "create") await props.onSubmit({ ...content, slug: submittedSlug });
-        else await props.onSubmit(content);
-        setName(content.display_name);
-        setDescription(content.description);
-        setInstructions(content.instructions);
-        setSlug(submittedSlug);
-        setBaseline({
-          name: content.display_name,
-          description: content.description,
-          instructions: content.instructions,
-          slug: submittedSlug
-        });
+        let message;
+        let savedId: string | undefined;
+        if (props.mode === "create") {
+          await props.onSubmit({ ...content, slug: submittedSlug });
+          message = t("skills_form_saved_status");
+        } else {
+          const revision = await props.onSubmit(content);
+          savedId = revision.id;
+          message = t("skills_version_saved", { version: revision.revision_number });
+        }
+        const saved = { ...content, slug: submittedSlug };
+        setDraft(saved);
+        setBaseline(saved);
         setAttempted(false);
-        setSaved(true);
+        setReceipt({ id: savedId, message });
+        announce(message);
       } catch (cause) {
         setError(cause);
       } finally {
@@ -122,10 +149,12 @@ export function SkillForm(props: Props) {
   }
 
   function discard() {
-    setName(baseline.name);
-    setDescription(baseline.description);
-    setInstructions(baseline.instructions);
-    setSlug(baseline.slug);
+    if (busy) return;
+    saveButton.current?.focus();
+    setDraft(baseline);
+    setSlugCustomized(baseline.slug !== deriveSkillSlug(baseline.display_name));
+    setReceipt(null);
+    announce(t("skills_changes_discarded"));
     setAttempted(false);
     setError(null);
   }
@@ -138,10 +167,7 @@ export function SkillForm(props: Props) {
         noValidate
         aria-busy={busy}
       >
-        {/* The sticky footer (about 4 rem) must never cover focus (WCAG 2.4.11):
-          the fields keep 5 rem of bottom scroll margin, so Tab and focus()
-          scroll them into view above it. */}
-        <div className="flex flex-col gap-6 [&_*]:scroll-mb-20">
+        <div className="flex flex-col gap-6">
           <div className="space-y-2">
             <Label htmlFor={`${id}-name`}>{t("skills_display_name_label")}</Label>
             <Input
@@ -152,12 +178,17 @@ export function SkillForm(props: Props) {
               disabled={busy}
               {...fieldProblemProps(`${id}-name`, nameProblem)}
               onChange={(event) => {
-                setName(event.target.value);
-                if (props.mode === "create" && !slugCustomized)
-                  setSlug(deriveSkillSlug(event.target.value));
+                const display_name = event.target.value;
+                setDraft((current) => ({
+                  ...current,
+                  display_name,
+                  slug:
+                    props.mode === "create" && !slugCustomized
+                      ? deriveSkillSlug(display_name)
+                      : current.slug
+                }));
               }}
             />
-            <p className="text-muted-foreground text-xs">{t("skills_display_name_description")}</p>
             <FieldProblem id={`${id}-name`} problem={nameProblem} />
           </div>
           <div className="space-y-2">
@@ -169,10 +200,16 @@ export function SkillForm(props: Props) {
               maxLength={1024}
               required
               disabled={busy}
-              {...fieldProblemProps(`${id}-description`, descriptionProblem)}
-              onChange={(event) => setDescription(event.target.value)}
+              {...fieldProblemProps(
+                `${id}-description`,
+                descriptionProblem,
+                `${id}-description-hint`
+              )}
+              onChange={(event) => setDraft({ ...draft, description: event.target.value })}
             />
-            <p className="text-muted-foreground text-xs">{t("skills_description_description")}</p>
+            <p id={`${id}-description-hint`} className="text-muted-foreground text-xs">
+              {t("skills_description_description")}
+            </p>
             <FieldProblem id={`${id}-description`} problem={descriptionProblem} />
           </div>
           <div className="space-y-2">
@@ -224,7 +261,7 @@ export function SkillForm(props: Props) {
                   disabled={busy}
                   {...fieldProblemProps(`${id}-slug`, slugProblem)}
                   onChange={(event) => {
-                    setSlug(event.target.value);
+                    setDraft({ ...draft, slug: event.target.value });
                     setSlugCustomized(true);
                   }}
                 />
@@ -244,28 +281,35 @@ export function SkillForm(props: Props) {
             />
           )}
         </div>
-        {/* Not sticky on a short window (a phone held sideways leaves about 300 px): the bar
-            would cover a field that has the focus (2.4.11), and a fifth of the screen is its own. */}
-        <div className="bg-background sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t py-3 [@media(height<31.25rem)]:static">
-          <p className="text-muted-foreground text-sm" role="status">
-            {dirty ? t("skills_form_unsaved_status") : saved ? t("skills_form_saved_status") : ""}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t py-3">
+          <p className="text-muted-foreground text-sm">
+            {dirty ? t("skills_form_unsaved_status") : receipt?.message}
           </p>
-          <div className="flex gap-2">
+          <div className="flex min-w-0 flex-wrap gap-2">
             {dirty && (
-              <Button type="button" variant="outline" disabled={busy} onClick={discard}>
-                {t("discard_all_changes")}
+              <Button
+                type="button"
+                variant="outline"
+                aria-disabled={busy || undefined}
+                onClick={discard}
+              >
+                {t(props.mode === "revision" ? "skills_discard_text" : "discard_all_changes")}
               </Button>
             )}
             {/* Busy, it stays enabled so it keeps focus; submit() ignores a second press. */}
-            <Button type="submit" aria-busy={busy || undefined}>
+            <Button ref={saveButton} type="submit" aria-busy={busy || undefined}>
               {busy
                 ? t(props.mode === "create" ? "skills_creating" : "saving")
-                : t(props.mode === "create" ? "skills_create_action" : "save_changes")}
+                : t(props.mode === "create" ? "skills_create_action" : "skills_save_version")}
             </Button>
           </div>
         </div>
       </form>
-      <LeaveConfirmation active={dirty} onLeave={props.onLeave} />
+      <LeaveConfirmation
+        pathnameOnly={props.mode === "revision"}
+        active={dirty}
+        onLeave={props.onLeave}
+      />
     </>
   );
 }

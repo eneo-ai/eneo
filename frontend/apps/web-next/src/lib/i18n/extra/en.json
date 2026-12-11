@@ -1942,5 +1942,21 @@
   "model_picker_level_org_now": "The organisation's level, now {level}",
   "model_picker_level_model_own": "The model's own level",
   "model_picker_level_default_is": "Default is {level}",
-  "model_reasoning_can": "The model can reason"
+  "model_reasoning_can": "The model can reason",
+  "organization_skills_manage_intro": "Create, review and publish skills for your organisation.",
+  "organization_skills_remove_blocked_description": "Choose whether to remove the bindings as well, or exclude the skills that are in use.",
+  "organization_skills_remove_blocked_single_description": "Choose whether to remove the bindings as well. The usage counts appear under the skill name.",
+  "skills_availability_immediate": "Changes are saved immediately.",
+  "skills_availability_saved": "Availability saved.",
+  "skills_catalogue_empty_hint": "Start with a draft. You can publish it when it is ready.",
+  "skills_changes_discarded": "Changes discarded.",
+  "skills_detach_and_remove": "{count, plural, one {Detach and remove skill} other {Detach and remove # skills}}",
+  "skills_discard_text": "Discard text changes",
+  "skills_library_content_description": "Save the name, description and instructions as a new version.",
+  "skills_org_version_hint": "Save a version here. Under Publication, choose which version the organisation can use.",
+  "skills_save_version": "Save version",
+  "skills_section_bindings": "Bindings",
+  "skills_sections": "Skill sections",
+  "skills_version_saved": "Version {version} saved.",
+  "skills_detach_known_and_remove": "Remove {count, plural, one {skill} other {# skills}} and {bindings, plural, one {# binding} other {# bindings}}"
 }

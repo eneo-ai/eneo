@@ -187,14 +187,9 @@ export function OrganizationSkillPublication({
 
   return (
     <section className="space-y-4" aria-labelledby="organization-skill-publication-heading">
-      <div>
-        <h2 id="organization-skill-publication-heading" className="font-semibold">
-          {t("organization_skills_publication_heading")}
-        </h2>
-        <p className="text-muted-foreground mt-1 text-sm">
-          {t("organization_skills_publication_description")}
-        </p>
-      </div>
+      <h2 id="organization-skill-publication-heading" className="font-semibold">
+        {t("organization_skills_publication_heading")}
+      </h2>
       <Badge variant={status === "published" ? "secondary" : "outline"}>
         {t(`organization_skills_status_${status}`)}
       </Badge>
@@ -220,12 +215,6 @@ export function OrganizationSkillPublication({
           </dd>
         </div>
       </dl>
-      {status === "update_pending" && (
-        <Alert role="note">
-          <AlertTitle>{t("organization_skills_update_pending_title")}</AlertTitle>
-          <AlertDescription>{t("organization_skills_update_pending_description")}</AlertDescription>
-        </Alert>
-      )}
       <div className="flex flex-wrap gap-2">
         {canPublish && (
           <Button
@@ -263,18 +252,15 @@ export function OrganizationSkillPublication({
       {skill.published_revision_number !== null &&
         skill.published_revision_number !== skill.current_revision_number &&
         published.data && (
-          <div className="space-y-2 rounded-lg border p-4">
-            <h3 className="text-sm font-semibold">
+          <details className="space-y-2 rounded-lg border p-4">
+            <summary className="cursor-pointer text-sm font-medium">
               {t("organization_skills_approved_snapshot_heading")}
-            </h3>
-            <p className="text-muted-foreground text-sm">
-              {t("organization_skills_approved_snapshot_description")}
-            </p>
+            </summary>
             <p className="text-sm font-medium">{published.data.revision.display_name}</p>
-            <pre className="bg-muted/40 max-h-56 overflow-y-auto rounded-md p-3 font-mono text-xs whitespace-pre-wrap">
+            <pre className="bg-muted/40 rounded-md p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
               {published.data.revision.instructions}
             </pre>
-          </div>
+          </details>
         )}
       {rollout && (
         <div className="space-y-3 rounded-lg border p-4">

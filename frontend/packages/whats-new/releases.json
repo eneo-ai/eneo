@@ -189,6 +189,19 @@
           }
         },
         {
+          "id": "react-skill-editor-actions",
+          "type": "improved",
+          "area": "skills",
+          "title": {
+            "en": "Manage skill versions in the React beta",
+            "sv": "Hantera skillversioner i React-betan"
+          },
+          "body": {
+            "en": "Save a version in Content and publish it under Publication. To remove an organisation skill, open More actions and choose whether to detach resources that use it.",
+            "sv": "Spara en version under Innehåll och publicera den under Publicering. För att ta bort en organisationsskill öppnar du Fler åtgärder och väljer om resurser som använder den ska kopplas loss."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",

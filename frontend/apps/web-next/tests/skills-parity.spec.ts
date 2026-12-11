@@ -321,3 +321,37 @@ test("shows separate rollout reasons and resumes an app failure without replayin
     releaseFirst();
   }
 });
+
+test("keeps a skill draft across phone sections and focus on save after the revision changes", async ({
+  page
+}) => {
+  const skill = await createSkill(page);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto(`/spaces/organization/skills/${skill.id}`);
+  const content = page.getByRole("link", { name: "Innehåll", exact: true });
+  await content.click();
+  const field = page.getByRole("textbox", { name: "Namn", exact: true });
+  const edited = uniqueName("Redigerad skill");
+  await field.fill(edited);
+  const discard = page.getByRole("button", { name: "Ångra textändringar", exact: true });
+  const save = page.getByRole("button", { name: "Spara version", exact: true });
+  await discard.focus();
+  for (const button of [discard, save]) {
+    const rect = await button.boundingBox();
+    expect(rect).not.toBeNull();
+    expect(rect!.x).toBeGreaterThanOrEqual(0);
+    expect(rect!.x + rect!.width).toBeLessThanOrEqual(320);
+  }
+  await page.goBack();
+  await content.click();
+  await expect(field).toHaveValue(edited);
+  await save.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("form").getByText("Version 2 sparad.", { exact: true })).toBeVisible();
+  await expect(save).toBeFocused();
+  await field.fill("Tillfälligt namn");
+  await discard.focus();
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue(edited);
+  await expect(save).toBeFocused();
+});

@@ -125,6 +125,9 @@ describe("spaceRoute", () => {
     expect(spaceRoute(["apps", "p1", "widget"])).not.toEqual({ kind: "editor" });
     // Only the editor itself: an app's run page and results keep the frame.
     expect(spaceRoute(["apps", "p1", "results", "r1"])).toMatchObject({ kind: "page" });
+    expect(spaceRoute(["skills", "s1"], true)).toEqual({ kind: "editor" });
+    expect(spaceRoute(["skills", "new"], true)).toMatchObject({ kind: "page" });
+    expect(spaceRoute(["skills", "s1"])).toMatchObject({ kind: "page" });
     expect(spaceRoute(["skills", "s1", "edit"])).toMatchObject({ kind: "page", section: "skills" });
   });
 });
