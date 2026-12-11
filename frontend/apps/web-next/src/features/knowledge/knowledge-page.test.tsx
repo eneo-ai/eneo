@@ -167,18 +167,22 @@ describe("KnowledgePage", () => {
         .getAllByRole("link")
         .map((link) => link.textContent);
 
+    // A sort button is named by its column; the column header says the direction.
+    const column = (name: string) => screen.getByRole("columnheader", { name });
+    const sortBy = (name: string) =>
+      fireEvent.click(within(column(name)).getByRole("button", { name }));
+
     // Name, ascending, in Swedish order (Ä after Z).
     expect(names()).toEqual(["Avtal", "Budget", "Ärenden"]);
-    expect(
-      screen.getByRole("button", { name: "Sortera efter Namn, sorterat stigande" })
-    ).toBeTruthy();
+    expect(column("Namn").getAttribute("aria-sort")).toBe("ascending");
 
-    fireEvent.click(screen.getByRole("button", { name: "Sortera efter Innehåll" }));
+    sortBy("Innehåll");
     expect(names()).toEqual(["Avtal", "Budget", "Ärenden"]);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Sortera efter Innehåll, sorterat stigande" })
-    );
+    expect(column("Innehåll").getAttribute("aria-sort")).toBe("ascending");
+    expect(column("Namn").getAttribute("aria-sort")).toBeNull();
+    sortBy("Innehåll");
     expect(names()).toEqual(["Ärenden", "Budget", "Avtal"]);
+    expect(column("Innehåll").getAttribute("aria-sort")).toBe("descending");
   });
 
   it("shows website crawl states as status dots with text", async () => {
@@ -301,7 +305,7 @@ describe("KnowledgePage", () => {
     expect(sources()).toEqual(["Byggnad"]);
     fireEvent.click(screen.getByRole("radio", { name: "Alla 3" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Sortera efter Status" }));
+    fireEvent.click(within(table).getByRole("button", { name: "Status" }));
     expect(sources()[0]).toBe("Byggnad");
   });
 
@@ -363,7 +367,7 @@ describe("KnowledgePage", () => {
       "integrations"
     );
     const table = screen.getByRole("table", { name: "Integrationer" });
-    fireEvent.click(within(table).getByRole("button", { name: "Sortera efter Uppdaterad" }));
+    fireEvent.click(within(table).getByRole("button", { name: "Uppdaterad" }));
     const sources = within(table)
       .getAllByRole("row")
       .slice(1)
@@ -572,7 +576,7 @@ describe("KnowledgePage", () => {
     const table = screen.getByRole("table", { name: "Integrationer" });
     await within(table).findByText("Uppdateras nu");
 
-    fireEvent.click(within(table).getByRole("button", { name: "Sortera efter Uppdaterad" }));
+    fireEvent.click(within(table).getByRole("button", { name: "Uppdaterad" }));
     const sources = within(table)
       .getAllByRole("row")
       .slice(1)

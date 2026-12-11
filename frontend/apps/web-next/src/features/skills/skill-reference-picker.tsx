@@ -2,10 +2,10 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Item } from "@astryxdesign/core/Item";
 import { Badge } from "@astryxdesign/core/Badge";
 import { ArrowLeft, ChevronRight, FileText, Plug } from "lucide-react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { CAPABILITIES, getCapability } from "@/features/capabilities/capabilities";
 import { SKILL_CATALOG_PAGE_SIZE } from "./skill-binding-catalog";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { useAnnounce, useListFocus } from "@astryxdesign/core/hooks";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {

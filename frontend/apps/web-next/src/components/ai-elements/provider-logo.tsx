@@ -84,6 +84,34 @@ const ALIASES: Record<string, string> = {
   bedrock_converse: "bedrock"
 };
 
+/** Makers whose models are often served through someone else's endpoint, by a word in the model's name. */
+const MAKER_BY_NAME: [RegExp, string][] = [
+  [/claude/, "anthropic"],
+  [/gemini|gemma/, "gemini"],
+  [/llama/, "meta_llama"],
+  [/mistral|mixtral|codestral|magistral|pixtral|devstral|ministral/, "mistral"],
+  [/qwen/, "qwen"],
+  [/deepseek/, "deepseek"],
+  [/grok/, "xai"],
+  [/(^|\/)(gpt-|chatgpt|o[1-9](-|$))/, "openai"]
+];
+
+/**
+ * Whose logo stands for a model: its maker's. A model served through another
+ * party's endpoint (an OpenAI-compatible server, a cloud host) has that party
+ * as its provider type, so a maker the administrator has not named is read
+ * from the model's own name before the host's logo is shown.
+ */
+export function modelLogoProvider(
+  model:
+    { name?: string | null; org?: string | null; provider_type?: string | null } | null | undefined
+): string | null | undefined {
+  if (!model) return undefined;
+  if (model.org?.trim()) return model.org;
+  const name = model.name?.toLowerCase() ?? "";
+  return MAKER_BY_NAME.find(([pattern]) => pattern.test(name))?.[1] ?? model.provider_type;
+}
+
 function resolveLogo(provider: string | null | undefined): string | undefined {
   if (!provider) return undefined;
   let key = provider.toLowerCase().trim().replace(/\s+/g, "_");

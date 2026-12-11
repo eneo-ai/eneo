@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeQueryClient } from "@/lib/api/query";
 import { router } from "@/test/navigation";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import { awaitPartnerUpdates, hasPendingPartnerUpdates } from "@/features/chat/partner-updates";
 import { SpaceChat } from "@/features/spaces/chat/space-chat.client";
 
@@ -307,9 +308,10 @@ describe("SpaceChat", () => {
     Object.assign(route.space, personalSpace);
     renderRoute("/spaces/personal/chat");
 
-    // One control for both: the level has no button of its own.
-    fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
-    const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
+    // The level has a pill and a menu of its own, beside the model's.
+    await screen.findByRole("button", { name: "Chattmodell: GPT-5" });
+    fireEvent.click(screen.getByRole("button", { name: /^Resonemangsnivå: / }));
+    const panel = await screen.findByRole("dialog", { name: "Resonemangsnivå" });
     const levels = within(panel).getByRole("radiogroup", { name: "Resonemangsnivå" });
     fireEvent.click(within(levels).getByRole("radio", { name: "Hög" }));
 
@@ -328,27 +330,34 @@ describe("SpaceChat", () => {
         { ...reasoningModel, id: "model-2", name: "o4", nickname: "O4" }
       ]
     });
-    renderRoute("/spaces/personal/chat");
+    // A phone's sheet holds the models and the levels, and stays open between choices.
+    setViewport("phone");
+    try {
+      renderRoute("/spaces/personal/chat");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
-    const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
-    fireEvent.click(within(panel).getByRole("radio", { name: /O4/ }));
-    fireEvent.click(within(panel).getByRole("radio", { name: "Hög" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
+      const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
+      fireEvent.click(within(panel).getByRole("radio", { name: /O4/ }));
+      fireEvent.click(within(panel).getByRole("radio", { name: "Hög" }));
 
-    const saves = () => api.POST.mock.calls.filter(([path]) => path === "/api/v1/assistants/{id}/");
-    await waitFor(() => expect(saves()).toHaveLength(1));
-    expect(saves()).toEqual([
-      [
-        "/api/v1/assistants/{id}/",
-        {
-          params: { path: { id: "assistant-1" } },
-          body: {
-            completion_model: { id: "model-2" },
-            completion_model_kwargs: { reasoning_effort: "high" }
+      const saves = () =>
+        api.POST.mock.calls.filter(([path]) => path === "/api/v1/assistants/{id}/");
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      expect(saves()).toEqual([
+        [
+          "/api/v1/assistants/{id}/",
+          {
+            params: { path: { id: "assistant-1" } },
+            body: {
+              completion_model: { id: "model-2" },
+              completion_model_kwargs: { reasoning_effort: "high" }
+            }
           }
-        }
-      ]
-    ]);
+        ]
+      ]);
+    } finally {
+      setViewport("desktop");
+    }
   });
 
   it("holds the save queue, and so a question sent meanwhile, until a picked model is saved", async () => {
@@ -394,7 +403,7 @@ describe("SpaceChat", () => {
     expect(within(composer).getByRole("button", { name: /^Skills/ })).toBe(skills);
   });
 
-  it("shows no reasoning picker when the policy keeps the level fixed", async () => {
+  it("offers no reasoning level when the policy keeps the level fixed", async () => {
     Object.assign(route.space, personalSpace, {
       default_assistant: {
         ...personalSpace.default_assistant,
@@ -405,8 +414,11 @@ describe("SpaceChat", () => {
       }
     });
     renderRoute("/spaces/personal/chat");
-    fireEvent.click(await screen.findByRole("button", { name: /^Chattmodell: GPT-5/ }));
-    await screen.findByRole("option", { name: /GPT-5/ });
+    fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
+    const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
+    expect(within(panel).getByRole("radio", { name: /GPT-5/, checked: true })).toBeTruthy();
+    // Neither a pill nor a list for the level.
+    expect(screen.queryByRole("button", { name: /^Resonemangsnivå/ })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Resonemangsnivå" })).toBeNull();
   });
 

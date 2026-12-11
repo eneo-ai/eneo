@@ -85,10 +85,12 @@ export function DesktopSideNav({
   const variant: NavVariant = kind === "admin" ? "admin" : "main";
   const { collapsed, chosen } = rail;
 
-  // The width collapsing or expanding the nav removes whole sections. If the
-  // focused link was one of them, focus goes to the toggle, which stays; focus
-  // anywhere else is left alone. Read while the focused element is still in
-  // the page, before this render commits.
+  // The width collapsing or expanding the nav replaces whole sections. Astryx
+  // moves the focus a collapse loses to the nearest row the rail keeps (the
+  // toggle here is not its SideNavCollapseButton, the only one it would pick);
+  // it leaves an expansion alone. Focus still lost goes to the toggle, which
+  // stays; focus anywhere else is left alone. Read while the focused element
+  // is still in the page, before this render commits.
   const rescueFocus = useFocusRescue();
   const [shown, setShown] = useState({ collapsed, focusInNav: false });
   if (shown.collapsed !== collapsed) {

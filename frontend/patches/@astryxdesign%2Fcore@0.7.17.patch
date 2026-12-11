@@ -1,8 +1,8 @@
 diff --git a/dist/CommandPalette/CommandPaletteItem.js b/dist/CommandPalette/CommandPaletteItem.js
-index 7a953f718ccf3c24611a459441e4f22ef495b115..18f733c2c1512bd649774f3fe83da9a7b907ebe5 100644
+index 861bd9aba0826b5dfc86f8e6a32bb2ced3fd69b2..b0b92c78a40ddc1bd7292ab630946370f68cc546 100644
 --- a/dist/CommandPalette/CommandPaletteItem.js
 +++ b/dist/CommandPalette/CommandPaletteItem.js
-@@ -142,7 +142,10 @@ export function CommandPaletteItem({
+@@ -145,7 +145,10 @@ export function CommandPaletteItem({
      ...props,
      id: ctx && itemIndex >= 0 ? ctx.getItemId(itemIndex) : idProp,
      role: "option",
@@ -15,10 +15,10 @@ index 7a953f718ccf3c24611a459441e4f22ef495b115..18f733c2c1512bd649774f3fe83da9a7
      "data-value": value,
      ...pressable,
 diff --git a/dist/Layer/layerSlideRules.js b/dist/Layer/layerSlideRules.js
-index 110ea7ed876817c29125c30017f552ac185f2209..a12c0b5d7d6a5c4fd209219cf42e10facc5af77a 100644
+index ccb45e75c47e9b754f151f026c792b830db64a82..0d7e5229c3edd37285a6ee2933f4a624656203d8 100644
 --- a/dist/Layer/layerSlideRules.js
 +++ b/dist/Layer/layerSlideRules.js
-@@ -225,6 +225,15 @@ export function ensureSlideRules(doc) {
+@@ -213,6 +213,15 @@ export function ensureSlideRules(doc) {
    }
    const style = doc.createElement('style');
    style.id = SLIDE_RULES_ID;
@@ -36,10 +36,10 @@ index 110ea7ed876817c29125c30017f552ac185f2209..a12c0b5d7d6a5c4fd209219cf42e10fa
  }
 \ No newline at end of file
 diff --git a/src/CommandPalette/CommandPaletteItem.tsx b/src/CommandPalette/CommandPaletteItem.tsx
-index cac88d5d83a1e56e77899ca9cd49d11624a24b23..4adee6b0be5688f5f7f627c255b67d2f796a236d 100644
+index 7afe8def723f6658ca52701e20ccf5dd8ab184df..aab710eb4c69c209099ab745c83e1c49876655f4 100644
 --- a/src/CommandPalette/CommandPaletteItem.tsx
 +++ b/src/CommandPalette/CommandPaletteItem.tsx
-@@ -194,7 +194,10 @@ export function CommandPaletteItem({
+@@ -196,7 +196,10 @@ export function CommandPaletteItem({
        {...props}
        id={ctx && itemIndex >= 0 ? ctx.getItemId(itemIndex) : idProp}
        role="option"
@@ -52,10 +52,10 @@ index cac88d5d83a1e56e77899ca9cd49d11624a24b23..4adee6b0be5688f5f7f627c255b67d2f
        data-value={value}
        {...pressable}
 diff --git a/src/Layer/layerSlideRules.ts b/src/Layer/layerSlideRules.ts
-index 7b7d0c20989cd056c30757c6497d01d83201307d..bbbf186b36045c89d35954b79ecf9e1b470005fe 100644
+index 017dd4d1892de175dc7e29c518e7da8242c37f18..6895b519d48f05e7a869efdd8fb1ad8d831abfa2 100644
 --- a/src/Layer/layerSlideRules.ts
 +++ b/src/Layer/layerSlideRules.ts
-@@ -277,6 +277,17 @@ export function ensureSlideRules(doc: Document): void {
+@@ -254,6 +254,17 @@ export function ensureSlideRules(doc: Document): void {
    }
    const style = doc.createElement('style');
    style.id = SLIDE_RULES_ID;

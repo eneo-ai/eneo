@@ -8,13 +8,28 @@ behavior.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
-from typing import Literal
+from collections.abc import Mapping, Sequence
+from typing import Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError
 
 logger = logging.getLogger(__name__)
+
+ReasoningEffortLevel = Literal[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max"
+]
+
+# Least to most effort: the order a model's levels are stored and listed in.
+REASONING_EFFORT_LEVELS: tuple[ReasoningEffortLevel, ...] = (
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
 
 
 class ModelKwargCapability(BaseModel):
@@ -24,6 +39,8 @@ class ModelKwargCapability(BaseModel):
     maximum: float | None = None
     step: float | None = None
     options: list[str] | None = None
+    # Set by an administrator instead of discovered: a refreshed snapshot keeps it.
+    manual: bool = False
 
     def accepts(self, value: object | None) -> bool:
         """Whether a typed model-setting value is allowed by this capability."""
@@ -68,12 +85,37 @@ def _reasoning_effort_select() -> ModelKwargCapability:
     )
 
 
+def order_reasoning_effort_levels(options: Sequence[str]) -> list[str]:
+    """Order levels from least to most effort, each once.
+
+    A level this module has no name for comes after the named ones, in the
+    order it was given: there is nothing to rank it by.
+    """
+    given = list(dict.fromkeys(options))
+    named = [level for level in REASONING_EFFORT_LEVELS if level in given]
+    return named + [level for level in given if level not in named]
+
+
 def reasoning_effort_options_from_model_info(
     model_info: Mapping[str, object],
 ) -> list[str]:
     """Project LiteLLM reasoning levels, using its standard levels as fallback."""
     if model_info.get("supports_reasoning") is not True:
         return []
+
+    # The registry's own list of a model's levels says more than the flags,
+    # which cannot leave out `medium` or `high`. It is taken as written, so a
+    # level LiteLLM adds reaches the model without a change here. An empty
+    # list is left to the flags: it does not say why no level is listed.
+    listed = model_info.get("reasoning_effort_levels")
+    if isinstance(listed, list):
+        levels = [
+            level
+            for level in cast("list[object]", listed)
+            if isinstance(level, str) and level
+        ]
+        if levels:
+            return order_reasoning_effort_levels(levels)
 
     options: list[str] = []
     if model_info.get("supports_none_reasoning_effort") is True:
@@ -197,6 +239,44 @@ def snapshot_supported_model_kwargs(
             update={"reasoning_effort": _reasoning_effort_select()}
         )
     return snapshot
+
+
+def manual_reasoning_effort_options(
+    model_kwargs_capabilities: object | None,
+) -> list[str] | None:
+    """The levels an administrator set by hand; None when they are discovered."""
+    snapshot = coerce_model_kwargs_capabilities(
+        model_kwargs_capabilities,
+        completion_model_id=None,
+        tenant_id=None,
+    )
+    if snapshot is None or not snapshot.reasoning_effort.manual:
+        return None
+    return list(snapshot.reasoning_effort.options or [])
+
+
+def with_manual_reasoning_effort_options(
+    snapshot: SupportedModelKwargs,
+    options: Sequence[str],
+) -> SupportedModelKwargs:
+    """Replace a snapshot's discovered reasoning levels with an administrator's.
+
+    An empty list is a choice too: the model reasons but takes no level, so no
+    level is offered and none is sent.
+    """
+    ordered: list[str] = [
+        level for level in REASONING_EFFORT_LEVELS if level in options
+    ]
+    return snapshot.model_copy(
+        update={
+            "reasoning_effort": ModelKwargCapability(
+                supported=bool(ordered),
+                control="select" if ordered else None,
+                options=ordered,
+                manual=True,
+            )
+        }
+    )
 
 
 def _apply_model_capability_flags(
