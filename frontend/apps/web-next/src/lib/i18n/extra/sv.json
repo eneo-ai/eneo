@@ -1095,6 +1095,7 @@
   "npm_servers": "NPM-servrar:",
   "npm_servers_description": "Node.js-paket som körs lokalt",
   "of": "av",
+  "oidc_correlation_hint": "Referens-ID för support",
   "oidc_manual_fallback": "Du kan också logga in med användarnamn och lösenord nedan.",
   "onedrive_source_group": "OneDrive-källa: {source}",
   "open_folder": "Öppna mapp",
