@@ -150,7 +150,7 @@ describe("ModelSelector", () => {
         })
     );
     const { rerender } = renderInApp(
-      <ModelSelector models={MODELS} selectedId="gpt-4o" onSelect={onSelect} size="sm" />
+      <ModelSelector models={MODELS} selectedId="gpt-4o" onSelect={onSelect} />
     );
     fireEvent.click(trigger());
     fireEvent.click(await screen.findByRole("option", { name: /Claude Sonnet 4/ }));
@@ -160,7 +160,7 @@ describe("ModelSelector", () => {
     expect(button.getAttribute("aria-busy")).toBe("true");
     expect((button as HTMLButtonElement).disabled).toBe(false);
 
-    rerender(<ModelSelector models={MODELS} selectedId="sonnet" onSelect={onSelect} size="sm" />);
+    rerender(<ModelSelector models={MODELS} selectedId="sonnet" onSelect={onSelect} />);
     await act(async () => finishSave());
     expect(button.getAttribute("aria-busy")).toBeNull();
     expect(screen.getByRole("button", { name: "Chattmodell Claude Sonnet 4" })).toBe(button);
@@ -203,12 +203,11 @@ describe("ModelSelector", () => {
   });
 
   it("gives the caller's classes to the trigger, open or pinned by the policy", () => {
-    const { unmount } = renderSelector({ size: "sm", className: "caller-trigger" });
+    const { unmount } = renderSelector({ className: "caller-trigger" });
     expect(trigger().closest(".caller-trigger")).not.toBeNull();
     unmount();
 
     renderSelector({
-      size: "sm",
       className: "caller-trigger",
       locked: { id: "gpt-4o", name: "gpt-4o", nickname: "GPT-4o", org: "OpenAI" }
     });
@@ -217,20 +216,11 @@ describe("ModelSelector", () => {
     ).not.toBeNull();
   });
 
-  it("keeps the model in the compact trigger's name where a phone shows only the logo", () => {
-    renderSelector({ size: "sm" });
-    // jsdom loads no stylesheet, so the class is the evidence: text that is
-    // `hidden` leaves the accessibility tree, and the trigger's name with it.
-    const name = within(trigger()).getByText("GPT-4o");
-    expect(name.className).toContain("max-sm:sr-only");
-    expect(name.className).not.toMatch(/(^|[\s:])hidden(\s|$)/);
-  });
-
   it("is a 44 px target on touch, and its rows are too", async () => {
     setViewport("phone");
-    renderSelector({ size: "sm" });
+    renderSelector();
     // An Astryx element size, which the theme makes 44 px on a coarse pointer.
-    expect(trigger().closest("[data-size]")?.getAttribute("data-size")).toBe("md");
+    expect(trigger().closest("[data-size]")?.getAttribute("data-size")).toBe("lg");
     fireEvent.click(trigger());
 
     // On a phone the list opens as a bottom sheet named by the field.

@@ -293,6 +293,10 @@
     @slot;
   }
 }
+/* The composer's footer holds three panel pills or more beside the model's (Kunskap, Verktyg,
+   Skills): with a reasoning level spelled out too, the row broke into two in a 680 px chat.
+   Astryx renders a panel's popover beside its pill, so the popovers are what is counted. */
+@custom-variant composer-crowded (.group\/composer:has([data-composer-tools] > [popover] ~ [popover] ~ [popover]) &);
 /* Not a phone's layout, exactly: a media list cannot be negated, so `not-phone:` emits nothing. */
 @custom-variant wide {
   @media (width >= 64rem),

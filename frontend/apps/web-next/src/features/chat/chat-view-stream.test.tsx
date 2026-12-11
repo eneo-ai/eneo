@@ -521,10 +521,10 @@ describe("ChatView streaming an answer", () => {
         try {
           renderInApp(<SavedChat saves={queued} />);
           await chooseModelThenAsk();
-          fireEvent.click(pill());
-          const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
+          // The level has a pill and a menu of its own; a choice closes it and is saved.
+          fireEvent.click(screen.getByRole("button", { name: /^Resonemangsnivå: / }));
+          const panel = await screen.findByRole("dialog", { name: "Resonemangsnivå" });
           fireEvent.click(within(panel).getByRole("radio", { name: "Medel" }));
-          fireEvent.keyDown(panel, { key: "Escape" });
 
           await act(async () => {
             if (outcome === "lands") first.land();

@@ -32,6 +32,14 @@ import {
   NO_SUGGESTIONS_PROVIDERS,
   staticCatalogModels
 } from "./model-catalog";
+import { reasoningEffortLabel } from "@/features/chat/reasoning-effort";
+import {
+  namedReasoningLevels,
+  NO_STORED_REASONING_LEVELS,
+  ReasoningLevelList,
+  reasoningLevelsPatch,
+  type ReasoningLevel
+} from "./reasoning-levels";
 import { providerCapabilitiesQueryOptions } from "./model-providers";
 import { useModelTypeLabel } from "./model-type-label";
 import {
@@ -187,6 +195,10 @@ export function ModelCatalogStep({
   const loading = liveQuery.isLoading || capsQuery.isLoading || modelsQuery.isLoading;
 
   const [selected, setSelected] = useState<Map<string, CatalogModel>>(new Map());
+  /** What was known of each model added by id, before anything was typed in for it. */
+  const [manualSources, setManualSources] = useState<Map<string, CatalogModel>>(new Map());
+  /** The reasoning levels set by hand, for the models that have any. */
+  const [ownLevels, setOwnLevels] = useState<Map<string, ReasoningLevel[]>>(new Map());
   const [search, setSearch] = useState("");
   const [manualName, setManualName] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
@@ -255,6 +267,34 @@ export function ModelCatalogStep({
     resetOutcome();
   }
 
+  function setReasoning(name: string, on: boolean) {
+    setSelected((previous) => {
+      const model = previous.get(name);
+      if (!model) return previous;
+      return new Map(previous).set(name, { ...model, supports_reasoning: on });
+    });
+  }
+
+  /** What Eneo gives the model when its levels are not set by hand. */
+  function levelsLeftToEneo(model: CatalogModel) {
+    const known = namedReasoningLevels(model.reasoning_effort_options);
+    return known.length > 0
+      ? t("model_reasoning_levels_auto_now", {
+          levels: known.map((level) => reasoningEffortLabel(level, t)).join(", ")
+        })
+      : t("model_reasoning_levels_auto");
+  }
+
+  /** `null` leaves the model's levels to Eneo. */
+  function setOwnLevelsFor(name: string, levels: ReasoningLevel[] | null) {
+    setOwnLevels((previous) => {
+      const next = new Map(previous);
+      if (levels) next.set(name, levels);
+      else next.delete(name);
+      return next;
+    });
+  }
+
   async function addManual() {
     const name = manualName.trim();
     if (!name || manualBusy) return;
@@ -268,7 +308,9 @@ export function ModelCatalogStep({
       setManualBusy(true);
       const defaults = await getModelDefaults(browserApi, name, providerType);
       setManualBusy(false);
-      model = { ...(defaults ?? NO_CAPABILITIES), name };
+      const source = { ...(defaults ?? NO_CAPABILITIES), name };
+      model = source;
+      setManualSources((previous) => new Map(previous).set(name, source));
     }
     const next = new Map(selected).set(name, model);
     setSelected(next);
@@ -280,6 +322,17 @@ export function ModelCatalogStep({
 
   const selectedModels = useMemo(() => [...selected.values()], [selected]);
   const needsLimits = selectedModels.filter((model) => missingTokenLimits(model, mode));
+  // Judged by what was known when the model was picked: the limits typed in must
+  // not take its fields away.
+  const lackedLimits = (model: CatalogModel) =>
+    missingTokenLimits(
+      manualSources.get(model.name) ?? catalog.find((item) => item.name === model.name) ?? model,
+      mode
+    );
+  // A model that reasons has levels to set, whatever else is known of it.
+  const ownDetailModels = selectedModels.filter(
+    (model) => lackedLimits(model) || (mode === "completion" && model.supports_reasoning)
+  );
   const selectedClassification =
     classificationId === NO_CLASSIFICATION ? null : { id: classificationId };
 
@@ -371,6 +424,12 @@ export function ModelCatalogStep({
             max_output_tokens: model.max_output_tokens ?? 0,
             vision: model.supports_vision,
             reasoning: model.supports_reasoning,
+            ...reasoningLevelsPatch({
+              reasoning: model.supports_reasoning,
+              own: ownLevels.has(model.name),
+              levels: ownLevels.get(model.name) ?? [],
+              stored: NO_STORED_REASONING_LEVELS
+            }),
             supports_tool_calling: model.supports_function_calling,
             hosting,
             family: providerType,
@@ -649,31 +708,63 @@ export function ModelCatalogStep({
         </Button>
       </div>
 
-      {needsLimits.map((model) => (
+      {ownDetailModels.map((model) => (
         <fieldset key={model.name} className="flex min-w-0 flex-col gap-3">
           <legend className="text-ax-text mb-1 text-sm font-semibold">
             {model.display_name ?? model.name}
           </legend>
-          <Text type="supporting">{t("provider_form_token_limits_description")}</Text>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {(["max_input_tokens", "max_output_tokens"] as const).map((key) => (
-              <NumberInput
-                key={key}
-                ref={focus.ref(`${model.name}:${key}`)}
-                label={t(key)}
-                value={model[key] ?? null}
-                onChange={(value) => setTokenLimit(model.name, key, value)}
-                isRequired
-                isIntegerOnly
-                min={1}
-                status={
-                  submitted && !(model[key] ?? 0)
-                    ? { type: "error", message: t("provider_form_token_limit_required") }
-                    : undefined
+          {lackedLimits(model) && (
+            <>
+              <Text type="supporting">{t("provider_form_token_limits_description")}</Text>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(["max_input_tokens", "max_output_tokens"] as const).map((key) => (
+                  <NumberInput
+                    key={key}
+                    ref={focus.ref(`${model.name}:${key}`)}
+                    label={t(key)}
+                    value={model[key] ?? null}
+                    onChange={(value) => setTokenLimit(model.name, key, value)}
+                    isRequired
+                    isIntegerOnly
+                    min={1}
+                    status={
+                      submitted && !(model[key] ?? 0)
+                        ? { type: "error", message: t("provider_form_token_limit_required") }
+                        : undefined
+                    }
+                  />
+                ))}
+              </div>
+              <CheckboxInput
+                label={t("model_reasoning_can")}
+                value={model.supports_reasoning}
+                onChange={(on) => setReasoning(model.name, on)}
+              />
+            </>
+          )}
+          {model.supports_reasoning && (
+            <>
+              <CheckboxInput
+                label={t("model_reasoning_levels_own")}
+                description={ownLevels.has(model.name) ? undefined : levelsLeftToEneo(model)}
+                value={ownLevels.has(model.name)}
+                // Ticked from the start with the levels the registry lists for
+                // the model, and none for a model it lists none of.
+                onChange={(on) =>
+                  setOwnLevelsFor(
+                    model.name,
+                    on ? namedReasoningLevels(model.reasoning_effort_options) : null
+                  )
                 }
               />
-            ))}
-          </div>
+              {ownLevels.has(model.name) && (
+                <ReasoningLevelList
+                  value={ownLevels.get(model.name) ?? []}
+                  onChange={(levels) => setOwnLevelsFor(model.name, levels)}
+                />
+              )}
+            </>
+          )}
         </fieldset>
       ))}
 

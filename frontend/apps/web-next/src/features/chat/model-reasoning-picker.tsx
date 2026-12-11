@@ -1,40 +1,47 @@
-import { useAnnounce } from "@astryxdesign/core/hooks";
 import { IconButton } from "@astryxdesign/core/IconButton";
-import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
-import { ChevronDown, Lock, Search, X } from "lucide-react";
+import { ChevronDown, Lock, X } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { KEYBOARD } from "@/components/astryx/keyboard-hints";
-import { TextInput } from "@/components/astryx/text-input";
 import {
-  modelFacts,
-  modelName,
-  vendorLabel,
-  type ModelRef
-} from "@/components/ai-elements/model-selector";
-import { ProviderLogo } from "@/components/ai-elements/provider-logo";
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode
+} from "react";
+import { modelName, type ModelRef } from "@/components/ai-elements/model-selector";
+import { ProviderLogo, modelLogoProvider } from "@/components/ai-elements/provider-logo";
 import { sortModels } from "@/features/ai-models/sort-models";
 import type { Schema } from "@/lib/api/models";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { cn } from "@/lib/utils";
 import { ComposerPanel, useFitAbove, type ComposerPanelSurface } from "./composer-panel";
+import { ModelInfo, ModelInfoCard, ModelInfoSheet } from "./model-info";
+import { ModelList, SEARCH_FROM } from "./model-list";
 import { queuePartnerUpdate } from "./partner-updates";
 import {
   effectiveReasoningEffort,
   reasoningEffortLabel,
+  reasoningNeedleAngle,
   reasoningEffortOptions
 } from "./reasoning-effort";
+import { ReasoningGauge } from "./reasoning-gauge";
+import { ReasoningLevelChoice } from "./reasoning-level-choice";
 
 type CompletionModel = Schema<"CompletionModelPublic">;
 
-const DEFAULT_LEVEL = "default";
 /**
- * Arrow keys move a radio group's choice one row at a time, so a choice is
- * saved once it has rested this long, or when the panel closes: walking down
- * the list saves the model the person stops on, not each one passed.
+ * A choice is saved once it has rested this long, or when its panel closes. A
+ * phone's sheet holds the models and the levels and stays open: a model and a
+ * level chosen one after the other there go in one update.
  */
 const SAVE_DELAY_MS = 300;
-/** A list this short is read at a glance: the search comes with more models than this. */
-const SEARCH_FROM = 8;
+/** The popover's width: the model menu, and with a model's details open beside it. */
+const MODEL_MENU_WIDTH = 288;
+const MODEL_INFO_WIDTH = 272;
+const LEVEL_MENU_WIDTH = 232;
 
 /** The model and the level as one choice; the level is null for the organisation's default. */
 type Choice = { modelId: string | null; level: string | null };
@@ -179,35 +186,6 @@ function useRestedChoice(
   };
 }
 
-/** The models whose name or provider holds the search. */
-function matching(models: CompletionModel[], search: string): CompletionModel[] {
-  const needle = search.trim().toLowerCase();
-  if (!needle) return models;
-  return models.filter((item) =>
-    [modelName(item), item.name, vendorLabel(item, "")].some((text) =>
-      text.toLowerCase().includes(needle)
-    )
-  );
-}
-
-/**
- * Scrolls the chosen model into the list's view as the panel opens: with a
- * long list it is often below the edge. A frame later, once the panel is shown
- * and has its height. Attached only while the panel is open, so it runs on
- * each opening: a phone's sheet keeps its list mounted, and scrolled, while closed.
- */
-function bringChosenIntoView(list: HTMLDivElement | null) {
-  if (!list) return;
-  const frame = requestAnimationFrame(() => {
-    // The row, not its radio: a description that wraps comes into view clear of the fade too.
-    list
-      .querySelector('input[type="radio"]:checked')
-      ?.closest(".astryx-radio-list-item")
-      ?.scrollIntoView({ block: "nearest" });
-  });
-  return () => cancelAnimationFrame(frame);
-}
-
 export type ModelReasoningPickerProps = {
   /** The assistant the choice is saved on: a choice still saving is kept per assistant. */
   assistantId: string;
@@ -217,6 +195,8 @@ export type ModelReasoningPickerProps = {
   locked?: ModelRef | null;
   /** When false, input/output prices are hidden (org-controlled). */
   showPricing?: boolean;
+  /** Whether the governance policy lets people choose the reasoning level. */
+  levelConfigurable?: boolean;
   /** The reasoning level stored on the assistant, if any. */
   storedLevel: string | null;
   /** The organisation policy's default level, if any. */
@@ -229,15 +209,16 @@ export type ModelReasoningPickerProps = {
 };
 
 /**
- * The personal chat composer's model picker where people may also choose the
- * reasoning level: one trigger for both, so the level costs the footer no
- * button of its own. The trigger shows the model, and the level only when the
- * account has one of its own. Its panel (a bottom sheet on phones) holds two
- * radio groups, "Chattmodell" with a search and "Resonemangsnivå" with
- * "Standard" (the organisation's level, which it follows) and the levels the
- * chosen model offers; a choice is saved without closing
- * the panel. A model without levels keeps the second group's place and says
- * so, so the panel does not change shape between models.
+ * The personal chat composer's model picker, and the reasoning level where
+ * people may choose it. Beside the send button it is two pills, each with a
+ * small menu of its own: the model (logo and name) and the level. A choice
+ * closes its menu. Every model row has an info button that opens the model's
+ * details next to the list (what it is for, where it runs, what it can do, its
+ * prices) without choosing it. On a phone it is one pill, with the level after
+ * the model, and one sheet: the list and the levels under it; the sheet stays
+ * open until it is closed, and a model's details open in a sheet of their own
+ * over it. A model pinned by the governance policy shows its details in place
+ * of the list.
  */
 export function ModelReasoningPicker({
   assistantId,
@@ -245,14 +226,25 @@ export function ModelReasoningPicker({
   selectedId,
   locked = null,
   showPricing = true,
+  levelConfigurable = true,
   storedLevel,
   policyDefaultLevel,
   onSave
 }: ModelReasoningPickerProps) {
   const t = useTranslations();
-  const announce = useAnnounce();
-  const [open, setOpen] = useState(false);
+  const infoDomId = useId();
+  const phone = usePhoneScreen();
+  const [modelOpen, setModelOpen] = useState(false);
+  const [levelOpen, setLevelOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [infoId, setInfoId] = useState<string | null>(null);
+  // One pill or two is chosen as a panel opens and kept until it closes, as the
+  // panel's own surface is: a phone turned with the sheet open keeps its sheet.
+  const [openedCompact, setOpenedCompact] = useState<boolean | null>(null);
+  const anyOpen = modelOpen || levelOpen;
+  if (anyOpen && openedCompact === null) setOpenedCompact(phone);
+  if (!anyOpen && openedCompact !== null) setOpenedCompact(null);
+  const compact = openedCompact ?? phone;
 
   const sorted = useMemo(() => sortModels(models), [models]);
   const byId = useMemo(() => new Map(sorted.map((item) => [item.id, item])), [sorted]);
@@ -273,9 +265,8 @@ export function ModelReasoningPicker({
         : t("select_a_model");
 
   const levels = reasoningEffortOptions(shown);
-  const chosenLevel = choice.shown.level;
-  // The organisation's default, when the shown model offers it: named on the
-  // default's row, which follows the organisation when it changes its level.
+  // The organisation's default, when the shown model offers it: named with the
+  // default, which follows the organisation when it changes its level.
   const policyLevel = effectiveReasoningEffort({
     stored: null,
     policyDefault: policyDefaultLevel,
@@ -285,262 +276,315 @@ export function ModelReasoningPicker({
   // only "Standard" follows a changed default. A level the shown model does
   // not offer is not in force.
   const ownLevel = effectiveReasoningEffort({
-    stored: chosenLevel,
+    stored: choice.shown.level,
     policyDefault: null,
     options: levels
   });
   const ownLevelText = ownLevel ? reasoningEffortLabel(ownLevel, t) : null;
+  // The gauge shows the level the model is asked for: one's own, else the organisation's.
+  const needleAngle = reasoningNeedleAngle(ownLevel ?? policyLevel, levels);
+  // On a phone the one pill says the level too, when the account has one of its own.
+  const levelInModelPill = levelConfigurable && compact ? ownLevelText : null;
 
   const label = t("completion_model");
-  const name = ownLevelText
-    ? t("chat_model_with_reasoning_named", { label, model: shownName, level: ownLevelText })
-    : t("chat_model_named", { label, model: shownName });
-
+  const levelLabel = t("reasoning_effort");
   const searchable = sorted.length >= SEARCH_FROM;
-  const listed = matching(sorted, query);
-  // The list changes without moving focus: say what the search found (WCAG 4.1.3).
-  const search = (next: string) => {
-    setQuery(next);
-    if (!next.trim()) return;
-    const found = matching(sorted, next).length;
-    announce(found > 0 ? t("models_found_count", { count: found }) : t("no_models_found"));
-  };
+  const info = infoId ? byId.get(infoId) : undefined;
+  const lockedModel = locked ? byId.get(locked.id) : undefined;
 
-  const changeOpen = (next: boolean) => {
+  const changeModelOpen = (next: boolean) => {
     if (!next) {
       choice.flush();
       setQuery("");
+      setInfoId(null);
     }
-    setOpen(next);
+    setModelOpen(next);
+  };
+  const changeLevelOpen = (next: boolean) => {
+    if (!next) choice.flush();
+    setLevelOpen(next);
+  };
+  const chooseLevel = (picked: string | null) => {
+    if (picked !== ownLevel) choice.choose({ level: picked });
   };
 
-  const content = ({ stacked, anchor, onClose }: ComposerPanelSurface) => (
-    <PickerPanel
+  const modelPanel = ({ stacked, anchor, onClose }: ComposerPanelSurface) => (
+    <ModelPanel
       stacked={stacked}
       anchor={anchor}
       onClose={onClose}
       title={label}
-      filling={searchable}
+      filling={searchable && !locked}
+      columnClassName={locked ? undefined : searchable ? "min-h-50" : "min-h-40"}
+      infoId={info ? info.id : null}
+      onCloseInfo={() => setInfoId(null)}
+      card={
+        stacked ? (
+          <ModelInfoSheet
+            id={infoDomId}
+            model={info ?? null}
+            showPricing={showPricing}
+            onClose={() => setInfoId(null)}
+          />
+        ) : (
+          info && (
+            <ModelInfoCard
+              // A card of its own per model: focus moves to each as it opens.
+              key={info.id}
+              id={infoDomId}
+              model={info}
+              showPricing={showPricing}
+              anchor={anchor}
+            />
+          )
+        )
+      }
+      levels={
+        levelConfigurable && (
+          <ReasoningLevelChoice
+            stacked
+            levels={levels}
+            ownLevel={ownLevel}
+            policyLevel={policyLevel}
+            needleAngle={needleAngle}
+            onChoose={chooseLevel}
+          />
+        )
+      }
     >
-      {/* The column shrinks so its list scrolls, but in a sheet never below the list's
-          rows (min-h-40) and the search above them: a sheet shorter than that scrolls,
-          and the levels follow the list instead of being drawn over it. A pinned model
-          has no list: its column keeps its content's height, no more and no less. */}
-      <div
-        className={cn(
-          "flex min-w-0 flex-1 flex-col gap-2",
-          locked ? undefined : stacked ? (searchable ? "min-h-50" : "min-h-40") : "min-h-0"
-        )}
-      >
-        {locked ? (
-          <div className="flex flex-col gap-1">
-            <p className="text-sm font-medium">{label}</p>
-            <p className="flex items-center gap-2 text-[13px]">
+      {locked ? (
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+          <div className="flex flex-col gap-0.5">
+            <p className="flex items-center gap-2 text-sm font-semibold">
               <Lock aria-hidden="true" className="text-ax-text-secondary size-3.5 shrink-0" />
               {shownName}
             </p>
             <p className="text-ax-text-secondary text-xs">{t("governance_locked_by_admin")}</p>
           </div>
-        ) : (
-          <>
-            {/* Beside the pill the column's heading stands above the search, level with the
-                level column's, and stays as the list scrolls; the group keeps it as its name.
-                The sheet's title says it there. */}
-            {!stacked && (
-              <p aria-hidden="true" className="text-ax-text-secondary text-sm font-medium">
-                {label}
-              </p>
-            )}
-            {searchable && (
-              <TextInput
-                label={t("search_models_and_providers")}
-                isLabelHidden
-                placeholder={t("search_models_and_providers")}
-                value={query}
-                onChange={search}
-                startIcon={Search}
-                {...KEYBOARD.search}
-                hasClear
-                size="sm"
-                width="100%"
-              />
-            )}
-            <div
-              ref={open ? bringChosenIntoView : undefined}
-              className={cn(
-                "scroll-fade min-h-0 flex-auto overflow-y-auto pe-1",
-                // Beside the pill, a list with a search keeps its height, so the
-                // panel neither shrinks nor moves as the search narrows it.
-                !stacked && (searchable ? "h-80" : "max-h-80"),
-                // In a short sheet, the list keeps rows to choose from; the sheet scrolls to the levels.
-                stacked && "min-h-40"
-              )}
-            >
-              <RadioList
-                label={label}
-                isLabelHidden
-                value={shownId ?? ""}
-                onChange={(next) => {
-                  if (next !== shownId) choice.choose({ modelId: next });
-                }}
-                size="sm"
-                width="100%"
-              >
-                {listed.map((item) => (
-                  <RadioListItem
-                    key={item.id}
-                    value={item.id}
-                    align="start"
-                    label={
-                      <span className="flex min-w-0 items-center gap-2">
-                        <ProviderLogo provider={item.org ?? item.provider_type} />
-                        <span>{modelName(item)}</span>
-                      </span>
-                    }
-                    description={[
-                      vendorLabel(item, t("model_group_other")),
-                      modelFacts(item, showPricing, t)
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  />
-                ))}
-              </RadioList>
-              {listed.length === 0 && (
-                <p className="text-ax-text-secondary py-2 text-sm">{t("no_models_found")}</p>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-
-      <div
-        className={cn(
-          "border-ax-border flex shrink-0 flex-col gap-1",
-          stacked ? "border-t pt-3" : "w-48 border-s ps-4"
-        )}
-      >
-        {levels.length > 0 ? (
-          <RadioList
-            label={t("reasoning_effort")}
-            value={ownLevel ?? DEFAULT_LEVEL}
-            onChange={(next) => {
-              // The default is saved as no level of one's own, so it follows the organisation's.
-              const picked = next === DEFAULT_LEVEL ? null : next;
-              if (picked !== ownLevel) choice.choose({ level: picked });
-            }}
-            size="sm"
-            width="100%"
-          >
-            {/* The organisation's level, named; without one the model offers, the model's own behaviour. */}
-            <RadioListItem
-              value={DEFAULT_LEVEL}
-              label={
-                <span className="flex items-baseline gap-2">
-                  {t("default_behavior")}
-                  {policyLevel && (
-                    <span className="text-ax-text-secondary text-xs">
-                      {reasoningEffortLabel(policyLevel, t)}
-                    </span>
-                  )}
-                </span>
-              }
-            />
-            {levels.map((option) => (
-              <RadioListItem key={option} value={option} label={reasoningEffortLabel(option, t)} />
-            ))}
-          </RadioList>
-        ) : (
-          <>
-            <p className="text-sm font-medium">{t("reasoning_effort")}</p>
-            <p className="text-ax-text-secondary text-xs">{t("reasoning_effort_not_offered")}</p>
-          </>
-        )}
-      </div>
-    </PickerPanel>
+          {lockedModel && <ModelInfo model={lockedModel} showPricing={showPricing} />}
+        </div>
+      ) : (
+        <ModelList
+          models={sorted}
+          chosenId={shownId}
+          onChoose={(id) => {
+            if (id !== shownId) choice.choose({ modelId: id });
+            // Beside the pill a choice closes the menu; the sheet also holds the levels.
+            if (!stacked) changeModelOpen(false);
+          }}
+          query={query}
+          onQuery={setQuery}
+          infoId={info ? info.id : null}
+          infoDomId={infoDomId}
+          onToggleInfo={(id) => setInfoId((current) => (current === id ? null : id))}
+          stacked={stacked}
+          open={modelOpen}
+        />
+      )}
+    </ModelPanel>
   );
 
+  const levelPanel = ({ anchor }: ComposerPanelSurface) => (
+    <LevelPanel anchor={anchor}>
+      <ReasoningLevelChoice
+        stacked={false}
+        levels={levels}
+        ownLevel={ownLevel}
+        policyLevel={policyLevel}
+        onChoose={(picked) => {
+          chooseLevel(picked);
+          changeLevelOpen(false);
+        }}
+      />
+    </LevelPanel>
+  );
+
+  // What the level's pill shows: the account's own level, "Standard" while it
+  // follows the organisation's, and for a model without levels the pill stays
+  // and its menu says why, so the footer keeps its shape between models.
+  const levelText =
+    levels.length === 0 ? t("model_picker_reasoning") : (ownLevelText ?? t("default_behavior"));
+  const levelValue =
+    levels.length === 0 ? t("model_picker_no_levels") : (ownLevelText ?? t("default_behavior"));
+
   return (
-    <ComposerPanel
-      face={
-        <>
-          {locked ? (
-            <Lock aria-hidden="true" className="size-[15px] shrink-0" />
-          ) : (
-            <ProviderLogo provider={shown?.org ?? shown?.provider_type} />
-          )}
-          {/* Below 640 px the provider's logo stands for the model: a name here
-              pushed the send button off a 390 px screen. */}
-          <span className="max-w-[min(12rem,30vw)] truncate max-sm:sr-only">{shownName}</span>{" "}
-          {/* The dot is an item of its own, so the pill's gap sets the room on both sides;
-              the level is quieter than the model's name. */}
-          {ownLevelText && (
+    <>
+      {levelConfigurable && !compact && (
+        <ComposerPanel
+          face={
             <>
-              <span aria-hidden="true" className="max-sm:hidden">
-                ·
+              <ReasoningGauge angle={needleAngle} />
+              {/* In a composer under 40rem (a chat beside an open panel), or one with
+                  three panel pills, the gauge stands for the level: with the text, the
+                  pills pushed Send out of the composer or broke the footer into two rows. */}
+              <span className="composer-crowded:sr-only @max-[40rem]/composer:sr-only">
+                {levelText}
               </span>{" "}
-              {/* A level of one's own stays in view on a phone too: the logo alone
-                  is the same for every level. */}
-              <span className="text-ax-text-tertiary font-medium">{ownLevelText}</span>
+              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
             </>
-          )}
-          {/* On a phone the room goes to the level; the composer's other pills have no chevron. */}
-          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 max-sm:hidden" />
-        </>
-      }
-      name={name}
-      busy={choice.busy}
-      label={label}
-      open={open}
-      onOpenChange={changeOpen}
-      width={520}
-      alignment="end"
-      // A search field brings up the keyboard: only a tall sheet makes room for it.
-      // Without one (a pinned model has none) the sheet is as tall as its content.
-      sheetHeight={searchable && !locked ? "tall" : "hug"}
-    >
-      {content}
-    </ComposerPanel>
+          }
+          name={t("model_picker_level_named", { label: levelLabel, level: levelValue })}
+          busy={choice.busy}
+          label={levelLabel}
+          open={levelOpen}
+          onOpenChange={changeLevelOpen}
+          width={LEVEL_MENU_WIDTH}
+          alignment="end"
+          sheetHeight="hug"
+        >
+          {levelPanel}
+        </ComposerPanel>
+      )}
+      <ComposerPanel
+        face={
+          <>
+            {locked ? (
+              <Lock aria-hidden="true" className="size-[15px] shrink-0" />
+            ) : (
+              <ProviderLogo provider={modelLogoProvider(shown)} />
+            )}
+            {/* Below 640 px the provider's logo stands for the model: a name here
+                pushed the send button off a 390 px screen. So it does in a composer
+                under 30rem. A long name is cut by the composer's width, not the window's
+                (beside an open panel the composer is half of it), and shorter still
+                where three panel pills share the row. */}
+            <span className="composer-crowded:max-w-28 max-w-[min(12rem,28cqw)] truncate max-sm:sr-only @max-[30rem]/composer:sr-only">
+              {shownName}
+            </span>{" "}
+            {levelInModelPill && (
+              <>
+                {/* A rule is an item of its own, so the pill's gap sets the room on both sides. */}
+                <span
+                  aria-hidden="true"
+                  className="border-ax-border-strong h-3.5 border-s max-sm:hidden"
+                />{" "}
+                {/* A level of one's own stays in view on a phone too: the logo alone
+                    is the same for every level. */}
+                <span className="text-ax-text-secondary font-medium">{levelInModelPill}</span>
+              </>
+            )}
+            {/* On a phone the room goes to the level; the composer's other pills have no chevron. */}
+            <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 max-sm:hidden" />
+          </>
+        }
+        name={
+          levelInModelPill
+            ? t("chat_model_with_reasoning_named", {
+                label,
+                model: shownName,
+                level: levelInModelPill
+              })
+            : t("chat_model_named", { label, model: shownName })
+        }
+        busy={choice.busy}
+        label={label}
+        open={modelOpen}
+        onOpenChange={changeModelOpen}
+        width={info && !compact ? MODEL_MENU_WIDTH + MODEL_INFO_WIDTH : MODEL_MENU_WIDTH}
+        alignment="end"
+        // A search field brings up the keyboard: only a tall sheet makes room for it.
+        // Without one (a pinned model has none) the sheet is as tall as its content.
+        sheetHeight={searchable && !locked ? "tall" : "hug"}
+      >
+        {modelPanel}
+      </ComposerPanel>
+    </>
   );
 }
 
-/** The panel's frame: two columns beside the pill, one column with a title in the sheet. */
-function PickerPanel({
+/**
+ * The model panel's frame. Beside the pill: the list, and a model's details to
+ * its left while they are open, so the list stays where it is under the
+ * pointer. In the sheet: a title, the list and the levels under it, and the
+ * details' own sheet, which opens over this one.
+ */
+function ModelPanel({
   stacked,
   anchor,
   onClose,
   title,
   filling,
+  columnClassName,
+  infoId,
+  onCloseInfo,
+  card,
+  levels,
   children
 }: ComposerPanelSurface & {
   title: string;
   /** In a tall sheet: take its height, so the model list scrolls above the levels. */
   filling: boolean;
-  children: React.ReactNode;
+  /** The sheet's list column: how short the sheet may squeeze it. */
+  columnClassName?: string;
+  /** The model whose details are open. */
+  infoId: string | null;
+  onCloseInfo: () => void;
+  /** A model's details: beside the list while open, or their sheet over a phone's. */
+  card: ReactNode;
+  /** The level control, under the list in the sheet. */
+  levels: ReactNode;
+  children: ReactNode;
 }) {
   const t = useTranslations();
+  const list = useFitAbove(anchor);
+  // Beside the pill, Escape closes open details first and gives focus back to
+  // their button; pressed again it closes the panel. The panel's own Escape
+  // gives way to a key that is already handled. A phone's details are a sheet
+  // of their own, which Escape closes before the one beneath.
+  const closeInfoOnEscape = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || !infoId) return;
+    event.preventDefault();
+    const button = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-model-info]")].find(
+      (candidate) => candidate.dataset.modelInfo === infoId
+    );
+    onCloseInfo();
+    button?.focus();
+  };
+
+  if (!stacked) {
+    return (
+      <div
+        role="presentation"
+        className="flex min-h-0 flex-row-reverse"
+        onKeyDown={closeInfoOnEscape}
+      >
+        <div ref={list} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+          {children}
+        </div>
+        {card}
+      </div>
+    );
+  }
+  return (
+    <div className={cn("flex min-h-0 flex-col gap-3 p-4", filling && "h-full")}>
+      <div className="flex shrink-0 items-center justify-between gap-3">
+        <p className="text-sm font-semibold">{title}</p>
+        <IconButton
+          label={t("close")}
+          icon={<X aria-hidden="true" />}
+          variant="ghost"
+          onClick={onClose}
+        />
+      </div>
+      {/* The column shrinks so its list scrolls, but never below the list's rows and the
+          search above them: a sheet shorter than that scrolls, and the levels follow the
+          list instead of being drawn over it. A pinned model has no list: its column
+          keeps its content's height. */}
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-2", columnClassName)}>{children}</div>
+      {levels && (
+        <div className="border-ax-border flex shrink-0 flex-col gap-2 border-t pt-3">{levels}</div>
+      )}
+      {card}
+    </div>
+  );
+}
+
+/** The level menu's frame, kept within the room above its pill. */
+function LevelPanel({ anchor, children }: { anchor?: HTMLElement | null; children: ReactNode }) {
   const panel = useFitAbove(anchor);
   return (
-    <div
-      ref={panel}
-      className={cn(
-        "flex min-h-0 flex-col gap-3",
-        stacked ? "p-4" : "p-1",
-        stacked && filling && "h-full"
-      )}
-    >
-      {onClose && (
-        <div className="flex shrink-0 items-center justify-between gap-3">
-          <p className="text-sm font-semibold">{title}</p>
-          <IconButton
-            label={t("close")}
-            icon={<X aria-hidden="true" />}
-            variant="ghost"
-            onClick={onClose}
-          />
-        </div>
-      )}
-      <div className={cn("flex min-h-0 flex-auto gap-4", stacked && "flex-col")}>{children}</div>
+    <div ref={panel} className="flex min-h-0 flex-col gap-1 overflow-y-auto">
+      {children}
     </div>
   );
 }
