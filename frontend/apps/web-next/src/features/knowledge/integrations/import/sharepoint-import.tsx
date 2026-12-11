@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Cloud, Globe, Search } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FieldProblem,
   fieldProblemProps,
@@ -43,6 +43,11 @@ import {
   type IntegrationPreview,
   type UserIntegration
 } from "../queries";
+import {
+  DemoScenarioPicker,
+  importScenarios,
+  type ImportScenario
+} from "@/features/integrations/sharepoint-demo";
 import { VendorIcon } from "../vendor";
 import { SharePointFolderTree } from "./folder-tree";
 import { blockingError, RefreshError } from "@/components/composites/query-state";
@@ -57,6 +62,8 @@ import {
 
 // CreateSpaceIntegrationKnowledgeBatchRequest accepts at most 50 items.
 const MAX_SHAREPOINT_IMPORT_ITEMS = 50;
+const IMPORT_SURFACE =
+  "flex max-w-[calc(100%-2rem)] flex-col p-4 sm:max-w-[min(42rem,calc(100%-2rem))] sm:p-6";
 
 /** One batch import, as the form hands it to the dialog that owns the request. */
 type SharePointBatch = {
@@ -162,7 +169,7 @@ export function SharePointImportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-w-[calc(100%-2rem)] flex-col p-4 sm:max-w-[min(42rem,calc(100%-2rem))] sm:p-6">
+      <DialogContent className={IMPORT_SURFACE}>
         {/* DialogContent remounts on every opening, so each import starts over. */}
         <SharePointImportForm
           pending={importBatch.isPending}
@@ -176,21 +183,80 @@ export function SharePointImportDialog({
   );
 }
 
+export function SharePointImportDemo({
+  initialScenario,
+  onClose
+}: {
+  initialScenario: string;
+  onClose: () => void;
+}) {
+  const t = useTranslations();
+  const [scenario, setScenario] = useState<ImportScenario | "invalid">(
+    () => importScenarios.find((s) => s === initialScenario) ?? "invalid"
+  );
+  const scenarioControl = useRef<HTMLDivElement>(null);
+  const rescue = useFocusRescue();
+  const picker = (
+    <DemoScenarioPicker
+      pickerRef={scenarioControl}
+      value={scenario}
+      scenarios={importScenarios}
+      onChange={(next) => {
+        rescue(
+          () =>
+            scenarioControl.current?.querySelector<HTMLButtonElement>('[role="combobox"]') ?? null
+        );
+        setScenario(next);
+      }}
+    />
+  );
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent className={IMPORT_SURFACE}>
+        {scenario === "invalid" ? (
+          <>
+            <DialogTitle>{t("sharepoint_fixture_dialog_title")}</DialogTitle>
+            {picker}
+            <p>{t("sharepoint_fixture_scenario_invalid")}</p>
+          </>
+        ) : (
+          <SharePointImportForm
+            key={scenario}
+            scenario={scenario}
+            demoPicker={picker}
+            pending={false}
+            onClose={onClose}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function SharePointImportForm({
   pending,
   onImport,
+  scenario,
+  demoPicker,
   onClose,
   onBack,
   integration
-}: {
-  pending: boolean;
-  onImport: (
-    batch: SharePointBatch
-  ) => Promise<Schema<"CreateSpaceIntegrationKnowledgeBatchResponse">>;
-  onClose: () => void;
-  onBack?: () => void;
-  integration: UserIntegration;
-}) {
+}: { pending: boolean; onClose: () => void; onBack?: () => void } & (
+  | { scenario: ImportScenario; demoPicker: ReactNode; integration?: never; onImport?: never }
+  | {
+      scenario?: never;
+      demoPicker?: never;
+      integration: UserIntegration;
+      onImport: (
+        batch: SharePointBatch
+      ) => Promise<Schema<"CreateSpaceIntegrationKnowledgeBatchResponse">>;
+    }
+)) {
   const t = useTranslations();
   const locale = useLocale();
   const announce = useAnnounce();
@@ -225,10 +291,11 @@ function SharePointImportForm({
   );
   const [submitted, setSubmitted] = useState(false);
 
-  const userIntegrationId = integration.id ?? "";
+  const [simulationCount, setSimulationCount] = useState<number | null>(null);
+  const userIntegrationId = integration?.id ?? "";
   const preview = useQuery({
-    ...integrationPreviewQueryOptions(browserApi, userIntegrationId),
-    enabled: userIntegrationId.length > 0
+    ...integrationPreviewQueryOptions(browserApi, userIntegrationId, scenario),
+    enabled: !!scenario || userIntegrationId.length > 0
   });
 
   const groups = useMemo(() => {
@@ -252,7 +319,7 @@ function SharePointImportForm({
   const requiresWrapperName = selected.length > 1;
   const wrapperNameMissing = requiresWrapperName && wrapperName.trim().length === 0;
 
-  const noModels = space.embedding_models.length === 0 || !embeddingModelId;
+  const noModels = !scenario && (space.embedding_models.length === 0 || !embeddingModelId);
   const selectionTooLarge = selected.length > MAX_SHAREPOINT_IMPORT_ITEMS;
   const itemsProblem = !site
     ? null
@@ -303,10 +370,16 @@ function SharePointImportForm({
         : wrapperNameProblem
           ? document.getElementById("sharepoint-wrapper-name")
           : null;
-    if (noModels || itemsProblem || wrapperNameProblem || !embeddingModelId) {
+    if (noModels || itemsProblem || wrapperNameProblem) {
       revealProblems(() => setSubmitted(true), target);
       return;
     }
+    if (scenario) {
+      rescueFocus(() => stepHeading.current);
+      setSimulationCount(selected.length);
+      return;
+    }
+    if (!embeddingModelId) return;
     void onImport({
       embeddingModelId,
       wrapperName: requiresWrapperName ? wrapperName.trim() : undefined,
@@ -326,6 +399,26 @@ function SharePointImportForm({
   }
 
   const selectedKeys = new Set(selected.map((entry) => entry.selectionKey));
+
+  if (simulationCount !== null)
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle ref={stepHeading} tabIndex={-1}>
+            {t("sharepoint_fixture_simulation_complete_title")}
+          </DialogTitle>
+          <DialogDescription>
+            {t("sharepoint_fixture_simulation_complete_description", {
+              count: String(simulationCount)
+            })}
+          </DialogDescription>
+        </DialogHeader>
+        {demoPicker}
+        <DialogFooter>
+          <AstryxButton label={t("close")} onClick={onClose} />
+        </DialogFooter>
+      </>
+    );
 
   if (result) {
     const createdId = result.items.find(
@@ -404,13 +497,14 @@ function SharePointImportForm({
           </DialogTitle>
           {(site || onBack) && (
             <DialogDescription className="mt-1 wrap-anywhere">
-              {site?.name ?? integration.name}
+              {site?.name ?? integration?.name}
             </DialogDescription>
           )}
         </div>
       </DialogHeader>
 
-      {space.embedding_models.length === 0 && (
+      {demoPicker}
+      {!scenario && space.embedding_models.length === 0 && (
         <p
           id="sharepoint-no-models"
           tabIndex={-1}
@@ -451,7 +545,7 @@ function SharePointImportForm({
             aria-label={t("sharepoint_available_sources")}
             className="max-h-[50dvh] min-h-0 overflow-y-auto rounded-md border p-1"
           >
-            {userIntegrationId.length === 0 ? (
+            {!scenario && userIntegrationId.length === 0 ? (
               <ImportPreviewError
                 message={t("integration_preview_connection_missing")}
                 settingsHref={settingsHref}
@@ -516,6 +610,7 @@ function SharePointImportForm({
           >
             <SharePointFolderTree
               userIntegrationId={userIntegrationId}
+              scenario={scenario}
               spaceId={space.id}
               site={{ key: site.key, name: site.name, type: site.type }}
               selectedKeys={selectedKeys}
@@ -604,11 +699,13 @@ function SharePointImportForm({
               </div>
             </>
           )}
-          <EmbeddingModelSelect
-            models={space.embedding_models}
-            value={embeddingModelId}
-            onChange={setEmbeddingModelId}
-          />
+          {!scenario && (
+            <EmbeddingModelSelect
+              models={space.embedding_models}
+              value={embeddingModelId}
+              onChange={setEmbeddingModelId}
+            />
+          )}
         </div>
       )}
 
@@ -619,7 +716,7 @@ function SharePointImportForm({
         {/* Never disabled: busy, it keeps focus and a second press is ignored. */}
         {site && (
           <Button aria-busy={pending || undefined} onClick={submit}>
-            {pending ? t("importing") : t("import")}
+            {t(scenario ? "sharepoint_fixture_simulate_import" : pending ? "importing" : "import")}
           </Button>
         )}
       </DialogFooter>

@@ -447,7 +447,9 @@ ENVIRONMENT=development
 SHAREPOINT_FIXTURE_MODE_ENABLED=true
 ```
 
-Then append one of these query parameters to the Eneo page URL before opening the SharePoint import dialog:
+In either frontend, use the flask button on the space’s **Knowledge → Integrations** tab to open the representative catalog. In the React beta, the test scenario can also be selected before opening the dialog without a connected SharePoint account.
+
+Alternatively, append one of these query parameters to the Eneo page URL before opening the SharePoint import dialog:
 
 | Query parameter                      | Purpose                                                                                                                                              |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -478,7 +480,7 @@ uv run python scripts/seed_sharepoint_showcase.py
 
 ### Admin setup demo
 
-With the same flags enabled, the admin **Integrations** page shows a flask icon next to the SharePoint card that opens a simulated setup walkthrough. It covers both authentication methods, a test-connection step, the configured read-only view, secret rotation, and the guarded deletion flow. Three scenarios are selectable in the test-mode banner: a fresh setup, an already configured tenant, and a realistic Microsoft Entra connection error. The demo runs entirely in the frontend and never calls the admin API.
+With the same flags enabled, the admin **Integrations** page offers a flask button on the SharePoint card that opens a simulated setup walkthrough. It covers both authentication methods, a test-connection step, the configured read-only view, secret rotation, and the guarded deletion flow. Three scenarios are selectable in the test-mode banner: a fresh setup, an already configured tenant, and a realistic Microsoft Entra connection error. The demo runs entirely in the frontend and never calls the admin API.
 
 ---
 

@@ -9,6 +9,7 @@ import {
   type ReactNode
 } from "react";
 
+import { SourceMetadataList, type SourceMetadataEntry } from "@/features/knowledge/source-metadata";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { RESOLVED_INREF } from "@/lib/chat/inref";
 import { hostOf } from "@/lib/chat/metadata";
@@ -110,6 +111,7 @@ export type CitationSource = {
   title: string;
   url?: string;
   mcpSnippet?: { excerptNumber?: number };
+  infoBlob?: { properties: readonly SourceMetadataEntry[] };
 };
 
 type CitationContextValue = {
@@ -202,10 +204,11 @@ function CitationChip({
       <Tooltip
         anchorRef={ref}
         content={
-          <span className="flex max-w-xs flex-col gap-0.5">
+          <div className="flex max-h-[50dvh] max-w-xs flex-col gap-0.5 overflow-y-auto">
             <span className="font-medium">{label}</span>
             {host && <span className="text-ax-text-secondary text-xs">{host}</span>}
-          </span>
+            {source.infoBlob && <SourceMetadataList entries={source.infoBlob.properties} inline />}
+          </div>
         }
       />
     </>

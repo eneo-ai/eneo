@@ -90,6 +90,16 @@ function show(space: Space, tab: string | null = null) {
 const liveRegion = () => document.querySelector("[data-astryx-live-region='polite']");
 
 describe("KnowledgePage", () => {
+  it("keeps a requested demo from opening a live import when fixtures are disabled", () => {
+    const { rerender } = show(makeSpace());
+    setRoute("/spaces/space-1/knowledge?sharepoint_fixture=representative");
+    rerender(<KnowledgePage />);
+    const action = screen.getByRole("button", { name: "Importera kunskap" });
+    fireEvent.click(action);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "SharePoint-demo" })).toBeNull();
+  });
+
   it("follows an external same-route tab change and defaults an unknown tab", () => {
     const { rerender } = show(makeSpace());
     expect(screen.getByRole("tabpanel", { name: "Samlingar" })).toBeTruthy();

@@ -1,5 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useCollator } from "@astryxdesign/core/i18n";
+import { SharePointDemoButton } from "@/features/integrations/sharepoint-demo";
+import { SharePointImportDemo } from "./import/sharepoint-import";
 import { Plug } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useState } from "react";
@@ -56,16 +58,21 @@ function ImportAction({
 export function IntegrationsTab({
   canCreate,
   integrationRequestFormUrl,
+  fixtureParam = null,
   name
 }: {
   canCreate: boolean;
   integrationRequestFormUrl?: string;
+  fixtureParam?: string | null;
   name: TableName;
 }) {
   const t = useTranslations();
   // Under the page's title: an h2 beside the sidebar, an h3 under a phone's space header.
   const headingLevel = useSectionHeadingLevels().sub;
   const collator = useCollator();
+  const { settings } = useAppContext();
+  const [demo, setDemo] = useState<string | null>(null);
+  const enabled = !!settings.sharepoint_fixture_mode_available;
   const [showImport, setShowImport] = useState(false);
   const { space } = useSpace();
 
@@ -96,14 +103,28 @@ export function IntegrationsTab({
   const setup = useIntegrationSetup();
   // A button or link is the tab's primary action (docked on a phone); a
   // message saying why there is none stays in the page.
+  const actions = (
+    <>
+      {fixtureParam === null ? (
+        <ImportAction action={setup} onImport={() => setShowImport(true)} />
+      ) : (
+        <Button
+          label={t("import_knowledge")}
+          isDisabled={!enabled}
+          onClick={() => setDemo(fixtureParam)}
+        />
+      )}
+      {enabled && fixtureParam === null && (
+        <SharePointDemoButton onClick={() => setDemo("representative")} />
+      )}
+    </>
+  );
   const action = !canCreate ? (
     <NoCreatePermissionInfo resourceType={t("resource_integrations")} />
-  ) : setup.kind === "message" ? (
-    <ImportAction action={setup} onImport={() => setShowImport(true)} />
+  ) : setup.kind === "message" && !enabled && fixtureParam === null ? (
+    actions
   ) : (
-    <DockedActions label={t("space_knowledge_actions")}>
-      <ImportAction action={setup} onImport={() => setShowImport(true)} />
-    </DockedActions>
+    <DockedActions label={t("space_knowledge_actions")}>{actions}</DockedActions>
   );
 
   return (
@@ -111,7 +132,13 @@ export function IntegrationsTab({
       {integrationRequestFormUrl ? (
         <IntegrationsBetaNotice integrationRequestFormUrl={integrationRequestFormUrl} />
       ) : null}
-      <ImportKnowledgeDialog open={showImport} onOpenChange={setShowImport} />
+      {enabled && canCreate && demo !== null && (
+        <SharePointImportDemo initialScenario={demo} onClose={() => setDemo(null)} />
+      )}
+      <ImportKnowledgeDialog
+        open={showImport && fixtureParam === null}
+        onOpenChange={setShowImport}
+      />
       {items.length === 0 ? (
         // Nothing to list yet: the empty state carries the one action.
         <EmptyState
