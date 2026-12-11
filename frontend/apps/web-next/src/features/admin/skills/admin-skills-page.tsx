@@ -213,7 +213,11 @@ function PolicyEditor({
       title={t("skills_runtime_policy_title")}
       description={t("skills_runtime_policy_description")}
       headerEnd={
-        <Badge variant={policy.selective_activation_enabled ? "secondary" : "outline"}>
+        <Badge
+          variant={policy.selective_activation_enabled ? "secondary" : "outline"}
+          // A secondary badge has the heading row's own tint from 768 px.
+          className={policy.selective_activation_enabled ? "wide:bg-card" : undefined}
+        >
           {t(
             policy.selective_activation_enabled
               ? "admin_skills_runtime_summary_on"

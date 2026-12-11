@@ -237,10 +237,14 @@ truncated); from 1024 px they are a sticky list beside the form, under the
 sections' groups, still inside the editor page (no other sidebar in the space
 navigation). Keep conditional sections in that list so a link never points to
 hidden or unavailable settings. Use `SettingsGroup` for each card's heading
-and rows. From 768 px a card's heading row is `bg-ax-muted`, so a section is
-easy to find; the form itself stays on the page's white surface (a grey ground
-behind the cards read as the whole page having turned grey). A phone's
-sections have no cards.
+and rows. From 768 px a titled card's heading row is `bg-ax-muted` on every
+page (editors, account, administration), so a section is easy to find:
+`SettingsGroup` has it, and a card built by hand adds `CARD_HEADING_TINT`
+(`settings-rows.tsx`) to its heading row. A neutral pill or tile on that row
+(`bg-secondary`, `bg-muted`) takes `wide:bg-card`, or it disappears into the
+tint. The form itself stays on the page's white surface (a grey ground behind
+the cards read as the whole page having turned grey). A phone's sections have
+no cards.
 Anchors and focused controls stay clear of the sticky header through its
 measured height (`--editor-header-h`); check keyboard navigation and narrow
 widths when changing the shared layout. A page under a frame's

@@ -437,10 +437,10 @@ export function ResourceAttachmentsSection({
       description={description}
       headerEnd={
         <>
-          <span className="bg-secondary text-secondary-foreground rounded-full px-2.5 py-1 text-xs font-medium">
+          <span className="bg-secondary wide:bg-card text-secondary-foreground rounded-full px-2.5 py-1 text-xs font-medium">
             {t("attachment_count", { count: files.length })}
           </span>
-          <span className="bg-secondary text-secondary-foreground rounded-full px-2.5 py-1 text-xs font-medium">
+          <span className="bg-secondary wide:bg-card text-secondary-foreground rounded-full px-2.5 py-1 text-xs font-medium">
             {t("total_size", { size: formatBytes(totalSize, locale) })}
           </span>
         </>

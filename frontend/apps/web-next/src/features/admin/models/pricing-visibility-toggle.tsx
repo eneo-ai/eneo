@@ -3,10 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Switch } from "@astryxdesign/core/Switch";
 import { useTranslations } from "use-intl";
 import { useId } from "react";
+import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { sessionKeys } from "@/lib/api/session";
+import { cn } from "@/lib/utils";
 import { useSettingSwitch } from "@/features/admin/use-setting-switch";
 
 /**
@@ -38,7 +40,7 @@ export function PricingVisibilityToggle() {
       aria-labelledby={headingId}
       className="bg-ax-card border-ax-border rounded-ax-container border"
     >
-      <div className="border-ax-border border-b px-5 py-4">
+      <div className={cn("border-ax-border border-b px-5 py-4", CARD_HEADING_TINT)}>
         <Heading level={2} id={headingId} className="text-base">
           {t("model_pricing")}
         </Heading>

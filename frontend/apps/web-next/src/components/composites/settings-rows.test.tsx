@@ -2,7 +2,7 @@
 import { cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { renderInApp } from "@/test/render";
-import { SettingsGroup } from "./settings-rows";
+import { CARD_HEADING_TINT, SettingsGroup } from "./settings-rows";
 
 afterEach(cleanup);
 
@@ -35,4 +35,15 @@ it("keeps the action at the top beside a title and a description", () => {
     </SettingsGroup>
   );
   expect(headerLine("API-nycklar").className).toContain("items-start");
+});
+
+it("tints the heading row on every page, and not on a page pushed from Konto", () => {
+  renderInApp(
+    <SettingsGroup title="Profil">
+      <p>E-post</p>
+    </SettingsGroup>
+  );
+  const row = headerLine("Profil").parentElement!;
+  for (const tint of CARD_HEADING_TINT.split(" ")) expect(row.classList).toContain(tint);
+  expect(row.classList).toContain("max-lg:[[data-pushed-section]_&]:bg-transparent");
 });
