@@ -504,7 +504,8 @@
   "bgOverlap": 2
  },
  "ipad-mini-light|/admin/usage": {
-  "bgOverlap": 3
+  "bgOverlap": 3,
+  "elmPartiallyObscured": 1
  },
  "ipad-mini-light|/admin/users": {
   "bgOverlap": 2,

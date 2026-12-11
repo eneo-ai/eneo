@@ -1,5 +1,4 @@
 import { Button as AstryxButton } from "@astryxdesign/core/Button";
-import { Dialog as AstryxDialog } from "@astryxdesign/core/Dialog";
 import { useMergedRefs } from "@astryxdesign/core/hooks";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import { XIcon } from "lucide-react";
@@ -7,8 +6,9 @@ import { useTranslations } from "use-intl";
 import { Portal, Slot } from "radix-ui";
 import * as React from "react";
 
+import { Dialog as AstryxDialog } from "@/components/astryx/dialog";
 import { Button } from "@/components/ui/button";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
+import { trackFocus } from "@/components/ui/dialog-focus";
 import { reportOpenModal } from "@/components/ui/open-modals";
 import { PortalContainerContext } from "@/components/ui/portal-container";
 import { cn } from "@/lib/utils";
@@ -174,7 +174,9 @@ export function DialogSurface({ className, children, role, closeButton }: Dialog
     setWasOpen(open);
     if (open) setOpenings((count) => count + 1);
   }
-  useReturnFocus(open, triggerRef);
+  // The dialog below mounts on first open, after the press that opened it: watch from the start,
+  // so that press is known where the browser did not focus the button (Safari).
+  React.useEffect(trackFocus, []);
 
   // Toasts render inside the top-most open modal (sonner.tsx).
   React.useEffect(() => {
@@ -191,6 +193,7 @@ export function DialogSurface({ className, children, role, closeButton }: Dialog
         id={contentId}
         isOpen={open}
         onOpenChange={setOpen}
+        triggerRef={triggerRef}
         // Escape closes; a click on the backdrop never throws away input.
         purpose="form"
         role={role === "alertdialog" ? "alertdialog" : undefined}

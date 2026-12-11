@@ -5926,5 +5926,11 @@
   "group_chat_deprecation_title": "Det finns ett nyare sätt: assistenter med specialister",
   "group_chat_deprecation_body": "En assistent kan nu ta hjälp av andra assistenter som specialister och skriva ett samlat svar. Gruppchattar fungerar som tidigare, men får inga nya funktioner.",
   "group_chat_deprecation_link": "Läs om specialister",
-  "group_chat_deprecation_line": "Gruppchattar ersätts av assistenter med specialister."
+  "group_chat_deprecation_line": "Gruppchattar ersätts av assistenter med specialister.",
+  "model_reasoning_levels_own": "Egna resonemangsnivåer",
+  "model_reasoning_levels_auto": "Eneo erbjuder de nivåer som är kända för modellen, annars Låg, Medel och Hög.",
+  "model_reasoning_levels_auto_now": "Eneo erbjuder de nivåer som är kända för modellen. Nu: {levels}.",
+  "model_reasoning_levels_label": "Nivåer som modellen tar emot",
+  "model_reasoning_levels_hint": "Nivån skickas till modellen med ordet vid varje namn, som reasoning_effort.",
+  "model_reasoning_levels_none": "Ingen nivå vald: användare får ingen nivåväljare för modellen."
 }

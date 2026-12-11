@@ -1,10 +1,10 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { DocumentLink } from "@/features/auth/document-link";
 import { extendBrowserSession, getSessionSnapshot, resumeLoginPath } from "@/lib/api/refusal";
 import { navigateTo } from "@/lib/navigate-to";

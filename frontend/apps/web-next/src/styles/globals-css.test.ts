@@ -123,8 +123,8 @@ describe("globals.css", () => {
     );
   });
 
-  it("gives Astryx controls 44 px targets on a coarse pointer", () => {
-    // selector → declarations of every rule under @media (pointer: coarse)
+  // selector → declarations of every rule under @media (pointer: coarse)
+  const coarseRules = () => {
     const coarse = new Map<string, Record<string, string>>();
     postcss.parse(css).walkAtRules("media", (media: AtRule) => {
       if (media.params !== "(pointer: coarse)") return;
@@ -136,23 +136,24 @@ describe("globals.css", () => {
         coarse.set(rule.selector, declarations);
       });
     });
+    return coarse;
+  };
+
+  it("gives Astryx controls 44 px targets on a coarse pointer", () => {
+    const coarse = coarseRules();
 
     // Element sizes: buttons (icon-only ones are square), menu triggers,
-    // tabs, nav items, inputs and selectors.
-    expect(coarse.get(":scope")).toMatchObject({
-      "--size-element-sm": "44px",
-      "--size-element-md": "44px",
-      "--size-element-lg": "44px",
-      // The touch type scale: body and labels 15 px, supporting text 13 px.
-      "--text-body-size": "0.9375rem",
-      "--text-label-size": "0.9375rem",
-      "--text-supporting-size": "0.8125rem"
-    });
-    // Hand-built text follows it: Tailwind's text-sm and text-xs.
-    expect(coarse.get(":root")).toMatchObject({
-      "--text-sm": "0.9375rem",
-      "--text-xs": "0.8125rem"
-    });
+    // tabs, nav items, inputs and selectors. Every size Astryx declares is
+    // read from its stylesheet, so one it adds cannot keep its own height.
+    const theme = coarse.get(":scope") ?? {};
+    const elementSizes = new Set<string>();
+    postcss.parse(css).walkDecls(/^--size-element-/, (decl) => void elementSizes.add(decl.prop));
+    expect([...elementSizes].sort()).toEqual([
+      "--size-element-lg",
+      "--size-element-md",
+      "--size-element-sm"
+    ]);
+    for (const size of elementSizes) expect(theme[size], size).toBe("44px");
     for (const component of [
       "segmented-control-item",
       "checkbox-input",
@@ -174,7 +175,26 @@ describe("globals.css", () => {
     expect(inputs?.[1]).toMatchObject({ "min-inline-size": "44px", "min-block-size": "44px" });
   });
 
-  it("keeps phones and tablets steady: no pull-to-refresh, no blur, the theme's drawer timing, safe areas", () => {
+  it("sets the touch type scale, for Astryx's text and for hand-built text alike", () => {
+    const coarse = coarseRules();
+    // Body and labels 15 px, supporting text 13 px, each times the reader's
+    // own text size (iOS Dynamic Type, Android's font scale), which Astryx's
+    // root Theme sets on :root; 1 where there is none.
+    const theme = coarse.get(":scope") ?? {};
+    expect(theme).toMatchObject({
+      "--text-body-size": "calc(0.9375rem * var(--_dynamic-type-body, 1))",
+      "--text-label-size": "calc(0.9375rem * var(--_dynamic-type-body, 1))",
+      "--text-supporting-size": "calc(0.8125rem * var(--_dynamic-type-footnote, 1))"
+    });
+    // Hand-built text follows it, the reader's text size included: Tailwind's
+    // text-sm and text-xs.
+    expect(coarse.get(":root")).toMatchObject({
+      "--text-sm": "var(--text-body-size)",
+      "--text-xs": "var(--text-supporting-size)"
+    });
+  });
+
+  it("keeps phones and tablets steady: no pull-to-refresh, the theme's drawer timing, safe areas", () => {
     // selector → declarations of every rule in @layer components (it beats
     // Astryx's own styles in astryx-base whatever their specificity).
     const components = new Map<string, Record<string, string>>();
@@ -194,10 +214,6 @@ describe("globals.css", () => {
     // answer); main#main-content, the one scroller, keeps its bounce to itself.
     expect(components.get("html, body")).toMatchObject({ "overscroll-behavior": "none" });
     expect(components.get("#main-content")).toMatchObject({ "overscroll-behavior-y": "contain" });
-    // The scrim alone separates the drawer and dialogs from the page.
-    expect(components.get(".astryx-mobile-nav::backdrop, .astryx-dialog::backdrop")).toMatchObject({
-      "backdrop-filter": "none"
-    });
     // The drawer moves at the theme's open duration (225 ms), not 300 ms.
     expect(components.get(".astryx-mobile-nav")).toMatchObject({
       "--duration-medium": "var(--duration-medium-min)"

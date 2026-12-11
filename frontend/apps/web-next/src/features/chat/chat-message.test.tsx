@@ -335,10 +335,13 @@ describe("ChatMessage", () => {
         menu.className.split(/\s+/).filter((name) => /(^|:)(size|w|h|max-w|max-h)-/.test(name))
       ).toEqual([]);
       // Start-aligned, a button near the right edge left the menu only the
-      // space to its right; centred, it slides along the row to fit.
-      expect(menu.closest<HTMLElement>("[popover]")?.style.getPropertyValue("position-area")).toBe(
-        "self-block-end"
-      );
+      // space to its right; centred, it slides along the row to fit. Astryx
+      // writes a layer's place as self-alignment: below its button, centred on it.
+      const layer = menu.closest<HTMLElement>("[popover]")!;
+      expect({
+        block: layer.style.getPropertyValue("align-self"),
+        inline: layer.style.getPropertyValue("justify-self")
+      }).toEqual({ block: "self-start", inline: "anchor-center" });
       const labels = within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent);

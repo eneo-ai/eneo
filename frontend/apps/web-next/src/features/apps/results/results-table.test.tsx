@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openMenuOnRelease, tap } from "@/test/menus";
+import { openMenuByTouch, tap } from "@/test/menus";
 import { renderInApp, testQueryClient } from "@/test/render";
 import { PHONE_VIEWPORT, setViewport } from "@/test/setup-dom";
 
@@ -163,7 +163,7 @@ it("filters by the visible empty-input title and uses it in the deletion confirm
     "/results/run-2"
   ]);
   const row = screen.getByRole("link", { name: emptyTitle }).closest("tr")!;
-  const menu = await openMenuOnRelease(within(row).getByRole("button"));
+  const menu = await openMenuByTouch(within(row).getByRole("button"));
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Ta bort" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(
@@ -288,7 +288,7 @@ it("returns focus to the result list when cancellation follows a layout change",
     .at(-1)!;
   // Tapped: jsdom does not make the page behind the dialog inert, so a menu
   // closed from the keyboard would refocus its button there as no browser does.
-  const item = within(await openMenuOnRelease(menu)).getByRole("menuitem", { name: "Ta bort" });
+  const item = within(await openMenuByTouch(menu)).getByRole("menuitem", { name: "Ta bort" });
   tap(item);
   const dialog = await screen.findByRole("alertdialog");
   act(() => setViewport("tablet-portrait"));

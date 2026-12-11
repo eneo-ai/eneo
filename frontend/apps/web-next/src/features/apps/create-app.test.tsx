@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
-import { openMenuOnRelease } from "@/test/menus";
+import { openMenuByTouch } from "@/test/menus";
 import { router } from "@/test/navigation";
 import { renderInApp, testAppContext } from "@/test/render";
 import { clearJustCreated, isJustCreated } from "@/features/spaces/just-created";
@@ -63,14 +63,12 @@ afterEach(() => {
 });
 
 describe("CreateAppButton", () => {
-  it("names the split button's menu after what it offers, and opens it on release", async () => {
+  it("names the split button's menu after what it offers, and opens it under a finger", async () => {
     renderInApp(<CreateAppButton />, {
       appContext: testAppContext({ settings: { using_templates: true } })
     });
 
-    const menu = await openMenuOnRelease(
-      screen.getByRole("button", { name: "Fler sätt att skapa" })
-    );
+    const menu = await openMenuByTouch(screen.getByRole("button", { name: "Fler sätt att skapa" }));
     expect(
       within(menu)
         .getAllByRole("menuitem")

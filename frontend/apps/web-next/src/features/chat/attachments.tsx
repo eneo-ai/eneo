@@ -1,4 +1,3 @@
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { Spinner } from "@astryxdesign/core/Spinner";
@@ -15,8 +14,8 @@ import {
 } from "lucide-react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
+import { useEffect, useState } from "react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { browserApi } from "@/lib/api/browser";
 import { signedFileUrl } from "@/features/files/signed-file-url";
 import { cn } from "@/lib/utils";
@@ -171,9 +170,6 @@ export function AttachmentPreviewDialog({
   onImageError?: () => void;
 }) {
   const t = useTranslations();
-  const noTrigger = useRef<HTMLElement>(null);
-  // Focus goes back to the file that was opened (also after a tap in Safari).
-  useReturnFocus(open, noTrigger);
   const isImage = mimetype.startsWith("image/");
   const isPdf = mimetype === "application/pdf";
 

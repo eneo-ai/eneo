@@ -54,7 +54,6 @@ dependencies = [
     "yarl>=1.24.2,<2", # Credential origins use the aiohttp transport's URL rules
     "pandas>=2.2.3,<3",
     "tzdata>=2026.2",  # IANA catalog for deployment time zone validation
-    "orjson>=3.9,<4",
     "aiofiles>=23.0,<24",
     "python-calamine>=0.3.1,<1",  # Fast Excel reader engine for pandas
     "typing-extensions>=4.12.0,<5",
@@ -118,6 +117,11 @@ exclude-newer = "7 days"
 # LiteLLM's <4 cap excludes the fixes for UnixFileLock and SoftFileLock used
 # by huggingface-hub. Remove this override when LiteLLM permits patched 4.x.
 override-dependencies = ["filelock==4.2.4"]
+# orjson has unfixed memory-safety and key-cache advisories (PYSEC-2026-4403,
+# -4405, -4406; no fixed release as of 3.13.0). Eneo does not import it, and
+# langsmith, which requires it, falls back to the standard library's json when
+# it is absent. Remove this exclusion when a fixed orjson is released.
+exclude-dependencies = ["orjson"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/eneo"]
