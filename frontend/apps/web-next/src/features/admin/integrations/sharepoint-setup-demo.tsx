@@ -1,10 +1,34 @@
 import { useState } from "react";
 import { SharePointAppConfigDialog } from "./sharepoint-app-config-dialog";
 import { SharePointAppDeleteDialog } from "./sharepoint-app-delete-dialog";
-import type { SetupScenario } from "@/features/integrations/sharepoint-demo";
+import { SharePointDemoButton, type SetupScenario } from "@/features/integrations/sharepoint-demo";
+import {
+  demoSourceHref,
+  useSharePointDemoSource
+} from "@/features/integrations/sharepoint-demo-source";
+import { useSearchParams } from "@/lib/navigation";
 
-export function SharePointSetupDemo({ onClose }: { onClose: () => void }) {
-  const [scenario, setScenario] = useState<SetupScenario>("fresh");
+export function SharePointSetupDemoLauncher() {
+  const params = useSearchParams();
+  const [open, setOpen] = useState(params.get("sharepoint_fixture") === "recovery");
+  return (
+    <>
+      <SharePointDemoButton setup onClick={() => setOpen(true)} />
+      {open && (
+        <SharePointSetupDemo
+          sourceHref={demoSourceHref(params.get("space"))}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+function SharePointSetupDemo({ onClose, sourceHref }: { onClose: () => void; sourceHref: string }) {
+  const source = useSharePointDemoSource();
+  const [scenario, setScenario] = useState<SetupScenario>(
+    source.state === "needs-setup" ? "fresh" : "configured"
+  );
   const [deleting, setDeleting] = useState(false);
   return (
     <>
@@ -14,7 +38,7 @@ export function SharePointSetupDemo({ onClose }: { onClose: () => void }) {
         onOpenChange={(next) => {
           if (!next) onClose();
         }}
-        demo={{ scenario, setScenario }}
+        demo={{ scenario, setScenario, onConnected: source.connect, sourceHref }}
         onRequestDelete={() => setDeleting(true)}
       />
       {deleting && (
@@ -22,7 +46,10 @@ export function SharePointSetupDemo({ onClose }: { onClose: () => void }) {
           simulate
           open
           onOpenChange={() => setDeleting(false)}
-          onDeleted={onClose}
+          onDeleted={() => {
+            source.reset();
+            onClose();
+          }}
         />
       )}
     </>

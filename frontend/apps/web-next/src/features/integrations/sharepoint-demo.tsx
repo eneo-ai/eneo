@@ -59,7 +59,13 @@ export function DemoScenarioPicker<T extends ImportScenario | SetupScenario>({
         <FlaskConical aria-hidden className="size-4 shrink-0" />
         <div>
           <p className="text-sm font-semibold">{t("sharepoint_fixture_compact_title")}</p>
-          <p className="text-xs">{t("sharepoint_fixture_compact_status")}</p>
+          <p className="text-xs">
+            {t(
+              setupScenarios.some((scenario) => scenario === value)
+                ? "sharepoint_demo_local"
+                : "sharepoint_fixture_compact_status"
+            )}
+          </p>
         </div>
       </div>
       <Selector

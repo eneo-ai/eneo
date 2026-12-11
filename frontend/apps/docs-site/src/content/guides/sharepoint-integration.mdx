@@ -239,7 +239,7 @@ Fill in the form with the credentials from Microsoft Entra ID:
 
 ### Verify
 
-When the configuration is saved, the status displays as "Organization Configured" on the integrations page. Users can now start importing from SharePoint in their shared spaces.
+When the configuration is saved, the status displays as "Organization Configured" on the integrations page. Eneo administrators with import permission in a shared or organization space can now add SharePoint content there.
 
 ### Credential Health
 
@@ -483,6 +483,8 @@ uv run python scripts/seed_sharepoint_showcase.py
 ### Admin setup demo
 
 With the same flags enabled, the admin **Integrations** page offers a flask button on the SharePoint card that opens a simulated setup walkthrough. It covers both authentication methods, a test-connection step, the configured read-only view, secret rotation, and the guarded deletion flow. Three scenarios are selectable in the test-mode banner: a fresh setup, an already configured tenant, and a realistic Microsoft Entra connection error. The demo runs entirely in the frontend and never calls the admin API.
+
+In the React beta, open **Öppna demokällan** in the import demo or visit the space’s knowledge page with `?sharepoint_fixture=recovery`. The practice source starts at **Behöver åtgärd**. As an Eneo administrator, open the linked admin demo, enter example credentials and complete a simulated sign-in or save. Return to the demo source and choose **Simulera fullständig synk**. Its status changes to **Aktuell**. **Börja om övningen** restores the missing connection. The browser tab remembers only the practice status for the signed-in account. No credentials, documents or sync jobs are written to Eneo.
 
 ---
 

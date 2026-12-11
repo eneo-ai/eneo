@@ -1,6 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useCollator } from "@astryxdesign/core/i18n";
 import { SharePointDemoButton } from "@/features/integrations/sharepoint-demo";
+import { SharePointDemoSource } from "./sharepoint-demo-source";
 import { SharePointImportDemo } from "./import/sharepoint-import";
 import { Plug } from "lucide-react";
 import { useTranslations } from "use-intl";
@@ -54,25 +55,36 @@ function ImportAction({
   return <p className="text-ax-text-secondary text-sm">{t(action.messageKey)}</p>;
 }
 
-/** The integrations tab; `name` (its tab, or its name on a phone) names an ungrouped table. */
-export function IntegrationsTab({
-  canCreate,
-  integrationRequestFormUrl,
-  fixtureParam = null,
-  name
-}: {
+type IntegrationsTabProps = {
   canCreate: boolean;
   integrationRequestFormUrl?: string;
   fixtureParam?: string | null;
   name: TableName;
-}) {
+};
+
+/** The recovery exercise has its own lifecycle and never subscribes to live source progress. */
+export function IntegrationsTab(props: IntegrationsTabProps) {
+  const { settings } = useAppContext();
+  const enabled = !!settings.sharepoint_fixture_mode_available;
+  if (enabled && props.canCreate && props.fixtureParam === "recovery") {
+    return <SharePointDemoSource />;
+  }
+  return <IntegrationSourcesTab {...props} enabled={enabled} />;
+}
+
+/** The integrations tab; `name` (its tab, or its name on a phone) names an ungrouped table. */
+function IntegrationSourcesTab({
+  canCreate,
+  integrationRequestFormUrl,
+  fixtureParam = null,
+  name,
+  enabled
+}: IntegrationsTabProps & { enabled: boolean }) {
   const t = useTranslations();
   // Under the page's title: an h2 beside the sidebar, an h3 under a phone's space header.
   const headingLevel = useSectionHeadingLevels().sub;
   const collator = useCollator();
-  const { settings } = useAppContext();
   const [demo, setDemo] = useState<string | null>(null);
-  const enabled = !!settings.sharepoint_fixture_mode_available;
   const [showImport, setShowImport] = useState(false);
   const { space } = useSpace();
 

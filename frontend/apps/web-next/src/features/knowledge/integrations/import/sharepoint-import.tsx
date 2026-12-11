@@ -48,6 +48,7 @@ import {
   importScenarios,
   type ImportScenario
 } from "@/features/integrations/sharepoint-demo";
+import { demoSourceHref } from "@/features/integrations/sharepoint-demo-source";
 import { VendorIcon } from "../vendor";
 import { SharePointFolderTree } from "./folder-tree";
 import { blockingError, RefreshError } from "@/components/composites/query-state";
@@ -710,6 +711,9 @@ function SharePointImportForm({
       )}
 
       <DialogFooter className="shrink-0">
+        {scenario && !site && (
+          <AstryxButton label={t("sharepoint_demo_open_source")} href={demoSourceHref(routeId)} />
+        )}
         <Button variant="outline" onClick={site ? () => chooseSite(null) : (onBack ?? onClose)}>
           {t(site || onBack ? "back" : "cancel")}
         </Button>

@@ -131,7 +131,7 @@ function CurrentConfiguration({
   simulate
 }: {
   config: SharePointApp;
-  simulate?: () => TestResult;
+  simulate?: (action: "test" | "reauthenticate") => TestResult;
 }) {
   const t = useTranslations();
   const headingId = useId();
@@ -189,7 +189,7 @@ function CurrentConfiguration({
             isInterruptible
             aria-describedby={testHintId}
             onClick={() => {
-              if (simulate) setSimulatedResult(simulate());
+              if (simulate) setSimulatedResult(simulate("test"));
               else if (!storedTest.runTest.isPending) storedTest.runTest.mutate();
             }}
           />
@@ -213,7 +213,7 @@ function CurrentConfiguration({
             isInterruptible
             aria-describedby={reauthHintId}
             onClick={() => {
-              if (simulate) setSimulatedResult(simulate());
+              if (simulate) setSimulatedResult(simulate("reauthenticate"));
               else if (!redirecting) reauth.mutate();
             }}
           />
@@ -242,7 +242,12 @@ export function SharePointAppConfigDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRequestDelete: () => void;
-  demo?: { scenario: SetupScenario; setScenario: (scenario: SetupScenario) => void };
+  demo?: {
+    scenario: SetupScenario;
+    setScenario: (scenario: SetupScenario) => void;
+    onConnected: () => void;
+    sourceHref: string;
+  };
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -410,11 +415,12 @@ export function SharePointAppConfigDialog({
   // Stays busy after success: the browser is on its way to Microsoft.
   const signingIn = startOAuth.isPending || startOAuth.isSuccess;
 
-  function testDemoConnection(): TestResult {
+  function testDemoConnection(action: "test" | "reauthenticate" = "test"): TestResult {
     const outcome =
       demo?.scenario === "connection_error"
         ? { success: false, error_message: SHAREPOINT_SETUP_FIXTURE_TEST_ERROR }
         : { success: true, details: t("sharepoint_setup_fixture_test_success_details") };
+    if (action === "reauthenticate" && outcome.success) demo?.onConnected();
     setDemoConfig((current) =>
       current
         ? {
@@ -444,6 +450,7 @@ export function SharePointAppConfigDialog({
           ? { ...config, client_secret_masked: maskSharePointFixtureSecret(clientSecret) }
           : createSharePointSetupFixtureConfig({ authMethod, clientId, tenantDomain, clientSecret })
       );
+      demo.onConnected();
       clearClientSecret();
       setUpdatingSecret(false);
       setTestResult(null);
@@ -512,6 +519,11 @@ export function SharePointAppConfigDialog({
               config={config}
               simulate={demo ? testDemoConnection : undefined}
             />
+            {demo && !updatingSecret && (
+              <div>
+                <Button label={t("sharepoint_demo_open_source")} href={demo.sourceHref} />
+              </div>
+            )}
             {updatingSecret ? (
               <ConfirmedSecretInput
                 label={t("new_client_secret")}
