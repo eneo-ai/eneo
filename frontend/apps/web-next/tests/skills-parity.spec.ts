@@ -251,7 +251,7 @@ test("shows separate rollout reasons and resumes an app failure without replayin
     expect(appCalls).toBe(0);
     await expect(
       page.getByRole("button", { name: "Uppdatera alla inaktuella kopplingar", exact: true })
-    ).not.toHaveAttribute("aria-busy", "true");
+    ).toHaveCount(0);
     await restart.click();
     await expect(page.getByText("Fixture app phase unavailable", { exact: false })).toBeVisible();
     expect(assistantCalls).toBe(2);
@@ -343,6 +343,7 @@ test("keeps a skill draft across phone sections and focus on save after the revi
   await page.goBack();
   await page.getByRole("link", { name: "Publicering", exact: true }).click();
   await page.getByRole("link", { name: "Gå till Innehåll" }).click();
+  await expect(page.getByRole("heading", { name: "Innehåll", exact: true })).toBeFocused();
   await expect(field).toHaveValue(edited);
   await save.focus();
   await page.keyboard.press("Enter");
@@ -350,12 +351,13 @@ test("keeps a skill draft across phone sections and focus on save after the revi
   await expect(receipt).toBeVisible();
   await expect(save).toBeFocused();
   await expect(save).toBeDisabled();
+  await expect(save).toHaveAccessibleDescription("Version 2 sparad.");
   await page.keyboard.press("Enter");
   await expect(receipt).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Gå till Publicering" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Publicering", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Publicering", exact: true })).toBeFocused();
   await page.goBack();
   await content.click();
   await field.fill("Tillfälligt namn");

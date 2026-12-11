@@ -114,7 +114,12 @@ function PhaseReceipt({ phase, apps }: { phase: RolloutPhase; apps: boolean }) {
 export function SkillRolloutReceipt({ rollout }: { rollout: RolloutProgress }) {
   const t = useTranslations();
   const announce = useAnnounce();
+  const personalChatMessage =
+    rollout.personalChat === "not_applicable"
+      ? null
+      : t(`organization_skills_rollout_personal_chat_${rollout.personalChat}`);
   const progress = [
+    personalChatMessage,
     rollout.assistants &&
       `${t("assistants")}: ${t("organization_skills_rollout_progress", { updated: String(rollout.assistants.updated), total: String(rollout.assistants.total) })}`,
     rollout.apps &&
@@ -132,10 +137,15 @@ export function SkillRolloutReceipt({ rollout }: { rollout: RolloutProgress }) {
         {rollout.assistants && <PhaseReceipt phase={rollout.assistants} apps={false} />}
         {rollout.apps && <PhaseReceipt phase={rollout.apps} apps />}
       </div>
-      {rollout.personalChat !== "not_applicable" && (
-        <p className="text-muted-foreground text-sm">
-          {t(`organization_skills_rollout_personal_chat_${rollout.personalChat}`)}
-        </p>
+      {rollout.personalChat === "failed" && rollout.personalChatError != null ? (
+        <ListError
+          error={rollout.personalChatError}
+          title={t("organization_skills_rollout_personal_chat_failed")}
+        />
+      ) : (
+        personalChatMessage && (
+          <p className="text-muted-foreground text-sm">{personalChatMessage}</p>
+        )
       )}
     </div>
   );

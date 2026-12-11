@@ -84,6 +84,9 @@ export function SkillForm(props: Props) {
     (props.mode === "create" && slug !== baseline.slug);
 
   const cleanRevision = props.mode === "revision" && !dirty;
+  const saveStatus = dirty
+    ? t("skills_form_unsaved_status")
+    : (receipt?.message ?? (cleanRevision ? t("form_nothing_to_save") : null));
 
   // Refresh the discard target when the server version changes. Keep an
   // in-progress edit and preserve the focused control across that refresh.
@@ -287,8 +290,8 @@ export function SkillForm(props: Props) {
           )}
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t py-3">
-          <p className="text-muted-foreground text-sm">
-            {dirty ? t("skills_form_unsaved_status") : receipt?.message}
+          <p id={`${id}-save-status`} className="text-muted-foreground text-sm">
+            {saveStatus}
           </p>
           <div className="flex min-w-0 flex-wrap gap-2">
             {dirty && (
@@ -308,6 +311,7 @@ export function SkillForm(props: Props) {
               variant={cleanRevision ? "secondary" : "default"}
               className="aria-disabled:hover:bg-secondary aria-disabled:cursor-default"
               aria-disabled={cleanRevision || undefined}
+              aria-describedby={saveStatus ? `${id}-save-status` : undefined}
               aria-busy={busy || undefined}
             >
               {busy

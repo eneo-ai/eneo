@@ -30,7 +30,11 @@ import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { cursorPagination, flattenPages } from "@/lib/api/pagination";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
-import { ORGANIZATION_SKILLS_KEY, SKILL_SELECTION_LIMIT } from "./organization-skills";
+import {
+  organizationSkillAdoptionSummaryQuery,
+  ORGANIZATION_SKILLS_KEY,
+  SKILL_SELECTION_LIMIT
+} from "./organization-skills";
 
 type Skill = Schema<"OrganizationSkillPublic">;
 type Resource = Schema<"SkillAdoptionResourcePublic">;
@@ -71,6 +75,7 @@ export function OrganizationSkillAdoption({
   const [error, setError] = useState<unknown>(null);
   const [receipt, setReceipt] = useState("");
   const resourcesHeadingId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const rescue = useFocusRescue();
   const phone = usePhoneScreen();
@@ -112,11 +117,13 @@ export function OrganizationSkillAdoption({
     skill.published_revision_number === skill.current_revision_number
       ? skill.current_revision_id
       : published.data?.revision_id;
-  const summary = bindings.data?.pages[0]?.summary;
+  const adoption = useQuery(organizationSkillAdoptionSummaryQuery(skill.id));
+  const summary = adoption.data?.summary ?? bindings.data?.pages[0]?.summary;
   const items = flattenPages(bindings.data?.pages);
   const filtered = Boolean(searchInput.trim() || kind !== "all" || effectiveDrift !== "all");
   const noResourceBindings = summary?.assistant_count === 0 && summary.app_count === 0;
-  const empty = noResourceBindings && summary.personal_chat === null;
+  const empty = noResourceBindings && summary.personal_chat === null && items.length === 0;
+  const showFilters = filtered || items.length > 0 || (summary != null && !noResourceBindings);
   const selectedKeys = new Set(selected.map(resourceKey));
   const selectable = items.slice(0, SKILL_SELECTION_LIMIT);
   const allSelected =
@@ -437,7 +444,7 @@ export function OrganizationSkillAdoption({
       <p role="status" className={receipt ? "text-sm" : "sr-only"}>
         {receipt}
       </p>
-      {(!noResourceBindings || filtered) && (
+      {showFilters && (
         <details className="min-w-0">
           <summary className="min-h-6 cursor-pointer text-sm font-medium pointer-coarse:min-h-11">
             {t(filtered ? "skills_bindings_filter_active" : "skills_bindings_filter")}
@@ -450,6 +457,7 @@ export function OrganizationSkillAdoption({
             <label className="grid min-w-0 gap-1 text-sm sm:col-span-2">
               {t("search")}
               <Input
+                ref={searchRef}
                 type="search"
                 value={searchInput}
                 className="min-w-0"
@@ -500,6 +508,7 @@ export function OrganizationSkillAdoption({
                 variant="ghost"
                 className="justify-self-start"
                 onClick={() => {
+                  rescue(() => searchRef.current ?? headingRef.current);
                   setSearchInput("");
                   setKind("all");
                   setDrift("all");

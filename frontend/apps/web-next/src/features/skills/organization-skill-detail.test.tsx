@@ -56,6 +56,13 @@ const skill = {
   usage: { assistant_count: 0, app_count: 0, distinct_space_count: 0, personal_chat_pinned: false }
 } as Schema<"OrganizationSkillPublic">;
 
+const publishedSkill: Schema<"OrganizationSkillPublic"> = {
+  ...skill,
+  publication_state: "published",
+  published_revision_number: 2,
+  first_published_at: currentRevision.created_at
+};
+
 const adoptionPage: Schema<"SkillAdoptionProjectionPagePublic"> = {
   limit: 1,
   items: [],
@@ -98,6 +105,18 @@ function show(node: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
   return client;
+}
+
+/** The detail query feeds server publication changes into the mounted editor. */
+function showPublication() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = (value: Schema<"OrganizationSkillPublic">) => (
+    <QueryClientProvider client={client}>
+      <OrganizationSkillPublication skill={value} unsaved={false} />
+    </QueryClientProvider>
+  );
+  const view = render(page(skill));
+  return (value: Schema<"OrganizationSkillPublic">) => view.rerender(page(value));
 }
 
 describe("organisation skill detail", () => {
@@ -227,7 +246,7 @@ describe("organisation skill detail", () => {
             finish = resolve;
           })
     );
-    show(<OrganizationSkillPublication skill={skill} unsaved={false} />);
+    const updateSkill = showPublication();
     fireEvent.click(screen.getByRole("button", { name: "organization_skills_publish_action" }));
     const dialog = within(screen.getByRole("alertdialog"));
     fireEvent.click(
@@ -237,6 +256,7 @@ describe("organisation skill detail", () => {
     fireEvent.click(dialog.getByRole("button", { name: "skills_publish_with_updates" }));
     const stop = await screen.findByRole("button", { name: "organization_skills_rollout_stop" });
     fireEvent.click(stop);
+    updateSkill(publishedSkill);
     expect(stop.hasAttribute("disabled")).toBe(true);
     expect(
       screen.getByRole("table", { name: "organization_skills_rollout_apps_title" })
@@ -304,8 +324,9 @@ describe("organisation skill detail", () => {
     );
   });
 
-  it("clears binding choices on cancel and publishes only the reviewed revision by default", async () => {
-    get.mockImplementation(() => ok(adoptionPage));
+  it("refetches binding counts on reopen, clears choices, and publishes only the reviewed revision by default", async () => {
+    let latest = adoptionPage;
+    get.mockImplementation(() => ok(latest));
     post.mockImplementation(() =>
       ok({ ...skill, publication_state: "published", published_revision_number: 2 })
     );
@@ -316,10 +337,12 @@ describe("organisation skill detail", () => {
     fireEvent.click(await first.findByRole("checkbox", { name: "organization_skills_usage_apps" }));
     expect(first.getByRole("button", { name: "skills_publish_with_updates" })).toBeTruthy();
     fireEvent.click(first.getByRole("button", { name: "cancel" }));
+    latest = { ...adoptionPage, summary: { ...adoptionPage.summary!, app_count: 0 } };
     fireEvent.click(open);
     const dialog = within(screen.getByRole("alertdialog"));
-    const options = dialog.getAllByRole<HTMLInputElement>("checkbox");
-    expect(options).toHaveLength(2);
+    expect(dialog.queryByRole("checkbox", { name: "organization_skills_usage_apps" })).toBeNull();
+    const options = await dialog.findAllByRole<HTMLInputElement>("checkbox");
+    expect(options).toHaveLength(1);
     expect(options.every((input) => !input.checked)).toBe(true);
     fireEvent.click(dialog.getByRole("button", { name: "organization_skills_publish_action" }));
     await waitFor(() =>
@@ -361,9 +384,9 @@ describe("organisation skill detail", () => {
       .mockImplementationOnce(() =>
         ok({ ...skill, publication_state: "published", published_revision_number: 2 })
       )
-      .mockRejectedValueOnce(new Error("Personal Chat unavailable"))
+      .mockRejectedValueOnce(new EneoApiError("Personal Chat unavailable", { status: 409 }))
       .mockImplementationOnce(() => ok({}));
-    show(<OrganizationSkillPublication skill={skill} unsaved={false} />);
+    const updateSkill = showPublication();
     fireEvent.click(screen.getByRole("button", { name: "organization_skills_publish_action" }));
     const dialog = within(screen.getByRole("alertdialog"));
     fireEvent.click(
@@ -373,7 +396,8 @@ describe("organisation skill detail", () => {
     );
     expect(dialog.queryByRole("checkbox", { name: "organization_skills_usage_apps" })).toBeNull();
     fireEvent.click(dialog.getByRole("button", { name: "skills_publish_with_updates" }));
-    await screen.findByText("organization_skills_rollout_personal_chat_failed");
+    await screen.findByText("Personal Chat unavailable");
+    updateSkill(publishedSkill);
     fireEvent.click(
       await screen.findByRole("button", { name: "organization_skills_rollout_restart" })
     );
@@ -383,6 +407,133 @@ describe("organisation skill detail", () => {
       "/api/v1/skills/organization/{skill_id}/personal-chat/advance/",
       "/api/v1/skills/organization/{skill_id}/personal-chat/advance/"
     ]);
+  });
+
+  it("keeps a concurrently changed Personal Chat pin until the user chooses a new update of all bindings", async () => {
+    let pin = olderRevision.id;
+    get.mockImplementation(() =>
+      ok({
+        ...adoptionPage,
+        summary: {
+          ...adoptionPage.summary!,
+          behind_published_count: 2,
+          personal_chat: { revision_id: pin, revision_number: 1, drift: "behind" }
+        }
+      })
+    );
+    post
+      .mockImplementationOnce(() => ok(publishedSkill))
+      .mockRejectedValueOnce(new Error("Request interrupted"));
+    const updateSkill = showPublication();
+    fireEvent.click(screen.getByRole("button", { name: "organization_skills_publish_action" }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    fireEvent.click(
+      await dialog.findByRole("checkbox", {
+        name: "organization_skills_adoption_personal_chat_heading"
+      })
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "skills_publish_with_updates" }));
+    await screen.findByText("organization_skills_rollout_status_failed");
+    updateSkill(publishedSkill);
+    pin = "concurrent-pin";
+    fireEvent.click(
+      await screen.findByRole("button", { name: "organization_skills_rollout_restart" })
+    );
+    await screen.findByText("organization_skills_rollout_personal_chat_changed");
+    expect(post).toHaveBeenCalledTimes(2);
+    post.mockImplementation(() =>
+      ok({
+        counts: { advanced: 1, concurrent_change: 0, incompatible: 0 },
+        outcomes: [],
+        next_cursor: null
+      })
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "organization_skills_rollout_recovery_action" })
+    );
+    await screen.findByText("organization_skills_rollout_personal_chat_advanced");
+    expect(post).toHaveBeenCalledWith(
+      "/api/v1/skills/organization/{skill_id}/personal-chat/advance/",
+      {
+        params: { path: { skill_id: skill.id } },
+        body: {
+          expected_pinned_revision_id: "concurrent-pin",
+          expected_published_revision_id: currentRevision.id
+        }
+      }
+    );
+    expect(post.mock.calls.slice(2).map(([path]) => path)).toEqual([
+      "/api/v1/skills/organization/{skill_id}/personal-chat/advance/",
+      "/api/v1/skills/organization/{skill_id}/assistants/advance/",
+      "/api/v1/skills/organization/{skill_id}/apps/advance/"
+    ]);
+  });
+
+  it("uses the reviewed revision when a newer draft already exists and requires fresh recovery after another publication", async () => {
+    const nextRevision = { ...currentRevision, id: "rev-3", revision_number: 3 };
+    const nextDraft: Schema<"OrganizationSkillPublic"> = {
+      ...publishedSkill,
+      current_revision_id: nextRevision.id,
+      current_revision_number: 3,
+      current_revision: nextRevision,
+      publication_state: "update_pending"
+    };
+    const summary = { ...adoptionPage.summary!, behind_published_count: 2 };
+    get.mockImplementation((path: string) =>
+      path.endsWith("/adoption/")
+        ? ok({ ...adoptionPage, summary })
+        : ok({ revision_id: currentRevision.id, revision_number: 2, revision: currentRevision })
+    );
+    post
+      .mockImplementationOnce(() => ok(nextDraft))
+      .mockRejectedValueOnce(new EneoApiError("Assistant update failed", { status: 409 }));
+    const updateSkill = showPublication();
+    fireEvent.click(screen.getByRole("button", { name: "organization_skills_publish_action" }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    fireEvent.click(
+      await dialog.findByRole("checkbox", { name: "organization_skills_usage_assistants" })
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "skills_publish_with_updates" }));
+    await screen.findByText("Assistant update failed");
+    expect(post).toHaveBeenCalledWith(
+      "/api/v1/skills/organization/{skill_id}/assistants/advance/",
+      {
+        params: { path: { skill_id: skill.id } },
+        body: { expected_published_revision_id: "rev-2", cursor: null }
+      }
+    );
+    updateSkill(nextDraft);
+    await screen.findByRole("button", { name: "organization_skills_rollout_restart" });
+    expect(
+      screen.queryByRole("button", { name: "organization_skills_rollout_recovery_action" })
+    ).toBeNull();
+    updateSkill({ ...nextDraft, publication_state: "published", published_revision_number: 3 });
+    await screen.findByText("skills_rollout_publication_changed");
+    expect(
+      screen.queryByRole("button", { name: "organization_skills_rollout_restart" })
+    ).toBeNull();
+    expect(post).toHaveBeenCalledTimes(2);
+    post.mockImplementation(() =>
+      ok({
+        counts: { advanced: 1, concurrent_change: 0, incompatible: 0 },
+        outcomes: [],
+        next_cursor: null
+      })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "organization_skills_rollout_recovery_action" })
+    );
+    await waitFor(() =>
+      expect(post.mock.calls.at(-1)?.[0]).toBe(
+        "/api/v1/skills/organization/{skill_id}/apps/advance/"
+      )
+    );
+    for (const kind of ["assistants", "apps"]) {
+      expect(post).toHaveBeenCalledWith(`/api/v1/skills/organization/{skill_id}/${kind}/advance/`, {
+        params: { path: { skill_id: skill.id } },
+        body: { expected_published_revision_id: "rev-3", cursor: null }
+      });
+    }
   });
 
   it("keeps focus on a busy publish and publishes once", async () => {

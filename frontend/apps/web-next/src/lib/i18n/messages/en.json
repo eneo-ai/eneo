@@ -7806,11 +7806,15 @@
   "skills_unsaved_content": "You have unsaved text changes.",
   "skills_go_to_content": "Go to Content",
   "skills_go_to_publication": "Go to Publication",
-  "skills_publish_update_also": "Also update to this version",
+  "skills_publish_update_also": "Update all outdated bindings of the selected types. Counts reflect current usage.",
   "skills_publish_with_updates": "Publish and update {resources}",
   "skills_publish_usage_unavailable": "Couldn’t load the bindings. You can publish this version and update the bindings later.",
   "skills_bindings_used_by": "Used by {resources}",
   "skills_bindings_filter": "Search and filter resources",
   "skills_bindings_filter_active": "Search and filter resources (filters applied)",
-  "skills_bindings_count_hint": "Counts show which resources have a saved binding. They do not measure how often the skill runs."
+  "skills_bindings_count_hint": "Counts show which resources have a saved binding. They do not measure how often the skill runs.",
+  "organization_skills_rollout_personal_chat_changed": "Personal Chat switched versions and kept its new binding.",
+  "skills_rollout_publication_changed": "Publication has changed. This update has ended.",
+  "skills_publish_assistant_type": "assistants",
+  "skills_publish_app_type": "apps"
 }

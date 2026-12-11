@@ -7806,11 +7806,15 @@
   "skills_unsaved_content": "Du har osparade textändringar.",
   "skills_go_to_content": "Gå till Innehåll",
   "skills_go_to_publication": "Gå till Publicering",
-  "skills_publish_update_also": "Uppdatera även till den här versionen",
+  "skills_publish_update_also": "Uppdatera alla inaktuella kopplingar av valda typer. Antalen gäller just nu.",
   "skills_publish_with_updates": "Publicera och uppdatera {resources}",
   "skills_publish_usage_unavailable": "Kopplingarna kunde inte hämtas. Du kan publicera versionen och uppdatera kopplingarna senare.",
   "skills_bindings_used_by": "Används av {resources}",
   "skills_bindings_filter": "Sök och filtrera resurser",
   "skills_bindings_filter_active": "Sök och filtrera resurser (filter aktiva)",
-  "skills_bindings_count_hint": "Antalen visar vilka resurser som har en sparad koppling. De mäter inte hur ofta skillen körs."
+  "skills_bindings_count_hint": "Antalen visar vilka resurser som har en sparad koppling. De mäter inte hur ofta skillen körs.",
+  "organization_skills_rollout_personal_chat_changed": "Personlig chatt har bytt version och behåller den nya kopplingen.",
+  "skills_rollout_publication_changed": "Publiceringen har ändrats. Den här uppdateringen har avslutats.",
+  "skills_publish_assistant_type": "assistenter",
+  "skills_publish_app_type": "appar"
 }

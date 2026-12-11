@@ -23,7 +23,9 @@ export type RolloutProgress = {
   stage: "assistants" | "apps" | "done";
   assistants: RolloutPhase | null;
   apps: RolloutPhase | null;
-  personalChat: "pending" | "advanced" | "failed" | "not_applicable";
+  reviewedPersonalChatPin: string | null;
+  personalChatError: unknown;
+  personalChat: "pending" | "advanced" | "changed" | "failed" | "not_applicable";
   stopRequested: boolean;
 };
 
@@ -43,23 +45,29 @@ export function initialRollout(
   revisionId: string,
   previous?: RolloutProgress | null
 ): RolloutProgress {
-  const pinned = adoption?.summary?.personal_chat?.revision_id;
-  const personalChat =
-    !scope.personalChat || pinned === revisionId
-      ? "not_applicable"
-      : pinned
-        ? "pending"
-        : adoption?.summary
-          ? "not_applicable"
-          : "failed";
-  if (previous?.revisionId === revisionId) {
+  if (previous && previous.revisionId !== revisionId) {
+    throw new Error("Cannot resume a Skill binding update for a different revision.");
+  }
+  const pinned = adoption?.summary?.personal_chat?.revision_id ?? null;
+  const reviewedPersonalChatPin = previous ? previous.reviewedPersonalChatPin : pinned;
+  function personalChatStatus(): RolloutProgress["personalChat"] {
+    if (!scope.personalChat) return "not_applicable";
+    if (previous?.personalChat === "advanced") return "advanced";
+    if (previous?.personalChat === "changed")
+      return adoption?.summary && (!pinned || pinned === revisionId) ? "not_applicable" : "changed";
+    if (!adoption?.summary) return reviewedPersonalChatPin ? "pending" : "failed";
+    if (!pinned || pinned === revisionId) return "not_applicable";
+    return pinned === reviewedPersonalChatPin ? "pending" : "changed";
+  }
+  const personalChat = personalChatStatus();
+  if (previous)
     return {
       ...previous,
       status: "running",
       stopRequested: false,
-      personalChat: previous.personalChat === "advanced" ? "advanced" : personalChat
+      personalChat,
+      personalChatError: personalChat === "failed" ? previous.personalChatError : null
     };
-  }
   const targets = adoption?.summary && bindingsToAdvance(adoption.summary, revisionId);
   const phase = (total: number): RolloutPhase => ({
     status: "pending",
@@ -78,6 +86,8 @@ export function initialRollout(
     assistants: scope.assistants ? phase(targets?.assistants ?? 0) : null,
     apps: scope.apps ? phase(targets?.apps ?? 0) : null,
     stopRequested: false,
+    reviewedPersonalChatPin,
+    personalChatError: null,
     personalChat
   };
 }
@@ -102,14 +112,13 @@ export async function advancePublishedBindings({
 }): Promise<"completed" | "stopped" | "failed"> {
   const state = initialRollout(scope, adoption, revisionId, resume);
   const path = { skill_id: skillId };
-  const pinned = adoption?.summary?.personal_chat?.revision_id;
   const personalChat =
-    scope.personalChat && pinned && pinned !== revisionId && state.personalChat !== "advanced"
+    state.personalChat === "pending" && state.reviewedPersonalChatPin
       ? unwrap(
           browserApi.POST("/api/v1/skills/organization/{skill_id}/personal-chat/advance/", {
             params: { path },
             body: {
-              expected_pinned_revision_id: pinned,
+              expected_pinned_revision_id: state.reviewedPersonalChatPin,
               expected_published_revision_id: revisionId
             }
           })
@@ -118,8 +127,8 @@ export async function advancePublishedBindings({
             onProgress({ personalChat: "advanced" });
             return "advanced" as const;
           },
-          () => {
-            onProgress({ personalChat: "failed" });
+          (cause) => {
+            onProgress({ personalChat: "failed", personalChatError: cause });
             return "failed" as const;
           }
         )

@@ -197,7 +197,7 @@ describe("organisation Skill bindings", () => {
     }
   });
 
-  it("explains adoption when no resource or personal chat uses the Skill", async () => {
+  it("keeps an empty skill's filters hidden before and after the first response", async () => {
     get.mockImplementation((path: string) =>
       path.endsWith("/adoption/")
         ? ok({
@@ -208,9 +208,52 @@ describe("organisation Skill bindings", () => {
         : ok({ revision_id: "rev-2" })
     );
     show();
+    expect(screen.queryByText("skills_bindings_filter")).toBeNull();
     expect(await screen.findByText("organization_skills_adoption_empty_title")).toBeTruthy();
+    expect(screen.queryByText("skills_bindings_filter")).toBeNull();
     expect(screen.getByText("organization_skills_adoption_empty_description")).toBeTruthy();
   });
+
+  it("preserves the open breakdown and personal-chat action while filtering and returns focus when filters clear", async () => {
+    let finish!: (response: Awaited<ReturnType<typeof ok>>) => void;
+    get.mockImplementation((path: string, options: { params: { query?: { kind?: string } } }) => {
+      if (!path.endsWith("/adoption/")) return ok({ revision_id: "rev-2" });
+      if (options.params.query?.kind === "app")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return ok(page);
+    });
+    show();
+    await screen.findByText("Review app");
+    const breakdown = screen
+      .getByText("organization_skills_adoption_revision_breakdown_heading")
+      .closest("details")!;
+    fireEvent.click(breakdown.querySelector("summary")!);
+    const personalAction = screen.getByRole("button", {
+      name: "organization_skills_adoption_personal_chat_advance_action"
+    });
+
+    openFilters();
+    const searchField = screen.getByRole("searchbox");
+    fireEvent.change(screen.getByLabelText("organization_skills_adoption_filter_kind_label"), {
+      target: { value: "app" }
+    });
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(breakdown.isConnected && breakdown.open).toBe(true);
+    expect(personalAction.isConnected).toBe(true);
+
+    const clear = screen.getByRole("button", {
+      name: "organization_skills_adoption_clear_filters"
+    });
+    clear.focus();
+    fireEvent.click(clear);
+    await waitFor(() => expect(document.activeElement).toBe(searchField));
+    expect(clear.isConnected).toBe(false);
+    expect(breakdown.isConnected && breakdown.open).toBe(true);
+    await act(async () => finish(await ok({ ...page, items: [app] })));
+  });
+
   it("shows personal-chat drift, revision pins and the server matched count", async () => {
     get.mockImplementation((path: string) =>
       path.endsWith("/adoption/")

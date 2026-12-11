@@ -80,6 +80,7 @@ export function OrganizationSkillDetailPage({ skillId }: { skillId: string }) {
     {
       id: "content",
       label: t("content"),
+      summary: dirty ? t("skills_form_unsaved_status") : undefined,
       icon: FileText,
       node: (
         <section className="space-y-4" aria-labelledby="skill-content-heading">

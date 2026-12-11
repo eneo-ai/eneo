@@ -1,3 +1,6 @@
+import { queryOptions } from "@tanstack/react-query";
+import { browserApi } from "@/lib/api/browser";
+import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 
 export type OrganizationSkill = Schema<"OrganizationSkillSummaryPublic">;
@@ -7,6 +10,21 @@ export type SkillUsage = Schema<"SkillUsageCountsPublic">;
 
 export const ORGANIZATION_SKILLS_KEY = ["organization-skills"] as const;
 export const SKILL_SELECTION_LIMIT = 100;
+
+/** Publication and the bindings view share counts for the entire skill, independent of list filters. */
+export function organizationSkillAdoptionSummaryQuery(skillId: string) {
+  return queryOptions({
+    queryKey: [...ORGANIZATION_SKILLS_KEY, skillId, "adoption-summary"],
+    queryFn: ({ signal }) =>
+      unwrap(
+        browserApi.GET("/api/v1/skills/organization/{skill_id}/adoption/", {
+          signal,
+          params: { path: { skill_id: skillId }, query: { limit: 1 } }
+        })
+      ),
+    retry: false
+  });
+}
 
 export function isSkillInUse(usage: SkillUsage): boolean {
   return (

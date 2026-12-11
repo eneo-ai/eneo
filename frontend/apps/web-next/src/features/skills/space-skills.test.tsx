@@ -296,7 +296,9 @@ describe("space Skills", () => {
     expect(document.activeElement).toBe(save);
     fireEvent.click(save);
     expect(save.getAttribute("aria-disabled")).toBe("true");
-    expect(screen.queryByText("form_nothing_to_save")).toBeNull();
+    expect(document.getElementById(save.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "form_nothing_to_save"
+    );
     expect(post).not.toHaveBeenCalled();
   });
 
