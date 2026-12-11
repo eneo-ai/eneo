@@ -19,6 +19,27 @@ export function isCredentialsError(message: string | null | undefined): boolean 
   return (message ?? "").trim().startsWith(CREDENTIALS_INVALID);
 }
 
+// These messages are persisted by SharePoint's OAuth and organisation token services.
+export const setupGuidance = {
+  unconfigured: {
+    title: "integration_problem_setup_missing_title",
+    description: "integration_problem_setup_missing_description"
+  },
+  credentials: {
+    title: "integration_problem_credentials_title",
+    description: "integration_problem_credentials_description"
+  }
+} as const;
+export type SetupIssue = keyof typeof setupGuidance;
+
+export function sharePointSetupIssue(message: string | null | undefined): SetupIssue | null {
+  if (isCredentialsError(message)) return "credentials";
+  if (message?.trim().startsWith("SharePoint OAuth not configured.")) return "unconfigured";
+  return null;
+}
+
+type SetupProblem = { issue: SetupIssue; lastSyncedAt: string | null };
+
 export type FileProblemCategory =
   | "no_text_layer"
   | "too_large"
@@ -84,8 +105,8 @@ export type FileProblemGroup = {
 export type SyncFailure = { message: string; items: IntegrationKnowledge[] };
 
 export type SourceProblems = {
-  /** Set when the sign-in failed; every item listed stopped updating. */
-  credentials: { items: IntegrationKnowledge[]; lastSyncedAt: string | null } | null;
+  /** One actionable card per kind of SharePoint setup failure. */
+  setup: SetupProblem[];
   failures: SyncFailure[];
   fixable: FileProblemGroup[];
   intentional: FileProblemGroup[];
@@ -108,8 +129,7 @@ export function buildSourceProblems(
   skippedByItem: Readonly<Record<string, SkippedDocuments | null | undefined>>,
   t: Translate
 ): SourceProblems {
-  const credentialItems: IntegrationKnowledge[] = [];
-  let credentialsLastSynced: string | null = null;
+  const setup = new Map<SetupIssue, SetupProblem>();
   const failures = new Map<string, SyncFailure>();
   const groups = new Map<FileProblemCategory, FileProblemGroup>();
   const unavailable: IntegrationKnowledge[] = [];
@@ -120,9 +140,13 @@ export function buildSourceProblems(
     const metadata = item.metadata;
     if (metadata?.last_sync_status === "error") {
       const message = metadata.last_sync_error?.trim() ?? "";
-      if (isCredentialsError(message)) {
-        credentialItems.push(item);
-        credentialsLastSynced = latestTime(credentialsLastSynced, metadata.last_synced_at);
+      const issue = sharePointSetupIssue(message);
+      if (issue) {
+        const lastSyncedAt = latestTime(
+          setup.get(issue)?.lastSyncedAt ?? null,
+          metadata.last_synced_at
+        );
+        setup.set(issue, { issue, lastSyncedAt });
       } else {
         const failure = failures.get(message);
         if (failure) failure.items.push(item);
@@ -157,13 +181,10 @@ export function buildSourceProblems(
   const fixable = ordered.filter((group) => group.severity === "fixable");
   const intentional = ordered.filter((group) => group.severity === "intentional");
   const failureList = [...failures.values()];
-  const blocking = (credentialItems.length > 0 ? 1 : 0) + failureList.length;
+  const blocking = setup.size + failureList.length;
 
   return {
-    credentials:
-      credentialItems.length > 0
-        ? { items: credentialItems, lastSyncedAt: credentialsLastSynced }
-        : null,
+    setup: [...setup.values()],
     failures: failureList,
     fixable,
     intentional,

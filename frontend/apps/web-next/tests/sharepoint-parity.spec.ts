@@ -95,6 +95,7 @@ test.describe("SharePoint import on touch", () => {
         ]
       })
     );
+    const longSiteName = "Projektdokumentation".repeat(7);
     await page.route(/\/api\/v1\/integrations\/connection\/preview\/$/, (route) =>
       reply(route, {
         items: [
@@ -103,6 +104,12 @@ test.describe("SharePoint import on touch", () => {
             type: "site",
             name: "Intranätet",
             url: "https://sharepoint.example.test/"
+          },
+          {
+            key: "long",
+            type: "site",
+            name: longSiteName,
+            url: "https://sharepoint.example.test/long"
           }
         ]
       })
@@ -151,11 +158,31 @@ test.describe("SharePoint import on touch", () => {
       .getByRole("main")
       .getByRole("button", { name: "Importera kunskap", exact: true })
       .click();
-    await page.getByRole("dialog").getByRole("button", { name: "Fortsätt" }).click();
-    const dialog = page.getByRole("dialog", {
-      name: "Importera kunskap från SharePoint / OneDrive"
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName("Välj webbplats eller OneDrive");
+    await expect(dialog.getByRole("button", { name: "Importera", exact: true })).toHaveCount(0);
+    for (const width of [1024, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(dialog.getByRole("button", { name: longSiteName })).toBeVisible();
+      expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(dialog.getByRole("button", { name: "Avbryt" })).toBeInViewport();
+    }
+    // A zoomed window or a phone keyboard can leave very little vertical space.
+    // The dialog may scroll, but its list must still expose a whole site row.
+    await page.setViewportSize({ width: 320, height: 240 });
+    const sites = dialog.getByRole("group", {
+      name: "Tillgängliga SharePoint- och OneDrive-källor"
     });
-    await dialog.getByRole("button", { name: "Intranätet", exact: true }).click();
+    expect(await sites.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(44);
+    await dialog.getByRole("button", { name: longSiteName }).click();
+    await expect(dialog.getByRole("heading", { name: "Välj innehåll" })).toBeFocused();
+    await dialog.getByRole("button", { name: "Tillbaka" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const site = dialog.getByRole("button", { name: "Intranätet", exact: true });
+    expect(await site.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(
+      44
+    );
+    await site.click();
     await expect(
       dialog
         .getByRole("group", { name: "Innehåll", exact: true })
@@ -254,6 +281,15 @@ test("keeps one pending import while closing and reopening through the source se
           integration_type: "sharepoint",
           auth_type: "tenant_app",
           connected: true
+        },
+        {
+          id: "archive",
+          tenant_integration_id: "tenant-archive",
+          name: "Arkiv",
+          description: "",
+          integration_type: "sharepoint",
+          auth_type: "tenant_app",
+          connected: true
         }
       ]
     })
@@ -298,6 +334,7 @@ test("keeps one pending import while closing and reopening through the source se
       .getByRole("main")
       .getByRole("button", { name: "Importera kunskap", exact: true })
       .click();
+    await page.getByRole("radio", { name: /SharePoint/ }).check();
     await page.getByRole("button", { name: "Fortsätt" }).click();
   };
   const choose = async () => {

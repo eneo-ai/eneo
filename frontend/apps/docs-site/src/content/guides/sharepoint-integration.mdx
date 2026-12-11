@@ -239,7 +239,7 @@ Fill in the form with the credentials from Microsoft Entra ID:
 
 ### Verify
 
-When the configuration is saved, the status displays as "Organization Configured" on the integrations page. Users can now start importing from SharePoint in their shared spaces.
+When the configuration is saved, the status displays as "Organization Configured" on the integrations page. Eneo administrators with import permission in a shared or organization space can now add SharePoint content there.
 
 ### Credential Health
 
@@ -284,6 +284,8 @@ When an administrator imports into a shared space, Eneo uses the centralized cre
 3. Browse available SharePoint sites and folders
 4. Select the folders you want to import
 5. Click **Import**
+
+In the React beta, **Import knowledge** opens **Choose a site or OneDrive** directly when the only listed source is connected. If several sources are listed, choose a connection first. Search for a site by name and open it to choose the files or folders to import.
 
 The dialog ends with **Import queued** and the items start their first synchronization in the background; see [After an import](#after-an-import) for what happens next.
 
@@ -379,6 +381,8 @@ A space's **Knowledge** list has one row per SharePoint source: the items import
 - **Status**: **Up to date**, **Syncing**, **Needs attention** (the latest sync of at least one item failed; open the source to see why), **Empty** (synced, but no document is indexed, for example because every file was skipped) or **Waiting for first sync**. When some of a source's folders have not had their first sync yet, the row adds how many are waiting. While a sync runs, the status is replaced by a progress bar, see [Sync progress](#sync-progress).
 - **Updated**: when the source was last synchronized successfully. It moves on every successful run, also when nothing had changed, so a healthy source never looks stale.
 
+In the React beta, the status links directly to **Problems**. When the latest sync failed because the SharePoint app was not configured, the row names the cause. An administrator can open **Integrations** from the problem, configure the app, and then sync the source again.
+
 When a space has two or more sources, status buttons above the list (**All**, **Needs attention**, **Syncing**, **Waiting**, **Empty**, **Up to date**, each with its count) narrow it to the sources in that state; a state no source is in has no button. **Waiting** also includes sources with only some folders waiting. If the chosen state no longer matches any source, for example because a sync finished, the list says so and **Show all** brings every source back. When the organization's SharePoint sign-in is refused, a banner above the list says that the affected sources have stopped updating and that an administrator needs to sign in again; existing documents can still be searched in the meantime. With several affected sources, **Show them** filters the list to them. Other failures are marked by the source's status alone.
 
 The actions menu of a source imported together has **Resync all items**, which queues a full synchronization of every item in it; a single item has **Full Sync** in its own menu. A synchronization started this way shows as **Queued** until the server starts it, and while one is queued or running the menu offers _A sync is already queued or running_ instead, so a second click cannot queue it twice.
@@ -445,7 +449,9 @@ ENVIRONMENT=development
 SHAREPOINT_FIXTURE_MODE_ENABLED=true
 ```
 
-Then append one of these query parameters to the Eneo page URL before opening the SharePoint import dialog:
+In either frontend, use the flask button on the space’s **Knowledge → Integrations** tab to open the representative catalog. In the React beta, the test scenario can also be selected before opening the dialog without a connected SharePoint account.
+
+Alternatively, append one of these query parameters to the Eneo page URL before opening the SharePoint import dialog:
 
 | Query parameter                      | Purpose                                                                                                                                              |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -476,7 +482,9 @@ uv run python scripts/seed_sharepoint_showcase.py
 
 ### Admin setup demo
 
-With the same flags enabled, the admin **Integrations** page shows a flask icon next to the SharePoint card that opens a simulated setup walkthrough. It covers both authentication methods, a test-connection step, the configured read-only view, secret rotation, and the guarded deletion flow. Three scenarios are selectable in the test-mode banner: a fresh setup, an already configured tenant, and a realistic Microsoft Entra connection error. The demo runs entirely in the frontend and never calls the admin API.
+With the same flags enabled, the admin **Integrations** page offers a flask button on the SharePoint card that opens a simulated setup walkthrough. It covers both authentication methods, a test-connection step, the configured read-only view, secret rotation, and the guarded deletion flow. Three scenarios are selectable in the test-mode banner: a fresh setup, an already configured tenant, and a realistic Microsoft Entra connection error. The demo runs entirely in the frontend and never calls the admin API.
+
+In the React beta, open **Öppna demokällan** in the import demo or visit the space’s knowledge page with `?sharepoint_fixture=recovery`. The practice source starts at **Behöver åtgärd**. As an Eneo administrator, open the linked admin demo, enter example credentials and complete a simulated sign-in or save. Return to the demo source and choose **Simulera fullständig synk**. Its status changes to **Aktuell**. **Börja om övningen** restores the missing connection. The browser tab remembers only the practice status for the signed-in account. No credentials, documents or sync jobs are written to Eneo.
 
 ---
 

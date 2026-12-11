@@ -4,12 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle
@@ -19,7 +17,6 @@ import { QueryStateBoundary } from "@/components/composites/query-state";
 import { useAppContext } from "@/components/providers/app-context";
 import { useSpace } from "@/features/spaces/use-space";
 import { availableIntegrationsQueryOptions, type UserIntegration } from "../queries";
-import { VENDOR, VendorIcon } from "../vendor";
 import { integrationSetupAction } from "../setup-action";
 import { SharePointImportDialog } from "./sharepoint-import";
 
@@ -46,24 +43,15 @@ export function useImportableIntegrations() {
  * that is not connected cannot be chosen, and says where to connect it.
  */
 function integrationOption(integration: UserIntegration, t: ReturnType<typeof useTranslations>) {
-  const vendor = VENDOR[integration.integration_type];
   return (
     <RadioListItem
       key={integration.tenant_integration_id}
       value={integration.tenant_integration_id}
       isDisabled={!integration.connected}
-      startContent={<VendorIcon type={integration.integration_type} size={32} />}
-      label={
-        <span className="flex items-center gap-2">
-          <span className="font-semibold">{integration.name}</span>
-          <Badge variant={integration.auth_type === "tenant_app" ? "default" : "secondary"}>
-            {integration.auth_type === "tenant_app" ? t("organization") : t("personal")}
-          </Badge>
-        </span>
-      }
+      label={<span className="font-semibold wrap-anywhere">{integration.name}</span>}
       description={
         <>
-          {t(vendor.importHint)}
+          {integration.auth_type === "tenant_app" ? t("organization") : t("personal")}
           {!integration.connected && (
             <span className="block">
               {t("enable_integration_in_account_settings", { name: integration.name })}
@@ -75,7 +63,8 @@ function integrationOption(integration: UserIntegration, t: ReturnType<typeof us
   );
 }
 
-/** Step 1: pick a connected integration; step 2: the vendor's import dialog. */
+type ImportStep = "start" | "choose" | { connection: UserIntegration; fromPicker: boolean };
+
 export function ImportKnowledgeDialog({
   open,
   onOpenChange
@@ -88,12 +77,24 @@ export function ImportKnowledgeDialog({
   const { integrations, query } = useImportableIntegrations();
   const { can } = useAppContext();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [step, setStep] = useState<"select" | "import">("select");
+  const [step, setStep] = useState<ImportStep>("start");
 
   const firstConnected = integrations.find((entry) => entry.connected) ?? null;
   const selected =
     integrations.find((entry) => entry.tenant_integration_id === selectedId) ?? firstConnected;
 
+  // Pin the connection for this opening. A background refresh must never redirect a draft.
+  if (!open && step !== "start") {
+    setStep("start");
+  } else if (open && step === "start" && query.data) {
+    setStep(
+      integrations.length === 1 && firstConnected
+        ? { connection: firstConnected, fromPicker: false }
+        : "choose"
+    );
+  }
+  const importing = typeof step === "object";
+  const connection = importing ? step.connection : selected;
   const setup = integrationSetupAction({
     importableCount: 0,
     personal: space.personal,
@@ -104,20 +105,10 @@ export function ImportKnowledgeDialog({
 
   return (
     <>
-      <Dialog open={open && step === "select"} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-lg">
+      <Dialog open={open && !importing} onOpenChange={onOpenChange}>
+        <DialogContent className="grid-cols-[minmax(0,1fr)]">
           <DialogHeader>
-            <DialogTitle>{t("import_knowledge")}</DialogTitle>
-            <DialogDescription>
-              {space.personal
-                ? t("import_knowledge_from_third_party")
-                : t("import_knowledge_from_org_integrations")}{" "}
-              {settingsHref && (
-                <Link href={settingsHref} className="underline">
-                  {t(space.personal ? "personal_account" : "admin_settings")}
-                </Link>
-              )}
-            </DialogDescription>
+            <DialogTitle>{t("import_choose_connection")}</DialogTitle>
           </DialogHeader>
           <div className="flex flex-col gap-2">
             <QueryStateBoundary query={query} rows={2} loadingLabel={t("loading_integrations")}>
@@ -144,26 +135,36 @@ export function ImportKnowledgeDialog({
               }
             </QueryStateBoundary>
           </div>
+          {settingsHref && integrations.length > 0 && (
+            <Link
+              href={settingsHref}
+              className="text-ax-text-secondary inline-flex min-h-6 w-fit items-center text-sm underline pointer-coarse:min-h-11"
+            >
+              {t("configure_integrations")}
+            </Link>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {t("cancel")}
             </Button>
-            <Button disabled={!selected?.connected} onClick={() => setStep("import")}>
+            <Button
+              disabled={!selected?.connected}
+              onClick={() =>
+                selected?.connected && setStep({ connection: selected, fromPicker: true })
+              }
+            >
               {t("continue")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {selected && (
+      {connection && (
         <SharePointImportDialog
-          open={open && step === "import"}
-          onOpenChange={(next) => {
-            if (!next) setStep("select");
-            onOpenChange(next);
-          }}
-          onBack={() => setStep("select")}
-          integration={selected}
+          open={open && importing}
+          onOpenChange={onOpenChange}
+          onBack={importing && step.fromPicker ? () => setStep("choose") : undefined}
+          integration={connection}
         />
       )}
     </>

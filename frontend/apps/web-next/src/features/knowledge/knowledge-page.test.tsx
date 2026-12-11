@@ -90,6 +90,20 @@ function show(space: Space, tab: string | null = null) {
 const liveRegion = () => document.querySelector("[data-astryx-live-region='polite']");
 
 describe("KnowledgePage", () => {
+  it.each(["representative", "recovery"])(
+    "keeps disabled %s fixtures out of live import",
+    (scenario) => {
+      const { rerender } = show(makeSpace());
+      setRoute(`/spaces/space-1/knowledge?sharepoint_fixture=${scenario}`);
+      rerender(<KnowledgePage />);
+      const action = screen.getByRole("button", { name: "Importera kunskap" });
+      fireEvent.click(action);
+      expect(screen.queryByRole("region", { name: "Dokumentcenter – demokälla" })).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("button", { name: "SharePoint-demo" })).toBeNull();
+    }
+  );
+
   it("follows an external same-route tab change and defaults an unknown tab", () => {
     const { rerender } = show(makeSpace());
     expect(screen.getByRole("tabpanel", { name: "Samlingar" })).toBeTruthy();
@@ -1102,7 +1116,11 @@ describe("Kunskap on a phone", () => {
           makeIntegration({
             id: "i4",
             name: "Mallar",
-            metadata: { size: 0, last_sync_status: "error", last_sync_error: "Okänt fel" }
+            metadata: {
+              size: 0,
+              last_sync_status: "error",
+              last_sync_error: "SharePoint OAuth not configured."
+            }
           })
         ]
       }),
@@ -1113,7 +1131,7 @@ describe("Kunskap on a phone", () => {
     const mallar = within(sources)
       .getByRole("link", { name: /^Mallar/ })
       .closest("li")!;
-    expect(within(mallar).getByText("Behöver åtgärd")).toBeTruthy();
+    expect(within(mallar).getByText("SharePoint-appen är inte konfigurerad")).toBeTruthy();
     expect(within(mallar).getByRole("link", { name: "Åtgärda Mallar" }).getAttribute("href")).toBe(
       "/spaces/space-1/knowledge/integrations/i4?tab=problems"
     );
