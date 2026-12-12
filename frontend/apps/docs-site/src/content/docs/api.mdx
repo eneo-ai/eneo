@@ -178,9 +178,31 @@ and `GET /api/v1/spaces/{id}/applications/`), `AssistantSparse.specialist_ids`
 names each assistant's specialists by ID, limited to the assistants the same
 list returns to the caller; it is empty where an assistant is embedded
 elsewhere. Consulting happens only when the assistant's effective model
-supports tool calling. This version requires an interactive user session: an API
-key asking such an assistant receives `400` with
-`code: "orchestration_requires_session"`.
+supports tool calling.
+
+An API key asks such an assistant like any other, with a user key or a service
+key:
+
+- **Scope.** A key for the organization or the Space asks it as a person in that
+  scope would. A key scoped to one assistant asks that assistant as it is set
+  up, its specialists included; it still cannot ask a specialist directly
+  (`403` with `code: "insufficient_scope"`).
+- **Each specialist is authorized as the caller.** One the key may not use is
+  left out and its name is not shown. When none is left the question is refused
+  with `400` and `code: "no_available_specialists"`.
+- **The key is asked again before every consultation.** A key that has been
+  revoked or suspended, has expired, or has changed scope or permissions since
+  the question was sent ends the turn with the `assistant_access_changed` error
+  event. So does a service key whose service principal has been disabled.
+- **A service key's conversation belongs to its service principal**, and so do
+  the consultations stored on its questions.
+- **Files.** Sending files needs the `files` permission, as for any question. A
+  specialist receives only files that were sent with the question.
+- **Tool approval** works as for any assistant. With
+  `require_tool_approval: true` the client that holds the stream answers the
+  approval event; without it tools run without asking.
+- **Limits.** The `ORCHESTRATION_*` limits apply to each question, and the key's
+  rate limit to the number of questions.
 
 The parent question owns `consultations`, a list of versioned records containing
 server-generated IDs, ordinal, specialist identity, actual question and answer,
@@ -331,10 +353,9 @@ Space responses still list the Space's group chats in `applications.group_chats`
 Its description names the replacement, but the field is not marked deprecated:
 clients read it for as long as group chats exist.
 
-An assistant with specialists answers only interactive user sessions in this
-version: an API key receives `400` with `code: "orchestration_requires_session"`.
-An integration that reaches a group chat with an API key therefore stays on the
-group chat. [Coming from group chats](/guides/assistant-specialists#coming-from-group-chats)
+An API key can ask an assistant with specialists, so an integration that
+reaches a group chat with an API key can move as well.
+[Coming from group chats](/guides/assistant-specialists#coming-from-group-chats)
 explains what differs and how to set up the same thing as an assistant with
 specialists.
 

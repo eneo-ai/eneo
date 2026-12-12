@@ -1,11 +1,24 @@
 """Persisted contract for an assistant's specialists."""
 
+from collections.abc import AsyncGenerator
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from uuid import UUID, uuid4
+
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
+from eneo.ai_models.completion_models.completion_model import (
+    Completion,
+    CompletionModelResponse,
+    ResponseType,
+)
 from eneo.assistants.assistant_update import AssistantUpdate
+from eneo.assistants.delegation import current_assistant_delegation
+from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
+from eneo.database.tables.spaces_table import SpacesCompletionModels
 
 
 async def _links(session, assistant_id):
@@ -134,3 +147,131 @@ async def test_links_follow_deletion_and_are_dropped_on_move(
             )
             == target_id
         )
+
+
+@pytest.fixture
+async def admin_token(db_container, patch_auth_service_jwt, admin_user) -> str:
+    async with db_container() as container:
+        return container.auth_service().create_access_token_for_user(admin_user)
+
+
+@pytest.fixture
+async def lead_with_a_specialist(
+    client, db_container, admin_token, completion_model_factory
+) -> tuple[str, str, str]:
+    """A space with an assistant that has one specialist, both on a model
+    that can call tools: the space, the lead and the specialist."""
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    space = await client.post(
+        "/api/v1/spaces/", json={"name": f"desk-{uuid4().hex[:6]}"}, headers=headers
+    )
+    assert space.status_code == 201, space.text
+    space_id = space.json()["id"]
+    async with db_container() as container:
+        session = container.session()
+        model = await completion_model_factory(
+            session, f"tools-{uuid4().hex[:6]}", is_default=True
+        )
+        # Only an assistant whose model can call tools consults its specialists.
+        model.supports_tool_calling = True
+        session.add(
+            SpacesCompletionModels(
+                space_id=UUID(space_id), completion_model_id=model.id
+            )
+        )
+        model_id = str(model.id)
+    assistants = []
+    for name in ("Lead", "Payroll"):
+        created = await client.post(
+            "/api/v1/assistants/",
+            json={"name": f"{name}-{uuid4().hex[:6]}", "space_id": space_id},
+            headers=headers,
+        )
+        assert created.status_code == 200, created.text
+        configured = await client.post(
+            f"/api/v1/assistants/{created.json()['id']}/",
+            json={"completion_model": {"id": model_id}},
+            headers=headers,
+        )
+        assert configured.status_code == 200, configured.text
+        assistants.append(created.json()["id"])
+    lead, specialist = assistants
+    async with db_container() as container:
+        await container.assistant_repo().apply_update(
+            UUID(lead),
+            UUID(space_id),
+            AssistantUpdate(specialists={UUID(specialist): "Leave and pay"}),
+        )
+    return space_id, lead, specialist
+
+
+@pytest.fixture
+def consulting(monkeypatch) -> list[bool]:
+    """Answers for the model, and notes for each request whether the assistant
+    had its specialists to consult."""
+    with_specialists: list[bool] = []
+
+    async def fake_get_response(self: CompletionService, **kwargs: Any):
+        with_specialists.append(current_assistant_delegation() is not None)
+
+        async def chunks() -> AsyncGenerator[Completion, None]:
+            yield Completion(text="answer", response_type=ResponseType.TEXT)
+            yield Completion(stop=True)
+
+        return CompletionModelResponse(
+            completion=chunks()
+            if kwargs.get("stream")
+            else Completion(text="answer", response_type=ResponseType.TEXT),
+            model=kwargs["model"],
+            extended_logging=None,
+            total_token_count=1,
+            usage=None,
+        )
+
+    monkeypatch.setattr(CompletionService, "get_response", fake_get_response)
+    return with_specialists
+
+
+@pytest.mark.parametrize("ownership", ["user", "service"])
+@pytest.mark.parametrize("scope_type", ["tenant", "space", "assistant"])
+async def test_an_api_key_asks_an_assistant_that_has_specialists(
+    client, admin_token, lead_with_a_specialist, consulting, ownership, scope_type
+) -> None:
+    """A key asks the assistant as it is set up, whatever its scope: also a
+    key of that one assistant, which never reaches the specialist itself."""
+    space_id, lead, specialist = lead_with_a_specialist
+    created = await client.post(
+        "/api/v1/api-keys",
+        json={
+            "name": f"desk-{uuid4().hex[:6]}",
+            "key_type": "sk_",
+            "permission": "write",
+            "ownership": ownership,
+            "scope_type": scope_type,
+            "scope_id": {"tenant": None, "space": space_id, "assistant": lead}[
+                scope_type
+            ],
+            "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        },
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert created.status_code == 201, created.text
+    key = {"X-API-Key": created.json()["secret"]}
+
+    asked = await client.post(
+        "/api/v1/conversations/",
+        json={"question": "Who handles leave?", "assistant_id": lead, "stream": False},
+        headers=key,
+    )
+
+    assert asked.status_code == 200, asked.text
+    assert asked.json()["answer"] == "answer"
+    assert consulting == [True]
+    if scope_type == "assistant":
+        direct = await client.post(
+            "/api/v1/conversations/",
+            json={"question": "Hello", "assistant_id": specialist, "stream": False},
+            headers=key,
+        )
+        assert direct.status_code == 403, direct.text
+        assert direct.json()["code"] == "insufficient_scope"
