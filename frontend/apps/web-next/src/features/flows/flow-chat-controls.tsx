@@ -261,7 +261,7 @@ export function NewConversationButton({
 }
 
 /**
- * "Optimera flödet": puts a prepared request in the composer that asks the
+ * Inserts a prepared request in the composer that asks the
  * chat to review the flow with its suggestions tool and propose
  * improvements. The person reads it, edits it if they like, and sends it;
  * nothing is sent from here.

@@ -113,7 +113,7 @@ function RunLink({ id, run, href }: { id: string; run: RunSummary; href: string 
   const time = useClientTimeText(startedAt, "date_time");
   const label = run.run_label?.trim();
   const linkClass =
-    "text-ax-text focus-visible:outline-ring rounded-ax-inner inline-flex min-h-6 max-w-full items-center font-medium pointer-coarse:min-h-11 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2";
+    "text-ax-text focus-visible:outline-ring rounded-ax-inner inline-flex min-h-6 max-w-full items-center font-medium pointer-coarse:min-h-11 underline-offset-2 hover:underline pointer-coarse:underline focus-visible:outline-2 focus-visible:outline-offset-2";
   if (label) {
     return (
       <span className="flex min-w-0 flex-col items-start">

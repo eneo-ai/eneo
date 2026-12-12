@@ -170,10 +170,9 @@ function focusMoveControl(stepId: string, delta: -1 | 1) {
  * and produces) beside its chat. Changes go through the core's editor as one
  * revision-fenced edit each; a refusal is shown above both columns with how
  * to fix it, and a stale draft is reloaded. Publishing freezes the
- * definition until it is unpublished. On a phone the two columns are one
- * view at a time. A suggestion's "Fråga assistenten" and the chat's
- * "Optimera flödet" put a prepared request in the chat's composer (showing
- * the chat first, on a phone); the person sends it. Someone who may view
+ * definition until it is unpublished. Narrow workspaces show one column
+ * at a time. Requests about suggestions open the chat and insert text
+ * in the composer for the person to edit and send. Someone who may view
  * flow traces can have the suggestions measured over the latest runs for
  * the visit ("Räkna med de senaste körningarna"). An editor can dismiss a
  * suggestion for the flow ("Ignorera") and show the dismissed ones again.
@@ -390,7 +389,7 @@ function FlowWorkspace({
   );
 
   /**
-   * "Fråga assistenten" and "Optimera flödet": a prepared request goes into
+   * Both suggestion shortcuts insert a prepared request into
    * the chat's composer at the caret, steps as pills, the way "Infoga i
    * meddelandet" puts a pill there. It is never sent, and the mode stays.
    * Offered only while the composer is on the page.

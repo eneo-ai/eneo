@@ -63,7 +63,7 @@ type ChatPanelProps = {
   onComposer: (composer: ComposerInsert | null) => void;
   onWorkChange?: (active: boolean) => void;
   /**
-   * Puts a prepared request ("Optimera flödet") into the composer at the
+   * Puts a prepared request for improvements into the composer at the
    * caret, never sending it nor changing the mode; absent until the
    * composer is on the page.
    */

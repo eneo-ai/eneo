@@ -919,6 +919,65 @@ async def test_a_suggestion_previews_targets_and_names_the_saved_effects(
     ] == revision + 1
 
 
+async def test_applying_only_the_second_suggestion_keeps_the_first_available(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    first_prompt = "Check dates.\n{{ step_1.output.text }}"
+    second_prompt = "Check names.\n{{ step_2.output.text }}"
+    steps = [
+        _new_step("Read", "Read the notes.", input_source="flow_input"),
+        _new_step("Dates", first_prompt, input_source="previous_step"),
+        _new_step("Names", second_prompt, input_source="previous_step"),
+    ]
+    for step in steps:
+        step["configuration"]["output_mode"] = "pass_through"
+    created = await client.patch(
+        base + "/editor/",
+        headers=headers,
+        json={
+            "expected_revision": flow["draft_revision"],
+            "definition": {},
+            "new_steps": steps,
+        },
+    )
+    assert created.status_code == 200, created.text
+    _, dates, names = created.json()["steps"]
+    revision = created.json()["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+
+    async def duplicate_reads():
+        read = await flows.read_flow_suggestions(ctx)
+        assert not read.isError, read.content[0].text
+        data = json.loads(_page(read)["content"])
+        return [item for item in data["items"] if item["code"] == "duplicate_read"]
+
+    first, second = await duplicate_reads()
+    for item, step in [(first, dates), (second, names)]:
+        assert item["fix"]["writes"] == [
+            {"step_id": step["id"], "fields": ["assistant.prompt"]}
+        ]
+
+    chosen = second["fingerprint"]
+    changed = await flows.apply_flow_suggestions(ctx, [chosen], revision)
+    assert not changed.isError, changed.content[0].text
+    receipt = json.loads(_page(changed)["content"])
+    assert receipt["applied"] == [chosen]
+    assert receipt["skipped"] == []
+    assert receipt["also_changed"] == [
+        {"step_order": 3, "fields": ["assistant.prompt"]}
+    ]
+
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["draft_revision"] == revision + 1
+    _, saved_dates, saved_names = saved["steps"]
+    assert await _prompt(client, base, headers, saved_dates) == first_prompt
+    assert (await _prompt(client, base, headers, saved_names)).strip() == "Check names."
+    (remaining,) = await duplicate_reads()
+    assert remaining["fingerprint"] == first["fingerprint"]
+
+
 async def test_an_empty_assistant_change_leaves_a_shared_assistant_shared(
     client, enabled_flow, db_container, admin_user, monkeypatch: pytest.MonkeyPatch
 ):

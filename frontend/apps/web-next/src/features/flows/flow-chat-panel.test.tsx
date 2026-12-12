@@ -248,7 +248,7 @@ describe("FlowChatPanel mode changes", () => {
   });
 });
 
-describe("FlowChatPanel's Optimera flödet", () => {
+describe("FlowChatPanel's suggestion shortcut", () => {
   it("is offered only once the flow has a step", async () => {
     openChat(false);
     const { unmount } = renderPanel(makeFlow({ steps: [] }), () => {});

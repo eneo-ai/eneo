@@ -249,8 +249,8 @@
             "sv": "Granska dubbla hänvisningar innan du ändrar flödet"
           },
           "body": {
-            "en": "Review changes before saving, or choose Fix now to save a single change straight to the draft. For a duplicate read, you can see which reference will go and what stays. Token estimates show the run sample behind the suggestion.",
-            "sv": "Granska ändringarna innan du sparar eller välj Åtgärda direkt för att spara ett enskilt förslag i utkastet. Vid dubbelläsning ser du vilken hänvisning som tas bort och vad som blir kvar. Vid uppskattad tokenåtgång ser du vilket underlag förslaget bygger på."
+            "en": "In the new web app, choose Insert a question about improvements to prepare a message in the flow chat. Review duplicate references and the runs behind token estimates before saving. Fix now saves just the suggestion you choose to the draft.",
+            "sv": "I den nya webbappen kan du välja Infoga fråga om förbättringar i flödeschatten och redigera frågan innan du skickar den. Granska dubbla hänvisningar och underlaget för uppskattad tokenåtgång. Åtgärda direkt sparar bara det valda förslaget i utkastet."
           }
         },
         {

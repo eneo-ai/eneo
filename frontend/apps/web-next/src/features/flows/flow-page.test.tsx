@@ -1429,19 +1429,27 @@ describe("FlowPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^1 förslag/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Mer om/ }));
     expect(screen.queryByRole("button", { name: /^Fråga assistenten/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Optimera flödet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_suggestions_optimize })).toBeNull();
   });
 
-  it("puts the review request in the chat from Optimera flödet, sending nothing", async () => {
-    state.chat = ok({ ...CHAT, editing: false });
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Optimera flödet" }));
-    await waitFor(() => expect(state.inserted.join("")).toMatch(/^Gå igenom flödets förslag/));
-    // Once, however often the page renders afterwards.
-    expect(state.inserted).toHaveLength(1);
-    expect(posted().every((path) => OPENING_POSTS.includes(path))).toBe(true);
-    expect(api.PATCH).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    "inserts a suggestion request without sending or switching mode (editing %s)",
+    async (editing) => {
+      state.chat = ok({ ...CHAT, editing });
+      renderPage();
+      fireEvent.click(
+        await screen.findByRole("button", { name: messages.flow_suggestions_optimize })
+      );
+      await waitFor(() => expect(state.inserted.join("")).toMatch(/^Gå igenom flödets förslag/));
+      // Once, however often the page renders afterwards.
+      expect(state.inserted).toHaveLength(1);
+      expect(
+        screen.getByRole("button", { name: editing ? "Läge: Redigera" : "Läge: Fråga" })
+      ).toBeTruthy();
+      expect(posted().every((path) => OPENING_POSTS.includes(path))).toBe(true);
+      expect(api.PATCH).not.toHaveBeenCalled();
+    }
+  );
 
   it("asks for the suggestions again when the chat's tools change the draft", async () => {
     state.chat = ok({ ...CHAT, editing: true });
@@ -1584,6 +1592,28 @@ describe("FlowPage", () => {
     expect(api.GET).not.toHaveBeenCalledWith("/api/v1/flows/{id}/", expect.anything());
   });
 
+  it("applies only the chosen suggestion when another step also has a fix", async () => {
+    const third = makeStep(3, { user_description: "Granska svaret" });
+    const allSteps = [...steps, third];
+    const other = { ...SECOND_DUPLICATE, steps: ["step-3", "step-1"] };
+    state.suggestions = suggestions(4, [DUPLICATE_READ, other]);
+    state.apply = ok({
+      flow: makeFlow({ draft_revision: 5, steps: allSteps }),
+      applied: [other.fingerprint],
+      skipped: []
+    });
+    renderPage(makeFlow({ steps: allSteps }));
+    await screen.findByRole("button", { name: "Granska 2 ändringar" });
+    const card = within(screen.getByRole("article", { name: "Steg 3 Granska svaret" }));
+    fireEvent.click(card.getByRole("button", { name: /^1 förslag/ }));
+    state.suggestions = suggestions(5, [DUPLICATE_READ]);
+    fireEvent.click(card.getByRole("button", { name: /^Åtgärda direkt ”/ }));
+
+    await screen.findByRole("button", { name: "Granska 1 ändring" });
+    expect(applyBodies()).toEqual([{ expected_revision: 4, fingerprints: [other.fingerprint] }]);
+    expect(await cardFix()).toBeTruthy();
+  });
+
   it("fixes every patch suggestion at once after Granska ändringar is confirmed", async () => {
     state.suggestions = suggestions(4, [DUPLICATE_READ, SECOND_DUPLICATE]);
     state.apply = fixed([DUPLICATE_READ.fingerprint, SECOND_DUPLICATE.fingerprint]);
@@ -1637,7 +1667,9 @@ describe("FlowPage", () => {
           );
       });
 
-      const review = await screen.findByRole("alertdialog", { name: "Förslagen har ändrats" });
+      const review = await screen.findByRole("alertdialog", {
+        name: "Granskningen är inte längre aktuell"
+      });
       if (change === "fingerprints") {
         await act(async () => {
           queryClient.setQueryData(
@@ -1647,11 +1679,11 @@ describe("FlowPage", () => {
         });
       }
       expect(within(review).queryByRole("button", { name: "Spara i utkastet" })).toBeNull();
-      const close = within(review).getByRole("button", { name: "Stäng" });
+      const close = within(review).getByRole("button", {
+        name: "Stäng",
+        description: messages.flow_suggestions_review_again
+      });
       expect(within(review).getAllByRole("button")).toEqual([close]);
-      expect(
-        document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent
-      ).toContain("Inget sparades");
       expect(document.activeElement).toBe(close);
       fireEvent.click(close);
       expect(applyBodies()).toEqual([]);
@@ -1668,8 +1700,13 @@ describe("FlowPage", () => {
     await act(async () => {
       queryClient.setQueryData(flowSuggestionKeys.list("flow-1", 4), suggestions(4, []).data);
     });
-    const review = await screen.findByRole("alertdialog", { name: "Förslagen har ändrats" });
-    const close = within(review).getByRole("button", { name: "Stäng" });
+    const review = await screen.findByRole("alertdialog", {
+      name: "Granskningen är inte längre aktuell"
+    });
+    const close = within(review).getByRole("button", {
+      name: "Stäng",
+      description: messages.flow_suggestions_nothing_to_review
+    });
     fireEvent.click(close);
     await waitFor(() =>
       expect(document.activeElement).toBe(

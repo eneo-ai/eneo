@@ -439,7 +439,7 @@ export function SuggestionsSummary({
         }
         description={
           stale
-            ? t("flow_suggestions_review_again")
+            ? t(canFix ? "flow_suggestions_review_again" : "flow_suggestions_nothing_to_review")
             : t("flow_suggestions_fix_all_description", { count: reviewCount })
         }
         confirmLabel={stale ? null : t("flow_suggestions_fix_all_confirm")}

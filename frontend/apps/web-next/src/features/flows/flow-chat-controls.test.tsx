@@ -284,7 +284,7 @@ describe("OptimizeFlowButton", () => {
     const onAskChat = vi.fn();
     const { container } = renderInApp(<OptimizeFlowButton onAskChat={onAskChat} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Optimera flödet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Infoga fråga om förbättringar" }));
     expect(onAskChat).toHaveBeenCalledWith(
       expect.stringMatching(/^Gå igenom flödets förslag och visa vad som kan göra det billigare/)
     );
