@@ -294,11 +294,13 @@ type ChatViewProps = {
   /** A card the page draws for a tool call of an answer (the flow chat's run card). */
   toolCards?: ToolCards;
   /** Controls after the composer's pills (the flow chat's Fråga/Redigera picker). */
-  footerActions?: (sending: boolean) => ReactNode;
+  footerActions?: (sending: boolean, hasAnswerDraft: boolean) => ReactNode;
   /** Keep the unsent draft mounted while a replacement conversation is loading. */
-  conversation?: { key: string; fallback?: ReactNode };
+  conversation?: { key: string; fallback?: ReactNode; preserveOnSearchChange?: boolean };
   /** Explain a temporary hold on sending. Text, files and card answers stay editable. */
   sendUnavailable?: string;
+  /** Explain the effect of answering a question separately from the draft. */
+  answerContext?: { hint: string; readOnly: boolean };
   /** The text field's placeholder, when the page has a better one than "Fråga …". */
   placeholder?: string;
   /** The text field's name, when the page names it by more than its partner (the flow chat's mode). */
@@ -356,6 +358,7 @@ function ConversationView({
     uploadsRef
   },
   leaveConfirmationRef,
+  conversation,
   debugRef,
   onDebugReadyChange,
   partner,
@@ -381,6 +384,7 @@ function ConversationView({
   toolCards,
   footerActions,
   sendUnavailable,
+  answerContext,
   placeholder,
   composerLabel: label
 }: ChatViewProps & { draft: ReturnType<typeof useComposerDraft> }) {
@@ -435,8 +439,6 @@ function ConversationView({
   // reasoning switch to be saved (`queuedQuestion`) or for its uploads (`pendingQuestion`).
   // Leaving the chat inside the app asks about the same.
   const waitingToSend = queuedQuestion !== null || pendingQuestion !== null;
-  const unsent = hasInput || waitingToSend;
-  useBeforeUnloadWarning(!hasInput && waitingToSend);
   // Ends the wait of a question not yet sent, for its uploads or a partner
   // save (a stop while it waits).
   const pendingAbort = useRef<AbortController | null>(null);
@@ -664,10 +666,9 @@ function ConversationView({
   // partner saves included.
   const sending = busy || waitingToSend;
 
-  const hasWork =
-    sending ||
-    panel.dirty ||
-    Boolean(panel.quote || currentAnswer?.picked.length || currentAnswer?.other);
+  const answering = Boolean(currentAnswer?.picked.length || currentAnswer?.other);
+  const unsent = hasInput || waitingToSend || answering;
+  const hasWork = sending || panel.dirty || Boolean(panel.quote) || answering;
   useLayoutEffect(() => {
     if (!hasWork || !onWorkChange) return;
     onWorkChange(true);
@@ -1134,11 +1135,11 @@ function ConversationView({
 
   // Attachments still uploading do not block: the question waits for them in
   // the conversation. An empty draft is the composer's to explain.
-  const sendBlocked = !online
-    ? t("chat_send_offline")
-    : usage.willExceedContext
-      ? t("context_usage_will_exceed_estimate")
-      : null;
+  const unavailable =
+    sendUnavailable ?? (partnerCannotAnswer(partner) ? t("no_completion_model_description") : null);
+  const offline = online ? null : t("chat_send_offline");
+  const sendBlocked =
+    offline ?? (usage.willExceedContext ? t("context_usage_will_exceed_estimate") : null);
   const quote = panel.quote;
   const composerQuote = quote
     ? { text: quote.text, source: quote.fileName, onRemove: () => panel.clearQuote() }
@@ -1275,9 +1276,7 @@ function ConversationView({
     onChange: setInput,
     onSubmit: () => sendQuestion(input.trim(), "composer"),
     sendBlocked,
-    unavailable:
-      sendUnavailable ??
-      (partnerCannotAnswer(partner) ? t("no_completion_model_description") : null),
+    unavailable,
     busy: sending,
     // A stop while the question still waits for its uploads or a partner save takes it back.
     onStop: () => (pendingAbort.current ? pendingAbort.current.abort() : void stop()),
@@ -1293,7 +1292,7 @@ function ConversationView({
     quote: composerQuote,
     triggers: references?.triggers,
     headerActions: references?.headerActions,
-    footerActions: footerActions?.(sending),
+    footerActions: footerActions?.(sending, answering),
     onInput: references?.onComposer,
     contextBar: (
       <ContextUsageBar
@@ -1390,6 +1389,7 @@ function ConversationView({
     <LeaveConfirmation
       ref={leaveConfirmationRef}
       active={panel.dirty || unsent}
+      preserveOnSearchChange={conversation?.preserveOnSearchChange}
       title={unsentQuestionOnly ? t("chat_unsent_navigation_title") : undefined}
       description={unsentQuestionOnly ? t("chat_unsent_navigation_description") : undefined}
       confirmLabel={unsentQuestionOnly ? t("chat_unsent_navigation_leave") : undefined}
@@ -1525,6 +1525,9 @@ function ConversationView({
                   key={`${openQuestion.messageId}:${openQuestion.toolCallId}`}
                   question={openQuestion}
                   sending={sending}
+                  unavailable={unavailable ?? offline}
+                  answerHint={answerContext?.hint}
+                  readOnly={answerContext?.readOnly}
                   plainText={references?.plainText}
                   draft={currentAnswer}
                   onChange={setAnswerDraft}

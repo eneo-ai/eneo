@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { render } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { reportResize, setViewport } from "@/test/setup-dom";
 
 const scroll = vi.hoisted(() => ({
   scrollToBottom: vi.fn(),
@@ -11,6 +12,7 @@ vi.mock("@astryxdesign/core/Chat", () => ({
   useChatStreamScroll: () => ({
     isScrolledUp: true,
     isLocked: false,
+    unlock: vi.fn(),
     scrollIfLocked: () => {},
     scrollToBottom: scroll.scrollToBottom
   }),
@@ -49,4 +51,61 @@ it("jumps to the end when a question is sent, not when an answer grows, and not 
   // The question's own pending state: once.
   view.rerender(layout("2:pending"));
   expect(scroll.scrollToBottom).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the same part of a message in view when the phone takes over scrolling", async () => {
+  const view = render(
+    <ConversationLayout composer={<div />} overlay={<div>Fråga</div>}>
+      <div className="astryx-chat-message">Tidigare svar</div>
+    </ConversationLayout>
+  );
+  const message = view.getByText("Tidigare svar");
+  const list = message.closest<HTMLElement>(".overflow-y-auto")!;
+  Object.defineProperties(list, { clientHeight: { value: 400 }, scrollHeight: { value: 1600 } });
+  const hitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: (_x: number, y: number) => (y < 24 ? list : message)
+  });
+  onTestFinished(() => {
+    if (hitTest) Object.defineProperty(document, "elementFromPoint", hitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  // The reader stops just above an answer, in the gap between turns.
+  // Earlier messages rewrap on a phone.
+  list.scrollTop = 500;
+  message.getBoundingClientRect = () => {
+    const area = message.closest<HTMLElement>(".overflow-y-auto")!;
+    const start = area === list ? 524 : 900;
+    return new DOMRect(0, start - area.scrollTop, 320, 100);
+  };
+  fireEvent.scroll(list);
+  act(() => setViewport("phone"));
+
+  const column = message.closest<HTMLElement>(".overflow-y-auto")!;
+  expect(column).not.toBe(list);
+  expect(message.getBoundingClientRect().top).toBe(24);
+  expect(scroll.scrollToBottom).not.toHaveBeenCalled();
+
+  // Reading down to a long question on the phone resumes following the end.
+  // The list itself never receives the column's scroll event.
+  Object.defineProperty(column, "clientHeight", { value: 400 });
+  list.getBoundingClientRect = () => new DOMRect(0, -1800, 320, 1800);
+  column.scrollTop = 1800;
+  fireEvent.scroll(column);
+  act(() => setViewport("desktop"));
+  const overlay = view.getByText("Fråga").parentElement!.parentElement!;
+  let height = 36;
+  Object.defineProperty(overlay, "offsetHeight", { get: () => height });
+  act(() => reportResize(column, { height: 400 }));
+  height = 285;
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  expect(scroll.scrollToBottom).not.toHaveBeenCalled();
+  act(() => reportResize(column, { height: 600 }));
+  // The observer sees the new measurement after the padding is applied.
+  act(() => reportResize(column, { height: 600 }));
+  await waitFor(() =>
+    expect(scroll.scrollToBottom).toHaveBeenCalledExactlyOnceWith({ behavior: "instant" })
+  );
 });

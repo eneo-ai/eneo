@@ -11,6 +11,7 @@ export function LeaveConfirmation({
   ref,
   onLeave,
   onStay,
+  preserveOnSearchChange,
   title,
   description,
   confirmLabel,
@@ -19,6 +20,8 @@ export function LeaveConfirmation({
   active: boolean;
   ref?: Ref<LeaveConfirmationHandle>;
   onLeave?: () => void;
+  /** This specific draft stays mounted across tab or step changes within the same path. */
+  preserveOnSearchChange?: boolean;
   /** The user chose to stay: an editor whose control behind the dialog is gone can place focus. */
   onStay?: () => void;
   title?: string;
@@ -27,7 +30,7 @@ export function LeaveConfirmation({
   cancelLabel?: string;
 }) {
   const t = useTranslations();
-  const { blocked, leave, stay } = useLeaveConfirmation(active, onLeave);
+  const { blocked, leave, stay } = useLeaveConfirmation(active, onLeave, preserveOnSearchChange);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   useImperativeHandle(ref, () => ({
     confirm(action) {

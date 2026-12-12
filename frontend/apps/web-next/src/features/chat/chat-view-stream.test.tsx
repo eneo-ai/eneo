@@ -355,8 +355,11 @@ describe("ChatView with a question to answer", () => {
     const field = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
     fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
     fireEvent.change(field, { target: { value: "Ett tillägg" } });
-    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    const reply = screen.getByRole("button", { name: "Svara", description: reason });
+    expect(reply.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(reply);
     fireEvent.keyDown(field, { key: "Enter" });
+    expect(spies.announce.mock.calls.filter(([text]) => text === reason)).toHaveLength(1);
     ask("Mitt utkast");
     expect(spies.sent).toHaveLength(0);
     expect(screen.getByDisplayValue("Mitt utkast")).toBeTruthy();
@@ -366,23 +369,29 @@ describe("ChatView with a question to answer", () => {
     view.rerender(<Harness conversation={conversation} initialMessages={askedForRecipient} />);
     expect(spies.sent).toHaveLength(0);
     expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    expect(reply.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(reply);
     await waitFor(() => expect(spies.sent).toHaveLength(1));
     expect(spies.sent[0]?.text).toContain("Ett tillägg");
   });
 
   it("holds the view for a choice without focus and releases it only after the last edit", () => {
     const work = vi.fn();
+    const wouldWarn = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
     renderInApp(<Harness initialMessages={askedForRecipient} onWorkChange={work} />);
     expect(work).not.toHaveBeenCalled();
+    expect(wouldWarn()).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
     expect(work).toHaveBeenLastCalledWith(true);
+    expect(wouldWarn()).toBe(true);
     const field = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
     fireEvent.change(field, { target: { value: "Ett tillägg" } });
     fireEvent.click(screen.getByRole("button", { name: "Rensa val" }));
     expect(work).toHaveBeenCalledTimes(1);
+    expect(wouldWarn()).toBe(true);
     fireEvent.change(field, { target: { value: "" } });
     expect(work).toHaveBeenLastCalledWith(false);
+    expect(wouldWarn()).toBe(false);
     expect(spies.sent).toHaveLength(0);
   });
 
@@ -1026,6 +1035,22 @@ describe("ChatView tool approval on a phone (decision 26)", () => {
 
 describe("ChatView offline", () => {
   afterEach(() => onlineManager.setOnline(true));
+
+  it("keeps a card answer editable offline and waits for Enter after reconnecting", async () => {
+    renderInApp(<Harness initialMessages={askedForRecipient} />);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    const field = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
+    fireEvent.change(field, { target: { value: "Nämnden" } });
+    const reply = screen.getByRole("button", { name: "Svara", description: /offline/ });
+    expect(reply.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(field, { key: "Enter" });
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(spies.sent).toHaveLength(0);
+    expect(reply.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(spies.sent[0]?.text).toBe("Nämnden");
+  });
 
   it("keeps the question and says at the field why it cannot be sent", () => {
     spies.mode = "answer";

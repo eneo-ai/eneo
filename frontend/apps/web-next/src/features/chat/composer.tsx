@@ -172,7 +172,8 @@ function ComposerTextarea({
       // keyCode 229: Safari's Return that commits a word, after compositionend.
       if (composing || isImeKeyEvent(event.nativeEvent)) return;
       event.preventDefault();
-      onSend();
+      // Focus can arrive here while Return is still held on an answer card.
+      if (!event.repeat) onSend();
       return;
     }
     if (event.key === "Backspace" && event.currentTarget.value === "") {
@@ -385,7 +386,7 @@ function ComposerInput({
       // Enter would clear the field first).
       event.preventDefault();
       if (event.metaKey || event.ctrlKey || (returnSends && !event.shiftKey)) {
-        onSend();
+        if (!event.repeat) onSend();
       } else if (!insertAtSelection("insertLineBreak")) {
         // Prefer the browser's line break: typing after an isolated newline
         // text node from Astryx can put the next word on the previous line.

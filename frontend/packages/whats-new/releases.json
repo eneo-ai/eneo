@@ -223,8 +223,8 @@
             "sv": "Se vilket läge flödesassistenten använder"
           },
           "body": {
-            "en": "When you switch between Ask and Edit in the new web app, sending pauses until the mode is confirmed. If the check fails, choose Check mode again. Send your message once the button shows the mode you want.",
-            "sv": "När du växlar mellan Fråga och Redigera i den nya webbappen kan du skicka först när läget är bekräftat. Om kontrollen misslyckas väljer du Kontrollera läget igen. Skicka meddelandet när knappen visar det läge du vill använda."
+            "en": "When you switch between Ask and Edit in the new web app, sending pauses until the mode is confirmed. If the check fails, copy any text you want to keep before choosing Check mode again. A different conversation may open.",
+            "sv": "När du växlar mellan Fråga och Redigera i den nya webbappen kan du skicka först när läget är bekräftat. Om kontrollen misslyckas kan en annan konversation öppnas vid nästa försök. Kopiera det du vill behålla innan du väljer Kontrollera läget igen."
           }
         },
         {
@@ -262,8 +262,8 @@
             "sv": "Ändra ditt val innan du svarar"
           },
           "body": {
-            "en": "When the assistant offers choices in the new web app, you can change your selection and add details before you select Answer. Clear selection keeps your own text.",
-            "sv": "När assistenten ger dig svarsalternativ i den nya webbappen kan du ändra ditt val och lägga till en kommentar innan du trycker på Svara. Med Rensa val behåller du det du skrivit själv."
+            "en": "In the new web app, you can change your selection and add details before you select Answer. Use Shift+Enter for a new line. In the flow chat, check the mode next to Answer to see whether your reply can change the draft.",
+            "sv": "I den nya webbappen kan du ändra ditt val och lägga till en kommentar innan du väljer Svara. Använd Skift+Retur för en ny rad. I flödeschatten ser du intill Svara om svaret kan ändra utkastet."
           }
         },
         {

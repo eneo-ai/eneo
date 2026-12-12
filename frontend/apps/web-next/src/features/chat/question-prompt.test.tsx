@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
+import { setViewport } from "@/test/setup-dom";
 import { renderInApp } from "@/test/render";
 import { useState } from "react";
 import { QuestionPrompt, type AnswerDraft } from "./question-prompt";
@@ -53,6 +54,29 @@ function render(question: OpenQuestion, plainText?: (text: string) => string) {
 }
 
 describe("QuestionPrompt", () => {
+  it("protects the existing answer while a mode change can replace the question", () => {
+    const onChange = vi.fn();
+    const onAnswer = vi.fn();
+    renderInApp(
+      <QuestionPrompt
+        question={single}
+        readOnly
+        draft={{ messageId: "a1", toolCallId: "ask-1", picked: ["Nämnden"], other: "Bilaga" }}
+        onChange={onChange}
+        onAnswer={onAnswer}
+        onDismiss={vi.fn()}
+      />
+    );
+    const picked = screen.getByRole("radio", { name: /Nämnden/, checked: true });
+    fireEvent.keyDown(picked, { key: "2" });
+    const field = screen.getByDisplayValue("Bilaga");
+    expect(field.hasAttribute("readonly")).toBe(true);
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Rensa val" }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
   it("uses readable reference labels while preserving the original option in the answer", () => {
     const raw = "@[Källa](step:id)";
     const { onAnswer } = render(
@@ -109,6 +133,28 @@ describe("QuestionPrompt", () => {
     fireEvent.change(other, { target: { value: "Revisorerna" } });
     fireEvent.keyDown(other, { key: "Enter" });
     expect(onAnswer).toHaveBeenCalledWith("Revisorerna");
+  });
+
+  it("keeps line breaks on touch and sends only on an explicit shortcut", () => {
+    setViewport("phone");
+    const { onAnswer } = render(single);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Bara jag" } });
+    expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
+    fireEvent.change(field, { target: { value: "Bara jag\nTill att börja med" } });
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("Bara jag\nTill att börja med");
+  });
+
+  it("does not submit a composition, a repeated key or a line break", () => {
+    const { onAnswer } = render(single);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Egen text" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(field, { key: "Enter", repeat: true });
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(onAnswer).not.toHaveBeenCalled();
   });
 
   it("joins several picks in the question's order and waits for Svara", () => {

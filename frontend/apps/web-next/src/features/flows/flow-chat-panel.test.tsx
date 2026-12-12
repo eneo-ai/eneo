@@ -1,13 +1,24 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChatReferences } from "@/features/chat/chat-references";
 import messages from "@/lib/i18n/messages/sv.json";
 import { renderInApp } from "@/test/render";
 import { FlowChatPanel } from "./flow-chat-panel";
-import { makeFlow, makeStep } from "./flow-fixtures";
-import type { FlowPublic } from "./flows-api";
+import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
+import { flowKeys, type FlowPublic } from "./flows-api";
 
+const draft = vi.hoisted(() => ({ answering: false }));
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() }));
+
+function MockComposer({ onComposer }: Pick<ChatReferences, "onComposer">) {
+  useEffect(() => {
+    onComposer?.({ startLineAtEnd: vi.fn(), insertText: vi.fn(), insertToken: vi.fn() });
+    return () => onComposer?.(null);
+  }, [onComposer]);
+  return null;
+}
 
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
@@ -20,23 +31,29 @@ vi.mock("@/features/spaces/use-space", async () => {
 // The conversation is the chat feature's; the panel decides its welcome, footer and placeholder.
 vi.mock("@/features/chat/chat-view", () => ({
   ChatView: ({
+    references,
     footerActions,
     sendUnavailable,
+    answerContext,
     placeholder,
     composerLabel,
     partner
   }: {
-    footerActions?: (sending: boolean) => React.ReactNode;
+    references: ChatReferences;
+    footerActions?: (sending: boolean, hasAnswerDraft: boolean) => React.ReactNode;
     sendUnavailable?: string;
+    answerContext?: { hint: string; readOnly: boolean };
     placeholder?: string;
     composerLabel?: string;
     partner?: { description?: string; personalSpace?: boolean };
   }) => (
     <div>
+      <MockComposer onComposer={references.onComposer} />
       <p>{partner?.description}</p>
       {partner?.personalSpace ? <p>personal lists</p> : null}
-      {footerActions?.(false)}
+      {footerActions?.(false, draft.answering)}
       {sendUnavailable && <p>{sendUnavailable}</p>}
+      <p>{answerContext?.hint}</p>
       <p>{placeholder}</p>
       <p>composer: {composerLabel ?? "partner"}</p>
     </div>
@@ -84,11 +101,97 @@ async function bannerStatus(text: string) {
 }
 
 afterEach(() => {
+  draft.answering = false;
   cleanup();
   vi.clearAllMocks();
 });
 
 describe("FlowChatPanel when the chat cannot open", () => {
+  it.each(["permission revoked", "403 on refetch"])(
+    "disconnects a previously available chat and stops fetching it after %s",
+    async (reason) => {
+      openChat(true);
+      const flow = makeFlow();
+      const onComposer = vi.fn();
+      const props = {
+        onComposer,
+        onAskChat: vi.fn(),
+        onFlowMayHaveChanged: vi.fn(),
+        onRefused: vi.fn()
+      };
+      const { rerender, queryClient } = renderInApp(<FlowChatPanel {...props} flow={flow} />);
+      await screen.findByRole("button", { name: "Läge: Redigera" });
+      expect(onComposer).toHaveBeenLastCalledWith(expect.anything());
+      const queryKey = flowKeys.authoringChat(flow.id);
+      if (reason === "permission revoked") {
+        const restricted = { ...flow, permissions: flowPermissions({ can_edit: false }) };
+        rerender(<FlowChatPanel {...props} flow={restricted} />);
+      } else {
+        api.POST.mockResolvedValueOnce({
+          error: {},
+          response: new Response(null, { status: 403 })
+        });
+        await act(async () => {
+          await queryClient.invalidateQueries({ queryKey });
+        });
+      }
+
+      expect(await bannerStatus(messages.flows_chat_no_access)).toBe("info");
+      expect(onComposer).toHaveBeenLastCalledWith(null);
+      expect(screen.queryByText(/^composer:/)).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flows_chat_settings })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: messages.flows_chat_new_conversation })
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flow_suggestions_optimize })).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flows_chat_mode_retry })).toBeNull();
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await queryClient.invalidateQueries({ queryKey });
+      });
+      expect(api.POST).toHaveBeenCalledTimes(reason === "permission revoked" ? 1 : 2);
+      expect(api.GET).toHaveBeenCalledTimes(2);
+      expect(api.PATCH).not.toHaveBeenCalled();
+    }
+  );
+
+  it("checks restored access from scratch without reviving a denied chat on a transient error", async () => {
+    openChat(true);
+    const { queryClient } = renderPanel();
+    await screen.findByRole("button", { name: "Läge: Redigera" });
+    api.POST.mockResolvedValueOnce({ error: {}, response: new Response(null, { status: 403 }) });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: flowKeys.authoringChat("flow-1") });
+    });
+    const check = await screen.findByRole("button", { name: messages.flows_chat_check_access });
+    api.POST.mockResolvedValueOnce({ error: {}, response: new Response(null, { status: 503 }) });
+    fireEvent.click(check);
+    await screen.findByText(messages.flows_chat_failed);
+    expect(screen.queryByText(/^composer:/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Försök igen/ }));
+    await screen.findByRole("button", { name: "Läge: Redigera" });
+    expect(api.POST).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps the mounted conversation on a temporary assistant refresh failure", async () => {
+    openChat(true);
+    const { queryClient } = renderPanel();
+    const composer = await screen.findByText(/^composer:/);
+    api.GET.mockResolvedValueOnce({ error: {}, response: new Response(null, { status: 503 }) });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["assistants", "assistant-chat"] });
+    });
+    expect(await screen.findByText(messages.flows_chat_refresh_failed)).toBeTruthy();
+    expect(screen.getByText(/^composer:/)).toBe(composer);
+    const retry = screen.getByRole("button", { name: messages.flows_chat_refresh_retry });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("button", { name: "Läge: Redigera" })).toBe(
+      document.activeElement
+    );
+    expect(screen.getByText(/^composer:/)).toBe(composer);
+  });
+
   it("says in Swedish who declares a model's limits, as a warning", async () => {
     refuseChat({
       message: "Unknown model capacity: max_input_tokens",
@@ -147,6 +250,7 @@ describe("FlowChatPanel on a published flow", () => {
     expect(edit.getAttribute("aria-disabled")).toBe("true");
     expect(edit.textContent).toContain(messages.flows_chat_mode_edit_published);
     expect(screen.getByText(messages.flows_chat_placeholder_ask)).toBeTruthy();
+    expect(screen.getByText(messages.flows_chat_answer_ask)).toBeTruthy();
     expect(screen.getByText("composer: partner")).toBeTruthy();
     // The welcome promises no changes either.
     expect(screen.getByText(messages.flows_chat_partner_description_published)).toBeTruthy();
@@ -155,6 +259,28 @@ describe("FlowChatPanel on a published flow", () => {
 });
 
 describe("FlowChatPanel mode changes", () => {
+  it("asks before risking an unsent answer on entry to edit mode", async () => {
+    draft.answering = true;
+    openChat(false);
+    api.PATCH.mockResolvedValueOnce({
+      data: { flow_id: "flow-1", assistant_id: "assistant-chat", session_id: "new", editing: true },
+      response: new Response(null, { status: 200 })
+    });
+    renderPanel();
+    const chooseEdit = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Läge: Fråga" }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /Redigera/ }));
+      await screen.findByRole("alertdialog", { name: "Byta till Redigera?" });
+    };
+    await chooseEdit();
+    fireEvent.click(screen.getByRole("button", { name: "Fortsätt svara" }));
+    expect(api.PATCH).not.toHaveBeenCalled();
+    await chooseEdit();
+    fireEvent.click(screen.getByRole("button", { name: "Byt till Redigera" }));
+    await screen.findByRole("button", { name: "Läge: Redigera" });
+    expect(api.PATCH).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the active draft on an edit restart after returning to the panel", async () => {
     openChat(false);
     let finish!: (response: unknown) => void;
@@ -209,18 +335,22 @@ describe("FlowChatPanel mode changes", () => {
     refuseChat({ message: "Failed to verify" });
     fail(new Error("Lost response"));
     const retry = await screen.findByRole("button", { name: "Kontrollera läget igen" });
-    expect(
-      screen.getByText("Kontrollera chattläget innan du skickar.", { selector: "p" })
-    ).toBeTruthy();
+    expect(screen.getByText(messages.flows_chat_mode_unknown, { selector: "p" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Läge: Redigera" })).toBeNull();
 
+    // Neither tab focus nor a background invalidation may replace the
+    // unconfirmed session before the person has checked their draft.
+    const reads = api.POST.mock.calls.length;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+      await panel.queryClient.invalidateQueries({ queryKey: flowKeys.authoringChat("flow-1") });
+    });
+    expect(api.POST).toHaveBeenCalledTimes(reads);
     openChat(false);
     retry.focus();
     fireEvent.click(retry);
     expect(await screen.findByRole("button", { name: "Läge: Fråga" })).toBe(document.activeElement);
-    expect(
-      screen.queryByText("Kontrollera chattläget innan du skickar.", { selector: "p" })
-    ).toBeNull();
+    expect(screen.queryByText(messages.flows_chat_mode_unknown, { selector: "p" })).toBeNull();
     expect(api.PATCH).toHaveBeenCalledTimes(1);
   });
 
@@ -230,6 +360,7 @@ describe("FlowChatPanel mode changes", () => {
 
     expect(await screen.findByRole("button", { name: "Läge: Redigera" })).toBeTruthy();
     expect(screen.getByText(messages.flows_chat_placeholder_edit)).toBeTruthy();
+    expect(screen.getByText(messages.flows_chat_answer_edit)).toBeTruthy();
     expect(screen.queryByText(messages.flows_chat_published_intro)).toBeNull();
     expect(screen.getByText(messages.flows_chat_partner_description)).toBeTruthy();
     // The composer is named by what a message does in Redigera.

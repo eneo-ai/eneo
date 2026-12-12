@@ -19,10 +19,12 @@ import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { useAppContext } from "@/components/providers/app-context";
 import { Banner } from "@astryxdesign/core/Banner";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { LoadingState } from "@/components/composites/loading-state";
 import { ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError, getErrorMessageForCode, unwrap } from "@/lib/api/errors";
+import { retryTransientFailure } from "@/lib/api/query";
 import { mapSessionMessages } from "@/lib/chat/map-session";
 import type { ChatPartner } from "@/lib/chat/types";
 import { toast } from "@/lib/toast";
@@ -85,81 +87,111 @@ function ModePicker({
   editing,
   published,
   sending,
-  mode
+  hasAnswerDraft,
+  mode,
+  settingsRetry
 }: {
   editing: boolean;
+  hasAnswerDraft: boolean;
   published: boolean;
   sending: boolean;
   mode: ChatMode;
+  settingsRetry?: { run: () => void; busy: boolean };
 }) {
   const t = useTranslations();
   const label = editing ? t("flows_chat_mode_edit") : t("flows_chat_mode_ask");
   const locked = sending || Boolean(mode.hold);
+  const [confirmSwitch, setConfirmSwitch] = useState(false);
+  const retry = settingsRetry ?? (mode.retry && { run: mode.retry, busy: mode.changing });
   return (
-    <DropdownMenu
-      placement="above"
-      // Keep the same button on a failed read and on recovery. A retry
-      // is a direct action, so it must not inherit the menu handlers.
-      renderTrigger={(props) =>
-        mode.retry ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            label={t("flows_chat_mode_retry")}
-            isDisabled={sending || mode.changing}
-            onClick={mode.retry}
-          />
-        ) : (
-          <Button
-            {...props}
-            variant="ghost"
-            size="sm"
-            label={mode.changing ? t("flows_chat_mode_changing") : label}
-            isDisabled={locked}
-            aria-label={
-              mode.changing
-                ? t("flows_chat_mode_changing")
-                : t("flows_chat_mode_current", { mode: label })
-            }
-            icon={
-              editing ? (
-                <Pencil aria-hidden="true" className="size-4" />
-              ) : (
-                <MessageSquare aria-hidden="true" className="size-4" />
-              )
-            }
-            className={cn(
-              "rounded-ax-element h-8 px-2 text-[13px] font-semibold pointer-coarse:h-11",
-              editing ? "text-ax-warning" : "text-ax-text-secondary hover:text-ax-text"
-            )}
-          />
-        )
-      }
-    >
-      <DropdownMenuRadioGroup
-        label={t("flows_chat_mode")}
-        value={editing ? "edit" : "ask"}
-        onChange={(value) => {
-          if (!locked) mode.change(value === "edit");
-        }}
+    <>
+      <DropdownMenu
+        placement="above"
+        // Keep the same button on a failed read and on recovery. A retry
+        // is a direct action, so it must not inherit the menu handlers.
+        renderTrigger={(props) =>
+          retry ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              label={t(settingsRetry ? "flows_chat_refresh_retry" : "flows_chat_mode_retry")}
+              isDisabled={sending}
+              isLoading={retry.busy}
+              isInterruptible
+              onClick={() => {
+                if (!retry.busy) retry.run();
+              }}
+            />
+          ) : (
+            <Button
+              {...props}
+              variant="ghost"
+              size="sm"
+              label={mode.changing ? t("flows_chat_mode_changing") : label}
+              isDisabled={locked}
+              aria-label={
+                mode.changing
+                  ? t("flows_chat_mode_changing")
+                  : t("flows_chat_mode_current", { mode: label })
+              }
+              icon={
+                editing ? (
+                  <Pencil aria-hidden="true" className="size-4" />
+                ) : (
+                  <MessageSquare aria-hidden="true" className="size-4" />
+                )
+              }
+              className={cn(
+                "rounded-ax-element h-8 px-2 text-[13px] font-semibold pointer-coarse:h-11",
+                editing ? "text-ax-warning" : "text-ax-text-secondary hover:text-ax-text"
+              )}
+            />
+          )
+        }
       >
-        <DropdownMenuRadioItem
-          value="ask"
-          label={t("flows_chat_mode_ask")}
-          description={t("flows_chat_mode_ask_description")}
-          icon={<MessageSquare aria-hidden="true" />}
-        />
-        <DropdownMenuRadioItem
-          value="edit"
-          label={t("flows_chat_mode_edit")}
-          description={
-            published ? t("flows_chat_mode_edit_published") : t("flows_chat_mode_edit_description")
-          }
-          isDisabled={published}
-          icon={<Pencil aria-hidden="true" />}
-        />
-      </DropdownMenuRadioGroup>
-    </DropdownMenu>
+        <DropdownMenuRadioGroup
+          label={t("flows_chat_mode")}
+          value={editing ? "edit" : "ask"}
+          onChange={(value) => {
+            if (locked) return;
+            const enterEdit = value === "edit";
+            if (enterEdit && !editing && hasAnswerDraft) setConfirmSwitch(true);
+            else mode.change(enterEdit);
+          }}
+        >
+          <DropdownMenuRadioItem
+            value="ask"
+            label={t("flows_chat_mode_ask")}
+            description={t("flows_chat_mode_ask_description")}
+            icon={<MessageSquare aria-hidden="true" />}
+          />
+          <DropdownMenuRadioItem
+            value="edit"
+            label={t("flows_chat_mode_edit")}
+            description={
+              published
+                ? t("flows_chat_mode_edit_published")
+                : t("flows_chat_mode_edit_description")
+            }
+            isDisabled={published}
+            icon={<Pencil aria-hidden="true" />}
+          />
+        </DropdownMenuRadioGroup>
+      </DropdownMenu>
+      <ConfirmDialogControlled
+        open={confirmSwitch}
+        onOpenChange={setConfirmSwitch}
+        title={t("flows_chat_switch_title")}
+        description={t("flows_chat_switch_risk")}
+        cancelLabel={t("flows_chat_keep_answering")}
+        confirmLabel={locked || published || editing ? null : t("flows_chat_switch_confirm")}
+        variant="default"
+        onConfirm={() => {
+          setConfirmSwitch(false);
+          mode.change(true);
+        }}
+      />
+    </>
   );
 }
 
@@ -233,7 +265,10 @@ function AuthoringConversation({
   ) : (
     <LoadingState label={t("flows_chat_loading")} rows={3} className="p-4" />
   );
-  if (!assistant.data || assistant.isError) return fallback;
+  // A settings change refreshes this assistant. A network failure must
+  // not unmount the answer card. Never keep it on an access refusal.
+  const refreshFailed = assistant.isRefetchError && retryTransientFailure(0, assistant.error);
+  if (!assistant.data || (assistant.isError && !refreshFailed)) return fallback;
 
   const model = assistant.data;
   const confirming = mode.changing || Boolean(mode.retry);
@@ -273,6 +308,8 @@ function AuthoringConversation({
       key={`${tenant.id}:${user.id}:${flow.id}:${model.id}:${mode.draftKey ?? chat.session_id}`}
       conversation={{
         key: chat.session_id,
+        // Steps and runs have their own addresses on the same flow page.
+        preserveOnSearchChange: true,
         fallback: !conversation.data || conversation.isError ? fallback : undefined
       }}
       focusComposerIfLost={chat.session_id !== firstSession}
@@ -291,10 +328,26 @@ function AuthoringConversation({
       toolCards={(call) =>
         flowRunCardFor(call, flow, routeId, onAskChat) ?? flowChangeCardFor(call)
       }
-      footerActions={(sending) => (
-        <ModePicker editing={editing} published={published} sending={sending} mode={mode} />
+      footerActions={(sending, hasAnswerDraft) => (
+        <ModePicker
+          editing={editing}
+          published={published}
+          sending={sending}
+          hasAnswerDraft={hasAnswerDraft}
+          mode={mode}
+          settingsRetry={
+            refreshFailed
+              ? { run: () => void assistant.refetch(), busy: assistant.isFetching }
+              : undefined
+          }
+        />
       )}
-      sendUnavailable={mode.hold}
+      sendUnavailable={refreshFailed ? t("flows_chat_refresh_failed") : mode.hold}
+      answerContext={{
+        hint: t(editing ? "flows_chat_answer_edit" : "flows_chat_answer_ask"),
+        // A recheck can return a different session after a lost response.
+        readOnly: mode.changing && (!editing || Boolean(mode.retry))
+      }}
       placeholder={
         confirming
           ? t("flows_chat_message")
@@ -452,8 +505,12 @@ function useChatMode(
 
 type Unavailable = { status: "info" | "warning"; text: string };
 
+function chatForbidden(error: unknown) {
+  return error instanceof EneoApiError && error.status === 403;
+}
+
 /**
- * Why the chat cannot be opened: no edit access, no model with tools, or a
+ * Why the chat cannot be opened: no model with tools, or a
  * model whose limits nobody declared, which an administrator can put right.
  * Always in the catalog's words: the core's own message is English.
  */
@@ -462,7 +519,6 @@ function unavailableReason(
   t: ReturnType<typeof useTranslations>
 ): Unavailable | null {
   if (!(error instanceof EneoApiError)) return null;
-  if (error.status === 403) return { status: "info", text: t("flows_chat_no_access") };
   if (error.status !== 400) return null;
   if (error.reason === "unknown_model_capacity") {
     return { status: "warning", text: t("flows_chat_model_capacity_unknown") };
@@ -498,14 +554,23 @@ export function FlowChatPanel({
   const queryClient = useQueryClient();
   const chat = useQuery({
     ...authoringChatQueryOptions(flow.id),
-    enabled: mayEdit,
+    // A failed mode check needs an explicit retry. Even returning to
+    // this tab must not replace the conversation before the draft is safe.
+    enabled: (query) =>
+      mayEdit &&
+      !chatForbidden(query.state.error) &&
+      !(query.state.status === "error" && query.state.data),
     // A focus read must not publish the new session ahead of the mode response.
     refetchOnWindowFocus: () =>
       queryClient.isMutating({ mutationKey: flowKeys.authoringChat(flow.id) }) ? false : "always"
   });
-  const mode = useChatMode(flow, chat.data, chat.isRefetchError, onRefused);
+  // A disabled query or a failed refetch still returns the previous chat.
+  // Keep the draft for a temporary failure, but never render it after access is denied.
+  const denied = !mayEdit || chatForbidden(chat.error);
+  const current = denied ? undefined : chat.data;
+  const mode = useChatMode(flow, current, chat.isRefetchError, onRefused);
   const lockSettings = Boolean(mode.hold);
-  const unavailable: Unavailable | null = !mayEdit
+  const unavailable: Unavailable | null = denied
     ? { status: "info", text: t("flows_chat_no_access") }
     : chat.isError
       ? unavailableReason(chat.error, t)
@@ -513,44 +578,40 @@ export function FlowChatPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-ax-border flex flex-col gap-0.5 border-b px-4 py-3">
+      <div className="border-ax-border phone:py-2 flex flex-col gap-0.5 border-b px-4 py-3">
         {/* The panel is narrow: the actions sit in the title row as icon
             buttons, and the chat's settings are behind one of them. */}
         <div className="flex items-center justify-between gap-2">
           <Heading level={2} weight="semibold" className="min-w-0 truncate text-lg">
             {t("flows_chat_heading")}
           </Heading>
-          {chat.data ? (
+          {current ? (
             <span className="-my-1 -me-2 flex shrink-0 items-center gap-0.5">
               {onAskChat && flow.steps.length > 0 ? (
                 <OptimizeFlowButton onAskChat={onAskChat} />
               ) : null}
-              <NewConversationButton
-                chat={chat.data}
-                disabled={lockSettings}
-                onRefused={onRefused}
-              />
-              <FlowChatSettings chat={chat.data} disabled={lockSettings} onRefused={onRefused} />
+              <NewConversationButton chat={current} disabled={lockSettings} onRefused={onRefused} />
+              <FlowChatSettings chat={current} disabled={lockSettings} onRefused={onRefused} />
             </span>
           ) : null}
         </div>
-        {flow.published_version != null ? (
+        {!denied && flow.published_version != null ? (
           <Text type="supporting" size="sm" as="p" display="block" className="m-0">
             {t("flows_chat_published_intro")}
           </Text>
         ) : null}
       </div>
-      {chat.data ? (
+      {current ? (
         <AuthoringConversation
           flow={flow}
-          chat={chat.data}
+          chat={current}
           onFlowMayHaveChanged={onFlowMayHaveChanged}
           mode={mode}
           onComposer={onComposer}
           onWorkChange={onWorkChange}
           onAskChat={onAskChat}
         />
-      ) : mayEdit && !chat.isError ? (
+      ) : !denied && !chat.isError ? (
         <LoadingState label={t("flows_chat_loading")} rows={3} className="p-4" />
       ) : (
         <div className="p-4">
@@ -560,6 +621,22 @@ export function FlowChatPanel({
               title={t("flows_chat_unavailable")}
               description={unavailable.text}
               collapsible={false}
+              endContent={
+                mayEdit && denied ? (
+                  <Button
+                    size="sm"
+                    label={t("flows_chat_check_access")}
+                    onClick={() => {
+                      // Discard the denied snapshot before retrying: even
+                      // another failure must never bring back its messages.
+                      void queryClient.resetQueries({
+                        queryKey: flowKeys.authoringChat(flow.id),
+                        exact: true
+                      });
+                    }}
+                  />
+                ) : undefined
+              }
             />
           ) : (
             <ListError

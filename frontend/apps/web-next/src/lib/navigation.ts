@@ -190,8 +190,9 @@ export const readUrlState: () => UrlState = () => {
 /** The router keeps the pending transition, including its history action and fragment. */
 export const useLeaveConfirmation: (
   active: boolean,
-  onLeave?: () => void
-) => LeaveConfirmationState = (active, onLeave) => {
+  onLeave?: () => void,
+  preserveOnSearchChange?: boolean
+) => LeaveConfirmationState = (active, onLeave, preserveOnSearchChange) => {
   const router = useTanStackRouter();
   const departureAccepted = useRef(false);
   useEffect(
@@ -205,7 +206,8 @@ export const useLeaveConfirmation: (
     shouldBlockFn: ({ current, next }) => {
       const leaving =
         current.pathname !== next.pathname ||
-        stringifySearch(current.search) !== stringifySearch(next.search);
+        (!preserveOnSearchChange &&
+          stringifySearch(current.search) !== stringifySearch(next.search));
       if (leaving) departureAccepted.current = false;
       return active && leaving;
     },

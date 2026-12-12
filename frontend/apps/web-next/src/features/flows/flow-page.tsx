@@ -261,7 +261,9 @@ function FlowWorkspace({
       const top =
         section.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
       const bottom = Number.parseFloat(getComputedStyle(main).paddingBottom) || 0;
-      setChatHeight(Math.round(main.clientHeight - top - bottom));
+      // During rotation the header may briefly take more than the viewport.
+      // A negative CSS height becomes auto and expands the full history.
+      setChatHeight(Math.max(0, Math.round(main.clientHeight - top - bottom)));
     };
     fit();
     const observer = new ResizeObserver(fit);

@@ -174,6 +174,22 @@ describe("Composer", () => {
     expect(onSubmit).toHaveBeenCalledTimes(2);
   });
 
+  it.each([false, true])(
+    "keeps a separate draft when Return repeats after focus moves to the composer (references: %s)",
+    (references) => {
+      const onSubmit = vi.fn();
+      renderComposer({ onSubmit, initial: "Nästa fråga", references });
+      const field = screen.getByRole("textbox");
+      field.focus();
+      for (const ctrlKey of [false, true]) {
+        expect(fireEvent.keyDown(field, { key: "Enter", ctrlKey, repeat: true })).toBe(false);
+      }
+      expect(onSubmit).not.toHaveBeenCalled();
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(onSubmit).toHaveBeenCalledOnce();
+    }
+  );
+
   it("uses the browser's line break at the caret in the reference input", () => {
     const onSubmit = vi.fn();
     renderComposer({ onSubmit, initial: "Rad 1", inputRef: createRef<ComposerHandle>() });
