@@ -5856,6 +5856,8 @@
   "eneo_error_9082": "This account is already linked to another sign-in. Contact your administrator for help.",
   "eneo_error_9085": "This conversation holds content from a conversation that has been removed, so it can no longer be opened.",
   "eneo_error_9086": "The retention period is longer than the limit that applies here.",
+  "eneo_error_9088": "One or more files belong to another space and cannot be used here. Upload them again in this space.",
+  "eneo_error_9089": "One or more files are also used elsewhere. A file belongs to one space: remove the other uses, or upload the file again here.",
   "organization_skills_rollout_attachment_limit": "Too many Skills including helpers",
   "organization_skills_rollout_conflicting_revisions": "Conflicting versions of the same Skill",
   "required_field": "This field is required",
@@ -7798,5 +7800,14 @@
   "import_choose_content": "Choose content",
   "integration_problem_setup_missing_title": "The SharePoint app is not configured",
   "integration_problem_setup_missing_description": "An administrator needs to configure the SharePoint app under Admin → Integrations. Then sync the source again.",
-  "integration_problem_no_sync_reason": "No more specific reason was recorded for this attempt."
+  "integration_problem_no_sync_reason": "No more specific reason was recorded for this attempt.",
+  "move_blocked_title": "The assistant cannot be moved yet",
+  "move_blocked_description": "{count, plural, one {A file the assistant uses is also used by something else.} other {# files the assistant uses are also used by something else.}} A file belongs to one space and cannot follow while something else uses it. Remove the uses below, or the files from the assistant, and try again.",
+  "move_blocked_assistant": "The assistant {name} has the file attached",
+  "move_blocked_app": "The app {name} uses the file",
+  "move_blocked_service": "The service {name} was asked about the file",
+  "move_blocked_own_conversation": "Your conversation {name}",
+  "move_blocked_own_conversation_with": "Your conversation {name} with {with}",
+  "move_blocked_other_conversations": "{count, plural, one {# conversation that belongs to someone else} other {# conversations that belong to other people}}",
+  "move_blocked_elsewhere": "{count, plural, one {# use in another space} other {# uses in other spaces}}"
 }

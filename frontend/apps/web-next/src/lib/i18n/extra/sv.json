@@ -1957,5 +1957,14 @@
   "import_choose_content": "Välj innehåll",
   "integration_problem_setup_missing_title": "SharePoint-appen är inte konfigurerad",
   "integration_problem_setup_missing_description": "En administratör behöver konfigurera SharePoint-appen under Administratör → Integrationer. Synka sedan källan på nytt.",
-  "integration_problem_no_sync_reason": "Ingen mer specifik felorsak sparades för det här försöket."
+  "integration_problem_no_sync_reason": "Ingen mer specifik felorsak sparades för det här försöket.",
+  "move_blocked_title": "Assistenten kan inte flyttas än",
+  "move_blocked_description": "{count, plural, one {En fil som assistenten använder används också av annat.} other {# filer som assistenten använder används också av annat.}} En fil hör hemma i en yta och kan inte följa med så länge något annat använder den. Ta bort användningarna nedan, eller filerna från assistenten, och försök igen.",
+  "move_blocked_assistant": "Assistenten {name} har filen bifogad",
+  "move_blocked_app": "Appen {name} använder filen",
+  "move_blocked_service": "Tjänsten {name} har fått filen i en fråga",
+  "move_blocked_own_conversation": "Din konversation {name}",
+  "move_blocked_own_conversation_with": "Din konversation {name} med {with}",
+  "move_blocked_other_conversations": "{count, plural, one {# konversation som tillhör någon annan} other {# konversationer som tillhör andra}}",
+  "move_blocked_elsewhere": "{count, plural, one {# användning i en annan yta} other {# användningar i andra ytor}}"
 }
