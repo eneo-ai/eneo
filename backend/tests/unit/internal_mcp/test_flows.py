@@ -464,6 +464,46 @@ async def test_read_flow_suggestions_reports_the_drafts_suggestions_in_view_mode
     edit.assert_not_awaited()
 
 
+@pytest.mark.parametrize("include_runs", [False, True])
+async def test_suggestion_pages_keep_identity_outside_the_content(
+    monkeypatch, include_runs
+):
+    chat, answer, _, _ = _suggestions_chat(monkeypatch, may_trace=include_runs)
+    monkeypatch.setattr(flows, "_page_size", lambda: 200)
+    identity = {"flow_id": str(chat.flow_id), "draft_revision": answer.draft_revision}
+    parts = []
+    offset = 0
+    while True:
+        result = await flows.read_flow_suggestions(
+            MagicMock(), include_runs=include_runs, offset=offset
+        )
+        page = json.loads(result.content[0].text)
+        assert result.structuredContent == identity
+        assert {key: page[key] for key in identity} == identity
+        assert page["offset"] == offset
+        parts.append(page["content"])
+        if page["next_offset"] is None:
+            break
+        assert page["next_offset"] > offset
+        offset = page["next_offset"]
+
+    assert len(parts) > 1
+    data = json.loads("".join(parts))
+    assert identity.keys().isdisjoint(data)
+    assert data["dismissed_count"] == answer.dismissed_count
+    if include_runs:
+        assert data["runs"] == {"counted": 8, "left_out": 2, "savings": "unknown"}
+    else:
+        assert data["runs"] is None
+    for source, item in zip(answer.items, data["items"], strict=True):
+        assert "dismissed" not in item
+        assert item["fingerprint"] == source.fingerprint
+        impact = source.impact.model_dump(mode="json")
+        if (usage := impact.pop("tokens_per_run")) is not None:
+            impact["estimated_usage_tokens_per_run"] = usage
+        assert item["impact"] == impact
+
+
 async def test_include_runs_measures_ten_runs_for_a_user_who_may_view_traces(
     monkeypatch,
 ):

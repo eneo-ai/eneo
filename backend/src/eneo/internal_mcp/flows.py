@@ -2320,7 +2320,10 @@ async def read_flow_suggestions(
         suggestions = await read_flow_suggestions_answer(
             id=chat.flow_id, request=request, runs=runs, container=container
         )
-        value = suggestions.model_dump(mode="json")
+        # Every page already carries the flow and revision in its envelope.
+        value = suggestions.model_dump(
+            mode="json", exclude={"flow_id", "draft_revision"}
+        )
         if (sample := value.get("runs")) is not None:
             # The request limit says nothing about how many runs exist.
             # The analysis attributes usage, but never measures savings.
@@ -2330,6 +2333,8 @@ async def read_flow_suggestions(
                 "savings": "unknown",
             }
         for item in value["items"]:
+            if item["dismissed"] is None:
+                del item["dismissed"]
             impact = item["impact"]
             if (usage := impact.pop("tokens_per_run", None)) is not None:
                 impact["estimated_usage_tokens_per_run"] = usage
