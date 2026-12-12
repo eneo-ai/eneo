@@ -550,7 +550,22 @@
           {#if toolModel && !toolModel.supports_tool_calling}
             <p class="text-warning-stronger mb-3 text-sm">{m.specialists_need_tool_model()}</p>
           {/if}
-          <SpecialistList bind:specialists={$update.specialists} excludeIds={[$resource.id]} />
+          <SpecialistList
+            bind:specialists={$update.specialists}
+            excludeIds={[$resource.id]}
+            publishing={data.eneo.assistants}
+          />
+          {#if !$currentSpace.personal && toolModel?.supports_tool_calling && $resource.specialists?.length && !$currentChanges.hasUnsavedChanges}
+            <Button
+              class="mt-2"
+              variant="outline"
+              href={localizeHref(
+                `/spaces/${$currentSpace.routeId}/chat/?type=assistant&id=${$resource.id}&test_specialists=1`
+              )}
+            >
+              {m.specialists_test_with_drafts()}
+            </Button>
+          {/if}
           <p class="text-muted mt-2 text-xs">{m.specialists_depth_note()}</p>
         </Settings.Row>
       </Settings.Group>

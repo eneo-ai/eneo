@@ -228,6 +228,13 @@ export function SpaceChat() {
     };
   } else if (type === "assistant" && assistantQuery.data) {
     const assistant = assistantQuery.data;
+    const specialists = partnerSpecialists(
+      assistant.specialists ?? [],
+      space,
+      routeId,
+      space.applications?.assistants.items.find((item) => item.id === assistant.id)
+        ?.specialist_ids ?? undefined
+    );
     partner = {
       type: "assistant",
       id: assistant.id,
@@ -240,8 +247,7 @@ export function SpaceChat() {
       knowledge: partnerKnowledge(assistant),
       knowledgeMode: assistant.knowledge_mode,
       ...spaceInfo,
-      hasSpecialists: !!assistant.specialists?.length,
-      specialists: partnerSpecialists(assistant.specialists ?? [], space, routeId),
+      ...specialists,
       mcpServers: assistant.mcp_servers ?? [],
       enabledCapabilities: assistant.enabled_capabilities,
       availableCapabilities: assistant.available_capabilities,
@@ -251,6 +257,7 @@ export function SpaceChat() {
   } else if (type === "default-assistant" || !partnerId) {
     const assistant = space.default_assistant;
     if (assistant) {
+      const specialists = partnerSpecialists(assistant.specialists ?? [], space, routeId);
       partner = {
         type: "default-assistant",
         id: assistant.id,
@@ -261,11 +268,7 @@ export function SpaceChat() {
         knowledge: partnerKnowledge(assistant),
         knowledgeMode: assistant.knowledge_mode,
         ...spaceInfo,
-        hasSpecialists: !!assistant.specialists?.length,
-        // The space's response carries its own assistant's links as stored.
-        specialists: partnerSpecialists(assistant.specialists ?? [], space, routeId, {
-          listedOnly: true
-        }),
+        ...specialists,
         mcpServers: assistant.mcp_servers ?? [],
         enabledCapabilities: assistant.enabled_capabilities,
         availableCapabilities: assistant.available_capabilities,

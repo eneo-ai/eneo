@@ -8,7 +8,7 @@ import logging
 from collections.abc import AsyncGenerator
 from functools import partial
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
@@ -115,17 +115,19 @@ def response(
 @pytest.mark.parametrize(
     "stream, conversation, approved",
     [
-        (False, False, None),
-        (True, False, None),
-        (True, True, True),
-        (True, True, False),
+        (False, None, None),
+        (True, None, None),
+        (True, "new", True),
+        (True, "new", False),
+        (True, "restored_draft", True),
+        (True, "restored_draft", False),
     ],
 )
 async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
     turn: TurnFixture,
     monkeypatch: pytest.MonkeyPatch,
     stream: bool,
-    conversation: bool,
+    conversation: Literal["new", "restored_draft"] | None,
     approved: bool | None,
 ):
     procurement = copy.deepcopy(turn.assistant)
@@ -291,21 +293,31 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
 
         approval = Mock()
         approval.request_approval = AsyncMock()
-        approval.wait_for_approval = AsyncMock(
-            return_value=ToolApprovalWaitResult(
+        awaiting_decision = asyncio.Event()
+        decision = asyncio.Event()
+        assert approved is not None
+
+        async def wait_for_approval(approval_id: str) -> ToolApprovalWaitResult:
+            awaiting_decision.set()
+            await decision.wait()
+            return ToolApprovalWaitResult(
                 decisions=[
                     ToolApprovalDecision(
                         tool_call_id="call_reused_across_rounds", approved=approved
                     )
                 ]
             )
-        )
+
+        approval.wait_for_approval = wait_for_approval
         approval.cancel_approval = AsyncMock()
         monkeypatch.setattr(
             "eneo.completion_models.infrastructure.completion_service.get_approval_manager",
             lambda **kwargs: approval,
         )
         turn.service.completion_service.tenant = turn.user.tenant
+        if conversation == "restored_draft":
+            procurement.published = it.published = False
+            turn.session.test_draft_specialists = True
         give_specialists(turn, procurement, it)
         turn.history.record_consultations = AsyncMock()
         monkeypatch.setattr(
@@ -330,10 +342,23 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
                 stream=True,
                 version=2,
                 require_tool_approval=True,
+                session_id=turn.session.id
+                if conversation == "restored_draft"
+                else None,
             )
             assert parent_requests == 0
         assert not isinstance(answer_response.answer, str)
-        events = [event async for event in answer_response.answer]
+
+        async def read_answer():
+            return [event async for event in answer_response.answer]
+
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            reader = group.create_task(read_answer())
+            await awaiting_decision.wait()
+            assert not tool_calls
+            assert not reader.done()
+            decision.set()
+        events = reader.result()
         answer = "".join(event.text or "" for event in events).strip()
         assert not [
             event for event in events if event.response_type == ResponseType.ERROR
@@ -358,7 +383,14 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
             event for event in events if event.response_type == ResponseType.TOKEN_USAGE
         )
         assert usage_event.usage.prompt_tokens == 180  # Parent + five child rounds.
-        assert turn.history.create_session_with_question_placeholder.await_count == 1
+        if conversation == "restored_draft":
+            turn.history.get_session_by_uuid.assert_awaited_once_with(
+                id=turn.session.id, assistant_id=turn.assistant.id
+            )
+            turn.history.create_session_with_question_placeholder.assert_not_awaited()
+            turn.history.create_question_placeholder.assert_awaited_once()
+        else:
+            turn.history.create_session_with_question_placeholder.assert_awaited_once()
         assert turn.history.complete_question_with_answer.await_count == 1
         executed = [item.assistant_id for item in runtime.consultations]
     else:
@@ -593,6 +625,121 @@ async def test_specialist_configuration_is_projected_for_each_reader(turn: TurnF
         turn.assistant.id
     )
     assert [link.id for link in edited.specialists] == [hidden.id]
+
+
+@pytest.mark.parametrize("role", ["viewer", "editor"])
+async def test_normal_package_uses_only_published_specialists(
+    turn: TurnFixture, role: str
+):
+    from eneo.main.exceptions import BadRequestException
+    from eneo.spaces.api.space_models import SpaceRoleValue
+
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    specialist.published = False
+    give_specialists(turn, specialist)
+    turn.space.members[turn.user.id].role = SpaceRoleValue(role)
+    async with turn.service.repo.session.begin():
+        with pytest.raises(BadRequestException) as unavailable:
+            await turn.service.ask(question="Review", assistant_id=turn.assistant.id)
+    assert unavailable.value.code == "no_available_specialists"
+    turn.history.create_session_with_question_placeholder.assert_not_awaited()
+
+    specialist.published = True
+    prepared = await turn.service._prepare_turn(
+        question="", assistant_id=turn.assistant.id
+    )
+    plan = AssistantDelegationPlan(
+        turn.space.id,
+        turn.assistant.id,
+        (AssistantCandidate(specialist.id, specialist.name, "Review"),),
+    )
+    resolved = await turn.service._resolve_delegation_candidates(
+        prepared=prepared,
+        plan=plan,
+        disabled_mcp_server_ids=None,
+        disabled_capabilities=None,
+    )
+    assert [candidate.id for candidate in resolved.plan.candidates] == [specialist.id]
+
+
+async def test_personal_owner_can_consult_their_unpublished_specialist(
+    turn: TurnFixture,
+):
+    turn.space.user_id = turn.user.id
+    turn.space.members = {}
+    turn.assistant.published = False
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    give_specialists(turn, specialist)
+    prepared = await turn.service._prepare_turn(
+        question="", assistant_id=turn.assistant.id
+    )
+    plan = AssistantDelegationPlan(
+        turn.space.id,
+        turn.assistant.id,
+        (AssistantCandidate(specialist.id, specialist.name, "Review"),),
+    )
+    resolved = await turn.service._resolve_delegation_candidates(
+        prepared=prepared,
+        plan=plan,
+        disabled_mcp_server_ids=None,
+        disabled_capabilities=None,
+    )
+    assert [candidate.id for candidate in resolved.plan.candidates] == [specialist.id]
+
+
+@pytest.mark.parametrize("linked", [True, False])
+async def test_draft_test_requires_effective_orchestration(
+    turn: TurnFixture, linked: bool
+):
+    if linked:
+        specialist = copy.deepcopy(turn.assistant)
+        specialist.id = uuid4()
+        give_specialists(turn, specialist)
+        turn.assistant.completion_model.supports_tool_calling = False
+    async with turn.service.repo.session.begin():
+        with pytest.raises(BadRequestException) as refusal:
+            await turn.service.ask(
+                question="Test",
+                assistant_id=turn.assistant.id,
+                test_draft_specialists=True,
+            )
+    assert refusal.value.code == "draft_test_requires_orchestration"
+    turn.history.create_session_with_question_placeholder.assert_not_awaited()
+
+
+async def test_only_editor_can_start_and_continue_a_draft_test(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
+):
+    from eneo.spaces.api.space_models import SpaceRoleValue
+
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    specialist.published = False
+    specialist_plan(turn, monkeypatch, specialist)
+    turn.provider.side_effect = lambda **kwargs: response("Reviewed", stream=True)
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="Test",
+            assistant_id=turn.assistant.id,
+            test_draft_specialists=True,
+            stream=True,
+        )
+    events = [event async for event in reply.answer]
+    assert not [event for event in events if event.response_type == ResponseType.ERROR]
+    assert turn.history.create_session_with_question_placeholder.call_args.kwargs[
+        "test_draft_specialists"
+    ]
+    turn.space.members[turn.user.id].role = SpaceRoleValue.VIEWER
+    turn.history.get_session_by_uuid.return_value.test_draft_specialists = True
+    for target in ({"test_draft_specialists": True}, {"session_id": reply.session.id}):
+        async with turn.service.repo.session.begin():
+            with pytest.raises(UnauthorizedException):
+                await turn.service.ask(
+                    question="Test", assistant_id=turn.assistant.id, **target
+                )
+    turn.history.create_question_placeholder.assert_not_awaited()
 
 
 async def test_a_widget_visitor_is_answered_by_the_assistant_alone(

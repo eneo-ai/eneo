@@ -206,6 +206,7 @@ type ChatViewProps = {
   onDebugReadyChange?: (ready: boolean) => void;
   partner: ChatPartner;
   initialSessionId?: string | null;
+  testDraftSpecialists?: boolean;
   initialMessages?: EneoUIMessage[];
   /**
    * Replaces a conversation that was just deleted: the control that deleted it
@@ -253,6 +254,7 @@ function ConversationView({
   onDebugReadyChange,
   partner,
   initialSessionId = null,
+  testDraftSpecialists = false,
   initialMessages = [],
   focusComposerIfLost = false,
   onSessionCreated,
@@ -291,7 +293,7 @@ function ConversationView({
   const approvals = useToolApprovalState();
   const [timings] = useState(() => new ActivityTimings());
   useSyncExternalStore(timings.subscribe, timings.getVersion);
-  const toolChoices = useToolChoices(partner);
+  const toolChoices = useToolChoices(partner, testDraftSpecialists);
 
   const [input, setInput] = useChatDraft(
     chatDraftOwner(tenant.id, user.id),
@@ -743,8 +745,6 @@ function ConversationView({
         : undefined;
     const mcpOptions = mcpConversationOptions({
       servers: toolChoices.mcpServers,
-      hasSpecialists: toolChoices.hasSpecialists,
-      capabilities: toolChoices.capabilities,
       disabledServerIds: toolChoices.disabledMcpServerIds,
       autoAcceptTools: toolChoices.autoAcceptTools,
       supportsToolApproval: partner.type !== "group-chat"

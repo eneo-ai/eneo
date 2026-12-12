@@ -194,6 +194,8 @@ class AssistantAssembler:
                 handle=specialist.name,
                 default_description=specialist.default_description,
                 user_description=specialist.user_description,
+                available_in_chat=specialist.available_in_chat
+                and specialist.id not in help_specialist_ids,
                 is_help_assistant=specialist.id in help_specialist_ids,
             )
             for specialist in assistant.specialists

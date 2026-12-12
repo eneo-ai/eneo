@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatSendOptions } from "@/lib/chat/transport";
 import type { ChatPartner } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
@@ -24,6 +25,7 @@ function deferred<T = void>() {
 const spies = vi.hoisted(() => ({
   announce: vi.fn(),
   toastError: vi.fn(),
+  sentBody: vi.fn<(body: ChatSendOptions) => void>(),
   /** One controller per sent question, to stream its answer from the test. */
   streams: [] as ReadableStreamDefaultController<Chunk>[],
   /** When set, the next question fails once this settles (before any answer). */
@@ -37,7 +39,8 @@ const spies = vi.hoisted(() => ({
 
 vi.mock("@/lib/chat/transport", () => ({
   createChatTransport: () => ({
-    sendMessages: async () => {
+    sendMessages: async ({ body }: { body: ChatSendOptions }) => {
+      spies.sentBody(body);
       if (spies.failAfter) {
         const gate = spies.failAfter;
         spies.failAfter = null;
@@ -76,6 +79,7 @@ const api = vi.hoisted(() => ({
         return {
           data: {
             id,
+            test_draft_specialists: id === "s-test",
             name: id === "s-untitled" ? "" : `Samtal ${id}`,
             feedback: null,
             messages: [
@@ -149,6 +153,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   spies.announce.mockReset();
   spies.toastError.mockReset();
+  spies.sentBody.mockReset();
   spies.streams.length = 0;
   spies.failAfter = null;
   spies.titled.length = 0;
@@ -210,6 +215,72 @@ function h1Texts() {
 }
 
 describe("ChatPage", () => {
+  it.each([
+    { action: "Avvisa", approved: false },
+    { action: "Godkänn", approved: true }
+  ])(
+    "resumes a draft-only specialist chat and sends the reader's decision ($action)",
+    async ({ action, approved }) => {
+      localStorage.setItem("autoAcceptToolsEnabled", "false");
+      try {
+        const rerender = renderPage("s-test", { ...partner, hasConfiguredSpecialists: true });
+        expect(await screen.findByText(/Testkonversation med utkast/)).toBeTruthy();
+        const tools = /Verktyg: .*specialisternas externa verktyg/i;
+        expect(screen.getByRole("button", { name: tools })).toBeTruthy();
+
+        askWithKeyboard("Kontrollera avgiften");
+        await waitFor(() => expect(spies.streams).toHaveLength(1));
+        expect(spies.sentBody).toHaveBeenCalledWith(
+          expect.objectContaining({ session_id: "s-test", require_tool_approval: true })
+        );
+        const stream = spies.streams[0]!;
+        const approvalId = "approval-" + action;
+        await act(async () =>
+          stream.enqueue({
+            type: "data-consultation",
+            id: "child-1",
+            data: {
+              id: "child-1",
+              ordinal: 1,
+              assistant_id: "draft",
+              assistant_name: "Avgifter",
+              question: "Vilken avgift gäller?",
+              status: "awaiting_approval",
+              approval_id: approvalId,
+              awaiting_tool_call_ids: ["lookup"],
+              tool_calls: [
+                {
+                  tool_call_id: "lookup",
+                  server_name: "register",
+                  tool_name: "sok",
+                  title: "Sök avgift",
+                  step_id: "step-1",
+                  result_status: "pending"
+                }
+              ]
+            }
+          })
+        );
+        fireEvent.click(await screen.findByRole("button", { name: action + " Sök avgift" }));
+        await waitFor(() =>
+          expect(api.POST).toHaveBeenCalledWith("/api/v1/conversations/approve-tools/", {
+            params: { query: { approval_id: approvalId } },
+            body: [{ tool_call_id: "lookup", approved }]
+          })
+        );
+        await act(async () =>
+          answer(stream, "s-test", approved ? "Avgiften är kontrollerad." : "Sökning avvisad.")
+        );
+        rerender("s-1");
+        await screen.findByText("Svar i s-1");
+        expect(screen.queryByText(/Testkonversation med utkast/)).toBeNull();
+        expect(screen.queryByRole("button", { name: tools })).toBeNull();
+      } finally {
+        localStorage.removeItem("autoAcceptToolsEnabled");
+      }
+    }
+  );
+
   it("follows ?session_id= on the same route and starts fresh without one", async () => {
     const rerender = renderPage(null);
     expect(screen.getByRole("heading", { level: 1, name: "Upphandlingsassistenten" })).toBeTruthy();

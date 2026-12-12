@@ -98,6 +98,11 @@ export const load: PageLoad = async (event) => {
 
   return {
     chatPartner: partner,
+    testDraftSpecialists:
+      !selectedSessionId &&
+      partnerType === "assistant" &&
+      partner.permissions?.includes("edit") &&
+      event.url.searchParams.get("test_specialists") === "1",
     accessDenied,
     initialHistory,
     ...session

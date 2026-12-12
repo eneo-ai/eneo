@@ -67,6 +67,7 @@ class AssistantDelegationPlan:
     space_id: UUID
     orchestrator_id: UUID
     candidates: tuple[AssistantCandidate, ...]
+    include_drafts: bool = False
 
 
 class ConsultationRequest(BaseModel):

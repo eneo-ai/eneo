@@ -90,18 +90,26 @@ continue to apply.
 
 ## Access and limits
 
-All assistants stay within the Space. Being a specialist grants no extra
-permissions: Eneo checks the caller's access, available models, Space
-classification and effective tool settings before execution and before every
-later handoff. A specialist's answer does not lower the information's
-classification.
+In a shared Space, everyone who can ask the orchestrator can consult the same
+published specialists through it. Eneo checks the current link and publication
+when handing off a question. Space classification, model availability and
+tool permissions still apply. Opening a specialist's own chat uses that
+assistant's ordinary access rules.
 
-A specialist the asking user may not use, for example an unpublished assistant
-for a viewer, is left out of that user's question. So is a specialist whose
-model is not enabled in the Space. The orchestrating assistant is told that some
-configured expertise is unavailable, without the assistant's name, and must say
-so when that expertise is needed. A question whose specialists are all
-unavailable is refused before anything is saved.
+In the Svelte editor, **Specialists** marks draft assistants. Editors can choose
+**Test with drafts** to start a separate conversation with the saved configuration.
+Testing requires at least one linked specialist and a model that supports tools.
+Only current editors can start, reopen or continue their own test conversations.
+When you reopen a test with **Run tools automatically** turned off, you can
+approve or deny external tool calls from draft specialists.
+Tests can include drafts they may read and are excluded from Insights. Ordinary
+conversations in a shared Space use published specialists. Editors with publishing
+rights can publish a draft from the list. In a personal Space, the owner can
+consult their own specialists without publishing them.
+
+If a specialist is unavailable, the orchestrator is told that expertise is
+missing and should explain any resulting gap. If all linked specialists are
+unavailable, Eneo refuses the question before saving a turn.
 
 One question shares a bounded execution budget across the orchestrating
 assistant and its specialists. The limits cover work Eneo dispatches, including

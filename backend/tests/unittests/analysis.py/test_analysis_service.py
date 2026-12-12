@@ -157,6 +157,17 @@ async def test_unreadable_insight_session_is_explained_only_after_authorization(
         await service.get_insight_session(uuid4())
 
 
+async def test_draft_tests_are_excluded_from_insight_session_reads(
+    service: AnalysisService,
+):
+    service.session_repo.get_ownership.return_value = SessionOwnership(
+        TEST_UUID, None, None, None, uuid4(), None, test_draft_specialists=True
+    )
+    with pytest.raises(NotFoundException):
+        await service.get_insight_session(uuid4())
+    service.session_repo.get.assert_not_awaited()
+
+
 @pytest.mark.parametrize("target", ["assistant", "group_chat"])
 async def test_insight_job_poll_rechecks_access_after_revocation(
     service: AnalysisService,

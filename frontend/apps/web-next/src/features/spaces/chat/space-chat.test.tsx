@@ -424,7 +424,9 @@ describe("SpaceChat", () => {
 
   describe("the specialists on the start view", () => {
     const toolModel = { ...reasoningModel, supports_tool_calling: true };
-    const listed = (...items: { id: string; name: string }[]) => ({
+    const listed = (
+      ...items: { id: string; name: string; published?: boolean; specialist_ids?: string[] }[]
+    ) => ({
       assistants: { items, count: items.length, permissions: ["read"] },
       group_chats: { items: [], count: 0, permissions: ["read"] }
     });
@@ -433,7 +435,17 @@ describe("SpaceChat", () => {
       Object.assign(route.space, {
         organization: true,
         completion_models: [toolModel],
-        applications: listed({ id: "guide", name: "Promptguide" }, { id: "bygg", name: "Bygglov" })
+        applications: listed(
+          {
+            id: "lead",
+            name: "Företagslotsen",
+            published: true,
+            specialist_ids: ["guide", "bygg"]
+          },
+          { id: "guide", name: "Promptguide", published: true },
+          { id: "bygg", name: "Bygglov", published: true },
+          { id: "draft", name: "Utkast", published: false }
+        )
       });
       const queryClient = testQueryClient();
       queryClient.setQueryData(["assistants", "lead"], {
@@ -445,7 +457,8 @@ describe("SpaceChat", () => {
         integration_knowledge_list: [],
         specialists: [
           { id: "guide", handle: "Promptguide", is_help_assistant: true },
-          { id: "bygg", handle: "Bygglov", is_help_assistant: false }
+          { id: "bygg", handle: "Bygglov", is_help_assistant: false },
+          { id: "draft", handle: "Utkast", is_help_assistant: false }
         ]
       });
       try {

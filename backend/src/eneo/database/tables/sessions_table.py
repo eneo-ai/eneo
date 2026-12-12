@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 
 class Sessions(BasePublic):
+    test_draft_specialists: Mapped[bool] = mapped_column(server_default=sa.false())
+
     # user_id is nullable so service-key sessions (which authenticate via an
     # API key, not a real user) can be persisted. api_key_id carries the
     # owning principal in that case. Exactly one of the two is set per row.

@@ -896,6 +896,25 @@ class SpaceActor:
             resource=assistant,
         )
 
+    def can_test_draft_specialists(self) -> bool:
+        return (
+            self.user.active_widget is None
+            and self.user.active_api_key is None
+            and self.can_edit_assistants()
+        )
+
+    def can_consult_specialist(
+        self, assistant: PublishableResource, *, include_drafts: bool = False
+    ) -> bool:
+        """Eligibility through an authorized, same-space orchestrator link."""
+        if self.space.is_personal() and not is_widget_visitor(self.user):
+            return self.can_read_assistant(assistant)
+        return assistant.published or (
+            include_drafts
+            and self.can_test_draft_specialists()
+            and self.can_read_assistant(assistant)
+        )
+
     def can_edit_assistants(self):
         return self.can_perform_action(
             action=SpaceAction.EDIT,

@@ -1341,6 +1341,8 @@ class Container(containers.DeclarativeContainer):
     session_service = providers.Factory(
         SessionService,
         user=user,
+        space_repo=space_repo,
+        actor_manager=actor_manager,
         question_repo=question_repo,
         session_repo=session_repo,
         file_service=file_service,

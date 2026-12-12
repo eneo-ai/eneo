@@ -1052,7 +1052,7 @@ class AnalysisService:
         # Authorize on the session's facts before reading its turns, so a turn
         # read that finds nothing can be explained only to an authorized reader.
         facts = await self.session_repo.get_ownership(session_id)
-        if facts is None:
+        if facts is None or facts.test_draft_specialists:
             raise NotFoundException("Session not found")
         if facts.group_chat_id is not None:
             await self._check_insight_access(group_chat_id=facts.group_chat_id)
