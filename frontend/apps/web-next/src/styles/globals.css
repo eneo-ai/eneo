@@ -934,6 +934,40 @@
 }
 
 /*
+ * 11b. A focused field with a status (error, warning, success). Astryx keeps
+ *    the status colour on the border while such a field has focus, so its
+ *    only sign of focus is the inset ring, drawn in --color-accent-muted:
+ *    1.2:1 on the field, which looks the same as no focus at all (WCAG 2.4.7),
+ *    and a form that is submitted with a problem moves focus to exactly such a
+ *    field. Draw that ring in the accent, 3:1 on the field's own surface in
+ *    both modes; the status border stays.
+ *    Here and not in the theme: a theme override has no focus state, and
+ *    pointing the token at the accent on the frame would also repaint the
+ *    selected row of the list a Typeahead or a Tokenizer holds inside it.
+ *    Forced colours drop the shadow; Astryx turns the focused border to
+ *    Highlight there. field-status-focus.test.tsx renders every field and
+ *    fails when an upgrade renames a frame or stops drawing the muted ring.
+ */
+@layer components {
+  :is(
+      .astryx-text-input,
+      .astryx-text-area,
+      .astryx-number-input,
+      .astryx-date-input,
+      .astryx-time-input,
+      .astryx-date-range-input,
+      .astryx-date-time-input-date-segment,
+      .astryx-date-time-input-time-segment,
+      .astryx-selector,
+      .astryx-multi-selector,
+      .astryx-typeahead,
+      .astryx-tokenizer
+    )[data-status]:focus-within {
+    box-shadow: inset 0 0 0 2px var(--color-accent);
+  }
+}
+
+/*
  * 12. Tab strips narrower than their tabs (the space tabs on a phone, an
  *    editor's section links) scroll inside Astryx's TabList, which fades the
  *    edges and keeps the current tab in view. Snapping lands a swipe on a whole
