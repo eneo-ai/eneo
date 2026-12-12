@@ -362,7 +362,7 @@ class SpaceService:
         data_retention_days: Union[int, None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
     ) -> Space:
-        if is_provided(icon_id):
+        if is_provided(icon_id) or is_provided(security_classification):
             await self.repo.lock(id)
         space = await self.get_space(id)
         actor = self._get_actor(space)
@@ -519,6 +519,9 @@ class SpaceService:
                 else space.security_classification,
             )
 
+        level_changed = is_provided(
+            security_classification
+        ) and space.changes_security_level(space_security_classification)
         space.update(
             name=name,
             description=description,
@@ -555,7 +558,7 @@ class SpaceService:
                 else NOT_PROVIDED,
                 minimum_security_level=(
                     space.security_classification.security_level
-                    if classification_changed
+                    if level_changed
                     and space.security_classification
                     and space.security_classification.security_enabled
                     else None
@@ -587,6 +590,15 @@ class SpaceService:
                 security_classification_id
             )
         )
+        # The same rule as the update: the same level removes nothing.
+        if not space.changes_security_level(security_classification):
+            return SpaceSecurityClassificationImpactAnalysis(
+                space=space,
+                affected_completion_models=[],
+                affected_embedding_models=[],
+                affected_transcription_models=[],
+            )
+
         current_completion_models = space.completion_models
         current_embedding_models = space.embedding_models
         current_transcription_models = space.transcription_models

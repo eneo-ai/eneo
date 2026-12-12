@@ -57,6 +57,7 @@ async def test_classification_dry_run_reports_unavailable_capability_without_rem
         embedding_model_id=None,
     )
     space = SimpleNamespace(
+        changes_security_level=lambda classification: True,
         enabled_capabilities=["image_generation"],
         available_capabilities=[
             CapabilityAvailability(purpose="image_generation", available=True)
@@ -123,6 +124,7 @@ async def test_impact_preview_keeps_every_resource_list_and_accounts_for_default
     app = SimpleNamespace(id=uuid4(), completion_model=unsafe, transcription_model=None)
     service_item = SimpleNamespace(id=uuid4(), completion_model=safe, groups=[])
     space = SimpleNamespace(
+        changes_security_level=lambda classification: True,
         default_assistant=default,
         assistants=[assistant],
         group_chats=[chat],
