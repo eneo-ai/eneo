@@ -251,7 +251,7 @@ test("shows separate rollout reasons and resumes an app failure without replayin
     expect(appCalls).toBe(0);
     await expect(
       page.getByRole("button", { name: "Uppdatera alla inaktuella kopplingar", exact: true })
-    ).not.toHaveAttribute("aria-busy", "true");
+    ).toHaveCount(0);
     await restart.click();
     await expect(page.getByText("Fixture app phase unavailable", { exact: false })).toBeVisible();
     expect(assistantCalls).toBe(2);
@@ -299,10 +299,8 @@ test("shows separate rollout reasons and resumes an app failure without replayin
     await page.setViewportSize({ width: 1280, height: 900 });
     await receipt.scrollIntoViewIfNeeded();
     await receipt.screenshot({ path: testInfo.outputPath("rollout-reasons-resume.png") });
-    const search = page.getByRole("searchbox", {
-      name: "Sök på resurs, yta eller ägare",
-      exact: true
-    });
+    await page.getByText("Sök och filtrera resurser", { exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Sök", exact: true });
     const searched = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return (
@@ -320,4 +318,65 @@ test("shows separate rollout reasons and resumes an app failure without replayin
   } finally {
     releaseFirst();
   }
+});
+
+test("keeps a skill draft across phone sections and focus on save after the revision changes", async ({
+  page
+}) => {
+  const skill = await createSkill(page);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto(`/spaces/organization/skills/${skill.id}`);
+  const content = page.getByRole("link", { name: "Innehåll", exact: true });
+  await content.click();
+  const field = page.getByRole("textbox", { name: "Namn", exact: true });
+  const edited = uniqueName("Redigerad skill");
+  await field.fill(edited);
+  const discard = page.getByRole("button", { name: "Ångra textändringar", exact: true });
+  const save = page.getByRole("button", { name: "Spara version", exact: true });
+  await discard.focus();
+  for (const button of [discard, save]) {
+    const rect = await button.boundingBox();
+    expect(rect).not.toBeNull();
+    expect(rect!.x).toBeGreaterThanOrEqual(0);
+    expect(rect!.x + rect!.width).toBeLessThanOrEqual(320);
+  }
+  await page.goBack();
+  await page.getByRole("link", { name: "Publicering", exact: true }).click();
+  await page.getByRole("link", { name: "Gå till Innehåll" }).click();
+  await expect(page.getByRole("heading", { name: "Innehåll", exact: true })).toBeFocused();
+  await expect(field).toHaveValue(edited);
+  await save.focus();
+  await page.keyboard.press("Enter");
+  const receipt = page.locator("form").getByText("Version 2 sparad.", { exact: true });
+  await expect(receipt).toBeVisible();
+  await expect(save).toBeFocused();
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveAccessibleDescription("Version 2 sparad.");
+  await page.keyboard.press("Enter");
+  await expect(receipt).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Gå till Publicering" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Publicering", exact: true })).toBeFocused();
+  await page.goBack();
+  await content.click();
+  await field.fill("Tillfälligt namn");
+  await discard.focus();
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue(edited);
+  await expect(save).toBeFocused();
+  await expect(save).toBeDisabled();
+});
+
+test("restores the submitted organisation skill search on Back and Forward", async ({ page }) => {
+  await page.goto("/spaces/organization/skills?search=underlag");
+  const field = page.getByRole("searchbox");
+  await expect(field).toHaveValue("underlag");
+  await field.fill("ekonomi");
+  await field.press("Enter");
+  await expect(page).toHaveURL(/search=ekonomi/);
+  await page.goBack();
+  await expect(field).toHaveValue("underlag");
+  await page.goForward();
+  await expect(field).toHaveValue("ekonomi");
 });

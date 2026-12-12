@@ -3,7 +3,7 @@ import { BookOpenCheck, Plus, Search, Trash2 } from "lucide-react";
 import Link from "@/lib/link";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useLocale, useTranslations } from "use-intl";
-import { useId, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -17,6 +17,19 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  TableSelectionToolbar,
+  pixel,
+  proportional,
+  type TableColumn
+} from "@astryxdesign/core/Table";
+import { Table } from "@/components/astryx/table";
+import { TableFrame } from "@/components/composites/table-frame";
+import { EmptyState } from "@/components/composites/empty-state";
+import { useSearchDraft } from "@/lib/hooks/use-search-draft";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
+import { useFocusRescue } from "@/lib/focus-rescue";
+import { SkillActionsMenu } from "./skill-actions-menu";
 import { PageHeader } from "@/components/composites/page-header";
 import { ListError, LoadMore, QueryStateBoundary } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
@@ -60,7 +73,8 @@ function useUsageLabel() {
           ? "organization_skills_usage_spaces"
           : "organization_skills_usage_spaces_plural",
         { count: String(usage.distinct_space_count) }
-      )
+      ),
+      ...(usage.personal_chat_pinned ? [t("organization_skills_usage_personal_chat")] : [])
     ].join(" · ");
   };
 }
@@ -86,14 +100,16 @@ export function skillRemovalMessage(
 export function OrganizationSkillsPage() {
   const t = useTranslations();
   const levels = useSectionHeadingLevels();
-  const EmptyHeading = `h${levels.sub}` as const;
+  const phone = usePhoneScreen();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const rescue = useFocusRescue();
   const locale = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const search = searchParams.get("search")?.trim() ?? "";
   const removed = searchParams.get("removed") === "true";
-  const [searchInput, setSearchInput] = useState(search);
+  const { draft: searchInput, setDraft: setSearchInput } = useSearchDraft(search);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [removalTargets, setRemovalTargets] = useState<OrganizationSkill[]>([]);
   const [announcement, setAnnouncement] = useState("");
@@ -140,6 +156,7 @@ export function OrganizationSkillsPage() {
   }
 
   async function removedSkills(result: SkillRemovalResult) {
+    rescue(() => headingRef.current);
     setRemovalTargets([]);
     setSelectedIds([]);
     setAnnouncement(skillRemovalMessage(result, t));
@@ -152,6 +169,123 @@ export function OrganizationSkillsPage() {
     return t(`organization_skills_status_${skill.publication_state}`);
   }
 
+  const firstSkill = !removed && !search && skills.isSuccess && items.length === 0;
+  const create = (label: string) => (
+    <Button asChild>
+      <Link href={`${LIST_PATH}/new`}>
+        <Plus aria-hidden="true" />
+        {label}
+      </Link>
+    </Button>
+  );
+  const columns: TableColumn<OrganizationSkill>[] = [];
+  if (!removed)
+    columns.push({
+      key: "select",
+      width: pixel(60),
+      header: (
+        <label className="inline-flex min-h-11 min-w-11 items-center justify-center">
+          <input
+            type="checkbox"
+            className="accent-primary size-4"
+            aria-label={t("organization_skills_select_shown", { count: String(selectable.length) })}
+            checked={allSelected}
+            ref={(node) => {
+              if (node) node.indeterminate = chosen.length > 0 && !allSelected;
+            }}
+            onChange={(event) =>
+              setSelectedIds(event.target.checked ? selectable.map((item) => item.id) : [])
+            }
+          />
+        </label>
+      ),
+      renderCell: (skill) => (
+        <label className="inline-flex min-h-11 min-w-11 items-center justify-center">
+          <input
+            type="checkbox"
+            className="accent-primary size-4"
+            aria-label={t("organization_skills_select_skill", { name: skill.display_name })}
+            checked={selectedIds.includes(skill.id)}
+            disabled={chosen.length >= SKILL_SELECTION_LIMIT && !selectedIds.includes(skill.id)}
+            onChange={(event) => select(skill.id, event.target.checked)}
+          />
+        </label>
+      )
+    });
+  const status = (skill: OrganizationSkill) => (
+    <Badge variant="outline" className="max-w-full whitespace-normal">
+      {statusLabel(skill)}
+    </Badge>
+  );
+  columns.push({
+    key: "name",
+    header: t("name"),
+    width: proportional(2),
+    renderCell: (skill) => (
+      <div className="min-w-0 space-y-1 wrap-anywhere">
+        <Link
+          className="inline-flex min-h-6 items-center font-semibold hover:underline pointer-coarse:min-h-11"
+          href={`${LIST_PATH}/${skill.id}`}
+        >
+          {skill.display_name}
+        </Link>
+        {phone ? (
+          <div>{status(skill)}</div>
+        ) : (
+          <p className="text-muted-foreground text-xs">{skill.slug}</p>
+        )}
+        {skill.removed_at ? (
+          <p className="text-muted-foreground text-xs">
+            {t("organization_skills_removed_at", {
+              time: new Date(skill.removed_at).toLocaleString(locale)
+            })}
+          </p>
+        ) : (
+          !phone && (
+            <p className="text-muted-foreground text-xs">
+              {usageLabel(skill.usage) ?? t("organization_skills_usage_none")}
+            </p>
+          )
+        )}
+      </div>
+    )
+  });
+  if (!phone)
+    columns.push(
+      {
+        key: "description",
+        header: t("description"),
+        width: proportional(2),
+        renderCell: (skill) => skill.description
+      },
+      { key: "status", header: t("status"), width: proportional(1), renderCell: status },
+      {
+        key: "version",
+        header: t("skills_library_revision_column"),
+        width: proportional(1),
+        renderCell: (skill) =>
+          t("organization_skills_version", { version: skill.current_revision_number })
+      },
+      {
+        key: "updated",
+        header: t("skills_library_updated_column"),
+        width: proportional(1),
+        renderCell: (skill) =>
+          new Date(skill.updated_at).toLocaleString(locale, {
+            dateStyle: "short",
+            timeStyle: "short"
+          })
+      }
+    );
+  if (!removed && !chosen.length)
+    columns.push({
+      key: "actions",
+      header: <span className="sr-only">{t("actions")}</span>,
+      width: pixel(58),
+      renderCell: (skill) => (
+        <SkillActionsMenu name={skill.display_name} onRemove={() => setRemovalTargets([skill])} />
+      )
+    });
   return (
     <div className="flex w-full flex-col gap-6 pb-16">
       {/* The page's title: the h1 beside the sidebar, an h2 under a phone's space header. */}
@@ -159,15 +293,11 @@ export function OrganizationSkillsPage() {
         headingLevel={levels.title}
         headingId={headingId}
         title={t("skills")}
+        headingRef={headingRef}
         actions={
-          removed ? undefined : (
-            <Button asChild>
-              <Link href={`${LIST_PATH}/new`}>
-                <Plus className="size-4" />
-                {t("skills_library_create")}
-              </Link>
-            </Button>
-          )
+          !removed && !firstSkill && !skills.isPending
+            ? create(t("skills_library_create"))
+            : undefined
         }
       />
       <p className="text-muted-foreground max-w-3xl text-sm">
@@ -197,200 +327,85 @@ export function OrganizationSkillsPage() {
       <p className={announcement ? "text-sm" : "sr-only"} role="status">
         {announcement}
       </p>
-      <form onSubmit={submitSearch} role="search" className="flex max-w-xl gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-          <Input
-            type="search"
-            maxLength={200}
-            className="pl-9"
-            value={searchInput}
-            aria-label={t("skills_library_search_placeholder")}
-            placeholder={t("skills_library_search_placeholder")}
-            onChange={(event) => setSearchInput(event.target.value)}
-          />
-        </div>
-        <Button type="submit" variant="outline">
-          {t("search")}
-        </Button>
-        {search && (
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => {
-              setSearchInput("");
-              navigate("", removed);
-            }}
-          >
-            {t("clear")}
+      {!firstSkill && (
+        <form onSubmit={submitSearch} role="search" className="flex max-w-xl gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+            <Input
+              type="search"
+              maxLength={200}
+              className="pl-9"
+              value={searchInput}
+              aria-label={t("skills_library_search_placeholder")}
+              placeholder={t("skills_library_search_placeholder")}
+              onChange={(event) => setSearchInput(event.target.value)}
+            />
+          </div>
+          <Button type="submit" variant="outline">
+            {t("search")}
           </Button>
-        )}
-      </form>
+          {search && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setSearchInput("");
+                navigate("", removed);
+              }}
+            >
+              {t("clear")}
+            </Button>
+          )}
+        </form>
+      )}
       <QueryStateBoundary query={skills} rows={3}>
         {() =>
           items.length === 0 ? (
-            <div className="border-ax-border-strong flex max-w-3xl flex-col items-center gap-3 rounded-xl border border-dashed p-10 text-center">
-              <BookOpenCheck className="text-muted-foreground size-9" />
-              {/* One level under the page's title. */}
-              <EmptyHeading className="font-medium">
-                {removed && !search
-                  ? t("organization_skills_removed_empty")
+            <EmptyState
+              headingLevel={levels.sub}
+              icon={<BookOpenCheck />}
+              title={t(
+                removed && !search
+                  ? "organization_skills_removed_empty"
                   : search
-                    ? t("skills_library_no_results")
-                    : t("organization_skills_empty_manage_title")}
-              </EmptyHeading>
-              {!removed && !search && (
-                <>
-                  <p className="text-muted-foreground text-sm">
-                    {t("organization_skills_empty_manage_description")}
-                  </p>
-                  <Button asChild>
-                    <Link href={`${LIST_PATH}/new`}>{t("skills_library_create_first")}</Link>
-                  </Button>
-                </>
+                    ? "skills_library_no_results"
+                    : "organization_skills_empty_manage_title"
               )}
-            </div>
+              description={firstSkill ? t("skills_catalogue_empty_hint") : undefined}
+              actions={firstSkill ? create(t("skills_library_create_first")) : undefined}
+            />
           ) : (
             <>
-              {!removed && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <p className="text-muted-foreground text-sm" aria-live="polite">
-                    {t("organization_skills_selection_count", {
-                      count: String(selectedIds.length),
+              {chosen.length > 0 && (
+                <TableSelectionToolbar
+                  label={t("space_skills_actions")}
+                  selection={{
+                    selectedKeys: new Set(chosen.map((skill) => skill.id)),
+                    selectedCount: chosen.length,
+                    hasSelection: true,
+                    clearSelection: () => {
+                      rescue(() => headingRef.current);
+                      setSelectedIds([]);
+                    }
+                  }}
+                  clearLabel={t("clear_selection")}
+                  renderSelectionLabel={() =>
+                    t("organization_skills_selection_count", {
+                      count: String(chosen.length),
                       limit: String(SKILL_SELECTION_LIMIT)
-                    })}
-                  </p>
-                  {chosen.length > 0 && (
-                    <>
-                      <Button variant="outline" size="sm" onClick={() => setRemovalTargets(chosen)}>
-                        <Trash2 className="size-4" />
-                        {t("organization_skills_remove_selected")}
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])}>
-                        {t("clear")}
-                      </Button>
-                    </>
-                  )}
-                </div>
+                    })
+                  }
+                  startContent={
+                    <Button variant="outline" onClick={() => setRemovalTargets(chosen)}>
+                      <Trash2 aria-hidden="true" />
+                      {t("organization_skills_remove_selected")}
+                    </Button>
+                  }
+                />
               )}
-              <div className="overflow-x-auto rounded-xl border">
-                <table className="w-full min-w-[700px] text-sm" aria-labelledby={headingId}>
-                  <thead>
-                    <tr className="border-b text-left">
-                      {!removed && (
-                        <th className="w-12 p-3">
-                          <input
-                            type="checkbox"
-                            className="accent-primary size-4"
-                            aria-label={t("organization_skills_select_shown", {
-                              count: String(selectable.length)
-                            })}
-                            checked={allSelected}
-                            onChange={(event) =>
-                              setSelectedIds(
-                                event.target.checked ? selectable.map((item) => item.id) : []
-                              )
-                            }
-                          />
-                        </th>
-                      )}
-                      <th className="p-3">{t("name")}</th>
-                      <th className="p-3">{t("description")}</th>
-                      <th className="p-3">{t("status")}</th>
-                      <th className="p-3">{t("skills_library_revision_column")}</th>
-                      <th className="p-3">{t("skills_library_updated_column")}</th>
-                      {!removed && (
-                        <th className="p-3">
-                          <span className="sr-only">{t("actions")}</span>
-                        </th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((skill) => (
-                      <tr key={skill.id} className="border-b align-top last:border-0">
-                        {!removed && (
-                          <td className="p-3">
-                            <input
-                              type="checkbox"
-                              className="accent-primary size-4"
-                              aria-label={t("organization_skills_select_skill", {
-                                name: skill.display_name
-                              })}
-                              checked={selectedIds.includes(skill.id)}
-                              disabled={
-                                selectedIds.length >= SKILL_SELECTION_LIMIT &&
-                                !selectedIds.includes(skill.id)
-                              }
-                              onChange={(event) => select(skill.id, event.target.checked)}
-                            />
-                          </td>
-                        )}
-                        <td className="min-w-48 p-3">
-                          <Link
-                            className="font-medium underline-offset-2 hover:underline"
-                            href={`${LIST_PATH}/${skill.id}`}
-                          >
-                            {skill.display_name}
-                          </Link>
-                          <p className="text-muted-foreground text-xs break-all">{skill.slug}</p>
-                          {skill.removed_at && (
-                            <p className="text-muted-foreground mt-2 text-xs">
-                              {t("organization_skills_removed_at", {
-                                time: new Date(skill.removed_at).toLocaleString(locale)
-                              })}
-                            </p>
-                          )}
-                          {!removed && (
-                            <p className="text-muted-foreground mt-2 text-xs">
-                              {usageLabel(skill.usage) ?? t("organization_skills_usage_none")}
-                              {skill.usage.personal_chat_pinned &&
-                                ` · ${t("organization_skills_usage_personal_chat")}`}
-                            </p>
-                          )}
-                        </td>
-                        <td className="text-muted-foreground max-w-md p-3">{skill.description}</td>
-                        <td className="p-3">
-                          <Badge
-                            variant={
-                              skill.publication_state === "published" && !skill.execution_blocked
-                                ? "secondary"
-                                : "outline"
-                            }
-                          >
-                            {statusLabel(skill)}
-                          </Badge>
-                        </td>
-                        <td className="p-3 tabular-nums">
-                          {t("organization_skills_version", {
-                            version: String(skill.current_revision_number)
-                          })}
-                        </td>
-                        <td className="p-3 tabular-nums">
-                          {new Date(skill.updated_at).toLocaleString(locale, {
-                            dateStyle: "short",
-                            timeStyle: "short"
-                          })}
-                        </td>
-                        {!removed && (
-                          <td className="p-3">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={t("organization_skills_remove_aria", {
-                                name: skill.display_name
-                              })}
-                              onClick={() => setRemovalTargets([skill])}
-                            >
-                              <Trash2 className="size-4" />
-                            </Button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <TableFrame>
+                <Table data={items} columns={columns} idKey="id" aria-labelledby={headingId} />
+              </TableFrame>
               <LoadMore query={skills} label={t("load_more")} />
             </>
           )
@@ -426,13 +441,30 @@ export function SkillRemovalDialog({
   const t = useTranslations();
   const usageLabel = useUsageLabel();
   const [busy, setBusy] = useState(false);
-  const [detachBindings, setDetachBindings] = useState(true);
+  const [detachBindings, setDetachBindings] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [serverBlocked, setServerBlocked] = useState<string[]>([]);
   const blockers = skills.filter(
     (skill) => removalBlocked(skill.usage) || serverBlocked.includes(skill.id)
   );
   const request = removalRequest(skills, detachBindings, serverBlocked);
+
+  const bindingCount = skills.reduce(
+    (total, { usage }) =>
+      total + usage.assistant_count + usage.app_count + Number(usage.personal_chat_pinned),
+    0
+  );
+  function confirmLabel() {
+    if (busy) return t("organization_skills_removing");
+    if (detachBindings && blockers.length > 0) {
+      return serverBlocked.length > 0
+        ? t("skills_detach_and_remove", { count: skills.length })
+        : t("skills_detach_known_and_remove", { count: skills.length, bindings: bindingCount });
+    }
+    return skills.length === 1
+      ? t("organization_skills_remove_action")
+      : t("organization_skills_remove_confirm", { count: String(skills.length) });
+  }
 
   async function remove() {
     if (busy || !request) return;
@@ -476,7 +508,7 @@ export function SkillRemovalDialog({
               <div className="flex flex-wrap items-center gap-2">
                 <Link
                   className="text-sm font-medium underline"
-                  href={`${LIST_PATH}/${skill.id}#organization-skill-adoption-heading`}
+                  href={`${LIST_PATH}/${skill.id}?section=bindings#bindings`}
                   onClick={(event) => {
                     if (busy) event.preventDefault();
                     else onClose();
@@ -554,15 +586,12 @@ export function SkillRemovalDialog({
           {/* Busy, it stays enabled so it keeps focus; remove() ignores a second press. */}
           <Button
             variant="destructive"
+            className="h-auto min-h-9 whitespace-normal"
             disabled={!request}
             aria-busy={busy || undefined}
             onClick={() => void remove()}
           >
-            {busy
-              ? t("organization_skills_removing")
-              : skills.length === 1
-                ? t("organization_skills_remove_action")
-                : t("organization_skills_remove_confirm", { count: String(skills.length) })}
+            {confirmLabel()}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

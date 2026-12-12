@@ -201,6 +201,19 @@ provide useful authoring conventions.
 
 ## Versions and adoption
 
+In the React beta, use **Save version** under **Content** to save an
+organisation Skill. **Publication** shows the current and approved versions.
+On a phone, **Go to Content** takes you to unsaved edits. After saving,
+**Go to Publication** returns to the publication controls. Publishing keeps existing
+bindings on their selected version unless you choose to update them. The counts
+beside the choices show current usage. Selecting a resource type updates its
+outdated bindings when the update runs. Retrying an interrupted update uses the
+version you approved. If another administrator has published a different version
+or moved the Personal Chat binding, review the new state before starting a fresh
+update. Open **Bindings** for the resources and their versions. **Execution block** controls
+whether the Skill can run. In a Space, the availability
+switch saves immediately. **Discard text changes** applies to the content fields.
+
 Saving changed content creates the next immutable version. Unchanged content
 does not create a duplicate. Restoring an older version copies its content into
 a new latest version; history is never rewritten.
@@ -280,8 +293,9 @@ The run works through the fleet in chunks:
 
 App bindings are eager: every new App run includes the exact Skill versions
 attached to the App. When publishing a version, a tenant admin can explicitly
-include Apps in the binding update. This option is off by default because it
-changes which Skill version future App runs use.
+include Apps in the binding update. In the React beta, the administrator opts
+in. In the primary frontend, the option starts selected. The choice affects the
+Skill version used by future App runs.
 
 The App update follows the same bounded, restartable pattern as the Assistant
 update, with two important guarantees:
@@ -503,14 +517,17 @@ of Assistants and Apps with a saved binding, the number of distinct Spaces
 containing those resources, and whether Personal Chat uses it. These are
 configuration counts, not run counts. Select a count to inspect the bindings.
 
-Use **Remove** on a row or **Remove skill** in its detail page. To remove several,
+In the React beta, open **More actions** for the row or the Skill and choose
+**Remove skill**. In the primary frontend, use **Remove** on a row or
+**Remove skill** in its detail page. To remove several,
 select up to 100 Skills and choose **Remove selected**. Review the named Skills
 in the confirmation before continuing. A selected Skill can be a draft,
 published, unpublished, or execution-blocked.
 
 If a selected Skill is still used by Assistants, Apps, or Personal Chat, the
 confirmation says so and offers to remove those bindings in the same step. The
-option is on by default: the Skill and every binding are removed together, in
+React beta requires you to select this option explicitly. In the primary frontend
+it is on by default. When you select it, the Skill and every binding are removed together, in
 one transaction, and the audit event for the Skill lists each Assistant, App,
 and Personal Chat policy that lost it. Assistants and Apps continue without the
 Skill; a Personal Chat change applies to everyone in the organisation. Untick
@@ -647,7 +664,7 @@ that operational context and make recovery a manual reconfiguration task.
 
 Whenever no queued or running App job needs it. The confirmation offers to
 detach the Skill from every Assistant, App, and Personal Chat policy in the same
-step (on by default), so prior manual detachment is not required. Organisation
+step (select this option in the React beta), so prior manual detachment is not required. Organisation
 Skills retain their instructions, immutable versions, and audit history under
 **Removed**, including Skills that were published before removal. Local Space
 Skills still use permanent deletion once their bindings and active App jobs have

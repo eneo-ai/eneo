@@ -3,7 +3,7 @@ import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 
 type Adoption = Schema<"SkillAdoptionProjectionPagePublic">;
-export type RolloutScope = { assistants: boolean; apps: boolean };
+export type RolloutScope = { assistants: boolean; apps: boolean; personalChat: boolean };
 export type RolloutReason =
   Schema<"AssistantPinAdvanceIncompatibleReason"> | Schema<"AppPinAdvanceIncompatibleReason">;
 type PhaseStatus = "pending" | "running" | "completed" | "stopped" | "failed";
@@ -23,9 +23,21 @@ export type RolloutProgress = {
   stage: "assistants" | "apps" | "done";
   assistants: RolloutPhase | null;
   apps: RolloutPhase | null;
-  personalChat: "pending" | "advanced" | "failed" | "not_applicable";
+  reviewedPersonalChatPin: string | null;
+  personalChatError: unknown;
+  personalChat: "pending" | "advanced" | "changed" | "failed" | "not_applicable";
   stopRequested: boolean;
 };
+
+/** Only bindings on other versions are candidates for the selected publication. */
+export function bindingsToAdvance(summary: NonNullable<Adoption["summary"]>, revisionId: string) {
+  const current = summary.revision_counts.find((row) => row.revision_id === revisionId);
+  return {
+    assistants: summary.assistant_count - (current?.assistant_count ?? 0),
+    apps: summary.app_count - (current?.app_count ?? 0),
+    personalChat: Boolean(summary.personal_chat && summary.personal_chat.revision_id !== revisionId)
+  };
+}
 
 export function initialRollout(
   scope: RolloutScope,
@@ -33,24 +45,31 @@ export function initialRollout(
   revisionId: string,
   previous?: RolloutProgress | null
 ): RolloutProgress {
-  const pinned = adoption?.summary?.personal_chat?.revision_id;
-  const personalChat =
-    !scope.assistants || pinned === revisionId
-      ? "not_applicable"
-      : pinned
-        ? "pending"
-        : adoption
-          ? "not_applicable"
-          : "failed";
-  if (previous?.revisionId === revisionId) {
+  if (previous && previous.revisionId !== revisionId) {
+    throw new Error("Cannot resume a Skill binding update for a different revision.");
+  }
+  const pinned = adoption?.summary?.personal_chat?.revision_id ?? null;
+  const reviewedPersonalChatPin = previous ? previous.reviewedPersonalChatPin : pinned;
+  function personalChatStatus(): RolloutProgress["personalChat"] {
+    if (!scope.personalChat) return "not_applicable";
+    if (previous?.personalChat === "advanced") return "advanced";
+    if (previous?.personalChat === "changed")
+      return adoption?.summary && (!pinned || pinned === revisionId) ? "not_applicable" : "changed";
+    if (!adoption?.summary) return reviewedPersonalChatPin ? "pending" : "failed";
+    if (!pinned || pinned === revisionId) return "not_applicable";
+    return pinned === reviewedPersonalChatPin ? "pending" : "changed";
+  }
+  const personalChat = personalChatStatus();
+  if (previous)
     return {
       ...previous,
       status: "running",
       stopRequested: false,
-      personalChat: previous.personalChat === "advanced" ? "advanced" : personalChat
+      personalChat,
+      personalChatError: personalChat === "failed" ? previous.personalChatError : null
     };
-  }
-  const phase = (kind: "assistant_count" | "app_count"): RolloutPhase => ({
+  const targets = adoption?.summary && bindingsToAdvance(adoption.summary, revisionId);
+  const phase = (total: number): RolloutPhase => ({
     status: "pending",
     cursor: null,
     updated: 0,
@@ -58,19 +77,17 @@ export function initialRollout(
     incompatible: 0,
     reasons: {},
     error: null,
-    total:
-      adoption?.summary?.revision_counts.reduce(
-        (sum, revision) => sum + (revision.revision_id === revisionId ? 0 : revision[kind]),
-        0
-      ) ?? 0
+    total
   });
   return {
     revisionId,
     status: "running",
     stage: scope.assistants ? "assistants" : scope.apps ? "apps" : "done",
-    assistants: scope.assistants ? phase("assistant_count") : null,
-    apps: scope.apps ? phase("app_count") : null,
+    assistants: scope.assistants ? phase(targets?.assistants ?? 0) : null,
+    apps: scope.apps ? phase(targets?.apps ?? 0) : null,
     stopRequested: false,
+    reviewedPersonalChatPin,
+    personalChatError: null,
     personalChat
   };
 }
@@ -95,22 +112,27 @@ export async function advancePublishedBindings({
 }): Promise<"completed" | "stopped" | "failed"> {
   const state = initialRollout(scope, adoption, revisionId, resume);
   const path = { skill_id: skillId };
-  const pinned = adoption?.summary?.personal_chat?.revision_id;
   const personalChat =
-    scope.assistants && pinned && pinned !== revisionId && state.personalChat !== "advanced"
+    state.personalChat === "pending" && state.reviewedPersonalChatPin
       ? unwrap(
           browserApi.POST("/api/v1/skills/organization/{skill_id}/personal-chat/advance/", {
             params: { path },
             body: {
-              expected_pinned_revision_id: pinned,
+              expected_pinned_revision_id: state.reviewedPersonalChatPin,
               expected_published_revision_id: revisionId
             }
           })
         ).then(
-          () => onProgress({ personalChat: "advanced" }),
-          () => onProgress({ personalChat: "failed" })
+          () => {
+            onProgress({ personalChat: "advanced" });
+            return "advanced" as const;
+          },
+          (cause) => {
+            onProgress({ personalChat: "failed", personalChatError: cause });
+            return "failed" as const;
+          }
         )
-      : Promise.resolve();
+      : Promise.resolve(state.personalChat);
   let outcome: "completed" | "stopped" | "failed" = "completed";
   for (const kind of ["assistants", "apps"] as const) {
     let phase = state[kind];
@@ -170,7 +192,7 @@ export async function advancePublishedBindings({
     }
     if (outcome !== "completed") break;
   }
-  await personalChat;
+  if ((await personalChat) === "failed" && outcome === "completed") outcome = "failed";
   onProgress({ status: outcome, stage: "done" });
   return outcome;
 }

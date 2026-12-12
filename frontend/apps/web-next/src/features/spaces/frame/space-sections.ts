@@ -95,9 +95,11 @@ function isEditorRoute(first: string | undefined, rest: readonly string[]): bool
  * (`useSpaceSegments()`). The chat and the editors render full-bleed
  * with headers of their own; every other route gets the space header and tabs.
  */
-export function spaceRoute(segments: readonly string[]): SpaceRoute {
+export function spaceRoute(segments: readonly string[], organization = false): SpaceRoute {
   const [first, ...rest] = segments;
   if (first === "chat") return { kind: "chat" };
+  if (organization && first === "skills" && rest.length === 1 && rest[0] !== "new")
+    return { kind: "editor" };
   if (isEditorRoute(first, rest)) return { kind: "editor" };
   // Group chats are edited from the assistants tab.
   if (first === "group-chats") return { kind: "page", section: "assistants", isSectionRoot: false };

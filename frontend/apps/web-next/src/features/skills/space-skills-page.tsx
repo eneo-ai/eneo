@@ -1,10 +1,11 @@
-import { IconButton } from "@astryxdesign/core/IconButton";
+import { SkillActionsMenu } from "./skill-actions-menu";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import { pixel, proportional, type TableColumn } from "@astryxdesign/core/Table";
 import { Table } from "@/components/astryx/table";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpenCheck, Plus, Search, Trash2 } from "lucide-react";
+import { BookOpenCheck, Plus, Search } from "lucide-react";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
 import { useRef, useState, type SubmitEvent } from "react";
@@ -42,6 +43,7 @@ const PAGE_SIZE = 25;
 
 export function SpaceSkillsPage() {
   const t = useTranslations();
+  const phone = usePhoneScreen();
   const levels = useSectionHeadingLevels();
   const { space, routeId, can } = useSpace();
   const queryClient = useQueryClient();
@@ -101,6 +103,13 @@ export function SpaceSkillsPage() {
     removeSkill.mutate(deleteTarget);
   }
 
+  const status = (skill: Skill) => (
+    <StatusLabel
+      status={skill.is_active ? "success" : "neutral"}
+      label={t(skill.is_active ? "skills_available_status" : "skills_unavailable_status")}
+    />
+  );
+
   const columns: TableColumn<Skill>[] = [
     {
       key: "display_name",
@@ -114,10 +123,11 @@ export function SpaceSkillsPage() {
           >
             {skill.display_name}
           </Link>
-          <span className="text-ax-text-secondary text-xs break-all">{skill.slug}</span>
-          {/* In the personal space: whether the person's personal chat uses it.
-              Here, not under Status: the name column never gets narrower than
-              240 px, room for the whole badge, where Status's 120 px cut it off. */}
+          {phone ? (
+            <span>{status(skill)}</span>
+          ) : (
+            <span className="text-ax-text-secondary text-xs break-all">{skill.slug}</span>
+          )}
           {space.personal && (
             <span className="mt-1.5 empty:hidden">
               <PersonalChatSkillStatus skillId={skill.id} />
@@ -125,59 +135,52 @@ export function SpaceSkillsPage() {
           )}
         </span>
       )
-    },
-    {
-      key: "description",
-      header: t("description"),
-      width: proportional(3),
-      renderCell: (skill) => <span className="text-ax-text-secondary">{skill.description}</span>
-    },
-    {
-      key: "status",
-      header: t("status"),
-      width: proportional(1),
-      renderCell: (skill) => (
-        <StatusLabel
-          status={skill.is_active ? "success" : "neutral"}
-          label={t(skill.is_active ? "skills_available_status" : "skills_unavailable_status")}
+    }
+  ];
+  if (!phone)
+    columns.push(
+      {
+        key: "description",
+        header: t("description"),
+        width: proportional(3),
+        renderCell: (skill) => <span className="text-ax-text-secondary">{skill.description}</span>
+      },
+      {
+        key: "status",
+        header: t("status"),
+        width: proportional(1),
+        renderCell: status
+      },
+      {
+        key: "revision",
+        header: t("skills_library_revision_column"),
+        width: proportional(1),
+        renderCell: (skill) =>
+          t("skills_revision_label", { revision: String(skill.current_revision_number) })
+      },
+      {
+        key: "updated_at",
+        header: t("skills_library_updated_column"),
+        width: proportional(1),
+        renderCell: (skill) => <ClientTime value={skill.updated_at} format="date_time" />
+      }
+    );
+  if (can("delete", "skill"))
+    columns.push({
+      key: "actions",
+      header: <VisuallyHidden>{t("actions")}</VisuallyHidden>,
+      width: pixel(56),
+      align: "end",
+      renderCell: (skill: Skill) => (
+        <SkillActionsMenu
+          name={skill.display_name}
+          onRemove={() => {
+            setDeleteError(null);
+            setDeleteTarget(skill);
+          }}
         />
       )
-    },
-    {
-      key: "revision",
-      header: t("skills_library_revision_column"),
-      width: proportional(1),
-      renderCell: (skill) =>
-        t("skills_revision_label", { revision: String(skill.current_revision_number) })
-    },
-    {
-      key: "updated_at",
-      header: t("skills_library_updated_column"),
-      width: proportional(1),
-      renderCell: (skill) => <ClientTime value={skill.updated_at} format="date_time" />
-    },
-    ...(can("delete", "skill")
-      ? [
-          {
-            key: "actions",
-            header: <VisuallyHidden>{t("actions")}</VisuallyHidden>,
-            width: pixel(56),
-            align: "end" as const,
-            renderCell: (skill: Skill) => (
-              <IconButton
-                label={t("skills_library_delete_aria", { name: skill.display_name })}
-                icon={<Trash2 aria-hidden="true" />}
-                variant="ghost"
-                onClick={() => {
-                  setDeleteError(null);
-                  setDeleteTarget(skill);
-                }}
-              />
-            )
-          }
-        ]
-      : [])
-  ];
+    });
 
   return (
     <div className="flex w-full flex-col gap-6 pb-16">

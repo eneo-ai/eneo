@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setViewport } from "@/test/setup-dom";
 import type { Schema } from "@/lib/api/models";
 
 const get = vi.hoisted(() => vi.fn());
@@ -107,6 +108,10 @@ function show() {
   );
 }
 
+function openFilters() {
+  fireEvent.click(screen.getByText("skills_bindings_filter"));
+}
+
 describe("organisation Skill bindings", () => {
   it("prevents old rows being selected while a new search is waiting to commit", async () => {
     get.mockImplementation((path: string, options: { params?: { query?: { query?: string } } }) =>
@@ -116,6 +121,7 @@ describe("organisation Skill bindings", () => {
     );
     show();
     await screen.findByText("Review app");
+    openFilters();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Review" } });
     const previous = screen.getAllByRole("checkbox", {
       name: "organization_skills_adoption_select_resource"
@@ -137,6 +143,7 @@ describe("organisation Skill bindings", () => {
     );
     const { rerender } = render(renderSkill(skill));
     await screen.findByText("Review app");
+    openFilters();
     fireEvent.change(screen.getByLabelText("organization_skills_adoption_filter_status_label"), {
       target: { value: "behind" }
     });
@@ -159,7 +166,38 @@ describe("organisation Skill bindings", () => {
     ).toBe("all");
   });
 
-  it("explains adoption when no resource or personal chat uses the Skill", async () => {
+  it("shows filtered resource information in one phone row and leaves inaccessible resources as text", async () => {
+    setViewport("phone");
+    try {
+      get.mockImplementation((path: string) =>
+        path.endsWith("/adoption/")
+          ? ok({
+              ...page,
+              items: [
+                { ...assistant, name: "Private helper", can_open: false, owner_name: "Alex Lind" },
+                app
+              ]
+            })
+          : ok({ revision_id: "rev-2" })
+      );
+      show();
+      const resource = await screen.findByText("Private helper");
+      const row = resource.closest("tr")!;
+      expect(within(row).queryByRole("link")).toBeNull();
+      expect(within(row).getByText(/Alex Lind/)).toBeTruthy();
+      expect(within(row).getByText("organization_skills_version")).toBeTruthy();
+      expect(within(row).getByText("organization_skills_adoption_drift_behind")).toBeTruthy();
+      expect(within(row).getByRole("checkbox")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Review app" }).getAttribute("href")).toBe(
+        "/spaces/space-1/apps/app-1"
+      );
+    } finally {
+      cleanup();
+      setViewport("desktop");
+    }
+  });
+
+  it("keeps an empty skill's filters hidden before and after the first response", async () => {
     get.mockImplementation((path: string) =>
       path.endsWith("/adoption/")
         ? ok({
@@ -170,9 +208,52 @@ describe("organisation Skill bindings", () => {
         : ok({ revision_id: "rev-2" })
     );
     show();
+    expect(screen.queryByText("skills_bindings_filter")).toBeNull();
     expect(await screen.findByText("organization_skills_adoption_empty_title")).toBeTruthy();
+    expect(screen.queryByText("skills_bindings_filter")).toBeNull();
     expect(screen.getByText("organization_skills_adoption_empty_description")).toBeTruthy();
   });
+
+  it("preserves the open breakdown and personal-chat action while filtering and returns focus when filters clear", async () => {
+    let finish!: (response: Awaited<ReturnType<typeof ok>>) => void;
+    get.mockImplementation((path: string, options: { params: { query?: { kind?: string } } }) => {
+      if (!path.endsWith("/adoption/")) return ok({ revision_id: "rev-2" });
+      if (options.params.query?.kind === "app")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return ok(page);
+    });
+    show();
+    await screen.findByText("Review app");
+    const breakdown = screen
+      .getByText("organization_skills_adoption_revision_breakdown_heading")
+      .closest("details")!;
+    fireEvent.click(breakdown.querySelector("summary")!);
+    const personalAction = screen.getByRole("button", {
+      name: "organization_skills_adoption_personal_chat_advance_action"
+    });
+
+    openFilters();
+    const searchField = screen.getByRole("searchbox");
+    fireEvent.change(screen.getByLabelText("organization_skills_adoption_filter_kind_label"), {
+      target: { value: "app" }
+    });
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(breakdown.isConnected && breakdown.open).toBe(true);
+    expect(personalAction.isConnected).toBe(true);
+
+    const clear = screen.getByRole("button", {
+      name: "organization_skills_adoption_clear_filters"
+    });
+    clear.focus();
+    fireEvent.click(clear);
+    await waitFor(() => expect(document.activeElement).toBe(searchField));
+    expect(clear.isConnected).toBe(false);
+    expect(breakdown.isConnected && breakdown.open).toBe(true);
+    await act(async () => finish(await ok({ ...page, items: [app] })));
+  });
+
   it("shows personal-chat drift, revision pins and the server matched count", async () => {
     get.mockImplementation((path: string) =>
       path.endsWith("/adoption/")
@@ -181,7 +262,19 @@ describe("organisation Skill bindings", () => {
     );
     show();
     await screen.findByText("Review app");
-    expect(screen.getByText(/organization_skills_adoption_pinned$/)).toBeTruthy();
+    const breakdown = screen
+      .getByText("organization_skills_adoption_revision_breakdown_heading")
+      .closest("details")!;
+    expect(breakdown.open).toBe(false);
+    fireEvent.click(
+      within(breakdown).getByText("organization_skills_adoption_revision_breakdown_heading")
+    );
+    expect(breakdown.open).toBe(true);
+    expect(
+      within(breakdown).getByText(
+        /organization_skills_usage_assistants.*organization_skills_usage_apps.*organization_skills_adoption_personal_chat_heading/
+      )
+    ).toBeTruthy();
     expect(screen.getAllByText("organization_skills_adoption_drift_behind").length).toBeGreaterThan(
       2
     );
@@ -210,6 +303,7 @@ describe("organisation Skill bindings", () => {
     );
     show();
     await screen.findByText("Review app");
+    openFilters();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Old" } });
     await waitFor(() => expect(resolveOld).toBeTypeOf("function"));
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "New" } });
@@ -229,9 +323,8 @@ describe("organisation Skill bindings", () => {
     show();
     await screen.findByText("Review app");
     // Named by its heading (translation keys stand in for the text).
-    expect(
-      screen.getByRole("table", { name: "organization_skills_adoption_resources_heading" })
-    ).toBeTruthy();
+    expect(screen.getByRole("table", { name: "skills_section_bindings" })).toBeTruthy();
+    openFilters();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Review" } });
     await waitFor(() =>
       expect(get).toHaveBeenCalledWith("/api/v1/skills/organization/{skill_id}/adoption/", {
