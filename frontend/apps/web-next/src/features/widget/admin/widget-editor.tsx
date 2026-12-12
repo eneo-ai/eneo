@@ -1,11 +1,11 @@
 "use client";
 
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { ExternalLink, FileText, Palette, Rocket, SlidersHorizontal } from "lucide-react";
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
 import { useEffect, useId, useRef, useState } from "react";

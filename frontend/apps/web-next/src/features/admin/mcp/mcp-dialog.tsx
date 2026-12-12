@@ -12,7 +12,7 @@ import {
   fieldProblemProps,
   revealProblems
 } from "@/components/composites/field-problem";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -41,8 +41,9 @@ import { toastApiError } from "@/lib/api/toast";
 import { useSecretMutation } from "@/lib/api/use-secret-mutation";
 import { toast } from "@/lib/toast";
 import { createMcpServer, MCP_KEY, type McpAuthType, type McpServerCreatePayload } from "./mcp";
-import { initials } from "./mcp-helpers";
 import { TagInput } from "./tag-input";
+import { iconPreviewUrl } from "./mcp-helpers";
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { sendsCredentialOverPlainHttp } from "./credential-transport";
 import {
   catalogDraft,
@@ -126,6 +127,7 @@ function McpServerForm({
   const [catalog, setCatalog] = useState(catalogDraft);
   const [tags, setTags] = useState<string[]>([]);
   const [iconUrl, setIconUrl] = useState("");
+  const iconPreview = useDebouncedValue(iconPreviewUrl(iconUrl));
   const [documentationUrl, setDocumentationUrl] = useState("");
   const [classificationId, setClassificationId] = useState<string>(NO_CLASSIFICATION);
   const [submitted, setSubmitted] = useState(false);
@@ -364,12 +366,9 @@ function McpServerForm({
           <div className="flex flex-col gap-2">
             <Label htmlFor="mcp-icon">{t("mcp_icon_url")}</Label>
             <div className="flex items-center gap-3">
-              <Avatar className="size-9 rounded-md">
-                {iconUrl.trim() ? <AvatarImage src={iconUrl.trim()} alt="" /> : null}
-                <AvatarFallback className="rounded-md text-xs font-medium">
-                  {initials(name || "?")}
-                </AvatarFallback>
-              </Avatar>
+              {/* A new server has no id, so its colour in the list is not known yet: one
+                  tone keeps the preview still while the name is typed. */}
+              <EntityAvatar name={name.trim() || "?"} tone="blue" src={iconPreview} size="lg" />
               <Input
                 id="mcp-icon"
                 type="url"

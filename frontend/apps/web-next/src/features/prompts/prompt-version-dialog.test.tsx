@@ -43,6 +43,21 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+/** Announced as unavailable, and a press does nothing (the caller asserts what did not happen). */
+function pressUnavailable(name: string) {
+  const button = screen.getByRole("button", { name });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(button);
+  return button;
+}
+/** The text of the elements an element's aria-describedby points at. */
+function descriptionOf(element: Element) {
+  return (element.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+}
 function show() {
   const restore = vi.fn();
   renderInApp(
@@ -56,24 +71,25 @@ function show() {
   return restore;
 }
 it("previews the current version and author, blocks current restore and non-author mutations", async () => {
-  show();
+  const restore = show();
   await screen.findByText("Current text");
-  expect(
-    (screen.getByRole("button", { name: "Återställ denna version" }) as HTMLButtonElement).disabled
-  ).toBe(true);
-  expect(
-    (screen.getByRole("button", { name: "Radera prompt" }) as HTMLButtonElement).disabled
-  ).toBe(true);
+  pressUnavailable("Återställ denna version");
+  expect(restore).not.toHaveBeenCalled();
+  pressUnavailable("Radera prompt");
+  expect(screen.queryByRole("button", { name: "Ta bort" })).toBeNull();
   expect(screen.getAllByText(/owner@example.se/).length).toBeGreaterThan(0);
   await expectNoAxeViolations(document.body);
   fireEvent.click(screen.getByRole("button", { name: /Other note/ }));
   await screen.findByText("Old text");
-  expect(
-    (screen.getByRole("button", { name: "Redigera beskrivning" }) as HTMLButtonElement).disabled
-  ).toBe(true);
-  expect(
-    (screen.getByRole("button", { name: "Radera prompt" }) as HTMLButtonElement).disabled
-  ).toBe(true);
+  const edit = pressUnavailable("Redigera beskrivning");
+  expect(screen.queryByRole("textbox", { name: "Beskrivning" })).toBeNull();
+  const remove = pressUnavailable("Radera prompt");
+  expect(screen.queryByRole("button", { name: "Ta bort" })).toBeNull();
+  // Each says why, with no second Tab stop wrapped around it.
+  expect(descriptionOf(edit)).toBe("Endast författaren av en prompt kan ändra beskrivningen");
+  expect(descriptionOf(remove)).toBe("Endast promptens författare kan ta bort versionen.");
+  expect(edit.closest('[tabindex="0"]')).toBeNull();
+  expect(remove.closest('[tabindex="0"]')).toBeNull();
 });
 it("keeps a failed description draft for retry, updates preview and confirms historical deletion", async () => {
   api.PATCH.mockRejectedValueOnce(new Error("failed")).mockImplementation(async (_path, init) => {
@@ -147,9 +163,8 @@ it("clears a historical selection when the parent resource changes", async () =>
   );
   expect(await screen.findByText("Second resource prompt")).toBeTruthy();
   expect(screen.queryByText("Old text")).toBeNull();
-  expect(
-    (screen.getByRole("button", { name: "Återställ denna version" }) as HTMLButtonElement).disabled
-  ).toBe(true);
+  pressUnavailable("Återställ denna version");
+  expect(props.onUseVersion).not.toHaveBeenCalled();
 });
 
 it("names the dialog when opened after its parent was mounted closed", async () => {

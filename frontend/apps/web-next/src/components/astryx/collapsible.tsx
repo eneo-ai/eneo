@@ -39,7 +39,7 @@ export function StillLayoutScope({ children }: { children: ReactNode }) {
 
 /**
  * Astryx Collapsible that takes its scroller's `animatedLayout` handle, so the
- * content after it glides instead of jumping and what it reveals clips open.
+ * content after it glides instead of jumping and what it reveals fades in.
  * With reduced motion that is a short fade on touch and nothing with a mouse
  * (ACCESSIBILITY.md → Motion). Lint sends every Collapsible import here.
  */

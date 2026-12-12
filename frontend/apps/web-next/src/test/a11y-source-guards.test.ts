@@ -79,9 +79,10 @@ describe("accessibility source guards", () => {
     expect(occurrences(/\bautoPlay\b|\bautoplay\b/g)).toEqual([]);
   });
 
-  it("opens no menu on press, only on release (2.5.2)", () => {
+  it("keeps the legacy Radix menu out (2.5.2)", () => {
     // The legacy Radix DropdownMenu opened on pointerdown, so a finger that slid off could not
-    // cancel; Astryx menus open on click.
+    // cancel. An Astryx menu opens on a press too, and picks a row only on release: a lift
+    // where the finger pressed, or off the rows, picks nothing.
     expect(
       occurrences(/components\/ui\/dropdown-menu["']|\bDropdownMenu as \w+ } from "radix-ui"/g)
     ).toEqual([]);

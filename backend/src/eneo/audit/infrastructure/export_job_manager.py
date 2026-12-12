@@ -1,10 +1,10 @@
 """Redis-backed manager for tracking async audit log export jobs."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, cast
 from uuid import UUID
 
-import orjson
 import redis.asyncio as aioredis
 
 from eneo.audit.domain.export_job import (
@@ -84,7 +84,7 @@ class ExportJobManager:
         await self.redis.setex(
             key,
             ttl,
-            orjson.dumps(job.to_redis_dict()),
+            json.dumps(job.to_redis_dict()),
         )
 
         logger.info(
@@ -114,7 +114,7 @@ class ExportJobManager:
         if not data:
             return None
 
-        return ExportJob.from_redis_dict(cast(ExportJobRedisDict, orjson.loads(data)))
+        return ExportJob.from_redis_dict(cast(ExportJobRedisDict, json.loads(data)))
 
     async def update_progress(
         self,
@@ -160,7 +160,7 @@ class ExportJobManager:
         await self.redis.setex(
             key,
             ttl,
-            orjson.dumps(job.to_redis_dict()),
+            json.dumps(job.to_redis_dict()),
         )
 
         return job
@@ -192,7 +192,7 @@ class ExportJobManager:
         await self.redis.setex(
             key,
             ttl,
-            orjson.dumps(job.to_redis_dict()),
+            json.dumps(job.to_redis_dict()),
         )
 
         logger.info(
@@ -243,7 +243,7 @@ class ExportJobManager:
         await self.redis.setex(
             key,
             ttl,
-            orjson.dumps(job.to_redis_dict()),
+            json.dumps(job.to_redis_dict()),
         )
 
         logger.info(
@@ -289,7 +289,7 @@ class ExportJobManager:
         await self.redis.setex(
             key,
             ttl,
-            orjson.dumps(job.to_redis_dict()),
+            json.dumps(job.to_redis_dict()),
         )
 
         logger.error(
@@ -335,7 +335,7 @@ class ExportJobManager:
         await self.redis.setex(
             key,
             ttl,
-            orjson.dumps(job.to_redis_dict()),
+            json.dumps(job.to_redis_dict()),
         )
 
         logger.info(
@@ -375,7 +375,7 @@ class ExportJobManager:
         await self.redis.setex(
             key,
             ttl,
-            orjson.dumps(job.to_redis_dict()),
+            json.dumps(job.to_redis_dict()),
         )
 
         logger.info(
@@ -435,7 +435,7 @@ class ExportJobManager:
             for key in keys:
                 data = await self.redis.get(key)
                 if data:
-                    job = ExportJob.from_redis_dict(orjson.loads(data))
+                    job = ExportJob.from_redis_dict(json.loads(data))
                     if not job.is_terminal():
                         active_count += 1
 
@@ -483,7 +483,7 @@ class ExportJobManager:
             for key in keys:
                 data = await self.redis.get(key)
                 if data:
-                    job = ExportJob.from_redis_dict(orjson.loads(data))
+                    job = ExportJob.from_redis_dict(json.loads(data))
                     if job.expires_at <= now:
                         expired_jobs.append(job)
 

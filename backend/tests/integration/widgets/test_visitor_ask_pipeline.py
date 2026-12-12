@@ -252,6 +252,15 @@ async def visitor_pipeline(
             # a visitor turn has none.
             return None
 
+        def keep_document_text(self) -> None:
+            return None
+
+        def note_conversation_documents(self, file_ids: object) -> None:
+            return None
+
+        def note_assistant_attachments(self, file_ids: object) -> None:
+            return None
+
         async def prepare_tools_for_context(self) -> None:
             return None
 

@@ -46,6 +46,7 @@
     MAX_COST_INPUT,
     modelToDraft,
     rawCostToNumber,
+    reasoningLevelsPatch,
     tokenCostFromPerMillion,
     type ModelDraftState,
     type ModelType
@@ -139,6 +140,7 @@
       max_output_tokens: draft.maxOutputTokensStr ? parseInt(draft.maxOutputTokensStr, 10) : null,
       vision: draft.vision,
       reasoning: draft.reasoning,
+      ...reasoningLevelsPatch(draft),
       supports_tool_calling: draft.supportsToolCalling,
       input_cost_per_token: tokenCostFromPerMillion(draft.inputCostPerTokenStr),
       output_cost_per_token: tokenCostFromPerMillion(draft.outputCostPerTokenStr),

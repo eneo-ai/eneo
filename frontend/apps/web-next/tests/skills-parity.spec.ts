@@ -85,7 +85,10 @@ test("keeps the selected source open after a real restore conflict and compares 
   await expect(
     preview.getByText("Instructions for Concurrent version", { exact: true })
   ).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // The top bar folds its links a frame or two after the screen narrows.
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
   type AxePage = ConstructorParameters<typeof AxeBuilder>[0]["page"];
   const { violations } = await new AxeBuilder({ page: page as unknown as AxePage })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])

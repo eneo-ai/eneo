@@ -129,8 +129,9 @@ describe("buildSourceProblems", () => {
       t
     );
 
-    expect(problems.credentials?.items.map((i) => i.id)).toEqual(["a", "b"]);
-    expect(problems.credentials?.lastSyncedAt).toBe("2026-10-03T10:00:00Z");
+    expect(problems.setup).toEqual([
+      { issue: "credentials", lastSyncedAt: "2026-10-03T10:00:00Z" }
+    ]);
     expect(problems.failures.map((f) => [f.message, f.items.map((i) => i.id)])).toEqual([
       ["Graph timeout", ["c", "d"]],
       ["itemNotFound", ["e"]]

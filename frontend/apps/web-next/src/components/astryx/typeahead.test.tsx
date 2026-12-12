@@ -4,6 +4,7 @@ import { screen } from "@testing-library/react";
 import { createRef } from "react";
 import { expect, it } from "vitest";
 import { renderInApp } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import { Tokenizer } from "./tokenizer";
 import { Typeahead } from "./typeahead";
 
@@ -52,4 +53,18 @@ it("marks the Tokenizer's input invalid on an error", () => {
   const input = screen.getByRole("combobox", { name: "Taggar" });
   expect(input.getAttribute("aria-invalid")).toBe("true");
   expect(input.getAttribute("inputmode")).toBe("text");
+});
+
+it("keeps the Tokenizer a field on a phone, where Astryx would open a sheet from a button", () => {
+  setViewport("phone");
+  renderInApp(
+    <Tokenizer
+      label="Taggar"
+      searchSource={source}
+      value={[]}
+      onChange={() => {}}
+      inputMode="url"
+    />
+  );
+  expect(screen.getByRole("combobox", { name: "Taggar" }).getAttribute("inputmode")).toBe("url");
 });
