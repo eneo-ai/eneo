@@ -135,6 +135,21 @@ it.each([
   }
 );
 
+it("tints the card's own heading only once the health section is under it", async () => {
+  let configured = false;
+  const { queryClient, card } = show(() => ok(configured ? { ...app, auth_status: "ok" } : null));
+  await within(card).findByRole("button", { name: "Konfigurera" });
+  const heading = card.firstElementChild!;
+  // Alone in the card, a tinted heading would turn the whole card grey.
+  expect(heading.className).not.toContain("bg-ax-muted");
+  configured = true;
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: SHAREPOINT_APP_KEY });
+  });
+  await within(card).findByRole("region", { name: "Anslutningens hälsa" });
+  expect(heading.classList).toContain("wide:bg-ax-muted");
+});
+
 it("deletes the app from the card's menu, and focus lands on Konfigurera", async () => {
   let configured = true;
   const { card } = show(() => ok(configured ? { ...app, auth_status: "ok" } : null));
