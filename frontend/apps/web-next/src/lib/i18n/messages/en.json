@@ -10489,6 +10489,7 @@
   "flows_chat_check_access": "Check access again",
   "flows_chat_send_interrupted": "Message not sent. Check the mode and chat settings before sending again.",
   "flows_chat_flow_failed": "Could not load the flow. Reload it before sending.",
+  "flows_chat_flow_reloaded": "Changes to the flow have been loaded.",
   "flows_chat_flow_retry": "Reload the flow",
   "flows_chat_refresh_failed": "Could not load chat settings. Reload them before sending.",
   "flows_chat_refresh_retry": "Reload settings",

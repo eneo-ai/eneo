@@ -4408,6 +4408,7 @@
   "flows_chat_check_access": "Kontrollera åtkomsten igen",
   "flows_chat_send_interrupted": "Meddelandet skickades inte. Kontrollera läget och chattinställningarna innan du skickar igen.",
   "flows_chat_flow_failed": "Flödet kunde inte hämtas. Läs in det igen innan du skickar.",
+  "flows_chat_flow_reloaded": "Ändringar i flödet har lästs in.",
   "flows_chat_flow_retry": "Läs in flödet igen",
   "flows_chat_refresh_failed": "Det gick inte att läsa chattinställningarna. Uppdatera dem innan du skickar.",
   "flows_chat_refresh_retry": "Läs in inställningarna igen",

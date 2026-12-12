@@ -149,6 +149,7 @@ vi.mock("@/features/chat/chat-view", async () => {
       onWorkChange,
       onToolCallFinished,
       onAnswerFinished,
+      sendUnavailable,
       footerActions,
       placeholder,
       references
@@ -156,6 +157,7 @@ vi.mock("@/features/chat/chat-view", async () => {
       onWorkChange?: (active: boolean) => void;
       onToolCallFinished: (call: { serverName: string; isInternal: boolean }) => void;
       onAnswerFinished: () => void;
+      sendUnavailable?: string | null;
       footerActions?: (sending: boolean) => React.ReactNode;
       placeholder?: string;
       references?: { onComposer?: (input: unknown) => void };
@@ -177,6 +179,7 @@ vi.mock("@/features/chat/chat-view", async () => {
             Svar klart
           </button>
           {state.chatBody}
+          {sendUnavailable}
           {footerActions?.(false)}
           <p>{placeholder}</p>
         </div>
@@ -1276,6 +1279,89 @@ describe("FlowPage", () => {
       messages.flows_chat_new_conversation_after_pause
     );
     expect(api.PATCH).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores an older tool read and announces the answer's change once", async () => {
+    state.chat = ok({ ...CHAT, editing: true });
+    const slow = Promise.withResolvers<Reply>();
+    state.flow = slow.promise;
+    const { queryClient } = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Verktyg klart" }));
+
+    const latest = makeFlow({
+      draft_revision: 6,
+      steps: [...steps, makeStep(3, { user_description: "Granska svaret" })]
+    });
+    state.flow = ok(latest);
+    fireEvent.click(screen.getByRole("button", { name: "Svar klart" }));
+    await screen.findByText("Granska svaret");
+    await act(async () => slow.resolve(ok(makeFlow({ draft_revision: 5, steps }))));
+    expect(queryClient.getQueryData(flowKeys.flow(latest.id))).toEqual(latest);
+    expect(state.announce).toHaveBeenCalledExactlyOnceWith(
+      "Chatten lade till Steg 3: Granska svaret."
+    );
+  });
+
+  it("keeps a publication and checks for newer edits when a chat read overlapped it", async () => {
+    state.chat = ok({ ...CHAT, editing: true });
+    const slow = Promise.withResolvers<Reply>();
+    state.flow = slow.promise;
+    const draft = makeFlow({ steps });
+    state.publish = ok({ ...draft, published_version: 1 });
+    const { queryClient } = renderPage(draft);
+    fireEvent.click(await screen.findByRole("button", { name: "Svar klart" }));
+    const newest = { ...draft, published_version: 1, draft_revision: draft.draft_revision + 1 };
+    state.flow = ok(newest);
+    fireEvent.click(screen.getByRole("button", { name: "Publicera" }));
+    await screen.findByText("Publicerad, version 1");
+    await act(async () => slow.resolve(ok(draft)));
+    expect(queryClient.getQueryData(flowKeys.flow(draft.id))).toEqual(newest);
+  });
+
+  it("clears a failed chat read when a publication supplies the saved flow", async () => {
+    state.chat = ok({ ...CHAT, editing: true });
+    state.flow = refused(503, { message: "Unavailable" });
+    state.publish = ok(makeFlow({ steps, published_version: 1 }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Svar klart" }));
+    await screen.findByRole("button", { name: messages.flows_chat_flow_retry });
+
+    fireEvent.click(screen.getByRole("button", { name: "Publicera" }));
+    await screen.findByText("Publicerad, version 1");
+    expect(screen.queryByText(messages.flows_chat_flow_failed)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flows_chat_flow_retry })).toBeNull();
+  });
+
+  it("keeps the message and offers a retry when only the flow read after an answer fails", async () => {
+    state.chat = ok({ ...CHAT, editing: true });
+    state.chatBody = <input aria-label="Påbörjat meddelande" />;
+    const flow = makeFlow({ steps });
+    const { queryClient } = renderPage(flow);
+    const list = flowKeys.list(flow.space_id);
+    queryClient.setQueryData(list, [flow]);
+    const field = await screen.findByRole("textbox", { name: "Påbörjat meddelande" });
+    fireEvent.change(field, { target: { value: "Fortsätt här" } });
+    state.flow = refused(503, { message: "Unavailable" });
+    fireEvent.click(screen.getByRole("button", { name: "Svar klart" }));
+
+    const retry = await screen.findByRole("button", { name: messages.flows_chat_flow_retry });
+    expect(screen.getByText(messages.flows_chat_flow_failed)).toBeTruthy();
+    expect(screen.getByDisplayValue("Fortsätt här")).toBe(field);
+
+    state.flow = ok(
+      makeFlow({
+        draft_revision: 5,
+        steps: [...steps, makeStep(3, { user_description: "Granska svaret" })]
+      })
+    );
+    fireEvent.click(retry);
+    await screen.findByText("Granska svaret");
+    expect(await screen.findByRole("button", { name: "Läge: Redigera" })).toBeTruthy();
+    expect(screen.getByDisplayValue("Fortsätt här")).toBe(field);
+    expect(screen.queryByText(messages.flows_chat_flow_failed)).toBeNull();
+    expect(queryClient.getQueryState(list)?.isInvalidated).toBe(true);
+    expect(screen.queryByText("Tillagt av chatten")).toBeNull();
+    expect(state.announce).toHaveBeenCalledWith(messages.flows_chat_flow_reloaded);
   });
 
   it("shows Fråga after an answer when the server left edit mode after a pause, and says so", async () => {

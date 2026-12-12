@@ -127,7 +127,12 @@ function ModePicker({
               onClick={() => {
                 if (!retry.busy) retry.run();
               }}
-            />
+            >
+              {/* Reduced motion skips the delayed fade that clears the label under the spinner. */}
+              <span className={retry.busy ? "motion-reduce:invisible" : undefined}>
+                {retry.label}
+              </span>
+            </Button>
           ) : (
             <Button
               {...props}
@@ -331,6 +336,7 @@ function AuthoringConversation({
     const definition = queryClient.getQueryState<FlowPublic>(flowKeys.flow(flow.id));
     if (
       definition?.status !== "success" ||
+      (definition.fetchStatus !== "idle" && definition.fetchFailureCount > 0) ||
       !definition.data?.permissions.can_edit ||
       definition.data.published_version !== flow.published_version ||
       latest?.status !== "success" ||

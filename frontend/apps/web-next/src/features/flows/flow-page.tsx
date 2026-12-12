@@ -564,11 +564,24 @@ function FlowWorkspace({
       }
     : undefined;
 
+  // Superseded refetches can resolve to the replacement request's result.
+  // Only the most recent completion may mark cards or announce changes.
+  const chatRead = useRef(0);
+
+  function publicationSaved(updated: FlowPublic) {
+    // Publication need not advance the revision. An overlapping read may
+    // predate the change or already include a newer edit. Restart just that
+    // read after storing the save, so neither response can undo the other.
+    const reading = queryClient.getQueryState(flowKeys.flow(updated.id))?.fetchStatus;
+    saved(updated);
+    if (reading && reading !== "idle") void refreshFlow("reload");
+  }
+
   const publish = useMutation({
     mutationKey: flowKeys.publication(flow.id),
     mutationFn: () => publishFlow(flow),
     onSuccess: (updated) => {
-      saved(updated);
+      publicationSaved(updated);
       announce(t("flows_published", { version: updated.published_version ?? "" }));
       // Publicera has gone; what the flow is for now takes its place.
       rescue(() => runButtonRef.current ?? unpublishButtonRef.current);
@@ -580,7 +593,7 @@ function FlowWorkspace({
     mutationKey: flowKeys.publication(flow.id),
     mutationFn: () => unpublishFlow(flow),
     onSuccess: (updated) => {
-      saved(updated);
+      publicationSaved(updated);
       setConfirmUnpublish(false);
       announce(t("flows_unpublished"));
       rescue(() => publishButtonRef.current);
@@ -615,49 +628,48 @@ function FlowWorkspace({
     return () => window.clearTimeout(timer);
   }, [chatChanges]);
 
-  const refreshFromChat = useCallback(async () => {
-    const before = queryClient.getQueryData<FlowPublic>(flowKeys.flow(flowId));
-    try {
-      const after = await unwrap(
-        browserApi.GET("/api/v1/flows/{id}/", { params: { path: { id: flowId } } })
-      );
-      const changed =
-        before !== undefined &&
-        (after.draft_revision !== before.draft_revision ||
-          after.published_version !== before.published_version);
-      const changes = before ? diffFlowSteps(before, after) : null;
-      const apply = () =>
-        flushSync(() => {
-          queryClient.setQueryData(flowKeys.flow(flowId), after);
-          setChatChanges(changes && hasChanges(changes) ? changes.steps : null);
-        });
-      // The cards move, appear and leave with a view transition where the
-      // browser has one, the person has not asked for less motion and the
-      // tab is on screen: a hidden document gets no transition (the browser
-      // skips it, and says so by rejecting the transition's promises).
-      if (
-        changes &&
-        hasChanges(changes) &&
-        typeof document.startViewTransition === "function" &&
-        document.visibilityState === "visible" &&
-        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ) {
-        const transition = document.startViewTransition(apply);
-        // A transition the browser skips after all (the tab hidden meanwhile)
-        // still applies the change; its promises reject, which is not news.
-        transition.ready.catch(() => undefined);
-        transition.finished.catch(() => undefined);
-      } else {
-        apply();
-      }
-      if (changed) {
-        void queryClient.invalidateQueries({ queryKey: flowKeys.list(after.space_id) });
-        announce((changes && describeChanges(changes, after, t)) ?? t("flows_chat_changed_flow"));
-      }
-    } catch {
-      // The next action reads the flow again; a failed reread is not news.
+  async function refreshFlow(origin: "chat" | "reload") {
+    const read = ++chatRead.current;
+    const key = flowKeys.flow(flowId);
+    const before = queryClient.getQueryData<FlowPublic>(key);
+    // Refresh through the page's query so the composer sees a failed read
+    // even when the independent mode check succeeds.
+    const { data: after, isSuccess } = await flowQuery.refetch({ cancelRefetch: true });
+    if (!isSuccess || !before || !after || read !== chatRead.current) return;
+    if (
+      before.draft_revision === after.draft_revision &&
+      before.published_version === after.published_version
+    )
+      return;
+
+    void queryClient.invalidateQueries({ queryKey: flowKeys.list(after.space_id) });
+    if (origin === "reload") {
+      // A reload can include a colleague's edits.
+      // Only a chat completion may attribute a change to the assistant.
+      setChatChanges(null);
+      announce(t("flows_chat_flow_reloaded"));
+      return;
     }
-  }, [announce, flowId, queryClient, t]);
+    const changes = diffFlowSteps(before, after);
+    const apply = () => {
+      if (queryClient.getQueryData(key) !== after) return;
+      flushSync(() => setChatChanges(hasChanges(changes) ? changes.steps : null));
+    };
+    if (
+      hasChanges(changes) &&
+      typeof document.startViewTransition === "function" &&
+      document.visibilityState === "visible" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      const transition = document.startViewTransition(apply);
+      // A transition skipped when the tab becomes hidden still runs apply.
+      transition.ready.catch(() => undefined);
+      transition.finished.catch(() => undefined);
+    } else {
+      apply();
+    }
+    announce(describeChanges(changes, after, t) ?? t("flows_chat_changed_flow"));
+  }
 
   /**
    * Publishes the saved draft. A draft the page already knows cannot be
@@ -1281,11 +1293,12 @@ function FlowWorkspace({
             <FlowChatPanel
               flow={flow}
               flowRetry={
-                flowQuery.isRefetchError
-                  ? { run: () => void flowQuery.refetch(), busy: flowQuery.isFetching }
+                flowQuery.isRefetchError ||
+                (flowQuery.fetchStatus !== "idle" && flowQuery.failureCount > 0)
+                  ? { run: () => void refreshFlow("reload"), busy: flowQuery.isFetching }
                   : undefined
               }
-              onFlowMayHaveChanged={() => void refreshFromChat()}
+              onFlowMayHaveChanged={() => void refreshFlow("chat")}
               onRefused={(error, title) => refused(error, title, steps)}
               onComposer={setChatComposer}
               onWorkChange={setChatWork}
