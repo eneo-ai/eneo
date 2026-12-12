@@ -61,6 +61,7 @@ type ChatPanelProps = {
    * the definition alike) and "Fråga assistenten" put things into it.
    */
   onComposer: (composer: ComposerInsert | null) => void;
+  onWorkChange?: (active: boolean) => void;
   /**
    * Puts a prepared request ("Optimera flödet") into the composer at the
    * caret, never sending it nor changing the mode; absent until the
@@ -170,8 +171,9 @@ function AuthoringConversation({
   onFlowMayHaveChanged,
   mode,
   onComposer,
+  onWorkChange,
   onAskChat
-}: Pick<ChatPanelProps, "onComposer" | "onAskChat"> & {
+}: Pick<ChatPanelProps, "onComposer" | "onAskChat" | "onWorkChange"> & {
   flow: FlowPublic;
   chat: FlowAuthoringChat;
   onFlowMayHaveChanged: () => void;
@@ -280,6 +282,7 @@ function AuthoringConversation({
       initialMessages={initialMessages}
       activity={activity}
       onActivityChange={setActivity}
+      onWorkChange={onWorkChange}
       // Beside the flow's definition: the activity stays over the chat.
       inColumn
       startHeadingLevel={3}
@@ -486,6 +489,7 @@ export function FlowChatPanel({
   onFlowMayHaveChanged,
   onRefused,
   onComposer,
+  onWorkChange,
   onAskChat
 }: ChatPanelProps) {
   const t = useTranslations();
@@ -544,6 +548,7 @@ export function FlowChatPanel({
           onFlowMayHaveChanged={onFlowMayHaveChanged}
           mode={mode}
           onComposer={onComposer}
+          onWorkChange={onWorkChange}
           onAskChat={onAskChat}
         />
       ) : mayEdit && !chat.isError ? (

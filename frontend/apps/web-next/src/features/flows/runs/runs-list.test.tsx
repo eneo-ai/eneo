@@ -712,6 +712,25 @@ describe("FlowRunsList on a phone", () => {
 
   const fourRuns = () => ["run-1", "run-2", "run-3", "run-4"].map((id) => makeRunSummary({ id }));
 
+  it("reports an active search even after blur and releases it on clear", async () => {
+    answerList(fourRuns());
+    const active = vi.fn();
+    renderInApp(
+      <FlowRunsList
+        flowId="flow-1"
+        spaceRouteId="space-1"
+        publishedVersion={3}
+        onFiltersActive={active}
+      />
+    );
+    const search = await screen.findByRole("textbox", { name: /Sök körningar/ });
+    fireEvent.change(search, { target: { value: "Mötet" } });
+    fireEvent.blur(search);
+    expect(active).toHaveBeenLastCalledWith(true);
+    fireEvent.change(search, { target: { value: "" } });
+    expect(active).toHaveBeenLastCalledWith(false);
+  });
+
   it("leaves out the filters while there is little to filter, and keeps them for a search that finds nothing", async () => {
     setViewport("phone");
     answerList([]);

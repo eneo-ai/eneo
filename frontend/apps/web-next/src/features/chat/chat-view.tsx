@@ -12,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -261,6 +262,8 @@ type ChatViewProps = {
    * first question that failed before it was sent returns to the composer).
    */
   onStartedChange?: (started: boolean) => void;
+  /** A responsive host must keep this view mounted while a turn or draft belongs to it. */
+  onWorkChange?: (active: boolean) => void;
   /** Interactive model picker shown in the composer (default-assistant only). */
   modelSelector?: ReactNode;
   /** The personal chat: its Skills share the composer's Verktyg control. */
@@ -315,16 +318,32 @@ function useComposerDraft({ partner, initialSessionId }: ChatViewProps) {
   const attachments = useAttachments(partner, {
     findExisting: (file) => uploadsRef.current.find((uploaded) => matchesUpload(file, uploaded))
   });
-  return { text, attachments, uploadsRef };
+  const hasInput = text[0].trim() !== "" || attachments.attachments.length > 0;
+  return { text, attachments, uploadsRef, hasInput };
 }
 
 /** Remount for a new draft. The conversation itself always follows the session. */
 export function ChatView(props: ChatViewProps) {
   const draft = useComposerDraft(props);
+  const [sessionWork, setSessionWork] = useState(false);
+  const { onWorkChange } = props;
+  // A loading conversation has no mounted view. Its draft still needs the
+  // workspace, even if a keyboard or a split screen changes the layout.
+  const active = draft.hasInput || sessionWork;
+  useLayoutEffect(() => {
+    if (!active || !onWorkChange) return;
+    onWorkChange(true);
+    return () => onWorkChange(false);
+  }, [active, onWorkChange]);
+  useBeforeUnloadWarning(draft.hasInput);
   if (props.conversation?.fallback) return props.conversation.fallback;
   return (
     <SidePanelProvider key={props.conversation?.key}>
-      <ConversationView {...props} draft={draft} />
+      <ConversationView
+        {...props}
+        draft={draft}
+        onWorkChange={onWorkChange ? setSessionWork : undefined}
+      />
     </SidePanelProvider>
   );
 }
@@ -332,6 +351,7 @@ export function ChatView(props: ChatViewProps) {
 function ConversationView({
   draft: {
     text: [input, setInput],
+    hasInput,
     attachments,
     uploadsRef
   },
@@ -346,6 +366,7 @@ function ConversationView({
   onNewConversation,
   onTitle,
   onStartedChange,
+  onWorkChange,
   modelSelector,
   withSkills = false,
   partnerToken,
@@ -413,12 +434,9 @@ function ConversationView({
   // A question taken out of the composer is still unsent while it waits for a model or
   // reasoning switch to be saved (`queuedQuestion`) or for its uploads (`pendingQuestion`).
   // Leaving the chat inside the app asks about the same.
-  const unsent =
-    input.trim() !== "" ||
-    attachments.attachments.length > 0 ||
-    queuedQuestion !== null ||
-    pendingQuestion !== null;
-  useBeforeUnloadWarning(unsent);
+  const waitingToSend = queuedQuestion !== null || pendingQuestion !== null;
+  const unsent = hasInput || waitingToSend;
+  useBeforeUnloadWarning(!hasInput && waitingToSend);
   // Ends the wait of a question not yet sent, for its uploads or a partner
   // save (a stop while it waits).
   const pendingAbort = useRef<AbortController | null>(null);
@@ -503,7 +521,8 @@ function ConversationView({
   }, [startDocked]);
   const rescue = useFocusRescue();
   useEffect(() => {
-    if (focusComposerIfLost) rescue(() => startField()?.element ?? null);
+    if (focusComposerIfLost)
+      rescue(() => dockInputRef.current?.element ?? startField()?.element ?? null);
   }, [focusComposerIfLost, rescue]);
 
   const transport = useMemo(() => createChatTransport(), []);
@@ -643,7 +662,17 @@ function ConversationView({
   }, [announce, openQuestionId, openQuestionText, t]);
   // The composer is taken from the moment a question leaves it, uploads and
   // partner saves included.
-  const sending = busy || pendingQuestion !== null || queuedQuestion !== null;
+  const sending = busy || waitingToSend;
+
+  const hasWork =
+    sending ||
+    panel.dirty ||
+    Boolean(panel.quote || currentAnswer?.picked.length || currentAnswer?.other);
+  useLayoutEffect(() => {
+    if (!hasWork || !onWorkChange) return;
+    onWorkChange(true);
+    return () => onWorkChange(false);
+  }, [hasWork, onWorkChange]);
 
   // Record client-side step timings for the answer being streamed.
   useEffect(() => {
@@ -1444,6 +1473,7 @@ function ConversationView({
     <ToolApprovalsContext value={approvalsHere}>
       {leaveConfirmation}
       <SidePanel
+        reserveLauncherSpace={Boolean(openQuestion)}
         panel={panel}
         messages={messages}
         contents={panelContents}

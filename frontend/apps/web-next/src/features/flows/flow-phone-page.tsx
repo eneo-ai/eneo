@@ -1,9 +1,10 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Text } from "@astryxdesign/core/Text";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useId, useState } from "react";
+import { useId, useState, type Ref } from "react";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { DockedActions } from "@/components/shell/docked-actions";
 import { PageBar } from "@/components/shell/page-bar";
@@ -31,15 +32,27 @@ import { FlowRunsList } from "./runs/runs-list";
  * shows it only on a phone held either way (HANDHELD_QUERY), a phone's layout,
  * so its chrome is the phone's: the page bar and the dock.
  */
-export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: () => void }) {
+export function FlowPhonePage({
+  flowId,
+  onStart,
+  runButtonRef,
+  retentionOpen,
+  onRetentionOpenChange
+}: {
+  flowId: string;
+  onStart: () => void;
+  runButtonRef: Ref<HTMLButtonElement>;
+  retentionOpen: boolean;
+  onRetentionOpenChange: (open: boolean) => void;
+}) {
   const t = useTranslations();
   const { routeId, space } = useSpace();
   const settingsHeadingId = useId();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [retentionOpen, setRetentionOpen] = useState(false);
   const { data: flow } = useSuspenseQuery(flowQueryOptions(browserApi, flowId));
   const isPublished = flow.published_version != null;
   const canRun = isPublished && flow.permissions.can_run;
+  const editHint = flow.permissions.can_edit ? t("flow_edit_on_desktop") : undefined;
   const kind = flowKindLine(flow, t);
   const retention = useFlowRetentionAccess(flow.permissions.can_edit);
 
@@ -57,9 +70,19 @@ export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: ()
               <FlowStatusBadge publishedVersion={flow.published_version} />
             </span>
           ) : null}
+          {isPublished && editHint ? (
+            <Text as="p" type="supporting" display="block" className="m-0">
+              {editHint}
+            </Text>
+          ) : null}
         </header>
         {!isPublished ? (
-          <Banner status="info" title={t("flow_phone_not_published")} collapsible={false} />
+          <Banner
+            status="info"
+            title={t("flow_phone_not_published")}
+            description={editHint}
+            collapsible={false}
+          />
         ) : null}
         {flow.permissions.can_view_runs ? (
           <FlowRunsList
@@ -96,7 +119,7 @@ export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: ()
                     <Button
                       label={t("flows_retention_change")}
                       width="100%"
-                      onClick={() => setRetentionOpen(true)}
+                      onClick={() => onRetentionOpenChange(true)}
                     />
                   ) : undefined
                 }
@@ -117,17 +140,15 @@ export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: ()
         <FlowRetentionDialog
           flow={flow}
           open={retentionOpen}
-          onOpenChange={setRetentionOpen}
+          onOpenChange={onRetentionOpenChange}
           personalSpace={space.personal}
           spaceSettingsHref={retention.spaceSettingsHref}
         />
-        {flow.permissions.can_edit ? (
-          <p className="text-ax-text-secondary m-0 text-sm">{t("flow_edit_on_desktop")}</p>
-        ) : null}
       </div>
       {canRun ? (
         <DockedActions label={t("flow_phone_actions")}>
           <Button
+            ref={runButtonRef}
             label={t("flow_runs_start")}
             variant="primary"
             icon={<Play aria-hidden="true" />}

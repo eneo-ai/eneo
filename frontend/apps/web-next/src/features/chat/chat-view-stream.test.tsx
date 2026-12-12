@@ -252,7 +252,9 @@ const partner: ChatPartner = {
 
 function Harness({
   footerActions,
+  focusComposerIfLost,
   sendUnavailable,
+  onWorkChange,
   onSessionCreated,
   onTitle,
   onToolCallFinished,
@@ -263,7 +265,9 @@ function Harness({
   modelSelector
 }: {
   footerActions?: (sending: boolean) => ReactNode;
+  focusComposerIfLost?: boolean;
   sendUnavailable?: string;
+  onWorkChange?: (active: boolean) => void;
   onSessionCreated?: (id: string) => void;
   onTitle?: (title: string) => void;
   onToolCallFinished?: (call: ToolCallRecord) => void;
@@ -283,7 +287,9 @@ function Harness({
       activity={activity}
       onActivityChange={setActivity}
       footerActions={footerActions}
+      focusComposerIfLost={focusComposerIfLost}
       sendUnavailable={sendUnavailable}
+      onWorkChange={onWorkChange}
       onSessionCreated={onSessionCreated}
       onTitle={onTitle}
       onToolCallFinished={onToolCallFinished}
@@ -363,6 +369,21 @@ describe("ChatView with a question to answer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Svara" }));
     await waitFor(() => expect(spies.sent).toHaveLength(1));
     expect(spies.sent[0]?.text).toContain("Ett tillägg");
+  });
+
+  it("holds the view for a choice without focus and releases it only after the last edit", () => {
+    const work = vi.fn();
+    renderInApp(<Harness initialMessages={askedForRecipient} onWorkChange={work} />);
+    expect(work).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    expect(work).toHaveBeenLastCalledWith(true);
+    const field = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
+    fireEvent.change(field, { target: { value: "Ett tillägg" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rensa val" }));
+    expect(work).toHaveBeenCalledTimes(1);
+    fireEvent.change(field, { target: { value: "" } });
+    expect(work).toHaveBeenLastCalledWith(false);
+    expect(spies.sent).toHaveLength(0);
   });
 
   it("shows the last answer's question above the composer and sends the pick as the next message", async () => {
@@ -901,6 +922,12 @@ describe("ChatView sending", () => {
 });
 
 describe("ChatView docked composer", () => {
+  it("restores lost focus when a replacement conversation already has messages", async () => {
+    renderInApp(<Harness initialMessages={askedForRecipient} focusComposerIfLost />);
+    const composer = screen.getByRole("textbox", { name: /^Fråga / });
+    await waitFor(() => expect(document.activeElement === composer).toBe(true));
+  });
+
   // WCAG 2.4.11 and decision 16: the composer sits under the conversation,
   // not over it, so nothing focused can hide behind it; the conversation is
   // the scroller the answer is followed in.
@@ -1273,8 +1300,13 @@ describe("ChatView when generation fails", () => {
         }
       }
     });
+    const work = vi.fn();
     const view = renderInApp(
-      <Harness conversation={{ key: "old" }} initialMessages={askedForRecipient} />,
+      <Harness
+        conversation={{ key: "old" }}
+        onWorkChange={work}
+        initialMessages={askedForRecipient}
+      />,
       { appContext }
     );
     fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
@@ -1285,10 +1317,15 @@ describe("ChatView when generation fails", () => {
       target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
     });
     await screen.findByRole("list", { name: "1 bilaga bifogad" });
-    view.rerender(<Harness conversation={{ key: "new", fallback: <p>Laddar</p> }} />);
+    expect(work).toHaveBeenLastCalledWith(true);
+    view.rerender(
+      <Harness conversation={{ key: "new", fallback: <p>Laddar</p> }} onWorkChange={work} />
+    );
     expect(screen.getByText("Laddar")).toBeTruthy();
+    expect(work).not.toHaveBeenCalledWith(false);
     await act(async () => spies.holdUpload!({ id: "file-1", name: "Policy.pdf" }));
-    view.rerender(<Harness conversation={{ key: "new" }} />);
+    view.rerender(<Harness conversation={{ key: "new" }} onWorkChange={work} />);
+    expect(work).not.toHaveBeenCalledWith(false);
     expect(screen.queryByRole("radio", { name: /Nämnden/ })).toBeNull();
     expect(screen.getByDisplayValue("Läs underlaget")).toBeTruthy();
     expect(spies.sent).toHaveLength(0);
@@ -1297,6 +1334,7 @@ describe("ChatView when generation fails", () => {
     expect(spies.sent[0]?.text).toBe("Läs underlaget");
     expect(spies.sent[0]?.body).toMatchObject({ session_id: "new", files: [{ id: "file-1" }] });
     await waitFor(() => expect(spies.announce).toHaveBeenCalledWith("Svaret är klart"));
+    expect(work).toHaveBeenLastCalledWith(false);
     vi.unstubAllGlobals();
   });
 

@@ -24,7 +24,8 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type CSSProperties
+  type CSSProperties,
+  type RefObject
 } from "react";
 import { flushSync } from "react-dom";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
@@ -92,6 +93,7 @@ import { FlowStepList, showStepCard, stepControlId } from "./flow-step-list";
 import { orderWithMove, orderWithout, stepName, stepsInOrder } from "./flow-steps";
 import { speakerStepCandidate, speakerStepOption, speakerStepUpdate } from "./speaker-step-offer";
 import { FlowPhonePage } from "./flow-phone-page";
+import { keepFocusVisible } from "./keep-focus-visible";
 import { FlowRunStarter } from "./flow-run-starter";
 import { runKeys } from "./runs/runs-api";
 import { FlowRunsList } from "./runs/runs-list";
@@ -178,7 +180,17 @@ function focusMoveControl(stepId: string, delta: -1 | 1) {
  * The header's "Inställningar" and what "Före publicering" says is fixed in
  * the settings open them; the header says while they hold unsaved changes.
  */
-function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => void }) {
+function FlowWorkspace({
+  flowId,
+  onStart,
+  runButtonRef,
+  onWorkChange
+}: {
+  flowId: string;
+  onStart: () => void;
+  runButtonRef: RefObject<HTMLButtonElement | null>;
+  onWorkChange: (active: boolean) => void;
+}) {
   const t = useTranslations();
   const announce = useAnnounce();
   const queryClient = useQueryClient();
@@ -209,7 +221,6 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
 
   const stepsHeadingRef = useRef<HTMLHeadingElement>(null);
   const checkHeadingRef = useRef<HTMLHeadingElement>(null);
-  const runButtonRef = useRef<HTMLButtonElement>(null);
   const publishButtonRef = useRef<HTMLButtonElement>(null);
   const unpublishButtonRef = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<HTMLElement>(null);
@@ -244,7 +255,9 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   useLayoutEffect(() => {
     const section = chatRef.current;
     const main = section?.closest("main");
-    if (beside || view !== "chat" || !section || !main) return;
+    if (!section || !main) return;
+    if (beside || view !== "chat") return keepFocusVisible(main);
+    const stopRevealing = keepFocusVisible(section, main);
     const fit = () => {
       const top =
         section.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
@@ -255,7 +268,10 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     const observer = new ResizeObserver(fit);
     observer.observe(main);
     if (headerRef.current) observer.observe(headerRef.current);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      stopRevealing?.();
+    };
   }, [beside, view]);
   const [addAt, setAddAt] = useState<number | "end" | null>(null);
   // Edits on screen that are not saved: the open step's, or the settings form
@@ -266,6 +282,15 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     // Saved or dropped: "save or cancel first" is no longer true.
     if (!unsaved) setNotice((last) => (last?.cause === "unsaved" ? null : last));
   }, []);
+  const [chatWork, setChatWork] = useState(false);
+  const [fieldFocused, setFieldFocused] = useState(false);
+  const [retentionOpen, setRetentionOpen] = useState(false);
+  const [filteringRuns, setFilteringRuns] = useState(false);
+  const hasWork =
+    unsavedEdits || chatWork || fieldFocused || retentionOpen || filteringRuns || addAt !== null;
+  useLayoutEffect(() => {
+    onWorkChange(hasWork);
+  }, [hasWork, onWorkChange]);
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [exporting, setExporting] = useState(false);
   // The last ask to bring the settings up, whether their form holds changes
@@ -355,13 +380,13 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
         chatComposer.insertToken(token);
       }
     };
-  }, [beside, chatComposer, searchParams]);
+  }, [beside, chatComposer, searchParams, setChatAt]);
   const showStep = useCallback(
     (stepId: string) => {
       if (!beside) flushSync(() => setChatAt(null));
       return showStepCard(stepId);
     },
-    [beside]
+    [beside, setChatAt]
   );
 
   /**
@@ -895,6 +920,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
       transcription={transcription}
       onSave={saveSettings}
       onEditingChange={onUnsavedChange}
+      onRetentionOpenChange={setRetentionOpen}
       openRequest={settingsRequest}
       classification={space.security_classification}
       onDirtyChange={setSettingsDirty}
@@ -959,7 +985,14 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
       onConnectStep={(stepId, anchor) => openStep({ id: stepId }, anchor)}
       composer={composer}
     >
-      <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
+      <div
+        className="flex min-w-0 flex-1 flex-col lg:min-h-0"
+        // A touch keyboard can resize the viewport before the first keystroke.
+        onFocusCapture={(event) =>
+          setFieldFocused(event.target.matches("input, textarea, [contenteditable=true]"))
+        }
+        onBlurCapture={() => setFieldFocused(false)}
+      >
         <div
           ref={headerRef}
           className="border-ax-border flex flex-col gap-3 border-b px-6 pt-4 pb-3 max-lg:border-b-0 max-lg:pb-1"
@@ -1062,10 +1095,13 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
 
         <div
           ref={beside ? row : null}
-          className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1 lg:flex-row"
+          className="flex min-w-0 flex-col lg:min-h-[28rem] lg:flex-1 lg:flex-row"
         >
           <section
             aria-label={t("flows_view_definition")}
+            onFocusCapture={() => {
+              if (beside) setChatAt(null);
+            }}
             className={cn(
               "flex min-w-0 flex-col lg:min-h-0 lg:flex-1",
               // An open step owns the scrolling, between its bar and its
@@ -1105,6 +1141,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
               {tab === "runs" ? (
                 <FlowRunsList
                   flowId={flow.id}
+                  onFiltersActive={setFilteringRuns}
                   spaceRouteId={routeId}
                   publishedVersion={flow.published_version ?? null}
                 />
@@ -1178,6 +1215,13 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
           )}
           <section
             ref={chatRef}
+            onFocusCapture={() => {
+              if (beside) setChatAt(searchParams);
+            }}
+            onChangeCapture={() => {
+              // A touch selection need not move focus in WebKit.
+              if (beside) setChatAt(searchParams);
+            }}
             id={chatPanelId}
             role={beside ? undefined : "tabpanel"}
             aria-labelledby={beside ? undefined : tabId("chat")}
@@ -1193,7 +1237,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
               "border-ax-border flex h-[var(--flow-chat-h,85dvh)] min-h-[28rem] min-w-0 flex-col border-t lg:h-auto lg:min-h-0 lg:shrink-0 lg:border-t-0",
               // When even the minimum panel is taller than the viewport, let
               // the page scroll the whole chat, including the focus outline.
-              "[@media(max-height:28rem)]:h-auto [@media(max-height:28rem)]:[&_:focus]:scroll-my-3",
+              "[&_:focus]:scroll-my-3 [@media(max-height:28rem)]:h-auto",
               view !== "chat" && "max-lg:hidden"
             )}
           >
@@ -1202,6 +1246,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
               onFlowMayHaveChanged={() => void refreshFromChat()}
               onRefused={(error, title) => refused(error, title, steps)}
               onComposer={setChatComposer}
+              onWorkChange={setChatWork}
               onAskChat={askChat}
             />
           </section>
@@ -1257,18 +1302,59 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
  */
 export function FlowPage({ flowId }: { flowId: string }) {
   const handheld = useMediaQuery(HANDHELD_QUERY);
+  // A split screen or keyboard must not unmount an answer, even behind another tab.
+  // The route remounts on a different space or flow. No draft is copied into storage.
+  const [workspaceInUse, setWorkspaceInUse] = useState(false);
+  // Decide at the transition. A blur before a tap or a reply finishing must
+  // not replace the page under the user. Reassess once there is room again.
+  const trackWorkspace = useCallback(
+    (active: boolean) => {
+      if (!handheld) setWorkspaceInUse(active);
+    },
+    [handheld]
+  );
+  const [phoneRetentionOpen, setPhoneRetentionOpen] = useState(false);
+  const phone = phoneRetentionOpen || (handheld && !workspaceInUse);
   // The start form is here, not in either page: turning a phone across 768 px swaps the pages,
   // and a recording in the form goes on.
   const [starting, setStarting] = useState(false);
   const onStart = () => setStarting(true);
+  const runButtonRef = useRef<HTMLButtonElement>(null);
+  const rescue = useFocusRescue();
+
+  // A layout switch replaces the button that opened the dialog. Let Astryx
+  // return focus first, with the current page's equivalent as a fallback.
+  function onRunOpenChange(open: boolean) {
+    setStarting(open);
+    if (!open) rescue(() => runButtonRef.current);
+  }
+
+  const previousPhone = useRef(phone);
+  useLayoutEffect(() => {
+    if (previousPhone.current === phone) return;
+    previousPhone.current = phone;
+    if (!starting) rescue(() => document.getElementById("main-content"));
+  }, [phone, rescue, starting]);
+
   return (
     <>
-      {handheld ? (
-        <FlowPhonePage flowId={flowId} onStart={onStart} />
+      {phone ? (
+        <FlowPhonePage
+          flowId={flowId}
+          onStart={onStart}
+          runButtonRef={runButtonRef}
+          retentionOpen={phoneRetentionOpen}
+          onRetentionOpenChange={setPhoneRetentionOpen}
+        />
       ) : (
-        <FlowWorkspace flowId={flowId} onStart={onStart} />
+        <FlowWorkspace
+          flowId={flowId}
+          onStart={onStart}
+          runButtonRef={runButtonRef}
+          onWorkChange={trackWorkspace}
+        />
       )}
-      <FlowRunStarter flowId={flowId} open={starting} onOpenChange={setStarting} />
+      <FlowRunStarter flowId={flowId} open={starting} onOpenChange={onRunOpenChange} />
     </>
   );
 }

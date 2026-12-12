@@ -218,12 +218,14 @@ export function FlowRunsList({
   flowId,
   spaceRouteId,
   publishedVersion,
+  onFiltersActive,
   headingLevel = 2
 }: {
   flowId: string;
   spaceRouteId: string;
   /** The flow's published version, for the empty list's words and the run page's rules. */
   publishedVersion: number | null;
+  onFiltersActive?: (active: boolean) => void;
   headingLevel?: 2 | 3;
 }) {
   const t = useTranslations();
@@ -256,6 +258,12 @@ export function FlowRunsList({
   const [searchInput, setSearchInput] = useState("");
   const [sort, setSort] = useState<RunsSort>(DEFAULT_SORT);
   const search = useDebouncedValue(searchInput.trim(), SEARCH_DELAY_MS);
+  const filtersActive = searchInput !== "" || status !== null || mine;
+  useEffect(() => {
+    if (!filtersActive || !onFiltersActive) return;
+    onFiltersActive(true);
+    return () => onFiltersActive(false);
+  }, [filtersActive, onFiltersActive]);
   const [clock] = useState(() => createPollClock());
   const seen = useRef(new Map<string, string>());
 

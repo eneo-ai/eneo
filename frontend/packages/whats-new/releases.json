@@ -228,6 +228,19 @@
           }
         },
         {
+          "id": "flow-chat-tablet-answer",
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Keep typing when you split the screen on a tablet",
+            "sv": "Fortsätt skriva i delad vy på surfplattan"
+          },
+          "body": {
+            "en": "In the new web app, your unsent answer to the flow assistant stays in place when you narrow the window. You can switch to the flow’s steps and return to the chat without losing your text.",
+            "sv": "I den nya webbappen finns ditt oskickade svar till flödesassistenten kvar när du gör fönstret smalare. Du kan också växla till flödets steg och tillbaka till chatten utan att förlora texten."
+          }
+        },
+        {
           "id": "flow-duplicate-read-preview",
           "type": "improved",
           "area": "spaces",

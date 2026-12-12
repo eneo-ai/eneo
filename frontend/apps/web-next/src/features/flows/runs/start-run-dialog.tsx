@@ -16,6 +16,7 @@ import { blockingError, ListError, RefreshError } from "@/components/composites/
 import { LoadingState } from "@/components/composites/loading-state";
 import { PHONE_QUERY, usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
+import { keepFocusVisible } from "../keep-focus-visible";
 import { cn } from "@/lib/utils";
 import { formFieldsOf, restrictedBeforeApproval } from "../flow-form-fields";
 import type { FlowPublic } from "../flows-api";
@@ -768,7 +769,7 @@ export function StartRunDialog({
               onOpenChange={requestOpenChange}
             />
           }
-          content={open ? <LayoutContent>{content}</LayoutContent> : null}
+          content={open ? <LayoutContent ref={keepFocusVisible}>{content}</LayoutContent> : null}
           footer={
             open ? (
               <LayoutFooter>

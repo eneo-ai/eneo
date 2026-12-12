@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   flow: null as unknown,
   chat: null as unknown,
   chatBody: null as React.ReactNode,
+  chatWork: undefined as ((active: boolean) => void) | undefined,
   editor: null as unknown,
   publish: null as unknown,
   runs: null as unknown,
@@ -144,12 +145,14 @@ vi.mock("@/features/chat/chat-view", async () => {
     // It reports a composer that records what is put into it, as the real
     // one does through `references.onComposer`.
     ChatView: function ChatView({
+      onWorkChange,
       onToolCallFinished,
       onAnswerFinished,
       footerActions,
       placeholder,
       references
     }: {
+      onWorkChange?: (active: boolean) => void;
       onToolCallFinished: (call: { serverName: string; isInternal: boolean }) => void;
       onAnswerFinished: () => void;
       footerActions?: (sending: boolean) => React.ReactNode;
@@ -157,9 +160,10 @@ vi.mock("@/features/chat/chat-view", async () => {
       references?: { onComposer?: (input: unknown) => void };
     }) {
       useEffect(() => {
+        state.chatWork = onWorkChange;
         references?.onComposer?.(state.composer);
         return () => references?.onComposer?.(null);
-      }, [references]);
+      }, [references, onWorkChange]);
       return (
         <div>
           <button
@@ -403,6 +407,7 @@ beforeEach(() => {
   state.runs = ok({ count: 1, items: [RUN], has_more: false });
   state.inserted = [];
   state.chatBody = null;
+  state.chatWork = undefined;
   state.dirty = false;
   // Without edit access the chat is not offered; most tests are about the definition.
   state.chat = refused(403, { code: "insufficient_space_permission", message: "No." });
@@ -1172,7 +1177,8 @@ describe("FlowPage", () => {
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /Redigera/ }));
 
     expect(await screen.findByRole("button", { name: "Läge: Redigera" })).toBeTruthy();
-    expect(screen.getByText("Beskriv ändringen…")).toBeTruthy();
+    // The composer follows the saved chat, which can arrive after the picker updates.
+    expect(await screen.findByText("Beskriv ändringen…")).toBeTruthy();
     await waitFor(() =>
       expect(state.announce).toHaveBeenCalledWith(
         "Redigeringsläget är på. Chatten kan nu ändra flödet."
@@ -1262,6 +1268,52 @@ describe("FlowPage", () => {
 
     expect(await screen.findByRole("button", { name: "Läge: Fråga" })).toBeTruthy();
     expect(state.announce).toHaveBeenCalledWith(messages.flows_chat_mode_ask_after_pause);
+  });
+
+  it.each([820, 1180])(
+    "keeps the active answer and its focus when a touch workspace shrinks from %i px",
+    async (width) => {
+      setViewport({ width, height: 900, pointer: "coarse" });
+      state.chat = ok({ ...CHAT, editing: true });
+      state.chatBody = <input aria-label="Påbörjat svar" />;
+      renderPage();
+      const chatTab = () => screen.getByRole("tab", { name: messages.flows_view_chat });
+      if (width === 820) fireEvent.click(chatTab());
+      const answer = await screen.findByRole("textbox", { name: "Påbörjat svar" });
+      act(() => answer.focus());
+      fireEvent.change(answer, { target: { value: "Fortsätt här" } });
+      act(() => state.chatWork?.(true));
+
+      act(() => setViewport({ width: 820, height: 430, pointer: "coarse" }));
+      expect(chatTab().getAttribute("aria-selected")).toBe("true");
+      expect(document.activeElement).toBe(answer);
+      act(() => answer.blur());
+      fireEvent.click(screen.getByRole("tab", { name: "Definition" }));
+      act(() => setViewport({ width: 600, height: 900, pointer: "coarse" }));
+      fireEvent.click(chatTab());
+      expect(screen.getByDisplayValue("Fortsätt här")).toBe(answer);
+    }
+  );
+
+  it("keeps a short workspace through blur and a finished turn, then reassesses on the next split", async () => {
+    setViewport("tablet-portrait");
+    state.chat = ok({ ...CHAT, editing: false });
+    state.chatBody = <input aria-label="Fortsätt skriva" />;
+    renderPage();
+    const chat = screen.getByRole("tab", { name: messages.flows_view_chat });
+    fireEvent.click(chat);
+    const field = await screen.findByRole("textbox", { name: "Fortsätt skriva" });
+    act(() => field.focus());
+    act(() => setViewport({ width: 820, height: 430, pointer: "coarse" }));
+    act(() => field.blur());
+    expect(document.body.contains(field)).toBe(true);
+    act(() => state.chatWork?.(true));
+    act(() => state.chatWork?.(false));
+    expect(screen.getByRole("tab", { name: messages.flows_view_chat, selected: true })).toBe(chat);
+
+    act(() => setViewport("tablet-portrait"));
+    act(() => setViewport({ width: 600, height: 900, pointer: "coarse" }));
+    expect(screen.queryByRole("tab")).toBeNull();
   });
 
   it("holds the definition, the runs and the chat in one row of tabs below lg", async () => {

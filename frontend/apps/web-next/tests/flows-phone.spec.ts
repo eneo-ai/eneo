@@ -101,7 +101,11 @@ test(
     await expect(page).toHaveURL(new RegExp(`/flows/${flow.flowId}$`));
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByRole("tab")).toHaveCount(0);
-    await expect(page.getByText("Redigera flödet på dator.")).toBeVisible();
+    await expect(
+      page.getByText(
+        "Öppna flödet på en dator för att redigera det eller använda flödesassistenten."
+      )
+    ).toBeVisible();
     await fitsTheWidth(page);
     await axeFindsNothing(page);
 
@@ -230,5 +234,15 @@ test.describe("on the smallest phone", () => {
     await onScreen(page, dialog.getByRole("button", { name: "Nästa", exact: true }));
     await onScreen(page, dialog.getByRole("button", { name: "Avbryt", exact: true }));
     await fitsTheWidth(page);
+
+    const name = dialog.getByLabel(/^Namn i listan över körningar/);
+    await name.tap();
+    await name.fill("Beslutsmöte");
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue("Beslutsmöte");
+    // A field covered by the footer can still have an on-screen bounding box.
+    await expect(name).toBeInViewport({ ratio: 0.99 });
+    await onScreen(page, dialog.getByRole("button", { name: "Nästa", exact: true }));
   });
 });
