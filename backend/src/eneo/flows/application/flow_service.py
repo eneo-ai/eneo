@@ -14,6 +14,7 @@ from eneo.assistants.assistant_update import (
     AssistantUpdateCommand,
 )
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
+from eneo.completion_models.domain import CompletionModel
 from eneo.files.file_models import File
 from eneo.flows.application.flow_tool_options import (
     FlowToolOptions,
@@ -1135,9 +1136,36 @@ class FlowService:
         Then the save's own rule runs over the result. Only reads reach the
         repositories.
         """
+        flow = await self.get_flow(flow_id)
+        _, explanations = await self._classification_preview(
+            flow, steps=steps, assistant_changes=assistant_changes
+        )
+        return explanations
+
+    async def qualifying_step_models(
+        self, *, flow: Flow, step_id: UUID
+    ) -> list[CompletionModel]:
+        """Resolve the editor's ordered choices against the very same space read."""
+        space, explanations = await self._classification_preview(flow)
+        for explanation in explanations:
+            if explanation.step_id == step_id:
+                if explanation.qualifying_model_ids is None:
+                    raise BadRequestException(
+                        "Model choices are unavailable for this step."
+                    )
+                by_id = {model.id: model for model in space.completion_models}
+                return [by_id[key] for key in explanation.qualifying_model_ids]
+        raise NotFoundException("Step not found.")
+
+    async def _classification_preview(
+        self,
+        flow: Flow,
+        *,
+        steps: list[FlowStep] | None = None,
+        assistant_changes: Sequence[CandidateAssistantChange] = (),
+    ) -> tuple[Space, list[FlowStepClassificationExplanation]]:
         if self.space_service is None:
             raise RuntimeError("FlowService requires space_service to preview.")
-        flow = await self.get_flow(flow_id)
         source_steps = steps if steps is not None else flow.steps
         validate_step_count(len(source_steps))
         candidate_steps = [clean_inactive_step_config(step) for step in source_steps]
@@ -1192,7 +1220,7 @@ class FlowService:
         )
         if refusals:
             raise refusals[0]
-        return await explain_flow_security_classification(
+        return space, await explain_flow_security_classification(
             steps=candidate_steps,
             assistants_by_id=assistants_by_id,
             space=space,

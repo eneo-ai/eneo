@@ -236,7 +236,7 @@ def page_result(
         "next_offset": end if end < len(serialized) else None,
         "content": serialized[offset:end],
     }
-    # Only read_flow pages need to be joined across fresh reads. A version
+    # Definition pages may be joined across fresh reads. A version
     # alone misses changes in derived values (e.g. the available templates).
     if bind_pages and (
         offset
@@ -248,7 +248,7 @@ def page_result(
         ).hexdigest()[:16]
         if offset and continuation != fingerprint:
             raise BadRequestException(
-                "Missing or stale continuation. Discard earlier pages and restart read_flow at offset 0."
+                "Missing or stale continuation. Discard earlier pages and restart the read at offset 0."
             )
         page["continuation"] = fingerprint
     while (
@@ -859,6 +859,42 @@ def _step_reads(
     return item
 
 
+async def _read_definition_page(
+    ctx: Context,
+    render: Callable[..., Awaitable[Any]],
+    offset: int,
+    continuation: str | None,
+) -> CallToolResult:
+    async def operation(container, chat, request):
+        from eneo.flows.application.flow_authoring_operations import get_flow_definition
+        from eneo.flows.flow_api_error_code import FlowApiErrorCode
+
+        # READ COMMITTED may see a writer commit between header, steps and
+        # prompts. A fresh scalar check lets readers avoid locking the editor.
+        for _ in range(2):
+            flow, saved = await get_flow_definition(chat.flow_id, request, container)
+            value = await render(container, chat, request, flow, saved)
+            current = await container.flow_repo().definition_version(
+                flow_id=flow.id, tenant_id=container.user().tenant_id
+            )
+            if current == (flow.draft_revision, flow.published_version):
+                return page_result(
+                    value,
+                    flow_id=flow.id,
+                    offset=offset,
+                    revision=flow.draft_revision,
+                    bind_pages=True,
+                    continuation=continuation,
+                )
+        return _refusal(
+            "The flow changed while reading it. Discard earlier pages and restart the read at offset 0.",
+            code=FlowApiErrorCode.STALE_REVISION.value,
+            current_revision=current[0],
+        )
+
+    return await _call(ctx, operation)
+
+
 @_tool(_READS)
 async def read_flow(
     ctx: Context,
@@ -867,30 +903,19 @@ async def read_flow(
     offset: int = 0,
     continuation: str | None = None,
 ) -> CallToolResult:
-    """Read the saved draft. The overview (default) is short: the flow's name,
-    its run form fields and every step with what it reads and gives
-    (input_source, input_type, output_mode, output_type), the fields its result
-    declares (output_fields), whether a person reviews it, what it reads
-    (reads: each earlier result as the reference the flow resolves and
-    where the read is written), which later steps read its result (readers,
-    the same way), the run form fields it reads and, for a Word step, its
-    template (word_template: its id, null while the step waits for one) and
-    the template's fields (word_fields: each field and what it reads, null
-    when nothing does, and bindings_without_field). In edit mode it also
-    gives each template's file name and lists the flow's Word templates
-    (word_templates: id and file name). Section "steps" gives
-    the steps in full with their assistants' prompts and the same reads;
-    section "settings" the flow without its steps (description,
-    metadata_json with the run form, retention, permissions); section "all"
-    everything, paged; section "blockers" every publish blocker the draft
-    has now, of which a change result lists the first. The overview and the settings also say what the
-    flow's space offers for transcription, by name (transcription_offer:
-    transcription_models, speaker_services). steps=[5, 8] limits the overview or the steps section
-    to those step numbers (1 is first). A step marked unreadable has a
-    configuration the flow cannot read; read it in full and fix it. Follow
-    next_offset until it is null, passing back continuation with each offset."""
+    """Read the saved draft. "overview" (default): name, run form fields,
+    steps, input_source/type, output_mode/type, output_fields, review,
+    reads and readers (references and where used), form fields read,
+    word_fields (bindings and gaps), word_template: its id, null while
+    missing. In edit mode also word_templates: id and file name.
+    "steps": full steps including prompt and reads. Limit either with
+    steps=[1, 3] (step numbers). Read unreadable steps in full to fix.
+    "settings": flow without steps, including metadata_json, retention and
+    permissions. Settings and overview include transcription_offer by name.
+    "blockers": all current publish blockers. "all": full definition.
+    Follow next_offset with continuation until next_offset is null."""
 
-    async def render(container, chat, flow, saved):
+    async def render(container, chat, request, flow, saved):
         from eneo.flows.application.flow_authoring_reads import run_form_fields
 
         if section == "all":
@@ -961,34 +986,7 @@ async def read_flow(
                     value["transcription_offer"] = offer
         return value
 
-    async def operation(container, chat, request):
-        from eneo.flows.application.flow_authoring_operations import get_flow_definition
-        from eneo.flows.flow_api_error_code import FlowApiErrorCode
-
-        # READ COMMITTED may see a writer commit between header, steps and
-        # prompts. A fresh scalar check lets readers avoid locking the editor.
-        for _ in range(2):
-            flow, saved = await get_flow_definition(chat.flow_id, request, container)
-            value = await render(container, chat, flow, saved)
-            current = await container.flow_repo().definition_version(
-                flow_id=flow.id, tenant_id=container.user().tenant_id
-            )
-            if current == (flow.draft_revision, flow.published_version):
-                return page_result(
-                    value,
-                    flow_id=flow.id,
-                    offset=offset,
-                    revision=flow.draft_revision,
-                    bind_pages=True,
-                    continuation=continuation,
-                )
-        return _refusal(
-            "The flow changed while reading it. Discard earlier pages and restart read_flow at offset 0.",
-            code=FlowApiErrorCode.STALE_REVISION.value,
-            current_revision=current[0],
-        )
-
-    return await _call(ctx, operation)
+    return await _read_definition_page(ctx, render, offset, continuation)
 
 
 @_tool(_EDITS_DRAFT)
@@ -1038,15 +1036,22 @@ async def update_flow_settings(
 
 @_tool(_READS)
 async def read_step_assistant(
-    ctx: Context, step_id: UUID, offset: int = 0
+    ctx: Context,
+    step_id: UUID,
+    offset: int = 0,
+    section: Literal["settings", "models"] = "settings",
+    continuation: str | None = None,
 ) -> CallToolResult:
-    """Read the settings and prompt of one step's assistant, with explicit pagination."""
+    """For prompt alone use read_flow section "steps". Here "settings"
+    gives saved step assistant values. Before changing the step model use
+    "models" for current model, saved values, space models meeting the
+    step's classification, supported settings and omitted_saved_settings
+    (stored but filtered at runtime). Pass continuation with next_offset."""
 
-    async def operation(container, chat, request):
+    async def render(container, chat, request, flow, saved):
         from eneo.flows.api.flow_assistant_router import get_flow_assistant
-        from eneo.flows.application.flow_authoring_operations import get_flow
+        from eneo.flows.application.flow_authoring_reads import step_model_choice
 
-        flow = await get_flow(chat.flow_id, request, container)
         step = next((item for item in flow.steps if item.id == step_id), None)
         if step is None:
             raise NotFoundException("Step not found.")
@@ -1056,16 +1061,49 @@ async def read_step_assistant(
             request=request,
             container=container,
         )
-        return page_result(
-            assistant.model_dump(mode="json")
-            if hasattr(assistant, "model_dump")
-            else assistant,
-            flow_id=chat.flow_id,
-            offset=offset,
-            revision=flow.draft_revision,
+        value = assistant.model_dump(
+            mode="json",
+            include={
+                "id": True,
+                "completion_model": {"id", "name", "nickname"},
+                "completion_model_kwargs": True,
+            },
         )
+        value["step_id"] = step_id
+        if section == "models":
+            models = await container.flow_service().qualifying_step_models(
+                flow=saved, step_id=step_id
+            )
+            value["qualifying_models"] = [
+                step_model_choice(model, assistant.completion_model_kwargs)
+                for model in models
+            ]
+        else:
+            value.update(
+                _public_fields(
+                    assistant,
+                    {
+                        "name",
+                        "description",
+                        "attachments",
+                        "groups",
+                        "websites",
+                        "integration_knowledge_list",
+                        "logging_enabled",
+                        "insight_enabled",
+                        "data_retention_days",
+                        "icon_id",
+                    },
+                )
+            )
+            value.update(
+                assistant.model_dump(
+                    mode="json", include={"prompt": {"text", "description"}}
+                )
+            )
+        return value
 
-    return await _call(ctx, operation)
+    return await _read_definition_page(ctx, render, offset, continuation)
 
 
 def require_safe_model_configuration(

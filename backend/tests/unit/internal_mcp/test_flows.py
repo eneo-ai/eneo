@@ -2315,6 +2315,62 @@ async def _read(**kwargs):
     return page, json.loads(page["content"])
 
 
+async def test_step_assistant_projection_is_bounded_and_pages_cannot_mix(monkeypatch):
+    from pydantic import BaseModel
+
+    from eneo.ai_models.completion_models.completion_model import ModelKwargs
+    from eneo.flows.api import flow_assistant_router
+
+    public = _reading_chat(monkeypatch)
+    step = public.steps[0]
+
+    class Settings(BaseModel):
+        id: str
+        name: str = "Example"
+        completion_model_kwargs: ModelKwargs
+        completion_model: dict[str, str] | None = None
+        prompt: dict[str, str]
+        user: str = "private owner"
+        mcp_servers: list[str] = ["private server"]
+        allowed_attachments: str = "private policy" * 1000
+        attachments: list[dict[str, str]] = [{"id": "1", "text": "private file"}]
+
+    saved = Settings(
+        id=str(step.assistant_id),
+        completion_model_kwargs=ModelKwargs(temperature=0),
+        prompt={"text": "Instruction", "user": "private author"},
+        completion_model={
+            "id": "2",
+            "name": "Model",
+            "deployment_name": "private route",
+        },
+    )
+    get_assistant = AsyncMock(return_value=saved)
+    monkeypatch.setattr(flow_assistant_router, "get_flow_assistant", get_assistant)
+    page = json.loads(
+        (await flows.read_step_assistant(MagicMock(), step.id)).content[0].text
+    )
+    assert page["next_offset"] is None and "private" not in page["content"]
+    value = json.loads(page["content"])
+    assert value["completion_model_kwargs"]["temperature"] == 0
+    assert value["completion_model_kwargs"]["reasoning_effort"] is None
+    assert value["attachments"] == [{"id": "1"}]
+    assert get_assistant.await_args.kwargs["assistant_id"] == step.assistant_id
+
+    monkeypatch.setattr(flows, "_page_size", lambda: 100)
+    first = json.loads(
+        (await flows.read_step_assistant(MagicMock(), step.id)).content[0].text
+    )
+    saved.prompt["text"] = "Updated"
+    stale = await flows.read_step_assistant(
+        MagicMock(),
+        step.id,
+        offset=first["next_offset"],
+        continuation=first["continuation"],
+    )
+    assert stale.isError and "restart" in json.loads(stale.content[0].text)["message"]
+
+
 async def test_read_retries_once_when_a_writer_commits_between_header_and_steps(
     monkeypatch,
 ):

@@ -893,6 +893,12 @@ otherwise. Opening the chat and every change bring its assistant in line, so a
 new default reaches existing chats the next time they are opened. The
 instructions belong to the core and cannot be configured.
 
+**Step models.** Ask which models meet a particular step's requirements.
+The assistant can check the space's models against the step's inputs and
+security classification. It can also tell you which saved settings a model
+would skip during a run. Changing a step's model leaves the chat model
+unchanged. Check the saved step and test the result before publishing.
+
 **Conversations.** The flow is the source of truth: the chat reads it with
 `read_flow` on every turn, and what changed lives in the flow's revisions and
 the audit log. A long conversation adds noise rather than value, and an old

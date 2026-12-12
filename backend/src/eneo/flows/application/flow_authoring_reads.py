@@ -14,7 +14,7 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import Enum
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -43,6 +43,10 @@ from eneo.flows.http_transport.authored_config import (
 from eneo.flows.infrastructure.flow_repo import StoredAssistantPrompt
 from eneo.flows.step_lineage import StepRead
 from eneo.main.exceptions import BadRequestException
+
+if TYPE_CHECKING:
+    from eneo.ai_models.completion_models.completion_model import ModelKwargs
+    from eneo.completion_models.domain import CompletionModel
 
 
 def read_reference(read: StepRead) -> str:
@@ -99,6 +103,31 @@ def step_reads_summary(
             item["unreadable"] = True
         summary[step.step_order] = item
     return summary
+
+
+def step_model_choice(model: CompletionModel, saved: ModelKwargs) -> dict[str, Any]:
+    """The settings a model offers and what the runtime filter would drop."""
+    supported = model.get_supported_model_kwargs()
+    settings = {
+        name: capability.model_dump(
+            include={"control", "minimum", "maximum", "step", "options"},
+            exclude_none=True,
+        )
+        for name, capability in supported
+        if capability.supported
+    }
+    sendable = saved.filter_unsupported(supported)
+    omitted = [
+        name
+        for name, value in saved
+        if value is not None and getattr(sendable, name) is None
+    ]
+    return {
+        "id": model.id,
+        "name": (model.nickname or "").strip() or model.name,
+        "settings": settings,
+        "omitted_saved_settings": omitted,
+    }
 
 
 def transcription_offer(space: Any) -> dict[str, Any]:

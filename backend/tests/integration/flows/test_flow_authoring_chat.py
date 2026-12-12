@@ -1133,6 +1133,139 @@ async def model_choices(
     )
 
 
+async def test_step_assistant_cannot_pair_a_cached_model_with_a_new_revision(
+    client, model_choices: ModelChoices, db_container, admin_user, monkeypatch
+):
+    from eneo.flows.infrastructure.flow_repo import FlowRepository
+
+    m = model_choices
+    base = f"/api/v1/flows/{m.flow['id']}"
+    response = await client.patch(
+        base + "/editor/",
+        headers=m.headers,
+        json={
+            "expected_revision": m.flow["draft_revision"],
+            "definition": {},
+            "new_steps": [_new_step("Check", "Check.", input_source="flow_input")],
+        },
+    )
+    assert response.status_code == 200, response.text
+    revision = response.json()["draft_revision"]
+    step = response.json()["steps"][0]
+    ctx = await _editing_chat(
+        client, db_container, admin_user, base, m.headers, revision
+    )
+    step_id = UUID(step["id"])
+    version = FlowRepository.definition_version
+    held = []
+
+    async def commit_after_settings(repo, **kwargs):
+        if not held:
+            # Keep the first reader's ORM value alive while a separate
+            # authoring transaction changes both the model and its settings.
+            held.append(await repo.session.get(Assistants, UUID(step["assistant_id"])))
+            assert held[0].completion_model_id != UUID(m.strong_id)
+            changed = await flows.update_step(
+                ctx,
+                revision,
+                step_id,
+                assistant_changes={
+                    "completion_model": {"id": m.strong_id},
+                    "completion_model_kwargs": {"reasoning_effort": "low"},
+                },
+            )
+            assert not changed.isError, changed.content[0].text
+        return await version(repo, **kwargs)
+
+    monkeypatch.setattr(FlowRepository, "definition_version", commit_after_settings)
+    result = await flows.read_step_assistant(ctx, step_id, section="models")
+    assert not result.isError, result.content[0].text
+    page = _page(result)
+    assert page["draft_revision"] == revision + 1
+    value = json.loads(page["content"])
+    assert value["completion_model"]["id"] == m.strong_id
+    assert value["completion_model_kwargs"]["reasoning_effort"] == "low"
+
+
+async def test_step_model_choices_and_settings_follow_the_saved_step_only(
+    client, model_choices: ModelChoices, db_container, admin_user
+):
+    m = model_choices
+    base = f"/api/v1/flows/{m.flow['id']}"
+    collect, check, revision = await _two_steps_sharing_an_assistant(
+        client, m.flow, m.headers, base
+    )
+    ctx = await _editing_chat(
+        client, db_container, admin_user, base, m.headers, revision
+    )
+    step_id = UUID(check["id"])
+
+    async def read(section="settings"):
+        result = await flows.read_step_assistant(ctx, step_id, section=section)
+        assert not result.isError, result.content[0].text
+        page = _page(result)
+        assert page["next_offset"] is None
+        return page["draft_revision"], json.loads(page["content"])
+
+    chosen = await flows.update_step(
+        ctx,
+        revision,
+        step_id,
+        assistant_changes={
+            "completion_model": {"id": m.strong_id},
+            "completion_model_kwargs": {"reasoning_effort": "low"},
+        },
+    )
+    assert not chosen.isError, chosen.content[0].text
+    saved_revision, settings = await read()
+    assert saved_revision == revision + 1
+    assert settings["step_id"] == str(step_id)
+    assert settings["id"] != collect["assistant_id"]
+    assert settings["completion_model"]["id"] == m.strong_id
+    assert settings["completion_model_kwargs"]["reasoning_effort"] == "low"
+    assert settings["prompt"] == {"text": "Shared prompt.", "description": None}
+    assert (
+        not {"user", "allowed_attachments", "mcp_servers", "qualifying_models"}
+        & settings.keys()
+    )
+    assert set(settings["completion_model"]) <= {"id", "name", "nickname"}
+    before = await _assistant_model(db_container, settings["id"])
+
+    edited = await flows.update_step(
+        ctx,
+        saved_revision,
+        step_id,
+        assistant_changes={"prompt": {"text": "Check again."}},
+    )
+    assert not edited.isError, edited.content[0].text
+    assert await _assistant_model(db_container, settings["id"]) == before
+
+    revision, options = await read("models")
+    assert revision == saved_revision + 1
+    assert "prompt" not in options
+    models = {item["id"]: item for item in options["qualifying_models"]}
+    assert m.outside_id not in models
+    assert models[m.strong_id]["settings"]["reasoning_effort"]["options"] == [
+        "low",
+        "medium",
+        "high",
+    ]
+    # A step model need not be able to call the chat's tools.
+    assert models[m.without_tools_id]["omitted_saved_settings"] == ["reasoning_effort"]
+    switched = await flows.update_step(
+        ctx,
+        revision,
+        step_id,
+        assistant_changes={"completion_model": {"id": m.without_tools_id}},
+    )
+    assert not switched.isError, switched.content[0].text
+    revision, actual = await read()
+    assert revision == saved_revision + 2
+    assert actual["completion_model"]["id"] == m.without_tools_id
+    assert actual["completion_model_kwargs"] == settings["completion_model_kwargs"]
+    assert actual["prompt"]["text"] == "Check again."
+
+
 async def test_a_chosen_model_reaches_the_chats_assistant_and_null_returns_to_the_default(
     client, model_choices: ModelChoices, db_container, monkeypatch: pytest.MonkeyPatch
 ):

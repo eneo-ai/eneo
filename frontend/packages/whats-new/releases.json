@@ -202,6 +202,19 @@
           }
         },
         {
+          "id": "flow-chat-step-models",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Compare models for a flow step",
+            "sv": "Jämför modeller för ett steg i flödet"
+          },
+          "body": {
+            "en": "Ask the flow assistant which models in your space meet the step’s security classification. You can also ask which saved settings a different model would skip.",
+            "sv": "Fråga flödesassistenten vilka modeller i din yta som klarar stegets säkerhetsklassning. Du kan också fråga vilka sparade inställningar en annan modell skulle hoppa över."
+          }
+        },
+        {
           "id": "chat-review-answer",
           "type": "improved",
           "area": "chat",
