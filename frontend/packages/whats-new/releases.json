@@ -215,6 +215,19 @@
           }
         },
         {
+          "id": "flow-chat-confirmed-mode",
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Check the flow assistant’s mode before sending",
+            "sv": "Se vilket läge flödesassistenten använder"
+          },
+          "body": {
+            "en": "When you switch between Ask and Edit in the new web app, sending pauses until the mode is confirmed. If the check fails, choose Check mode again. Send your message once the button shows the mode you want.",
+            "sv": "När du växlar mellan Fråga och Redigera i den nya webbappen kan du skicka först när läget är bekräftat. Om kontrollen misslyckas väljer du Kontrollera läget igen. Skicka meddelandet när knappen visar det läge du vill använda."
+          }
+        },
+        {
           "id": "flow-duplicate-read-preview",
           "type": "improved",
           "area": "spaces",

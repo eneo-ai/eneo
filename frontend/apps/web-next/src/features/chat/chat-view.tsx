@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { Button } from "@astryxdesign/core/Button";
 import { ChatMessageList, ChatSystemMessage } from "@astryxdesign/core/Chat";
 import { Collapsible } from "@/components/astryx/collapsible";
-import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
+import { useAnnounce, useMediaQuery, useScrollableArea } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
@@ -211,6 +211,32 @@ function previewFilesKey(files: readonly PreviewFile[]): string {
 /** Opens the latest answer's Felsökning tab; false when there is none to show yet. */
 export type ChatDebugHandle = { openDebug: (trigger: HTMLElement | null) => boolean };
 
+/** With a docked composer, the introduction may overflow without a focusable child. */
+function StartScrollArea({ children }: { children: ReactNode }) {
+  const t = useTranslations();
+  const { getViewportProps, getContentProps } = useScrollableArea({
+    axis: "block",
+    overscroll: "contain",
+    keyboardAccess: {
+      owner: "contentOrViewport",
+      role: "group",
+      label: t("chat_conversation_label")
+    }
+  });
+  return (
+    <div
+      {...getViewportProps<HTMLDivElement>({
+        className:
+          "focus-visible:outline-ring min-h-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2"
+      })}
+    >
+      <div {...getContentProps<HTMLDivElement>({ className: "flex min-h-full flex-col" })}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 type ChatViewProps = {
   leaveConfirmationRef?: Ref<LeaveConfirmationHandle>;
   /** The page header's Felsökning button opens the latest answer's debug view through it. */
@@ -265,29 +291,50 @@ type ChatViewProps = {
   /** A card the page draws for a tool call of an answer (the flow chat's run card). */
   toolCards?: ToolCards;
   /** Controls after the composer's pills (the flow chat's Fråga/Redigera picker). */
-  footerActions?: ReactNode;
+  footerActions?: (sending: boolean) => ReactNode;
+  /** Keep the unsent draft mounted while a replacement conversation is loading. */
+  conversation?: { key: string; fallback?: ReactNode };
+  /** Explain a temporary hold on sending. Text, files and card answers stay editable. */
+  sendUnavailable?: string;
   /** The text field's placeholder, when the page has a better one than "Fråga …". */
   placeholder?: string;
   /** The text field's name, when the page names it by more than its partner (the flow chat's mode). */
   composerLabel?: string;
 };
 
-/**
- * One conversation: the start state, then the message list with the docked
- * composer and the side panel. Remount it (a new `key`) for another
- * conversation; a view that unmounts while an answer streams lets the stream
- * finish (the answer is saved and the history refreshed) but no longer calls
- * its callbacks, so it never changes the conversation shown after it.
- */
+// The text and the upload owner can outlive a session when a mode change
+// starts an empty conversation. History, answers, retries and quotes cannot.
+function useComposerDraft({ partner, initialSessionId }: ChatViewProps) {
+  const { user, tenant } = useAppContext();
+  const text = useChatDraft(
+    chatDraftOwner(tenant.id, user.id),
+    `${partner.type}:${partner.id}:${initialSessionId ?? "new"}`
+  );
+  // Reuse a file already sent in the active conversation without another upload.
+  const uploadsRef = useRef<PreviewFile[]>([]);
+  const attachments = useAttachments(partner, {
+    findExisting: (file) => uploadsRef.current.find((uploaded) => matchesUpload(file, uploaded))
+  });
+  return { text, attachments, uploadsRef };
+}
+
+/** Remount for a new draft. The conversation itself always follows the session. */
 export function ChatView(props: ChatViewProps) {
+  const draft = useComposerDraft(props);
+  if (props.conversation?.fallback) return props.conversation.fallback;
   return (
-    <SidePanelProvider>
-      <ConversationView {...props} />
+    <SidePanelProvider key={props.conversation?.key}>
+      <ConversationView {...props} draft={draft} />
     </SidePanelProvider>
   );
 }
 
 function ConversationView({
+  draft: {
+    text: [input, setInput],
+    attachments,
+    uploadsRef
+  },
   leaveConfirmationRef,
   debugRef,
   onDebugReadyChange,
@@ -312,19 +359,14 @@ function ConversationView({
   references,
   toolCards,
   footerActions,
+  sendUnavailable,
   placeholder,
   composerLabel: label
-}: ChatViewProps) {
+}: ChatViewProps & { draft: ReturnType<typeof useComposerDraft> }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { can, user, tenant } = useAppContext();
+  const { can } = useAppContext();
   const queryClient = useQueryClient();
-  // A file sent earlier in this conversation is attached again as it is,
-  // without another upload. The uploads come from the messages, set up below.
-  const uploadsRef = useRef<PreviewFile[]>([]);
-  const attachments = useAttachments(partner, {
-    findExisting: (file) => uploadsRef.current.find((uploaded) => matchesUpload(file, uploaded))
-  });
   const panel = useSidePanel()!;
   // The Felsök tab reads a saved turn's diagnostics; group chats have none.
   const debugAvailable = can("assistant_debug") && partner.type !== "group-chat";
@@ -343,10 +385,6 @@ function ConversationView({
   useSyncExternalStore(timings.subscribe, timings.getVersion);
   const toolChoices = useToolChoices(partner);
 
-  const [input, setInput] = useChatDraft(
-    chatDraftOwner(tenant.id, user.id),
-    `${partner.type}:${partner.id}:${initialSessionId ?? "new"}`
-  );
   const [mentionId, setMentionId] = useState<string>(NO_MENTION);
   const fileInput = useRef<HTMLInputElement>(null);
   // Ref for event-time reads (send body, onFinish); state for render-time
@@ -634,7 +672,10 @@ function ConversationView({
   const uploads = useMemo(() => conversationUploads(messages), [messages]);
   useEffect(() => {
     uploadsRef.current = uploads;
-  }, [uploads]);
+    return () => {
+      uploadsRef.current = [];
+    };
+  }, [uploads, uploadsRef]);
   const allFilesNow = useMemo<PreviewFile[]>(
     () => [...uploads, ...messages.flatMap(messageGeneratedFiles)],
     [uploads, messages]
@@ -874,6 +915,10 @@ function ConversationView({
     // Preflight measures the composer's draft, not a separate card answer.
     const fromCard = source === "answer";
     if (!question || sending || (!fromCard && usage.willExceedContext)) return;
+    if (sendUnavailable) {
+      announce(sendUnavailable);
+      return;
+    }
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
@@ -1201,7 +1246,9 @@ function ConversationView({
     onChange: setInput,
     onSubmit: () => sendQuestion(input.trim(), "composer"),
     sendBlocked,
-    unavailable: partnerCannotAnswer(partner) ? t("no_completion_model_description") : null,
+    unavailable:
+      sendUnavailable ??
+      (partnerCannotAnswer(partner) ? t("no_completion_model_description") : null),
     busy: sending,
     // A stop while the question still waits for its uploads or a partner save takes it back.
     onStop: () => (pendingAbort.current ? pendingAbort.current.abort() : void stop()),
@@ -1217,7 +1264,7 @@ function ConversationView({
     quote: composerQuote,
     triggers: references?.triggers,
     headerActions: references?.headerActions,
-    footerActions,
+    footerActions: footerActions?.(sending),
     onInput: references?.onComposer,
     contextBar: (
       <ContextUsageBar
@@ -1324,7 +1371,7 @@ function ConversationView({
     return (
       <>
         {leaveConfirmation}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+        <StartScrollArea>
           {groupChatNotice}
           <StartState
             partner={partner}
@@ -1348,7 +1395,7 @@ function ConversationView({
               )
             }
           />
-        </div>
+        </StartScrollArea>
         {startDocked && (
           // Docked from the first frame where it stays once the conversation
           // starts, so nothing moves when the question is sent.

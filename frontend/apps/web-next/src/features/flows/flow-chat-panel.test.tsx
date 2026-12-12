@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { renderInApp } from "@/test/render";
@@ -21,11 +21,13 @@ vi.mock("@/features/spaces/use-space", async () => {
 vi.mock("@/features/chat/chat-view", () => ({
   ChatView: ({
     footerActions,
+    sendUnavailable,
     placeholder,
     composerLabel,
     partner
   }: {
-    footerActions?: unknown;
+    footerActions?: (sending: boolean) => React.ReactNode;
+    sendUnavailable?: string;
     placeholder?: string;
     composerLabel?: string;
     partner?: { description?: string; personalSpace?: boolean };
@@ -33,7 +35,8 @@ vi.mock("@/features/chat/chat-view", () => ({
     <div>
       <p>{partner?.description}</p>
       {partner?.personalSpace ? <p>personal lists</p> : null}
-      {footerActions as React.ReactNode}
+      {footerActions?.(false)}
+      {sendUnavailable && <p>{sendUnavailable}</p>}
       <p>{placeholder}</p>
       <p>composer: {composerLabel ?? "partner"}</p>
     </div>
@@ -44,7 +47,11 @@ function refuseChat(body: Record<string, unknown>) {
   api.POST.mockResolvedValue({ error: body, response: new Response(null, { status: 400 }) });
 }
 
-function renderPanel(flow: FlowPublic = makeFlow(), onAskChat?: (text: string) => void) {
+function renderPanel(
+  flow: FlowPublic = makeFlow(),
+  onAskChat?: (text: string) => void,
+  queryClient?: ReturnType<typeof renderInApp>["queryClient"]
+) {
   return renderInApp(
     <FlowChatPanel
       flow={flow}
@@ -52,7 +59,8 @@ function renderPanel(flow: FlowPublic = makeFlow(), onAskChat?: (text: string) =
       onRefused={() => {}}
       onComposer={() => {}}
       onAskChat={onAskChat}
-    />
+    />,
+    { queryClient }
   );
 }
 
@@ -143,6 +151,77 @@ describe("FlowChatPanel on a published flow", () => {
     // The welcome promises no changes either.
     expect(screen.getByText(messages.flows_chat_partner_description_published)).toBeTruthy();
     expect(screen.queryByText(messages.flows_chat_partner_description)).toBeNull();
+  });
+});
+
+describe("FlowChatPanel mode changes", () => {
+  it("keeps the active draft on an edit restart after returning to the panel", async () => {
+    openChat(false);
+    let finish!: (response: unknown) => void;
+    api.PATCH.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const panel = renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Läge: Fråga" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Redigera/ }));
+    await screen.findByRole("button", { name: "Byter läge…" });
+    panel.unmount();
+    renderPanel(makeFlow(), undefined, panel.queryClient);
+    const composer = await screen.findByText("composer: " + messages.flows_chat_message);
+    const updated = {
+      data: {
+        flow_id: "flow-1",
+        assistant_id: "assistant-chat",
+        session_id: "session-2",
+        editing: true
+      },
+      response: new Response()
+    };
+    api.POST.mockResolvedValue(updated);
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(api.POST).toHaveBeenCalledTimes(1);
+    finish(updated);
+    await screen.findByRole("button", { name: "Läge: Redigera" });
+    expect(screen.getByText("composer: " + messages.flows_chat_composer_label_edit)).toBe(composer);
+  });
+
+  it("waits for the saved mode and requests a fresh read on failure", async () => {
+    openChat(true);
+    let fail!: (reason: Error) => void;
+    api.PATCH.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+    const panel = renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Läge: Redigera" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Fråga/ }));
+    expect(
+      await screen.findByText("Vänta med att skicka tills chattläget har ändrats.", {
+        selector: "p"
+      })
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Läge: Fråga" })).toBeNull();
+
+    // A round trip to the flow list must not release the pending switch.
+    panel.unmount();
+    renderPanel(makeFlow(), undefined, panel.queryClient);
+    expect(await screen.findByRole("button", { name: "Byter läge…" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Chattinställningar" }).getAttribute("aria-disabled")
+    ).toBe("true");
+    refuseChat({ message: "Failed to verify" });
+    fail(new Error("Lost response"));
+    const retry = await screen.findByRole("button", { name: "Kontrollera läget igen" });
+    expect(
+      screen.getByText("Kontrollera chattläget innan du skickar.", { selector: "p" })
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Läge: Redigera" })).toBeNull();
+
+    openChat(false);
+    retry.focus();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("button", { name: "Läge: Fråga" })).toBe(document.activeElement);
+    expect(
+      screen.queryByText("Kontrollera chattläget innan du skickar.", { selector: "p" })
+    ).toBeNull();
+    expect(api.PATCH).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a draft's saved edit mode, without an intro", async () => {

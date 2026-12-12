@@ -2,7 +2,7 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Popover } from "@astryxdesign/core/Popover";
 import { Text } from "@astryxdesign/core/Text";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessageSquarePlus, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useState } from "react";
@@ -19,8 +19,10 @@ import {
 import { ReasoningEffortSelector } from "@/features/chat/reasoning-selector";
 import { useSpace } from "@/features/spaces/use-space";
 import {
+  chatWriteScope,
   flowKeys,
   startAuthoringConversation,
+  storeAuthoringChat,
   updateAuthoringChat,
   type FlowAuthoringChat
 } from "./flows-api";
@@ -54,15 +56,16 @@ export function flowChatModelId(
  */
 function useSaveChat(chat: FlowAuthoringChat) {
   const queryClient = useQueryClient();
-  return async (save: () => Promise<FlowAuthoringChat>) => {
-    const updated = await save();
-    const key = flowKeys.authoringChat(chat.flow_id);
-    // A read of the chat still on its way began before this change: it must not land after it.
-    await queryClient.cancelQueries({ queryKey: key });
-    queryClient.setQueryData(key, updated);
-    void queryClient.invalidateQueries({ queryKey: ["assistants", chat.assistant_id] });
-    return updated;
-  };
+  const mutation = useMutation({
+    mutationKey: flowKeys.chatSettings(chat.flow_id),
+    scope: chatWriteScope(chat.flow_id),
+    mutationFn: (save: () => Promise<FlowAuthoringChat>) => save(),
+    onSuccess: async (updated) => {
+      await storeAuthoringChat(queryClient, updated);
+      void queryClient.invalidateQueries({ queryKey: ["assistants", chat.assistant_id] });
+    }
+  });
+  return mutation.mutateAsync;
 }
 
 /**
@@ -76,10 +79,12 @@ function useSaveChat(chat: FlowAuthoringChat) {
  */
 export function FlowChatSettings({
   chat,
-  onRefused
+  onRefused,
+  disabled = false
 }: {
   chat: FlowAuthoringChat;
   onRefused: Refused;
+  disabled?: boolean;
 }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
@@ -96,6 +101,7 @@ export function FlowChatSettings({
     >
       <IconButton
         label={t("flows_chat_settings")}
+        isDisabled={disabled}
         tooltip={t("flows_chat_settings")}
         icon={<SlidersHorizontal aria-hidden className="size-4" />}
         variant="ghost"
@@ -201,10 +207,12 @@ function FlowChatSettingsFields({
  */
 export function NewConversationButton({
   chat,
-  onRefused
+  onRefused,
+  disabled = false
 }: {
   chat: FlowAuthoringChat;
   onRefused: Refused;
+  disabled?: boolean;
 }) {
   const t = useTranslations();
   const announce = useAnnounce();
@@ -231,6 +239,7 @@ export function NewConversationButton({
     <>
       <IconButton
         label={t("flows_chat_new_conversation")}
+        isDisabled={disabled}
         tooltip={t("flows_chat_new_conversation")}
         variant="ghost"
         size="sm"

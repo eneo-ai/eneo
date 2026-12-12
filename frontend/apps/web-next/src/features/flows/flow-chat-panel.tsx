@@ -6,10 +6,18 @@ import {
 } from "@astryxdesign/core/DropdownMenu";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from "@tanstack/react-query";
 import { MessageSquare, Pencil } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
+import { useAppContext } from "@/components/providers/app-context";
 import { Banner } from "@astryxdesign/core/Banner";
 import { LoadingState } from "@/components/composites/loading-state";
 import { ListError } from "@/components/composites/query-state";
@@ -17,8 +25,8 @@ import { browserApi } from "@/lib/api/browser";
 import { EneoApiError, getErrorMessageForCode, unwrap } from "@/lib/api/errors";
 import { mapSessionMessages } from "@/lib/chat/map-session";
 import type { ChatPartner } from "@/lib/chat/types";
+import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { useSettingSwitch } from "@/features/admin/use-setting-switch";
 import { ChatView, type ActivityState } from "@/features/chat/chat-view";
 import { partnerCompletionModel } from "@/features/chat/partner-model";
 import { useSpace } from "@/features/spaces/use-space";
@@ -31,8 +39,11 @@ import { useFlowChatReferences } from "./chat/use-flow-chat-references";
 import { FlowChatSettings, NewConversationButton, OptimizeFlowButton } from "./flow-chat-controls";
 import {
   authoringChatQueryOptions,
+  chatWriteScope,
   flowKeys,
-  setAuthoringMode,
+  confirmAuthoringMode,
+  refusalCode,
+  storeAuthoringChat,
   type FlowAuthoringChat,
   type FlowPublic
 } from "./flows-api";
@@ -58,96 +69,79 @@ type ChatPanelProps = {
   onAskChat?: (text: string) => void;
 };
 
+type ChatMode = {
+  draftKey?: string;
+  changing: boolean;
+  hold?: string;
+  change: (editing: boolean) => void;
+  retry?: () => void;
+};
+
 /**
- * The mode a message is sent in, picked beside the send button: Fråga
- * (the chat reads the flow) or Redigera (its tools may change the draft).
- * A change is fenced on the revision on screen, so one made while the flow
- * had changed is refused and the page reloads the flow. Redigera after a
- * pause may start a new conversation: the panel then switches to it and
- * says so. In Redigera the button is in the warning colour and says so in
- * words.
+ * The server chooses tools from the saved mode. In particular a request to
+ * leave edit mode does not turn it off until that request is acknowledged.
  */
 function ModePicker({
-  chat,
+  editing,
   published,
-  onRefused
+  sending,
+  mode
 }: {
-  chat: FlowAuthoringChat;
-  /** A published flow has no draft to change: Redigera is off and cannot be picked. */
+  editing: boolean;
   published: boolean;
-  onRefused: ChatPanelProps["onRefused"];
+  sending: boolean;
+  mode: ChatMode;
 }) {
   const t = useTranslations();
-  const announce = useAnnounce();
-  const queryClient = useQueryClient();
-  const chatKey = flowKeys.authoringChat(chat.flow_id);
-  // Whether the last saved switch started a new conversation.
-  const restarted = useRef(false);
-  const [savedEditing, setEditing] = useSettingSwitch(
-    `flow-authoring-mode:${chat.flow_id}`,
-    chat.editing,
-    async (enabled) => {
-      // A press queued behind a save that started a new conversation uses it.
-      const current = queryClient.getQueryData<FlowAuthoringChat>(chatKey) ?? chat;
-      const updated = await setAuthoringMode(current, {
-        editing: enabled,
-        // The revision on screen when the switch was pressed, not one fetched later.
-        expectedRevision:
-          queryClient.getQueryData<FlowPublic>(flowKeys.flow(chat.flow_id))?.draft_revision ?? 0
-      });
-      restarted.current = updated.session_id !== current.session_id;
-      // A read of the chat still on its way (after an answer, on the window's
-      // focus) began before this change: it must not land after it.
-      await queryClient.cancelQueries({ queryKey: chatKey });
-      queryClient.setQueryData(chatKey, updated);
-      return updated;
-    },
-    {
-      onSaved: (enabled) => {
-        announce(
-          restarted.current
-            ? t("flows_chat_new_conversation_after_pause")
-            : enabled
-              ? t("flows_chat_editing_on")
-              : t("flows_chat_editing_off")
-        );
-      },
-      onError: (error) => onRefused(error, t("flows_notice_mode_not_changed"))
-    }
-  );
-
-  // A mode saved before the flow was published does not apply to it.
-  const editing = savedEditing && !published;
   const label = editing ? t("flows_chat_mode_edit") : t("flows_chat_mode_ask");
+  const locked = sending || Boolean(mode.hold);
   return (
     <DropdownMenu
       placement="above"
-      renderTrigger={(props) => (
-        <Button
-          {...props}
-          variant="ghost"
-          size="sm"
-          label={label}
-          // "Läge: Redigera": a state, not an action, to a screen reader.
-          aria-label={t("flows_chat_mode_current", { mode: label })}
-          icon={
-            editing ? (
-              <Pencil aria-hidden="true" className="size-4" />
-            ) : (
-              <MessageSquare aria-hidden="true" className="size-4" />
-            )
-          }
-          className={cn(
-            "rounded-ax-element h-8 px-2 text-[13px] font-semibold pointer-coarse:h-11",
-            editing ? "text-ax-warning" : "text-ax-text-secondary hover:text-ax-text"
-          )}
-        />
-      )}
+      // Keep the same button on a failed read and on recovery. A retry
+      // is a direct action, so it must not inherit the menu handlers.
+      renderTrigger={(props) =>
+        mode.retry ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            label={t("flows_chat_mode_retry")}
+            isDisabled={sending || mode.changing}
+            onClick={mode.retry}
+          />
+        ) : (
+          <Button
+            {...props}
+            variant="ghost"
+            size="sm"
+            label={mode.changing ? t("flows_chat_mode_changing") : label}
+            isDisabled={locked}
+            aria-label={
+              mode.changing
+                ? t("flows_chat_mode_changing")
+                : t("flows_chat_mode_current", { mode: label })
+            }
+            icon={
+              editing ? (
+                <Pencil aria-hidden="true" className="size-4" />
+              ) : (
+                <MessageSquare aria-hidden="true" className="size-4" />
+              )
+            }
+            className={cn(
+              "rounded-ax-element h-8 px-2 text-[13px] font-semibold pointer-coarse:h-11",
+              editing ? "text-ax-warning" : "text-ax-text-secondary hover:text-ax-text"
+            )}
+          />
+        )
+      }
     >
       <DropdownMenuRadioGroup
         label={t("flows_chat_mode")}
         value={editing ? "edit" : "ask"}
-        onChange={(value) => setEditing(value === "edit")}
+        onChange={(value) => {
+          if (!locked) mode.change(value === "edit");
+        }}
       >
         <DropdownMenuRadioItem
           value="ask"
@@ -174,14 +168,14 @@ function AuthoringConversation({
   flow,
   chat,
   onFlowMayHaveChanged,
-  onRefused,
+  mode,
   onComposer,
   onAskChat
 }: Pick<ChatPanelProps, "onComposer" | "onAskChat"> & {
   flow: FlowPublic;
   chat: FlowAuthoringChat;
   onFlowMayHaveChanged: () => void;
-  onRefused: ChatPanelProps["onRefused"];
+  mode: ChatMode;
 }) {
   const t = useTranslations();
   const queryClient = useQueryClient();
@@ -194,6 +188,7 @@ function AuthoringConversation({
   useEffect(() => () => onComposer(null), [onComposer]);
   const { space, routeId } = useSpace();
   const spaceName = useSpaceDisplayName();
+  const { tenant, user } = useAppContext();
   const [activity, setActivity] = useState<ActivityState | null>(null);
   // The conversation shown first; a later one was started here ("Ny
   // konversation"), and its composer takes the focus the dialog left behind.
@@ -230,18 +225,17 @@ function AuthoringConversation({
   );
 
   const failed = [assistant, conversation].find((query) => query.isError);
-  if (failed) {
-    return (
-      <div className="p-4">
-        <ListError error={failed.error} onRetry={() => void failed.refetch()} />
-      </div>
-    );
-  }
-  if (!assistant.data || !conversation.data) {
-    return <LoadingState label={t("flows_chat_loading")} rows={3} className="p-4" />;
-  }
+  const fallback = failed ? (
+    <div className="p-4">
+      <ListError error={failed.error} onRetry={() => void failed.refetch()} />
+    </div>
+  ) : (
+    <LoadingState label={t("flows_chat_loading")} rows={3} className="p-4" />
+  );
+  if (!assistant.data || assistant.isError) return fallback;
 
   const model = assistant.data;
+  const confirming = mode.changing || Boolean(mode.retry);
   const editing = chat.editing && !published;
   // The chat's assistant is hidden and named after the flow; the panel names
   // it by what it does. A published flow has no draft to change (the panel's
@@ -252,9 +246,11 @@ function AuthoringConversation({
     name: t("flows_chat_partner_name"),
     description: published
       ? t("flows_chat_partner_description_published")
-      : editing
-        ? t("flows_chat_partner_description")
-        : t("flows_chat_partner_description_ask"),
+      : confirming
+        ? t("flows_chat_mode_explanation")
+        : editing
+          ? t("flows_chat_partner_description")
+          : t("flows_chat_partner_description_ask"),
     allowedAttachments: model.allowed_attachments,
     insightEnabled: false,
     iconId: null,
@@ -273,7 +269,11 @@ function AuthoringConversation({
 
   return (
     <ChatView
-      key={chat.session_id}
+      key={`${tenant.id}:${user.id}:${flow.id}:${model.id}:${mode.draftKey ?? chat.session_id}`}
+      conversation={{
+        key: chat.session_id,
+        fallback: !conversation.data || conversation.isError ? fallback : undefined
+      }}
       focusComposerIfLost={chat.session_id !== firstSession}
       partner={partner}
       initialSessionId={chat.session_id}
@@ -289,10 +289,25 @@ function AuthoringConversation({
       toolCards={(call) =>
         flowRunCardFor(call, flow, routeId, onAskChat) ?? flowChangeCardFor(call)
       }
-      footerActions={<ModePicker chat={chat} published={published} onRefused={onRefused} />}
-      placeholder={editing ? t("flows_chat_placeholder_edit") : t("flows_chat_placeholder_ask")}
+      footerActions={(sending) => (
+        <ModePicker editing={editing} published={published} sending={sending} mode={mode} />
+      )}
+      sendUnavailable={mode.hold}
+      placeholder={
+        confirming
+          ? t("flows_chat_message")
+          : editing
+            ? t("flows_chat_placeholder_edit")
+            : t("flows_chat_placeholder_ask")
+      }
       // Named by what a message does in the mode it is sent in.
-      composerLabel={editing ? t("flows_chat_composer_label_edit") : undefined}
+      composerLabel={
+        confirming
+          ? t("flows_chat_message")
+          : editing
+            ? t("flows_chat_composer_label_edit")
+            : undefined
+      }
       onToolCallFinished={(call) => {
         if (isFlowsToolCall(call)) onFlowMayHaveChanged();
       }}
@@ -306,33 +321,131 @@ function AuthoringConversation({
 }
 
 /**
- * Says so when a read of the chat (after an answer, on the window's focus)
- * finds that the server left edit mode after a pause, politely and without
- * moving focus. The person's own changes are written into the cache, not
- * read, and announce themselves; a published flow shows Fråga either way.
+ * Follow the panel that is on screen when the reply arrives. The panel which
+ * started a switch may have unmounted (a round trip to the flow list).
  */
-function useAnnounceModeFallback(flowId: string, published: boolean) {
+function useChatSession(flowId: string, published: boolean, sessionId?: string) {
   const t = useTranslations();
   const announce = useAnnounce();
   const queryClient = useQueryClient();
+  const [continuation, setContinuation] = useState<{
+    from: string;
+    session: string;
+    draft: string;
+  }>();
   useEffect(() => {
-    if (published) return;
     const key = flowKeys.authoringChat(flowId);
     const hash = hashKey(key);
     let shown = queryClient.getQueryData<FlowAuthoringChat>(key);
     return queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== "updated" || event.query.queryHash !== hash) return;
       if (event.action.type !== "success") return;
-      const read = event.action.data as FlowAuthoringChat | undefined;
-      const fellBack =
-        !event.action.manual &&
-        shown?.editing === true &&
-        read?.editing === false &&
-        read.session_id === shown.session_id;
-      shown = read;
-      if (fellBack) announce(t("flows_chat_mode_ask_after_pause"));
+      const previous = shown;
+      shown = event.action.data as FlowAuthoringChat | undefined;
+      if (!previous || !shown) return;
+
+      const switching = queryClient.isMutating({ mutationKey: key }) > 0;
+      if (previous.session_id === shown.session_id) {
+        if (
+          !published &&
+          !switching &&
+          !event.action.manual &&
+          previous.editing &&
+          !shown.editing
+        ) {
+          announce(t("flows_chat_mode_ask_after_pause"));
+        }
+        return;
+      }
+
+      // Only a direct mode write can carry a draft. A read might reflect
+      // another tab's session. A deliberate reset starts with an empty box.
+      if (!event.action.manual) {
+        toast.warning(t("flows_chat_conversation_changed"));
+      } else if (
+        switching &&
+        shown.editing &&
+        !queryClient.isMutating({ mutationKey: flowKeys.chatSettings(flowId) })
+      ) {
+        const session = shown.session_id;
+        const from = previous.session_id;
+        // Update the draft identity before the new conversation is rendered.
+        flushSync(() =>
+          setContinuation((last) => ({
+            from,
+            session,
+            draft: last?.session === from ? last.draft : from
+          }))
+        );
+      }
     });
   }, [announce, flowId, published, queryClient, t]);
+  return continuation && (continuation.session === sessionId || continuation.from === sessionId)
+    ? continuation.draft
+    : sessionId;
+}
+
+function useChatMode(
+  flow: FlowPublic,
+  current: FlowAuthoringChat | undefined,
+  unconfirmed: boolean,
+  onRefused: ChatPanelProps["onRefused"]
+): ChatMode {
+  const t = useTranslations();
+  const announce = useAnnounce();
+  const queryClient = useQueryClient();
+  // Leaving the flow and coming back must not clear an in-flight switch.
+  const key = flowKeys.authoringChat(flow.id);
+  const changing = useIsMutating({ mutationKey: key }) > 0;
+  const savingSettings = useIsMutating({ mutationKey: flowKeys.chatSettings(flow.id) }) > 0;
+  const draftKey = useChatSession(flow.id, flow.published_version != null, current?.session_id);
+  const mode = useMutation({
+    mutationKey: key,
+    scope: chatWriteScope(flow.id),
+    mutationFn: ({
+      chat,
+      change
+    }: {
+      chat: FlowAuthoringChat;
+      change?: { editing: boolean; expectedRevision: number };
+    }) => confirmAuthoringMode(queryClient, chat, change),
+    onSuccess: async ({ updated, acknowledged }, { chat }) => {
+      if (acknowledged) await storeAuthoringChat(queryClient, updated);
+      else if (updated.session_id !== chat.session_id) return;
+      announce(
+        updated.editing && updated.session_id !== chat.session_id
+          ? t("flows_chat_new_conversation_after_pause")
+          : updated.editing
+            ? t("flows_chat_editing_on")
+            : t("flows_chat_editing_off")
+      );
+    },
+    onError: (error, { change }) => {
+      const unknown = queryClient.getQueryState(key)?.status === "error";
+      if (unknown) announce(t("flows_chat_mode_unknown"));
+      if (change && (!unknown || refusalCode(error))) {
+        onRefused(error, t("flows_notice_mode_not_changed"));
+      }
+    }
+  });
+
+  const hold = unconfirmed
+    ? t("flows_chat_mode_unknown")
+    : changing
+      ? t("flows_chat_mode_wait")
+      : savingSettings
+        ? t("flows_chat_settings_wait")
+        : undefined;
+  return {
+    draftKey,
+    changing,
+    hold,
+    change: (editing) => {
+      if (!current || hold || editing === current.editing || flow.published_version != null) return;
+      mode.mutate({ chat: current, change: { editing, expectedRevision: flow.draft_revision } });
+    },
+    retry: unconfirmed && current ? () => mode.mutate({ chat: current }) : undefined
+  };
 }
 
 type Unavailable = { status: "info" | "warning"; text: string };
@@ -379,8 +492,16 @@ export function FlowChatPanel({
   // The chat needs edit access; without it the core would refuse it (a 403
   // still says so, should the flag be out of date).
   const mayEdit = flow.permissions.can_edit;
-  const chat = useQuery({ ...authoringChatQueryOptions(flow.id), enabled: mayEdit });
-  useAnnounceModeFallback(flow.id, flow.published_version != null);
+  const queryClient = useQueryClient();
+  const chat = useQuery({
+    ...authoringChatQueryOptions(flow.id),
+    enabled: mayEdit,
+    // A focus read must not publish the new session ahead of the mode response.
+    refetchOnWindowFocus: () =>
+      queryClient.isMutating({ mutationKey: flowKeys.authoringChat(flow.id) }) ? false : "always"
+  });
+  const mode = useChatMode(flow, chat.data, chat.isRefetchError, onRefused);
+  const lockSettings = Boolean(mode.hold);
   const unavailable: Unavailable | null = !mayEdit
     ? { status: "info", text: t("flows_chat_no_access") }
     : chat.isError
@@ -401,8 +522,12 @@ export function FlowChatPanel({
               {onAskChat && flow.steps.length > 0 ? (
                 <OptimizeFlowButton onAskChat={onAskChat} />
               ) : null}
-              <NewConversationButton chat={chat.data} onRefused={onRefused} />
-              <FlowChatSettings chat={chat.data} onRefused={onRefused} />
+              <NewConversationButton
+                chat={chat.data}
+                disabled={lockSettings}
+                onRefused={onRefused}
+              />
+              <FlowChatSettings chat={chat.data} disabled={lockSettings} onRefused={onRefused} />
             </span>
           ) : null}
         </div>
@@ -417,7 +542,7 @@ export function FlowChatPanel({
           flow={flow}
           chat={chat.data}
           onFlowMayHaveChanged={onFlowMayHaveChanged}
-          onRefused={onRefused}
+          mode={mode}
           onComposer={onComposer}
           onAskChat={onAskChat}
         />

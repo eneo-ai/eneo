@@ -36,6 +36,7 @@ const refused = (status: number, body: Record<string, unknown>): Reply => ({
 const state = vi.hoisted(() => ({
   announce: vi.fn(),
   toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
   flow: null as unknown,
   chat: null as unknown,
   chatBody: null as React.ReactNode,
@@ -128,7 +129,7 @@ vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/toast", async (importOriginal) => {
   const { toast } = await importOriginal<typeof import("@/lib/toast")>();
-  return { toast: { ...toast, success: state.toastSuccess } };
+  return { toast: { ...toast, success: state.toastSuccess, warning: state.toastWarning } };
 });
 vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@astryxdesign/core/hooks")>()),
@@ -151,7 +152,7 @@ vi.mock("@/features/chat/chat-view", async () => {
     }: {
       onToolCallFinished: (call: { serverName: string; isInternal: boolean }) => void;
       onAnswerFinished: () => void;
-      footerActions?: React.ReactNode;
+      footerActions?: (sending: boolean) => React.ReactNode;
       placeholder?: string;
       references?: { onComposer?: (input: unknown) => void };
     }) {
@@ -171,7 +172,7 @@ vi.mock("@/features/chat/chat-view", async () => {
             Svar klart
           </button>
           {state.chatBody}
-          {footerActions}
+          {footerActions?.(false)}
           <p>{placeholder}</p>
         </div>
       );
@@ -1204,6 +1205,50 @@ describe("FlowPage", () => {
       })
     );
     expect(await screen.findByRole("button", { name: "Ny konversation" })).toBeTruthy();
+  });
+
+  it.each([true, false])(
+    "refreshes a stale draft when the mode recheck succeeds: %s",
+    async (succeeds) => {
+      const chat = { flow_id: "flow-1", assistant_id: "assistant-chat", session_id: "session-1" };
+      state.chat = ok({ ...chat, editing: false });
+      state.mode = refused(400, { code: "stale_revision", message: "Stale." });
+      renderPage();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Läge: Fråga" }));
+      state.chat = succeeds
+        ? ok({ ...chat, editing: true })
+        : refused(503, { message: "Unavailable" });
+      api.GET.mockClear();
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /Redigera/ }));
+      expect(await screen.findByText("Flödet hade ändrats")).toBeTruthy();
+      await waitFor(() =>
+        expect(api.GET).toHaveBeenCalledWith("/api/v1/flows/{id}/", expect.anything())
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: succeeds ? "Läge: Redigera" : "Kontrollera läget igen"
+        })
+      ).toBeTruthy();
+      expect(api.PATCH).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("warns about the separate draft if only a fresh read identifies another conversation", async () => {
+    const chat = { flow_id: "flow-1", assistant_id: "assistant-chat", session_id: "session-1" };
+    state.chat = ok({ ...chat, editing: false });
+    state.mode = refused(503, { message: "Unknown outcome" });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Läge: Fråga" }));
+    state.chat = ok({ ...chat, editing: true, session_id: "session-2" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Redigera/ }));
+    expect(await screen.findByRole("button", { name: "Läge: Redigera" })).toBeTruthy();
+    expect(state.toastWarning).toHaveBeenCalledWith(messages.flows_chat_conversation_changed);
+    expect(state.announce).not.toHaveBeenCalledWith(
+      messages.flows_chat_new_conversation_after_pause
+    );
+    expect(api.PATCH).toHaveBeenCalledTimes(1);
   });
 
   it("shows Fråga after an answer when the server left edit mode after a pause, and says so", async () => {

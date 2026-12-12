@@ -251,19 +251,25 @@ const partner: ChatPartner = {
 };
 
 function Harness({
+  footerActions,
+  sendUnavailable,
   onSessionCreated,
   onTitle,
   onToolCallFinished,
   onAnswerFinished,
   chatPartner = partner,
+  conversation,
   initialMessages,
   modelSelector
 }: {
+  footerActions?: (sending: boolean) => ReactNode;
+  sendUnavailable?: string;
   onSessionCreated?: (id: string) => void;
   onTitle?: (title: string) => void;
   onToolCallFinished?: (call: ToolCallRecord) => void;
   onAnswerFinished?: () => void;
   chatPartner?: ChatPartner;
+  conversation?: { key: string; fallback?: ReactNode };
   initialMessages?: EneoUIMessage[];
   modelSelector?: ReactNode;
 }) {
@@ -271,9 +277,13 @@ function Harness({
   return (
     <ChatView
       partner={chatPartner}
+      conversation={conversation}
+      initialSessionId={conversation?.key}
       initialMessages={initialMessages}
       activity={activity}
       onActivityChange={setActivity}
+      footerActions={footerActions}
+      sendUnavailable={sendUnavailable}
       onSessionCreated={onSessionCreated}
       onTitle={onTitle}
       onToolCallFinished={onToolCallFinished}
@@ -326,6 +336,35 @@ const askedForRecipient: EneoUIMessage[] = [
 ];
 
 describe("ChatView with a question to answer", () => {
+  it("leaves a blocked message and the separate card answer untouched until an explicit send", async () => {
+    const reason = "Vänta tills inställningen har sparats.";
+    const conversation = { key: "blocked-answer" };
+    const view = renderInApp(
+      <Harness
+        conversation={conversation}
+        initialMessages={askedForRecipient}
+        sendUnavailable={reason}
+      />
+    );
+    const field = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.change(field, { target: { value: "Ett tillägg" } });
+    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    fireEvent.keyDown(field, { key: "Enter" });
+    ask("Mitt utkast");
+    expect(spies.sent).toHaveLength(0);
+    expect(screen.getByDisplayValue("Mitt utkast")).toBeTruthy();
+    expect(screen.getByDisplayValue("Ett tillägg")).toBe(field);
+    expect(spies.announce).toHaveBeenCalledWith(reason);
+
+    view.rerender(<Harness conversation={conversation} initialMessages={askedForRecipient} />);
+    expect(spies.sent).toHaveLength(0);
+    expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    await waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(spies.sent[0]?.text).toContain("Ett tillägg");
+  });
+
   it("shows the last answer's question above the composer and sends the pick as the next message", async () => {
     spies.mode = "answer";
     renderInApp(<Harness initialMessages={askedForRecipient} />);
@@ -847,10 +886,14 @@ describe("ChatView sending", () => {
 
   it("stops an answer from the stop button and says so", async () => {
     spies.mode = "hold";
-    renderInApp(<Harness />);
+    renderInApp(<Harness footerActions={(sending) => <button disabled={sending}>Läge</button>} />);
+    const mode = () => screen.getByRole("button", { name: "Läge" }).hasAttribute("disabled");
+    expect(mode()).toBe(false);
     ask("Vilken gräns gäller?");
     const stop = await screen.findByRole("button", { name: "Stoppa generering" });
+    expect(mode()).toBe(true);
     fireEvent.click(stop);
+    await waitFor(() => expect(mode()).toBe(false));
     await waitFor(() => expect(spies.announce).toHaveBeenCalledWith("Svaret stoppades"));
     expect(spies.announce).not.toHaveBeenCalledWith("Svaret är klart");
     expect(await screen.findByRole("button", { name: "Skicka meddelande" })).toBeTruthy();
@@ -1212,6 +1255,49 @@ describe("ChatView when generation fails", () => {
     expect(uploadCount()).toBe(uploadsBefore + 1);
     view.unmount();
     expect(vi.mocked(browserApi.DELETE).mock.calls.length).toBe(deleteCount);
+  });
+
+  it("keeps an upload and draft through a session restart without replaying the old answer", async () => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
+    );
+    spies.mode = "answer";
+    spies.holdUpload = () => {};
+    const appContext = testAppContext({
+      limits: {
+        attachments: {
+          formats: [
+            { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
+          ]
+        }
+      }
+    });
+    const view = renderInApp(
+      <Harness conversation={{ key: "old" }} initialMessages={askedForRecipient} />,
+      { appContext }
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
+      target: { value: "Läs underlaget" }
+    });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
+    });
+    await screen.findByRole("list", { name: "1 bilaga bifogad" });
+    view.rerender(<Harness conversation={{ key: "new", fallback: <p>Laddar</p> }} />);
+    expect(screen.getByText("Laddar")).toBeTruthy();
+    await act(async () => spies.holdUpload!({ id: "file-1", name: "Policy.pdf" }));
+    view.rerender(<Harness conversation={{ key: "new" }} />);
+    expect(screen.queryByRole("radio", { name: /Nämnden/ })).toBeNull();
+    expect(screen.getByDisplayValue("Läs underlaget")).toBeTruthy();
+    expect(spies.sent).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+    await waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(spies.sent[0]?.text).toBe("Läs underlaget");
+    expect(spies.sent[0]?.body).toMatchObject({ session_id: "new", files: [{ id: "file-1" }] });
+    await waitFor(() => expect(spies.announce).toHaveBeenCalledWith("Svaret är klart"));
+    vi.unstubAllGlobals();
   });
 
   it("sends a question with uploads still running and issues the request once they are done", async () => {
