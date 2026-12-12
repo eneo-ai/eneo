@@ -1324,6 +1324,21 @@ async def test_step_model_choices_and_settings_follow_the_saved_step_only(
     assert actual["completion_model_kwargs"] == settings["completion_model_kwargs"]
     assert actual["prompt"]["text"] == "Check again."
 
+    # A legacy model may have lost a limit. Its classification and the
+    # draft revision are unchanged, but the model can no longer run.
+    assert "cannot_run_without" not in models[m.without_tools_id]
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(CompletionModels)
+            .where(CompletionModels.id == UUID(m.without_tools_id))
+            .values(max_output_tokens=None)
+        )
+    same_revision, options = await read("models")
+    assert same_revision == revision
+    updated = {item["id"]: item for item in options["qualifying_models"]}
+    assert updated.keys() == models.keys()
+    assert updated[m.without_tools_id]["cannot_run_without"] == ["max_output_tokens"]
+
 
 async def test_a_chosen_model_reaches_the_chats_assistant_and_null_returns_to_the_default(
     client, model_choices: ModelChoices, db_container, monkeypatch: pytest.MonkeyPatch

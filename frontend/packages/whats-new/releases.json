@@ -210,8 +210,8 @@
             "sv": "Jämför modeller för ett steg i flödet"
           },
           "body": {
-            "en": "Ask the flow assistant which models in your space meet the step’s security classification. You can also ask which saved settings a different model would skip.",
-            "sv": "Fråga flödesassistenten vilka modeller i din yta som klarar stegets säkerhetsklassning. Du kan också fråga vilka sparade inställningar en annan modell skulle hoppa över."
+            "en": "Ask the flow assistant which models in your space meet the step’s security classification. You can also check whether a model lacks a required token limit and which saved settings it would skip.",
+            "sv": "Fråga flödesassistenten vilka modeller i din yta som klarar stegets säkerhetsklassning. Du kan också fråga om en modell saknar en tokengräns som krävs för körning och vilka sparade inställningar den skulle hoppa över."
           }
         },
         {

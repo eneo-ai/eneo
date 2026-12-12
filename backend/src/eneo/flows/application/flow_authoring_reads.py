@@ -106,7 +106,7 @@ def step_reads_summary(
 
 
 def step_model_choice(model: CompletionModel, saved: ModelKwargs) -> dict[str, Any]:
-    """The settings a model offers and what the runtime filter would drop."""
+    """Settings, filtered values and any missing limits that prevent a run."""
     supported = model.get_supported_model_kwargs()
     settings = {
         name: capability.model_dump(
@@ -122,12 +122,17 @@ def step_model_choice(model: CompletionModel, saved: ModelKwargs) -> dict[str, A
         for name, value in saved
         if value is not None and getattr(sendable, name) is None
     ]
-    return {
+    choice = {
         "id": model.id,
         "name": (model.nickname or "").strip() or model.name,
         "settings": settings,
         "omitted_saved_settings": omitted,
     }
+    # Classification alone does not ensure the model can run. Declared limits
+    # are not a promise that a particular input will fit.
+    if missing := model.capacity.missing_dimensions():
+        choice["cannot_run_without"] = list(missing)
+    return choice
 
 
 def transcription_offer(space: Any) -> dict[str, Any]:

@@ -6,6 +6,9 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
+from eneo.ai_models.completion_models.completion_model import ModelKwargs
+from eneo.completion_models.domain.model_capacity import ModelCapacity
+from eneo.completion_models.domain.model_kwargs_capabilities import SupportedModelKwargs
 from eneo.flows.application.flow_authoring_reads import (
     output_fields,
     read_reference,
@@ -14,6 +17,7 @@ from eneo.flows.application.flow_authoring_reads import (
     saved_change_fields,
     step_changes,
     step_connections,
+    step_model_choice,
     step_reads_summary,
     transcription_offer,
 )
@@ -160,6 +164,32 @@ def test_run_form_fields_name_the_role_a_field_has():
         }
     )
     assert [field.get("role") for field in fields] == ["run_label", "run_date", None]
+
+
+def test_step_model_choice_only_marks_missing_limits_and_never_promises_a_fit():
+    for capacity, missing in (
+        (ModelCapacity(128_000, 8_192), []),
+        (ModelCapacity(128, 16), []),
+        (ModelCapacity(4_096, None), ["max_output_tokens"]),
+        (ModelCapacity(None, 512), ["max_input_tokens"]),
+        (ModelCapacity(None, None), ["max_input_tokens", "max_output_tokens"]),
+    ):
+        model = SimpleNamespace(
+            id=uuid4(),
+            name="Model",
+            nickname=None,
+            capacity=capacity,
+            get_supported_model_kwargs=SupportedModelKwargs,
+        )
+        choice = step_model_choice(model, ModelKwargs())
+
+        assert choice == {
+            "id": model.id,
+            "name": "Model",
+            "settings": {},
+            "omitted_saved_settings": [],
+            **({"cannot_run_without": missing} if missing else {}),
+        }
 
 
 def _model(

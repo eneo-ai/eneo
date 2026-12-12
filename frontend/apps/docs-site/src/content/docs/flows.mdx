@@ -947,13 +947,14 @@ instructions belong to the core and cannot be configured.
 **Step models.** Ask which models meet a particular step's requirements.
 The assistant can check the space's models against the step's inputs and
 security classification. It can also tell you which saved settings a model
-would skip during a run. Changing a step's model leaves the chat model
-unchanged. Check the saved step and test the result before publishing.
+would skip and whether an administrator still needs to set a token limit
+before the model can run. A declared limit does not guarantee that the
+input will fit. Changing a step's model leaves the chat model unchanged.
+Check the saved step and test the result before publishing.
 
-**Conversations.** The flow is the source of truth: the chat reads it with
-`read_flow` on every turn, and what changed lives in the flow's revisions and
-the audit log. A long conversation adds noise rather than value, and an old
-refusal could keep steering the model. So turning edit mode on after
+**Conversations.** The assistant can read the saved flow as needed.
+The flow's revisions and audit log record changes. An old refusal in a long
+conversation could keep steering the model. So turning edit mode on after
 `FLOW_AUTHORING_CHAT_IDLE_MINUTES` (45 by default) without a question or a
 mode change starts a new conversation with the same assistant, and "Ny
 konversation" in the chat header starts one at any time
