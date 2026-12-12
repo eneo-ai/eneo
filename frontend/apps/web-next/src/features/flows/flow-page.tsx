@@ -30,12 +30,13 @@ import {
 import { flushSync } from "react-dom";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { PageHeader } from "@/components/composites/page-header";
+import { PageBar } from "@/components/shell/page-bar";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { focusAfterRemoval } from "@/lib/focus-after-removal";
 import { useFocusRescue } from "@/lib/focus-rescue";
-import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
+import { HANDHELD_QUERY, usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useSpaceSections } from "@/features/spaces/frame/use-space-sections";
@@ -180,11 +181,13 @@ function focusMoveControl(stepId: string, delta: -1 | 1) {
  * the settings open them; the header says while they hold unsaved changes.
  */
 function FlowWorkspace({
+  headingRef,
   flowId,
   onStart,
   runButtonRef,
   onWorkChange
 }: {
+  headingRef: RefObject<HTMLHeadingElement | null>;
   flowId: string;
   onStart: () => void;
   runButtonRef: RefObject<HTMLButtonElement | null>;
@@ -312,6 +315,15 @@ function FlowWorkspace({
     stepId: string;
     anchor: FieldAnchor;
   } | null>(null);
+  // The runs tab unmounts the definition. Its headings only exist once
+  // the router has committed the return from a failed publish check.
+  const publishTarget = useRef<RefObject<HTMLHeadingElement | null> | null>(null);
+  useLayoutEffect(() => {
+    const heading = publishTarget.current;
+    if (tab !== "definition" || !heading) return;
+    heading.current?.focus();
+    publishTarget.current = null;
+  }, [tab]);
   const tabsId = useId();
   const tabId = (id: NarrowTab) => `${tabsId}-tab-${id}`;
   const panelId = `${tabsId}-panel`;
@@ -667,14 +679,23 @@ function FlowWorkspace({
       hold(t("flows_publish_unsaved"), "error", "unsaved");
       return;
     }
+    const focusProblem = (heading: RefObject<HTMLHeadingElement | null>) => {
+      if (tab === "runs") {
+        publishTarget.current = heading;
+        selectNarrowTab("definition");
+        return;
+      }
+      if (!beside && view === "chat") flushSync(() => setChatAt(null));
+      heading.current?.focus();
+    };
     if (steps.length === 0) {
       hold(t("flows_publish_needs_steps"), "warning");
-      stepsHeadingRef.current?.focus();
+      focusProblem(stepsHeadingRef);
       return;
     }
     if (draftProblems) {
       hold(t("flow_editor_tools_check_problems", { count: draftProblems }), "warning");
-      checkHeadingRef.current?.focus();
+      focusProblem(checkHeadingRef);
       return;
     }
     publish.mutate();
@@ -857,11 +878,14 @@ function FlowWorkspace({
   // "Inställningar" leads to the settings from where they are not on screen:
   // the runs, or the chat below lg. Beside them their section has its own.
   const settingsElsewhere = !editorOpen && (tab === "runs" || (!beside && view === "chat"));
+  const phone = usePhoneScreen();
+  const actionSize = phone ? "sm" : "md";
   const actions = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="phone:w-full phone:gap-1 flex flex-wrap items-center gap-2">
       {canRun ? (
         <Button
           ref={runButtonRef}
+          size={actionSize}
           label={t("flow_runs_start")}
           variant="primary"
           onClick={onStart}
@@ -870,8 +894,9 @@ function FlowWorkspace({
       {canPublish && !isPublished ? (
         <Button
           ref={publishButtonRef}
+          size={actionSize}
           label={t("publish")}
-          variant={publishReady ? "primary" : "secondary"}
+          variant={publishReady && !(phone && view === "chat") ? "primary" : "secondary"}
           onClick={requestPublish}
           // The label stays while it publishes (isLoading would leave an
           // empty button); requestPublish ignores a press meanwhile.
@@ -882,22 +907,31 @@ function FlowWorkspace({
         />
       ) : null}
       {settingsElsewhere ? (
-        <Button label={t("flows_settings_heading")} onClick={() => openSettings()} />
+        <Button
+          size={actionSize}
+          label={t("flows_settings_heading")}
+          onClick={() => openSettings()}
+        />
       ) : null}
       {canPublish && isPublished ? (
         <Button
           ref={unpublishButtonRef}
+          size={actionSize}
           label={t("unpublish")}
           // The confirmation's own button shows the work.
           onClick={() => setConfirmUnpublish(true)}
         />
       ) : null}
       {mayEdit ? (
-        <MoreMenu
-          label={t("flow_page_more_actions")}
-          alignment="end"
-          items={[{ label: t("flow_page_export_package"), onClick: () => setExporting(true) }]}
-        />
+        <span className="phone:ms-auto flex">
+          <MoreMenu
+            label={t("flow_page_more_actions")}
+            alignment="end"
+            size={actionSize}
+            presentation="adaptive"
+            items={[{ label: t("flow_page_export_package"), onClick: () => setExporting(true) }]}
+          />
+        </span>
       ) : null}
     </div>
   );
@@ -986,12 +1020,15 @@ function FlowWorkspace({
         }
         onBlurCapture={() => setFieldFocused(false)}
       >
+        <PageBar until="phone" parent={{ label: t("flows"), href: `/spaces/${routeId}/flows` }} />
         <div
           ref={headerRef}
-          className="border-ax-border flex flex-col gap-3 border-b px-6 pt-4 pb-3 max-lg:border-b-0 max-lg:pb-1"
+          className="border-ax-border phone:px-4 phone:pt-2 flex flex-col gap-3 border-b px-6 pt-4 pb-3 max-lg:border-b-0 max-lg:pb-1"
         >
           <PageHeader
+            headingRef={headingRef}
             title={flow.name}
+            actionsClassName="phone:contents"
             description={flow.description?.trim() || undefined}
             breadcrumbs={[
               { label: spaceName, href: spaceLandingHref(sections, routeId) },
@@ -1053,11 +1090,15 @@ function FlowWorkspace({
         {beside ? null : (
           <div
             {...(editorOpen ? {} : { "data-page-bar": "" })}
-            className={cn("bg-ax-surface z-10 px-6", !editorOpen && "wide:sticky wide:top-0")}
+            className={cn(
+              "bg-ax-surface phone:px-4 z-10 px-6",
+              !editorOpen && "wide:sticky wide:top-0"
+            )}
           >
             <TabList
               role="tablist"
               aria-label={t("flow_runs_tabs_label")}
+              layout={phone ? "fill" : "hug"}
               value={view === "chat" ? "chat" : tab}
               onChange={(value) => selectNarrowTab(value as NarrowTab)}
               hasDivider
@@ -1287,14 +1328,13 @@ function FlowWorkspace({
 }
 
 /**
- * A flow's page. A phone (a screen you touch and hold in a hand, upright or
- * sideways) runs flows and reads their runs and builds none, so it gets the
- * lean page; everyone else the workspace.
- * A desktop window dragged below 768 px keeps the workspace, and what is being
- * edited in it.
+ * A phone starts on the runs page. An explicit choice of the workspace
+ * lasts for this visit, even across a resize with no edits in progress.
  */
 export function FlowPage({ flowId }: { flowId: string }) {
   const handheld = useMediaQuery(HANDHELD_QUERY);
+  const [workspaceRequested, setWorkspaceRequested] = useState(false);
+  const workspaceHeading = useRef<HTMLHeadingElement>(null);
   // A split screen or keyboard must not unmount an answer, even behind another tab.
   // The route remounts on a different space or flow. No draft is copied into storage.
   const [workspaceInUse, setWorkspaceInUse] = useState(false);
@@ -1307,7 +1347,7 @@ export function FlowPage({ flowId }: { flowId: string }) {
     [handheld]
   );
   const [phoneRetentionOpen, setPhoneRetentionOpen] = useState(false);
-  const phone = phoneRetentionOpen || (handheld && !workspaceInUse);
+  const phone = phoneRetentionOpen || (handheld && !workspaceRequested && !workspaceInUse);
   // The start form is here, not in either page: turning a phone across 768 px swaps the pages,
   // and a recording in the form goes on.
   const [starting, setStarting] = useState(false);
@@ -1326,14 +1366,19 @@ export function FlowPage({ flowId }: { flowId: string }) {
   useLayoutEffect(() => {
     if (previousPhone.current === phone) return;
     previousPhone.current = phone;
-    if (!starting) rescue(() => document.getElementById("main-content"));
-  }, [phone, rescue, starting]);
+    if (starting) return;
+    // A touch activation may leave focus on main, which isn't lost focus.
+    // Entering the workspace deliberately starts at its title.
+    if (workspaceRequested) workspaceHeading.current?.focus();
+    else rescue(() => document.getElementById("main-content"));
+  }, [phone, rescue, starting, workspaceRequested]);
 
   return (
     <>
       {phone ? (
         <FlowPhonePage
           flowId={flowId}
+          onOpenWorkspace={() => setWorkspaceRequested(true)}
           onStart={onStart}
           runButtonRef={runButtonRef}
           retentionOpen={phoneRetentionOpen}
@@ -1341,6 +1386,7 @@ export function FlowPage({ flowId }: { flowId: string }) {
         />
       ) : (
         <FlowWorkspace
+          headingRef={workspaceHeading}
           flowId={flowId}
           onStart={onStart}
           runButtonRef={runButtonRef}

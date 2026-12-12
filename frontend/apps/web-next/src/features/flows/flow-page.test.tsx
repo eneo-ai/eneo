@@ -702,6 +702,26 @@ describe("FlowPage", () => {
     );
   });
 
+  it.each(["Definition", "Körningar"])(
+    "reveals the empty step list from chat over %s",
+    async (tab) => {
+      setViewport(NARROW_WINDOW);
+      state.runs = ok({ count: 0, items: [], has_more: false });
+      renderPage(makeFlow({ steps: [] }));
+      fireEvent.click(screen.getByRole("tab", { name: tab }));
+      await screen.findByRole("tab", { name: tab, selected: true });
+      fireEvent.click(screen.getByRole("tab", { name: messages.flows_view_chat }));
+      fireEvent.click(screen.getByRole("button", { name: "Publicera" }));
+
+      expect(await screen.findByText(messages.flows_publish_needs_steps)).toBeTruthy();
+      await screen.findByRole("tab", { name: "Definition", selected: true });
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: messages.flows_steps_heading })
+      );
+      expect(posted()).not.toContain("/api/v1/flows/{id}/publish/");
+    }
+  );
+
   it("publishes the revision on screen and puts a refusal on the step it names", async () => {
     state.publish = refused(400, {
       code: "typed_io_tool_not_allowed",

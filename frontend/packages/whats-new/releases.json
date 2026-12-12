@@ -228,6 +228,19 @@
           }
         },
         {
+          "id": "flow-chat-phone-workspace",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Use the flow assistant on your phone",
+            "sv": "Använd flödesassistenten på mobilen"
+          },
+          "body": {
+            "en": "In the new web app, open a flow you can edit and select Open workspace, then Chat. You can still start a published flow directly from the first screen.",
+            "sv": "Öppna ett flöde som du får redigera i den nya webbappen. Välj Öppna arbetsytan och sedan Chatten. Du kan fortfarande köra ett publicerat flöde direkt från första vyn."
+          }
+        },
+        {
           "id": "flow-chat-tablet-answer",
           "type": "fixed",
           "area": "spaces",

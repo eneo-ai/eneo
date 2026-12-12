@@ -446,6 +446,11 @@ export function FlowRunsList({
       >
         {t("flow_runs_heading")}
       </Heading>
+      {publishedVersion === null && (shownCount > 0 || search || status) ? (
+        <p className="text-ax-text-secondary m-0 text-sm">
+          {t("flow_runs_empty_description_unpublished")}
+        </p>
+      ) : null}
       {showFilters ? (
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
           <TextInput
@@ -508,12 +513,7 @@ export function FlowRunsList({
               : status
                 ? t("flow_run_extras_status_empty")
                 : publishedVersion === null
-                  ? // A phone cannot publish: it says where that is done.
-                    t(
-                      phone
-                        ? "flow_runs_empty_description_unpublished_phone"
-                        : "flow_runs_empty_description_unpublished"
-                    )
+                  ? t("flow_runs_empty_description_unpublished")
                   : t("flow_runs_empty_description")
           }
         />

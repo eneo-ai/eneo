@@ -1,4 +1,3 @@
-import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Text } from "@astryxdesign/core/Text";
 import { useSuspenseQuery } from "@tanstack/react-query";
@@ -22,24 +21,19 @@ import { FlowStatusBadge } from "./flow-status";
 import { FlowRunsList } from "./runs/runs-list";
 
 /**
- * A flow on a phone (version 1: run it and read its runs; building one is for
- * a computer): its name, what it takes and gives and which version runs, its
- * runs, then how it is set up, folded (what it is for among that, so the
- * header does not say it too), and "Kör flödet" docked under the thumb (the
- * form it opens is the flow page's). The steps and the flow's chat are not
- * here: the definition is edited on a computer. Only the retention time
- * changes here, as it is one field outside the definition. FlowPage
- * shows it only on a phone held either way (HANDHELD_QUERY), a phone's layout,
- * so its chrome is the phone's: the page bar and the dock.
+ * Phones start with runs and a docked start button. People with edit access
+ * can open the same workspace as on larger screens, even for a published flow.
  */
 export function FlowPhonePage({
   flowId,
+  onOpenWorkspace,
   onStart,
   runButtonRef,
   retentionOpen,
   onRetentionOpenChange
 }: {
   flowId: string;
+  onOpenWorkspace: () => void;
   onStart: () => void;
   runButtonRef: Ref<HTMLButtonElement>;
   retentionOpen: boolean;
@@ -48,11 +42,11 @@ export function FlowPhonePage({
   const t = useTranslations();
   const { routeId, space } = useSpace();
   const settingsHeadingId = useId();
+  const workspaceHintId = useId();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { data: flow } = useSuspenseQuery(flowQueryOptions(browserApi, flowId));
   const isPublished = flow.published_version != null;
   const canRun = isPublished && flow.permissions.can_run;
-  const editHint = flow.permissions.can_edit ? t("flow_edit_on_desktop") : undefined;
   const kind = flowKindLine(flow, t);
   const retention = useFlowRetentionAccess(flow.permissions.can_edit);
 
@@ -65,31 +59,33 @@ export function FlowPhonePage({
             {flow.name}
           </h1>
           {kind ? <p className="text-ax-text-secondary m-0 text-sm">{kind}</p> : null}
-          {isPublished ? (
-            <span>
-              <FlowStatusBadge publishedVersion={flow.published_version} />
-            </span>
-          ) : null}
-          {isPublished && editHint ? (
-            <Text as="p" type="supporting" display="block" className="m-0">
-              {editHint}
-            </Text>
+          <span>
+            <FlowStatusBadge publishedVersion={flow.published_version} />
+          </span>
+          {flow.permissions.can_edit ? (
+            <div className="flex flex-col items-start gap-1">
+              <Button
+                label={t("flow_phone_open_workspace")}
+                aria-describedby={workspaceHintId}
+                variant="secondary"
+                onClick={onOpenWorkspace}
+              />
+              <Text id={workspaceHintId} as="p" type="supporting" className="m-0">
+                {t("flow_phone_workspace_hint")}
+              </Text>
+            </div>
           ) : null}
         </header>
-        {!isPublished ? (
-          <Banner
-            status="info"
-            title={t("flow_phone_not_published")}
-            description={editHint}
-            collapsible={false}
-          />
-        ) : null}
         {flow.permissions.can_view_runs ? (
           <FlowRunsList
             flowId={flow.id}
             spaceRouteId={routeId}
             publishedVersion={flow.published_version ?? null}
           />
+        ) : !isPublished ? (
+          <Text as="p" type="supporting" className="m-0">
+            {t("flow_runs_empty_description_unpublished")}
+          </Text>
         ) : null}
         <section aria-labelledby={settingsHeadingId}>
           <Collapsible

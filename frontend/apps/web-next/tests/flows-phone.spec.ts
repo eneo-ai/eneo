@@ -1,12 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./csp";
-import { apiRequest } from "./helpers";
+import { apiPost, apiRequest, uniqueName } from "./helpers";
 import { audioFlow, silenceWav } from "./flows-fixture";
 import { WCAG_22_AA_TAGS } from "../src/test/wcag";
 
 test.skip(!process.env.E2E_BASE_URL, "Verifies Flows on FastAPI serving the Vite build.");
 
-// A phone: narrow and touched. It runs flows and reads their runs; it builds none.
+// Phones start with runs. Editors may open the workspace for this visit.
 test.use({
   viewport: { width: 390, height: 844 },
   hasTouch: true,
@@ -96,16 +96,17 @@ test(
     await fitsTheWidth(page);
     await axeFindsNothing(page);
 
-    // The lean flow page: what it is, its runs and one button, no editor.
+    // The published flow opens on its runs, with the workspace as a separate choice.
     await rows.getByRole("link", { name: /E2E audio flow/ }).click();
     await expect(page).toHaveURL(new RegExp(`/flows/${flow.flowId}$`));
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByRole("tab")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Körningar", exact: true })).toBeVisible();
     await expect(
-      page.getByText(
-        "Öppna flödet på en dator för att redigera det eller använda flödesassistenten."
-      )
-    ).toBeVisible();
+      page.getByRole("button", { name: "Öppna arbetsytan" })
+    ).toHaveAccessibleDescription(
+      "Du hittar flödesassistenten under Chatten och stegen under Definition."
+    );
     await fitsTheWidth(page);
     await axeFindsNothing(page);
 
@@ -223,6 +224,49 @@ test(
 
 test.describe("on the smallest phone", () => {
   test.use({ viewport: { width: 320, height: 568 } });
+
+  test(
+    "an editor can open a draft workspace and reach chat without sending",
+    { tag: "@vite" },
+    async ({ page }) => {
+      // An empty draft needs neither the audio fixture nor a configured chat model.
+      await page.goto("/spaces/list");
+      const spaceId = await apiPost(page, "/spaces/", { name: uniqueName("E2E phone") });
+      const flowId = await apiPost(page, "/flows/", {
+        space_id: spaceId,
+        name: uniqueName("E2E phone draft")
+      });
+      let sends = 0;
+      await page.route(
+        (url) => url.pathname === "/api/v1/conversations/",
+        async (route) => {
+          if (route.request().method() !== "POST") return route.continue();
+          sends++;
+          await route.abort();
+        }
+      );
+      await page.goto(`/spaces/${spaceId}/flows/${flowId}`);
+      const open = page.getByRole("button", { name: "Öppna arbetsytan", exact: true });
+      await expect(open).toBeVisible();
+      await expect(page.getByRole("tab")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Kör flödet" })).toHaveCount(0);
+      const originalUrl = page.url();
+      await open.tap();
+      await expect(page.getByRole("tab", { name: "Definition", selected: true })).toBeVisible();
+      await fitsTheWidth(page);
+      await page.getByRole("tab", { name: "Chatten" }).tap();
+      const chat = page.getByRole("tabpanel", { name: "Chatten" });
+      await expect(chat.getByRole("heading", { name: "Chatt om flödet" })).toBeVisible();
+      await fitsTheWidth(page);
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect(chat).toBeVisible();
+      await expect(page).toHaveURL(originalUrl);
+      await page.reload();
+      await expect(open).toBeVisible();
+      await expect(page.getByRole("tab")).toHaveCount(0);
+      expect(sends).toBe(0);
+    }
+  );
 
   test("the start form scrolls above its buttons", { tag: "@vite" }, async ({ page }) => {
     test.setTimeout(120_000);

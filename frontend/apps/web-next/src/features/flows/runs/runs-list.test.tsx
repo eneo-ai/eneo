@@ -163,21 +163,33 @@ describe("FlowRunsList", () => {
     await expectNoAxeViolations(container);
   });
 
-  it("says to publish a flow that has no runs and is not published", async () => {
-    answerList([]);
+  it.each(["desktop", "phone"] as const)(
+    "explains that publication is needed before the first run on %s",
+    async (viewport) => {
+      setViewport(viewport);
+      answerList([]);
+      renderInApp(<FlowRunsList flowId="flow-1" spaceRouteId="space-1" publishedVersion={null} />);
+      expect(
+        await screen.findByText(messages.flow_runs_empty_description_unpublished)
+      ).toBeTruthy();
+      expect(screen.queryByText(messages.flow_runs_empty_description)).toBeNull();
+    }
+  );
+
+  it("explains the missing run action on a draft with earlier runs", async () => {
+    setViewport("phone");
+    answerList(withOthers(makeRunSummary()));
     renderInApp(<FlowRunsList flowId="flow-1" spaceRouteId="space-1" publishedVersion={null} />);
     expect(await screen.findByText(messages.flow_runs_empty_description_unpublished)).toBeTruthy();
-    expect(screen.queryByText(messages.flow_runs_empty_description)).toBeNull();
-  });
 
-  it("says on a phone where to publish a flow that has no runs, not that runs will show", async () => {
-    setViewport("phone");
     answerList([]);
-    renderInApp(<FlowRunsList flowId="flow-1" spaceRouteId="space-1" publishedVersion={null} />);
-    expect(
-      await screen.findByText(messages.flow_runs_empty_description_unpublished_phone)
-    ).toBeTruthy();
-    expect(screen.queryByText(messages.flow_runs_empty_description)).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: messages.flow_run_journey_search }), {
+      target: { value: "saknas" }
+    });
+    await screen.findByText(
+      messages.flow_run_journey_search_empty_title.replace("{search}", "saknas")
+    );
+    expect(screen.getByText(messages.flow_runs_empty_description_unpublished)).toBeTruthy();
   });
 
   it("asks for the caller's own runs only when asked", async () => {
