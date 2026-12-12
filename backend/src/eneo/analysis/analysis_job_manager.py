@@ -1,7 +1,7 @@
+import json
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-import orjson
 import redis.asyncio as aioredis
 
 from eneo.analysis.analysis import AnalysisJobStatus
@@ -52,7 +52,7 @@ class AnalysisJobManager:
         raw = await self.redis.get(key)
         if raw is None:
             return None
-        return AnalysisJob.model_validate(orjson.loads(raw))
+        return AnalysisJob.model_validate(json.loads(raw))
 
     async def mark_processing(
         self, *, tenant_id: UUID, job_id: UUID
@@ -96,5 +96,5 @@ class AnalysisJobManager:
         await self.redis.setex(
             key,
             timedelta(seconds=self.TTL_SECONDS),
-            orjson.dumps(job.model_dump(mode="json")),
+            json.dumps(job.model_dump(mode="json")),
         )

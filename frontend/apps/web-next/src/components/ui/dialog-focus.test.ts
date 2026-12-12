@@ -113,20 +113,55 @@ describe("useReturnFocus", () => {
     expect(notifyFocusLost).not.toHaveBeenCalled();
   });
 
-  it("moves focus to the page when the layout hides an opener that is still there", () => {
+  it.each([
+    {
+      browser: "a browser with checkVisibility",
+      hide: (opener: HTMLElement) => {
+        opener.checkVisibility = () => false;
+      }
+    },
+    {
+      browser: "a browser without it (Safari before 17.4)",
+      hide: (opener: HTMLElement) => {
+        const wrapper = document.createElement("div");
+        wrapper.style.display = "none";
+        opener.replaceWith(wrapper);
+        wrapper.append(opener);
+      }
+    }
+  ])(
+    "moves focus to the page when the layout hides an opener that is still there, in $browser",
+    ({ hide }) => {
+      const { hook, dialog } = openFromEdit();
+      const opener = byId("edit") as HTMLButtonElement;
+      const main = document.createElement("main");
+      main.id = "main-content";
+      main.tabIndex = -1;
+      document.body.append(main);
+      hide(opener);
+      // jsdom focuses an element that is not drawn, which no browser does: disabled stands in.
+      opener.disabled = true;
+      dialog.close();
+
+      hook.rerender({ open: false });
+
+      expect(document.activeElement).toBe(main);
+    }
+  );
+
+  it("leaves focus lost, and not on the page, when a drawn opener cannot take it", () => {
     const { hook, dialog } = openFromEdit();
-    const opener = byId("edit") as HTMLButtonElement;
     const main = document.createElement("main");
     main.id = "main-content";
     main.tabIndex = -1;
     document.body.append(main);
-    // jsdom lays nothing out and focuses a display: none element; a disabled one it does not.
-    opener.disabled = true;
+    (byId("edit") as HTMLButtonElement).disabled = true;
     dialog.close();
 
     hook.rerender({ open: false });
 
-    expect(document.activeElement).toBe(main);
+    expect(document.activeElement).not.toBe(main);
+    expect(notifyFocusLost).toHaveBeenCalledTimes(1);
   });
 
   it("reports once when the opener is gone and focus stays lost", () => {

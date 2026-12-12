@@ -17,6 +17,9 @@ from eneo.authentication.endpoint_access import (
     Authorization,
     endpoint_access,
 )
+from eneo.completion_models.domain.model_kwargs_capabilities import (
+    reasoning_effort_options_from_model_info,
+)
 from eneo.database.database import AsyncSession, get_session_with_transaction
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
@@ -125,6 +128,9 @@ class ModelCapability(ModelCapabilityBase, total=False):
     supports_vision: bool
     supports_function_calling: bool
     supports_reasoning: bool
+    # The levels the registry gives the model, least effort first; empty when
+    # it lists none. Forms offer them to an administrator setting levels by hand.
+    reasoning_effort_options: list[str]
     # Indicative pricing — surfaced so that picking a suggestion in the wizard
     # populates the cost fields without a second `/model-defaults/` round-trip.
     # Token-priced for completion + embedding; per-minute for transcription
@@ -408,6 +414,9 @@ async def get_provider_capabilities(
                     "supports_function_calling", False
                 )
                 model_info["supports_reasoning"] = info.get("supports_reasoning", False)
+                model_info["reasoning_effort_options"] = (
+                    reasoning_effort_options_from_model_info(info)
+                )
                 model_info["input_cost_per_token"] = info.get("input_cost_per_token")
                 model_info["output_cost_per_token"] = info.get("output_cost_per_token")
             elif mode == "embedding":
@@ -561,6 +570,7 @@ async def get_model_defaults(
         "supports_vision": info.get("supports_vision", False),
         "supports_function_calling": info.get("supports_function_calling", False),
         "supports_reasoning": info.get("supports_reasoning", False),
+        "reasoning_effort_options": reasoning_effort_options_from_model_info(info),
         "input_cost_per_token": input_cost_per_token,
         "output_cost_per_token": output_cost_per_token,
         "cost_per_minute": cost_per_minute,

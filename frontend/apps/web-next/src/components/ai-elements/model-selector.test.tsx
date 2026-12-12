@@ -58,13 +58,13 @@ function renderSelector(props: Partial<React.ComponentProps<typeof ModelSelector
 }
 
 function trigger() {
-  return screen.getByRole("button", { name: /^Chattmodell: / });
+  return screen.getByRole("button", { name: /^Chattmodell / });
 }
 
 describe("ModelSelector", () => {
   it("names the trigger by its label and the chosen model", async () => {
     const { container } = renderSelector();
-    const button = screen.getByRole("button", { name: "Chattmodell: GPT-4o" });
+    const button = screen.getByRole("button", { name: "Chattmodell GPT-4o" });
     expect(button.getAttribute("aria-haspopup")).toBe("listbox");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     await expectNoAxeViolations(container);
@@ -150,20 +150,20 @@ describe("ModelSelector", () => {
         })
     );
     const { rerender } = renderInApp(
-      <ModelSelector models={MODELS} selectedId="gpt-4o" onSelect={onSelect} size="sm" />
+      <ModelSelector models={MODELS} selectedId="gpt-4o" onSelect={onSelect} />
     );
     fireEvent.click(trigger());
     fireEvent.click(await screen.findByRole("option", { name: /Claude Sonnet 4/ }));
 
-    const button = screen.getByRole("button", { name: "Chattmodell: Claude Sonnet 4" });
+    const button = screen.getByRole("button", { name: "Chattmodell Claude Sonnet 4" });
     await waitFor(() => expect(document.activeElement).toBe(button));
     expect(button.getAttribute("aria-busy")).toBe("true");
     expect((button as HTMLButtonElement).disabled).toBe(false);
 
-    rerender(<ModelSelector models={MODELS} selectedId="sonnet" onSelect={onSelect} size="sm" />);
+    rerender(<ModelSelector models={MODELS} selectedId="sonnet" onSelect={onSelect} />);
     await act(async () => finishSave());
     expect(button.getAttribute("aria-busy")).toBeNull();
-    expect(button.getAttribute("aria-label")).toBe("Chattmodell: Claude Sonnet 4");
+    expect(screen.getByRole("button", { name: "Chattmodell Claude Sonnet 4" })).toBe(button);
   });
 
   it("goes back to the saved model when the save fails", async () => {
@@ -172,14 +172,14 @@ describe("ModelSelector", () => {
     fireEvent.click(trigger());
     fireEvent.click(await screen.findByRole("option", { name: /Claude Sonnet 4/ }));
 
-    await waitFor(() => expect(trigger().getAttribute("aria-label")).toBe("Chattmodell: GPT-4o"));
-    expect(trigger().getAttribute("aria-busy")).toBeNull();
+    const saved = await screen.findByRole("button", { name: "Chattmodell GPT-4o" });
+    expect(saved.getAttribute("aria-busy")).toBeNull();
   });
 
   it("says when the saved model is no longer offered", () => {
     renderSelector({ selectedId: "retired-model" });
     expect(
-      screen.getByRole("button", { name: "Chattmodell: Stöds ej vald modell" }).textContent
+      screen.getByRole("button", { name: "Chattmodell Stöds ej vald modell" }).textContent
     ).toContain("Stöds ej vald modell");
   });
 
@@ -203,12 +203,11 @@ describe("ModelSelector", () => {
   });
 
   it("gives the caller's classes to the trigger, open or pinned by the policy", () => {
-    const { unmount } = renderSelector({ size: "sm", className: "caller-trigger" });
+    const { unmount } = renderSelector({ className: "caller-trigger" });
     expect(trigger().closest(".caller-trigger")).not.toBeNull();
     unmount();
 
     renderSelector({
-      size: "sm",
       className: "caller-trigger",
       locked: { id: "gpt-4o", name: "gpt-4o", nickname: "GPT-4o", org: "OpenAI" }
     });
@@ -219,9 +218,9 @@ describe("ModelSelector", () => {
 
   it("is a 44 px target on touch, and its rows are too", async () => {
     setViewport("phone");
-    renderSelector({ size: "sm" });
+    renderSelector();
     // An Astryx element size, which the theme makes 44 px on a coarse pointer.
-    expect(trigger().closest("[data-size]")?.getAttribute("data-size")).toBe("md");
+    expect(trigger().closest("[data-size]")?.getAttribute("data-size")).toBe("lg");
     fireEvent.click(trigger());
 
     // On a phone the list opens as a bottom sheet named by the field.

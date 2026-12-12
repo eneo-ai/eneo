@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useRef, type ReactNode } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import type { Space } from "@/features/spaces/space";
@@ -25,10 +25,6 @@ import type { ChatAppItem } from "@/features/assistants/assistants";
 import { makeAssistant, makeSpace } from "@/features/spaces/testing/space-fixture";
 import { RemovalFocusScope } from "@/features/spaces/removal";
 
-// Radix Select scrolls its selected option into view; jsdom has no layout.
-beforeAll(() => {
-  Element.prototype.scrollIntoView = () => {};
-});
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -84,62 +80,6 @@ const openDialog = () =>
   document.querySelector<HTMLElement>('dialog[open], [role="alertdialog"], [role="dialog"]');
 
 describe("a resource's menu dialog when a turned phone swaps rows for cards", () => {
-  it("keeps the destination chosen in an assistant's move dialog across a turn in both directions", async () => {
-    space.current = makeSpace({ assistants: [assistant] });
-    // The spaces the assistant can be moved to (this space itself is left out of the list).
-    api.GET.mockImplementation((path: string) =>
-      Promise.resolve({
-        data:
-          path === "/api/v1/spaces/"
-            ? {
-                items: [
-                  { id: "space-1", name: "Den här ytan" },
-                  { id: "space-9", name: "Upphandling Norr" }
-                ]
-              }
-            : {},
-        response: new Response("{}")
-      })
-    );
-    api.POST.mockResolvedValue({ data: {}, response: new Response("{}") });
-    setViewport("phone");
-    renderInApp(
-      <Page scope={ChatAppActionScope}>
-        <ChatAppTile item={assistant} showStatus />
-      </Page>
-    );
-    choose("Upphandlingsassistenten", "Flytta");
-    await waitFor(() => expect(openDialog()).not.toBeNull());
-    const dialog = openDialog()!;
-
-    const picker = within(dialog).getByRole("combobox", { name: "Destination" });
-    fireEvent.click(picker);
-    fireEvent.click(await screen.findByRole("option", { name: "Upphandling Norr" }));
-    expect(within(dialog).getByRole("combobox", { name: "Destination" }).textContent).toContain(
-      "Upphandling Norr"
-    );
-
-    // Turned both ways: the same dialog, with the destination still chosen.
-    act(() => setViewport("tablet-portrait"));
-    expect(openDialog()).toBe(dialog);
-    expect(within(dialog).getByRole("combobox", { name: "Destination" }).textContent).toContain(
-      "Upphandling Norr"
-    );
-    act(() => setViewport("phone"));
-    expect(openDialog()).toBe(dialog);
-    expect(within(dialog).getByRole("combobox", { name: "Destination" }).textContent).toContain(
-      "Upphandling Norr"
-    );
-
-    // And it moves to the destination that was chosen before the turn.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Flytta assistent" }));
-    await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
-    expect(api.POST.mock.calls[0]![1]).toEqual({
-      params: { path: { id: "as-1" } },
-      body: { target_space_id: "space-9" }
-    });
-  });
-
   it("still deletes the assistant from the dialog it opened on a phone", async () => {
     space.current = makeSpace({ assistants: [assistant] });
     api.DELETE.mockResolvedValue({ data: {}, response: new Response("{}") });
@@ -178,7 +118,7 @@ describe("a resource's menu dialog when a turned phone swaps rows for cards", ()
     expect(openDialog()).toBe(dialog);
   });
 
-  it("keeps an assistant's move dialog and a group chat's delete dialog open", async () => {
+  it("keeps an assistant's publish dialog and a group chat's delete dialog open", async () => {
     space.current = makeSpace({ assistants: [assistant], groupChats: [groupChat] });
     setViewport("phone");
     renderInApp(
@@ -188,12 +128,12 @@ describe("a resource's menu dialog when a turned phone swaps rows for cards", ()
       </Page>
     );
 
-    choose("Upphandlingsassistenten", "Flytta");
+    choose("Upphandlingsassistenten", "Avpublicera");
     await waitFor(() => expect(openDialog()).not.toBeNull());
-    const move = openDialog();
+    const publish = openDialog();
     act(() => setViewport("tablet-portrait"));
-    expect(openDialog()).toBe(move);
-    fireEvent.click(within(move!).getByRole("button", { name: "Avbryt" }));
+    expect(openDialog()).toBe(publish);
+    fireEvent.click(within(publish!).getByRole("button", { name: "Avbryt" }));
     await waitFor(() => expect(openDialog()).toBeNull());
 
     choose("Samrådsgruppen", "Ta bort");

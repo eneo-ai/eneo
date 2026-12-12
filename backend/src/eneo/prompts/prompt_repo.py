@@ -70,6 +70,18 @@ class PromptRepository:
             if (p := self._to_domain(row[0], row[1].is_selected)) is not None
         ]
 
+    async def get_parent_ids(self, prompt_id: UUID) -> tuple[list[UUID], list[UUID]]:
+        """The assistants and the apps the prompt is a version of."""
+        assistant_ids = await self.session.scalars(
+            sa.select(PromptsAssistants.assistant_id).where(
+                PromptsAssistants.prompt_id == prompt_id
+            )
+        )
+        app_ids = await self.session.scalars(
+            sa.select(AppsPrompts.app_id).where(AppsPrompts.prompt_id == prompt_id)
+        )
+        return list(assistant_ids), list(app_ids)
+
     async def get(self, id: UUID) -> Prompt | None:
         stmt = (
             sa.select(Prompts)

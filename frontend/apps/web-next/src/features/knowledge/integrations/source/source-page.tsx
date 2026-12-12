@@ -18,7 +18,7 @@ import type { IntegrationKnowledge } from "../../knowledge";
 import { IntegrationActions, WrapperActions } from "../actions";
 import { safeExternalUrl } from "../external-url";
 import { skippedDocumentsQueryOptions } from "../queries";
-import { buildSourceProblems, type SkippedDocuments } from "../source-problems";
+import { setupGuidance, buildSourceProblems, type SkippedDocuments } from "../source-problems";
 import { useWatchStates } from "../source-status";
 import {
   isSyncActive,
@@ -140,9 +140,9 @@ export function SourcePage({ source }: { source: IntegrationSource }) {
     })
   );
   const skippedLoaded = skippedQueries.every((query) => !query.isPending);
-  const problems = skippedLoaded ? buildSourceProblems(source.items, skippedByItem, t) : null;
-  // Before the skipped lists arrive, the failures alone already give the blocking causes.
-  const problemCount = (problems ?? buildSourceProblems(source.items, {}, t)).causeCount;
+  // Sync failures are already on the source. Show them while the skipped-file details load.
+  const problems = buildSourceProblems(source.items, skippedByItem, t);
+  const problemCount = problems.causeCount;
   // Over the current items: a removed folder's list stays in the cache a while.
   const skippedTotal = skippedLoaded
     ? source.items.reduce((sum, item) => sum + (skippedByItem[item.id]?.total ?? 0), 0)
@@ -150,7 +150,7 @@ export function SourcePage({ source }: { source: IntegrationSource }) {
   useSourceAnnouncements(
     source.name,
     progressLoaded ? summary : null,
-    problems ? problemCount : null
+    skippedLoaded ? problemCount : null
   );
 
   const listHref = `/spaces/${routeId}/knowledge?tab=integrations`;
@@ -222,8 +222,8 @@ export function SourcePage({ source }: { source: IntegrationSource }) {
   const failureTitle =
     summary.failedItems.length === 0
       ? null
-      : summary.credentialsFailed
-        ? t("integration_source_stopped_sign_in_title")
+      : summary.setupIssue
+        ? t(setupGuidance[summary.setupIssue].title)
         : summary.failedItems.length === 1
           ? t("integration_source_failed_one")
           : t("integration_source_failed_other", { count: summary.failedItems.length });
@@ -280,8 +280,8 @@ export function SourcePage({ source }: { source: IntegrationSource }) {
             status="error"
             title={failureTitle}
             description={
-              summary.credentialsFailed
-                ? t("integration_source_stopped_sign_in_description")
+              summary.setupIssue
+                ? t(setupGuidance[summary.setupIssue].description)
                 : t("integration_source_failed_description")
             }
             collapsible={false}
@@ -420,6 +420,7 @@ export function SourcePage({ source }: { source: IntegrationSource }) {
             ) : tab === "problems" ? (
               <ProblemsView
                 problems={problems}
+                loadingSkipped={!skippedLoaded}
                 isAdmin={can("admin")}
                 adminIntegrationsUrl={adminIntegrationsUrl}
                 folderLink={folderLink}

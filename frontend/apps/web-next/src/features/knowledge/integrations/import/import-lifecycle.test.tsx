@@ -63,7 +63,6 @@ function showTab() {
 }
 async function openImport() {
   fireEvent.click(await screen.findByRole("button", { name: "Importera kunskap" }));
-  fireEvent.click(screen.getByRole("button", { name: "Fortsätt" }));
 }
 async function selectWholeSite() {
   fireEvent.click(await screen.findByRole("button", { name: "Intranätet" }));
@@ -85,8 +84,8 @@ it("keeps the pending SharePoint request across the tab's close, reopen and sele
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stäng" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await openImport();
+  fireEvent.click(await screen.findByRole("button", { name: "Intranätet" }));
   fireEvent.click(screen.getByRole("button", { name: "Tillbaka" }));
-  fireEvent.click(screen.getByRole("button", { name: "Fortsätt" }));
   await selectWholeSite();
   fireEvent.change(screen.getByRole("textbox", { name: "Importnamn för Intranätet" }), {
     target: { value: "Ny draft" }

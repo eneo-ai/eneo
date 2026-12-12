@@ -463,11 +463,8 @@
   "open_app_editor_after_creation": "Öppna appredigerare efter skapande",
   "completion_models_warning_app": "Denna yta har för närvarande inga completion-modeller aktiverade. Aktivera minst en completion-modell för att kunna skapa en app.",
   "transcription_models_warning_app": "Denna yta har för närvarande inga transkriptionsmodeller aktiverade. Aktivera minst en transkriptionsmodell för att kunna skapa en app.",
-  "move": "Flytta",
   "delete_assistant": "Radera assistent",
   "confirm_delete_assistant": "Är du säker på att du vill radera denna assistent? Denna åtgärd kan inte ångras.",
-  "move_assistant": "Flytta assistent",
-  "move_assistant_knowledge_hint": "Kunskap från den här ytan följer inte med assistenten. I den nya ytan använder den bara kunskap som finns där.",
   "destination": "Destination",
   "moving": "Flyttar...",
   "could_not_delete_collection": "Kunde inte radera samling.",
@@ -5701,7 +5698,7 @@
   "document_template_choice_none_available": "Organisationen har inga egna mallar ännu.",
   "document_template_status": "Dokumentmall: {name}",
   "document_template_status_default": "Dokumentmall: {name} (organisationens standard)",
-  "document_template_choice_help": "Word- och PDF-filer som assistenten skapar följer mallen. En Word-mall som bifogas i chatten går alltid före.",
+  "document_template_choice_help": "Word- och PDF-filer som assistenten skapar följer mallen. En Word-fil som en användare bifogar i en konversation ersätter inte mallen. En mall bland assistentens egna bilagor används när instruktionen ber om det.",
   "document_template_could_not_save": "Mallen kunde inte sparas",
   "document_template_could_not_delete": "Mallen kunde inte tas bort",
   "document_template_could_not_download": "Mallen kunde inte laddas ner",
@@ -5939,5 +5936,11 @@
   "group_chat_deprecation_title": "Det finns ett nyare sätt: assistenter med specialister",
   "group_chat_deprecation_body": "En assistent kan nu ta hjälp av andra assistenter som specialister och skriva ett samlat svar. Gruppchattar fungerar som tidigare, men får inga nya funktioner.",
   "group_chat_deprecation_link": "Läs om specialister",
-  "group_chat_deprecation_line": "Gruppchattar ersätts av assistenter med specialister."
+  "group_chat_deprecation_line": "Gruppchattar ersätts av assistenter med specialister.",
+  "model_reasoning_levels_own": "Egna resonemangsnivåer",
+  "model_reasoning_levels_auto": "Eneo erbjuder de nivåer som är kända för modellen, annars Låg, Medel och Hög.",
+  "model_reasoning_levels_auto_now": "Eneo erbjuder de nivåer som är kända för modellen. Nu: {levels}.",
+  "model_reasoning_levels_label": "Nivåer som modellen tar emot",
+  "model_reasoning_levels_hint": "Nivån skickas till modellen med ordet vid varje namn, som reasoning_effort.",
+  "model_reasoning_levels_none": "Ingen nivå vald: användare får ingen nivåväljare för modellen."
 }
