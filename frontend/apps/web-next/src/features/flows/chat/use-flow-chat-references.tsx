@@ -10,6 +10,7 @@ import type { FlowPublic } from "../editor/step-types";
 import { stepLabel } from "../flow-labels";
 import { referenceComponents, referenceRemarkPlugins } from "./answer-references";
 import { ReferencePill, ReferencePillButton, referenceLabel } from "./reference-pill";
+import { referencePlainText } from "./reference-text";
 import {
   RUN_CHOICES,
   referenceChoices,
@@ -147,12 +148,13 @@ export function useFlowChatReferences(flow: Flow): {
     () => ({
       triggers,
       tokens,
+      plainText: (text) => referencePlainText(text, flow, t),
       remarkPlugins: referenceRemarkPlugins,
       components: referenceComponents,
       headerActions,
       onComposer: setComposer
     }),
-    [triggers, tokens, headerActions]
+    [triggers, tokens, headerActions, flow, t]
   );
   return { references, composer };
 }

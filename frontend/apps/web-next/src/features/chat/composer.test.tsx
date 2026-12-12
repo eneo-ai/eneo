@@ -172,6 +172,23 @@ describe("Composer", () => {
     expect(onSubmit).toHaveBeenCalledTimes(2);
   });
 
+  it("uses the browser's line break at the caret in the reference input", () => {
+    const onSubmit = vi.fn();
+    renderComposer({ onSubmit, initial: "Rad 1", inputRef: createRef<ComposerHandle>() });
+    const insert = vi.fn(() => true);
+    // jsdom has no editing commands. A browser keeps the caret and undo stack.
+    Object.defineProperty(document, "execCommand", { configurable: true, value: insert });
+    try {
+      const field = screen.getByRole("textbox");
+      field.focus();
+      fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+      expect(insert).toHaveBeenCalledWith("insertLineBreak", false, undefined);
+      expect(onSubmit).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, "execCommand");
+    }
+  });
+
   it.each([false, true])(
     "does not send a word being composed with an input method (references: %s)",
     (references) => {
@@ -305,15 +322,13 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("shows the knowledge and attach pills and the data-sovereignty note", () => {
+  it("keeps the source reminder without making a claim about processing location", () => {
     renderComposer();
     expect(screen.getByRole("button", { name: /Kunskap: Upphandling/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bifoga filer" })).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Data behandlas inom er infrastruktur. Kontrollera viktiga uppgifter mot källorna."
-      )
-    ).toBeTruthy();
+    const note = screen.getByText("Kontrollera viktiga uppgifter mot källorna.");
+    expect(note.querySelector("svg")).toBeNull();
+    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
   });
 
   it("counts a pill put in from outside as content: placeholder gone, Send enabled", () => {
@@ -335,7 +350,7 @@ describe("Composer", () => {
 
   it("hides the note before the first answer but keeps its room, so the docked field stays put", () => {
     renderComposer({ beforeAnswer: true });
-    const note = screen.getByText(/Data behandlas inom er infrastruktur/);
+    const note = screen.getByText("Kontrollera viktiga uppgifter mot källorna.");
     expect(note.className).toContain("invisible");
     expect(note.getAttribute("aria-hidden")).toBe("true");
   });

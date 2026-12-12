@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import {
   questionAnswer,
-  questionAnsweredBy,
+  questionAskedBy,
   questionOf,
   questionToAnswer,
   type AskedQuestion
@@ -100,11 +100,11 @@ describe("questionToAnswer", () => {
     expect(questionToAnswer(messages, true)).toBeNull();
   });
 
-  it("is answered by any message sent after it", () => {
-    const messages = [user("q1", "Skriv en PM"), answerWithQuestion, user("q2", "Nämnden")];
+  it("keeps the original question on the assistant turn after a change of topic", () => {
+    const messages = [user("q1", "Skriv en PM"), answerWithQuestion, user("q2", "Vi byter ämne.")];
     expect(questionToAnswer(messages, false)).toBeNull();
-    expect(questionAnsweredBy(messages, 2)?.question).toBe("Vem ska läsa PM:et?");
-    expect(questionAnsweredBy(messages, 0)).toBeNull();
+    expect(questionAskedBy(answerWithQuestion)?.question).toBe("Vem ska läsa PM:et?");
+    expect(questionAskedBy(user("q2", "Vi byter ämne."))).toBeNull();
   });
 });
 

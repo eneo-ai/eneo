@@ -854,8 +854,23 @@ The draft API under `/api/v1/flows/` covers:
 A person can edit a draft from an ordinary assistant chat bound to the flow.
 The chat's loopback flow tools read the definition and change it through the
 same editor update, validation, permissions, classification and audit as the
-editor. The chat requires a user principal and edit mode in the editor; it is
-not a service-key authoring surface.
+editor. You need a user account with edit access. Use **Fråga** for advice
+and **Redigera** to change a draft. A published flow opens in **Fråga** even
+if you were editing before publication. After a concurrent save, the assistant
+may need to read the flow again before continuing.
+
+**Answer a question.** Select an option, add details in your own words if
+needed, then choose **Svara**. You can change your selection or use **Rensa
+val** to keep just your text. Pressing Enter in the answer field also sends it.
+Your answer leaves any text and attachments in the main message box in place.
+You can use that box to change the subject.
+
+**Describe the result.** For example, ask for a single list of decisions
+from up to two documents in one upload field. Specify one item per decision
+and which fields must be present. If an owner can be unknown, ask for a
+required owner field that accepts `null`. The file limit applies to the
+upload field, independently of the number of items in the result. A lower
+limit set for runs still applies. Check the saved step before publishing.
 
 **Suggestions.** The chat reads the same suggestions as the editor
 (`read_flow_suggestions`) when asked to make a flow simpler or cheaper, applies

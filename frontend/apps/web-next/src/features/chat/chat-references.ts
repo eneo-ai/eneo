@@ -18,6 +18,8 @@ export type ChatReferences = {
   triggers: ChatComposerTrigger[];
   /** The references a sent text holds, as tokens drawn in its place. */
   tokens: (text: string) => ChatComposerToken[];
+  /** Readable references in plain-text controls and announcements. */
+  plainText?: (text: string) => string;
   /** Turns an answer's references into links the components draw as pills. */
   remarkPlugins: NonNullable<MessageResponseProps["remarkPlugins"]>;
   components: NonNullable<MessageResponseProps["components"]>;

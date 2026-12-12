@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { deriveActivity, modelName, type ActivitySource } from "./activity";
 import type { ActivityTab } from "./activity-panel";
 import type { ChatReferences } from "./chat-references";
-import type { AskedQuestion } from "./questions";
+import { questionAskedBy } from "./questions";
 import type { DocumentDraft } from "./side-panel/document-draft";
 import { ActivityPill } from "./activity-pill";
 import { ConsultationTrace } from "./consultation-trace";
@@ -177,20 +177,17 @@ function QuestionQuote({
 
 /**
  * A question as sent: a filled bubble on the right, its files (`children`)
- * below. `caption` is the assistant's question this message answers, in
- * small print above the answer.
+ * below.
  */
 function Question({
   text: sent,
   conversationFiles,
   references,
-  caption = null,
   children
 }: {
   text: string;
   conversationFiles: readonly PreviewFile[];
   references?: ChatReferences;
-  caption?: string | null;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -205,7 +202,6 @@ function Question({
       {(text || quote) && (
         <ChatMessageBubble className="bg-ax-muted rounded-ax-page flex max-w-[min(100%,32.5rem)] flex-col gap-2 px-[15px] py-2.5 text-[14.5px] leading-normal">
           {quote && <QuestionQuote quote={quote} conversationFiles={conversationFiles} />}
-          {caption && <span className="text-ax-text-secondary text-xs">{caption}</span>}
           {/* Pasted text arrives as Markdown; a line break typed in a paragraph stays one.
               A page's references are drawn as pills in the text as it was typed. */}
           {references ? (
@@ -224,13 +220,11 @@ function Question({
 function UserMessage({
   message,
   conversationFiles,
-  references,
-  answersQuestion
+  references
 }: {
   message: EneoUIMessage;
   conversationFiles: readonly PreviewFile[];
   references?: ChatReferences;
-  answersQuestion?: AskedQuestion | null;
 }) {
   const files = message.metadata?.files ?? [];
   return (
@@ -238,7 +232,6 @@ function UserMessage({
       text={messageText(message)}
       conversationFiles={conversationFiles}
       references={references}
-      caption={answersQuestion?.question ?? null}
     >
       {files.length > 0 && <MessageFiles files={files} />}
     </Question>
@@ -642,7 +635,8 @@ function AssistantMessage({
   documents,
   draft,
   references,
-  toolCards
+  toolCards,
+  showQuestion
 }: {
   message: EneoUIMessage;
   assistant: AssistantIdentity;
@@ -660,7 +654,9 @@ function AssistantMessage({
   draft: DocumentDraft | null;
   references?: ChatReferences;
   toolCards?: ToolCards;
+  showQuestion: boolean;
 }) {
+  const question = showQuestion ? questionAskedBy(message)?.question : null;
   // Only a document link's click reads the panel; its document lines follow it themselves.
   const panel = useSidePanelStore();
   const text = messageText(message);
@@ -784,6 +780,11 @@ function AssistantMessage({
           }
           return null;
         })}
+        {question && (
+          <p className="text-ax-text m-0 text-sm font-medium">
+            {references?.plainText?.(question) ?? question}
+          </p>
+        )}
         <McpImageStrip references={mcpReferences} />
         <ConsultationTrace
           parts={message.parts}
@@ -843,7 +844,7 @@ export function ChatMessage({
   draft = null,
   references,
   toolCards,
-  answersQuestion = null
+  showQuestion = false
 }: {
   message: EneoUIMessage;
   assistant: AssistantIdentity;
@@ -874,8 +875,8 @@ export function ChatMessage({
   references?: ChatReferences;
   /** A page's own card for a tool call of an answer (the flow chat's run card), drawn above the text. */
   toolCards?: ToolCards;
-  /** The assistant's question this message answers, shown above the answer. */
-  answersQuestion?: AskedQuestion | null;
+  /** A past question belongs to its assistant turn, regardless of what came next. */
+  showQuestion?: boolean;
 }) {
   if (message.role === "user") {
     return (
@@ -883,7 +884,6 @@ export function ChatMessage({
         message={message}
         conversationFiles={conversationFiles}
         references={references}
-        answersQuestion={answersQuestion}
       />
     );
   }
@@ -905,6 +905,7 @@ export function ChatMessage({
       draft={draft}
       references={references}
       toolCards={toolCards}
+      showQuestion={showQuestion}
     />
   );
 }

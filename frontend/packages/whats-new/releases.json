@@ -176,6 +176,32 @@
           }
         },
         {
+          "id": "flow-chat-structured-results",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Specify how your flow should return a list",
+            "sv": "Ange hur flödet ska lämna en lista"
+          },
+          "body": {
+            "en": "In the new web app, you can ask the flow assistant for a single list of decisions from several documents. Tell it how many files to accept and which fields each decision needs.",
+            "sv": "I den nya webbappen kan du be flödesassistenten samla beslut från flera dokument i en lista. Ange hur många filer du vill kunna lägga till och vilka uppgifter varje beslut ska innehålla."
+          }
+        },
+        {
+          "id": "chat-review-answer",
+          "type": "improved",
+          "area": "chat",
+          "title": {
+            "en": "Review your choice before sending it",
+            "sv": "Ändra ditt val innan du svarar"
+          },
+          "body": {
+            "en": "When the assistant offers choices in the new web app, you can change your selection and add details before you select Answer. Clear selection keeps your own text.",
+            "sv": "När assistenten ger dig svarsalternativ i den nya webbappen kan du ändra ditt val och lägga till en kommentar innan du trycker på Svara. Med Rensa val behåller du det du skrivit själv."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",

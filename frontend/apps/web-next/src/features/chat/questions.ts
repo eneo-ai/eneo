@@ -58,7 +58,7 @@ export function questionOf(call: ToolCallRecord): AskedQuestion | null {
 }
 
 /** The question an answer ends with, when it does. */
-function questionAskedBy(message: EneoUIMessage): OpenQuestion | null {
+export function questionAskedBy(message: EneoUIMessage): OpenQuestion | null {
   if (message.role !== "assistant") return null;
   for (const call of messageToolCalls(message).reverse()) {
     const question = questionOf(call);
@@ -68,22 +68,13 @@ function questionAskedBy(message: EneoUIMessage): OpenQuestion | null {
 }
 
 /**
- * The question the person has not answered yet: the one the last answer
- * ends with, once the answer is complete. A message sent after it (any
- * message: the pick, or free text) is the answer, so it is open no more.
+ * Only a completed question on the latest turn gets an interactive card.
+ * The next message may change the subject. It does not imply an answer.
  */
 export function questionToAnswer(messages: EneoUIMessage[], busy: boolean): OpenQuestion | null {
   if (busy) return null;
   const last = messages.at(-1);
   return last ? questionAskedBy(last) : null;
-}
-
-/** The question the message at `index` answers: the one the answer before it ends with. */
-export function questionAnsweredBy(messages: EneoUIMessage[], index: number): AskedQuestion | null {
-  const message = messages[index];
-  const before = messages[index - 1];
-  if (!message || message.role !== "user" || !before) return null;
-  return questionAskedBy(before);
 }
 
 /**

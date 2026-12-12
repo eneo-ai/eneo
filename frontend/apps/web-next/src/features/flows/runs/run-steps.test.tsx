@@ -28,6 +28,15 @@ describe("RunSteps", () => {
     expect(within(card).getByText(/1\s500 token \(1\s200 in, 300 ut\)/)).toBeTruthy();
   });
 
+  it("keeps a missing count distinct from a measured zero", () => {
+    const steps = runStepViews(
+      makeRunGraph([{ order: 1, label: "Sammanfatta", status: "completed" }]),
+      [makeRunStep(1, { num_tokens_input: null, num_tokens_output: 75 })]
+    );
+    renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+    expect(screen.getByText(/75 token \(– in, 75 ut\) \(ofullständigt\)/)).toBeTruthy();
+  });
+
   it("says when a step that ran has no recorded token usage", () => {
     const steps = runStepViews(
       makeRunGraph([
@@ -51,39 +60,44 @@ describe("RunSteps", () => {
     );
     renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
     const first = screen.getByRole("article", { name: "Steg 1: Sammanfatta" });
-    expect(
-      within(first).getByText(new RegExp(messages.flow_run_token_usage_not_recorded))
-    ).toBeTruthy();
+    expect(within(first).getByText(new RegExp(messages.flow_run_step_tokens_missing))).toBeTruthy();
     const second = screen.getByRole("article", { name: "Steg 2: Skriv svar" });
     expect(
-      within(second).queryByText(new RegExp(messages.flow_run_token_usage_not_recorded))
+      within(second).queryByText(new RegExp(messages.flow_run_step_tokens_missing))
     ).toBeNull();
   });
 
-  it("counts no tokens for a step that used none, and still says when none were recorded", () => {
-    const steps = runStepViews(
-      makeRunGraph([
-        { order: 1, label: "Transkribera", status: "completed" },
-        { order: 2, label: "Sammanfatta", status: "completed" }
-      ]),
-      [
-        makeRunStep(1, { num_tokens_input: 0, num_tokens_output: 0 }),
-        makeRunStep(2, {
-          num_tokens_input: null,
-          num_tokens_output: null,
-          effective_prompt: "Sammanfatta."
-        })
-      ]
-    );
-    renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
-    const first = screen.getByRole("article", { name: "Steg 1: Transkribera" });
-    expect(within(first).getByText("Tog 28 s")).toBeTruthy();
-    expect(first.textContent).not.toMatch(/token/);
-    const second = screen.getByRole("article", { name: "Steg 2: Sammanfatta" });
-    expect(
-      within(second).getByText(new RegExp(messages.flow_run_token_usage_not_recorded))
-    ).toBeTruthy();
-  });
+  it.each([null, 0])(
+    "shows no usage for a non-model step (output %s), but flags an unmetered model step",
+    (output) => {
+      const steps = runStepViews(
+        makeRunGraph([
+          { order: 1, label: "Transkribera", status: "completed" },
+          { order: 2, label: "Sammanfatta", status: "completed" }
+        ]),
+        [
+          makeRunStep(1, {
+            num_tokens_input: 0,
+            num_tokens_output: output,
+            effective_prompt: null
+          }),
+          makeRunStep(2, {
+            num_tokens_input: null,
+            num_tokens_output: null,
+            effective_prompt: "Sammanfatta."
+          })
+        ]
+      );
+      renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+      const first = screen.getByRole("article", { name: "Steg 1: Transkribera" });
+      expect(within(first).getByText("Tog 28 s")).toBeTruthy();
+      expect(first.textContent).not.toMatch(/token/);
+      const second = screen.getByRole("article", { name: "Steg 2: Sammanfatta" });
+      expect(
+        within(second).getByText(new RegExp(messages.flow_run_step_tokens_missing))
+      ).toBeTruthy();
+    }
+  );
 
   it("says what a running step does and which step is next in turn", async () => {
     const running = runStepViews(

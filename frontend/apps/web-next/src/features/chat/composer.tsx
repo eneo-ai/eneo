@@ -18,7 +18,6 @@ import {
   Folder,
   Globe,
   Plus,
-  ShieldCheck,
   Square,
   TextQuote,
   TriangleAlert,
@@ -66,6 +65,12 @@ export type ComposerHandle = {
   /** Puts a token (a pill) at the caret, as a menu pick does. */
   insertToken: (token: ChatComposerToken) => void;
 };
+
+// Keep the edit in the browser's undo history in both types of field.
+function insertAtSelection(command: "insertText" | "insertLineBreak", text?: string) {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- no replacement keeps undo
+  return document.execCommand?.(command, false, text);
+}
 
 /**
  * The composer's text field. A real <textarea> (e2e and assistive tech rely
@@ -163,10 +168,7 @@ function ComposerTextarea({
     if (markdown === null) return;
     event.preventDefault();
     const field = event.currentTarget;
-    // execCommand is the one way to insert text that the field's own undo
-    // takes back; where an engine lacks it the text is set directly.
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- no replacement keeps undo
-    if (!document.execCommand?.("insertText", false, markdown)) {
+    if (!insertAtSelection("insertText", markdown)) {
       field.setRangeText(markdown, field.selectionStart, field.selectionEnd, "end");
       composer?.onChange(field.value);
     }
@@ -330,7 +332,9 @@ function ComposerInput({
       event.preventDefault();
       if (event.metaKey || event.ctrlKey || (returnSends && !event.shiftKey)) {
         onSend();
-      } else {
+      } else if (!insertAtSelection("insertLineBreak")) {
+        // Prefer the browser's line break: typing after an isolated newline
+        // text node from Astryx can put the next word on the previous line.
         handle.current?.insertText("\n");
         root.current
           ?.querySelector("[contenteditable]")
@@ -774,13 +778,9 @@ export function Composer({
       {variant === "start" ? null : (
         <p
           aria-hidden={beforeAnswer || undefined}
-          className={cn(
-            "text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs",
-            beforeAnswer && "invisible"
-          )}
+          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
         >
-          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
-          {t("chat_sovereignty_hint_full")}
+          {t("chat_check_sources_hint")}
         </p>
       )}
     </div>

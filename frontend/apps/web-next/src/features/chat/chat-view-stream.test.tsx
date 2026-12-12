@@ -17,6 +17,7 @@ import { awaitPartnerUpdates, queuePartnerUpdate } from "./partner-updates";
 
 const spies = vi.hoisted(() => ({
   announce: vi.fn(),
+  overLimit: false,
   sent: [] as { text: string; body: unknown }[],
   mode: "fail" as
     | "fail"
@@ -199,6 +200,9 @@ vi.mock("@/lib/api/browser", () => ({
   browserApi: {
     GET: vi.fn(async () => ({ data: undefined, response: new Response() })),
     POST: vi.fn(async (path: string, init: { params?: { path?: { session_id?: string } } }) => {
+      if (path === "/api/v1/conversations/preflight" && spies.overLimit) {
+        return { data: { input_tokens: 2000, max_input_tokens: 1000 }, response: new Response() };
+      }
       if (path === "/api/v1/files/") {
         const uploaded = (upload: { id: string; name: string }) => ({
           data: { ...upload, mimetype: "application/pdf", size: 2048 },
@@ -231,6 +235,7 @@ vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 afterEach(() => {
   cleanup();
   spies.announce.mockReset();
+  spies.overLimit = false;
   spies.sent.length = 0;
   spies.titled.length = 0;
   spies.rated.length = 0;
@@ -328,10 +333,12 @@ describe("ChatView with a question to answer", () => {
     expect(screen.getByRole("heading", { name: "Vem ska läsa PM:et?" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    expect(spies.sent).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
 
     await waitFor(() => expect(spies.sent[0]?.text).toBe("Nämnden"));
     expect(spies.sent[0]?.body).toMatchObject({ allow_questions: true });
-    // Answered: the prompt is gone and the answer carries the question.
+    // The prompt is gone. The question stays in the conversation.
     await waitFor(() =>
       expect(screen.queryByRole("heading", { name: "Vem ska läsa PM:et?" })).toBeNull()
     );
@@ -339,6 +346,79 @@ describe("ChatView with a question to answer", () => {
     expect(within(log).getByText("Vem ska läsa PM:et?")).toBeTruthy();
     expect(await within(log).findByText("Gränsen är 700 000 kr.")).toBeTruthy();
   });
+
+  it("keeps a previous question on the assistant turn after a saved change of topic", () => {
+    const change: EneoUIMessage = {
+      id: "q2",
+      role: "user",
+      parts: [{ type: "text", text: "Vi byter ämne." }]
+    };
+    renderInApp(<Harness initialMessages={[...askedForRecipient, change]} />);
+    const log = screen.getByRole("log", { name: "Konversation" });
+    const question = within(log).getByText("Vem ska läsa PM:et?");
+    const next = within(log).getAllByText("Ditt meddelande").at(-1)!;
+    expect(question.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it.each(["answer", "fail"] as const)(
+    "keeps the draft and file separate from a card answer and its retry (%s)",
+    async (mode) => {
+      spies.mode = mode;
+      spies.overLimit = mode === "fail";
+      vi.stubGlobal(
+        "URL",
+        Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
+      );
+      const appContext = testAppContext({
+        limits: {
+          attachments: {
+            formats: [
+              { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
+            ]
+          }
+        }
+      });
+      const { container } = renderInApp(<Harness initialMessages={askedForRecipient} />, {
+        appContext
+      });
+      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      const file = new File(["%PDF"], "Policy.pdf", { type: "application/pdf" });
+      const field = screen.getByRole("textbox", { name: /^Fråga / });
+      fireEvent.change(field, { target: { value: "En ny fråga" } });
+      fireEvent.change(input, { target: { files: [file] } });
+      const attachments = await screen.findByRole("list", { name: "1 bilaga bifogad" });
+      await waitFor(() => expect(within(attachments).queryByText("Laddar upp…")).toBeNull());
+      if (mode === "fail") {
+        await screen.findByText(/Estimatet överskrider/);
+        fireEvent.change(screen.getByRole("textbox", { name: "Eget svar eller tillägg" }), {
+          target: { value: "Ett tillägg" }
+        });
+      }
+      fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+      if (mode === "fail") {
+        await screen.findByRole("button", { name: "Försök igen" });
+        expect(screen.getByDisplayValue("En ny fråga")).toBeTruthy();
+        expect(screen.getByDisplayValue("Ett tillägg")).toBeTruthy();
+        expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Ta bort Policy.pdf" })).toBeTruthy();
+        spies.mode = "answer";
+        // The rejected request returns its action to the editable form.
+        const card = screen.getByRole("region", { name: "Vem ska läsa PM:et?" });
+        fireEvent.click(within(card).getByRole("button", { name: "Försök igen" }));
+      }
+      await screen.findByText("Gränsen är 700 000 kr.");
+      expect(spies.sent).toHaveLength(mode === "fail" ? 2 : 1);
+      for (const sent of spies.sent)
+        expect(sent).toMatchObject({
+          text: mode === "fail" ? "Nämnden. Ett tillägg" : "Nämnden",
+          body: { files: [] }
+        });
+      expect(screen.getByDisplayValue("En ny fråga")).toBe(document.activeElement);
+      expect(screen.getByRole("button", { name: "Ta bort Policy.pdf" })).toBeTruthy();
+    }
+  );
 });
 
 describe("ChatView streaming an answer", () => {
