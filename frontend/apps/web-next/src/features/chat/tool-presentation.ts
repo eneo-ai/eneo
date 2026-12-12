@@ -286,6 +286,14 @@ export function skillName(part: ToolLike): string {
   return metadata(part).title ?? humanizeToolName(part.toolName);
 }
 
+/** Use the editor's terms for the built-in suggestion request only. */
+export function suggestionRunsLabel(part: ToolLike, t: Translate): string | null {
+  const { ownServer, serverName } = metadata(part);
+  return ownServer && serverName === "flows" && part.toolName === "read_flow_suggestions"
+    ? t("flow_suggestions_runs_measure")
+    : null;
+}
+
 /** Human-facing names for Eneo tools and capability calls; external MCP titles stay intact. */
 export function toolPresentation(part: ToolLike, t: Translate, done: boolean) {
   const { serverName, title, purpose, ownServer, bundled } = metadata(part);

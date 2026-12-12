@@ -17,6 +17,7 @@ import { callTimingKey, type TurnDurations } from "./activity-timings";
 import { formatSeconds } from "./format";
 import {
   fileIdFromUrl,
+  suggestionRunsLabel,
   toolPresentation,
   toolTarget,
   type AttachedFile
@@ -49,8 +50,7 @@ const CALL_ICON: Record<StepStatus, { icon: LucideIcon; className: string; spin?
   stopped: { icon: Square, className: "text-ax-text-secondary" }
 };
 
-function CallStatusIcon({ status }: { status: StepStatus }) {
-  const t = useTranslations();
+function CallStatusIcon({ status, label }: { status: StepStatus; label?: string }) {
   const { icon: Icon, className, spin } = CALL_ICON[status];
   return (
     <span className="flex size-4 items-center justify-center">
@@ -59,9 +59,18 @@ function CallStatusIcon({ status }: { status: StepStatus }) {
         className={cn("size-3.5", className, spin && "animate-spin")}
         strokeWidth={2.2}
       />
-      <span className="sr-only">{t(STATUS_KEY[status])}</span>
+      {label && <span className="sr-only">{label}</span>}
     </span>
   );
+}
+
+// Both the stream and saved calls can carry a status code instead of an explanation.
+function callError(part: ToolPart, t: ReturnType<typeof useTranslations>) {
+  if (part.state !== "output-error") return undefined;
+  if (part.errorText === "denied") return t("chat_step_status_denied");
+  if (part.errorText === "timeout_denied") return t("chat_tool_approval_timed_out");
+  if (!part.errorText || part.errorText === "failed") return t("chat_step_status_error");
+  return part.errorText;
 }
 
 function callArguments(part: ToolPart): Record<string, unknown> {
@@ -85,6 +94,10 @@ function CallArguments({ part, files }: { part: ToolPart; files: AttachedFile[] 
   const fileId = fileIdFromUrl(args.url);
   const file = fileId ? files.find((item) => item.id === fileId) : undefined;
   const rows = entries.map(([key, value]) => {
+    if (key === "include_runs" && typeof value === "boolean") {
+      const label = suggestionRunsLabel(part, t);
+      if (label) return { key, label, value: t(value ? "yes" : "no") };
+    }
     if (key === "url" && file) {
       return { key, label: t("chat_tool_argument_file"), value: file.name };
     }
@@ -108,7 +121,7 @@ function CallArguments({ part, files }: { part: ToolPart; files: AttachedFile[] 
       <p className="text-ax-text-secondary text-[11px] font-semibold">{t("chat_tool_arguments")}</p>
       {/* The panel's small type: the list's own labels are sized for a page. */}
       <div className="text-[12px] [&_.astryx-metadata-list-item]:text-[12px] [&_.astryx-metadata-list-item_*]:text-[12px]">
-        <MetadataList label={{ position: "start", width: 64 }}>
+        <MetadataList label={{ position: "top" }}>
           {rows.map((row) => (
             <MetadataListItem key={row.key} label={row.label}>
               <span className="text-[12px] break-words whitespace-pre-wrap">{row.value}</span>
@@ -166,7 +179,7 @@ function CallResult({
       return response.result ?? null;
     }
   });
-  const errorText = part.state === "output-error" ? part.errorText : undefined;
+  const errorText = callError(part, t);
   if (loadable && !stored && !errorText) {
     return (
       <p className="text-ax-text-secondary text-[12.5px]">{t("chat_tool_result_after_answer")}</p>
@@ -257,16 +270,15 @@ export function ToolCallList({
         onChange={(value) => setOpen(Array.isArray(value) ? value : [value])}
       >
         {presented.map(({ call, presentation, target }) => {
+          const status = t(STATUS_KEY[call.status]);
           const problem =
             call.status === "error"
-              ? (call.part.errorText ?? t("chat_step_status_error"))
+              ? (callError(call.part, t) ?? status)
               : call.status === "denied" || call.status === "stopped"
-                ? t(STATUS_KEY[call.status])
+                ? status
                 : null;
-          const description = [
-            sharedServer ? null : presentation.server,
-            call.status === "previous-attempt" ? t(STATUS_KEY[call.status]) : (problem ?? target)
-          ]
+          const detail = call.status === "previous-attempt" ? status : (problem ?? target);
+          const description = [sharedServer ? null : presentation.server, detail]
             .filter(Boolean)
             .join(" · ");
           const duration = durations?.stepMs[callTimingKey(call.part.toolCallId)];
@@ -280,7 +292,12 @@ export function ToolCallList({
                   as="span"
                   density="compact"
                   align="start"
-                  startContent={<CallStatusIcon status={call.status} />}
+                  startContent={
+                    <CallStatusIcon
+                      status={call.status}
+                      label={detail === status ? undefined : status}
+                    />
+                  }
                   label={<span className="text-[13px]">{presentation.label}</span>}
                   description={
                     description ? (

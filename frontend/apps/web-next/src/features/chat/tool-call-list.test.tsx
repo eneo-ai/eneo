@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recordedToolPart } from "@/lib/chat/map-session";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import { renderInApp, testQueryClient } from "@/test/render";
 import type { ToolCall } from "./activity";
@@ -113,9 +114,74 @@ describe("ToolCallList", () => {
     expect(api.GET).toHaveBeenCalledTimes(4);
   });
 
+  it.each([false, true])("names a failed suggestion read once (stored: %s)", async (stored) => {
+    const tool = {
+      server_name: "flows",
+      is_internal: true,
+      tool_name: "read_flow_suggestions",
+      arguments: { include_runs: true },
+      result_status: "failed"
+    };
+    const part: ToolCall["part"] = stored
+      ? recordedToolPart(tool, "call-3")
+      : {
+          type: "dynamic-tool",
+          toolCallId: "call-3",
+          resultProviderMetadata: { eneo: { server_name: "flows", is_internal: true } },
+          state: "output-error",
+          toolName: tool.tool_name,
+          input: tool.arguments,
+          errorText: "failed"
+        };
+    api.GET.mockResolvedValue({ ...found(), data: { result: null } });
+    renderInApp(list(stored, [{ ...failed, part }]));
+    const row = screen.getByRole("button", {
+      name: "Läser förslagen och räknar med de senaste körningarna Misslyckades"
+    });
+    fireEvent.click(row);
+    await waitFor(() => expect(screen.getAllByText("Misslyckades")).toHaveLength(2));
+    expect(screen.queryByText("failed")).toBeNull();
+    expect(screen.getByText("Räkna med de senaste körningarna")).toBeTruthy();
+    expect(screen.getByText("Ja")).toBeTruthy();
+    expect(api.GET).toHaveBeenCalledTimes(stored ? 1 : 0);
+  });
+
+  it("keeps an external tool's argument names even when the names match", () => {
+    const part = recordedToolPart(
+      {
+        server_name: "flows",
+        is_internal: false,
+        tool_name: "read_flow_suggestions",
+        arguments: { include_runs: true },
+        result_status: "failed"
+      },
+      "external"
+    );
+    renderInApp(list(false, [{ ...failed, part }]));
+    fireEvent.click(screen.getByRole("button", { name: /Misslyckades/ }));
+    expect(screen.getByText("include_runs")).toBeTruthy();
+    expect(screen.getByText("true")).toBeTruthy();
+  });
+
+  it.each([
+    ["denied", "Nekad"],
+    ["timeout_denied", "Avvisad, tiden gick ut"]
+  ])("explains %s when the row opens", (errorText, explanation) => {
+    const part = recordedToolPart(
+      { server_name: "flows", tool_name: "publish_flow", result_status: errorText },
+      "call-4"
+    );
+    renderInApp(list(false, [{ ...failed, part, status: "denied" }]));
+    fireEvent.click(screen.getByRole("button", { name: "Publicerar flödet Nekad" }));
+    expect(screen.getByText(explanation, { selector: "p" })).toBeTruthy();
+    expect(api.GET).not.toHaveBeenCalled();
+  });
+
   it("shows a failed call's error while the answer is written, without asking", async () => {
     renderInApp(list(false, [failed]));
-    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Misslyckades Läser flödet Flödet finns inte." })
+    );
     expect(screen.getAllByText("Flödet finns inte.")).toHaveLength(2);
     expect(screen.queryByText("Resultatet visas när svaret är klart.")).toBeNull();
     await settle();

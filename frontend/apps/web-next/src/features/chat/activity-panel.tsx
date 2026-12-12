@@ -1,3 +1,4 @@
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useRef } from "react";
@@ -39,7 +40,7 @@ export type ActivityPanelProps = {
  * debug assistants, the Felsök tab with the saved turn's diagnostics. It is
  * an occupant of the chat's side panel (side-panel/side-panel.tsx), which
  * owns the aside, the sheet, the title and the close button. Focus moves to
- * the selected tab once per opened answer; a citation that targets a source
+ * the selected tab or panel once per answer. A citation that targets a source
  * focuses that source instead.
  */
 export function ActivityPanelBody({
@@ -55,6 +56,7 @@ export function ActivityPanelBody({
 }: ActivityPanelProps) {
   const t = useTranslations();
   const locale = useLocale();
+  const touch = useMediaQuery("(pointer: coarse)");
   const tabListRef = useRef<HTMLDivElement>(null);
   const focusedFor = useRef<string | null>(null);
   // A debug tab asked for without the right (or for an unsaved conversation)
@@ -66,7 +68,9 @@ export function ActivityPanelBody({
   const steps = activity.steps.length;
 
   // Focus moves once per opened answer (WCAG 2.4.3): to the source a citation
-  // asked for, else to the selected tab. In a modal sheet this runs before the
+  // asked for, else to the selected tab. On touch, focus the content to avoid
+  // showing Astryx's arrow-key tip over the tabs on a tap. Keyboard navigation
+  // into the tab list still works. In a modal sheet this runs before the
   // sheet's dialog opens, and nothing in a closed dialog takes focus; the
   // sheet opens in its own effect, later in the same task: focus right after.
   useEffect(() => {
@@ -78,10 +82,16 @@ export function ActivityPanelBody({
       if (focusedFor.current === key) return;
       focusedFor.current = key;
     }
+    const selected = tabListRef.current?.querySelector<HTMLElement>(
+      '[role="tab"][aria-selected="true"]'
+    );
+    const panelId = selected?.getAttribute("aria-controls");
     const target =
-      source === null
-        ? tabListRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-        : document.getElementById(sourceAnchorId(messageId, source + 1));
+      source !== null
+        ? document.getElementById(sourceAnchorId(messageId, source + 1))
+        : touch && panelId
+          ? document.getElementById(panelId)
+          : selected;
     if (!target) return;
     const focus = () => {
       target.focus();
@@ -89,7 +99,7 @@ export function ActivityPanelBody({
     };
     if (target.closest("dialog:not([open])")) queueMicrotask(focus);
     else focus();
-  }, [messageId, tab, focusSource, claimFocus]);
+  }, [messageId, tab, focusSource, claimFocus, touch]);
 
   return (
     <div id={ACTIVITY_PANEL_ID} className="flex min-h-0 flex-1 flex-col">

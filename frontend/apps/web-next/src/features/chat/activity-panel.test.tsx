@@ -246,6 +246,8 @@ describe("ActivityPanel", () => {
     const controlled = document.getElementById(pill.getAttribute("aria-controls") ?? "");
     expect(controlled).not.toBeNull();
     expect(sheet.contains(controlled)).toBe(true);
+    const steps = within(sheet).getByRole("tabpanel", { name: "Steg" });
+    await waitFor(() => expect(document.activeElement).toBe(steps));
     await expectNoAxeViolations(sheet);
   });
 
