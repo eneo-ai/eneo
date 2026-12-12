@@ -360,26 +360,19 @@ function FlowWorkspace({
     [flowId, queryClient, t]
   );
 
-  // One FlowReferences for the page: a pill in the chat or in the definition
-  // opens the same card, "Visa steget" brings the step's card into view and
-  // "Infoga i meddelandet" puts the reference in the chat's composer. On a
-  // phone, where one side shows at a time, each first shows its side.
-  const composer = useMemo<ComposerInsert | null>(() => {
+  // Reveal the field once per action, even for a request with several pills.
+  const showChat = useCallback(() => {
+    if (!beside) flushSync(() => setChatAt(searchParams));
+  }, [beside, searchParams, setChatAt]);
+  const composer = useMemo<Pick<ComposerInsert, "insertToken"> | null>(() => {
     if (!chatComposer) return null;
-    const showChat = () => {
-      if (!beside) flushSync(() => setChatAt(searchParams));
-    };
     return {
-      insertText: (text) => {
-        showChat();
-        chatComposer.insertText(text);
-      },
       insertToken: (token) => {
         showChat();
         chatComposer.insertToken(token);
       }
     };
-  }, [beside, chatComposer, searchParams, setChatAt]);
+  }, [chatComposer, showChat]);
   const showStep = useCallback(
     (stepId: string) => {
       if (!beside) flushSync(() => setChatAt(null));
@@ -388,13 +381,12 @@ function FlowWorkspace({
     [beside, setChatAt]
   );
 
-  /**
-   * Both suggestion shortcuts insert a prepared request into
-   * the chat's composer at the caret, steps as pills, the way "Infoga i
-   * meddelandet" puts a pill there. It is never sent, and the mode stays.
-   * Offered only while the composer is on the page.
-   */
-  const askChat = composer ? (text: string) => insertMessage(composer, text, flow) : undefined;
+  const askChat = chatComposer
+    ? (text: string) => {
+        showChat();
+        insertMessage(chatComposer, text, flow);
+      }
+    : undefined;
 
   const saved = (updated: FlowPublic) => {
     storeFlow(queryClient, updated);

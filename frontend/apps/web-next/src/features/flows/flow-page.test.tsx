@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
   // What went into the chat's composer, text and pills (by the value they send) in order.
   inserted: [] as string[],
   composer: {
+    startLineAtEnd: vi.fn(),
     insertText: (text: string) => state.inserted.push(text),
     insertToken: (token: { value: string }) => state.inserted.push(token.value)
   },
@@ -1416,6 +1417,7 @@ describe("FlowPage", () => {
     );
     expect(definition.className).toContain("max-lg:hidden");
     expect(chat.className).not.toContain("max-lg:hidden");
+    expect(state.composer.startLineAtEnd).toHaveBeenCalledTimes(1);
     // The chat was opened and the draft checked; nothing was sent, and the mode stayed.
     expect(posted().every((path) => OPENING_POSTS.includes(path))).toBe(true);
     expect(api.PATCH).not.toHaveBeenCalled();

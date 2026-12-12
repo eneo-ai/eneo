@@ -2,9 +2,13 @@ import type { ChatComposerToken, ChatComposerTrigger } from "@astryxdesign/core/
 import type { ReactNode } from "react";
 import type { MessageResponseProps } from "@/components/ai-elements/message";
 
-/** A way to put text or a token (a pill) into the composer's field, at the caret. */
+/** The composer's editing operations, shared by its toolbar and the page. */
 export type ComposerInsert = {
+  /** Start a full request after the draft, preserving any selection's contents. */
+  startLineAtEnd: () => void;
+  /** Puts text at the caret, as typed: a trigger character opens its menu. */
   insertText: (text: string) => void;
+  /** Puts a token (a pill) at the caret, as a menu pick does. */
   insertToken: (token: ChatComposerToken) => void;
 };
 

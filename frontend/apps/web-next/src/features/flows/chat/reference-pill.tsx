@@ -33,6 +33,7 @@ type Translate = ReturnType<typeof useTranslations>;
 type Flow = Pick<FlowPublic, "steps" | "metadata_json">;
 
 type Card = { reference: Reference; anchor: HTMLElement };
+type ReferenceComposer = Pick<ComposerInsert, "insertToken">;
 
 /** The flow a chat is about, how to show one of its steps, and the one open reference card. */
 type FlowReferencesValue = {
@@ -42,7 +43,7 @@ type FlowReferencesValue = {
   /** Opens the step's editor at a connection field ("Anslut tjänst"); absent, it is not offered. */
   onConnectStep?: (stepId: string, anchor: FieldAnchor) => void;
   /** The chat's composer, to put a reference into; null while there is none. */
-  composer: ComposerInsert | null;
+  composer: ReferenceComposer | null;
   card: Card | null;
   openCard: (reference: Reference, anchor: HTMLElement) => void;
 };
@@ -115,7 +116,7 @@ function SuggestedPill({ token }: { token: string }) {
 }
 
 /** Puts a reference into the composer as a pill at the caret, focus with it. */
-export function insertReference(composer: ComposerInsert, reference: Reference) {
+export function insertReference(composer: ReferenceComposer, reference: Reference) {
   composer.insertToken({
     value: reference.raw,
     render: () => <ReferencePill reference={reference} />
@@ -123,11 +124,13 @@ export function insertReference(composer: ComposerInsert, reference: Reference) 
 }
 
 /**
- * Puts a prepared message into the composer at the caret, as if the person
- * had written it: its text as typed, each step mention and value reference
- * as the pill a pick from the reference menu makes. Nothing is sent.
+ * Append a complete request on its own line. A selected passage may
+ * contain instructions the person wants to keep. Only an individual
+ * reference goes at the caret. Nothing is sent.
  */
 export function insertMessage(composer: ComposerInsert, text: string, flow: Flow) {
+  if (!text) return;
+  composer.startLineAtEnd();
   let afterPill = false;
   for (const part of referenceParts(text, flow)) {
     if (part.kind === "text") {
@@ -387,7 +390,7 @@ export function FlowReferences({
   onShowStep: (stepId: string) => boolean;
   onConnectStep?: (stepId: string, anchor: FieldAnchor) => void;
   /** The chat's composer, for "Infoga i meddelandet"; null while there is none. */
-  composer?: ComposerInsert | null;
+  composer?: ReferenceComposer | null;
   children: ReactNode;
 }) {
   const [card, setCard] = useState<Card | null>(null);

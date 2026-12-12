@@ -29,6 +29,7 @@ function Harness({
   sendBlocked = null,
   unavailable = null,
   inputRef,
+  references = Boolean(inputRef),
   knowledgeMode,
   beforeAnswer = false
 }: {
@@ -39,6 +40,7 @@ function Harness({
   sendBlocked?: string | null;
   unavailable?: string | null;
   inputRef?: Ref<ComposerHandle>;
+  references?: boolean;
   knowledgeMode?: "tool" | "inject";
   beforeAnswer?: boolean;
 }) {
@@ -59,7 +61,7 @@ function Harness({
       onOpenFileDialog={vi.fn()}
       knowledge={partner.knowledge}
       inputRef={inputRef}
-      triggers={inputRef ? [] : undefined}
+      triggers={references ? [] : undefined}
       knowledgeMode={knowledgeMode}
       beforeAnswer={beforeAnswer}
     />
@@ -329,6 +331,58 @@ describe("Composer", () => {
     const note = screen.getByText("Kontrollera viktiga uppgifter mot källorna.");
     expect(note.querySelector("svg")).toBeNull();
     expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
+  });
+
+  it("appends a full request without replacing a selection in the plain textarea", () => {
+    const inputRef = createRef<ComposerHandle>();
+    renderComposer({ inputRef, references: false, initial: "Behåll detta." });
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+    field.select();
+    act(() => {
+      inputRef.current!.startLineAtEnd();
+      inputRef.current!.insertText("Min fråga");
+    });
+    expect(field.value).toBe("Behåll detta.\nMin fråga");
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("writes on the blank line left by Shift+Enter just like ordinary typing", () => {
+    const inputRef = createRef<ComposerHandle>();
+    renderComposer({ inputRef });
+    const field = screen.getByRole("textbox");
+    // Chromium and WebKit keep a separate newline for the trailing caret.
+    // Editing a longer draft can also leave an empty text node after it.
+    field.replaceChildren("Min text", "\n", "\n", "");
+    act(() => {
+      inputRef.current!.startLineAtEnd();
+      inputRef.current!.insertText("Min fråga");
+    });
+    expect(field.textContent).toBe("Min text\nMin fråga");
+  });
+
+  it("reveals the appended line after pending scrolling and respects the next wheel gesture", async () => {
+    const inputRef = createRef<ComposerHandle>();
+    renderComposer({ inputRef });
+    const field = screen.getByRole("textbox");
+    Object.defineProperties(field, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+    const append = () => {
+      inputRef.current!.startLineAtEnd();
+      inputRef.current!.insertText("Min fråga");
+    };
+    act(append);
+    await waitFor(() => expect(field.scrollTop).toBeGreaterThanOrEqual(400));
+    field.scrollTop = 30;
+    fireEvent(field, new Event("scrollend"));
+    expect(field.scrollTop).toBeGreaterThanOrEqual(400);
+
+    field.scrollTop = 0;
+    act(append);
+    await waitFor(() => expect(field.scrollTop).toBeGreaterThanOrEqual(400));
+    fireEvent.wheel(field, { deltaY: -120 });
+    field.scrollTop = 280;
+    fireEvent(field, new Event("scrollend"));
+    expect(field.scrollTop).toBe(280);
   });
 
   it("counts a pill put in from outside as content: placeholder gone, Send enabled", () => {

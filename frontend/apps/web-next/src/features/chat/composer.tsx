@@ -4,7 +4,6 @@ import {
   ChatComposerDrawer,
   useChatComposerContext,
   type ChatComposerInputHandle,
-  type ChatComposerToken,
   type ChatComposerTrigger
 } from "@astryxdesign/core/Chat";
 import { useAnnounce, useMediaQuery, useMergedRefs } from "@astryxdesign/core/hooks";
@@ -57,14 +56,36 @@ const PILL_ACTIVE_CLASS = "bg-ax-accent-muted text-ax-text-accent";
  * What a page holds of the composer's text field: a way to focus it, and the
  * element itself for focus rescue, for both the textarea and reference input.
  */
-export type ComposerHandle = {
+export type ComposerHandle = ComposerInsert & {
   focus: () => void;
   element: HTMLElement | null;
-  /** Puts text at the caret, as typed: a trigger character opens its menu. */
-  insertText: (text: string) => void;
-  /** Puts a token (a pill) at the caret, as a menu pick does. */
-  insertToken: (token: ChatComposerToken) => void;
 };
+
+// After all parts of an appended request (including token portals) have
+// rendered, reveal the new caret without moving the surrounding conversation.
+function revealEnd(field: HTMLElement) {
+  requestAnimationFrame(() => {
+    if (document.activeElement !== field || field.scrollHeight <= field.clientHeight) return;
+    // A keyboard scroll already in flight can finish after this jump.
+    // Correct it once, giving the user's next input unconditional priority.
+    const pending = new AbortController();
+    const stop = () => pending.abort();
+    const options = { signal: pending.signal };
+    for (const event of ["blur", "keydown", "input", "pointerdown", "wheel"]) {
+      field.addEventListener(event, stop, options);
+    }
+    field.addEventListener(
+      "scrollend",
+      () => {
+        if (field.scrollTop + field.clientHeight >= field.scrollHeight - 1) return;
+        stop();
+        field.scrollTop = field.scrollHeight;
+      },
+      options
+    );
+    field.scrollTop = field.scrollHeight;
+  });
+}
 
 // Keep the edit in the browser's undo history in both types of field.
 function insertAtSelection(command: "insertText" | "insertLineBreak", text?: string) {
@@ -123,6 +144,15 @@ function ComposerTextarea({
       focus: () => field.current?.focus(),
       get element() {
         return field.current;
+      },
+      startLineAtEnd: () => {
+        const element = field.current;
+        if (!element) return;
+        const end = element.value.length;
+        element.setSelectionRange(end, end);
+        element.focus();
+        if (end && !element.value.endsWith("\n")) insertText("\n");
+        revealEnd(element);
       },
       insertText,
       insertToken: (token) => insertText(token.value)
@@ -198,6 +228,20 @@ function ComposerTextarea({
       className="text-ax-text placeholder:text-ax-text-secondary block [field-sizing:content] max-h-[min(12rem,30dvh)] min-h-[46px] w-full resize-none bg-transparent px-1.5 py-0.5 text-base leading-normal focus:outline-none"
     />
   );
+}
+
+// Shift+Enter at the end leaves an extra newline node for the caret.
+// Replace only that placeholder, as typing would. Editing can also leave
+// empty text nodes after it. Keep every existing token and its portal.
+function selectDraftEnd(editable: HTMLElement, value: string) {
+  const selection = window.getSelection();
+  let last = editable.lastChild;
+  while (last instanceof Text && !last.length) last = last.previousSibling;
+  if (last instanceof Text && last.data === "\n" && value.endsWith("\n\n")) {
+    selection?.setBaseAndExtent(last, 0, last, 1);
+  } else {
+    selection?.collapse(editable, editable.childNodes.length);
+  }
 }
 
 const isToken = (node: Node | null): node is HTMLElement =>
@@ -278,6 +322,16 @@ function ComposerInput({
       focus: () => handle.current?.focus(),
       get element() {
         return root.current?.querySelector<HTMLElement>("[contenteditable]") ?? null;
+      },
+      startLineAtEnd: () => {
+        const editable = root.current?.querySelector<HTMLElement>("[contenteditable]");
+        const input = handle.current;
+        if (!editable || !input) return;
+        const value = input.getValue();
+        selectDraftEnd(editable, value);
+        input.focus();
+        if (value && !value.endsWith("\n")) input.insertText("\n");
+        revealEnd(editable);
       },
       insertToken: (token) => {
         handle.current?.focus();

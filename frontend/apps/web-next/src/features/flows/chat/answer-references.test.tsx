@@ -187,6 +187,29 @@ function ComposerHarness({
 }
 
 describe("insertMessage", () => {
+  it.each(["", "\n"])(
+    "keeps selected draft text and pills on their own line (trailing break %j)",
+    (trailing) => {
+      const ref = createRef<ComposerHandle>();
+      const onChange = vi.fn();
+      const onSubmit = vi.fn();
+      renderInApp(<ComposerHarness inputRef={ref} onChange={onChange} onSubmit={onSubmit} />);
+      const draft = "Behåll @[Extrahera](step:step-1) i utkastet.";
+      const question = "Granska @[Bedömning](step:step-3) igen.";
+      act(() => insertMessage(ref.current!, draft + trailing, flow));
+      const field = screen.getByRole("textbox");
+      window.getSelection()!.selectAllChildren(field);
+
+      act(() => insertMessage(ref.current!, question, flow));
+
+      const value = onChange.mock.lastCall?.[0] as string;
+      expect(value.replaceAll("\u00a0", " ")).toBe(draft + "\n" + question);
+      expect(field.querySelectorAll("[data-astryx-token-value]")).toHaveLength(2);
+      expect(document.activeElement).toBe(field);
+      expect(onSubmit).not.toHaveBeenCalled();
+    }
+  );
+
   it("puts a prepared message in the composer, steps as pills, and sends nothing", async () => {
     const ref = createRef<ComposerHandle>();
     const onChange = vi.fn();
