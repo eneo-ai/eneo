@@ -391,9 +391,10 @@ function ConversationView({
     const last = initialMessages.at(-1);
     return last?.role === "user" && last.metadata?.unanswered === true ? last : null;
   });
+  const [answerDraft, setAnswerDraft] = useState<AnswerDraft>();
   const [lastQuestion, setLastQuestion] = useState<{
     text: string;
-    retry: SentFiles | AnswerDraft;
+    retry: SentFiles | "answer";
   } | null>(
     () =>
       unanswered && {
@@ -586,14 +587,13 @@ function ConversationView({
   // Only the latest assistant turn may have a live question.
   const openQuestion = questionToAnswer(messages, busy);
   const openQuestionId = openQuestion?.toolCallId ?? null;
-  const retry = lastQuestion?.retry;
-  const restoredAnswer =
-    retry &&
-    !Array.isArray(retry) &&
-    retry.toolCallId === openQuestionId &&
-    retry.messageId === openQuestion?.messageId
-      ? retry
+  const currentAnswer =
+    answerDraft &&
+    answerDraft.toolCallId === openQuestionId &&
+    answerDraft.messageId === openQuestion?.messageId
+      ? answerDraft
       : undefined;
+  const retryInCard = currentAnswer && lastQuestion?.retry === "answer";
   const openQuestionText = openQuestion
     ? (references?.plainText?.(openQuestion.question) ?? openQuestion.question)
     : null;
@@ -870,9 +870,9 @@ function ConversationView({
    * composer at once and waits in the conversation until all of them are on
    * the server (`awaitUploads`), or is withdrawn if they never are.
    */
-  function sendQuestion(question: string, source: "composer" | AnswerDraft | SentFiles) {
+  function sendQuestion(question: string, source: "composer" | "answer" | SentFiles) {
     // Preflight measures the composer's draft, not a separate card answer.
-    const fromCard = source !== "composer" && !Array.isArray(source);
+    const fromCard = source === "answer";
     if (!question || sending || (!fromCard && usage.willExceedContext)) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
@@ -885,7 +885,7 @@ function ConversationView({
       // The card owns only its answer. Leave the draft, files and quote
       // where the person put them, even if an upload is still pending.
       dockInputRef.current?.focus();
-      issue(question, [], requestOptions(), source, false);
+      issue(question, [], requestOptions(), null, false);
       return;
     }
     const fromComposer = source === "composer";
@@ -948,7 +948,7 @@ function ConversationView({
     text: string,
     files: SentFiles,
     request: SendRequest,
-    draft: QuestionDraft | AnswerDraft,
+    draft: QuestionDraft | null,
     first: boolean
   ) {
     clearError();
@@ -962,10 +962,10 @@ function ConversationView({
     // file chips under the question.
     pendingSendRef.current = {
       text,
-      fromCard: "picked" in draft,
+      fromCard: draft === null,
       attachments: attachments.detach(new Set(files.map((file) => file.id)))
     };
-    setLastQuestion({ text, retry: "picked" in draft ? draft : files });
+    setLastQuestion({ text, retry: draft === null ? "answer" : files });
 
     // The backend wants exactly ONE of session_id/assistant_id/group_chat_id:
     // continuing a session identifies the partner through the session.
@@ -999,7 +999,7 @@ function ConversationView({
         pendingSendRef.current = null;
         // Once the view has gone, this deletes the files instead.
         if (taken) attachments.restore(taken.attachments);
-        if ("quote" in draft) withdrawQuestion(draft, first);
+        if (draft) withdrawQuestion(draft, first);
       });
       setQueuedQuestion({ text, files });
       void awaitPartnerUpdates().then(() => {
@@ -1263,7 +1263,7 @@ function ConversationView({
               onClick={onNewConversation}
             />
           )}
-          {lastQuestion && !sending && !restoredAnswer && (
+          {lastQuestion && !sending && !retryInCard && (
             <Button
               label={t("chat_retry")}
               size="sm"
@@ -1449,8 +1449,10 @@ function ConversationView({
                   question={openQuestion}
                   sending={sending}
                   plainText={references?.plainText}
-                  initialAnswer={restoredAnswer}
-                  onAnswer={sendQuestion}
+                  draft={currentAnswer}
+                  onChange={setAnswerDraft}
+                  retryText={retryInCard ? lastQuestion.text : undefined}
+                  onAnswer={(text) => sendQuestion(text, "answer")}
                   onDismiss={() => dockInputRef.current?.focus()}
                 />
               )

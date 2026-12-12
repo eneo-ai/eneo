@@ -5,7 +5,7 @@ import { TextInput } from "@/components/astryx/text-input";
 import { Token } from "@astryxdesign/core/Token";
 import { ArrowUp } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useId, useState, type KeyboardEvent } from "react";
+import { useId, type KeyboardEvent } from "react";
 import { questionAnswer, type OpenQuestion } from "./questions";
 
 const MAX_HOTKEYS = 4;
@@ -24,16 +24,20 @@ export type AnswerDraft = Pick<OpenQuestion, "messageId" | "toolCallId"> & {
 export function QuestionPrompt({
   question,
   onAnswer,
-  initialAnswer,
+  draft,
+  onChange,
+  retryText,
   onDismiss,
   plainText = (text) => text,
   sending = false
 }: {
   question: OpenQuestion;
   /** Sends the answer as the next message. */
-  onAnswer: (text: string, draft: AnswerDraft) => void;
-  /** Restore just this question after a rejected send. */
-  initialAnswer?: AnswerDraft;
+  onAnswer: (text: string) => void;
+  /** The conversation keeps the draft while another turn is in flight. */
+  draft?: AnswerDraft;
+  onChange: (draft: AnswerDraft) => void;
+  retryText?: string;
   /** The person would rather type: focus goes to the composer. */
   onDismiss: () => void;
   /** The host's readable reference names, without changing option identity. */
@@ -42,21 +46,16 @@ export function QuestionPrompt({
 }) {
   const t = useTranslations();
   const headingId = useId();
-  const [picked, setPicked] = useState<string[]>(initialAnswer?.picked ?? []);
-  const [other, setOther] = useState(initialAnswer?.other ?? "");
+  const { picked = [], other = "" } = draft ?? {};
+  const identity = { messageId: question.messageId, toolCallId: question.toolCallId };
+  const setPicked = (picked: string[]) => onChange({ ...identity, picked, other });
+  const setOther = (other: string) => onChange({ ...identity, picked, other });
   const answer = questionAnswer(question, picked, other);
-  const retry =
-    initialAnswer && answer === questionAnswer(question, initialAnswer.picked, initialAnswer.other);
+  const retry = retryText !== undefined && answer === retryText;
   const canSend = answer.length > 0 && !sending;
 
   const send = () => {
-    if (canSend)
-      onAnswer(answer, {
-        messageId: question.messageId,
-        toolCallId: question.toolCallId,
-        picked,
-        other
-      });
+    if (canSend) onAnswer(answer);
   };
   // Number shortcuts belong to the options, never to the page or a
   // text field. Move focus with the selection, like the native arrow keys.

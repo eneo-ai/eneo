@@ -33,7 +33,9 @@ function AttemptRow({ attempt }: { attempt: Attempt }) {
       attempt,
       locale,
       t,
-      attempt.status === "started" ? null : t("flow_run_token_usage_not_recorded")
+      attempt.status === "started" || (attempt.status === "completed" && !model)
+        ? null
+        : t("flow_run_token_usage_not_recorded")
     ),
     attempt.finish_reason?.trim()
       ? t("flow_run_extras_attempt_finish_reason", { reason: attempt.finish_reason.trim() })

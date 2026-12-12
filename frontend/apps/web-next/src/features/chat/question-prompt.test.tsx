@@ -3,7 +3,8 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
-import { QuestionPrompt } from "./question-prompt";
+import { useState } from "react";
+import { QuestionPrompt, type AnswerDraft } from "./question-prompt";
 import type { OpenQuestion } from "./questions";
 
 afterEach(cleanup);
@@ -31,35 +32,43 @@ const several: OpenQuestion = {
   multiSelect: true
 };
 
-function render(question: OpenQuestion) {
+function render(question: OpenQuestion, plainText?: (text: string) => string) {
   const onAnswer = vi.fn();
   const onDismiss = vi.fn();
-  renderInApp(<QuestionPrompt question={question} onAnswer={onAnswer} onDismiss={onDismiss} />);
+  function Harness() {
+    const [draft, onChange] = useState<AnswerDraft>();
+    return (
+      <QuestionPrompt
+        question={question}
+        draft={draft}
+        onChange={onChange}
+        onAnswer={onAnswer}
+        onDismiss={onDismiss}
+        plainText={plainText}
+      />
+    );
+  }
+  renderInApp(<Harness />);
   return { onAnswer, onDismiss };
 }
 
 describe("QuestionPrompt", () => {
   it("uses readable reference labels while preserving the original option in the answer", () => {
-    const onAnswer = vi.fn();
     const raw = "@[Källa](step:id)";
-    renderInApp(
-      <QuestionPrompt
-        question={{
-          ...single,
-          question: `Läsa ${raw}?`,
-          options: [{ label: raw, description: `Använd ${raw}.` }, single.options[1]!]
-        }}
-        plainText={(text) => text.replace(raw, "Källa")}
-        onAnswer={onAnswer}
-        onDismiss={vi.fn()}
-      />
+    const { onAnswer } = render(
+      {
+        ...single,
+        question: `Läsa ${raw}?`,
+        options: [{ label: raw, description: `Använd ${raw}.` }, single.options[1]!]
+      },
+      (text) => text.replace(raw, "Källa")
     );
     expect(screen.getByRole("heading", { name: "Läsa Källa?" })).toBeTruthy();
     expect(screen.getByText("Använd Källa.")).toBeTruthy();
     expect(screen.queryByText(/step:id/)).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /Källa/ }));
     fireEvent.click(screen.getByRole("button", { name: "Svara" }));
-    expect(onAnswer).toHaveBeenCalledWith(raw, expect.any(Object));
+    expect(onAnswer).toHaveBeenCalledWith(raw);
   });
 
   it("lets the person correct a single choice before sending it", () => {
@@ -69,7 +78,7 @@ describe("QuestionPrompt", () => {
     expect(onAnswer).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Svara" }));
     expect(onAnswer).toHaveBeenCalledTimes(1);
-    expect(onAnswer).toHaveBeenCalledWith("Ledningen", expect.any(Object));
+    expect(onAnswer).toHaveBeenCalledWith("Ledningen");
   });
 
   it("only uses number keys in the options and never submits a shortcut", () => {
@@ -91,7 +100,7 @@ describe("QuestionPrompt", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Egen grupp" } });
     fireEvent.click(screen.getByRole("button", { name: "Rensa val" }));
     fireEvent.click(screen.getByRole("button", { name: "Svara" }));
-    expect(onAnswer).toHaveBeenCalledWith("Egen grupp", expect.any(Object));
+    expect(onAnswer).toHaveBeenCalledWith("Egen grupp");
   });
 
   it("sends the person's own words from the field on Enter", () => {
@@ -99,7 +108,7 @@ describe("QuestionPrompt", () => {
     const other = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
     fireEvent.change(other, { target: { value: "Revisorerna" } });
     fireEvent.keyDown(other, { key: "Enter" });
-    expect(onAnswer).toHaveBeenCalledWith("Revisorerna", expect.any(Object));
+    expect(onAnswer).toHaveBeenCalledWith("Revisorerna");
   });
 
   it("joins several picks in the question's order and waits for Svara", () => {
@@ -108,7 +117,7 @@ describe("QuestionPrompt", () => {
     expect(onAnswer).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox", { name: /Riktlinjer/ }));
     fireEvent.click(screen.getByRole("button", { name: "Svara" }));
-    expect(onAnswer).toHaveBeenCalledWith("Riktlinjer, Mallar", expect.any(Object));
+    expect(onAnswer).toHaveBeenCalledWith("Riktlinjer, Mallar");
   });
 
   it("hands over to the composer on Esc in the field or the free-answer action", () => {

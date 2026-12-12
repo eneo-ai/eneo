@@ -361,6 +361,21 @@ describe("ChatView with a question to answer", () => {
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
+  it("keeps an unsent card draft when a separate message is rejected", async () => {
+    renderInApp(<Harness initialMessages={askedForRecipient} />);
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Eget svar eller tillägg" }), {
+      target: { value: "Ett tillägg" }
+    });
+    ask("Vi byter ämne.");
+    await screen.findByRole("button", { name: "Försök igen" });
+    expect(screen.getByDisplayValue("Vi byter ämne.")).toBeTruthy();
+    expect(screen.getByDisplayValue("Ett tillägg")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Svara" })).toBeTruthy();
+    expect(spies.sent.map((item) => item.text)).toEqual(["Vi byter ämne."]);
+  });
+
   it.each(["answer", "fail"] as const)(
     "keeps the draft and file separate from a card answer and its retry (%s)",
     async (mode) => {
