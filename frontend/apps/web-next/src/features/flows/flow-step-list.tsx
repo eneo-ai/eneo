@@ -20,6 +20,7 @@ import {
   readRuntimeInput,
   runResultHost
 } from "./editor/step-configs";
+import { useFocusHandoff } from "./use-focus-handoff";
 import { stepUsesModel } from "./editor/step-rules";
 import { flowDeliverables, type RunDeliverables } from "./flow-deliverables";
 import type { FlowStep } from "./flows-api";
@@ -50,6 +51,7 @@ import {
 import {
   flowSuggestionsQueryOptions,
   suggestionsByStep,
+  suggestionsMatchDraft,
   suggestionsOnPage,
   type FlowSuggestion,
   type ShownSuggestion
@@ -133,6 +135,10 @@ function StepCard({
   const t = useTranslations();
   const titleId = useId();
   const id = step.id ?? "";
+  // A refresh can remove the disclosure as well as the fix inside it.
+  const handoff = useFocusHandoff(suggestions.items.length === 0, () =>
+    document.getElementById(stepControlId(id, "open"))
+  );
   const label = stepLabel(step, t);
   const sends = run.sender === step;
   // The step that sends reads only what its headers name: what it sends is its own row.
@@ -162,6 +168,7 @@ function StepCard({
 
   return (
     <article
+      {...handoff}
       id={stepCardId(id)}
       aria-labelledby={titleId}
       data-highlight={change ? "" : undefined}
@@ -399,7 +406,7 @@ export function FlowStepList({
   speakerOffer = null,
   changes = null,
   onAskChat,
-  suggestionFix,
+  suggestionFix: availableFix,
   dismissal,
   measure,
   ...actions
@@ -434,6 +441,9 @@ export function FlowStepList({
     ...flowSuggestionsQueryOptions(flowId, draftRevision, measure?.runs ?? 0),
     enabled: canEdit
   });
+  const suggestionFix = suggestionsMatchDraft(suggestions.data, flowId, draftRevision)
+    ? availableFix
+    : undefined;
   // Dismissed suggestions count nowhere; "Visa ignorerade" lists them.
   const onPage = suggestionsOnPage(canEdit ? suggestions.data?.items : [], steps);
   const { shown, form: formItems } = onPage;
@@ -494,6 +504,8 @@ export function FlowStepList({
         />
       ) : (
         <SuggestionsSummary
+          flowId={flowId}
+          draftRevision={draftRevision}
           shown={shown}
           formItems={formItems}
           dismissed={onPage.dismissed}

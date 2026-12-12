@@ -215,6 +215,19 @@
           }
         },
         {
+          "id": "flow-duplicate-read-preview",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Review duplicate references before fixing a flow",
+            "sv": "Granska dubbla hänvisningar innan du ändrar flödet"
+          },
+          "body": {
+            "en": "When a step reads the same answer twice, you can see which reference the editor proposes to remove and how the step will still get the answer. If the draft changes while you review several fixes, the editor asks you to review them again.",
+            "sv": "När ett steg läser samma svar två gånger ser du vilken hänvisning som föreslås tas bort och hur steget fortfarande får svaret. Om utkastet ändras när du granskar flera förslag får du granska dem på nytt."
+          }
+        },
+        {
           "id": "chat-review-answer",
           "type": "improved",
           "area": "chat",

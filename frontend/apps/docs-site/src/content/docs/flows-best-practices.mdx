@@ -222,13 +222,16 @@ From the draft alone, the suggestions find:
 What you can do with a suggestion:
 
 - **Fix** (**Åtgärda**) appears when Eneo can make the change itself, such as
-  removing the line that reads an answer a second time. **Fix all**
-  (**Åtgärda alla**), at the top of the step list, makes every such change
-  after a confirmation that lists them step by step. A fix is an ordinary
-  change to the draft, saved and recorded in the audit log like one made in
-  the editor; a fix that an earlier one made unnecessary is skipped. While
-  the step you are editing has unsaved changes, **Fix** waits until you save
-  or undo them.
+  removing the line that reads an answer a second time. For a duplicate,
+  the editor shows which reference it would remove and how the step would
+  still receive the answer. Repetition can affect what the model emphasizes.
+  Try the same input again and restore the reference if the result is worse.
+  **Fix all** (**Åtgärda alla**) lists proposed changes by step. If the
+  draft or the list changes during confirmation, review the suggestions
+  again. Eneo saves fixes in the draft and records them in the audit log.
+  A change can make a later fix unnecessary. The editor shows when it
+  skips one. While the step you are editing has unsaved changes, **Fix**
+  waits until you save or undo them.
 - **Ask the assistant** (**Fråga assistenten**) puts a prepared question
   about the suggestion in the flow chat, without sending it. Use it for a
   change that needs judgment, such as which fields a step really uses.

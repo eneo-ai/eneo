@@ -18,6 +18,7 @@ vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
 
 const prompts = vi.hoisted(() => ({
   byAssistant: {} as Record<string, string>,
+  revision: 4,
   suggestions: [] as Record<string, unknown>[],
   // The answer measured over the latest runs (`?runs=`).
   measured: { runs: null as unknown, items: [] as unknown[] }
@@ -33,7 +34,12 @@ const api = vi.hoisted(() => ({
         return {
           data: runs
             ? { flow_id: "flow-1", draft_revision: 4, ...prompts.measured }
-            : { flow_id: "flow-1", draft_revision: 4, runs: null, items: prompts.suggestions },
+            : {
+                flow_id: "flow-1",
+                draft_revision: prompts.revision,
+                runs: null,
+                items: prompts.suggestions
+              },
           response: new Response(null, { status: 200 })
         };
       }
@@ -53,6 +59,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   prompts.byAssistant = {};
+  prompts.revision = 4;
   prompts.suggestions = [];
   prompts.measured = { runs: null, items: [] };
   vi.useRealTimers();
@@ -715,7 +722,10 @@ describe("FlowStepList", () => {
       suggestionAbout("step-3", "c".repeat(64), "assisted"),
       UNUSED_FIELD
     ];
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     renderList(true, null, { suggestionFix: fix });
 
     fireEvent.click(await screen.findByRole("button", { name: "Åtgärda alla (2)" }));
@@ -731,9 +741,56 @@ describe("FlowStepList", () => {
     await waitFor(() => expect(state.announce).toHaveBeenCalledWith("2 förslag är åtgärdade"));
   });
 
+  it.each(["summary", "row"])(
+    "hands focus back from a stale %s fix while reading a new draft",
+    async (location) => {
+      prompts.suggestions = [suggestionAbout("step-2", "a".repeat(64), "patch")];
+      const fix = { onFix: vi.fn(async () => 1), pending: false };
+      const { ui, rerender } = renderList(true, null, { suggestionFix: fix });
+      const batch = await screen.findByRole("button", { name: "Åtgärda alla (1)" });
+      const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
+      const disclosure = within(second).getByRole("button", { name: /^1 förslag/ });
+      fireEvent.click(disclosure);
+      const single = within(second).getByRole("button", { name: /^Åtgärda ”/ });
+      (location === "row" ? single : batch).focus();
+      rerender(ui(5));
+      // The test service still answers for revision 4.
+      expect(document.activeElement).toBe(
+        location === "row" ? disclosure : screen.getByRole("heading", { name: "Steg" })
+      );
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Åtgärda/ })).toBeNull());
+      expect(fix.onFix).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps focus on the step if the new revision drops the last suggestion", async () => {
+    prompts.suggestions = [suggestionAbout("step-2", "a".repeat(64), "patch")];
+    const fix = { onFix: vi.fn(async () => 1), pending: false };
+    const { ui, rerender } = renderList(true, null, { suggestionFix: fix });
+    const row = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
+    const disclosure = await within(row).findByRole("button", { name: /^1 förslag/ });
+    fireEvent.click(disclosure);
+    within(row)
+      .getByRole("button", { name: /^Åtgärda ”/ })
+      .focus();
+    prompts.revision = 5;
+    prompts.suggestions = [];
+    rerender(ui(5));
+    // The disabled action goes first. The disclosure goes when the new answer arrives.
+    expect(document.activeElement).toBe(disclosure);
+    await waitFor(() => expect(disclosure.isConnected).toBe(false));
+    expect(document.activeElement).toBe(
+      within(row).getByRole("button", { name: "Redigera Steg 2: Skriv svar" })
+    );
+    expect(fix.onFix).not.toHaveBeenCalled();
+  });
+
   it("fixes one suggestion from its row, and offers no fix for an advice", async () => {
     prompts.suggestions = [suggestionAbout("step-2", "a".repeat(64), "patch"), UNREAD_RESULT];
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     renderList(true, null, { suggestionFix: fix });
 
     const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
@@ -993,7 +1050,10 @@ describe("FlowStepList", () => {
       dismissedBy(UNUSED_FIELD, "user-2"),
       suggestionAbout("step-3", "c".repeat(64))
     ];
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     const { container, calls } = renderDismissable(fix);
 
     // Only the suggestion that is not dismissed counts, and nothing offers to fix the others.

@@ -55,6 +55,52 @@ describe("suggestionText", () => {
     );
   });
 
+  it("shows which copies the core will remove, without serializing the patch", () => {
+    const item = duplicateRead([
+      INPUT,
+      PROMPT,
+      { ...INPUT, site: "input_bindings.source_refs[2]" }
+    ]);
+    item.params.redundant_reads = [1, 2];
+    item.fix.patch = { assistants: [{ changes: { prompt: { text: "private content" } } }] };
+    const text = suggestionText(item, t, makeStep(2));
+    expect(text.preview).toContain("i prompten ({{step_1.output.text}}) och i källhänvisning 3");
+    expect(text.preview).toContain("som indata (föregående steg)");
+    expect(text.preview).not.toContain("private content");
+    expect(suggestionText(item, tEn).preview).toContain("Keeps");
+    item.fix = { kind: "assisted" };
+    expect(suggestionText(item, t).preview).toBeUndefined();
+  });
+
+  it.each([[3], [0, 1], [-1], [1, 1], [], ["1"]])(
+    "does not guess at invalid removal indices %j",
+    (...indices) => {
+      const item = duplicateRead([INPUT, PROMPT]);
+      item.params.redundant_reads = indices;
+      expect(suggestionText(item, t).preview).toBeUndefined();
+    }
+  );
+
+  it("counts colliding instruction reads without guessing a line number", () => {
+    const item = duplicateRead([PROMPT, PROMPT]);
+    item.params.redundant_reads = [1];
+    expect(suggestionText(item, t).preview).toContain("1 av 2");
+    item.params.reads = ["first", "second"].map((value) => ({
+      ...PROMPT,
+      site: `assistant_prompt:call('${value}')`
+    }));
+    expect(suggestionText(item, tEn).preview).toContain("1 of 2");
+  });
+
+  it("never shifts indices past an unreadable site or prints a raw expression", () => {
+    const item = duplicateRead([INPUT, PROMPT]);
+    item.params.reads = [INPUT, null, PROMPT];
+    item.params.redundant_reads = [1];
+    expect(suggestionText(item, t).preview).toBeUndefined();
+    item.params.reads = [INPUT, { ...PROMPT, site: "assistant_prompt:call('private literal')" }];
+    expect(JSON.stringify(suggestionText(item, t))).not.toContain("private literal");
+  });
+
   it("says when the input is every earlier step", () => {
     const step = makeStep(3, { input_source: "all_previous_steps" });
     const text = suggestionText(duplicateRead([INPUT, PROMPT]), t, step);

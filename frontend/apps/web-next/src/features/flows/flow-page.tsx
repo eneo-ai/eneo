@@ -392,12 +392,11 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   // screen and answers with the flow, which refetches the step list, the
   // editor and the suggestions by its revision.
   const fix = useMutation({
-    mutationFn: (fingerprints: string[]) =>
-      applyFlowSuggestions(flowId, flow.draft_revision, fingerprints),
+    mutationFn: ({ revision, fingerprints }: { revision: number; fingerprints: string[] }) =>
+      applyFlowSuggestions(flowId, revision, fingerprints),
     onSuccess: (result) => {
       saved(result.flow);
-      // The fix itself is announced where it was pressed; that some needed
-      // no fix is a note beside it.
+      // Announce applied fixes at the trigger. Explain skips separately.
       const skipped = result.skipped.length;
       if (skipped > 0) {
         noticeKey.current += 1;
@@ -405,7 +404,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
           key: noticeKey.current,
           status: "info",
           title: t("flow_suggestions_skipped_title", { count: skipped }),
-          description: t("flow_suggestions_skipped_description", { count: skipped })
+          description: t("flow_suggestions_skipped_description")
         });
       }
     },
@@ -420,11 +419,11 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     ? {
         onFix: async (fingerprints) => {
           try {
-            await fix.mutateAsync(fingerprints);
-            return true;
+            const result = await fix.mutateAsync({ revision: flow.draft_revision, fingerprints });
+            return result.applied.length;
           } catch {
             // Refused: the notice above the columns says why.
-            return false;
+            return null;
           }
         },
         pending: fix.isPending

@@ -203,6 +203,8 @@ export type SuggestionText = {
   title: string;
   /** A few sentences: why it matters, shown behind a disclosure. */
   explanation: string;
+  /** A change the core identifies precisely, without serialising the patch. */
+  preview?: string;
 };
 
 /** One read of `duplicate_read`'s `params.reads`, as the core sites it. */
@@ -248,10 +250,45 @@ export function readText(
     return t("flow_suggestion_read_source_ref", { index: Number(sourceRef[1]) + 1 });
   }
   if (read.site.startsWith(PROMPT_SITE_PREFIX)) {
-    const expression = read.site.slice(PROMPT_SITE_PREFIX.length);
-    return t("flow_suggestion_read_prompt", { token: valueReference(expression.trim()) });
+    const expression = read.site.slice(PROMPT_SITE_PREFIX.length).trim();
+    // Only show simple step references. Never echo a literal from a template.
+    return /^step_\d+\.output(?:\.[\p{L}\p{N}_-]+)*$/u.test(expression)
+      ? t("flow_suggestion_read_prompt", { token: valueReference(expression) })
+      : t("flow_suggestion_read_prompt_location");
   }
-  return t("flow_suggestion_read_other", { site: read.site });
+  return t("flow_suggestion_read_other");
+}
+
+/** Indices refer to the unfiltered server array. Never shift one past a bad record. */
+function duplicatePreview(
+  suggestion: FlowSuggestion,
+  sites: string[],
+  t: Translate
+): string | undefined {
+  const { reads, redundant_reads: removed } = suggestion.params;
+  if (
+    !isPatchable(suggestion) ||
+    !Array.isArray(reads) ||
+    reads.length !== sites.length ||
+    !Array.isArray(removed) ||
+    !removed.length ||
+    removed.length >= sites.length ||
+    !removed.every((index) => Number.isInteger(index) && index >= 0 && index < sites.length)
+  )
+    return;
+  const indices = new Set(removed);
+  if (indices.size !== removed.length) return;
+  // Multiple reads can have the same location label. Their server indices
+  // are not line numbers, so describe the count instead of guessing a line.
+  const kept = sites.filter((_, index) => !indices.has(index));
+  const dropped = sites.filter((_, index) => indices.has(index));
+  if (dropped.some((site) => kept.includes(site))) {
+    return t("flow_suggestion_duplicate_count", { count: dropped.length, total: sites.length });
+  }
+  return t("flow_suggestion_duplicate_preview", {
+    removed: joinReads(dropped, t),
+    kept: joinReads(kept, t)
+  });
 }
 
 /** "a och b", "a, b och c". */
@@ -340,16 +377,17 @@ export function suggestionText(
     case "duplicate_read": {
       const producer = ref(params.producer_step_order, params.producer_step_id);
       const contained = params.contained === true;
-      const reads = joinReads(
-        duplicateReads(params).map((read) => readText(read, t, step)),
-        t
-      );
+      const sites = duplicateReads(params).map((read) => readText(read, t, step));
+      const reads = joinReads(sites, t);
+      const preview = duplicatePreview(suggestion, sites, t);
       return contained
         ? {
+            preview,
             title: t("flow_suggestion_duplicate_read_title_contained", { producer }),
             explanation: t("flow_suggestion_duplicate_read_explanation_contained", { reads })
           }
         : {
+            preview,
             title: t("flow_suggestion_duplicate_read_title", { producer }),
             explanation: t("flow_suggestion_duplicate_read_explanation", { reads })
           };
@@ -751,6 +789,15 @@ export function dismissedByText(
   return dismissed.dismissed_by === userId
     ? t("flow_suggestion_dismissed_by_you")
     : t("flow_suggestion_dismissed_by_other");
+}
+
+/** A previous answer may stay visible while the next draft is loading. */
+export function suggestionsMatchDraft(
+  answer: FlowSuggestions | undefined,
+  flowId: string,
+  draftRevision: number
+): boolean {
+  return answer?.flow_id === flowId && answer.draft_revision === draftRevision;
 }
 
 /** Whether "Åtgärda" can make the suggestion's fix in one step: a patch, and not dismissed. */

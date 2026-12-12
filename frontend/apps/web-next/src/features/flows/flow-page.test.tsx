@@ -13,6 +13,7 @@ import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { makeAssistant, makeKindOption, makeKindPlace } from "./editor/testing/fixtures";
 import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
 import { flowKeys, type FlowPublic } from "./flows-api";
+import { flowSuggestionKeys } from "./flow-suggestions";
 import messages from "@/lib/i18n/messages/sv.json";
 import { FlowPage } from "./flow-page";
 import { FlowChangeCard } from "./chat/flow-change-card";
@@ -195,7 +196,7 @@ vi.mock("./editor/flow-step-editor", async () => {
       onCancel: () => void;
       navigation: { next: { id: string } | null; onGo: (id: string) => void };
       suggestionFix?: {
-        onFix: (fingerprints: string[]) => Promise<boolean>;
+        onFix: (fingerprints: string[]) => Promise<number | null>;
         pending: boolean;
       };
       suggestionRuns?: number;
@@ -260,6 +261,7 @@ const DUPLICATE_READ = {
     producer_step_order: 1,
     producer_step_id: "step-1",
     contained: false,
+    redundant_reads: [1],
     reads: [
       { channel: "input", site: "input_source", selector: [] },
       { channel: "prompt", site: "assistant_prompt:step_1.output.text", selector: [] }
@@ -1494,6 +1496,68 @@ describe("FlowPage", () => {
     ]);
   });
 
+  it.each(["revision", "fingerprints"])(
+    "asks for another review after a change of %s",
+    async (change) => {
+      const original = [DUPLICATE_READ, SECOND_DUPLICATE];
+      state.suggestions = suggestions(4, original);
+      const { queryClient } = renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Åtgärda alla (2)" }));
+      const dialog = await screen.findByRole("alertdialog", { name: "Åtgärda 2 förslag?" });
+      expect(within(dialog).getAllByText(/Tar bort hänvisningen/)).toHaveLength(2);
+
+      await act(async () => {
+        const revision = change === "revision" ? 5 : 4;
+        const items =
+          change === "revision"
+            ? original
+            : [DUPLICATE_READ, { ...SECOND_DUPLICATE, fingerprint: "a".repeat(64) }];
+        queryClient.setQueryData(
+          flowSuggestionKeys.list("flow-1", revision),
+          suggestions(revision, items).data
+        );
+        if (revision !== 4)
+          queryClient.setQueryData(
+            flowKeys.flow("flow-1"),
+            makeFlow({ draft_revision: revision, steps })
+          );
+      });
+
+      const review = await screen.findByRole("alertdialog", { name: "Förslagen har ändrats" });
+      if (change === "fingerprints") {
+        await act(async () => {
+          queryClient.setQueryData(
+            flowSuggestionKeys.list("flow-1", 4),
+            suggestions(4, original).data
+          );
+        });
+      }
+      expect(within(review).queryByRole("button", { name: "Åtgärda" })).toBeNull();
+      fireEvent.click(within(review).getByRole("button", { name: "Tillbaka till förslagen" }));
+      expect(applyBodies()).toEqual([]);
+    }
+  );
+
+  it("rescues focus after the last batch action disappears during review", async () => {
+    state.suggestions = suggestions(4, [DUPLICATE_READ]);
+    const { queryClient } = renderPage();
+    const opener = await screen.findByRole("button", { name: "Åtgärda alla (1)" });
+    opener.focus();
+    fireEvent.click(opener);
+    await screen.findByRole("alertdialog", { name: "Åtgärda 1 förslag?" });
+    await act(async () => {
+      queryClient.setQueryData(flowSuggestionKeys.list("flow-1", 4), suggestions(4, []).data);
+    });
+    const close = await screen.findByRole("button", { name: "Tillbaka till förslagen" });
+    fireEvent.click(close);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: messages.flows_steps_heading })
+      )
+    );
+    expect(applyBodies()).toEqual([]);
+  });
+
   it("notes the suggestions an earlier fix made unnecessary", async () => {
     state.suggestions = suggestions(4, [DUPLICATE_READ, SECOND_DUPLICATE]);
     state.apply = fixed([DUPLICATE_READ.fingerprint], [SECOND_DUPLICATE.fingerprint]);
@@ -1503,14 +1567,16 @@ describe("FlowPage", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Åtgärda 2 förslag?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Åtgärda" }));
 
-    const title = await screen.findByText("Ett förslag behövdes inte längre");
+    const title = await screen.findByText("Ett förslag hoppades över");
     const note = title.closest("[role=status]");
     expect(note).not.toBeNull();
     expect(
-      within(note as HTMLElement).getByText("De andra åtgärderna tog redan hand om det.")
+      within(note as HTMLElement).getByText(
+        "En tidigare ändring påverkade vilka förslag som gick att genomföra. Kontrollera stegen i utkastet."
+      )
     ).toBeTruthy();
-    // The fix itself is announced once, where it was pressed.
-    expect(state.announce).toHaveBeenCalledWith("2 förslag är åtgärdade");
+    expect(state.announce).toHaveBeenCalledWith("Förslaget är åtgärdat");
+    expect(state.announce).not.toHaveBeenCalledWith("2 förslag är åtgärdade");
   });
 
   it("explains a fix of a suggestion that no longer holds and asks for the suggestions again", async () => {

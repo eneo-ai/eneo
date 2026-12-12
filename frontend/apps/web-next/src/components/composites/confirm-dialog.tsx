@@ -2,7 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Spinner } from "@astryxdesign/core/Spinner";
-import { useMediaQuery, useMergedRefs } from "@astryxdesign/core/hooks";
+import { useMediaQuery, useMergedRefs, useScrollableArea } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter, Stack } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
 import { useTranslations } from "use-intl";
@@ -80,6 +80,13 @@ function ConfirmSurface({
   const titleId = useId();
   const descriptionId = useId();
   const isSmallScreen = useMediaQuery(SMALL_SCREEN_QUERY);
+  // Keep the actions in reach and give a long explanation its own keyboard
+  // stop only when the available height actually clips it.
+  const { getViewportProps, getContentProps } = useScrollableArea({
+    axis: "block",
+    keyboardAccess: { owner: "viewport", role: "region", label: title },
+    overscroll: "contain"
+  });
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
   useReturnFocus(open, triggerRef);
@@ -131,10 +138,15 @@ function ConfirmSurface({
       width={440}
     >
       <Layout
-        height="auto"
         content={
-          <LayoutContent>
-            <div className="flex flex-col gap-4">
+          <LayoutContent
+            isScrollable={false}
+            {...getViewportProps<HTMLDivElement>({
+              className:
+                "focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
+            })}
+          >
+            <div {...getContentProps<HTMLDivElement>({ className: "flex flex-col gap-4" })}>
               <div className="flex flex-col gap-2">
                 <Heading level={2} id={titleId}>
                   {title}

@@ -34,11 +34,11 @@ import {
 /**
  * "Åtgärda" for suggestions whose fix is a patch: the page makes the fixes
  * named by fingerprint (one for a single suggestion, several for "Åtgärda
- * alla") on the draft revision on screen and resolves to whether they were
- * saved; a refusal is the page's to show. Absent, no "Åtgärda" is offered.
+ * alla") on the draft revision on screen and resolves to the number actually
+ * applied, or null on refusal. The page shows the refusal. Absent, no "Åtgärda" is offered.
  */
 export type SuggestionFix = {
-  onFix: (fingerprints: string[]) => Promise<boolean>;
+  onFix: (fingerprints: string[]) => Promise<number | null>;
   /** A fix is being saved: the buttons show it and ignore another press. */
   pending: boolean;
 };
@@ -136,9 +136,9 @@ export function useSuggestionFix(
   if (!fix) return undefined;
   return (fingerprints) => {
     if (fix.pending || fingerprints.length === 0) return;
-    void fix.onFix(fingerprints).then((saved) => {
-      if (!saved) return;
-      announce(t("flow_suggestions_fixed", { count: fingerprints.length }));
+    void fix.onFix(fingerprints).then((applied) => {
+      if (applied === null) return;
+      if (applied > 0) announce(t("flow_suggestions_fixed", { count: applied }));
       rescue(rescueTarget);
     });
   };
@@ -254,6 +254,11 @@ export function SuggestionRow({
             </span>
             <ReferenceText text={text.title} />
           </p>
+          {text.preview && onFix ? (
+            <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
+              <ReferenceText text={text.preview} interactive={false} />
+            </Text>
+          ) : null}
           {dismissed ? (
             <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
               {label ?? t("flow_suggestions_fix_all_form")} ·{" "}
@@ -270,6 +275,11 @@ export function SuggestionRow({
             <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
               <ReferenceText text={text.explanation} />
             </Text>
+            {text.preview ? (
+              <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
+                {t("flow_suggestion_duplicate_check")}
+              </Text>
+            ) : null}
             {askable || dismissable || removable ? (
               <div className="-ml-2 flex flex-wrap items-center gap-1">
                 {askable ? (

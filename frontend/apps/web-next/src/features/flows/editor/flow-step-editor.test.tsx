@@ -667,7 +667,10 @@ describe("FlowStepEditor", () => {
         ]
       }
     });
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     const { container } = renderEditor(makeFlow(), { suggestionFix: fix });
 
     const button = await screen.findByRole("button", { name: "Åtgärda ”Förslag”" });
