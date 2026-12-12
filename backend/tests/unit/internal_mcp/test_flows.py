@@ -438,6 +438,16 @@ async def test_read_flow_suggestions_reports_the_drafts_suggestions_in_view_mode
     assert page["flow_id"] == str(chat.flow_id)
     assert page["draft_revision"] == answer.draft_revision
     assert '"code":"duplicate_read"' in page["content"]
+    data = json.loads(page["content"])
+    assert data["runs"] == {"requested": 10, "counted": 8, "left_out": 2}
+    fix = next(
+        item["fix"] for item in data["items"] if item["code"] == "duplicate_read"
+    )
+    assert fix["kind"] == "patch"
+    assert fix["writes"][0]["fields"] == ["assistant.prompt"]
+    assert "patch" not in fix
+    assert "Sammanfatta." not in page["content"]
+    assert any(item.fix.patch for item in answer.items)
     # Dismissed suggestions are left out, and the page says how many.
     assert '"dismissed_count":1' in page["content"]
     assert read.await_args.kwargs.get("include_dismissed", False) is False
@@ -487,7 +497,7 @@ def _apply_chat(monkeypatch, *, editing: bool):
         monkeypatch.setattr(flow_authoring_chat, "require_authoring_edit", AsyncMock())
     apply = AsyncMock(
         return_value=flow_suggestion_apply.AppliedSuggestions(
-            flow=SimpleNamespace(draft_revision=6),  # pyright: ignore[reportArgumentType]
+            flow=SimpleNamespace(draft_revision=6, steps=[]),  # pyright: ignore[reportArgumentType]
             applied=("a",),
             skipped=("b",),
         )
@@ -521,6 +531,7 @@ async def test_apply_flow_suggestions_applies_the_batch_in_edit_mode(monkeypatch
         "saved": True,
         "applied": ["a"],
         "skipped": ["b"],
+        "changes_complete": False,
     }
     assert apply.await_args.args[0] == chat.flow_id
     assert apply.await_args.kwargs["fingerprints"] == ["a", "b"]
@@ -674,6 +685,8 @@ def _changing_chat(
     monkeypatch.setattr(flow_authoring_chat, "require_authoring_edit", AsyncMock())
     # Read before the change, after it, and once more for what blocks publish.
     drafts = [_draft(before), _draft(after), _draft(after)]
+    for index, (draft, _) in enumerate(drafts):
+        draft.draft_revision = 4 if index == 0 else 5
     service = container.flow_service.return_value
     service.get_flow = AsyncMock(side_effect=[flow for flow, _ in drafts])
     service.publish_blockers = (
@@ -686,11 +699,14 @@ def _changing_chat(
         if fail
         else AsyncMock(side_effect=[prompts for _, prompts in drafts])
     )
-    saved_step = SimpleNamespace(
+    saved_step = MagicMock(
         id=_DRAFT_IDS[1],
         assistant_id=_DRAFT_IDS[3],
         step_order=2,
         user_description="Steg 2",
+    )
+    saved_step.model_dump.side_effect = lambda *, mode, include: (
+        {"user_description": "Steg 2"} if "user_description" in include else {}
     )
     read = MagicMock(id=_DRAFT_IDS[1], assistant_id=_DRAFT_IDS[3])
     read.model_dump.return_value = {}
@@ -738,6 +754,31 @@ async def test_a_change_that_adds_a_duplicate_read_reports_it(monkeypatch):
     assert "patch" not in introduced
     assert page["suggestion_count"] == 1
     assert json.loads(page["content"])["saved"] is True
+
+
+async def test_receipt_uses_normalized_values_and_mentions_implicit_edits_without_values(
+    monkeypatch,
+):
+    save = _changing_chat(monkeypatch, before="Read.", after="Read.")
+    stored = save.return_value.steps[0]
+    stored.model_dump.side_effect = lambda *, mode, include: {
+        key: value
+        for key, value in {
+            "user_description": "Short",
+            "output_config": {"url": "PRIVATE_VALUE"},
+        }.items()
+        if key in include
+    }
+    result = await flows.update_step(
+        MagicMock(), 4, _DRAFT_IDS[1], changes={"user_description": " Short "}
+    )
+    assert not result.isError
+    page = json.loads(json.loads(result.content[0].text)["content"])
+    assert page["changes"] == [
+        {"field": "user_description", "before": None, "after": "Short"}
+    ]
+    assert result.structuredContent["changes"][0]["fields"] == page["changes"]
+    assert "PRIVATE_VALUE" not in result.model_dump_json()
 
 
 async def test_a_change_that_adds_nothing_reports_an_empty_list(monkeypatch):
@@ -797,11 +838,69 @@ async def test_a_failed_analysis_still_saves_and_reports_nothing(monkeypatch, ca
 
     save.assert_awaited_once()
     assert json.loads(page["content"])["saved"] is True
+    assert json.loads(page["content"])["changes_complete"] is False
     assert "introduced_suggestions" not in page
     assert "suggestion_count" not in page
     # Logged by its kind, without the content it read.
     assert "could not be computed" in caplog.text
     assert "unreadable" not in caplog.text
+
+
+async def test_an_unavailable_prompt_comparison_marks_the_card_incomplete(monkeypatch):
+    save = _changing_chat(monkeypatch, before="Read.", after="Edited.", fail=True)
+    result = await flows.update_step(
+        MagicMock(), 4, _DRAFT_IDS[1], assistant_changes={"prompt": {"text": "Edited."}}
+    )
+    save.assert_awaited_once()
+    assert result.structuredContent["changes_complete"] is False
+    assert result.structuredContent["changes"][0]["fields"] == []
+
+
+def test_compact_receipts_keep_identifiers_and_skipped_suggestions(monkeypatch):
+    monkeypatch.setattr(flows, "_page_size", lambda: 200)
+    page = {"saved": True, "also_changed": [{"fields": ["x" * 250]}]}
+    fixes = {"applied": ["a" * 64], "skipped": ["b" * 64]}
+    assert flows._fit_receipt({**page, **fixes}) == {
+        "saved": True,
+        "changes_complete": False,
+        **fixes,
+    }
+    change = {"step_id": str(uuid4()), "assistant_id": str(uuid4())}
+    assert flows._fit_receipt({**page, "steps": [change]})["steps"] == [change]
+    steps = [dict(change, step_order=order) for order in (1, 2, 3)]
+    assert flows._fit_receipt({**page, "steps": steps})["step_orders"] == [1, 2, 3]
+
+
+def test_writable_assistant_fields_have_a_public_receipt_source():
+    from eneo.assistants.api.assistant_models import AssistantPublic
+    from eneo.flows.api.flow_models import FlowAssistantUpdateRequest
+
+    assert (
+        FlowAssistantUpdateRequest.model_fields.keys()
+        <= AssistantPublic.model_fields.keys()
+    )
+
+
+async def test_a_write_never_needs_resending_to_read_the_rest_of_its_receipt(
+    monkeypatch,
+):
+    monkeypatch.setattr(flows, "default_page_cap", lambda: 800)
+    save = _changing_chat(monkeypatch, before="Read.", after="Read.")
+    step = save.return_value.steps[0]
+    step.model_dump.return_value = {"user_description": "x" * 400}
+    step.model_dump.side_effect = None
+    result = await flows.update_step(
+        MagicMock(), 4, _DRAFT_IDS[1], changes={"user_description": "x" * 400}
+    )
+    save.assert_awaited_once()
+    page = json.loads(result.content[0].text)
+    assert page["next_offset"] is None
+    assert page["draft_revision"] == 5
+    content = json.loads(page["content"])
+    assert content["saved"] is True
+    assert content["changes_complete"] is False
+    assert content["step_id"] == str(_DRAFT_IDS[1])
+    assert result.structuredContent["changes"][0]["fields"][0]["after"] == "x" * 400
 
 
 async def test_a_change_reports_what_stands_between_the_draft_and_publishing(
@@ -1688,12 +1787,9 @@ async def test_update_step_changes_the_assistant_alone(monkeypatch):
         (_DRAFT_IDS[3], _DRAFT_IDS[1])
     ]
     assert json.loads(json.loads(text)["content"])["changes"] == [
-        {
-            "field": "assistant.prompt",
-            "before": "Sammanfatta.",
-            "after": "Sammanfatta kort.",
-        }
+        {"field": "assistant.prompt"}
     ]
+    assert "Sammanfatta kort." not in text
 
 
 @pytest.mark.parametrize(
@@ -2475,7 +2571,7 @@ async def test_update_steps_saves_every_edit_and_the_settings_in_one_revision(
                 "step_order": 2,
                 "name": "Steg 2",
                 "assistant_id": str(_DRAFT_IDS[3]),
-                "changes": changes,
+                "changes": [changes[0], {"field": "assistant.prompt"}],
             }
         ],
     }

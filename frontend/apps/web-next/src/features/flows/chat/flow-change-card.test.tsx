@@ -82,6 +82,38 @@ describe("changedSteps", () => {
 });
 
 describe("FlowChangeCard", () => {
+  it("reports an incomplete comparison even when no field preview is available", async () => {
+    const structuredContent = { changes: [], changes_complete: false };
+    const { container } = renderInApp(<>{flowChangeCardFor(call({ structuredContent }))}</>);
+    const card = screen.getByRole("region", { name: "Sparade ändringar" });
+    expect(within(card).getByText(messages.flows_change_card_incomplete)).toBeTruthy();
+    expect(within(card).queryByText(/Ändrade 0 steg/)).toBeNull();
+    expect(flowChangeCardFor(call({ structuredContent, isInternal: false }))).toBeNull();
+    expect(flowChangeCardFor(call({ structuredContent, resultStatus: "failed" }))).toBeNull();
+    expect(flowChangeCardFor(call({ structuredContent, approved: false }))).toBeNull();
+    expect(flowChangeCardFor(call({ structuredContent, toolName: "run_flow" }))).toBeNull();
+    await expectNoAxeViolations(container);
+  });
+
+  it("shows secondary targets by their labels without inventing a before or after value", () => {
+    const receipt = call({
+      toolName: "apply_flow_suggestions",
+      structuredContent: {
+        also_changed: [
+          { step_order: 2, fields: ["assistant.prompt", "assistant_id"] },
+          { removed_step_order: 3 },
+          { settings: ["name", "description"] }
+        ]
+      }
+    });
+    renderInApp(<>{flowChangeCardFor(receipt)}</>);
+    const card = screen.getByRole("region", { name: "Sparade ändringar" });
+    expect(within(card).getByText("Steg 2 · Instruktion, Stegets assistent")).toBeTruthy();
+    expect(within(card).getByText("Steg 3 togs bort")).toBeTruthy();
+    expect(within(card).getByText("Namn, Beskrivning")).toBeTruthy();
+    expect(within(card).queryByText(messages.flows_change_card_empty)).toBeNull();
+  });
+
   it("shows each changed field before and after, named as the editor names it", async () => {
     const { container } = renderInApp(<FlowChangeCard steps={changedSteps(call())} />);
     const card = screen.getByRole("region", { name: "Ändrade 1 steg" });

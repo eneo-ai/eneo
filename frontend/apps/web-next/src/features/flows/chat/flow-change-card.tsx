@@ -20,8 +20,8 @@ import { isFlowsToolCall } from "./flows-tool-call";
 import { ReferenceText } from "./reference-text";
 import { useFlowReferences } from "./reference-pill";
 
-/** The tools of the flow chat whose call carries the steps it changed, each field before and after. */
-const CHANGE_TOOLS = new Set(["update_step", "update_steps"]);
+/** Only these internal writes carry a receipt. */
+const CHANGE_TOOLS = new Set(["update_step", "update_steps", "apply_flow_suggestions"]);
 
 export type ChangedField = { field: string; before: unknown; after: unknown };
 
@@ -37,6 +37,8 @@ export type ChangedStep = {
  * where it has one; any other field shows by its own name.
  */
 const FIELD_LABEL_KEYS: Record<string, string> = {
+  assistant_id: "flows_change_card_step_assistant",
+  step_order: "flows_change_card_order",
   user_description: "flows_change_field_user_description",
   input_source: "flow_step_editor_input_source",
   input_type: "flow_step_input_type",
@@ -91,9 +93,8 @@ function changedStep(value: unknown): ChangedStep | null {
 }
 
 /**
- * The steps an `update_step` or `update_steps` call of the flow chat changed,
- * from the call's data; empty for any other call, and for a change that set
- * every field to what it already was.
+ * Step previews on an internal flow change. Extra targets and an incomplete
+ * comparison may still be present when no field preview is available.
  */
 export function changedSteps(
   call: Pick<ToolCallRecord, "toolName" | "structuredContent" | "serverName" | "isInternal">
@@ -104,10 +105,16 @@ export function changedSteps(
   return changes.map(changedStep).filter((step): step is ChangedStep => step !== null);
 }
 
-/** The chat's change card for a tool call; null for a call that changed no step. */
+/** Missing comparisons are different from verified no-ops. */
 export function flowChangeCardFor(call: ToolCallRecord): ReactNode {
+  if (!isFlowsToolCall(call) || !CHANGE_TOOLS.has(call.toolName)) return null;
+  if (call.resultStatus !== "succeeded" || call.approved === false) return null;
   const steps = changedSteps(call);
-  return steps.length > 0 ? <FlowChangeCard steps={steps} /> : null;
+  const also = call.structuredContent?.also_changed;
+  const additional = Array.isArray(also) ? also.filter(isRecord) : [];
+  const incomplete = call.structuredContent?.changes_complete === false;
+  if (!steps.length && !additional.length && !incomplete) return null;
+  return <FlowChangeCard steps={steps} additional={additional} incomplete={incomplete} />;
 }
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -258,11 +265,15 @@ function ShownValue({ shown, folded }: { shown: Shown; folded: boolean }) {
   );
 }
 
+function fieldLabel(field: string, t: Translate): string {
+  const key = Object.hasOwn(FIELD_LABEL_KEYS, field) ? FIELD_LABEL_KEYS[field] : undefined;
+  return key ? t(key) : field;
+}
+
 /** One changed field, before and after, folded to a few lines with "Visa hela". */
 function FieldChange({ field }: { field: ChangedField }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
-  const key = FIELD_LABEL_KEYS[field.field];
   const [before, after] = changedLines(
     shownValue(field.field, field.before, t),
     shownValue(field.field, field.after, t)
@@ -272,7 +283,7 @@ function FieldChange({ field }: { field: ChangedField }) {
   return (
     <li className="flex flex-col gap-1">
       <p className="text-ax-text-secondary m-0 text-xs font-semibold">
-        {key ? t(key) : field.field}
+        {fieldLabel(field.field, t)}
       </p>
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
         <dt className="text-ax-text-tertiary">{t("flows_change_card_before")}</dt>
@@ -298,9 +309,33 @@ function FieldChange({ field }: { field: ChangedField }) {
   );
 }
 
+/** Automatic changes carry only field names, never the underlying values. */
+function changeSummary(item: Record<string, unknown>, t: Translate): string | null {
+  const step = (order: number) => t("flows_step_label_unnamed", { order });
+  if (typeof item.removed_step_order === "number") {
+    return t("flows_step_removed", { step: step(item.removed_step_order) });
+  }
+  if (typeof item.added_step_order === "number") {
+    return t("flows_change_card_added", { step: step(item.added_step_order) });
+  }
+  if (Array.isArray(item.settings)) {
+    const labels = item.settings.map((field) => {
+      if (field === "name") return t("name");
+      if (field === "description") return t("description");
+      return t("flows_settings_heading");
+    });
+    return labels.join(", ");
+  }
+  if (typeof item.step_order !== "number" || !Array.isArray(item.fields)) return null;
+  const labels = item.fields
+    .filter((key) => typeof key === "string")
+    .map((key: string) => fieldLabel(key, t));
+  return labels.length ? `${step(item.step_order)} · ${labels.join(", ")}` : null;
+}
+
 // Compact trigger rows, as the chat's activity disclosures have.
 const CARD_COLLAPSIBLE_CLASS =
-  "[&_.astryx-collapsible-trigger]:min-h-8 [&_.astryx-collapsible-trigger]:text-[13px] [&_.astryx-collapsible-trigger]:font-medium";
+  "empty:hidden [&_.astryx-collapsible-trigger]:min-h-8 [&_.astryx-collapsible-trigger]:text-[13px] [&_.astryx-collapsible-trigger]:font-medium";
 
 /**
  * What a change of the chat did to the flow, drawn in the answer where the
@@ -311,10 +346,22 @@ const CARD_COLLAPSIBLE_CLASS =
  * folded to a few lines with "Visa hela". "Visa steget" opens the step at
  * the changed field.
  */
-export function FlowChangeCard({ steps }: { steps: ChangedStep[] }) {
+export function FlowChangeCard({
+  steps,
+  additional = [],
+  incomplete = false
+}: {
+  steps: ChangedStep[];
+  additional?: Record<string, unknown>[];
+  incomplete?: boolean;
+}) {
   const t = useTranslations();
   const references = useFlowReferences();
-  const label = t("flows_change_card_title", { count: steps.length });
+  const summary = additional.map((item) => changeSummary(item, t)).filter(Boolean);
+  const label =
+    incomplete || additional.length
+      ? t("flows_change_card_summary")
+      : t("flows_change_card_title", { count: steps.length });
 
   /**
    * Opens the step's editor at the first changed field the editor has a
@@ -342,6 +389,16 @@ export function FlowChangeCard({ steps }: { steps: ChangedStep[] }) {
         <IconTile size="sm" hue="blue" icon={<PencilLine className="size-4" />} />
         <h3 className="m-0 text-[13.5px] font-semibold">{label}</h3>
       </div>
+      {incomplete || summary.length < additional.length ? (
+        <p className="text-ax-text-secondary m-0 text-sm">{t("flows_change_card_incomplete")}</p>
+      ) : null}
+      {summary.length ? (
+        <ul className="text-ax-text-secondary m-0 list-disc pl-5 text-sm break-words">
+          {summary.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      ) : null}
       <div className={CARD_COLLAPSIBLE_CLASS}>
         {steps.map((step) => {
           const title = stepLabel({ user_description: step.name, step_order: step.stepOrder }, t);

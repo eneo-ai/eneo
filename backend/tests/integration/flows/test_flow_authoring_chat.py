@@ -688,6 +688,11 @@ async def test_chat_renames_carry_reads_and_a_refused_edit_audits_nothing(
     assert not renamed.isError, renamed.content[0].text
     # The change is judged against the suggestions: a rename introduces none.
     assert _page(renamed)["introduced_suggestions"] == []
+    receipt = json.loads(_page(renamed)["content"])
+    assert receipt["also_changed"] == [
+        {"step_order": 2, "fields": ["assistant.prompt"]}
+    ]
+    assert "Write from" not in renamed.content[0].text
     assert isinstance(_page(renamed)["suggestion_count"], int)
     revision += 1
     assert await _prompt(client, base, headers, write) == (
@@ -781,7 +786,18 @@ async def test_chat_edit_of_a_shared_assistant_gives_the_step_its_own_copy(
     )
 
     assert not result.isError, result.content[0].text
-    copy_id = json.loads(_page(result)["content"])["assistant_id"]
+    receipt = json.loads(_page(result)["content"])
+    copy_id = receipt["assistant_id"]
+    assert receipt["changes"] == [{"field": "assistant.prompt"}]
+    assert receipt["also_changed"] == [{"step_order": 2, "fields": ["assistant_id"]}]
+    assert "Shared prompt." not in result.content[0].text
+    assert result.structuredContent["changes"][0]["fields"] == [
+        {
+            "field": "assistant.prompt",
+            "before": "Shared prompt.",
+            "after": "Only for Check.",
+        }
+    ]
     assert copy_id != collect["assistant_id"]
     current = (await client.get(base + "/", headers=headers)).json()
     assert current["draft_revision"] == revision + 1
@@ -793,6 +809,114 @@ async def test_chat_edit_of_a_shared_assistant_gives_the_step_its_own_copy(
     assert await _prompt(client, base, headers, current["steps"][1]) == (
         "Only for Check."
     )
+
+
+async def test_chat_receipt_reflects_public_assistant_values_on_the_new_copy(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    collect, check, revision = await _two_steps_sharing_an_assistant(
+        client, flow, headers, base
+    )
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    result = await flows.update_step(
+        ctx,
+        revision,
+        UUID(check["id"]),
+        assistant_changes={"description": "Second step only"},
+    )
+    assert not result.isError, result.content[0].text
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["steps"][0]["assistant_id"] == collect["assistant_id"]
+    copied = saved["steps"][1]["assistant_id"]
+    assert copied != collect["assistant_id"]
+    read = await client.get(base + f"/assistants/{copied}/", headers=headers)
+    (field,) = result.structuredContent["changes"][0]["fields"]
+    assert field["field"] == "assistant.description"
+    assert field["after"] == read.json()["description"] == "Second step only"
+    assert "Second step only" not in result.content[0].text
+
+
+async def test_missing_room_for_a_receipt_rolls_back_the_revision_and_copy(
+    client, enabled_flow, db_container, admin_user, monkeypatch
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    _, check, revision = await _two_steps_sharing_an_assistant(
+        client, flow, headers, base
+    )
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    original = (await client.get(base + "/", headers=headers)).json()
+    monkeypatch.setattr(flows, "default_page_cap", lambda: 120)
+    result = await flows.update_step(
+        ctx,
+        revision,
+        UUID(check["id"]),
+        assistant_changes={"description": "Never persisted"},
+    )
+    assert result.isError is True
+    assert "rolled back" in result.content[0].text
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["draft_revision"] == revision
+    assert saved["steps"] == original["steps"]
+
+
+async def test_a_suggestion_previews_targets_and_names_the_saved_effects(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    steps = [
+        _new_step("Read", "First task.", input_source="flow_input"),
+        _new_step(
+            "Check",
+            "Check independently.\n{{ step_1.output.text }}",
+            input_source="previous_step",
+        ),
+    ]
+    for step in steps:
+        step["configuration"]["output_mode"] = "pass_through"
+    created = await client.patch(
+        base + "/editor/",
+        headers=headers,
+        json={
+            "expected_revision": flow["draft_revision"],
+            "definition": {},
+            "new_steps": steps,
+        },
+    )
+    assert created.status_code == 200, created.text
+    first, second = created.json()["steps"]
+    revision = created.json()["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    read = await flows.read_flow_suggestions(ctx)
+    assert not read.isError
+    data = json.loads(_page(read)["content"])
+    assert data["runs"] is None
+    item = next(item for item in data["items"] if item["code"] == "duplicate_read")
+    assert item["fix"] == {
+        "kind": "patch",
+        "writes": [{"step_id": second["id"], "fields": ["assistant.prompt"]}],
+    }
+    assert "Check independently." not in read.content[0].text
+    assert "step_1.output.text" in await _prompt(client, base, headers, second)
+    changed = await flows.apply_flow_suggestions(ctx, [item["fingerprint"]], revision)
+    assert not changed.isError, changed.content[0].text
+    receipt = json.loads(_page(changed)["content"])
+    assert receipt["also_changed"] == [
+        {"step_order": 2, "fields": ["assistant.prompt"]}
+    ]
+    assert changed.structuredContent["also_changed"] == receipt["also_changed"]
+    assert await _prompt(client, base, headers, first) == "First task."
+    assert (
+        await _prompt(client, base, headers, second)
+    ).strip() == "Check independently."
+    stale = await flows.apply_flow_suggestions(ctx, [item["fingerprint"]], revision)
+    assert stale.isError
+    assert (await client.get(base + "/", headers=headers)).json()[
+        "draft_revision"
+    ] == revision + 1
 
 
 async def test_an_empty_assistant_change_leaves_a_shared_assistant_shared(

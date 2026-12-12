@@ -11,6 +11,7 @@ from eneo.flows.application.flow_authoring_reads import (
     read_reference,
     run_form_fields,
     run_summary,
+    saved_change_fields,
     step_changes,
     step_connections,
     step_reads_summary,
@@ -598,6 +599,44 @@ def test_a_change_lists_each_field_it_sets_to_something_else_with_before_and_aft
         },
         {"field": "assistant.completion_model", "before": "Modell A", "after": "m1"},
     ]
+
+
+def test_model_change_is_visible_even_when_display_names_match():
+    previous = {"completion_model": {"id": "m1", "name": "Standard"}}
+    current = {"completion_model": {"id": "m2", "name": "Standard"}}
+    assert step_changes({}, None, previous, current, card=True) == [
+        {
+            "field": "assistant.completion_model",
+            "before": "Standard (m1)",
+            "after": "Standard (m2)",
+        }
+    ]
+    assert step_changes({}, None, current, current, card=True) == []
+
+
+def test_secondary_changes_compare_json_types_and_names_never_echo_values():
+    from copy import deepcopy
+
+    first = _step(1, "First", output_contract={"enum": [True]})
+    last = _step(2, "Last")
+    initial = _flow(first, last)
+    initial.name, initial.description = "Name", "Original"
+    updated = deepcopy(initial)
+    updated.description = "Private value"
+    updated.steps.pop()
+    updated.steps[0].output_contract = {"enum": [1]}
+    fields = saved_change_fields(initial, updated, {}, {}, ["output_contract"], {})
+    assert fields == [
+        {"settings": ["description"]},
+        {"step_order": 1, "fields": ["output_contract"]},
+        {"removed_step_order": 2},
+    ]
+    assert step_changes(
+        {"input_contract": {"enum": [True]}},
+        {"input_contract": {"enum": [1]}},
+        None,
+        None,
+    )
 
 
 def test_a_changed_value_is_cut_short_and_a_new_field_has_no_before():

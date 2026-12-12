@@ -189,6 +189,19 @@
           }
         },
         {
+          "id": "flow-chat-saved-changes",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "See which steps the flow assistant changed",
+            "sv": "Se vilka steg flödesassistenten ändrade"
+          },
+          "body": {
+            "en": "In the new web app, the chat shows when changing one step also updates the instructions in another. If the chat cannot show all changes, it tells you to check the flow in the editor.",
+            "sv": "I den nya webbappen ser du i chatten när en ändring i ett steg också uppdaterar instruktionen i ett annat. Om chatten inte kan visa alla ändringar får du veta att du behöver kontrollera flödet i redigeraren."
+          }
+        },
+        {
           "id": "chat-review-answer",
           "type": "improved",
           "area": "chat",

@@ -8,7 +8,8 @@ import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, Final, Literal, cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from uuid import UUID
 
 from mcp.server.fastmcp import Context, FastMCP
@@ -44,6 +45,13 @@ from eneo.main.exceptions import (
     NotFoundException,
     UnauthorizedException,
 )
+
+if TYPE_CHECKING:
+    from eneo.assistants.api.assistant_models import AssistantPublic
+    from eneo.flows.api.flow_models import FlowPublic, FlowStepPublic
+    from eneo.flows.domain.flow import Flow
+    from eneo.flows.domain.flow_suggestion_model import FlowSuggestion
+    from eneo.flows.infrastructure.flow_repo import StoredAssistantPrompt
 
 logger = logging.getLogger(__name__)
 
@@ -256,7 +264,7 @@ def page_result(
 
 async def _call(
     ctx: Context,
-    operation: Callable[..., Awaitable[CallToolResult]],
+    operation: Callable[..., Awaitable[CallToolResult | _SavedEdits]],
     *,
     editing: bool = False,
     changes_draft: bool = False,
@@ -294,13 +302,27 @@ async def _call(
                     if editing or changes_draft:
                         await require_authoring_edit(scope.container, chat)
                     request = scoped_request(chat.space_id)
-                    if not changes_draft:
-                        return await operation(scope.container, chat, request)
-                    before = await _draft_suggestions(scope.container, chat.flow_id)
-                    result = await operation(scope.container, chat, request)
-                    result = await _with_introduced(
-                        result, scope.container, chat.flow_id, before
+                    before = (
+                        await _draft_review(scope.container, chat.flow_id)
+                        if changes_draft
+                        else None
                     )
+                    outcome = await operation(scope.container, chat, request)
+                    if isinstance(outcome, CallToolResult) and (
+                        not changes_draft or outcome.isError
+                    ):
+                        return outcome
+                    after = (
+                        await _draft_review(scope.container, chat.flow_id)
+                        if before
+                        else None
+                    )
+                    result = (
+                        _change_result(outcome, before, after)
+                        if isinstance(outcome, _SavedEdits)
+                        else outcome
+                    )
+                    result = _with_introduced(result, before, after)
                     result = await _with_publish_blockers(
                         result, scope.container, chat.flow_id
                     )
@@ -474,7 +496,14 @@ def invalid_message(errors: Any) -> str:
     return message
 
 
-async def _draft_suggestions(container, flow_id: UUID):
+@dataclass(frozen=True)
+class _DraftReview:
+    flow: Flow
+    prompts: dict[UUID, StoredAssistantPrompt]
+    suggestions: tuple[FlowSuggestion, ...]
+
+
+async def _draft_review(container, flow_id: UUID) -> _DraftReview | None:
     """The draft's static suggestions and its steps, read in a savepoint of
     the change's transaction, without those the flow's editors dismissed;
     None when they cannot be computed. A failure is logged by its kind only
@@ -482,16 +511,17 @@ async def _draft_suggestions(container, flow_id: UUID):
     from eneo.flows.application.flow_suggestion_dismissals import (
         shown_flow_suggestions,
     )
-    from eneo.flows.application.flow_suggestion_service import (
-        list_flow_suggestions,
-    )
+    from eneo.flows.application.flow_suggestion_service import flow_suggestions
 
     try:
         async with cast(AsyncSession, container.session()).begin_nested():
             flow = await container.flow_service().get_flow(flow_id)
-            suggestions = await list_flow_suggestions(container=container, flow=flow)
-            return flow.steps, await shown_flow_suggestions(
-                container, flow, suggestions
+            prompts = await container.flow_service().get_flow_assistant_prompts(flow)
+            suggestions = flow_suggestions(flow, prompts=prompts)
+            return _DraftReview(
+                flow,
+                prompts,
+                await shown_flow_suggestions(container, flow, suggestions),
             )
     except Exception as exc:  # noqa: BLE001 - the change must not depend on it
         logger.warning(
@@ -501,8 +531,8 @@ async def _draft_suggestions(container, flow_id: UUID):
         return None
 
 
-async def _with_introduced(
-    result: CallToolResult, container, flow_id: UUID, before
+def _with_introduced(
+    result: CallToolResult, before: _DraftReview | None, after: _DraftReview | None
 ) -> CallToolResult:
     """``result`` with the suggestions the change introduced
     (``introduced_suggestions``, in short) and the draft's
@@ -516,17 +546,16 @@ async def _with_introduced(
 
     if before is None or result.isError or not result.content:
         return result
-    after = await _draft_suggestions(container, flow_id)
     if after is None:
         return result
-    steps, suggestions = after
+    steps, suggestions = after.flow.steps, after.suggestions
     content = result.content[0]
     if not isinstance(content, TextContent):
         return result
     page = json.loads(content.text)
     introduced = [
         suggestion_summary(suggestion, steps)
-        for suggestion in introduced_suggestions(before[1], suggestions)
+        for suggestion in introduced_suggestions(before.suggestions, suggestions)
     ]
     page["introduced_suggestions"] = introduced[:MAX_REPORTED_INTRODUCED]
     page["suggestion_count"] = len(suggestions)
@@ -918,6 +947,7 @@ async def read_flow(
             }
             if section == "overview":
                 value["description"] = flow.description
+                value["can_edit"] = flow.permissions.can_edit
                 value["run_form_fields"] = run_form_fields(flow.metadata_json)
                 if templates:
                     # Every template, so that one no step uses can be chosen;
@@ -1171,45 +1201,13 @@ async def update_step(
     goes in one update_steps call instead."""
 
     async def operation(container, chat, request):
-        from eneo.flows.api.flow_models import FlowEditorUpdateRequest
-        from eneo.flows.application.flow_authoring_operations import (
-            apply_editor_update,
-            get_flow,
-        )
-
-        flow = await get_flow(chat.flow_id, request, container)
-        step = _saved_step(flow, step_id)
-        before = await _assistant_before(
-            container, request, chat.flow_id, step, assistant_changes
-        )
-        edit = await _step_edit(
-            container, chat.flow_id, step, changes, assistant_changes, before
-        )
-        updated = await apply_editor_update(
-            chat.flow_id,
-            request,
-            FlowEditorUpdateRequest.model_validate(
-                {
-                    "expected_revision": expected_revision,
-                    "definition": {},
-                    "step_edits": edit.step_edits,
-                    "assistants": edit.assistants,
-                }
-            ),
-            container,
-            audit_context=_CHAT_AUDIT,
-        )
-        saved_step = next(item for item in updated.steps if item.id == step_id)
-        return _change_result(
-            {
-                "saved": True,
-                "step_id": str(step_id),
-                "assistant_id": str(saved_step.assistant_id),
-                "changes": edit.fields,
-            },
-            [_changed_step(saved_step, edit.card_fields)],
-            flow_id=chat.flow_id,
-            revision=updated.draft_revision,
+        edit = {
+            "step_id": step_id,
+            "changes": changes,
+            "assistant_changes": assistant_changes,
+        }
+        return await _save_edits(
+            container, chat, request, expected_revision, [edit], single=True
         )
 
     return await _call(ctx, operation, changes_draft=True)
@@ -1222,73 +1220,203 @@ def _saved_step(flow: Any, step_id: UUID) -> Any:
     return step
 
 
-async def _assistant_before(
+async def _assistant_values(
     container, request, flow_id: UUID, step: Any, assistant_changes: Any
 ) -> dict[str, Any] | None:
-    """The step's assistant as saved, read only when the change touches it,
-    so the change can say what each field was."""
-    if assistant_changes is None:
+    """Read fields the existing batch prompt lookup does not cover."""
+    if not assistant_changes or not (keys := set(assistant_changes) - {"prompt"}):
         return None
     from eneo.flows.api.flow_assistant_router import get_flow_assistant
 
+    if "completion_model" in keys:
+        keys.add("completion_model_kwargs")
     assistant = await get_flow_assistant(
         id=flow_id, assistant_id=step.assistant_id, request=request, container=container
     )
-    return cast(
-        dict[str, Any],
-        assistant.model_dump(mode="json")
-        if hasattr(assistant, "model_dump")
-        else assistant,
+    return _public_fields(assistant, keys)
+
+
+def _public_fields(assistant: AssistantPublic, keys: set[str]) -> dict[str, Any]:
+    values = assistant.model_dump(mode="json", include=keys)
+    # A relation can carry the full resources. Changes refer to their IDs.
+    for key in ("attachments", "groups", "websites", "integration_knowledge_list"):
+        if isinstance(values.get(key), list):
+            values[key] = [
+                {"id": item.get("id")} for item in values[key] if isinstance(item, dict)
+            ]
+    return {key: values[key] for key in sorted(keys) if key in values}
+
+
+@dataclass
+class _StepEdit:
+    """The editor patch and the public values read before applying it."""
+
+    step_edits: list[dict[str, Any]]
+    assistants: list[dict[str, Any]]
+    before: dict[str, Any]
+    assistant_id: UUID
+    assistant_before: dict[str, Any] | None
+    assistant_after: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class _SavedEdits:
+    """The public result plus the context for an in-transaction receipt."""
+
+    flow_id: UUID
+    revision: int
+    updated: FlowPublic
+    edits: dict[UUID, _StepEdit]
+    single: bool = False
+    fixes: dict[str, list[str]] | None = None
+
+
+def _step_receipt(
+    step: FlowStepPublic,
+    edit: _StepEdit,
+    before: _DraftReview | None,
+    after: _DraftReview | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Only explicitly edited fields carry values. An automatic reset of a
+    connection, for instance, should not expose its old address."""
+    from eneo.flows.application.flow_authoring_reads import step_changes
+
+    current = step.model_dump(mode="json", include=set(edit.before))
+    previous = dict(edit.assistant_before or {})
+    assistant = dict(edit.assistant_after or {})
+    if (
+        before
+        and after
+        and edit.assistants
+        and "prompt" in edit.assistants[0]["changes"]
+    ):
+        # The batch reads used for suggestions already hold both prompts.
+        old = before.prompts.get(edit.assistant_id)
+        new = after.prompts.get(step.assistant_id)
+        previous["prompt"] = old.text if old else None
+        assistant["prompt"] = new.text if new else None
+    # The card keeps a preview. The model can ask for the saved instruction
+    # when needed without receiving every instruction again on every edit.
+    card = step_changes(edit.before, current, previous, assistant, card=True)
+    model = step_changes(edit.before, current, None, None)
+    model.extend(
+        {"field": item["field"]}
+        for item in card
+        if item["field"].startswith("assistant.")
     )
+    return card, model
 
 
-def _changed_step(saved_step: Any, fields: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
-        "step_id": str(saved_step.id),
-        "step_order": saved_step.step_order,
-        "name": saved_step.user_description,
-        "fields": fields,
-    }
+def _fit_receipt(page: dict[str, Any]) -> dict[str, Any]:
+    """A write has no second page. Shed previews before identities. Never
+    lose which suggestions were applied or skipped, even on a short page."""
+    limit = _page_size()
+    if len(_serialized(page)) <= limit:
+        return page
+    compact: dict[str, Any] = {"saved": True, "changes_complete": False}
+    if "applied" in page:
+        compact.update(applied=page["applied"], skipped=page["skipped"])
+    elif "step_id" in page:
+        compact.update(step_id=page["step_id"], assistant_id=page["assistant_id"])
+    elif "steps" in page:
+        compact["steps"] = [
+            {"step_id": step["step_id"], "assistant_id": step["assistant_id"]}
+            for step in page["steps"]
+        ]
+        if len(_serialized(compact)) > limit:
+            del compact["steps"]
+            compact["step_orders"] = [step["step_order"] for step in page["steps"]]
+    if len(_serialized(compact)) > limit:
+        raise BadRequestException(
+            "The tool output limit is too small to confirm this save. "
+            "The change was rolled back. Try a smaller edit."
+        )
+    return compact
 
 
 def _change_result(
-    page: dict[str, Any],
-    changed: list[dict[str, Any]],
-    *,
-    flow_id: UUID,
-    revision: int,
+    saved: _SavedEdits, before: _DraftReview | None, after: _DraftReview | None
 ) -> CallToolResult:
-    """A change's page for the model, and the affected steps with each
-    field's value before and after in the structured content, which the
-    chat draws as a card and keeps with the conversation."""
-    result = page_result(page, flow_id=flow_id, revision=revision)
-    result.structuredContent = {
-        "flow_id": str(flow_id),
-        "draft_revision": revision,
-        "changes": changed,
-    }
-    return result
+    """A missing or stale comparison must never stand in for the saved result."""
+    from eneo.flows.application.flow_authoring_reads import (
+        MAX_CHANGED_FIELDS,
+        saved_change_fields,
+    )
 
-
-class _StepEdit:
-    """One step's part of an editor update, checked as update_step checks
-    it: it changes the step, its assistant or both, only configuration
-    fields change, and no credential is sent or
-    retargeted. ``fields`` is what the edit changes, each with its value
-    before and after, for the model; ``card_fields`` the same for the
-    chat's change card, which keeps more of each value."""
-
-    def __init__(
-        self,
-        step_edits: list[dict[str, Any]],
-        assistants: list[dict[str, Any]],
-        fields: list[dict[str, Any]],
-        card_fields: list[dict[str, Any]],
+    page: dict[str, Any] = {"saved": True}
+    cards: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
+    by_id = {step.id: step for step in saved.updated.steps}
+    if (
+        before is None
+        or after is None
+        or before.flow.draft_revision != saved.revision
+        or after.flow.draft_revision != saved.updated.draft_revision
     ):
-        self.step_edits = step_edits
-        self.assistants = assistants
-        self.fields = fields
-        self.card_fields = card_fields
+        before = after = None
+        page["changes_complete"] = False
+    reported: dict[UUID, set[str]] = {}
+    for step_id, edit in saved.edits.items():
+        step = by_id[step_id]
+        card, changes = _step_receipt(step, edit, before, after)
+        if edit.assistants:
+            keys = set(edit.assistants[0]["changes"]) - {"prompt"}
+            if not keys.issubset(edit.assistant_before or {}) or not keys.issubset(
+                edit.assistant_after or {}
+            ):
+                page["changes_complete"] = False
+        if len(card) > MAX_CHANGED_FIELDS:
+            page["changes_complete"] = False
+        shown = card[:MAX_CHANGED_FIELDS]
+        reported[step_id] = {field["field"] for field in shown}
+        cards.append(
+            {
+                "step_id": str(step_id),
+                "step_order": step.step_order,
+                "name": step.user_description,
+                "fields": shown,
+            }
+        )
+        entry = {
+            "step_id": str(step_id),
+            "assistant_id": str(step.assistant_id),
+            "changes": changes[:MAX_CHANGED_FIELDS],
+        }
+        if not saved.single:
+            entry.update(step_order=step.step_order, name=step.user_description)
+        steps.append(entry)
+    if saved.fixes is not None:
+        page.update(saved.fixes)
+    elif saved.single:
+        page.update(steps[0])
+    else:
+        page["steps"] = steps
+    if before and after:
+        additional = saved_change_fields(
+            before.flow,
+            after.flow,
+            before.prompts,
+            after.prompts,
+            sorted(_step_fields()),
+            reported,
+        )
+        if additional:
+            page["also_changed"] = additional[:MAX_CHANGED_FIELDS]
+            if len(additional) > MAX_CHANGED_FIELDS:
+                page["changes_complete"] = False
+    result = page_result(
+        _fit_receipt(page), flow_id=saved.flow_id, revision=saved.updated.draft_revision
+    )
+    # The card has its own display budget. A shorter model receipt does not
+    # hide available previews, nor does a failed comparison look complete.
+    structured = result.structuredContent
+    if structured is not None:
+        if cards:
+            structured["changes"] = cards
+        for key in ("also_changed", "changes_complete"):
+            if key in page:
+                structured[key] = page[key]
+    return result
 
 
 async def with_word_template(
@@ -1334,9 +1462,6 @@ async def _step_edit(
     assistant_changes: dict[str, Any] | None,
     assistant_before: dict[str, Any] | None = None,
 ) -> _StepEdit:
-    from eneo.flows.api.flow_models import FlowStepUpdateRequest
-    from eneo.flows.application.flow_authoring_reads import step_changes
-
     step_id = step.id
     changes = changes or {}
     # An empty assistant change changes nothing; sent on, it would still give
@@ -1345,23 +1470,19 @@ async def _step_edit(
         assistant_changes = None
     if not changes and assistant_changes is None:
         raise BadRequestException(f"The edit of step {step_id} changes nothing.")
-    if set(changes) - (
-        set(FlowStepUpdateRequest.model_fields) - {"id", "assistant_id", "step_order"}
-    ):
+    fields = set(_step_fields())
+    if set(changes) - fields:
         raise BadRequestException(
             "Use a step configuration field; step identity and order cannot be changed here."
         )
-    saved = step.model_dump(
-        mode="json", include=set(FlowStepUpdateRequest.model_fields)
-    )
+    saved = step.model_dump(mode="json", include=fields)
     require_safe_model_configuration(changes, saved)
     changes = await with_word_template(container, flow_id, changes, saved)
     return _StepEdit(
         step_edits=[{"step_id": str(step_id), "changes": changes}] if changes else [],
-        fields=step_changes(saved, changes, assistant_before, assistant_changes),
-        card_fields=step_changes(
-            saved, changes, assistant_before, assistant_changes, card=True
-        ),
+        before={key: saved.get(key) for key in changes},
+        assistant_id=step.assistant_id,
+        assistant_before=assistant_before,
         assistants=(
             []
             if assistant_changes is None
@@ -1435,91 +1556,99 @@ async def update_steps(
     The result lists the saved steps with their assistant ids."""
 
     async def operation(container, chat, request):
-        from eneo.flows.api.flow_models import FlowEditorUpdateRequest
-        from eneo.flows.application.flow_authoring_operations import (
-            apply_editor_update,
-            get_flow,
-        )
-
-        if not edits and not settings:
-            raise BadRequestException("Send at least one edit or a settings change.")
-        if settings and set(settings) - _SETTINGS_FIELDS:
-            raise BadRequestException(
-                "Only name, description, metadata_json and form_field_renames "
-                "can be changed in settings."
-            )
-        flow = await get_flow(chat.flow_id, request, container)
-        step_edits: list[dict[str, Any]] = []
-        assistants: list[dict[str, Any]] = []
-        edited: list[UUID] = []
-        fields: dict[UUID, list[dict[str, Any]]] = {}
-        card_fields: dict[UUID, list[dict[str, Any]]] = {}
-        for edit in edits:
-            if set(edit) - {"step_id", "changes", "assistant_changes"}:
-                raise BadRequestException(
-                    "An edit has step_id, changes and assistant_changes only."
-                )
-            try:
-                step_id = UUID(str(edit.get("step_id")))
-            except ValueError:
-                raise BadRequestException("Each edit needs a step_id.") from None
-            if step_id in edited:
-                raise BadRequestException("A step appears once per call.")
-            step = _saved_step(flow, step_id)
-            before = await _assistant_before(
-                container, request, chat.flow_id, step, edit.get("assistant_changes")
-            )
-            part = await _step_edit(
-                container,
-                chat.flow_id,
-                step,
-                edit.get("changes"),
-                edit.get("assistant_changes"),
-                before,
-            )
-            step_edits.extend(part.step_edits)
-            assistants.extend(part.assistants)
-            edited.append(step_id)
-            fields[step_id] = part.fields
-            card_fields[step_id] = part.card_fields
-        definition = settings or {}
-        if isinstance(definition.get("metadata_json"), dict):
-            definition = _merged_settings(definition, flow.metadata_json)
-        updated = await apply_editor_update(
-            chat.flow_id,
-            request,
-            FlowEditorUpdateRequest.model_validate(
-                {
-                    "expected_revision": expected_revision,
-                    "definition": definition,
-                    "step_edits": step_edits,
-                    "assistants": assistants,
-                }
-            ),
-            container,
-            audit_context=_CHAT_AUDIT,
-        )
-        by_id = {step.id: step for step in updated.steps}
-        return _change_result(
-            {
-                "saved": True,
-                "steps": [
-                    {
-                        "step_id": str(step_id),
-                        "step_order": by_id[step_id].step_order,
-                        "name": by_id[step_id].user_description,
-                        "assistant_id": str(by_id[step_id].assistant_id),
-                        "changes": fields[step_id],
-                    }
-                    for step_id in edited
-                ],
-            },
-            [_changed_step(by_id[step_id], card_fields[step_id]) for step_id in edited],
-            flow_id=chat.flow_id,
-            revision=updated.draft_revision,
+        return await _save_edits(
+            container, chat, request, expected_revision, edits, settings
         )
 
     return await _call(ctx, operation, changes_draft=True)
+
+
+async def _save_edits(
+    container,
+    chat,
+    request,
+    expected_revision: int,
+    edits: list[dict[str, Any]],
+    settings: dict[str, Any] | None = None,
+    *,
+    single: bool = False,
+) -> _SavedEdits:
+    from eneo.flows.api.flow_models import FlowEditorUpdateRequest
+    from eneo.flows.application.flow_authoring_operations import (
+        apply_editor_update,
+        get_flow,
+    )
+
+    if not edits and not settings:
+        raise BadRequestException("Send at least one edit or a settings change.")
+    if settings and set(settings) - _SETTINGS_FIELDS:
+        raise BadRequestException(
+            "Only name, description, metadata_json and form_field_renames "
+            "can be changed in settings."
+        )
+    flow = await get_flow(chat.flow_id, request, container)
+    step_edits: list[dict[str, Any]] = []
+    assistants: list[dict[str, Any]] = []
+    edited: dict[UUID, _StepEdit] = {}
+    for edit in edits:
+        if set(edit) - {"step_id", "changes", "assistant_changes"}:
+            raise BadRequestException(
+                "An edit has step_id, changes and assistant_changes only."
+            )
+        try:
+            step_id = UUID(str(edit.get("step_id")))
+        except ValueError:
+            raise BadRequestException("Each edit needs a step_id.") from None
+        if step_id in edited:
+            raise BadRequestException("A step appears once per call.")
+        step = _saved_step(flow, step_id)
+        before = await _assistant_values(
+            container, request, chat.flow_id, step, edit.get("assistant_changes")
+        )
+        part = await _step_edit(
+            container,
+            chat.flow_id,
+            step,
+            edit.get("changes"),
+            edit.get("assistant_changes"),
+            before,
+        )
+        step_edits.extend(part.step_edits)
+        assistants.extend(part.assistants)
+        edited[step_id] = part
+    definition = settings or {}
+    if isinstance(definition.get("metadata_json"), dict):
+        definition = _merged_settings(definition, flow.metadata_json)
+    # Reuse the editor's saved public assistants, keyed by their final IDs.
+    # Prompt edits alone already have a single batch read on either side.
+    capture = any(part.assistant_before is not None for part in edited.values())
+    saved_assistants: dict[UUID, AssistantPublic] = {}
+
+    def record(assistant: AssistantPublic) -> None:
+        saved_assistants[assistant.id] = assistant
+
+    updated = await apply_editor_update(
+        chat.flow_id,
+        request,
+        FlowEditorUpdateRequest.model_validate(
+            {
+                "expected_revision": expected_revision,
+                "definition": definition,
+                "step_edits": step_edits,
+                "assistants": assistants,
+            }
+        ),
+        container,
+        audit_context=_CHAT_AUDIT,
+        on_assistant_updated=record if capture else None,
+    )
+    for step_id, part in edited.items():
+        if part.assistant_before is not None:
+            assistant_id = _saved_step(updated, step_id).assistant_id
+            part.assistant_after = _public_fields(
+                saved_assistants[assistant_id], set(part.assistant_before)
+            )
+    return _SavedEdits(chat.flow_id, expected_revision, updated, edited, single)
 
 
 _EXAMPLE_PROBLEMS = {
@@ -2118,35 +2247,20 @@ async def read_tool_options(ctx: Context, offset: int = 0) -> CallToolResult:
 async def read_flow_suggestions(
     ctx: Context, include_runs: bool = False, offset: int = 0
 ) -> CallToolResult:
-    """Read what the saved draft could do cheaper or simpler, with pagination:
-    where a step's model receives the same earlier result twice
-    (duplicate_read), takes more than it needs, carries data no step reads,
-    or relays a result. Each item names its steps, the reads, an impact and
-    how it is acted on (fix.kind). By default it reports only what the
-    definition proves: the reads publish and the runtime resolve, no
-    judgement of prompt text, no run content. With include_runs it also
-    measures the last 10 finished runs the user may see (impact.basis runs:
-    tokens_per_run, run_count, version, step_changed_since) and reports the
-    findings only runs show (identical_inputs, context_headroom,
-    format_fallback), and from what the worker measured of each model call:
-    model_relay (a model step copies an earlier result into its output and a
-    later step reads it from there instead of the original),
-    overlapping_inputs (two inputs of a step share much of their text; when
-    a duplicate_read or broad_all_previous_steps names the same two reads,
-    the overlap is in its params.measured_overlaps instead) and
-    deterministic_candidate (the runs show that most of the step's output was
-    its input copied; a step without a model is worth trying when the step's
-    own part is not needed), and oversized_reasoning (a step
-    asks for high reasoning effort for a small extraction into JSON);
-    runs.counted and runs.left_out say how many runs were measured. Only
-    numbers come from the runs, never their content, and the read is
-    audited. It needs the permission to view flow traces: without it the
-    result is the definition alone and its note says why. Suggestions an
-    editor of the flow dismissed are left out; dismissed_count says how
-    many. Suggestions never block publishing and the tool changes nothing: a
-    fix the user agrees to is made with apply_flow_suggestions when its
-    fix.kind is patch, otherwise with update_step, both in edit mode. Works
-    in view mode."""
+    """Find cheaper or simpler ways to achieve the same result. Start with
+    the saved definition alone. Items name steps, reads, impact and fix.kind.
+    For a patch, fix.writes previews the affected fields. After agreement,
+    apply_flow_suggestions takes fingerprints and draft_revision, not values.
+    Other fixes need an agreed edit. dismissed_count counts hidden findings.
+
+    include_runs audits up to 10 recent finished runs with step attempts.
+    Only aggregates are returned. Cite runs.counted and runs.left_out, version,
+    run_count and step_changed_since where present. Without trace permission
+    only the definition is checked. Distinguish duplicate reads from measured
+    overlap, relays, context pressure, fallback and oversized reasoning.
+    deterministic_candidate means most of the step's output was its input
+    copied: a step without a model is worth trying when the step's own part is
+    not needed. Works in view mode. Page with offset."""
 
     async def operation(container, chat, request):
         from eneo.flows.api.flow_suggestions_router import (
@@ -2168,6 +2282,15 @@ async def read_flow_suggestions(
             id=chat.flow_id, request=request, runs=runs, container=container
         )
         value = suggestions.model_dump(mode="json")
+        for item in value["items"]:
+            fix = item["fix"]
+            patch = fix.pop("patch", None)
+            if patch:
+                fix["writes"] = _suggestion_writes(patch)
+            # A secondary option may contain the entire replacement prompt too.
+            removal = item["params"].pop("remove_patch", None)
+            if removal:
+                item["params"]["remove_writes"] = _suggestion_writes(removal)
         if note is not None:
             value["note"] = note
         return page_result(
@@ -2178,6 +2301,26 @@ async def read_flow_suggestions(
         )
 
     return await _call(ctx, operation)
+
+
+def _suggestion_writes(patch: dict[str, Any]) -> list[dict[str, Any]]:
+    """Preview targets. The server rebuilds the actual values on application."""
+    writes: list[dict[str, Any]] = []
+    for group, prefix in (("step_edits", ""), ("assistants", "assistant.")):
+        for edit in patch.get(group, []):
+            writes.append(
+                {
+                    "step_id": edit["step_id"],
+                    "fields": [prefix + field for field in sorted(edit["changes"])],
+                }
+            )
+    if patch.get("definition"):
+        writes.append({"settings": sorted(patch["definition"])})
+    if "step_order" in patch:
+        writes.append(
+            {"remaining_steps": [entry["step_id"] for entry in patch["step_order"]]}
+        )
+    return writes
 
 
 # How many runs ``read_flow_suggestions`` measures with ``include_runs``.
@@ -2221,14 +2364,12 @@ async def apply_flow_suggestions(
             expected_revision=body.expected_revision,
             container=container,
         )
-        return page_result(
-            {
-                "saved": True,
-                "applied": list(result.applied),
-                "skipped": list(result.skipped),
-            },
-            flow_id=chat.flow_id,
-            revision=result.flow.draft_revision,
+        return _SavedEdits(
+            chat.flow_id,
+            expected_revision,
+            result.flow,
+            {},
+            fixes={"applied": list(result.applied), "skipped": list(result.skipped)},
         )
 
     return await _call(ctx, operation, changes_draft=True)

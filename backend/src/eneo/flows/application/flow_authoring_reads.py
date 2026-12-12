@@ -20,6 +20,7 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from eneo.flows.application.flow_suggestion_service import suggestion_flow
+from eneo.flows.domain.canonical_json_hash import json_values_differ
 from eneo.flows.domain.flow import Flow
 from eneo.flows.domain.flow_suggestion_model import (
     DraftReads,
@@ -418,6 +419,12 @@ def _shown(value: object, *, card: bool = False) -> object:
     return text
 
 
+def _model_id(value: object) -> object:
+    if isinstance(value, Mapping):
+        return cast(Mapping[str, object], value).get("id")
+    return None
+
+
 def _assistant_value(field: str, value: object) -> object:
     """An assistant field by what a person reads of it: a prompt by its
     text, a model by its name."""
@@ -448,7 +455,7 @@ def step_changes(
     fields: list[dict[str, Any]] = []
     for name, after in (changes or {}).items():
         before = saved.get(name)
-        if before != after:
+        if json_values_differ(before, after):
             fields.append(
                 {
                     "field": name,
@@ -457,9 +464,15 @@ def step_changes(
                 }
             )
     for name, value in (assistant_changes or {}).items():
-        before = _assistant_value(name, (assistant_before or {}).get(name))
+        original = (assistant_before or {}).get(name)
+        before = _assistant_value(name, original)
         after = _assistant_value(name, value)
-        if before != after:
+        # A display name alone can hide a switch between two deployments.
+        if name == "completion_model" and before == after:
+            old_id, new_id = _model_id(original), _model_id(value)
+            if old_id and new_id and old_id != new_id:
+                before, after = f"{before} ({old_id})", f"{after} ({new_id})"
+        if json_values_differ(before, after):
             fields.append(
                 {
                     "field": f"assistant.{name}",
@@ -467,7 +480,50 @@ def step_changes(
                     "after": _shown(after, card=card),
                 }
             )
-    return fields[:MAX_CHANGED_FIELDS]
+    return fields
+
+
+def saved_change_fields(
+    before: Flow,
+    after: Flow,
+    previous_prompts: Mapping[UUID, StoredAssistantPrompt],
+    current_prompts: Mapping[UUID, StoredAssistantPrompt],
+    step_fields: Sequence[str],
+    reported: Mapping[UUID, set[str]],
+) -> list[dict[str, Any]]:
+    """Name changes not in the primary receipt, including rewritten readers.
+    Only compare domain data here. Never expose raw configuration or prompts."""
+    changes: list[dict[str, Any]] = []
+    settings = [
+        key
+        for key in ("name", "description", "metadata_json")
+        if json_values_differ(getattr(before, key), getattr(after, key))
+    ]
+    if settings:
+        changes.append({"settings": settings})
+    current = {step.id: step for step in after.steps}
+    for old in before.steps:
+        if old.id is None:
+            continue
+        step = current.pop(old.id, None)
+        if step is None:
+            changes.append({"removed_step_order": old.step_order})
+            continue
+        fields = [
+            key
+            for key in (*step_fields, "step_order", "assistant_id")
+            if json_values_differ(getattr(old, key), getattr(step, key))
+        ]
+        if previous_prompts.get(old.assistant_id) != current_prompts.get(
+            step.assistant_id
+        ):
+            fields.append("assistant.prompt")
+        shown = reported.get(old.id, set())
+        remaining = [name for name in fields if name not in shown]
+        if remaining:
+            changes.append({"step_order": step.step_order, "fields": remaining})
+    changes.extend({"added_step_order": step.step_order} for step in current.values())
+    return changes
 
 
 def output_fields(output_contract: Mapping[str, object] | None) -> list[str] | None:
