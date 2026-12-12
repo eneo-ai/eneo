@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { PageSaveBar } from "@/components/composites/page-save-bar";
 import { ListError } from "@/components/composites/query-state";
 import { LeaveConfirmation } from "@/components/composites/leave-confirmation";
 import {
@@ -24,6 +25,8 @@ import {
 type Props = {
   referenceCatalog?: ReferenceCatalog;
   referencePickerInline?: boolean;
+  /** In a dialog: the footer with Save stays in the form, as wide as the dialog. */
+  footerInPlace?: boolean;
   onLeave?: () => void;
 } & (
   | {
@@ -133,6 +136,7 @@ export function SkillForm(props: Props) {
   return (
     <>
       <form
+        id={`${id}-form`}
         className="flex max-w-2xl flex-col gap-6"
         onSubmit={(event) => void submit(event)}
         noValidate
@@ -244,9 +248,7 @@ export function SkillForm(props: Props) {
             />
           )}
         </div>
-        {/* Not sticky on a short window (a phone held sideways leaves about 300 px): the bar
-            would cover a field that has the focus (2.4.11), and a fifth of the screen is its own. */}
-        <div className="bg-background sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t py-3 [@media(height<31.25rem)]:static">
+        <PageSaveBar inPlace={props.footerInPlace}>
           <p className="text-muted-foreground text-sm" role="status">
             {dirty ? t("skills_form_unsaved_status") : saved ? t("skills_form_saved_status") : ""}
           </p>
@@ -256,14 +258,15 @@ export function SkillForm(props: Props) {
                 {t("discard_all_changes")}
               </Button>
             )}
-            {/* Busy, it stays enabled so it keeps focus; submit() ignores a second press. */}
-            <Button type="submit" aria-busy={busy || undefined}>
+            {/* Busy, it stays enabled so it keeps focus; submit() ignores a second press.
+                It names its form: on a page the bar renders outside it (PageSaveBar). */}
+            <Button type="submit" form={`${id}-form`} aria-busy={busy || undefined}>
               {busy
                 ? t(props.mode === "create" ? "skills_creating" : "saving")
                 : t(props.mode === "create" ? "skills_create_action" : "save_changes")}
             </Button>
           </div>
-        </div>
+        </PageSaveBar>
       </form>
       <LeaveConfirmation active={dirty} onLeave={props.onLeave} />
     </>
