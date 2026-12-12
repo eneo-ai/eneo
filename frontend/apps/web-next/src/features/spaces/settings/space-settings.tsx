@@ -15,7 +15,8 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  TriangleAlert
+  TriangleAlert,
+  Wrench
 } from "lucide-react";
 import { ConfirmDialog, ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { FieldProblem, fieldProblemProps } from "@/components/composites/field-problem";
@@ -53,6 +54,7 @@ import {
   readinessKey,
   toggleCapability
 } from "@/features/capabilities/capabilities";
+import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { mcpServersQueryOptions, mcpServerToolsQueryOptions } from "@/features/admin/mcp/mcp";
 import {
   securityClassificationsQueryOptions,
@@ -807,22 +809,27 @@ function SpaceMcpServerRow({
       mounted.current = false;
     };
   }, []);
+  // A server's tools can be read before it is switched on, but chosen only after.
   const tools = useQuery({
     ...mcpServerToolsQueryOptions(browserApi, server.id),
-    enabled: selected && expanded && server.needsTools
+    enabled: expanded && server.needsTools
   });
   const availableTools = [
     ...new Map([...server.tools, ...(tools.data ?? [])].map((tool) => [tool.id, tool])).values()
   ];
   const disabledReason = !canEdit ? t("tools_readiness_permission") : !selected ? reason : null;
-  const hasTools = selected && (availableTools.length > 0 || server.needsTools);
+  const hasTools = availableTools.length > 0 || server.needsTools;
+  const toolsLockedReason =
+    canEdit && !selected ? (reason ?? t("space_mcp_tools_enable_server_first")) : null;
 
   async function changeServer(enabled: boolean) {
-    if (readingForAddition.current || tools.isFetching || !canEdit || (enabled && reason)) return;
-    if (!enabled || !server.needsTools || tools.data !== undefined) {
+    if (readingForAddition.current || !canEdit || (enabled && reason)) return;
+    if (!enabled || !server.needsTools) {
       onServerChange(enabled, availableTools);
       return;
     }
+    // Turning a server on saves a setting for each of its tools, so the catalog is read now:
+    // a preview's copy may be old, and a read still running must not swallow the click.
     readingForAddition.current = true;
     try {
       const result = await tools.refetch();
@@ -849,6 +856,7 @@ function SpaceMcpServerRow({
           isDisabled={!hasTools}
           onClick={() => setExpanded((open) => !open)}
         />
+        <EntityAvatar id={server.id} name={server.name} src={server.icon_url} />
         <div className="min-w-0 flex-1 space-y-2">
           <SettingSwitch
             label={server.name}
@@ -886,48 +894,62 @@ function SpaceMcpServerRow({
               onRetry={() => void tools.refetch()}
             />
           )}
+          {expanded && hasTools && (
+            <fieldset
+              id={`${id}-tools`}
+              aria-label={t("mcp_tools_for_server_aria", { name: server.name })}
+              aria-describedby={toolsLockedReason && !reason ? `${id}-tools-locked` : undefined}
+              className="border-border space-y-3 border-t pt-3"
+            >
+              {/* The row already states a reason the server cannot be switched on. */}
+              {toolsLockedReason && !reason && (
+                <p id={`${id}-tools-locked`} className="text-muted-foreground text-sm">
+                  {toolsLockedReason}
+                </p>
+              )}
+              {tools.isFetching && tools.data === undefined && <LoadingState rows={1} />}
+              {availableTools.map((tool) => {
+                const enabled =
+                  settings.find((setting) => setting.tool_id === tool.id)?.is_enabled ?? false;
+                const blocked = !canEdit
+                  ? t("tools_readiness_permission")
+                  : (toolsLockedReason ??
+                    (!enabled
+                      ? (reason ?? (tool.removed_from_remote ? t("not_available") : null))
+                      : null));
+                return (
+                  <div key={tool.id} className="flex items-start gap-2.5">
+                    <Wrench
+                      aria-hidden="true"
+                      className="text-ax-text-secondary mt-1 size-4 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <SettingSwitch
+                        label={tool.title || tool.name}
+                        labelPosition="start"
+                        labelSpacing="spread"
+                        width="100%"
+                        value={enabled}
+                        isDisabled={blocked !== null}
+                        disabledMessage={blocked ?? undefined}
+                        onChange={(next) => {
+                          if (!blocked) onToolChange(tool.id, next);
+                        }}
+                      />
+                      {tool.description && (
+                        <p className="text-muted-foreground text-sm">{tool.description}</p>
+                      )}
+                      {tool.removed_from_remote && (
+                        <p className="text-muted-foreground text-sm">{t("not_available")}</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </fieldset>
+          )}
         </div>
       </div>
-      {expanded && hasTools && (
-        <fieldset
-          id={`${id}-tools`}
-          aria-label={t("mcp_tools_for_server_aria", { name: server.name })}
-          className="border-border mt-3 space-y-3 border-t pt-3"
-        >
-          {tools.isFetching && tools.data === undefined && <LoadingState rows={1} />}
-          {availableTools.map((tool) => {
-            const enabled =
-              settings.find((setting) => setting.tool_id === tool.id)?.is_enabled ?? false;
-            const blocked = !canEdit
-              ? t("tools_readiness_permission")
-              : !enabled
-                ? (reason ?? (tool.removed_from_remote ? t("not_available") : null))
-                : null;
-            return (
-              <div key={tool.id} className="space-y-1">
-                <SettingSwitch
-                  label={tool.title || tool.name}
-                  labelPosition="start"
-                  labelSpacing="spread"
-                  width="100%"
-                  value={enabled}
-                  isDisabled={blocked !== null}
-                  disabledMessage={blocked ?? undefined}
-                  onChange={(next) => {
-                    if (!blocked) onToolChange(tool.id, next);
-                  }}
-                />
-                {tool.description && (
-                  <p className="text-muted-foreground text-sm">{tool.description}</p>
-                )}
-                {tool.removed_from_remote && (
-                  <p className="text-muted-foreground text-sm">{t("not_available")}</p>
-                )}
-              </div>
-            );
-          })}
-        </fieldset>
-      )}
     </div>
   );
 }

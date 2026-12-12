@@ -218,7 +218,10 @@ export const eneoTheme = defineTheme({
   // Astryx draws form-control boundaries with --color-border-emphasized (and
   // the unchecked switch track with --color-background-gray, which Neutral
   // points at it). Re-point them to the control border inside the controls
-  // only, so dividers and container edges keep the lighter border.
+  // only, so dividers and container edges keep the lighter border. The chat
+  // composer keeps the lighter border too, for a calmer page: it is told apart
+  // by its label, its send button and its shadow, and its edge turns accent
+  // while focus is in it.
   components: {
     ...Object.fromEntries(
       [
@@ -236,8 +239,7 @@ export const eneoTheme = defineTheme({
         "file-input",
         "input-group",
         "checkbox-indicator",
-        "radio-indicator",
-        "chat-composer"
+        "radio-indicator"
       ].map((key) => [
         key,
         { base: { "--color-border-emphasized": "var(--eneo-color-border-control)" } }

@@ -1,6 +1,6 @@
 import type { IntegrationKnowledge } from "../knowledge";
 import type { Translate } from "./skip-reasons";
-import { isCredentialsError } from "./source-problems";
+import { sharePointSetupIssue, type SetupIssue } from "./source-problems";
 import { combineSyncProgress, type ProgressById, type SyncProgressSummary } from "./sync-progress";
 import { latestTime, summarizeIntegrationSync } from "./sync-status";
 
@@ -43,8 +43,8 @@ export type SourceSummary = {
   waitingItems: number;
   /** Items whose sync this person queued and that no worker has reported on yet. */
   queuedItems: number;
-  /** Every failure is the organisation's SharePoint sign-in, which only an admin can fix. */
-  credentialsFailed: boolean;
+  /** A shared cause only if it accounts for every failed item in the source. */
+  setupIssue: SetupIssue | null;
   progress: SyncProgressSummary | null;
 };
 
@@ -243,6 +243,7 @@ export function summarizeSource(
   else if (documentCount === 0) state = "empty";
   else state = "ok";
 
+  const firstIssue = sharePointSetupIssue(failedItems[0]?.metadata?.last_sync_error);
   return {
     state,
     documentCount,
@@ -251,9 +252,13 @@ export function summarizeSource(
     failedItems,
     waitingItems: states.filter((s) => s === "never").length,
     queuedItems,
-    credentialsFailed:
-      failedItems.length > 0 &&
-      failedItems.every((item) => isCredentialsError(item.metadata?.last_sync_error)),
+    setupIssue:
+      firstIssue &&
+      failedItems.every(
+        (item) => sharePointSetupIssue(item.metadata?.last_sync_error) === firstIssue
+      )
+        ? firstIssue
+        : null,
     progress: combineSyncProgress(syncing)
   };
 }

@@ -357,12 +357,17 @@ describe("WidgetAdminPage", () => {
     );
     fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
     const detach = await screen.findByRole("button", { name: "Koppla loss från mallen" });
-    expect(detach.hasAttribute("disabled")).toBe(locked);
+    expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null);
     expect(descriptionOf(detach)).toBe(
       locked
         ? "Bara en organisationsadministratör kan koppla loss mallen från en aktiv widget, eftersom mallens låsningar bara gäller medan widgeten följer den. Pausa widgeten för att koppla loss den själv."
         : ""
     );
+
+    // Only an unlocked press gets as far as the confirmation.
+    fireEvent.click(detach);
+    if (locked) expect(screen.queryByRole("alertdialog")).toBeNull();
+    else expect(await screen.findByRole("alertdialog")).toBeTruthy();
   });
 
   it("creates the widget from the assistant's name when there is none", async () => {

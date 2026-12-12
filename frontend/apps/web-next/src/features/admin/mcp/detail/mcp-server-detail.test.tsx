@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openMenuOnRelease } from "@/test/menus";
+import { openMenuByTouch } from "@/test/menus";
 import { renderInApp } from "@/test/render";
 
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
@@ -52,9 +52,9 @@ describe("McpServerDetail", () => {
     expect(screen.getByRole("button", { name: "Fler åtgärder för Diariet" })).toBeTruthy();
   });
 
-  it("opens the page's menu on release and asks before deleting (2.5.2)", async () => {
+  it("opens the page's menu under a finger and asks before deleting", async () => {
     renderInApp(<McpServerDetail serverId="diariet" />);
-    const menu = await openMenuOnRelease(
+    const menu = await openMenuByTouch(
       await screen.findByRole("button", { name: "Fler åtgärder för Diariet" })
     );
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Ta bort" }));

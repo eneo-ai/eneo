@@ -1,8 +1,8 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { useTranslations } from "use-intl";
 import { useId, type ReactNode } from "react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 
 /**
  * Why something cannot be deleted yet: a provider that still has models, or

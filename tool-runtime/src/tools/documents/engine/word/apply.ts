@@ -25,7 +25,17 @@ import {
   type Zip,
 } from "./inspect";
 import { ensureListDefinitions, type ListIds, type ListNeeds } from "./numbering";
-import { element, find, rootElement, serializeXml, textNode, type Element } from "./ooxml";
+import {
+  attr,
+  element,
+  find,
+  findAll,
+  remove,
+  rootElement,
+  serializeXml,
+  textNode,
+  type Element,
+} from "./ooxml";
 
 type MarkdownDocument = Extract<DocumentSpec, { kind: "markdown" }>;
 /** A value for one placeholder: text, or Markdown for a rich control. */
@@ -212,6 +222,7 @@ async function patchTemplate(
           : children,
     };
   });
+  await detachTemplate(zip);
   let buffer = Buffer.from(await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
   if (Object.keys(patches).length)
     buffer = Buffer.from(
@@ -227,6 +238,32 @@ async function patchTemplate(
     language: options.language,
     creator: options.organisationName,
   });
+}
+
+const SETTINGS_RELS = "word/_rels/settings.xml.rels";
+
+/**
+ * A Word file made from a template (.dotx) names that template by a link to where it was
+ * stored, which Word follows when the file opens. The document carries the template's
+ * styles itself, so the link adds nothing to it, and a file that loads something from
+ * elsewhere when opened is one Eneo refuses to store. The link is left out of the result.
+ */
+async function detachTemplate(zip: Zip): Promise<void> {
+  const rels = await parsedPart(zip, SETTINGS_RELS);
+  if (!rels) return;
+  const relationships = rootElement(rels);
+  const attached = findAll(relationships, "Relationship").filter((relationship) =>
+    attr(relationship, "Type")?.endsWith("/attachedTemplate"),
+  );
+  if (!attached.length) return;
+  for (const relationship of attached) remove(relationships, relationship);
+  if (findAll(relationships, "Relationship").length) zip.file(SETTINGS_RELS, serializeXml(rels));
+  else zip.remove(SETTINGS_RELS);
+  const settings = await parsedPart(zip, "word/settings.xml");
+  if (!settings) return;
+  const root = rootElement(settings);
+  for (const reference of findAll(root, "w:attachedTemplate")) remove(root, reference);
+  zip.file("word/settings.xml", serializeXml(settings));
 }
 
 /** Sets the document properties readers and accessibility checkers look at. */

@@ -6,6 +6,9 @@ services:
     environment:
       BROWSER_SESSION_ENABLED: "true"
       WEB_APP_ENABLED: "true"
+      # Exercise the opt-in SharePoint demo against its real catalog in this isolated stack.
+      ENVIRONMENT: test
+      SHAREPOINT_FIXTURE_MODE_ENABLED: "true"
       # Tool frames allow the actual Vite host, not the Svelte E2E port.
       PUBLIC_ORIGIN: http://localhost:8124
       # 127.0.0.1:8124 remains the separate MCP content origin.

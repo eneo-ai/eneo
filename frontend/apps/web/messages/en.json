@@ -584,10 +584,7 @@
   "open_app_editor_after_creation": "Open app editor after creation",
   "completion_models_warning_app": "This space does currently not have any completion models enabled. Enable at least one completion model to be able to create an app.",
   "transcription_models_warning_app": "This space does currently not have any transcription models enabled. Enable at least one transcription model to be able to create an app.",
-  "move": "Move",
   "delete_assistant": "Delete assistant",
-  "move_assistant": "Move assistant",
-  "move_assistant_knowledge_hint": "Knowledge from this space does not move with the assistant. In the new space it only uses knowledge available there.",
   "destination": "Destination",
   "moving": "Moving...",
   "could_not_delete_collection": "Could not delete collection.",
@@ -5701,7 +5698,7 @@
   "document_template_choice_none_available": "The organisation has no templates of its own yet.",
   "document_template_status": "Document template: {name}",
   "document_template_status_default": "Document template: {name} (organisation default)",
-  "document_template_choice_help": "Word and PDF files the assistant creates follow the template. A Word template attached in the chat always takes precedence.",
+  "document_template_choice_help": "Word and PDF files the assistant creates follow the template. A Word file that a user attaches in a conversation does not replace the template. A template among the assistant's own attachments is used when the instructions ask for it.",
   "document_template_could_not_save": "The template could not be saved",
   "document_template_could_not_delete": "The template could not be removed",
   "document_template_could_not_download": "The template could not be downloaded",
@@ -5937,5 +5934,11 @@
   "group_chat_deprecation_title": "There is a newer way: assistants with specialists",
   "group_chat_deprecation_body": "An assistant can now consult other assistants as specialists and write one answer from what they say. Group chats keep working, but will not get new features.",
   "group_chat_deprecation_link": "Read about specialists",
-  "group_chat_deprecation_line": "Group chats are being replaced by assistants with specialists."
+  "group_chat_deprecation_line": "Group chats are being replaced by assistants with specialists.",
+  "model_reasoning_levels_own": "Own reasoning levels",
+  "model_reasoning_levels_auto": "Eneo offers the levels known for the model, otherwise Low, Medium and High.",
+  "model_reasoning_levels_auto_now": "Eneo offers the levels known for the model. Now: {levels}.",
+  "model_reasoning_levels_label": "Levels the model takes",
+  "model_reasoning_levels_hint": "The level is sent to the model as the word by each name, as reasoning_effort.",
+  "model_reasoning_levels_none": "No level chosen: users get no level picker for the model."
 }

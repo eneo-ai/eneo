@@ -26,6 +26,7 @@
   import { followServiceAccountSignIn } from "./serviceAccountAuth";
   import {
     createSharePointSetupFixtureConfig,
+    maskSharePointFixtureSecret,
     isSharePointSetupFixtureScenario,
     SHAREPOINT_SETUP_FIXTURE_TEST_ERROR,
     sharePointFixtureDelay,
@@ -257,7 +258,7 @@
       await sharePointFixtureDelay();
       existingConfig = {
         ...existingConfig,
-        client_secret_masked: `••••••••${newClientSecret.slice(-3)}`
+        client_secret_masked: maskSharePointFixtureSecret(newClientSecret)
       };
       toast.success(m.sharepoint_fixture_simulated_saved());
       isUpdatingSecret = false;

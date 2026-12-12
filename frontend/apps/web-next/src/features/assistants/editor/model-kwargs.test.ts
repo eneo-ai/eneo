@@ -5,6 +5,7 @@ import {
   firstInvalidNumericKwarg,
   isValidNumericKwarg,
   kwargsForBehaviour,
+  modelKwargOptionLabel,
   modelSpecificKwargs,
   numericKwargRange,
   supportsBehaviorPresets
@@ -74,6 +75,30 @@ const ranged = {
     presence_penalty: { supported: false }
   }
 } as never;
+
+describe("option names", () => {
+  const t = (key: string) => `<${key}>`;
+
+  it("names every level a model can offer, not only the three every model has", () => {
+    expect(
+      ["none", "minimal", "low", "medium", "high", "xhigh", "max"].map((o) =>
+        modelKwargOptionLabel(o, t)
+      )
+    ).toEqual([
+      "<none>",
+      "<parameter_option_minimal>",
+      "<parameter_option_low>",
+      "<parameter_option_medium>",
+      "<parameter_option_high>",
+      "<parameter_option_extra_high>",
+      "<parameter_option_maximum>"
+    ]);
+  });
+
+  it("shows a level it has no name for as it is written", () => {
+    expect(modelKwargOptionLabel("ultra_deep", t)).toBe("ultra deep");
+  });
+});
 
 describe("number settings", () => {
   it("take a value inside the model's range, and a whole number for top_k", () => {

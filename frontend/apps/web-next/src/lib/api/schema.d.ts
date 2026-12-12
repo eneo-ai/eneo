@@ -18342,6 +18342,11 @@ export interface components {
       step?: number | null;
       /** Options */
       options?: string[] | null;
+      /**
+       * Manual
+       * @default false
+       */
+      manual?: boolean;
     };
     /** ModelKwargs */
     ModelKwargs: {
@@ -24257,6 +24262,12 @@ export interface components {
       /** Output Cost Per Token */
       output_cost_per_token?: number | string | null;
       model_kwargs_capabilities?: components["schemas"]["SupportedModelKwargs"] | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand for a model whose levels cannot be discovered (a self-hosted one, say). Needs `reasoning`. An empty list means the model reasons but takes no level. Left out, the levels are discovered. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       security_classification?: components["schemas"]["ModelId"] | null;
     };
     /** TenantCompletionModelUpdate */
@@ -24288,6 +24299,12 @@ export interface components {
       /** Output Cost Per Token */
       output_cost_per_token?: number | string | null;
       model_kwargs_capabilities?: components["schemas"]["SupportedModelKwargs"] | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand. Needs a model marked as reasoning. An empty list means the model reasons but takes no level; `null` goes back to the discovered levels. Left out, levels set by hand are kept for as long as the model stays marked as reasoning. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       /** Is Default */
       is_default?: boolean | null;
       security_classification?: components["schemas"]["ModelId"] | null;
@@ -32832,6 +32849,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -33420,6 +33442,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -35100,6 +35127,11 @@ export interface operations {
                     step?: number | null;
                     /** Options */
                     options?: string[] | null;
+                    /**
+                     * Manual
+                     * @default false
+                     */
+                    manual?: boolean;
                   };
                   /**
                    * SecurityClassificationPublic
@@ -43776,6 +43808,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic

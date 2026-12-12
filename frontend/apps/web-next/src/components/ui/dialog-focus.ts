@@ -1,14 +1,21 @@
 import * as React from "react";
-import { isFocusLost, notifyFocusLost } from "@/lib/focus-rescue";
+import { isFocusLost, notifyFocusLost, notifyOpenerGone } from "@/lib/focus-rescue";
 
 /*
  * Focus return for dialogs (ACCESSIBILITY.md rule 2: when the focused element
  * disappears, move focus somewhere logical). Astryx Dialog returns focus to
  * the element that was focused when it opened; this module covers the cases
  * it cannot, for every dialog in the app. When the opener is gone too (the
- * dialog confirmed deleting its own row), the page behind the dialog is told
- * at that moment (`notifyFocusLost`) and rescues focus itself
- * (src/lib/focus-rescue.ts).
+ * dialog confirmed deleting its own row, or the layout now hides it), Astryx
+ * focuses a stand-in for it (a neighbour, an ancestor, the page's main
+ * region). The page behind the dialog is told at that moment
+ * (`notifyOpenerGone`, or `notifyFocusLost` when nothing took focus) and
+ * rescues focus itself (src/lib/focus-rescue.ts).
+ *
+ * The wrappers in `src/components/astryx/` (`dialog.tsx`, `alert-dialog.tsx`)
+ * are the only callers of `useReturnFocus`, and lint sends every import of
+ * Astryx `Dialog` and `AlertDialog` to them: a dialog that skipped the hook
+ * would never tell the page, and focus would stay on Astryx's stand-in.
  */
 
 /**
@@ -90,8 +97,10 @@ export function returnTarget(): HTMLElement | null {
  * covers what it cannot: that element is gone (a menu item), the browser never
  * focused the trigger on click (Safari), or the dialog unmounted while open.
  * It only acts when focus was actually lost, and reports when it stays lost.
+ * `triggerRef` is the control that opens the dialog, for one that renders it:
+ * the target when nothing else says what opened the dialog.
  */
-export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLElement | null>) {
+export function useReturnFocus(open: boolean, triggerRef?: React.RefObject<HTMLElement | null>) {
   const targetRef = React.useRef<HTMLElement | null>(null);
   const openRef = React.useRef(open);
 
@@ -100,7 +109,7 @@ export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLEl
   // Layout effect: runs before Astryx's showModal() moves focus into the dialog.
   React.useLayoutEffect(() => {
     openRef.current = open;
-    if (open) targetRef.current = returnTarget() ?? triggerRef.current;
+    if (open) targetRef.current = returnTarget() ?? triggerRef?.current ?? null;
   }, [open, triggerRef]);
 
   // Passive effect: runs after Astryx Dialog (a child) has closed and refocused.
@@ -113,19 +122,39 @@ export function useReturnFocus(open: boolean, triggerRef: React.RefObject<HTMLEl
 
   React.useEffect(
     () => () => {
-      if (openRef.current) returnFocusTo(targetRef.current);
+      if (!openRef.current) return;
+      const target = targetRef.current;
+      returnFocusTo(target);
+      // Astryx repairs the focus of a dialog removed while open a microtask
+      // after its own cleanup, which follows this one.
+      queueMicrotask(() => queueMicrotask(() => returnFocusTo(target)));
     },
     []
   );
 }
 
+/**
+ * Whether the layout draws nothing of `element` (`display: none` on it or above it). Where
+ * `checkVisibility` is missing (Safari before 17.4, and jsdom, which lays nothing out) the
+ * computed display answers. Never `getClientRects()`: jsdom has none for any element.
+ */
+function isUndrawn(element: HTMLElement): boolean {
+  if (typeof element.checkVisibility === "function") return !element.checkVisibility();
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if (getComputedStyle(node).display === "none") return true;
+  }
+  return false;
+}
+
 /** Places focus on `target` when it is lost; when it stays lost, the page is told. */
 function returnFocusTo(target: HTMLElement | null) {
+  // An opener the layout now hides (the screen became a phone's) is gone to Astryx as well:
+  // focus is then on its stand-in.
+  const isHidden = target != null && target.isConnected && isUndrawn(target);
+  if (target && (!target.isConnected || isHidden)) notifyOpenerGone();
   if (!isFocusLost()) return;
   if (target?.isConnected) target.focus();
   if (isFocusLost()) notifyFocusLost();
-  // An opener the layout now hides (the screen became a phone's) takes no focus: the page does.
-  if (isFocusLost() && target?.isConnected && target.getClientRects().length === 0) {
-    document.getElementById("main-content")?.focus();
-  }
+  // A hidden opener takes no focus: the page does.
+  if (isFocusLost() && isHidden) document.getElementById("main-content")?.focus();
 }

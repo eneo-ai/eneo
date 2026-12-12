@@ -1,16 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bot, ChevronDown, LayoutTemplate, Users } from "lucide-react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { useRouter } from "@/lib/navigation";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@/components/astryx/text-input";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { revealProblems } from "@/components/composites/field-problem";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
@@ -57,10 +56,6 @@ export function CreateChatAppMenu({
   const [groupName, setGroupName] = useState("");
   const [openGroupEditor, setOpenGroupEditor] = useState(true);
   const [groupNameMissing, setGroupNameMissing] = useState(false);
-  // Opened from a menu item, gone once the dialog is up (a tap leaves focus in
-  // the closed menu): focus goes back to the menu button.
-  const noTrigger = useRef<HTMLElement | null>(null);
-  useReturnFocus(dialog === "group-chat", noTrigger);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["spaces", routeId] });
 

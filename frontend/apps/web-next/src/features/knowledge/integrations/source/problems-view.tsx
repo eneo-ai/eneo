@@ -23,11 +23,13 @@ import { LoadingState } from "@/components/composites/loading-state";
 import { SuccessMark } from "@/components/composites/success-mark";
 import { cn } from "@/lib/utils";
 import type { IntegrationKnowledge } from "../../knowledge";
-import type {
-  FileProblemCategory,
-  FileProblemGroup,
-  SourceProblems,
-  SyncFailure
+import {
+  setupGuidance,
+  type SetupIssue,
+  type FileProblemCategory,
+  type FileProblemGroup,
+  type SourceProblems,
+  type SyncFailure
 } from "../source-problems";
 import { SamePageLink, type InPlaceLink } from "@/components/composites/in-place-link";
 import { useCopy } from "@/lib/hooks/use-copy";
@@ -129,11 +131,13 @@ function CopyAdminLink({ url }: { url: string }) {
   );
 }
 
-function CredentialsCard({
+function SharePointSetupCard({
+  issue,
   lastSyncedAt,
   isAdmin,
   adminIntegrationsUrl
 }: {
+  issue: SetupIssue;
   lastSyncedAt: string | null;
   isAdmin: boolean;
   adminIntegrationsUrl: string;
@@ -144,8 +148,8 @@ function CredentialsCard({
     <div className="border-ax-error rounded-ax-container flex gap-3 border p-4">
       <ProblemIcon icon={Lock} tone="error" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <h3 className="font-medium">{t("integration_problem_credentials_title")}</h3>
-        <p className="text-sm">{t("integration_problem_credentials_description")}</p>
+        <h3 className="font-medium">{t(setupGuidance[issue].title)}</h3>
+        <p className="text-sm">{t(setupGuidance[issue].description)}</p>
         {lastSynced ? (
           <p className="text-ax-text-secondary text-xs">
             {t("integration_problem_last_successful_sync", { time: lastSynced })}
@@ -197,15 +201,19 @@ function FailureCard({
         {failure.message ? (
           <Collapsible
             trigger={t("integration_problem_technical_details")}
-            defaultIsOpen={false}
+            defaultIsOpen
             chevronPosition="start"
             className={DETAILS_CLASS}
           >
-            <p className="text-ax-text-secondary font-mono text-xs break-words">
+            <p className="text-ax-text-secondary font-mono text-xs wrap-anywhere">
               {failure.message}
             </p>
           </Collapsible>
-        ) : null}
+        ) : (
+          <p className="text-ax-text-secondary text-sm">
+            {t("integration_problem_no_sync_reason")}
+          </p>
+        )}
         {showFolders ? (
           <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             {failure.items.map((item) => (
@@ -355,17 +363,19 @@ function fileCount(groups: readonly FileProblemGroup[]): number {
 /**
  * What went wrong across a source's items, worst first: what stops the sync
  * (the sign-in, failed syncs), files that can be fixed, files skipped on
- * purpose. `problems` is null while the skipped lists load.
+ * purpose. Sync failures can be shown before the skipped-file lists arrive.
  */
 export function ProblemsView({
   problems,
+  loadingSkipped = false,
   isAdmin,
   adminIntegrationsUrl,
   folderLink,
   showFolders,
   onRetry
 }: {
-  problems: SourceProblems | null;
+  problems: SourceProblems;
+  loadingSkipped?: boolean;
   isAdmin: boolean;
   adminIntegrationsUrl: string;
   /** Opens a folder's contents. */
@@ -377,17 +387,16 @@ export function ProblemsView({
 }) {
   const t = useTranslations();
   const id = useId();
-  const skippedAsOf = useClientTimeText(problems?.skippedAsOf, "date_time");
-
-  if (problems === null) return <LoadingState rows={3} />;
+  const skippedAsOf = useClientTimeText(problems.skippedAsOf, "date_time");
 
   const blockingCount =
-    (problems.credentials ? 1 : 0) +
+    problems.setup.length +
     problems.failures.reduce((sum, failure) => sum + failure.items.length, 0);
   const fixableCount = fileCount(problems.fixable);
   const intentionalCount = fileCount(problems.intentional);
 
   if (
+    !loadingSkipped &&
     blockingCount === 0 &&
     fixableCount === 0 &&
     intentionalCount === 0 &&
@@ -416,13 +425,14 @@ export function ProblemsView({
           >
             {t("integration_problems_blocking_heading", { count: blockingCount })}
           </h2>
-          {problems.credentials ? (
-            <CredentialsCard
-              lastSyncedAt={problems.credentials.lastSyncedAt}
+          {problems.setup.map((problem) => (
+            <SharePointSetupCard
+              key={problem.issue}
+              {...problem}
               isAdmin={isAdmin}
               adminIntegrationsUrl={adminIntegrationsUrl}
             />
-          ) : null}
+          ))}
           {problems.failures.length > 0 ? (
             <div className="grid gap-3 xl:grid-cols-2">
               {problems.failures.map((failure) => (
@@ -499,6 +509,7 @@ export function ProblemsView({
           />
         </div>
       ) : null}
+      {loadingSkipped ? <LoadingState rows={3} /> : null}
     </div>
   );
 }

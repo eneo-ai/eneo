@@ -347,6 +347,10 @@ FILE_EXTRACTION_MAX_PDF_PAGES=1000
 # Table detection costs tens of milliseconds of CPU per page, so keep
 # PDF_LAYOUT_MAX_PAGES low enough to finish well inside CPU_SECONDS.
 FILE_EXTRACTION_PDF_LAYOUT_MAX_PAGES=200
+# A page with more objects than this (a drawing, a plan) takes its text from
+# the text layer too, while the other pages keep their table detection: the
+# cost of table detection follows the number of objects on a page.
+FILE_EXTRACTION_PDF_LAYOUT_MAX_PAGE_OBJECTS=5000
 
 # ----------------------------------------------------------------------------
 # Background Worker Configuration

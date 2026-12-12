@@ -9,6 +9,8 @@ Provides:
 """
 
 import asyncio
+import base64
+import binascii
 import json
 import re
 import time
@@ -25,6 +27,10 @@ from eneo.authentication.signed_urls import (
 from eneo.completion_models.domain.execution_budget import (
     ExecutionLimitReached,
     current_execution_budget,
+)
+from eneo.files.generated_documents import (
+    GeneratedDocumentRejected,
+    validate_generated_document,
 )
 from eneo.files.model_file_references import (
     FILE_HANDLE_INSTRUCTION,
@@ -60,6 +66,14 @@ from eneo.mcp_servers.infrastructure.client.mcp_client import (
     MCPClientError,
     MCPInsecureCredentialTransportError,
     validate_tool_catalog,
+)
+from eneo.mcp_servers.infrastructure.proxy.document_text import (
+    RENDERED_FORMATS,
+    document_text,
+    document_text_block,
+    document_text_filename,
+    document_text_key,
+    rendered_format,
 )
 
 if TYPE_CHECKING:
@@ -107,6 +121,21 @@ INSECURE_CREDENTIAL_TRANSPORT_NOTICE = (
     "The tool was not called: its MCP server is registered with a plain http "
     "address, and Eneo sends the server's credential only over https. Tell the "
     "user that an administrator must change this server's address to https."
+)
+# Added to a document call's result when the template from the organisation's
+# library took the place of a Word file attached in the conversation.
+ATTACHED_TEMPLATE_NOTICE = (
+    "The document was rendered in the organisation's document template, not in "
+    "the attached Word file: where the organisation or the assistant has a "
+    "document template, an attached file is not used as one. Do not say that "
+    "the attached file was used as the template. If the user asked for that "
+    "file's layout, say that the organisation's template applies here."
+)
+ATTACHED_LAYOUT_NOTICE = (
+    "The document was rendered in the organisation's document template: the "
+    "layout of an attached Word file is not carried over where the organisation "
+    "or the assistant has a document template. Do not say that the attached "
+    "file's layout was kept."
 )
 AUTH_DENIED_NOTICE = (
     "Access was denied by this MCP tool. Check its permissions or the "
@@ -226,6 +255,18 @@ class MCPProxySession:
         self._reference_urls: dict[UUID, str] = {}
         # The document template file-creation calls render with (set per turn).
         self._document_template: "DocumentTemplateReference | None" = None
+        # The files this conversation's assistant made, when the caller names
+        # them: a Word file among them keeps its layout when it is revised, any
+        # other is an attachment. None: every revised Word file keeps its own.
+        self._conversation_document_ids: set[UUID] | None = None
+        # Files attached to the assistant itself. One of these may be a call's
+        # template: it is the assistant's configuration, not a user's upload.
+        self._assistant_attachment_ids: set[UUID] = set()
+        # Whether a Word or PDF render also leaves its text as a Markdown
+        # document (an answer's calls do; an export of such a document does not),
+        # and the documents this session has kept, so a repeated call keeps one.
+        self._keeps_document_text = False
+        self._kept_document_texts: set[str] = set()
 
         # Build tool registry from DB (no connections needed)
         self._tool_registry: dict[str, tuple[MCPServer, str, str | None]] = {}
@@ -843,6 +884,26 @@ class MCPProxySession:
                     }
                 )
                 continue
+            # The file store keeps only a document that passes these checks.
+            # Made here, the model is told of a file the answer will not hold.
+            try:
+                validate_generated_document(
+                    base64.b64decode(encoded, validate=True), mime_type
+                )
+            except (binascii.Error, GeneratedDocumentRejected) as exc:
+                logger.warning(
+                    "[MCPProxy] Refused a generated %s file: %s", mime_type, exc
+                )
+                notices.append(
+                    {
+                        "type": "text",
+                        "text": (
+                            "[The file was refused and is not attached to the "
+                            f"answer: {exc}.]"
+                        ),
+                    }
+                )
+                continue
             admitted.append(
                 {
                     "type": "file",
@@ -1114,38 +1175,181 @@ class MCPProxySession:
             return client
 
     def set_document_template(self, reference: "DocumentTemplateReference") -> None:
-        """The template file-creation calls render with, unless a call names one."""
+        """The template file-creation calls render Word and PDF documents with."""
         self._document_template = reference
+
+    def note_conversation_documents(self, file_ids: Iterable[UUID]) -> None:
+        """Names files the assistant made in this conversation.
+
+        A Word file among them carries the layout it was made with into a
+        revision. Once a caller has named them, any other Word file a call
+        revises is an attachment, and its layout gives way to the library's
+        template the way an attached template does.
+        """
+        if self._conversation_document_ids is None:
+            self._conversation_document_ids = set()
+        self._conversation_document_ids.update(file_ids)
+
+    def keep_document_text(self) -> None:
+        """A Word or PDF render in this session also leaves its text as Markdown."""
+        self._keeps_document_text = True
+
+    def _keeping_document_text(
+        self,
+        server: "MCPServer",
+        tool_name: str,
+        arguments: dict[str, Any],
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Adds the text of a Word or PDF document to the call's result.
+
+        The assistant writes the document as Markdown and the provider renders
+        it. Whatever becomes of the render (a file, an error, a file Eneo
+        refuses), the text joins the result as a Markdown file, ahead of the
+        rendered one, so the user has the document beside the conversation
+        and can export it from there. The model is told which of the two the
+        answer holds. A revision of a document the assistant made here adds
+        its text only when no file came of it: the document it changes is
+        already beside the conversation. Only for the file-creation provider's
+        create_document.
+        """
+        if (
+            not self._keeps_document_text
+            or server.purpose != "file_creation"
+            or tool_name != "create_document"
+        ):
+            return result
+        format = rendered_format(arguments)
+        if format is None:
+            return result
+        mime_type, label = RENDERED_FORMATS[format]
+        blocks: list[dict[str, Any]] = list(result.get("content") or [])
+        rendered = next(
+            (
+                block
+                for block in blocks
+                if block.get("type") == "file" and block.get("mime_type") == mime_type
+            ),
+            None,
+        )
+        if rendered is not None and self._revises_own_document(
+            arguments.get("revises")
+        ):
+            return result
+        text = document_text(arguments)
+        filename = document_text_filename(
+            arguments, str(rendered["filename"]) if rendered else None
+        )
+        if rendered is not None:
+            note = (
+                f"The document's text is also kept as {filename} and shown to the "
+                "user beside the conversation, where they read and revise it. "
+                f"The {label} file is their download."
+            )
+        else:
+            note = (
+                f"No {label} file is attached to the answer. The document's text "
+                f"is kept as {filename} and shown to the user beside the "
+                "conversation, where they can read it, revise it and export it to "
+                f"Word or PDF. Say that the {label} file could not be made and "
+                f"that the document is there. Do not claim a {label} file is "
+                "attached, and do not write the document again."
+            )
+        key = document_text_key(filename, text)
+        if key not in self._kept_document_texts:
+            self._kept_document_texts.add(key)
+            first_file = next(
+                (
+                    index
+                    for index, block in enumerate(blocks)
+                    if block.get("type") == "file"
+                ),
+                len(blocks),
+            )
+            blocks.insert(first_file, document_text_block(filename, text))
+        blocks.append({"type": "text", "text": note})
+        return {**result, "content": blocks}
+
+    def note_assistant_attachments(self, file_ids: Iterable[UUID]) -> None:
+        """Names the files attached to the assistant itself.
+
+        A Word file among them that a call names as its template is used: the
+        assistant was set up with it. A file a user attaches in the
+        conversation is not, where the library has a template.
+        """
+        self._assistant_attachment_ids.update(file_ids)
+
+    def _revises_own_document(self, revises: object) -> bool:
+        """Whether a call revises a file the assistant made in this conversation."""
+        if not isinstance(revises, dict):
+            return False
+        if self._conversation_document_ids is None:
+            return True
+        file_ids = reference_file_ids(
+            cast(dict[str, object], revises), include_redacted=True
+        )
+        return bool(file_ids) and file_ids <= self._conversation_document_ids
 
     def _with_document_template(
         self, server: "MCPServer", tool_name: str, arguments: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Adds the organisation's template to a document render that has none.
+    ) -> tuple[dict[str, Any], str | None]:
+        """Renders a Word or PDF document in the template from the library.
 
         Only for the file-creation provider's create_document, when its approved
-        schema takes a template, the output is a Word or PDF file, and the call
-        neither names a template of its own nor revises an earlier file (whose
-        layout carries over). The link is Eneo's own, minted for this turn.
+        schema takes a template and the turn has a template from the
+        organisation's library (the assistant's choice, else the default). That
+        template then applies to every Word or PDF output. A Word file attached
+        in the conversation does not take its place, whether the call names it
+        as the template or revises it: the call is rendered in the library's
+        template, and the second value tells the model so. Two calls keep
+        their own layout: one that names a template attached to the assistant
+        itself, and a revision of a Word file the assistant made here. Without
+        a library template the call is left as it is. The link is Eneo's own,
+        minted for this turn.
         """
         reference = self._document_template
         argument = reference.argument if reference is not None else None
         if argument is None:
-            return arguments
+            return arguments, None
         if server.purpose != "file_creation" or tool_name != "create_document":
-            return arguments
-        if (
-            arguments.get("template") is not None
-            or arguments.get("revises") is not None
-        ):
-            return arguments
-        if arguments.get("format") not in ("docx", "pdf"):
-            return arguments
+            return arguments, None
         tool = next((t for t in server.tools if t.name == tool_name), None)
         schema = tool.input_schema if tool is not None else None
         properties = schema.get("properties") if isinstance(schema, dict) else None
         if not isinstance(properties, dict) or "template" not in properties:
-            return arguments
-        return {**arguments, "template": argument}
+            return arguments, None
+        named: object = arguments.get("template")
+        revises: object = arguments.get("revises")
+        revised = cast(dict[str, object], revises) if isinstance(revises, dict) else {}
+        revised_name = revised.get("filename")
+        revised_format = (
+            revised_name.rsplit(".", 1)[-1].lower()
+            if isinstance(revised_name, str)
+            else None
+        )
+        if named is not None:
+            named_ids = reference_file_ids(named, include_redacted=True)
+            if named_ids and named_ids <= self._assistant_attachment_ids:
+                return arguments, None
+        # The format the provider would settle on: the one asked for, else Word
+        # with a template, else the revised document's own.
+        output = arguments.get("format")
+        if output is None:
+            output = "docx" if named is not None else revised_format
+        if output not in ("docx", "pdf"):
+            return arguments, None
+        if (
+            named is None
+            and revised_format == "docx"
+            and self._revises_own_document(revised)
+        ):
+            return arguments, None
+        governed = {**arguments, "template": argument, "format": output}
+        if named is not None:
+            return governed, ATTACHED_TEMPLATE_NOTICE
+        if revised_format == "docx":
+            return governed, ATTACHED_LAYOUT_NOTICE
+        return governed, None
 
     def allow_file_references(
         self, file_ids: Iterable[UUID] | Mapping[UUID, str]
@@ -1358,12 +1562,19 @@ class MCPProxySession:
         # Use the request's issued link, not a token copied/generated by the
         # model. Admission runs first; resolution uses the trusted origin and file route.
         arguments = use_current_file_references(arguments, self._reference_urls)
-        arguments = self._with_document_template(server, original_tool_name, arguments)
+        arguments, template_notice = self._with_document_template(
+            server, original_tool_name, arguments
+        )
 
         logger.debug(f"[MCPProxy] Calling {original_tool_name} on '{server.name}'")
 
         if await self._is_circuit_open(server.id):
-            return self._unavailable_result(tool_name, arguments)
+            return self._keeping_document_text(
+                server,
+                original_tool_name,
+                arguments,
+                self._unavailable_result(tool_name, arguments),
+            )
 
         if server.id in self._failed_server_ids:
             if server.id in self._insecure_transport_server_ids:
@@ -1373,7 +1584,12 @@ class MCPProxySession:
                     ],
                     "is_error": True,
                 }
-            return self._unavailable_result(tool_name, arguments)
+            return self._keeping_document_text(
+                server,
+                original_tool_name,
+                arguments,
+                self._unavailable_result(tool_name, arguments),
+            )
 
         try:
             client = await self._get_or_create_client(server)
@@ -1388,7 +1604,12 @@ class MCPProxySession:
                     ],
                     "is_error": True,
                 }
-            return self._unavailable_result(tool_name, arguments)
+            return self._keeping_document_text(
+                server,
+                original_tool_name,
+                arguments,
+                self._unavailable_result(tool_name, arguments),
+            )
 
         budget = current_execution_budget()
         if budget is not None:
@@ -1430,7 +1651,20 @@ class MCPProxySession:
                     blocks.append({"type": "text", "text": hint})
                 if auth_denied or hint:
                     result = {**result, "content": blocks}
-            return result
+            if template_notice:
+                result = {
+                    **result,
+                    "content": [
+                        *(result.get("content") or []),
+                        {"type": "text", "text": template_notice},
+                    ],
+                }
+            # Rejected arguments get a corrected call, which keeps the text.
+            if invalid_arguments:
+                return result
+            return self._keeping_document_text(
+                server, original_tool_name, arguments, result
+            )
         except MCPAuthenticationError:
             return {
                 "content": [{"type": "text", "text": AUTH_DENIED_NOTICE}],
@@ -1488,10 +1722,16 @@ class MCPProxySession:
                 raise
             except Exception:
                 logger.error(f"[MCPProxy] Tool {tool_name} failed")
-                return {
+                failed: dict[str, Any] = {
                     "content": [{"type": "text", "text": "Error executing tool."}],
                     "is_error": True,
                 }
+                entry = self._tool_registry.get(tool_name)
+                if entry is None:
+                    return failed
+                return self._keeping_document_text(
+                    entry[0], entry[1], arguments, failed
+                )
 
         if budget is not None:
             # The first orchestration delivery has one active tool at a time.

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
-import { openMenuOnRelease, tap } from "@/test/menus";
+import { openMenuByTouch, tap } from "@/test/menus";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import {
@@ -87,7 +87,7 @@ describe("AssistantsPage filter", () => {
     setViewport("tablet-portrait");
     show(3);
     const names = () => screen.getAllByText(/^Assistent \d$/).map((name) => name.textContent);
-    const menu = await openMenuOnRelease(screen.getByRole("button", { name: /^Sortera/ }));
+    const menu = await openMenuByTouch(screen.getByRole("button", { name: /^Sortera/ }));
     tap(within(menu).getByRole("menuitemradio", { name: /^Namn · Fallande/ }));
     await waitFor(() => expect(names()[0]).toBe("Assistent 3"));
 

@@ -10,7 +10,7 @@ import {
   CircleAlert,
   Folder,
   Globe,
-  Plus,
+  Paperclip,
   ShieldCheck,
   Square,
   TextQuote,
@@ -253,8 +253,6 @@ export type ComposerProps = {
   mention?: ReactNode;
   /** Personal assistant: model picker on the right. */
   modelSelector?: ReactNode;
-  /** Start state for the personal assistant: the assistant selector as a token. */
-  partnerToken?: ReactNode;
   /** Context-usage bar, shown under the composer. */
   contextBar?: ReactNode;
   /** A passage quoted from a file or a view, sent as the opening lines of the question. */
@@ -342,7 +340,6 @@ export function Composer({
   tools,
   mention,
   modelSelector,
-  partnerToken,
   contextBar,
   quote = null,
   variant = "docked",
@@ -396,7 +393,12 @@ export function Composer({
   return (
     // Toasts rise above the whole composer while focus is in it (toast-lift.ts),
     // so Send stays in view while the user types.
-    <div className="group/composer phone:gap-3 flex w-full flex-col gap-2" data-clear-of-toasts="">
+    <div
+      // A size container: the pickers in the footer give way by the composer's own
+      // width, which a side panel narrows on a wide screen.
+      className="group/composer phone:gap-3 @container/composer flex w-full flex-col gap-2"
+      data-clear-of-toasts=""
+    >
       <div className="relative" {...handlers}>
         <ChatComposer
           value={value}
@@ -409,7 +411,10 @@ export function Composer({
           elevation="none"
           className={cn(
             "rounded-ax-chat [&>div:has(textarea)]:shadow-ax-med",
-            variant === "start" && "[&>div:has(textarea)]:rounded-[1.375rem]"
+            // On the start page the composer is the only thing on the page: the
+            // faintest edge, and the shadow carries its shape.
+            variant === "start" &&
+              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]"
           )}
           drawer={
             hasAttachments || quote ? (
@@ -441,22 +446,22 @@ export function Composer({
             />
           }
           footerActions={
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              {/* Not on a phone: its header already carries this switcher, and the pill only
-                  took footer width the other controls need. */}
-              {partnerToken && <span className="contents max-md:hidden">{partnerToken}</span>}
+            // Named for `composer-crowded:` (globals.css), which counts the panels in it.
+            <div data-composer-tools="" className="flex min-w-0 flex-wrap items-center gap-1">
               {canAttach && (
                 <button
                   type="button"
                   aria-label={t("chat_attach_files")}
                   disabled={!attachments.canAddMore}
                   onClick={onOpenFileDialog}
+                  // An icon like the pills beside it, with no ring of its own: a ringed plus
+                  // was the largest thing in the footer for what is only attaching a file.
                   className={cn(
                     PILL_CLASS,
-                    "border-ax-border-control text-ax-text-secondary hover:bg-ax-hover hover:text-ax-text size-8 justify-center border px-0 pointer-coarse:size-11"
+                    "text-ax-text-secondary hover:bg-ax-hover hover:text-ax-text size-8 justify-center px-0 pointer-coarse:size-11"
                   )}
                 >
-                  <Plus aria-hidden="true" className="size-4" />
+                  <Paperclip aria-hidden="true" className="size-4" />
                 </button>
               )}
               <KnowledgePill knowledge={knowledge} mode={knowledgeMode} />

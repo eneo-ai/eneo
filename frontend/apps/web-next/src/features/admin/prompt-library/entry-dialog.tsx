@@ -1,8 +1,8 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { revealProblems } from "@/components/composites/field-problem";
 import { TextInput } from "@/components/astryx/text-input";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +10,6 @@ import { History } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
 import { QueryStateBoundary } from "@/components/composites/query-state";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
@@ -167,10 +166,6 @@ export function EntryDialog({
   const t = useTranslations();
   const formId = useId();
   const [pending, setPending] = useState(false);
-  // Opened from a row menu, whose item is gone by the time the dialog is up:
-  // focus goes back to the menu button.
-  const noTrigger = useRef<HTMLElement | null>(null);
-  useReturnFocus(open, noTrigger);
   const full = useQuery({
     ...promptLibraryEntryQueryOptions(browserApi, entry?.id ?? ""),
     enabled: open && entry !== null
