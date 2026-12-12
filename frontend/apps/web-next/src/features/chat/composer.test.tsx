@@ -23,6 +23,7 @@ const partner: ChatPartner = {
 
 function Harness({
   busy = false,
+  waitingToSend = false,
   onSubmit = vi.fn(),
   onStop = vi.fn(),
   initial = "",
@@ -34,6 +35,7 @@ function Harness({
   beforeAnswer = false
 }: {
   busy?: boolean;
+  waitingToSend?: boolean;
   onSubmit?: () => void;
   onStop?: () => void;
   initial?: string;
@@ -54,6 +56,7 @@ function Harness({
       sendBlocked={sendBlocked}
       unavailable={unavailable}
       busy={busy}
+      waitingToSend={waitingToSend}
       onStop={onStop}
       label="Fråga Upphandlingsassistenten"
       placeholder="Fråga Upphandlingsassistenten"
@@ -326,6 +329,23 @@ describe("Composer", () => {
     expect(group).not.toBeNull();
     expect(group?.contains(screen.getByRole("button", { name: "Skicka meddelande" }))).toBe(true);
     expect(group?.contains(screen.getByRole("button", { name: "Bifoga filer" }))).toBe(true);
+  });
+
+  it.each([true, false])("reserves the draft only until dispatch (references %s)", (references) => {
+    const onStop = vi.fn();
+    const view = renderComposer({ busy: true, waitingToSend: true, references, onStop });
+    const field = screen.getByRole("textbox");
+    expect(descriptionOf(field)).toContain("Väntar på att skicka");
+    expect(screen.queryByRole("button", { name: "Bifoga filer" })).toBeNull();
+    if (references) expect(field.getAttribute("contenteditable")).toBe("false");
+    else expect((field as HTMLTextAreaElement).readOnly).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+    expect(onStop).toHaveBeenCalledOnce();
+
+    view.rerender(<Harness busy references={references} />);
+    expect(screen.getByRole("textbox")).toBe(field);
+    if (references) expect(field.getAttribute("contenteditable")).toBe("true");
+    else expect((field as HTMLTextAreaElement).readOnly).toBe(false);
   });
 
   it("turns send into a keyboard-reachable stop button while generating", () => {

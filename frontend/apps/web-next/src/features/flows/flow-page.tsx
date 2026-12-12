@@ -206,7 +206,8 @@ function FlowWorkspace({
   const { can } = useAppContext();
   const spaceName = useSpaceDisplayName();
   const sections = useSpaceSections();
-  const { data: flow } = useSuspenseQuery(flowQueryOptions(browserApi, flowId));
+  const flowQuery = useSuspenseQuery(flowQueryOptions(browserApi, flowId));
+  const { data: flow } = flowQuery;
   const steps = stepsInOrder(flow);
   const isPublished = flow.published_version != null;
   // What the caller may do with this flow, as the core reports it; a flag is
@@ -564,6 +565,7 @@ function FlowWorkspace({
     : undefined;
 
   const publish = useMutation({
+    mutationKey: flowKeys.publication(flow.id),
     mutationFn: () => publishFlow(flow),
     onSuccess: (updated) => {
       saved(updated);
@@ -575,6 +577,7 @@ function FlowWorkspace({
   });
 
   const unpublish = useMutation({
+    mutationKey: flowKeys.publication(flow.id),
     mutationFn: () => unpublishFlow(flow),
     onSuccess: (updated) => {
       saved(updated);
@@ -1277,6 +1280,11 @@ function FlowWorkspace({
           >
             <FlowChatPanel
               flow={flow}
+              flowRetry={
+                flowQuery.isRefetchError
+                  ? { run: () => void flowQuery.refetch(), busy: flowQuery.isFetching }
+                  : undefined
+              }
               onFlowMayHaveChanged={() => void refreshFromChat()}
               onRefused={(error, title) => refused(error, title, steps)}
               onComposer={setChatComposer}

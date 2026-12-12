@@ -65,10 +65,10 @@ const api = vi.hoisted(() => ({
     }
     return { data: undefined, response: new Response() };
   }),
-  POST: vi.fn(async (_path: string) => ({
-    error: {},
-    response: new Response(null, { status: 503 })
-  })),
+  POST: vi.fn(async (path: string) => {
+    if (path !== "/api/v1/flows/{id}/authoring-chat/") throw new Error(`Unexpected POST ${path}`);
+    return { error: {}, response: new Response(null, { status: 503 }) };
+  }),
   PATCH: vi.fn(),
   PUT: vi.fn(),
   DELETE: vi.fn()

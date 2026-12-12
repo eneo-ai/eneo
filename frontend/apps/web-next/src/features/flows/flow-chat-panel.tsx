@@ -51,8 +51,12 @@ import {
 } from "./flows-api";
 import { flowErrorText } from "./runs/run-messages";
 
+type RetryRead = { run: () => void; busy: boolean };
+
 type ChatPanelProps = {
   flow: FlowPublic;
+  /** A failed background read left the last known publication on screen. */
+  flowRetry?: RetryRead;
   /** A tool of the chat finished, or an answer ended: the flow may have changed. */
   onFlowMayHaveChanged: () => void;
   /** A refused mode change, shown with the page's other refusals. */
@@ -89,20 +93,22 @@ function ModePicker({
   sending,
   hasAnswerDraft,
   mode,
-  settingsRetry
+  retryRead
 }: {
   editing: boolean;
   hasAnswerDraft: boolean;
   published: boolean;
   sending: boolean;
   mode: ChatMode;
-  settingsRetry?: { run: () => void; busy: boolean };
+  retryRead?: RetryRead & { label: string };
 }) {
   const t = useTranslations();
   const label = editing ? t("flows_chat_mode_edit") : t("flows_chat_mode_ask");
   const locked = sending || Boolean(mode.hold);
   const [confirmSwitch, setConfirmSwitch] = useState(false);
-  const retry = settingsRetry ?? (mode.retry && { run: mode.retry, busy: mode.changing });
+  const retry =
+    retryRead ??
+    (mode.retry && { run: mode.retry, busy: mode.changing, label: t("flows_chat_mode_retry") });
   return (
     <>
       <DropdownMenu
@@ -114,7 +120,7 @@ function ModePicker({
             <Button
               variant="ghost"
               size="sm"
-              label={t(settingsRetry ? "flows_chat_refresh_retry" : "flows_chat_mode_retry")}
+              label={retry.label}
               isDisabled={sending}
               isLoading={retry.busy}
               isInterruptible
@@ -198,13 +204,14 @@ function ModePicker({
 /** The conversation itself, once the chat, its assistant and its history are loaded. */
 function AuthoringConversation({
   flow,
+  flowRetry,
   chat,
   onFlowMayHaveChanged,
   mode,
   onComposer,
   onWorkChange,
   onAskChat
-}: Pick<ChatPanelProps, "onComposer" | "onAskChat" | "onWorkChange"> & {
+}: Pick<ChatPanelProps, "flowRetry" | "onComposer" | "onAskChat" | "onWorkChange"> & {
   flow: FlowPublic;
   chat: FlowAuthoringChat;
   onFlowMayHaveChanged: () => void;
@@ -227,8 +234,9 @@ function AuthoringConversation({
   // konversation"), and its composer takes the focus the dialog left behind.
   const [firstSession] = useState(chat.session_id);
 
+  const assistantKey = ["assistants", chat.assistant_id] as const;
   const assistant = useQuery({
-    queryKey: ["assistants", chat.assistant_id],
+    queryKey: assistantKey,
     queryFn: ({ signal }) =>
       unwrap(
         browserApi.GET("/api/v1/assistants/{id}/", {
@@ -270,6 +278,16 @@ function AuthoringConversation({
   const refreshFailed = assistant.isRefetchError && retryTransientFailure(0, assistant.error);
   if (!assistant.data || (assistant.isError && !refreshFailed)) return fallback;
 
+  const retryRead = flowRetry
+    ? { ...flowRetry, label: t("flows_chat_flow_retry"), reason: t("flows_chat_flow_failed") }
+    : refreshFailed
+      ? {
+          run: () => void assistant.refetch(),
+          busy: assistant.isFetching,
+          label: t("flows_chat_refresh_retry"),
+          reason: t("flows_chat_refresh_failed")
+        }
+      : undefined;
   const model = assistant.data;
   const confirming = mode.changing || Boolean(mode.retry);
   const editing = chat.editing && !published;
@@ -303,6 +321,31 @@ function AuthoringConversation({
     completionModel: partnerCompletionModel(model, space.completion_models)
   };
 
+  // A file can finish uploading in the same tick as a query or mutation
+  // changes. Compare the original intent with the cache before dispatch,
+  // without a network round trip or waiting for the next render.
+  function recheckSend() {
+    const key = flowKeys.authoringChat(flow.id);
+    const latest = queryClient.getQueryState<FlowAuthoringChat>(key);
+    // Unpublishing can reactivate a saved Edit preference.
+    const definition = queryClient.getQueryState<FlowPublic>(flowKeys.flow(flow.id));
+    if (
+      definition?.status !== "success" ||
+      !definition.data?.permissions.can_edit ||
+      definition.data.published_version !== flow.published_version ||
+      latest?.status !== "success" ||
+      latest.data?.session_id !== chat.session_id ||
+      latest.data?.assistant_id !== chat.assistant_id ||
+      latest.data?.editing !== chat.editing ||
+      queryClient.getQueryState(assistantKey)?.status !== "success" ||
+      queryClient.isMutating({ mutationKey: flowKeys.publication(flow.id) }) ||
+      queryClient.isMutating({ mutationKey: key }) ||
+      queryClient.isMutating({ mutationKey: flowKeys.chatSettings(flow.id) })
+    ) {
+      return t("flows_chat_send_interrupted");
+    }
+  }
+
   return (
     <ChatView
       key={`${tenant.id}:${user.id}:${flow.id}:${model.id}:${mode.draftKey ?? chat.session_id}`}
@@ -335,14 +378,11 @@ function AuthoringConversation({
           sending={sending}
           hasAnswerDraft={hasAnswerDraft}
           mode={mode}
-          settingsRetry={
-            refreshFailed
-              ? { run: () => void assistant.refetch(), busy: assistant.isFetching }
-              : undefined
-          }
+          retryRead={retryRead}
         />
       )}
-      sendUnavailable={refreshFailed ? t("flows_chat_refresh_failed") : mode.hold}
+      sendUnavailable={retryRead?.reason ?? mode.hold}
+      recheckSend={recheckSend}
       answerContext={{
         hint: t(editing ? "flows_chat_answer_edit" : "flows_chat_answer_ask"),
         // A recheck can return a different session after a lost response.
@@ -541,6 +581,7 @@ function unavailableReason(
  */
 export function FlowChatPanel({
   flow,
+  flowRetry,
   onFlowMayHaveChanged,
   onRefused,
   onComposer,
@@ -569,7 +610,7 @@ export function FlowChatPanel({
   const denied = !mayEdit || chatForbidden(chat.error);
   const current = denied ? undefined : chat.data;
   const mode = useChatMode(flow, current, chat.isRefetchError, onRefused);
-  const lockSettings = Boolean(mode.hold);
+  const lockSettings = Boolean(mode.hold || flowRetry);
   const unavailable: Unavailable | null = denied
     ? { status: "info", text: t("flows_chat_no_access") }
     : chat.isError
@@ -604,6 +645,7 @@ export function FlowChatPanel({
       {current ? (
         <AuthoringConversation
           flow={flow}
+          flowRetry={flowRetry}
           chat={current}
           onFlowMayHaveChanged={onFlowMayHaveChanged}
           mode={mode}

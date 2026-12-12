@@ -7,9 +7,12 @@ import messages from "@/lib/i18n/messages/sv.json";
 import { renderInApp } from "@/test/render";
 import { FlowChatPanel } from "./flow-chat-panel";
 import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
-import { flowKeys, type FlowPublic } from "./flows-api";
+import { flowKeys, type FlowAuthoringChat, type FlowPublic } from "./flows-api";
 
-const draft = vi.hoisted(() => ({ answering: false }));
+const draft = vi.hoisted(() => ({
+  answering: false,
+  queue: vi.fn<(check: () => string | undefined) => void>()
+}));
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() }));
 
 function MockComposer({ onComposer }: Pick<ChatReferences, "onComposer">) {
@@ -34,6 +37,7 @@ vi.mock("@/features/chat/chat-view", () => ({
     references,
     footerActions,
     sendUnavailable,
+    recheckSend,
     answerContext,
     placeholder,
     composerLabel,
@@ -42,6 +46,7 @@ vi.mock("@/features/chat/chat-view", () => ({
     references: ChatReferences;
     footerActions?: (sending: boolean, hasAnswerDraft: boolean) => React.ReactNode;
     sendUnavailable?: string;
+    recheckSend: () => string | undefined;
     answerContext?: { hint: string; readOnly: boolean };
     placeholder?: string;
     composerLabel?: string;
@@ -49,6 +54,9 @@ vi.mock("@/features/chat/chat-view", () => ({
   }) => (
     <div>
       <MockComposer onComposer={references.onComposer} />
+      <button type="button" onClick={() => draft.queue(recheckSend)}>
+        Queue
+      </button>
       <p>{partner?.description}</p>
       {partner?.personalSpace ? <p>personal lists</p> : null}
       {footerActions?.(false, draft.answering)}
@@ -171,6 +179,75 @@ describe("FlowChatPanel when the chat cannot open", () => {
     fireEvent.click(screen.getByRole("button", { name: /Försök igen/ }));
     await screen.findByRole("button", { name: "Läge: Redigera" });
     expect(api.POST).toHaveBeenCalledTimes(4);
+  });
+
+  it("checks the original send against the latest mode and settings without another read", async () => {
+    openChat(true);
+    const { queryClient } = renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Queue" }));
+    const [check] = draft.queue.mock.calls[0]!;
+    const key = flowKeys.authoringChat("flow-1");
+    const saved = queryClient.getQueryData<FlowAuthoringChat>(key);
+    queryClient.setQueryData(flowKeys.flow("flow-1"), makeFlow());
+    expect(check()).toBeUndefined();
+    await act(async () => {
+      for (const changed of [
+        { editing: false },
+        { session_id: "new" },
+        { assistant_id: "another" }
+      ]) {
+        queryClient.setQueryData(key, { ...saved, ...changed });
+        expect(check()).toBe(messages.flows_chat_send_interrupted);
+      }
+      queryClient.setQueryData(key, saved);
+      expect(check()).toBeUndefined();
+    });
+    expect(api.POST).toHaveBeenCalledTimes(1);
+    api.GET.mockResolvedValueOnce({ error: {}, response: new Response(null, { status: 503 }) });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["assistants", "assistant-chat"] });
+      expect(check()).toBe(messages.flows_chat_send_interrupted);
+    });
+  });
+
+  it("does not turn a question queued on a published flow into an edit", async () => {
+    openChat(true);
+    const flow = makeFlow({ published_version: 1 });
+    const { queryClient } = renderPanel(flow);
+    const key = flowKeys.flow(flow.id);
+    queryClient.setQueryData(key, flow);
+    fireEvent.click(await screen.findByRole("button", { name: "Queue" }));
+    const [check] = draft.queue.mock.calls[0]!;
+    expect(check()).toBeUndefined();
+    // The preference is still Edit. Only the publication made the chat read-only.
+    queryClient.setQueryData(key, { ...flow, published_version: null });
+    expect(check()).toBe(messages.flows_chat_send_interrupted);
+    expect(api.PATCH).not.toHaveBeenCalled();
+  });
+
+  it("offers a failed flow read again without restarting the conversation", async () => {
+    openChat(true);
+    const props = {
+      flow: makeFlow(),
+      onComposer: vi.fn(),
+      onRefused: vi.fn(),
+      onFlowMayHaveChanged: vi.fn()
+    };
+    const retry = vi.fn();
+    const view = renderInApp(<FlowChatPanel {...props} />);
+    const composer = await screen.findByText(/^composer:/);
+    view.rerender(<FlowChatPanel {...props} flowRetry={{ run: retry, busy: false }} />);
+    expect(screen.getByText(messages.flows_chat_flow_failed)).toBeTruthy();
+    const button = screen.getByRole("button", { name: messages.flows_chat_flow_retry });
+    button.focus();
+    fireEvent.click(button);
+    view.rerender(<FlowChatPanel {...props} flowRetry={{ run: retry, busy: true }} />);
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledTimes(1);
+    view.rerender(<FlowChatPanel {...props} />);
+    expect(screen.getByText(/^composer:/)).toBe(composer);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Läge: Redigera" }));
+    expect(api.PATCH).not.toHaveBeenCalled();
   });
 
   it("keeps the mounted conversation on a temporary assistant refresh failure", async () => {

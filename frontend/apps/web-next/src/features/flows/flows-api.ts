@@ -21,6 +21,7 @@ export const flowKeys = {
   list: (spaceId: string) => ["flows", "list", spaceId] as const,
   flow: (flowId: string) => ["flows", "detail", flowId] as const,
   authoringChat: (flowId: string) => ["flows", "authoring-chat", flowId] as const,
+  publication: (flowId: string) => ["flows", "publication", flowId] as const,
   chatSettings: (flowId: string) => ["flows", "chat-settings", flowId] as const
 };
 

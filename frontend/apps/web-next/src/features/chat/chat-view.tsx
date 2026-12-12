@@ -34,6 +34,7 @@ import { createChatTransport, type ChatSendOptions } from "@/lib/chat/transport"
 import type { AnswerRating, ChatPartner, EneoDataParts, EneoUIMessage } from "@/lib/chat/types";
 import { deriveContextUsage, usePreflight } from "@/lib/chat/use-preflight";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { toast } from "@/lib/toast";
 import {
   LeaveConfirmation,
   type LeaveConfirmationHandle
@@ -299,6 +300,8 @@ type ChatViewProps = {
   conversation?: { key: string; fallback?: ReactNode; preserveOnSearchChange?: boolean };
   /** Explain a temporary hold on sending. Text, files and card answers stay editable. */
   sendUnavailable?: string;
+  /** Recheck the state at send time, even before a new hold has rendered. */
+  recheckSend?: () => string | undefined;
   /** Explain the effect of answering a question separately from the draft. */
   answerContext?: { hint: string; readOnly: boolean };
   /** The text field's placeholder, when the page has a better one than "Fråga …". */
@@ -384,6 +387,7 @@ function ConversationView({
   toolCards,
   footerActions,
   sendUnavailable,
+  recheckSend,
   answerContext,
   placeholder,
   composerLabel: label
@@ -442,6 +446,14 @@ function ConversationView({
   // Ends the wait of a question not yet sent, for its uploads or a partner
   // save (a stop while it waits).
   const pendingAbort = useRef<AbortController | null>(null);
+  // A mode or settings check can fail while a send is waiting for files
+  // or a model save. Use Stop's recovery path before the request can leave.
+  useLayoutEffect(() => {
+    if (sendUnavailable && pendingAbort.current) {
+      pendingAbort.current.abort();
+      announce(sendUnavailable);
+    }
+  }, [sendUnavailable, announce]);
   // The last question and its files, for "Försök igen" after an error.
   // A conversation saved with its last question unanswered (the turn failed
   // or was stopped at once) opens with the failure row and its retry.
@@ -509,7 +521,8 @@ function ConversationView({
   /** The start composer's field the user has: docked or centred (DOCK_START). */
   const startInput = () => (startDocked ? startDockInputRef : startInputRef).current;
   const startField = useEffectEvent(startInput);
-  const refocusComposer = useRef(false);
+  const answerField = useRef<HTMLTextAreaElement>(null);
+  const returnFocus = useRef<"composer" | "answer" | null>(null);
   // Crossing DOCK_START (a window or an iPad's split view resized) swaps the start
   // composer's place, and the field being typed in goes with it: the new
   // one takes the focus. A removed field fires no blur, so this stays set.
@@ -607,9 +620,8 @@ function ConversationView({
             last.parts.some((part) => part.type === "text" && part.text === pending.text)
           ) {
             // useChat applies this at once, before the view re-renders.
-            if (current.length === 1) {
-              refocusComposer.current =
-                dockElement.current?.contains(document.activeElement ?? null) ?? false;
+            if (current.length === 1 && dockElement.current?.contains(document.activeElement)) {
+              returnFocus.current = "composer";
             }
             return current.slice(0, -1);
           }
@@ -643,8 +655,11 @@ function ConversationView({
     });
 
   const busy = status === "submitted" || status === "streaming";
-  // Only the latest assistant turn may have a live question.
+  const sending = busy || waitingToSend;
+  // Set a card aside while a message waits. A stop restores the same
+  // question and answer without announcing it as a new question.
   const openQuestion = questionToAnswer(messages, busy);
+  const visibleQuestion = waitingToSend ? null : openQuestion;
   const openQuestionId = openQuestion?.toolCallId ?? null;
   const currentAnswer =
     answerDraft &&
@@ -662,9 +677,6 @@ function ConversationView({
       announce(t("chat_announce_question", { question: openQuestionText }));
     }
   }, [announce, openQuestionId, openQuestionText, t]);
-  // The composer is taken from the moment a question leaves it, uploads and
-  // partner saves included.
-  const sending = busy || waitingToSend;
 
   const answering = Boolean(currentAnswer?.picked.length || currentAnswer?.other);
   const unsent = hasInput || waitingToSend || answering;
@@ -806,17 +818,14 @@ function ConversationView({
     }
   }, [liveFiles, liveCalls, panel]);
 
-  // A message an interactive view offered lands in the composer.
-  useEffect(
-    () =>
-      panel.subscribe(() => {
-        const text = panel.takeSuggestion();
-        if (text === null) return;
-        setInput((current) => (current.trim() ? `${current}\n${text}` : text));
-        dockInputRef.current?.focus();
-      }),
-    [panel, setInput]
-  );
+  // A view may offer text only while the composer can accept it.
+  useLayoutEffect(() => {
+    if (waitingToSend) return;
+    return panel.onSuggestion((text) => {
+      setInput((current) => (current.trim() ? `${current}\n${text}` : text));
+      dockInputRef.current?.focus();
+    });
+  }, [panel, setInput, waitingToSend]);
 
   const { estimate: preflight, pending: preflightPending } = usePreflight({
     question: input,
@@ -890,11 +899,13 @@ function ConversationView({
   const reportStarted = useEffectEvent((value: boolean) => onStartedChange?.(value));
   useEffect(() => {
     reportStarted(started);
-    if (refocusComposer.current) {
-      refocusComposer.current = false;
-      (started ? dockInputRef.current : startField())?.focus();
-    }
   }, [started]);
+  useEffect(() => {
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    if (target === "answer" && answerField.current) answerField.current.focus();
+    else if (target) (started ? dockInputRef.current : startField())?.focus();
+  }, [started, waitingToSend]);
 
   /** The files a batch of composer attachments travels as: ids for the request, names for the chips. */
   const sentFiles = (batch: readonly Attachment[]): SentFiles =>
@@ -934,6 +945,17 @@ function ConversationView({
     };
   }
 
+  function canDispatch() {
+    if (sendUnavailable) {
+      announce(sendUnavailable);
+      return false;
+    }
+    const reason = recheckSend?.();
+    // A changed but valid mode has no persistent hold to explain the stop.
+    if (reason) toast.warning(reason);
+    return !reason;
+  }
+
   /**
    * A retry repeats a failed question's attachments
    * ("Försök igen"), which leave the composer if they were put back there.
@@ -945,10 +967,7 @@ function ConversationView({
     // Preflight measures the composer's draft, not a separate card answer.
     const fromCard = source === "answer";
     if (!question || sending || (!fromCard && usage.willExceedContext)) return;
-    if (sendUnavailable) {
-      announce(sendUnavailable);
-      return;
-    }
+    if (!canDispatch()) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
@@ -973,8 +992,9 @@ function ConversationView({
     if (first) {
       // A tapped Send button holds no focus in Safari: a question from the
       // composer keeps it in the composer whatever has focus now.
-      refocusComposer.current =
-        fromComposer || Boolean(document.activeElement?.closest("[data-start-composer]"));
+      if (fromComposer || document.activeElement?.closest("[data-start-composer]")) {
+        returnFocus.current = "composer";
+      }
     }
     const request = requestOptions();
     // A retry leaves the composer alone unless it holds the retried question.
@@ -1000,6 +1020,11 @@ function ConversationView({
         (ready) => {
           if (!mounted.current) return;
           pendingAbort.current = null;
+          // The upload may have resolved just before the wait was stopped.
+          if (controller.signal.aborted || !canDispatch()) {
+            withdrawQuestion(pending, first);
+            return;
+          }
           setPendingQuestion(null);
           issue(pending.text, sentFiles(ready), pending.request, pending, first);
         },
@@ -1040,7 +1065,6 @@ function ConversationView({
       fromCard: draft === null,
       attachments: attachments.detach(new Set(files.map((file) => file.id)))
     };
-    setLastQuestion({ text, retry: draft === null ? "answer" : files });
 
     // The backend wants exactly ONE of session_id/assistant_id/group_chat_id:
     // continuing a session identifies the partner through the session.
@@ -1053,8 +1077,9 @@ function ConversationView({
       ...request
     };
 
-    timings.markSent();
     const send = () => {
+      setLastQuestion({ text, retry: draft === null ? "answer" : files });
+      timings.markSent();
       // The log is not live (aria-live off), so a screen reader hears nothing between
       // pressing Send and the finished answer unless this says that one is coming.
       // Said when the request goes, not while it still waits for a model save.
@@ -1080,7 +1105,7 @@ function ConversationView({
       void awaitPartnerUpdates().then(() => {
         if (controller.signal.aborted) return;
         // A view that has gone sends nothing, as for a question waiting for its uploads.
-        if (!mounted.current) {
+        if (!mounted.current || !canDispatch()) {
           controller.abort();
           return;
         }
@@ -1100,9 +1125,8 @@ function ConversationView({
     panel.restoreQuote(draft.quote);
     // A first question takes the view back to the start state; keep focus in
     // the composer across that swap.
-    if (first) {
-      refocusComposer.current =
-        dockElement.current?.contains(document.activeElement ?? null) ?? false;
+    if (first && dockElement.current?.contains(document.activeElement)) {
+      returnFocus.current = "composer";
     }
   }
 
@@ -1278,8 +1302,14 @@ function ConversationView({
     sendBlocked,
     unavailable,
     busy: sending,
-    // A stop while the question still waits for its uploads or a partner save takes it back.
-    onStop: () => (pendingAbort.current ? pendingAbort.current.abort() : void stop()),
+    waitingToSend,
+    onStop: () => {
+      if (!pendingAbort.current) return void stop();
+      // "Stop and edit" should reveal the returned message even when a
+      // touch browser never focused the button and a card reappears above it.
+      returnFocus.current = pendingSendRef.current?.fromCard ? "answer" : "composer";
+      pendingAbort.current.abort();
+    },
     label: composerLabel,
     placeholder: placeholder ?? composerLabel,
     attachments: composerAttachments,
@@ -1310,6 +1340,7 @@ function ConversationView({
     attachments.maxFiles !== 0 ? (
       <input
         ref={fileInput}
+        disabled={waitingToSend}
         type="file"
         multiple
         hidden
@@ -1444,7 +1475,7 @@ function ConversationView({
             </div>
           </ComposerDock>
         )}
-        {/* One file input for the view's lifetime (same position in both layouts). */}
+        {/* The upload owner outlives this input when the conversation starts. */}
         {fileInputElement}
       </>
     );
@@ -1473,7 +1504,7 @@ function ConversationView({
     <ToolApprovalsContext value={approvalsHere}>
       {leaveConfirmation}
       <SidePanel
-        reserveLauncherSpace={Boolean(openQuestion)}
+        reserveLauncherSpace={Boolean(visibleQuestion)}
         panel={panel}
         messages={messages}
         contents={panelContents}
@@ -1520,11 +1551,11 @@ function ConversationView({
             sheetOver={sheetOver}
             sheetOpener={activityTrigger}
             overlay={
-              openQuestion && (
+              visibleQuestion && (
                 <QuestionPrompt
-                  key={`${openQuestion.messageId}:${openQuestion.toolCallId}`}
-                  question={openQuestion}
-                  sending={sending}
+                  key={`${visibleQuestion.messageId}:${visibleQuestion.toolCallId}`}
+                  question={visibleQuestion}
+                  answerRef={answerField}
                   unavailable={unavailable ?? offline}
                   answerHint={answerContext?.hint}
                   readOnly={answerContext?.readOnly}

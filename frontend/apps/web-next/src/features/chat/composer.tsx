@@ -107,6 +107,7 @@ function ComposerTextarea({
   label,
   describedBy,
   invalid,
+  waiting,
   placeholder,
   onSend,
   onPasteFiles,
@@ -118,6 +119,7 @@ function ComposerTextarea({
   label: string;
   describedBy: string;
   invalid: boolean;
+  waiting: boolean;
   placeholder: string;
   onSend: () => void;
   onPasteFiles: (files: File[]) => void;
@@ -182,6 +184,7 @@ function ComposerTextarea({
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (waiting) return;
     const files: File[] = [];
     for (const item of event.clipboardData?.items ?? []) {
       if (item.kind === "file") {
@@ -209,6 +212,7 @@ function ComposerTextarea({
     <textarea
       ref={field}
       name="message"
+      readOnly={waiting}
       rows={rows}
       value={composer?.value ?? ""}
       onChange={(event) => composer?.onChange(event.currentTarget.value)}
@@ -293,6 +297,7 @@ function ComposerInput({
   label,
   describedBy,
   invalid,
+  waiting,
   placeholder,
   onSend,
   onPasteFiles,
@@ -305,6 +310,7 @@ function ComposerInput({
   label: string;
   describedBy: string;
   invalid: boolean;
+  waiting: boolean;
   placeholder: string;
   onSend: () => void;
   onPasteFiles: (files: File[]) => void;
@@ -413,6 +419,7 @@ function ComposerInput({
     <ChatComposerInput
       ref={root}
       handleRef={handle}
+      isDisabled={waiting}
       label={label}
       aria-describedby={describedBy}
       aria-invalid={invalid || undefined}
@@ -428,7 +435,11 @@ function ComposerInput({
         composing.current = false;
       }}
       triggers={triggers}
-      className={cn("py-0.5", minRows === 2 && "[&_[contenteditable]]:min-h-[2.75rem]")}
+      className={cn(
+        "py-0.5",
+        minRows === 2 && "[&_[contenteditable]]:min-h-[2.75rem]",
+        waiting && minRows === 1 && "[&_[contenteditable]]:min-h-[1.5rem]"
+      )}
     />
   );
 }
@@ -520,6 +531,8 @@ export type ComposerProps = {
    */
   unavailable?: string | null;
   busy: boolean;
+  /** Before dispatch the message can still return with its files. */
+  waitingToSend?: boolean;
   onStop: () => void;
   /** Persistent accessible name of the text field. */
   label: string;
@@ -624,6 +637,7 @@ export function Composer({
   sendBlocked = null,
   unavailable = null,
   busy,
+  waitingToSend = false,
   onStop,
   label,
   placeholder,
@@ -660,17 +674,18 @@ export function Composer({
   const [input, setInput] = useState<ComposerHandle | null>(null);
   const inputRefs = useMergedRefs(inputRef, setInput);
   useEffect(() => {
-    onInput?.(input);
-  }, [input, onInput]);
+    onInput?.(waitingToSend ? null : input);
+  }, [input, onInput, waitingToSend]);
   const tokenInput = triggers !== undefined;
   const Input = tokenInput ? ComposerInput : ComposerTextarea;
-  const canAttach = attachments.maxFiles !== 0;
+  const canAttach = !waitingToSend && attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
     enabled: canAttach && attachments.canAddMore
   });
   const hasAttachments = attachments.attachments.length > 0;
 
   const change = (next: string) => {
+    if (waitingToSend) return;
     setProblem(null);
     onChange(next);
   };
@@ -725,11 +740,13 @@ export function Composer({
             ) : undefined
           }
           headerActions={
-            typeof headerActions === "function"
-              ? input
-                ? headerActions(input)
-                : null
-              : headerActions
+            waitingToSend
+              ? null
+              : typeof headerActions === "function"
+                ? input
+                  ? headerActions(input)
+                  : null
+                : headerActions
           }
           input={
             <Input
@@ -739,7 +756,8 @@ export function Composer({
                 .filter(Boolean)
                 .join(" ")}
               invalid={problem !== null}
-              placeholder={placeholder}
+              waiting={waitingToSend}
+              placeholder={waitingToSend ? t("chat_waiting_to_send") : placeholder}
               minRows={variant === "start" ? 2 : 1}
               rows={variant === "start" ? 2 : 1}
               triggers={triggers}
@@ -747,6 +765,7 @@ export function Composer({
               onSend={send}
               onPasteFiles={(files) => void attachments.addFiles(files)}
               onBackspaceEmpty={() => {
+                if (waitingToSend) return;
                 const last = attachments.attachments.at(-1);
                 if (last) attachments.removeAttachment(last.key);
               }}
@@ -780,13 +799,16 @@ export function Composer({
           sendActions={modelSelector}
           sendButton={
             <Button
-              label={busy ? t("stop_generating") : t("send_message")}
+              label={t(
+                waitingToSend ? "chat_cancel_send" : busy ? "stop_generating" : "send_message"
+              )}
               // The keys live on the button they stand for: beside it, with Verktyg,
               // Skills and a reasoning level, they crowded the row into two at 720 px.
               // A touch screen's Return makes a line; the field's description says so.
               tooltip={busy || coarse ? undefined : t("chat_send_tooltip")}
-              isIconOnly
+              isIconOnly={!waitingToSend}
               variant="primary"
+              size={waitingToSend ? "sm" : "md"}
               icon={
                 busy ? (
                   <Square aria-hidden="true" className="size-3.5 fill-current" />
@@ -795,7 +817,10 @@ export function Composer({
                 )
               }
               onClick={busy ? onStop : send}
-              className="size-[34px] shrink-0 rounded-full pointer-coarse:size-11"
+              className={cn(
+                "shrink-0",
+                !waitingToSend && "size-[34px] rounded-full pointer-coarse:size-11"
+              )}
             />
           }
         />
@@ -824,7 +849,13 @@ export function Composer({
         </p>
       )}
       <span id={hintId} className="sr-only">
-        {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
+        {t(
+          waitingToSend
+            ? "chat_waiting_to_send"
+            : coarse
+              ? "chat_composer_hint_touch"
+              : "chat_composer_hint"
+        )}
       </span>
       {contextBar}
       {/* Not shown on the start view, which holds the greeting and the field only. Under a

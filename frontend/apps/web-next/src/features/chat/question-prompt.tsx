@@ -8,7 +8,7 @@ import { isImeKeyEvent } from "@astryxdesign/core/utils";
 import { Token } from "@astryxdesign/core/Token";
 import { ArrowUp } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useId, type KeyboardEvent } from "react";
+import { useId, type KeyboardEvent, type Ref } from "react";
 import { questionAnswer, type OpenQuestion } from "./questions";
 
 const MAX_HOTKEYS = 4;
@@ -26,6 +26,7 @@ export type AnswerDraft = Pick<OpenQuestion, "messageId" | "toolCallId"> & {
  */
 export function QuestionPrompt({
   question,
+  answerRef,
   onAnswer,
   draft,
   onChange,
@@ -34,10 +35,11 @@ export function QuestionPrompt({
   unavailable,
   answerHint,
   readOnly = false,
-  plainText = (text) => text,
-  sending = false
+  plainText = (text) => text
 }: {
   question: OpenQuestion;
+  /** Return here when the person stops a queued card answer to edit it. */
+  answerRef?: Ref<HTMLTextAreaElement>;
   /** Sends the answer as the next message. */
   onAnswer: (text: string) => void;
   /** The conversation keeps the draft while another turn is in flight. */
@@ -48,7 +50,6 @@ export function QuestionPrompt({
   onDismiss: () => void;
   /** The host's readable reference names, without changing option identity. */
   plainText?: (text: string) => string;
-  sending?: boolean;
   unavailable?: string | null;
   /** What replying in the current mode can do. */
   answerHint?: string;
@@ -66,7 +67,7 @@ export function QuestionPrompt({
   const setOther = (other: string) => onChange({ ...identity, picked, other });
   const answer = questionAnswer(question, picked, other);
   const retry = retryText !== undefined && answer === retryText;
-  const canSend = answer.length > 0 && !sending && !readOnly && !unavailable;
+  const canSend = answer.length > 0 && !readOnly && !unavailable;
 
   const send = () => {
     if (unavailable) announce(unavailable);
@@ -77,7 +78,6 @@ export function QuestionPrompt({
   const onQuestionKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target instanceof HTMLTextAreaElement) return onFieldKeyDown(event);
     if (
-      sending ||
       readOnly ||
       event.altKey ||
       event.ctrlKey ||
@@ -186,6 +186,7 @@ export function QuestionPrompt({
         </RadioList>
       )}
       <TextArea
+        ref={answerRef}
         label={t("chat_question_other")}
         rows={2}
         isReadOnly={readOnly}
@@ -208,8 +209,6 @@ export function QuestionPrompt({
           aria-describedby={hintId}
           className="ms-auto shrink-0"
           isDisabled={!canSend}
-          isLoading={sending}
-          isInterruptible
           onClick={send}
         />
       </HStack>

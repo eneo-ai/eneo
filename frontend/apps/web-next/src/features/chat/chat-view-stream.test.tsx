@@ -12,6 +12,8 @@ import { setViewport } from "@/test/setup-dom";
 import { ChatView, type ActivityState } from "./chat-view";
 import type { Schema } from "@/lib/api/models";
 import type { ToolCallRecord } from "./side-panel/message-tool-calls";
+import { toast } from "@/lib/toast";
+import { useSidePanelStore } from "./side-panel/use-side-panel";
 import { ModelReasoningPicker } from "./model-reasoning-picker";
 import { awaitPartnerUpdates, queuePartnerUpdate } from "./partner-updates";
 
@@ -222,7 +224,7 @@ vi.mock("@/lib/api/browser", () => ({
       spies.rated.push({ path, params: init.params.path, body: init.body });
       return { data: init.body, response: new Response() };
     }),
-    DELETE: vi.fn(),
+    DELETE: vi.fn(async () => ({ response: new Response(null, { status: 204 }) })),
     PATCH: vi.fn()
   }
 }));
@@ -254,6 +256,7 @@ function Harness({
   footerActions,
   focusComposerIfLost,
   sendUnavailable,
+  recheckSend,
   onWorkChange,
   onSessionCreated,
   onTitle,
@@ -267,6 +270,7 @@ function Harness({
   footerActions?: (sending: boolean) => ReactNode;
   focusComposerIfLost?: boolean;
   sendUnavailable?: string;
+  recheckSend?: () => string | undefined;
   onWorkChange?: (active: boolean) => void;
   onSessionCreated?: (id: string) => void;
   onTitle?: (title: string) => void;
@@ -289,6 +293,7 @@ function Harness({
       footerActions={footerActions}
       focusComposerIfLost={focusComposerIfLost}
       sendUnavailable={sendUnavailable}
+      recheckSend={recheckSend}
       onWorkChange={onWorkChange}
       onSessionCreated={onSessionCreated}
       onTitle={onTitle}
@@ -428,6 +433,100 @@ describe("ChatView with a question to answer", () => {
     const next = within(log).getAllByText("Ditt meddelande").at(-1)!;
     expect(question.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it("sets a card aside while a separate send waits and restores it unchanged on Stop", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((done) => (release = done));
+    const save = queuePartnerUpdate(() => pending);
+    try {
+      renderInApp(<Harness initialMessages={askedForRecipient} />);
+      fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Eget svar eller tillägg" }), {
+        target: { value: "Ett tillägg" }
+      });
+      ask("Vi byter ämne.");
+      expect(screen.queryByRole("button", { name: "Svara" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+      expect(document.activeElement).toBe(screen.getByDisplayValue("Vi byter ämne."));
+      expect(
+        spies.announce.mock.calls.filter(([text]) => text.includes("Vem ska läsa PM:et?"))
+      ).toHaveLength(1);
+      expect(screen.getByDisplayValue("Ett tillägg")).toBeTruthy();
+      expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+    } finally {
+      release();
+      await save;
+    }
+    expect(spies.sent).toHaveLength(0);
+  });
+
+  it("declines interactive suggestions while waiting instead of adding them to a returned message", async () => {
+    const accepted = vi.fn();
+    function Offer() {
+      const panel = useSidePanelStore()!;
+      return (
+        <button type="button" onClick={() => accepted(panel.suggestMessage("Ett tillägg"))}>
+          Lägg till
+        </button>
+      );
+    }
+    let release!: () => void;
+    const pending = new Promise<void>((done) => (release = done));
+    const save = queuePartnerUpdate(() => pending);
+    try {
+      renderInApp(<Harness initialMessages={askedForRecipient} modelSelector={<Offer />} />);
+      ask("Min fråga");
+      const offer = screen.getByRole("button", { name: "Lägg till" });
+      fireEvent.click(offer);
+      expect(accepted).toHaveBeenLastCalledWith(false);
+      fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+      expect(screen.getByDisplayValue("Min fråga")).toBeTruthy();
+      fireEvent.click(offer);
+      expect(accepted).toHaveBeenLastCalledWith(true);
+      expect(screen.getByDisplayValue(/Min fråga.*Ett tillägg/)).toBeTruthy();
+    } finally {
+      release();
+      await save;
+    }
+    expect(spies.sent).toHaveLength(0);
+  });
+
+  it.each(["stop", "changed"])("returns an unsent card to its own field (%s)", async (reason) => {
+    let release!: () => void;
+    const pending = new Promise<void>((done) => (release = done));
+    const save = queuePartnerUpdate(() => pending);
+    const warning = vi.spyOn(toast, "warning").mockReturnValue("test");
+    let hold: string | undefined;
+    try {
+      renderInApp(<Harness initialMessages={askedForRecipient} recheckSend={() => hold} />);
+      fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
+        target: { value: "Eget utkast" }
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "Eget svar eller tillägg" }), {
+        target: { value: "Nytt svar" }
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+      const stop = screen.getByRole("button", { name: "Stoppa och ändra" });
+      if (reason === "stop") fireEvent.click(stop);
+      // The settings cache can change in the same tick as the wait ends,
+      // ahead of React's next render of the hold.
+      await act(async () => {
+        if (reason === "changed") hold = "Kontrollera läget igen.";
+        release();
+        await save;
+      });
+      expect(spies.sent).toHaveLength(0);
+      const answer = screen.getByDisplayValue("Nytt svar");
+      if (reason === "stop") expect(document.activeElement).toBe(answer);
+      else expect(warning).toHaveBeenCalledWith(hold);
+      expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Svara" })).toBeTruthy();
+    } finally {
+      warning.mockRestore();
+      release();
+      await save;
+    }
   });
 
   it("keeps an unsent card draft when a separate message is rejected", async () => {
@@ -1394,7 +1493,7 @@ describe("ChatView when generation fails", () => {
     expect(screen.getByText("Laddar upp bilagor (0 av 1)...")).toBeTruthy();
     expect(spies.sent).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Stoppa generering" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stoppa och ändra" })).toBeTruthy();
 
     await act(async () => {
       spies.holdUpload!({ id: "file-1", name: "Policy.pdf" });
@@ -1406,7 +1505,7 @@ describe("ChatView when generation fails", () => {
     vi.unstubAllGlobals();
   });
 
-  it("takes a waiting question back and restores the draft when it is stopped", async () => {
+  it.each(["stop", "hold", "changed"])("restores a pending upload (%s)", async (reason) => {
     vi.stubGlobal(
       "URL",
       Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
@@ -1421,7 +1520,10 @@ describe("ChatView when generation fails", () => {
         }
       }
     });
-    const { container } = renderInApp(<Harness />, { appContext });
+    let hold: string | undefined;
+    const { container, rerender } = renderInApp(<Harness recheckSend={() => hold} />, {
+      appContext
+    });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     fireEvent.change(input, {
       target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
@@ -1430,7 +1532,21 @@ describe("ChatView when generation fails", () => {
 
     ask("Sammanfatta policyn");
     await screen.findByText("Laddar upp bilagor (0 av 1)...");
-    fireEvent.click(screen.getByRole("button", { name: "Stoppa generering" }));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).readOnly).toBe(
+      true
+    );
+    expect(container.querySelector<HTMLInputElement>('input[type="file"]')?.disabled).toBe(true);
+    if (reason === "stop") {
+      fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+    } else if (reason === "changed") {
+      await act(async () => {
+        hold = "Kontrollera läget igen.";
+        spies.holdUpload!({ id: "file-1", name: "Policy.pdf" });
+      });
+      expect(spies.sent).toHaveLength(0);
+    } else {
+      rerender(<Harness sendUnavailable="Kontrollera läget igen." />);
+    }
 
     // Back to the start state with the draft and its attachment in the composer.
     await waitFor(() =>
@@ -1448,7 +1564,7 @@ describe("ChatView when generation fails", () => {
     vi.unstubAllGlobals();
   });
 
-  it("takes a question waiting for a model save back, its attachment included, when it is stopped", async () => {
+  it.each(["stop", "hold"])("undoes a queued send (%s)", async (reason) => {
     const revoke = vi.fn();
     vi.stubGlobal(
       "URL",
@@ -1467,12 +1583,17 @@ describe("ChatView when generation fails", () => {
         limits: {
           attachments: {
             formats: [
-              { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
+              {
+                mimetype: "application/pdf",
+                extensions: ["pdf"],
+                size: 10_000_000,
+                vision: false
+              }
             ]
           }
         }
       });
-      const { container } = renderInApp(<Harness />, { appContext });
+      const { container, rerender } = renderInApp(<Harness />, { appContext });
       const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
       fireEvent.change(input, {
         target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
@@ -1483,7 +1604,11 @@ describe("ChatView when generation fails", () => {
       ask("Sammanfatta policyn");
       // Waiting behind the save, the question has taken its attachment along.
       expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Stoppa generering" }));
+      if (reason === "stop") {
+        fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+      } else {
+        rerender(<Harness sendUnavailable="Kontrollera läget igen." />);
+      }
 
       expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe(
         "Sammanfatta policyn"

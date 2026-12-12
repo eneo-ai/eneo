@@ -317,13 +317,16 @@ describe("ChatView composer drafts", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
 
-    // The first question waits for the save: a second stays in the composer.
+    // The question owns the composer only until dispatch. Repeated input
+    // must not replace it or queue a second request.
     const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Fråga Upphandlingsassistenten"
     });
     fireEvent.change(field, { target: { value: "Andra frågan" } });
     fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
-    expect(field.value).toBe("Andra frågan");
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe("");
+    expect(requestsSent()).toBe(0);
 
     await act(async () => {
       await Promise.resolve();
@@ -331,6 +334,11 @@ describe("ChatView composer drafts", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(requestsSent()).toBe(1);
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Fråga Upphandlingsassistenten"
+      }).readOnly
+    ).toBe(false);
   });
 
   it("shows a question waiting for a model switch in the conversation, and a stop takes it back to the start", async () => {
@@ -355,12 +363,13 @@ describe("ChatView composer drafts", () => {
     expect(document.activeElement).toBe(docked);
 
     // A first question goes back to the start state, its draft and the focus in that composer.
-    fireEvent.click(screen.getByRole("button", { name: "Stoppa generering" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
     expect(screen.queryByRole("log")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Upphandlingsassistenten" })).toBeTruthy();
     const start = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Fråga Upphandlingsassistenten"
     });
+    expect(start.readOnly).toBe(false);
     expect(start.value).toBe("Skicka när modellen är sparad");
     expect(document.activeElement).toBe(start);
     expect(screen.getByRole("button", { name: "Skicka meddelande" })).toBeTruthy();
