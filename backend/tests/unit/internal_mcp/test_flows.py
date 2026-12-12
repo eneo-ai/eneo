@@ -442,6 +442,7 @@ async def test_read_flow_suggestions_reports_the_drafts_suggestions_in_view_mode
     page = json.loads(result.content[0].text)
     assert page["flow_id"] == str(chat.flow_id)
     assert page["draft_revision"] == answer.draft_revision
+    assert "continuation" not in page
     assert '"code":"duplicate_read"' in page["content"]
     data = json.loads(page["content"])
     assert data["runs"] is None
@@ -473,9 +474,13 @@ async def test_suggestion_pages_keep_identity_outside_the_content(
     identity = {"flow_id": str(chat.flow_id), "draft_revision": answer.draft_revision}
     parts = []
     offset = 0
+    continuation = None
     while True:
         result = await flows.read_flow_suggestions(
-            MagicMock(), include_runs=include_runs, offset=offset
+            MagicMock(),
+            include_runs=include_runs,
+            offset=offset,
+            continuation=continuation,
         )
         page = json.loads(result.content[0].text)
         assert result.structuredContent == identity
@@ -486,6 +491,7 @@ async def test_suggestion_pages_keep_identity_outside_the_content(
             break
         assert page["next_offset"] > offset
         offset = page["next_offset"]
+        continuation = page["continuation"]
 
     assert len(parts) > 1
     data = json.loads("".join(parts))
@@ -502,6 +508,36 @@ async def test_suggestion_pages_keep_identity_outside_the_content(
         if (usage := impact.pop("tokens_per_run")) is not None:
             impact["estimated_usage_tokens_per_run"] = usage
         assert item["impact"] == impact
+
+
+@pytest.mark.parametrize("change", ["dismissal", "runs"])
+async def test_suggestion_pages_refuse_changed_evidence_at_the_same_revision(
+    monkeypatch, change
+):
+    _, answer, read, _ = _suggestions_chat(monkeypatch, may_trace=True)
+    monkeypatch.setattr(flows, "_page_size", lambda: 200)
+    result = await flows.read_flow_suggestions(MagicMock(), include_runs=True)
+    first = json.loads(result.content[0].text)
+    assert first["next_offset"] == 200
+
+    changed = answer.model_copy(deep=True)
+    if change == "dismissal":
+        changed.items.pop(0)
+        changed.dismissed_count += 1
+    else:
+        assert changed.runs is not None
+        changed.runs.counted += 1
+        changed.runs.left_out -= 1
+    read.return_value = changed
+    result = await flows.read_flow_suggestions(
+        MagicMock(),
+        include_runs=True,
+        offset=first["next_offset"],
+        continuation=first["continuation"],
+    )
+
+    assert result.isError is True
+    assert "restart" in json.loads(result.content[0].text)["message"]
 
 
 async def test_include_runs_measures_ten_runs_for_a_user_who_may_view_traces(

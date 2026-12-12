@@ -1704,8 +1704,8 @@ class TenantModelAdapter(CompletionModelAdapter):
 
         The first well-formed ``eneo_ask_user`` call becomes the turn's
         question: a step on the built-in ``questions`` server carrying the
-        question as structured content, with a tool result telling the
-        model that the answer is the next user message. A second question
+        question as structured content and a receipt that leaves the
+        person's next message open. A second question
         in the same round, or one the client could not show, is refused
         with the reason as its result. Every other call of the round is
         deferred, since the turn ends with the question. None when the

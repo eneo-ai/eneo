@@ -2283,7 +2283,10 @@ async def read_tool_options(ctx: Context, offset: int = 0) -> CallToolResult:
 
 @_tool(_READS)
 async def read_flow_suggestions(
-    ctx: Context, include_runs: bool = False, offset: int = 0
+    ctx: Context,
+    include_runs: bool = False,
+    offset: int = 0,
+    continuation: str | None = None,
 ) -> CallToolResult:
     """Optimize for the same result. Start with the definition. Preview
     fix.writes. With agreement apply patches via apply_flow_suggestions
@@ -2299,7 +2302,8 @@ async def read_flow_suggestions(
     pressure, fallback and oversized reasoning.
     deterministic_candidate means most of the step's output was its input
     copied: a step without a model is worth trying when the step's own part is
-    not needed. Works in view mode. Page with offset."""
+    not needed. Works in view mode. Follow next_offset with continuation
+    and the same include_runs."""
 
     async def operation(container, chat, request):
         from eneo.flows.api.flow_suggestions_router import (
@@ -2348,11 +2352,14 @@ async def read_flow_suggestions(
                 item["params"]["remove_writes"] = _suggestion_writes(removal)
         if note is not None:
             value["note"] = note
+        # A dismissal or a new run can change the list at the same revision.
         return page_result(
             value,
             flow_id=chat.flow_id,
             offset=offset,
             revision=suggestions.draft_revision,
+            bind_pages=True,
+            continuation=continuation,
         )
 
     return await _call(ctx, operation)

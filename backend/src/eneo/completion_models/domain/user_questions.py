@@ -5,8 +5,7 @@ can show a question (``ConversationRequest.allow_questions``). The model
 names one short question and two to four options; the adapter records the
 call as a step on the built-in ``questions`` server, with the question as
 its structured content, and ends the turn. The client draws the question
-above its composer, and the person's pick or free text arrives as the next
-user message, right after the call in the transcript. Nothing waits
+above its composer. The next user message may answer it or move on. Nothing waits
 server-side, so a person may answer hours later or not at all.
 """
 
@@ -36,18 +35,15 @@ MAX_LABEL_CHARS = 80
 MAX_DESCRIPTION_CHARS = 160
 
 _DESCRIPTION = (
-    "Ask the person one question when the answer changes what you will do "
-    "and the conversation does not already give it. Offer 2 to 4 short "
-    "options; the person can also answer in their own words. Asking ends "
-    "your turn: write what you know so far in your message, call this tool "
-    "once, and stop. The answer arrives as the next user message. Never ask "
-    "what the person, a file or an earlier answer already says, never ask "
-    "several questions at once, and never ask for passwords or keys. Each "
-    "option is a complete answer on its own. Offer only actions you can take. "
-    "When the answer must be typed, such as an "
-    "address, a name or a number, do not call this tool: ask in your message, "
-    "and the person answers in the chat. Never offer an option that stands "
-    "for typing a value."
+    "Ask one question only if the answer changes your next action and is "
+    "missing from the conversation and files. Offer 2 to 4 short options "
+    "and allow free text. Each option is a complete answer on its own. "
+    "Offer only actions you can take. Never ask for passwords or keys. "
+    "For required typed values such as names, addresses or numbers, "
+    "do not call this tool: ask in your message. "
+    "Never offer an option that stands for typing a value. "
+    "Asking ends your turn. State what you know, call once and stop. "
+    "The person may answer, correct the premise, decline or change the subject."
 )
 
 
@@ -204,16 +200,23 @@ def parse_asked_question(arguments: Mapping[str, object]) -> AskedQuestion:
     )
 
 
+LEGACY_ASKED_RESULT = json.dumps(
+    {
+        "asked": True,
+        "note": (
+            "The question is shown to the person. Their next message is "
+            "the answer; end your turn now."
+        ),
+    }
+)
+
+
 def asked_question_result() -> str:
-    """The tool result the model reads, now and on replay: the answer is the
-    next user message, so the turn ends here."""
+    """Showing a question ends the turn without implying an answer."""
     return json.dumps(
         {
             "asked": True,
-            "note": (
-                "The question is shown to the person. Their next message is "
-                "the answer; end your turn now."
-            ),
+            "note": "Question shown. Do not assume the next message answers it.",
         }
     )
 
