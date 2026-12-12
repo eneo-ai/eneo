@@ -237,14 +237,10 @@ truncated); from 1024 px they are a sticky list beside the form, under the
 sections' groups, still inside the editor page (no other sidebar in the space
 navigation). Keep conditional sections in that list so a link never points to
 hidden or unavailable settings. Use `SettingsGroup` for each card's heading
-and rows. From 768 px a titled card's heading row is `bg-ax-muted` on every
-page (editors, account, administration), so a section is easy to find:
-`SettingsGroup` has it, and a card built by hand adds `CARD_HEADING_TINT`
-(`settings-rows.tsx`) to its heading row. A neutral pill or tile on that row
-(`bg-secondary`, `bg-muted`) takes `wide:bg-card`, or it disappears into the
-tint. The form itself stays on the page's white surface (a grey ground behind
-the cards read as the whole page having turned grey). A phone's sections have
-no cards.
+and rows; its heading row is tinted from 768 px (Styling, "Card headings").
+The form itself stays on the page's white surface (a grey ground behind the
+cards read as the whole page having turned grey). A phone's sections have no
+cards.
 Anchors and focused controls stay clear of the sticky header through its
 measured height (`--editor-header-h`); check keyboard navigation and narrow
 widths when changing the shared layout. A page under a frame's
@@ -473,6 +469,16 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 focus-visible:outline-offset-2 focus-visible:outline-ring`);
   `eneo/no-weak-focus-indicator` rejects translucent rings (`ring-ring/50`) and
   `outline-none` without a replacement.
+- Card headings: from 768 px the row that holds a card's own title is
+  `bg-ax-muted` on every page (editors, account, administration), so a card is
+  easy to find on the white page. `SettingsGroup` has it; a card built by hand
+  adds `CARD_HEADING_TINT` (`settings-rows.tsx`) to that row, its first child.
+  Left plain: a heading alone in its card, a sub-heading inside a card
+  (SharePoint's connection health), a card that is muted as a whole, and every
+  heading on a phone. `bg-secondary`, `bg-muted` and `bg-ax-muted` are the
+  tint's own colour: a pill or tile with one of them on that row adds
+  `CARD_HEADING_FILL`, or it disappears into the tint. Astryx's neutral Badge
+  and secondary Button are overlays and show on it as they are.
 - Page layout: the app shell (`src/components/shell/app-shell.tsx`) fills
   the window edge to edge on `bg-ax-surface`: no backdrop, margin, radius or
   shadow around it, and no divider between the top bar's wordmark cell, the

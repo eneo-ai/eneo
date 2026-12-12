@@ -10,6 +10,14 @@ import { cn } from "@/lib/utils";
 export const CARD_HEADING_TINT = "wide:bg-ax-muted wide:rounded-t-[inherit]";
 
 /**
+ * For a neutral fill on that row (`bg-secondary`, `bg-muted`, `bg-ax-muted`: a
+ * count pill, an icon tile). Those are the tint's own colour, so on the tint the
+ * fill takes the card's. It keeps its own where the heading is plain: on a
+ * phone, and on a page pushed from Konto below 1024 px.
+ */
+export const CARD_HEADING_FILL = "wide:bg-ax-card max-lg:[[data-pushed-section]_&]:bg-ax-muted";
+
+/**
  * The card's frame and inset give way to the page's gutter in an editor's
  * section on a phone (SectionedSettings' phone index, `phone:`), whose title is
  * the page's own: its bar holds only the back link and the save state. A page

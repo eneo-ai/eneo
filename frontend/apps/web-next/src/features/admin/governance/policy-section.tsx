@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
+import { CARD_HEADING_FILL, CARD_HEADING_TINT } from "@/components/composites/settings-rows";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { BadgeVariant } from "./use-policy-draft";
@@ -35,7 +35,10 @@ export function PolicySection({
     >
       <header className={cn("flex items-start gap-4 border-b p-4 sm:p-5", CARD_HEADING_TINT)}>
         <div
-          className="bg-muted wide:bg-card text-foreground flex size-10 shrink-0 items-center justify-center rounded-lg max-sm:hidden"
+          className={cn(
+            "bg-muted text-foreground flex size-10 shrink-0 items-center justify-center rounded-lg max-sm:hidden",
+            CARD_HEADING_FILL
+          )}
           aria-hidden="true"
         >
           {icon}

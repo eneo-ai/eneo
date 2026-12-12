@@ -25,7 +25,11 @@ import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Button as ModeButton } from "@astryxdesign/core/Button";
-import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
+import {
+  CARD_HEADING_FILL,
+  SettingsGroup,
+  SettingsRow
+} from "@/components/composites/settings-rows";
 import { useAutosave } from "@/components/composites/use-autosave";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -245,6 +249,12 @@ function AttachmentPreview({ file, onClose }: { file: Attachment; onClose: () =>
   );
 }
 
+/** The count and the size on the card's heading row. */
+const HEADING_PILL = cn(
+  "bg-secondary text-secondary-foreground rounded-full px-2.5 py-1 text-xs font-medium",
+  CARD_HEADING_FILL
+);
+
 /**
  * Resource attachments: guideline files added to an assistant or app context.
  * Files upload through the proxy (POST /files/) and their ids are saved on the
@@ -437,10 +447,8 @@ export function ResourceAttachmentsSection({
       description={description}
       headerEnd={
         <>
-          <span className="bg-secondary wide:bg-card text-secondary-foreground rounded-full px-2.5 py-1 text-xs font-medium">
-            {t("attachment_count", { count: files.length })}
-          </span>
-          <span className="bg-secondary wide:bg-card text-secondary-foreground rounded-full px-2.5 py-1 text-xs font-medium">
+          <span className={HEADING_PILL}>{t("attachment_count", { count: files.length })}</span>
+          <span className={HEADING_PILL}>
             {t("total_size", { size: formatBytes(totalSize, locale) })}
           </span>
         </>
