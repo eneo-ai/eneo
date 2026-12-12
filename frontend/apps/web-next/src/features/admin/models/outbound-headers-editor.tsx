@@ -317,9 +317,6 @@ export function OutboundHeadersEditor({
           {(classification || rows.some((row) => row.secret)) && isUnencryptedRemote(endpoint) && (
             <Banner status="warning" title={t("outbound_headers_plain_http_warning")} />
           )}
-          {rows.length > 0 && (
-            <Text type="supporting">{t("outbound_headers_blocked_operations_note")}</Text>
-          )}
         </>
       )}
     </fieldset>

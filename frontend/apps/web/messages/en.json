@@ -5457,7 +5457,6 @@
   "outbound_headers_notice_identifying": "This sends a value that identifies an individual user to the provider.",
   "outbound_headers_notice_organisational": "This sends the user's organisational attributes to the provider. They describe a group rather than a person, but a small enough group identifies its members, and a recipient that compares values with request times can narrow them down further. Assess this against your own organisation's structure.",
   "outbound_headers_plain_http_warning": "This endpoint uses plain http, so header values, including secret values and user attributes, are sent unencrypted. Use https unless the connection is protected in another way.",
-  "outbound_headers_blocked_operations_note": "While headers are configured, transcription and image generation requests to this provider are blocked. Use a separate provider for those models.",
   "outbound_headers_preview_title": "Preview for a user",
   "outbound_headers_preview_description": "See what the saved configuration would send for a user in your organisation. Secret headers show only their status.",
   "outbound_headers_preview_unsaved": "Save your changes to preview them.",

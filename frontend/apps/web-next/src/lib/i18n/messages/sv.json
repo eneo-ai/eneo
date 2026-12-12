@@ -5456,7 +5456,6 @@
   "outbound_headers_notice_identifying": "Det här skickar ett värde till leverantören som identifierar en enskild användare.",
   "outbound_headers_notice_organisational": "Det här skickar användarens organisatoriska attribut till leverantören. De beskriver en grupp snarare än en person, men en tillräckligt liten grupp identifierar sina medlemmar, och en mottagare som jämför värden med tidpunkter för förfrågningar kan ringa in dem ytterligare. Bedöm det utifrån er egen organisationsstruktur.",
   "outbound_headers_plain_http_warning": "Den här endpointen använder okrypterad http, så headervärden, även hemliga värden och användarattribut, skickas okrypterade. Använd https om inte anslutningen skyddas på annat sätt.",
-  "outbound_headers_blocked_operations_note": "Så länge headers är konfigurerade stoppas förfrågningar om transkribering och bildgenerering till den här leverantören. Använd en separat leverantör för de modellerna.",
   "outbound_headers_preview_title": "Förhandsgranska för en användare",
   "outbound_headers_preview_description": "Se vad den sparade konfigurationen skulle skicka för en användare i er organisation. Hemliga headers visar bara sin status.",
   "outbound_headers_preview_unsaved": "Spara dina ändringar för att förhandsgranska dem.",
