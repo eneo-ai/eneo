@@ -50,7 +50,7 @@ describe("suggestionText", () => {
 
     expect(text.title).toBe("Svaret från steg 1 skickas två gånger");
     expect(text.explanation).toBe(
-      "Steget får samma text som indata (föregående steg) och i prompten ({{step_1.output.text}}). " +
+      "Steget får samma text som indata från föregående steg och via {{step_1.output.text}} i instruktionen. " +
         "Modellen läser den två gånger varje körning, vilket kostar tokens och tar plats i modellens fönster."
     );
   });
@@ -64,8 +64,10 @@ describe("suggestionText", () => {
     item.params.redundant_reads = [1, 2];
     item.fix.patch = { assistants: [{ changes: { prompt: { text: "private content" } } }] };
     const text = suggestionText(item, t, makeStep(2));
-    expect(text.preview).toContain("i prompten ({{step_1.output.text}}) och i källhänvisning 3");
-    expect(text.preview).toContain("som indata (föregående steg)");
+    expect(text.preview).toContain(
+      "via {{step_1.output.text}} i instruktionen och i källhänvisning 3"
+    );
+    expect(text.preview).toContain("som indata från föregående steg");
     expect(text.preview).not.toContain("private content");
     expect(suggestionText(item, tEn).preview).toContain("Keeps");
     item.fix = { kind: "assisted" };
@@ -105,7 +107,7 @@ describe("suggestionText", () => {
     const step = makeStep(3, { input_source: "all_previous_steps" });
     const text = suggestionText(duplicateRead([INPUT, PROMPT]), t, step);
 
-    expect(text.explanation).toContain("som indata (alla tidigare steg) och i prompten");
+    expect(text.explanation).toContain("som indata från alla tidigare steg och via");
   });
 
   it("names a question and a source reference where they read", () => {
@@ -119,7 +121,7 @@ describe("suggestionText", () => {
     );
 
     expect(text.explanation).toContain(
-      "i frågan, i källhänvisning 2 och i prompten ({{step_1.output.text}})"
+      "i frågan, i källhänvisning 2 och via {{step_1.output.text}} i instruktionen"
     );
   });
 
@@ -142,7 +144,7 @@ describe("suggestionText", () => {
 
     expect(text.title).toBe("Svaret från steg 1 skickas både helt och som ett fält");
     expect(text.explanation).toContain(
-      "som indata (föregående steg) och i prompten ({{step_1.output.structured.title}})"
+      "som indata från föregående steg och via {{step_1.output.structured.title}} i instruktionen"
     );
     expect(text.explanation).toContain("Fältet ingår redan i texten");
   });
@@ -151,7 +153,7 @@ describe("suggestionText", () => {
     const text = suggestionText(duplicateRead([INPUT, PROMPT]), tEn, makeStep(2));
 
     expect(text.title).toBe("The answer of step 1 is sent twice");
-    expect(text.explanation).toContain("as its input (previous step) and in its prompt");
+    expect(text.explanation).toContain("as input from the previous step and via");
   });
 
   it("never shows the API message, even for a code this version does not know", () => {
@@ -214,31 +216,46 @@ function measured(impact: Partial<FlowSuggestionImpact>): FlowSuggestionImpact {
 }
 
 describe("measuredImpactText", () => {
-  it("says about what a run costs, over how many runs of which version", () => {
+  it("states the estimate and the latest included version without assigning it to all runs", () => {
     expect(measuredImpactText(measured({}), t)).toBe(
-      "Kostar cirka 1\u00a0800 tokens per körning, mätt i 8 körningar av version 3."
+      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1\u00a0800 tokens per körning med mätvärden."
     );
     expect(measuredImpactText(measured({}), tEn)).toBe(
-      "Costs about 1,800 tokens per run, measured in 8 runs of version 3."
+      "This finding covers 8 runs up to version 3. Available measurements link about 1,800 tokens per run to this finding."
     );
   });
 
   it("rounds to a number a person reads, and keeps a small one as it is", () => {
     expect(measuredImpactText(measured({ tokens_per_run: 123_456, run_count: 1 }), t)).toBe(
-      "Kostar cirka 120\u00a0000 tokens per körning, mätt i 1 körning av version 3."
+      "Underlaget omfattar 1 körning av version 3. Förslaget gäller en uppskattad åtgång på 120\u00a0000 tokens per körning med mätvärden."
     );
-    expect(measuredImpactText(measured({ tokens_per_run: 87 }), t)).toContain("cirka 87 tokens");
+    expect(measuredImpactText(measured({ tokens_per_run: 87 }), t)).toContain(
+      "Förslaget gäller en uppskattad åtgång på 87 tokens"
+    );
   });
 
   it("says when the step has changed since the runs it measured", () => {
     expect(measuredImpactText(measured({ step_changed_since: true }), t)).toBe(
-      "Kostar cirka 1\u00a0800 tokens per körning, mätt i 8 körningar av version 3. " +
+      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1\u00a0800 tokens per körning med mätvärden. " +
         "Steget har ändrats sedan dess."
     );
   });
 
-  it("gives a finding without a token cost its run count only", () => {
-    expect(measuredImpactText(measured({ tokens_per_run: null }), t)).toBe("Mätt i 8 körningar.");
+  it("keeps the sample and version when token usage is unavailable", () => {
+    expect(measuredImpactText(measured({ tokens_per_run: null }), t)).toBe(
+      "Underlaget omfattar 8 körningar till och med version 3."
+    );
+  });
+
+  it("makes no version claim when the finding has none", () => {
+    expect(measuredImpactText(measured({ version: null, tokens_per_run: null }), t)).toBe(
+      "Underlaget omfattar 8 körningar."
+    );
+    expect(
+      measuredImpactText(measured({ version: null, run_count: 1, tokens_per_run: 0 }), tEn)
+    ).toBe(
+      "This finding covers 1 run. Available measurements link about 0 tokens per run to this finding."
+    );
   });
 
   it("says nothing for an impact judged from the definition", () => {
@@ -259,11 +276,11 @@ describe("measuredSuggestionText", () => {
       impact: measured({})
     };
     expect(measuredSuggestionText(item, t)).toBe(
-      "Kostar cirka 1\u00a0800 tokens per körning, mätt i 8 körningar av version 3. " +
-        "I 4 av de 5 senaste körningarna delade underlagen 62\u00a0% av texten."
+      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1\u00a0800 tokens per körning med mätvärden. " +
+        "I 4 av de 5 uppmätta körningarna delade underlagen 62\u00a0% av texten."
     );
     expect(measuredSuggestionText(item, tEn)).toContain(
-      "In 4 of the latest 5 runs, the inputs shared 62% of their text."
+      "In 4 of 5 measured runs, the inputs shared 62% of their text."
     );
   });
 
@@ -274,7 +291,7 @@ describe("measuredSuggestionText", () => {
         { ...plain, params: { ...plain.params, measured_overlaps: [overlaps[0]] } },
         t
       )
-    ).toBe("I 3 av de 5 senaste körningarna delade underlagen 40\u00a0% av texten.");
+    ).toBe("I 3 av de 5 uppmätta körningarna delade underlagen 40\u00a0% av texten.");
     expect(measuredSuggestionText(plain, t)).toBeNull();
   });
 });
@@ -363,7 +380,7 @@ describe("suggestionText with the draft's steps", () => {
   it("writes the steps and values it names as the chat does, so they show as pills", () => {
     const text = suggestionText(duplicateRead([INPUT, PROMPT]), t, STEPS[1], STEPS);
     expect(text.title).toBe("Svaret från @[Sammanfatta](step:step-1) skickas två gånger");
-    expect(text.explanation).toContain("i prompten ({{step_1.output.text}})");
+    expect(text.explanation).toContain("via {{step_1.output.text}} i instruktionen");
   });
 
   it.each([
@@ -442,8 +459,8 @@ describe("suggestionText with the draft's steps", () => {
         step_runs: 8
       }),
       "Steget får samma text från @[Sammanfatta](step:step-1) och @[Skriv svar](step:step-2)",
-      "I 6 av de 8 senaste körningarna fick steget exakt samma text som indata " +
-        "(föregående steg) och i prompten ({{step_2.output.text}}), fast den läses från två olika steg"
+      "I 6 av de 8 uppmätta körningarna fick steget exakt samma text som indata " +
+        "från föregående steg och via {{step_2.output.text}} i instruktionen, fast den läses från två olika steg"
     ],
     [
       suggestion("identical_inputs", ["step-3", "step-1", "step-2"], {
@@ -454,7 +471,7 @@ describe("suggestionText with the draft's steps", () => {
         step_runs: 1
       }),
       "Steget får samma text från @[Sammanfatta](step:step-1) och @[Skriv svar](step:step-2)",
-      "I den senaste körningen fick steget exakt samma text i frågan och i källhänvisning 1"
+      "I den uppmätta körningen fick steget exakt samma text i frågan och i källhänvisning 1"
     ],
     [
       suggestion("context_headroom", ["step-2"], {
@@ -486,7 +503,7 @@ describe("suggestionText with the draft's steps", () => {
     [
       suggestion("format_fallback", ["step-2"], { fallback_runs: 5, step_runs: 8 }),
       "Steget behöver ofta två anrop till modellen",
-      "I 5 av de 8 senaste körningarna klarade modellen inte att svara i fast format"
+      "I 5 av de 8 uppmätta körningarna klarade modellen inte att svara i fast format"
     ],
     [
       suggestion("model_relay", ["step-2", "step-1", "step-3"], {
@@ -501,7 +518,7 @@ describe("suggestionText with the draft's steps", () => {
         held_runs: 4
       }),
       "Modellen skriver av svaret från @[Sammanfatta](step:step-1) ord för ord",
-      "I 4 av de 5 senaste körningarna var 83\u00a0% av stegets svar texten från " +
+      "I 4 av de 5 uppmätta körningarna var 83\u00a0% av stegets svar texten från " +
         "@[Sammanfatta](step:step-1), avskriven ord för ord. Kopian läses av " +
         "@[Granska](step:step-3), som kan läsa @[Sammanfatta](step:step-1) direkt i stället."
     ],
@@ -517,9 +534,9 @@ describe("suggestionText with the draft's steps", () => {
         held_runs: 5
       }),
       "Svaren från @[Sammanfatta](step:step-1) och @[Skriv svar](step:step-2) har mycket text gemensamt",
-      "I 5 av de 5 senaste körningarna hade svaret från @[Sammanfatta](step:step-1) i prompten " +
-        "({{step_1.output.text}}) och svaret från @[Skriv svar](step:step-2) som indata " +
-        "(föregående steg) 62\u00a0% av texten gemensamt"
+      "I 5 av de 5 uppmätta körningarna hade svaret från @[Sammanfatta](step:step-1) via " +
+        "{{step_1.output.text}} i instruktionen och svaret från @[Skriv svar](step:step-2) som indata " +
+        "från föregående steg 62\u00a0% av texten gemensamt"
     ],
     [
       suggestion("deterministic_candidate", ["step-2"], {
@@ -530,7 +547,7 @@ describe("suggestionText with the draft's steps", () => {
         held_runs: 3
       }),
       "Modellen sätter mest ihop texten som steget får",
-      "I 3 av de 4 senaste körningarna var 96\u00a0% av stegets svar hämtat ord för ord ur " +
+      "I 3 av de 4 uppmätta körningarna var 96\u00a0% av stegets svar hämtat ord för ord ur " +
         "underlaget, med bara lite egen text (cirka 180 byte). Behövs inte den egna delen " +
         "kan ett steg av typen ”Sätt ihop text” vara värt att pröva och jämföra: det " +
         "anropar ingen modell och kostar därför inga tokens."
@@ -546,7 +563,7 @@ describe("suggestionText with the draft's steps", () => {
         held_runs: 4
       }),
       "Steget ber om resonemangsnivån ”Hög” för ett litet svar i fast format",
-      "I 4 av de 5 senaste körningarna var stegets anrop små: modellen fick som mest " +
+      "I 4 av de 5 uppmätta körningarna var stegets anrop små: modellen fick som mest " +
         "3\u00a0% av vad den kan ta emot och skrev som mest 900 tokens, resonemanget " +
         "inräknat. Storleken visar inte hur svår uppgiften är. Det är bara ett råd: prova " +
         "en lägre resonemangsnivå för steget och jämför svaren."
@@ -583,7 +600,7 @@ describe("oversized_reasoning", () => {
       "Steget ber om resonemangsnivån ”Extra hög” för ett litet svar i fast format"
     );
     expect(text.explanation).toContain(
-      "I den senaste körningen var stegets anrop små: modellen fick som mest under 1\u00a0% av vad " +
+      "I den uppmätta körningen var stegets anrop små: modellen fick som mest under 1\u00a0% av vad " +
         "den kan ta emot och skrev som mest 3\u00a0400 tokens, resonemanget inräknat."
     );
     expect(text.explanation).toContain("Det är bara ett råd");
@@ -608,7 +625,7 @@ describe("oversized_reasoning", () => {
       "The step asks for the reasoning effort “High” for a small answer in a fixed format"
     );
     expect(text.explanation).toContain(
-      "In 4 of the latest 5 runs, the step's calls were small: the model got at most 3% of " +
+      "In 4 of 5 measured runs, the step's calls were small: the model got at most 3% of " +
         "what it can take in and wrote at most 3,400 tokens, its reasoning included."
     );
   });

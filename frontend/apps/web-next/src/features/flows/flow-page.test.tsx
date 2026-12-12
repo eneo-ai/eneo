@@ -311,7 +311,7 @@ async function cardDismiss() {
   return button;
 }
 
-/** Another patch suggestion on step 2, for "Åtgärda alla". */
+/** Another patch suggestion on step 2, for "Granska ändringar". */
 const SECOND_DUPLICATE = { ...DUPLICATE_READ, fingerprint: "d".repeat(64) };
 
 /** The core's answer to a fix: the flow at its new revision and what became of each. */
@@ -354,11 +354,11 @@ const measuredSuggestions = (revision: number) =>
     ]
   });
 
-/** The "Åtgärda" of the suggestion on step 2's card, by its role and name, its list opened. */
+/** The "Åtgärda direkt" of the suggestion on step 2's card, by its role and name, its list opened. */
 async function cardFix() {
   const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
   fireEvent.click(await within(second).findByRole("button", { name: /^\d+ förslag/ }));
-  return within(second).findByRole("button", { name: /^Åtgärda ”/ });
+  return within(second).findByRole("button", { name: /^Åtgärda direkt ”/ });
 }
 
 /** The step list, with the suggestions summary at its top. */
@@ -912,10 +912,14 @@ describe("FlowPage", () => {
 
   it("keeps a published flow read only until it is unpublished", async () => {
     const published = makeFlow({ steps, published_version: 3 });
+    state.suggestions = suggestions(published.draft_revision, [DUPLICATE_READ]);
     state.unpublish = ok({ ...published, published_version: null });
     renderPage(published);
     expect(screen.getByText("Publicerad, version 3")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Flytta/ })).toBeNull();
+
+    // Prior versions can have runs, but saving a suggestion requires an unpublished draft.
+    expect(screen.queryByRole("button", { name: "Granska 1 ändring" })).toBeNull();
 
     // One way to unpublish, in the header: the banner only says it is needed.
     expect(screen.getAllByRole("button", { name: /^Avpublicera/ })).toHaveLength(1);
@@ -936,6 +940,7 @@ describe("FlowPage", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Publicera" }))
     );
+    expect(await screen.findByRole("button", { name: "Granska 1 ändring" })).toBeTruthy();
   });
 
   it("offers a run of a published flow to someone who may run it", async () => {
@@ -1462,6 +1467,9 @@ describe("FlowPage", () => {
     state.apply = fixed([DUPLICATE_READ.fingerprint]);
     renderPage();
     const button = await cardFix();
+    const description = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    expect(description?.textContent).toContain("Hänvisningen");
+    expect(description?.textContent).toContain("Steget får fortfarande svaret");
     // The fixed draft has no suggestion left.
     state.suggestions = suggestions(5, []);
 
@@ -1472,20 +1480,24 @@ describe("FlowPage", () => {
       { expected_revision: 4, fingerprints: [DUPLICATE_READ.fingerprint] }
     ]);
     // The flow came back with the answer: its revision asks for its suggestions.
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^Åtgärda ”/ })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Åtgärda direkt ”/ })).toBeNull()
+    );
     expect(suggestionReads()).toBe(2);
     expect(api.GET).not.toHaveBeenCalledWith("/api/v1/flows/{id}/", expect.anything());
   });
 
-  it("fixes every patch suggestion at once after Åtgärda alla is confirmed", async () => {
+  it("fixes every patch suggestion at once after Granska ändringar is confirmed", async () => {
     state.suggestions = suggestions(4, [DUPLICATE_READ, SECOND_DUPLICATE]);
     state.apply = fixed([DUPLICATE_READ.fingerprint, SECOND_DUPLICATE.fingerprint]);
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Åtgärda alla (2)" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Åtgärda 2 förslag?" });
+    fireEvent.click(await screen.findByRole("button", { name: "Granska 2 ändringar" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Spara 2 ändringar i utkastet?"
+    });
     expect(applyBodies()).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Åtgärda" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Spara i utkastet" }));
 
     await waitFor(() => expect(state.announce).toHaveBeenCalledWith("2 förslag är åtgärdade"));
     expect(applyBodies()).toEqual([
@@ -1502,9 +1514,14 @@ describe("FlowPage", () => {
       const original = [DUPLICATE_READ, SECOND_DUPLICATE];
       state.suggestions = suggestions(4, original);
       const { queryClient } = renderPage();
-      fireEvent.click(await screen.findByRole("button", { name: "Åtgärda alla (2)" }));
-      const dialog = await screen.findByRole("alertdialog", { name: "Åtgärda 2 förslag?" });
-      expect(within(dialog).getAllByText(/Tar bort hänvisningen/)).toHaveLength(2);
+      fireEvent.click(await screen.findByRole("button", { name: "Granska 2 ändringar" }));
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Spara 2 ändringar i utkastet?"
+      });
+      expect(within(dialog).getAllByText(/Hänvisningen/)).toHaveLength(2);
+      expect(within(dialog).getByText(/kan den senare hoppas över/)).toBeTruthy();
+      const focused = change === "revision" ? "Spara i utkastet" : "Avbryt";
+      within(dialog).getByRole("button", { name: focused }).focus();
 
       await act(async () => {
         const revision = change === "revision" ? 5 : 4;
@@ -1532,8 +1549,14 @@ describe("FlowPage", () => {
           );
         });
       }
-      expect(within(review).queryByRole("button", { name: "Åtgärda" })).toBeNull();
-      fireEvent.click(within(review).getByRole("button", { name: "Tillbaka till förslagen" }));
+      expect(within(review).queryByRole("button", { name: "Spara i utkastet" })).toBeNull();
+      const close = within(review).getByRole("button", { name: "Stäng" });
+      expect(within(review).getAllByRole("button")).toEqual([close]);
+      expect(
+        document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent
+      ).toContain("Inget sparades");
+      expect(document.activeElement).toBe(close);
+      fireEvent.click(close);
       expect(applyBodies()).toEqual([]);
     }
   );
@@ -1541,14 +1564,15 @@ describe("FlowPage", () => {
   it("rescues focus after the last batch action disappears during review", async () => {
     state.suggestions = suggestions(4, [DUPLICATE_READ]);
     const { queryClient } = renderPage();
-    const opener = await screen.findByRole("button", { name: "Åtgärda alla (1)" });
+    const opener = await screen.findByRole("button", { name: "Granska 1 ändring" });
     opener.focus();
     fireEvent.click(opener);
-    await screen.findByRole("alertdialog", { name: "Åtgärda 1 förslag?" });
+    await screen.findByRole("alertdialog", { name: "Spara ändringen i utkastet?" });
     await act(async () => {
       queryClient.setQueryData(flowSuggestionKeys.list("flow-1", 4), suggestions(4, []).data);
     });
-    const close = await screen.findByRole("button", { name: "Tillbaka till förslagen" });
+    const review = await screen.findByRole("alertdialog", { name: "Förslagen har ändrats" });
+    const close = within(review).getByRole("button", { name: "Stäng" });
     fireEvent.click(close);
     await waitFor(() =>
       expect(document.activeElement).toBe(
@@ -1563,9 +1587,11 @@ describe("FlowPage", () => {
     state.apply = fixed([DUPLICATE_READ.fingerprint], [SECOND_DUPLICATE.fingerprint]);
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Åtgärda alla (2)" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Åtgärda 2 förslag?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Åtgärda" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Granska 2 ändringar" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Spara 2 ändringar i utkastet?"
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Spara i utkastet" }));
 
     const title = await screen.findByText("Ett förslag hoppades över");
     const note = title.closest("[role=status]");
@@ -1619,9 +1645,9 @@ describe("FlowPage", () => {
 
     fireEvent.click(button);
     await waitFor(() => expect(applyBodies()).toHaveLength(1));
-    // The same button, now showing that it saves, and "Åtgärda alla".
+    // The same button, now showing that it saves, and "Granska ändringar".
     fireEvent.click(button);
-    fireEvent.click(screen.getByRole("button", { name: /^Åtgärda alla/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Granska \d+ ändring/ }));
 
     expect(applyBodies()).toHaveLength(1);
     expect(screen.queryByRole("alertdialog")).toBeNull();

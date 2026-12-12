@@ -641,7 +641,9 @@ describe("FlowStepEditor", () => {
     const toggle = await screen.findByRole("button", { name: "1 förslag" });
     const section = document.getElementById(toggle.getAttribute("aria-controls") ?? "")!;
     expect(within(section).getByText("Steget behöver ofta två anrop till modellen")).toBeTruthy();
-    expect(within(section).getByText("Mätt i 8 körningar.")).toBeTruthy();
+    expect(
+      within(section).getByText("Underlaget omfattar 8 körningar till och med version 3.")
+    ).toBeTruthy();
     const reads = api.stub.calls.filter((call) => `${call.method} ${call.path}` === SUGGESTIONS);
     expect(
       reads.map((call) => (call.init as { params: { query?: unknown } }).params.query)
@@ -649,7 +651,7 @@ describe("FlowStepEditor", () => {
     await expectNoAxeViolations(container);
   });
 
-  it("offers Åtgärda on the open step, and holds it while the step has unsaved changes", async () => {
+  it("offers Åtgärda direkt on the open step, and holds it while the step has unsaved changes", async () => {
     api.routes["GET /api/v1/flows/{id}/suggestions/"] = () => ({
       body: {
         flow_id: "flow-1",
@@ -673,7 +675,7 @@ describe("FlowStepEditor", () => {
     };
     const { container } = renderEditor(makeFlow(), { suggestionFix: fix });
 
-    const button = await screen.findByRole("button", { name: "Åtgärda ”Förslag”" });
+    const button = await screen.findByRole("button", { name: "Åtgärda direkt ”Förslag”" });
     expect(button.getAttribute("aria-disabled")).toBeNull();
     fireEvent.change(await nameField(), { target: { value: "Sammanfatta ärendet" } });
     await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));

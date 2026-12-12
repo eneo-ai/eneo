@@ -2,7 +2,15 @@ import { Button } from "@astryxdesign/core/Button";
 import { List } from "@astryxdesign/core/List";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, EyeOff, History, Lightbulb, Undo2, Wrench } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  EyeOff,
+  History,
+  Lightbulb,
+  ListChecks,
+  Undo2
+} from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
@@ -118,7 +126,7 @@ export function SuggestionSection({
   rows: OpenKeys;
   /** What the button says instead of "3 förslag" (the run form's, the dismissed ones'). */
   summary?: string;
-  /** Shown above the rows (why "Åtgärda" waits). */
+  /** Shown above the rows (why "Åtgärda direkt" waits). */
   note?: ReactNode;
   /** The button's icon instead of the light bulb. */
   icon?: ReactNode;
@@ -159,12 +167,12 @@ export function SuggestionSection({
             )
           }
           onClick={() => open.setOpen(openKey, !isOpen)}
-          className="-ml-2"
+          className="-ml-2 h-auto min-h-7 pointer-coarse:min-h-11"
         >
-          <span>
+          <span className="flex flex-wrap gap-x-2 text-start whitespace-normal">
             {count}
             {fixableText ? (
-              <span className="text-ax-text-secondary font-normal"> · {fixableText}</span>
+              <span className="text-ax-text-secondary font-normal">{fixableText}</span>
             ) : null}
           </span>
         </Button>
@@ -232,7 +240,7 @@ export function StepCardSuggestions({
 
 /**
  * The top of the step list while the core has suggestions: how many there
- * are, "Åtgärda alla" for those with a patch (after a confirmation that
+ * are, the review button for those with a patch (after a confirmation that
  * lists them step by step), and the suggestions about the run form, which
  * no step card can hold. For an editor, "Visa ignorerade (2)" lists the
  * suggestions an editor of the flow dismissed, each with "Visa igen"; the
@@ -303,6 +311,7 @@ export function SuggestionsSummary({
   const fingerprints = patchable.map(({ suggestion }) => suggestion.fingerprint);
   // A refetch must never turn a confirmation into consent to a different edit.
   const stale = review === "changed";
+  const reviewCount = review && !stale ? review.fingerprints.length : 0;
   if (
     review !== null &&
     !stale &&
@@ -319,7 +328,7 @@ export function SuggestionsSummary({
     if (stale) rescue(rescueTarget);
     setReview(null);
   }
-  // What "Åtgärda alla" changes, by step in run order, the run form last.
+  // What the review button changes, by step in run order, the run form last.
   const byStep = new Map<string, { step: FlowStep | null; items: SuggestionText[] }>();
   for (const { suggestion, step } of patchable) {
     const key = step?.id ?? "";
@@ -367,7 +376,7 @@ export function SuggestionsSummary({
                 {...handoff}
                 label={t("flow_suggestions_fix_all", { count: patchable.length })}
                 size="sm"
-                icon={<Wrench aria-hidden="true" className="size-4" />}
+                icon={<ListChecks aria-hidden="true" className="size-4" />}
                 isLoading={fix?.pending}
                 isInterruptible
                 onClick={() => {
@@ -426,14 +435,16 @@ export function SuggestionsSummary({
         title={
           stale
             ? t("flow_suggestions_changed")
-            : t("flow_suggestions_fix_all_title", { count: review?.fingerprints.length ?? 0 })
+            : t("flow_suggestions_fix_all_title", { count: reviewCount })
         }
         description={
-          stale ? t("flow_suggestions_review_again") : t("flow_suggestions_fix_all_description")
+          stale
+            ? t("flow_suggestions_review_again")
+            : t("flow_suggestions_fix_all_description", { count: reviewCount })
         }
-        confirmLabel={stale ? t("flow_suggestions_back") : t("flow_suggestions_fix_all_confirm")}
+        confirmLabel={stale ? null : t("flow_suggestions_fix_all_confirm")}
         variant="default"
-        pending={fix?.pending}
+        pending={!stale && fix?.pending}
         onConfirm={() => {
           closeReview();
           if (review && !stale) runFix?.(review.fingerprints);
@@ -577,7 +588,7 @@ export function StepSuggestions({
   dismissal?: SuggestionDismissal;
   /**
    * The editor has unsaved changes: a fix would be made on the saved draft
-   * beneath them, so "Åtgärda" waits, and says why, until they are saved or
+   * beneath them, so "Åtgärda direkt" waits, and says why, until they are saved or
    * undone.
    */
   fixBlocked?: boolean;

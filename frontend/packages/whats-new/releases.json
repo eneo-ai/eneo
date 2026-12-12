@@ -223,8 +223,8 @@
             "sv": "Granska dubbla hänvisningar innan du ändrar flödet"
           },
           "body": {
-            "en": "When a step reads the same answer twice, you can see which reference the editor proposes to remove and how the step will still get the answer. If the draft changes while you review several fixes, the editor asks you to review them again.",
-            "sv": "När ett steg läser samma svar två gånger ser du vilken hänvisning som föreslås tas bort och hur steget fortfarande får svaret. Om utkastet ändras när du granskar flera förslag får du granska dem på nytt."
+            "en": "Review changes before saving, or choose Fix now to save a single change straight to the draft. For a duplicate read, you can see which reference will go and what stays. Token estimates show the run sample behind the suggestion.",
+            "sv": "Granska ändringarna innan du sparar eller välj Åtgärda direkt för att spara ett enskilt förslag i utkastet. Vid dubbelläsning ser du vilken hänvisning som tas bort och vad som blir kvar. Vid uppskattad tokenåtgång ser du vilket underlag förslaget bygger på."
           }
         },
         {

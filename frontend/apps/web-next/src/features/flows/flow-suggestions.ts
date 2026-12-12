@@ -231,7 +231,7 @@ export function duplicateReads(params: Record<string, unknown>): DuplicateRead[]
 }
 
 /**
- * "som indata (föregående steg)", "i prompten ({{step_1.output.text}})", ...
+ * "som indata från föregående steg", "via {{step_1.output.text}} i instruktionen", ...
  * A value read is written as the chat writes it, so it shows as its pill.
  */
 export function readText(
@@ -322,7 +322,7 @@ function numberOr(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-/** "I 4 av de 5 senaste körningarna": the runs a forwarding finding held in, of those that measured it. */
+/** "I 4 av de 5 uppmätta körningarna": the runs a forwarding finding held in, of those that measured it. */
 function heldRuns(params: Record<string, unknown>): { runs: number; held: number } {
   const runs = numberOr(params.run_count, 0);
   return { runs, held: numberOr(params.held_runs, runs) };
@@ -602,31 +602,22 @@ function readableCount(value: number): number {
 }
 
 /**
- * What a measured suggestion's numbers say, as one line under its title:
- * about how many tokens per run it costs, over how many runs of which
- * version, and whether the step has changed since. A finding without a
- * token cost of its own says its run count only. Null for an impact judged
- * from the definition.
+ * A finding can span versions. Its version is the highest one represented,
+ * and its token estimate may use only the calls with available measurements.
  */
 export function measuredImpactText(impact: FlowSuggestionImpact, t: Translate): string | null {
   if (impact.basis !== "runs" || impact.run_count == null) return null;
   const count = impact.run_count;
-  const measured =
-    impact.tokens_per_run == null
+  const lines = [
+    impact.version == null
       ? t("flow_suggestion_measured_runs", { count })
-      : impact.version == null
-        ? t("flow_suggestion_measured_tokens", {
-            tokens: readableCount(impact.tokens_per_run),
-            count
-          })
-        : t("flow_suggestion_measured_tokens_version", {
-            tokens: readableCount(impact.tokens_per_run),
-            count,
-            version: impact.version
-          });
-  return impact.step_changed_since === true
-    ? `${measured} ${t("flow_suggestion_measured_step_changed")}`
-    : measured;
+      : t("flow_suggestion_measured_runs_version", { count, version: impact.version }),
+    impact.tokens_per_run == null
+      ? null
+      : t("flow_suggestion_measured_tokens", { tokens: readableCount(impact.tokens_per_run) }),
+    impact.step_changed_since === true ? t("flow_suggestion_measured_step_changed") : null
+  ];
+  return lines.filter((line) => line !== null).join(" ");
 }
 
 /**

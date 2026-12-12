@@ -11,6 +11,7 @@ import {
   cloneElement,
   isValidElement,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -36,7 +37,7 @@ type ConfirmSurfaceProps = {
   onRequestClose: () => void;
   title: string;
   description: string;
-  confirmLabel: string;
+  confirmLabel: string | null;
   /** The way back, when "Avbryt" would read as the action (an editor's own "Avbryt" opened it). */
   cancelLabel?: string;
   variant: "default" | "destructive";
@@ -91,13 +92,25 @@ function ConfirmSurface({
   if (open && !mounted) setMounted(true);
   useReturnFocus(open, triggerRef);
 
+  // The owner can withdraw the action while it has focus. Leave one way
+  // out and focus it, including when the old confirmation button went away.
+  const notice = confirmLabel === null;
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open && notice) cancelRef.current?.focus();
+  }, [open, notice]);
+
   if (!mounted) return null;
 
   const cancel = (
     <Button
       key="cancel"
-      variant="ghost"
-      label={cancelLabel ?? t("cancel")}
+      ref={cancelRef}
+      variant={notice ? "primary" : "ghost"}
+      label={cancelLabel ?? (notice ? t("close") : t("cancel"))}
+      // The dialog is already open when a confirmation is withdrawn.
+      // Give the remaining button the reason even without a dialog re-entry.
+      aria-describedby={notice ? descriptionId : undefined}
       // eslint-disable-next-line eneo/no-busy-disabled-button -- the dismiss button, named by the caller; it waits while the action runs, whose own button holds the focus.
       isDisabled={busy}
       width={isSmallScreen ? "100%" : undefined}
@@ -107,7 +120,7 @@ function ConfirmSurface({
       data-autofocus=""
     />
   );
-  const action = (
+  const action = notice ? null : (
     <Button
       key="action"
       variant={variant === "destructive" ? "destructive" : "primary"}
@@ -203,7 +216,8 @@ export function ConfirmDialogControlled({
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
-  confirmLabel: string;
+  /** Null withdraws a confirmation that no longer applies, leaving only Close. */
+  confirmLabel: string | null;
   cancelLabel?: string;
   variant?: "default" | "destructive";
   pending?: boolean;

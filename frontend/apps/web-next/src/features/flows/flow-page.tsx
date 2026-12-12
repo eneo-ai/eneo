@@ -388,7 +388,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     onError: (error) => refused(error, t("flows_notice_not_saved"), steps)
   });
 
-  // "Åtgärda" and "Åtgärda alla": the core makes the fixes on the draft on
+  // "Åtgärda direkt" and the review button: the core makes the fixes on the draft on
   // screen and answers with the flow, which refetches the step list, the
   // editor and the suggestions by its revision.
   const fix = useMutation({

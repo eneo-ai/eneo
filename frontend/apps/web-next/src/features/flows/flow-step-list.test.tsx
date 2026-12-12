@@ -704,7 +704,7 @@ describe("FlowStepList", () => {
     fireEvent.click(form);
     expect(screen.getByText("Formulärfältet ”Diarienummer” används inte")).toBeTruthy();
     // Without a way to fix them, nothing offers to.
-    expect(screen.queryByRole("button", { name: /^Åtgärda/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Åtgärda|Granska \d+ ändring)/ })).toBeNull();
   });
 
   it("shows no summary while the draft gives no suggestion", async () => {
@@ -728,15 +728,17 @@ describe("FlowStepList", () => {
     };
     renderList(true, null, { suggestionFix: fix });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Åtgärda alla (2)" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Åtgärda 2 förslag?" });
+    fireEvent.click(await screen.findByRole("button", { name: "Granska 2 ändringar" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Spara 2 ändringar i utkastet?"
+    });
     expect(within(dialog).getByText("Steg 2: Skriv svar")).toBeTruthy();
     expect(within(dialog).getByText("Körningens formulär")).toBeTruthy();
     expect(within(dialog).getByText("Steg 1: Sammanfatta")).toBeTruthy();
     expect(within(dialog).queryByText("Steg 3: Granska")).toBeNull();
     await expectNoAxeViolations(document.body);
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Åtgärda" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Spara i utkastet" }));
     await waitFor(() => expect(fix.onFix).toHaveBeenCalledWith(["a".repeat(64), "9".repeat(64)]));
     await waitFor(() => expect(state.announce).toHaveBeenCalledWith("2 förslag är åtgärdade"));
   });
@@ -747,18 +749,20 @@ describe("FlowStepList", () => {
       prompts.suggestions = [suggestionAbout("step-2", "a".repeat(64), "patch")];
       const fix = { onFix: vi.fn(async () => 1), pending: false };
       const { ui, rerender } = renderList(true, null, { suggestionFix: fix });
-      const batch = await screen.findByRole("button", { name: "Åtgärda alla (1)" });
+      const batch = await screen.findByRole("button", { name: "Granska 1 ändring" });
       const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
       const disclosure = within(second).getByRole("button", { name: /^1 förslag/ });
       fireEvent.click(disclosure);
-      const single = within(second).getByRole("button", { name: /^Åtgärda ”/ });
+      const single = within(second).getByRole("button", { name: /^Åtgärda direkt ”/ });
       (location === "row" ? single : batch).focus();
       rerender(ui(5));
       // The test service still answers for revision 4.
       expect(document.activeElement).toBe(
         location === "row" ? disclosure : screen.getByRole("heading", { name: "Steg" })
       );
-      await waitFor(() => expect(screen.queryByRole("button", { name: /^Åtgärda/ })).toBeNull());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /^(Åtgärda|Granska \d+ ändring)/ })).toBeNull()
+      );
       expect(fix.onFix).not.toHaveBeenCalled();
     }
   );
@@ -771,7 +775,7 @@ describe("FlowStepList", () => {
     const disclosure = await within(row).findByRole("button", { name: /^1 förslag/ });
     fireEvent.click(disclosure);
     within(row)
-      .getByRole("button", { name: /^Åtgärda ”/ })
+      .getByRole("button", { name: /^Åtgärda direkt ”/ })
       .focus();
     prompts.revision = 5;
     prompts.suggestions = [];
@@ -799,7 +803,7 @@ describe("FlowStepList", () => {
     );
     fireEvent.click(
       within(second).getByRole("button", {
-        name: "Åtgärda ”Svaret från Steg 1: Sammanfatta skickas två gånger”"
+        name: "Åtgärda direkt ”Svaret från Steg 1: Sammanfatta skickas två gånger”"
       })
     );
     await waitFor(() => expect(fix.onFix).toHaveBeenCalledWith(["a".repeat(64)]));
@@ -848,25 +852,27 @@ describe("FlowStepList", () => {
     expect(measure.textContent).toContain("Visa utan körningarna");
     expect(screen.getByRole("button", { name: "Visa utan körningarna" })).toBe(measure);
 
-    // A measured row says what it costs without being opened.
+    // A measured row shows its estimate without being opened.
     const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
     fireEvent.click(within(second).getByRole("button", { name: "1 förslag" }));
     expect(
       within(second).getByText(
-        "Kostar cirka 1 800 tokens per körning, mätt i 8 körningar av version 3."
+        "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1 800 tokens per körning med mätvärden."
       )
     ).toBeTruthy();
     const third = screen.getByRole("article", { name: "Steg 3 Granska" });
     fireEvent.click(within(third).getByRole("button", { name: "1 förslag" }));
     expect(
-      within(third).getByText("Mätt i 8 körningar. Steget har ändrats sedan dess.")
+      within(third).getByText(
+        "Underlaget omfattar 8 körningar till och med version 3. Steget har ändrats sedan dess."
+      )
     ).toBeTruthy();
     await expectNoAxeViolations(container);
 
     // Back to the definition alone: no runs are read, and no row is measured.
     fireEvent.click(measure);
     await waitFor(() => expect(screen.queryByText(/Baserat på/)).toBeNull());
-    expect(within(second).queryByText(/Kostar cirka/)).toBeNull();
+    expect(within(second).queryByText(/uppskattad åtgång/)).toBeNull();
     expect(measure.textContent).toContain("Räkna med de senaste körningarna");
     expect(suggestionReads()).toEqual([0, 10]);
   });
@@ -970,8 +976,8 @@ describe("FlowStepList", () => {
     expect(rows).toHaveLength(2);
     expect(
       within(rows[0]!).getByText(
-        "Kostar cirka 1 800 tokens per körning, mätt i 8 körningar av version 3. " +
-          "I 4 av de 5 senaste körningarna delade underlagen 62 % av texten."
+        "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1 800 tokens per körning med mätvärden. " +
+          "I 4 av de 5 uppmätta körningarna delade underlagen 62 % av texten."
       )
     ).toBeTruthy();
     expect(within(rows[1]!).getByText(/^Modellen skriver av svaret från/)).toBeTruthy();
@@ -999,12 +1005,12 @@ describe("FlowStepList", () => {
     expect(
       within(second)
         .getAllByRole("listitem")
-        .map((row) => within(row).getByText(/^(Kostar|Mätt)/).textContent)
+        .map((row) => within(row).getByText(/^Underlaget omfattar/).textContent)
     ).toEqual([
       // The locale groups the digits (a no-break space in Swedish).
-      "Kostar cirka 2\u00a0500 tokens per körning, mätt i 8 körningar av version 3.",
-      "Kostar cirka 300 tokens per körning, mätt i 8 körningar av version 3.",
-      "Mätt i 8 körningar."
+      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 2\u00a0500 tokens per körning med mätvärden.",
+      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 300 tokens per körning med mätvärden.",
+      "Underlaget omfattar 8 körningar till och med version 3."
     ]);
   });
 
@@ -1060,7 +1066,7 @@ describe("FlowStepList", () => {
     expect(
       await screen.findByText("1 förslag kan göra flödet enklare eller billigare")
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Åtgärda alla/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Granska \d+ ändring/ })).toBeNull();
     const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
     expect(within(second).queryByRole("button", { name: /förslag/ })).toBeNull();
 

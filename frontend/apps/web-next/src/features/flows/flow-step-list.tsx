@@ -388,9 +388,9 @@ function useStepPrompts(flowId: string, steps: readonly FlowStep[], enabled: boo
  * transcribes, `speakerOffer` offers the step that names the speakers.
  *
  * For editors, the core's suggestions sit on the cards of the steps they are
- * about, with a summary above the list ("Åtgärda alla" for those a patch
+ * about, with a summary above the list (the review button for those a patch
  * fixes) that also holds the ones about the run form and, under "Visa
- * ignorerade", the dismissed ones. "Åtgärda" and "Åtgärda alla" are offered
+ * ignorerade", the dismissed ones. "Åtgärda direkt" and the review button are offered
  * while `suggestionFix` is given; "Ignorera" and "Visa ignorerade" while
  * `dismissal` is; "Fråga assistenten" while `onAskChat` is (the chat is on
  * the page); "Räkna med de senaste körningarna" while `measure` is (the
@@ -424,7 +424,7 @@ export function FlowStepList({
   changes?: ReadonlyMap<string, StepChange> | null;
   /** Puts a prepared request about a suggestion in the flow chat's composer. */
   onAskChat?: (text: string) => void;
-  /** Makes suggestions' patches; absent, no "Åtgärda" is offered. */
+  /** Makes suggestions' patches; absent, no "Åtgärda direkt" is offered. */
   suggestionFix?: SuggestionFix;
   /** Dismisses suggestions and takes dismissals back; absent, neither is offered. */
   dismissal?: SuggestionDismissal;
