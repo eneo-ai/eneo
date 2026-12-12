@@ -2285,17 +2285,18 @@ async def read_tool_options(ctx: Context, offset: int = 0) -> CallToolResult:
 async def read_flow_suggestions(
     ctx: Context, include_runs: bool = False, offset: int = 0
 ) -> CallToolResult:
-    """Find cheaper or simpler ways to achieve the same result. Start with
-    the saved definition alone. Items name steps, reads, impact and fix.kind.
-    For a patch, fix.writes previews the affected fields. After agreement,
-    apply_flow_suggestions takes fingerprints and draft_revision, not values.
-    Other fixes need an agreed edit. dismissed_count counts hidden findings.
+    """Optimize for the same result. Start with the definition. Preview
+    fix.writes. With agreement apply patches via apply_flow_suggestions
+    (fingerprints and draft_revision). Other fixes need agreed edits.
+    dismissed_count counts hidden findings.
 
-    include_runs audits up to 10 recent finished runs with step attempts.
-    Only aggregates are returned. Cite runs.counted and runs.left_out, version,
-    run_count and step_changed_since where present. Without trace permission
-    only the definition is checked. Distinguish duplicate reads from measured
-    overlap, relays, context pressure, fallback and oversized reasoning.
+    With trace access, include_runs audits recent finished runs with attempts.
+    Cite runs.counted and runs.left_out. Aggregates only. A finding's
+    run_count can span versions. step_changed_since compares the draft with
+    the highest version included. estimated_usage_tokens_per_run can cover
+    fewer runs than run_count. Never add overlapping estimates.
+    Distinguish duplicate reads from measured overlap, relays, context
+    pressure, fallback and oversized reasoning.
     deterministic_candidate means most of the step's output was its input
     copied: a step without a model is worth trying when the step's own part is
     not needed. Works in view mode. Page with offset."""
@@ -2320,7 +2321,18 @@ async def read_flow_suggestions(
             id=chat.flow_id, request=request, runs=runs, container=container
         )
         value = suggestions.model_dump(mode="json")
+        if (sample := value.get("runs")) is not None:
+            # The request limit says nothing about how many runs exist.
+            # The analysis attributes usage, but never measures savings.
+            value["runs"] = {
+                "counted": sample["counted"],
+                "left_out": sample["left_out"],
+                "savings": "unknown",
+            }
         for item in value["items"]:
+            impact = item["impact"]
+            if (usage := impact.pop("tokens_per_run", None)) is not None:
+                impact["estimated_usage_tokens_per_run"] = usage
             fix = item["fix"]
             patch = fix.pop("patch", None)
             if patch:

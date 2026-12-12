@@ -418,9 +418,14 @@ def _suggestions_chat(monkeypatch, *, may_trace: bool = False):
     )
     edit = AsyncMock()
     monkeypatch.setattr(flow_authoring_chat, "require_authoring_edit", edit)
-    answer = FlowSuggestionsPublic.model_validate(
-        {**FLOW_SUGGESTIONS_EXAMPLE, "flow_id": str(chat.flow_id)}
-    )
+    example = {**FLOW_SUGGESTIONS_EXAMPLE, "flow_id": str(chat.flow_id)}
+    if not may_trace:
+        item = next(i for i in example["items"] if i["code"] == "duplicate_read")
+        example["runs"] = None
+        example["items"] = [
+            {**item, "impact": {"basis": "definition", "level": "high"}}
+        ]
+    answer = FlowSuggestionsPublic.model_validate(example)
     read = AsyncMock(return_value=answer)
     monkeypatch.setattr(flow_suggestions_router, "read_flow_suggestions_answer", read)
     return chat, answer, read, edit
@@ -439,7 +444,8 @@ async def test_read_flow_suggestions_reports_the_drafts_suggestions_in_view_mode
     assert page["draft_revision"] == answer.draft_revision
     assert '"code":"duplicate_read"' in page["content"]
     data = json.loads(page["content"])
-    assert data["runs"] == {"requested": 10, "counted": 8, "left_out": 2}
+    assert data["runs"] is None
+    assert "estimated_usage_tokens_per_run" not in page["content"]
     fix = next(
         item["fix"] for item in data["items"] if item["code"] == "duplicate_read"
     )
@@ -461,13 +467,21 @@ async def test_read_flow_suggestions_reports_the_drafts_suggestions_in_view_mode
 async def test_include_runs_measures_ten_runs_for_a_user_who_may_view_traces(
     monkeypatch,
 ):
-    _chat, _answer, read, _edit = _suggestions_chat(monkeypatch, may_trace=True)
+    _chat, answer, read, _edit = _suggestions_chat(monkeypatch, may_trace=True)
 
     result = await flows.read_flow_suggestions(MagicMock(), include_runs=True, offset=0)
 
     assert result.isError is not True
     assert read.await_args.kwargs["runs"] == flows.MCP_MEASURED_RUNS == 10
-    assert '"note"' not in json.loads(result.content[0].text)["content"]
+    content = json.loads(json.loads(result.content[0].text)["content"])
+    assert "note" not in content
+    # The window is a cap. It cannot provide a denominator, even if the
+    # number of runs counted plus those denied happens to equal the cap.
+    assert content["runs"] == {"counted": 8, "left_out": 2, "savings": "unknown"}
+    for source, item in zip(answer.items, content["items"], strict=True):
+        impact = item["impact"]
+        assert impact["estimated_usage_tokens_per_run"] == source.impact.tokens_per_run
+        assert "tokens_per_run" not in impact
 
 
 async def test_include_runs_without_trace_permission_is_static_with_a_note(
@@ -481,6 +495,7 @@ async def test_include_runs_without_trace_permission_is_static_with_a_note(
     assert read.await_args.kwargs["runs"] == 0
     content = json.loads(json.loads(result.content[0].text)["content"])
     assert "permission to view flow traces" in content["note"]
+    assert content["runs"] is None
 
 
 def _apply_chat(monkeypatch, *, editing: bool):
@@ -3137,6 +3152,17 @@ async def _descriptions() -> dict[str, str]:
         tool.name: " ".join((tool.description or "").split())
         for tool in await flows.mcp.list_tools()
     }
+
+
+async def test_suggestion_tool_distinguishes_run_samples_from_estimated_usage():
+    description = (await _descriptions())["read_flow_suggestions"]
+    assert "run_count can span versions" in description
+    assert "highest version included" in description
+    assert (
+        "estimated_usage_tokens_per_run can cover fewer runs than run_count"
+        in description
+    )
+    assert "Never add overlapping estimates" in description
 
 
 async def test_a_step_that_mostly_copies_its_input_is_worth_trying_without_a_model():

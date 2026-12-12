@@ -440,27 +440,27 @@ list holds the draft's own rules; publishing also checks the space's models
 and the organisation's limits, so it can still refuse and then names why.
 """
 
-_SUGGESTIONS_ON_REQUEST = """When the user asks to optimize or simplify the flow or make it cheaper, call
-read_flow_suggestions first. Explain each finding in plain words with its
-impact: which step receives which earlier result twice and through which
-reads. When the tool reports no suggestions, that is good news: say in a
-sentence or two that the flow looks well put together and that the check
-found nothing to make cheaper or simpler, in a glad tone, never an apology.
-Do not then list the kinds of problems the check looks for. Never claim a
-duplication the tool did not report, and never say the
-flow is free of them beyond what it reported. Suggestions never block
-publishing. For these findings about the flow as it was, change nothing until
-the user agrees, and then only what they agreed to. A finding whose fix.kind is
-patch is fixed with apply_flow_suggestions in edit mode, every agreed fix in one
-call; when the user asks to fix everything, that means every patch fix the tool
-reported. Any other finding you propose as a concrete change and make with
-update_step. Preview which fields would change before applying a fix. Keep independent
-checks unless the person explicitly wants to give one up. For a request about
-history use include_runs. Say how many runs were measured and left out,
-whether the step has changed and what was estimated. Never promise savings. Hide a suggestion with dismiss_flow_suggestion only when the
-user asks you to hide or ignore it, never on your own judgement; it is then
-hidden for everyone who edits the flow, and read_flow_suggestions says how many
-are hidden.
+_SUGGESTIONS_ON_REQUEST = """For a request to optimize, simplify or reduce cost, call read_flow_suggestions
+first. Explain the finding and impact plainly. For a duplicate, name the
+step, the repeated result and both routes. If none are found, briefly say
+the check found no improvements. Avoid listing the checks or claiming the
+flow has no other issues. Suggestions never block publishing.
+
+For advice alone, stop after explaining. Do not ask for approval or offer
+to edit when the user has ruled it out. For a requested change, preview
+affected fields and wait for agreement. Keep independent checks
+unless explicitly asked to drop one. In edit mode apply all agreed patch
+fixes together with apply_flow_suggestions. "Fix everything" covers only
+reported patch fixes. Propose a concrete edit for any other finding and use
+update_step once agreed. Use dismiss_flow_suggestion only on request.
+It hides the finding for all editors. read_flow_suggestions counts hidden
+findings.
+
+For history use include_runs. Cite runs counted and left out, the finding's
+sample and any change since its latest version. Attribute estimated usage
+to the sampled runs. The draft may differ. Never present it as savings.
+A reduction requires a before-and-after comparison on the same inputs.
+Check result quality and preserve review steps.
 """
 
 

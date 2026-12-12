@@ -875,7 +875,14 @@ limit set for runs still applies. Check the saved step before publishing.
 **Suggestions.** The chat reads the same suggestions as the editor
 (`read_flow_suggestions`) when asked to make a flow simpler or cheaper, applies
 a fix only after the person agrees (`apply_flow_suggestions`, in edit mode),
-and checks every step it writes for the patterns the suggestions look for. See
+and checks every step it writes for the patterns the suggestions look for.
+
+Ask the chat to include recent runs if you have permission to view traces.
+The suggestions tool returns aggregate figures. A finding may draw on fewer
+runs than the overall check, and some runs may lack token counts. The token
+estimate describes usage in the sampled runs. The current draft may differ.
+To see what you save, try the same inputs before and after the edit and
+compare both the recorded usage and the quality of the results. See
 [Let the suggestions point out waste](/docs/flows-best-practices#let-the-suggestions-point-out-waste).
 
 **Model.** Each person chooses the chat's model in the chat header

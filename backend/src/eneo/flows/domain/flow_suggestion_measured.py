@@ -58,6 +58,7 @@ from eneo.flows.domain.flow_suggestion_model import (
     SuggestionStep,
     describe_read,
     make_suggestion,
+    measured_runs,
     read_site_kind,
     uses_completion_model,
 )
@@ -353,7 +354,7 @@ def _identical_suggestion(
             "step_runs": step_runs,
         },
         message=(
-            f"In {observed} of the last {step_runs} runs, step {step.step_order} "
+            f"{measured_runs(step_runs, observed)}, step {step.step_order} "
             f"received the same text from {described}, so its model read it "
             "twice."
         ),
@@ -483,8 +484,8 @@ def _headroom_message(
             "inline limit"
         )
     return (
-        f"In the last {runs} runs, " + ", and ".join(parts) + "; sending less to "
-        "it leaves room for longer material."
+        f"{measured_runs(runs)}, " + ", and ".join(parts) + ". Sending less "
+        "leaves room for longer material."
     )
 
 
@@ -528,7 +529,7 @@ def format_fallback(draft: DraftReads, evidence: RunEvidence) -> list[FlowSugges
                 premise={},
                 params={"fallback_runs": fallbacks, "step_runs": len(versions)},
                 message=(
-                    f"In {fallbacks} of the last {len(versions)} runs, step "
+                    f"{measured_runs(len(versions), fallbacks)}, step "
                     f"{step.step_order} needed a second call because its model "
                     "did not accept the structured output format, so those runs "
                     "paid for two calls."

@@ -53,6 +53,21 @@ def test_the_instructions_resolve_introduced_suggestions_in_the_same_turn() -> N
     assert chr(0x2014) not in AUTHORING_INSTRUCTIONS
 
 
+def test_estimated_usage_cannot_stand_in_for_verified_savings() -> None:
+    instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
+
+    assert (
+        "Attribute estimated usage to the sampled runs. The draft may differ"
+        in instructions
+    )
+    assert "For advice alone, stop after explaining" in instructions
+    assert "Never present it as savings" in instructions
+    assert "a before-and-after comparison on the same inputs" in instructions
+    assert "Check result quality and preserve review steps" in instructions
+    assert "Keep independent checks unless explicitly asked" in instructions
+    assert "preview affected fields and wait for agreement" in instructions
+
+
 def test_the_instructions_turn_a_pasted_task_into_a_flow_instead_of_doing_it() -> None:
     instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
 

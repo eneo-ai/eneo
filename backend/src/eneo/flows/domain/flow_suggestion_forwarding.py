@@ -62,6 +62,7 @@ from eneo.flows.domain.flow_suggestion_model import (
     describe_read,
     join_descriptions,
     make_suggestion,
+    measured_runs,
     read_payload,
     read_premises,
     uses_completion_model,
@@ -372,7 +373,7 @@ def _relay_suggestion(
             "held_runs": len(tally.held),
         },
         message=(
-            f"In {len(tally.held)} of the last {tally.run_count} runs, "
+            f"{measured_runs(tally.run_count, len(tally.held))}, "
             f"{_percent(copied_share)} % of step {step.step_order}'s output was "
             f"step {producer_order}'s result copied word for word, and "
             f"{_steps_phrase(reader_orders)} "
@@ -703,7 +704,7 @@ def _overlap_suggestion(
         },
         params=params,
         message=(
-            f"In {params['held_runs']} of the last {params['run_count']} runs, "
+            f"{measured_runs(params['run_count'], params['held_runs'])}, "
             f"step {step.step_order} received {described}, which shared "
             f"{_percent(params['shared_share'])} % of the shorter one's text, so "
             "its model read that part twice."
@@ -814,7 +815,7 @@ def _candidate_suggestion(
             "held_runs": len(tally.held),
         },
         message=(
-            f"In {len(tally.held)} of the last {tally.run_count} runs, "
+            f"{measured_runs(tally.run_count, len(tally.held))}, "
             f"{_percent(ratio)} % of step {step.step_order}'s output was its "
             f"input copied word for word, with about {own_bytes} bytes of its "
             "own; if that part is not needed, a compose_text step without a "
