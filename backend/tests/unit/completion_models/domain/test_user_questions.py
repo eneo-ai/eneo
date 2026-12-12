@@ -135,7 +135,7 @@ def test_the_tool_results_tell_the_model_what_happened() -> None:
     }
 
 
-def test_the_tool_tells_the_model_a_click_is_the_answer_and_typed_values_are_asked_in_text():
+def test_the_tool_offers_complete_answers_and_asks_for_typed_values_in_text():
     description = ask_user_function_definition().description
 
     assert "Each option is a complete answer" in description

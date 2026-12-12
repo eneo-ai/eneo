@@ -168,12 +168,18 @@ async def create_flow(
 
 
 async def get_flow(id: UUID, request: Request, container: Container) -> FlowPublic:
-    access_context = await require_flow_current_definition_access(
-        request,
-        container,
-        flow_id=id,
+    public, _ = await get_flow_definition(id, request, container)
+    return public
+
+
+async def get_flow_definition(
+    id: UUID, request: Request, container: Container
+) -> tuple[FlowPublic, Flow]:
+    """The editor view and its source, so derived reads use the same authorized steps."""
+    access = await require_flow_current_definition_access(
+        request, container, flow_id=id
     )
-    return _flow_public(container, access_context.flow, access_context)
+    return _flow_public(container, access.flow, access), access.flow
 
 
 async def update_flow(

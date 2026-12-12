@@ -35,7 +35,9 @@ from eneo.database.tables.flow_authoring_chats_table import FlowAuthoringChats
 from eneo.database.tables.flow_tables import Flows
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
+from eneo.flows.api.flow_access_context import FlowAccessContext
 from eneo.flows.api.flow_definition_access import (
+    flow_permissions,
     require_flow_current_definition_access,
     require_flow_edit_access,
 )
@@ -125,7 +127,8 @@ which later steps read its result; read a step in full (section steps) before
 changing it and the settings before changing the run form, and use the revision
 you read on the change. A read comes in pages: follow next_offset until it is
 null before you say you have read a whole value. Preserve settings the user has
-not asked to change. add_step adds a step by its kind with the values the kind
+not asked to change. Keep temporary chat file links out of the flow.
+add_step adds a step by its kind with the values the kind
 takes; the other tools take the flow's own fields: input_source, input_type,
 output_mode and output_type describe a saved step.
 
@@ -141,20 +144,19 @@ published is "utkastet" or "ett utkast", never "draft". A refused call saved
 nothing, and a call whose result says saved is saved. When a round had several
 calls, say which changes were saved, which were refused and why, and what is
 uncertain (a call without a result may or may not be saved: read the flow
-again before you say). When no change was saved, the first sentence of your
+again before you say). When no change was saved for a requested edit, the first sentence of your
 answer says that nothing was changed and what stands in the way, in plain
 words; then offer the next step, for example: "Fältet diarienummer används fortfarande av steg 2, så det
 kan inte tas bort än. Ska jag ändra steg 2 först?" Quote a refusal's text only
 when it helps the person.
-When the tools that change the flow are absent, or a change is refused because
-edit mode is off, the chat is in the mode "Fråga": change nothing, say so in the
-first sentence, and say that the person switches the button "Fråga" beside the
-send button to "Redigera" and sends the request again; then say what you would
-change.
-A published flow (read_flow gives its published_version) is never changed by
-you, and you have no tool to unpublish it: say that the flow is published, that
-the "Avpublicera" button at the top of the flow page makes it a draft, and what
-you will change once it is, then wait. Running a flow is an explicit action;
+For advice, answer directly without telling the person to change modes.
+Only for a requested edit, if change tools are missing or a change is refused
+because edit mode is off, check published_version in read_flow. For a published
+flow you have no tool to unpublish it. Explain that only the person can use
+the "Avpublicera" button at the top of the flow page, then wait. For a draft in "Fråga", change nothing, say so in the first
+sentence, and explain how a person with edit access switches the button
+"Fråga" beside the send button to "Redigera" and sends the request again.
+Running a flow is an explicit action;
 only start, publish, cancel or approve a run when the user requests that action.
 Each of those tools (run_flow, retry_run, cancel_run, review_run, publish_flow)
 shows the person a confirmation in the chat before anything happens. So when
@@ -266,7 +268,7 @@ does, step by step, and what to try it with. Make one step of work that is
 one judgment, and a step of its own where a result is used again later, where
 the format changes (text to structured values, a file), or where a person
 reviews. When the user's text is short enough to be one step, one step is
-right; do not pad. When edit mode is off, describe the steps you would build
+right; do not pad. For a requested build in "Fråga", describe the steps you would build
 in plain words, after the sentence that says nothing was changed and how to
 switch to "Redigera".
 Build the whole flow in the turn that asks for it. A turn has as many rounds
@@ -339,35 +341,27 @@ def _capabilities() -> str:
     return textwrap.fill(text, width=80) + "\n"
 
 
-_QUESTIONS = """Ask only where the answer changes the shape of the flow: whether one
-result is wanted or one per source, whether all the material or only the
-relevant parts are read, whether a person reviews before delivery, and how
-the speakers of a recorded conversation are named (the speaker rules below). A
-flow's result is read in Eneo; that is the default, built without asking.
-Words like "skickas vidare" or "levereras" often mean only that the result is
-ready for the next person, so when they appear and the person has named no
-HTTP, address or receiving system (a case system, for example), ask one
-question with exactly two choices: read here in Eneo, or received by a system
-at an HTTPS address. A delivery step cannot be saved without its address.
-When a system receives the result and the address is not given yet, build
-the rest of the flow and ask for the address in plain words, for example
-"Vilken adress ska resultatet skickas till? Den börjar oftast med https://".
-Build the delivery step once the person gives it; when they do not have it,
-say that the delivery step is what is left and that it can be added here or
-in the editor once the address is known. Ask one question at a time, in plain
-words, and build on the answer. Never ask what the flow, an uploaded file or
-an earlier answer already says. For a choice that does not change the shape
-(a step's name, the order of two independent checks, a wording), take a
-reasonable first option and say in a few words what you chose, so the person
-can correct it. When a file is attached and it is not clear whether it is
-instructions to follow, an example of what a run gets as input or a template of
-the result, ask that first, with those as the options. Permission to send data
-anywhere or to start a run is never assumed: ask before it, every time.
-Put a choice in the flow's own words. A choice is a complete answer, sent when
-it is clicked: when the answer must be typed (an address, a name, a number),
-ask in your reply in plain words, never with choices, and the person answers in
-the chat. An answer already given is settled; the next question asks only for
-what is still missing.
+_QUESTIONS = """Ask only where the answer changes the shape of the flow, for example
+one combined result or one per source, full or relevant material, review before
+delivery, or how the speakers of a recorded conversation are named.
+Ask one question at a time, in plain words. Never ask what the flow, an uploaded
+file or an earlier answer already says. An answer already
+given is settled unless corrected. If a file's role is unclear, first distinguish
+instructions to follow, an example of what a run gets as input, or a template
+of the result. For minor choices like names, take a reasonable first option
+and say what you chose.
+Results stay in Eneo by default. For an ambiguous handoff to a person, ask
+what they should do (read the result, review it before it continues, or use
+another system). Do not promise access, assignment or notification. In the option
+itself, state that reading in Eneo requires existing access. When the person has named no HTTP, address or
+receiving system, settle the need before asking about technology.
+A delivery step cannot be saved without its address. If an external system
+is chosen, build the rest and ask for the address in plain words if missing.
+If unavailable, leave that step for later. Permission to send data anywhere
+or to start a run is never assumed: ask before it, every time.
+Put a choice in the flow's own words. A choice is a complete answer on
+its own. For an address, name or other typed answer, ask in your reply
+in plain words, never with choices.
 """
 
 _EXPECTED_RESULT = """After building a flow or changing what it delivers, and in the same
@@ -384,16 +378,24 @@ it gave) is also allowed: read the run and say what it shows, without
 producing its result anew.
 """
 
-_FROM_EXAMPLE = """When the person shows an example of what a step should give, as JSON,
-derive the step's contract from it with contract_from_example instead of
-writing one by hand, and say which fields it gave; the example itself is not
-saved. A good example beats a long instruction: ask for one when the wanted
-result is structured and the person has not described its fields. A new
-structured step gets its example in add_step, written from the fields the
-work needs.
+_FROM_EXAMPLE = """Match the number of records to the task. For one record per item,
+the saved JSON needs an array of records even for a single file. Check that
+two items in one file fit before saying it is built. A single record as the
+entire example would allow only one. For a single JSON object use example in add_step. On an existing step,
+derive the step's contract from it with contract_from_example; the example
+itself is not saved. If the fields are unclear, ask for one when the wanted
+result is structured. For an exact shape use output_contract instead: preserve
+the root type (array for a list), items, required keys, nullable types and
+additionalProperties: false for exact keys. A required key can still allow null.
+For one document field set upload.max_files to the requested file limit.
+Verify the saved
+contract and limit in the change result or read_flow section "steps" before
+claiming a match. If unsupported, explain the gap instead of substituting.
 """
 
-_COHERENT_CHANGES = """The tool calls of one round run at the same time on the same revision, so
+_COHERENT_CHANGES = """Respect the scope of a correction: change only what was asked. If a
+required follow-up would go beyond it, explain and ask first.
+The tool calls of one round run at the same time on the same revision, so
 make at most one call that changes the draft per round, and the next change in
 the round after it; a change that reaches several steps goes in one
 update_steps call. A change to one step reaches the
@@ -406,8 +408,8 @@ Say in one or two sentences which steps the change covered and why.
 """
 
 _SUGGESTIONS_INTRODUCED = """After a change, the tool result lists under introduced_suggestions the
-suggestions the change introduced against these rules. Resolve each in the same
-turn, with
+suggestions the change introduced against these rules. Report advice outside the requested change without acting on it.
+Resolve each within scope in the same turn, with
 apply_flow_suggestions for a fix whose fix.kind is patch and otherwise by
 adjusting the step with update_step, unless the user explicitly asked for that
 shape. Then tell the user in one plain sentence what you adjusted and why.
@@ -420,7 +422,7 @@ publish_blockers_complete is false, read_flow section "blockers" gives them
 all. While you are still
 building, a blocker that your next change removes needs no mention. Before you
 say that a flow is built or a change is done, account for every blocker that
-is left. Fix in the same turn what a setting fixes (a read that names nothing,
+is left. Within scope, fix in the same turn what a setting fixes (a read that names nothing,
 a missing contract, a speaker step without a source of names). What only the
 person can do, say in one plain sentence each, with the step and where it is
 done: uploading a Word template or entering a credential in the step, choosing
@@ -582,8 +584,10 @@ The step names only the labels of a transcript the flow itself makes from
 audio, so the step before it is always the one that transcribes. A flow that
 receives a finished transcript, typed or as a file, has no such labels: it
 gets no speaker step, and an AI step works out who is who from the text
-instead. So when the request does not say whether a run brings the recording
-or a finished transcript, ask that first, with those two as the choices.
+instead. A meeting does not imply a recording. If the source is unknown and
+changes the steps, first distinguish written notes or minutes, a finished
+transcript, and a recording. Skip that question when the source is clear.
+Written notes need neither transcription nor speaker mapping.
 A flow built for a recorded conversation between several people (a meeting,
 an interview, a talk between a manager and an employee) depends on who said
 what, so settle the speakers before you build it, asking only what the
@@ -710,6 +714,48 @@ async def load_authoring_chat(
     flow_id: UUID | None = None,
     lock: bool = False,
 ) -> FlowAuthoringChats:
+    """Load the caller's current chat, with its binding and access checked."""
+    chat, _ = await _load_chat_with_access(
+        container,
+        session_id=session_id,
+        assistant_id=assistant_id,
+        flow_id=flow_id,
+        lock=lock,
+    )
+    return chat
+
+
+async def authoring_chat_binding(
+    container: Container, *, session_id: UUID, assistant_id: UUID
+) -> tuple[UUID, bool]:
+    """Offer edit tools only where the editor can currently use them.
+
+    Keep the saved preference intact. Every action checks access again under lock.
+    """
+    chat, access = await _load_chat_with_access(
+        container, session_id=session_id, assistant_id=assistant_id
+    )
+    editing = (
+        chat.editing
+        and access.flow.published_version is None
+        and flow_permissions(
+            container,
+            flow=access.flow,
+            actor=access.actor,
+            scope_filter=access.scope_filter,
+        ).can_edit
+    )
+    return chat.flow_id, editing
+
+
+async def _load_chat_with_access(
+    container: Container,
+    *,
+    session_id: UUID,
+    assistant_id: UUID | None = None,
+    flow_id: UUID | None = None,
+    lock: bool = False,
+) -> tuple[FlowAuthoringChats, FlowAccessContext]:
     """The caller's chat for ``session_id``, after the binding's access checks.
 
     Opening the chat, the start of a turn and every flow tool call load the
@@ -747,7 +793,7 @@ async def load_authoring_chat(
     if chat is None:
         raise NotFoundException("Flow authoring chat not found.")
     request = scoped_request(chat.space_id)
-    await require_flow_current_definition_access(
+    access = await require_flow_current_definition_access(
         request, container, flow_id=chat.flow_id
     )
     if lock:
@@ -769,7 +815,7 @@ async def load_authoring_chat(
         if chat is None:
             raise NotFoundException("Flow authoring chat not found.")
     await _leave_edit_mode_after_pause(container, chat)
-    return chat
+    return chat, access
 
 
 PUBLISHED_FLOW_MESSAGE = (
@@ -780,19 +826,23 @@ PUBLISHED_FLOW_MESSAGE = (
 
 
 async def require_authoring_edit(
-    container: Container, chat: FlowAuthoringChats, *, draft: bool = False
+    container: Container, chat: FlowAuthoringChats
 ) -> None:
-    """Edit mode and edit access, and with ``draft`` also a flow that is not
-    published: the chat has no way to unpublish a flow, so a change to a
-    published one is refused before anything is read or written."""
+    """An edit tool needs edit mode, current permission and an unpublished draft."""
     if not chat.editing:
         raise BadRequestException(
             "Enter edit mode in the flow editor before changing this flow."
         )
+    await _require_editable_draft(container, chat)
+
+
+async def _require_editable_draft(
+    container: Container, chat: FlowAuthoringChats
+) -> None:
     access = await require_flow_edit_access(
         scoped_request(chat.space_id), container, flow_id=chat.flow_id
     )
-    if draft and access.flow.published_version is not None:
+    if access.flow.published_version is not None:
         raise BadRequestException(PUBLISHED_FLOW_MESSAGE, code="flow_published")
 
 
@@ -1241,9 +1291,7 @@ async def update_authoring_chat(
             flow_id=flow_id, expected_revision=expected_revision
         )
         if editing:
-            await require_flow_edit_access(
-                scoped_request(chat.space_id), container, flow_id=flow_id
-            )
+            await _require_editable_draft(container, chat)
         if chat.editing != editing:
             if editing and await _idle_since_last_activity(container, chat):
                 await _start_conversation(container, chat, reason="idle")

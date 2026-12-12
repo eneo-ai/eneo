@@ -517,15 +517,23 @@ def resolve_json_response_format_plan(
             or schema_yields_top_level_object(step.output_contract)
         ):
             response_format = {"type": "json_object"}
-    stored_response_format_present = (
-        assistant.completion_model_kwargs.response_format is not None
-    )
+    stored_format = assistant.completion_model_kwargs.response_format
+    strip_stored = False
+    if stored_format is not None and response_format is None:
+        # A saved JSON mode must not turn a list into an object. Keep an
+        # explicitly configured schema only if it matches the step exactly.
+        mode = stored_format.get("type")
+        strip_stored = cached_support is False or mode == "json_object"
+        if not strip_stored and mode == "json_schema":
+            saved = stored_format.get("json_schema")
+            strip_stored = (
+                not isinstance(saved, dict)
+                or cast(dict[str, object], saved).get("schema") != step.output_contract
+            )
     return JsonResponseFormatPlan(
         response_format=response_format,
         fallback_call_possible=response_format is not None,
-        strip_stored_response_format=(
-            cached_support is False and stored_response_format_present
-        ),
+        strip_stored_response_format=strip_stored,
     )
 
 

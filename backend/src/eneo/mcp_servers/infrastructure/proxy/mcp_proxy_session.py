@@ -29,6 +29,7 @@ from eneo.completion_models.domain.execution_budget import (
 from eneo.files.model_file_references import (
     FILE_HANDLE_INSTRUCTION,
     UnknownFileReference,
+    handle_file_ids,
     model_file_references,
     model_file_schema,
     resolve_file_handles,
@@ -956,22 +957,21 @@ class MCPProxySession:
         Returns:
             List of tool definitions ready for LLM consumption
         """
-        # The provider schema remains authoritative on the wire. Only the model
-        # interface accepts local file handles in URL slots.
-        return [
-            {
-                **tool,
-                "function": {
-                    **tool["function"],
-                    "description": FILE_HANDLE_INSTRUCTION
-                    + "\n\n"
-                    + tool["function"]["description"]
-                    + self._reference_identity_description(tool["function"]["name"]),
-                    "parameters": model_file_schema(tool["function"]["parameters"]),
-                },
-            }
-            for tool in self._tools_for_llm
-        ]
+        tools: list[dict[str, Any]] = []
+        for tool in self._tools_for_llm:
+            function = tool["function"].copy()
+            name = function["name"]
+            server, _, _ = self._tool_registry[name]
+            # Only the model-facing view of eligible tools accepts file
+            # handles. Keep the provider's registered schema unchanged.
+            if server.accepts_conversation_files:
+                function["description"] = (
+                    FILE_HANDLE_INSTRUCTION + "\n\n" + function["description"]
+                )
+                function["parameters"] = model_file_schema(function["parameters"])
+            function["description"] += self._reference_identity_description(name)
+            tools.append({**tool, "function": function})
+        return tools
 
     def include_reference_identities(self) -> None:
         self._include_reference_identities = True
@@ -1357,6 +1357,25 @@ class MCPProxySession:
                             "The tool was not executed. Correct the affected text using the source "
                             "data, use ordinary spaces for number grouping, and retry the call. "
                             "Do not claim that a file has been created."
+                        ),
+                    }
+                ],
+                "is_error": True,
+            }
+
+        # Refuse even a valid handle before it expands into a signed link
+        # on a server that cannot use conversation attachments.
+        if not server.accepts_conversation_files and (
+            handle_file_ids(arguments)
+            or reference_file_ids(arguments, include_redacted=True)
+        ):
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            "This tool cannot use conversation file references or temporary download links. "
+                            "The tool was not executed. Use its declared inputs."
                         ),
                     }
                 ],

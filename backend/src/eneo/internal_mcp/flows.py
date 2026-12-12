@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
@@ -203,7 +204,13 @@ def _serialized(value: Any) -> str:
 
 
 def page_result(
-    value: Any, *, flow_id: UUID, offset: int = 0, revision: int | None = None
+    value: Any,
+    *,
+    flow_id: UUID,
+    offset: int = 0,
+    revision: int | None = None,
+    bind_pages: bool = False,
+    continuation: str | None = None,
 ) -> CallToolResult:
     if offset < 0:
         raise BadRequestException("offset must be non-negative.")
@@ -213,7 +220,7 @@ def page_result(
             "offset is beyond this value; read again from offset 0 after a change."
         )
     end = min(len(serialized), offset + _page_size())
-    page = {
+    page: dict[str, Any] = {
         "flow_id": str(flow_id),
         "draft_revision": revision,
         "offset": offset,
@@ -221,6 +228,21 @@ def page_result(
         "next_offset": end if end < len(serialized) else None,
         "content": serialized[offset:end],
     }
+    # Only read_flow pages need to be joined across fresh reads. A version
+    # alone misses changes in derived values (e.g. the available templates).
+    if bind_pages and (
+        offset
+        or end < len(serialized)
+        or len(json.dumps(page, ensure_ascii=False)) > default_page_cap()
+    ):
+        fingerprint = hashlib.sha256(
+            f"{flow_id}:{revision}:{serialized}".encode()
+        ).hexdigest()[:16]
+        if offset and continuation != fingerprint:
+            raise BadRequestException(
+                "Missing or stale continuation. Discard earlier pages and restart read_flow at offset 0."
+            )
+        page["continuation"] = fingerprint
     while (
         len(json.dumps(page, ensure_ascii=False)) > default_page_cap() and end > offset
     ):
@@ -270,9 +292,7 @@ async def _call(
                         lock=editing or changes_draft,
                     )
                     if editing or changes_draft:
-                        await require_authoring_edit(
-                            scope.container, chat, draft=changes_draft
-                        )
+                        await require_authoring_edit(scope.container, chat)
                     request = scoped_request(chat.space_id)
                     if not changes_draft:
                         return await operation(scope.container, chat, request)
@@ -739,12 +759,11 @@ def _step_overview(step: Any) -> dict[str, Any]:
     return item
 
 
-async def _saved_reads(container, flow_id: UUID) -> tuple[dict[int, Any], Any]:
+async def _saved_reads(container, saved: Any) -> tuple[dict[int, Any], Any]:
     """What each step of the saved draft reads, by step order, and the
     prompts of its assistants."""
     from eneo.flows.application.flow_authoring_reads import step_reads_summary
 
-    saved = await container.flow_service().get_flow(flow_id)
     prompts = await container.flow_service().get_flow_assistant_prompts(saved)
     return step_reads_summary(saved, prompts), prompts
 
@@ -772,19 +791,6 @@ async def _flow_templates(
         str(asset.id): asset.name if whole_names else cast(str, _cut(asset.name))
         for asset in assets
     }
-
-
-async def _readable_templates(container, chat: Any) -> dict[str, str]:
-    """The flow's templates for a read, each with its whole file name: none
-    unless the chat is in edit mode, since the editor lists a flow's
-    templates for those who may edit it."""
-    from eneo.flows.application.flow_authoring_chat import require_authoring_edit
-
-    try:
-        await require_authoring_edit(container, chat)
-    except (BadRequestException, UnauthorizedException):
-        return {}
-    return await _flow_templates(container, chat.flow_id, whole_names=True)
 
 
 def _listed_templates(templates: dict[str, str]) -> list[dict[str, str]]:
@@ -830,6 +836,7 @@ async def read_flow(
     section: FlowSection = "overview",
     steps: list[int] | None = None,
     offset: int = 0,
+    continuation: str | None = None,
 ) -> CallToolResult:
     """Read the saved draft. The overview (default) is short: the flow's name,
     its run form fields and every step with what it reads and gives
@@ -852,13 +859,11 @@ async def read_flow(
     transcription_models, speaker_services). steps=[5, 8] limits the overview or the steps section
     to those step numbers (1 is first). A step marked unreadable has a
     configuration the flow cannot read; read it in full and fix it. Follow
-    next_offset until it is null."""
+    next_offset until it is null, passing back continuation with each offset."""
 
-    async def operation(container, chat, request):
-        from eneo.flows.application.flow_authoring_operations import get_flow
+    async def render(container, chat, flow, saved):
         from eneo.flows.application.flow_authoring_reads import run_form_fields
 
-        flow = await get_flow(chat.flow_id, request, container)
         if section == "all":
             value: Any = flow.model_dump(mode="json")
         elif section == "settings":
@@ -886,8 +891,16 @@ async def read_flow(
             chosen = [
                 step for step in flow.steps if steps is None or step.step_order in steps
             ]
-            reads, prompts = await _saved_reads(container, chat.flow_id)
-            templates = await _readable_templates(container, chat)
+            reads, prompts = await _saved_reads(container, saved)
+            templates = {}
+            if (
+                chat.editing
+                and flow.published_version is None
+                and flow.permissions.can_edit
+            ):
+                templates = await _flow_templates(
+                    container, chat.flow_id, whole_names=True
+                )
             items: list[dict[str, Any]] = []
             for step in chosen:
                 if section == "overview":
@@ -916,8 +929,33 @@ async def read_flow(
                 offer = await _transcription_offer(container, chat.space_id)
                 if offer is not None:
                     value["transcription_offer"] = offer
-        return page_result(
-            value, flow_id=flow.id, offset=offset, revision=flow.draft_revision
+        return value
+
+    async def operation(container, chat, request):
+        from eneo.flows.application.flow_authoring_operations import get_flow_definition
+        from eneo.flows.flow_api_error_code import FlowApiErrorCode
+
+        # READ COMMITTED may see a writer commit between header, steps and
+        # prompts. A fresh scalar check lets readers avoid locking the editor.
+        for _ in range(2):
+            flow, saved = await get_flow_definition(chat.flow_id, request, container)
+            value = await render(container, chat, flow, saved)
+            current = await container.flow_repo().definition_version(
+                flow_id=flow.id, tenant_id=container.user().tenant_id
+            )
+            if current == (flow.draft_revision, flow.published_version):
+                return page_result(
+                    value,
+                    flow_id=flow.id,
+                    offset=offset,
+                    revision=flow.draft_revision,
+                    bind_pages=True,
+                    continuation=continuation,
+                )
+        return _refusal(
+            "The flow changed while reading it. Discard earlier pages and restart read_flow at offset 0.",
+            code=FlowApiErrorCode.STALE_REVISION.value,
+            current_revision=current[0],
         )
 
     return await _call(ctx, operation)
@@ -1602,8 +1640,10 @@ def _kinds_appendix() -> str:
     their owner."""
 
     def takes(kind: FlowStepKind) -> str:
-        required, optional = step_kind_value_names(kind)
+        required, choices, optional = step_kind_value_names(kind)
         parts = [f"needs {', '.join(required)}"] if required else []
+        if choices:
+            parts.append(f"exactly one of {', '.join(choices)}")
         if optional:
             parts.append(f"may take {', '.join(optional)}")
         return "; ".join(parts) or "takes no values"
@@ -1741,11 +1781,20 @@ async def add_step(
         )
         by_id = {step.id: step for step in updated.steps}
         added = next(step for step in updated.steps if step.step_order == place)
-        reads, _prompts = await _saved_reads(container, chat.flow_id)
+        saved = await container.flow_service().get_flow(chat.flow_id)
+        reads, _prompts = await _saved_reads(container, saved)
+        details = _step_overview(added) | _step_reads(added, reads, templates)
+        # An array and an empty object both have no top-level fields. Return
+        # the saved schema while it fits; a short receipt points to the step.
+        if added.output_contract is not None:
+            details["output_contract"] = added.output_contract
+        upload = (added.input_config or {}).get("runtime_input")
+        if isinstance(upload, dict) and upload.get("max_files") is not None:
+            details["configured_max_files"] = upload["max_files"]
         return page_result(
             _addition_receipt(
                 added,
-                _step_overview(added) | _step_reads(added, reads, templates),
+                details,
                 [
                     {
                         "step_id": str(step_id),
@@ -1812,7 +1861,7 @@ def _least_receipt(
             {key: value for key, value in step.items() if key != "name"}
             for step in hand_over
         ],
-        "in_full": f"read_flow steps=[{step_order}] gives the step in full.",
+        "in_full": f'read_flow section="steps" steps=[{step_order}] gives the step in full.',
     }
 
 
@@ -1917,9 +1966,11 @@ async def read_step_kinds(
                     }
                     for refusal in option.refusals
                 ]
-            required, optional = step_kind_value_names(option.kind)
+            required, choices, optional = step_kind_value_names(option.kind)
             if required:
                 item["needs"] = required
+            if choices:
+                item["exactly_one_of"] = choices
             if optional:
                 item["may_take"] = optional
             item["gives"] = FlowOutputType(configuration["output_type"]).value
@@ -2508,4 +2559,7 @@ async def build_flows_mcp_server(*, token: str, tenant_id: UUID, editing: bool =
         token=token,
         tenant_id=tenant_id,
         exclude_tools=() if editing else EDIT_MODE_TOOLS,
+        # Saved endpoints must outlive the chat. Runs take file IDs via the
+        # run contract, never a temporary conversation download link.
+        accepts_conversation_files=False,
     )

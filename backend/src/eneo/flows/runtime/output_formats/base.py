@@ -122,20 +122,31 @@ def append_output_format_instructions(prompt: str, instructions: Sequence[str]) 
     return f"{prompt}\n\n{suffix}" if prompt.strip() else suffix
 
 
+def _json_instructions(
+    contract: FlowPersistedJsonObject | None,
+) -> tuple[str, ...]:
+    # Only narrow the instruction for an explicit, unambiguous root.
+    root = contract.get("type") if contract else None
+    if root == "array" or root == ["array"]:
+        shape = "Return a top-level JSON array, starting with [ and ending with ]. Do not wrap it in an object."
+    elif root == "object" or root == ["object"]:
+        shape = "The top-level JSON value must be an object."
+    else:
+        shape = "The top-level JSON value must be an object or array."
+    return (
+        "Return ONLY valid JSON.",
+        "Do not include markdown code fences, commentary, or any surrounding text.",
+        shape,
+    )
+
+
 def json_schema_instructions(
     output_contract: FlowPersistedJsonObject | None,
 ) -> tuple[str, ...]:
-    instructions = (
-        "Return ONLY valid JSON.",
-        "Do not include markdown code fences, commentary, or any surrounding text.",
-        "The top-level JSON value must be an object or array.",
-    )
+    instructions = _json_instructions(output_contract)
     if output_contract is None:
         return instructions
-    return (
-        *instructions,
-        *output_contract_instructions(output_contract),
-    )
+    return (*instructions, *output_contract_instructions(output_contract))
 
 
 def output_contract_instructions(
@@ -157,9 +168,7 @@ def document_prompt_instructions(
         )
     return (
         f"The system will validate your JSON and render it into a {artifact_name} file after you respond.",
-        "Return ONLY valid JSON.",
-        "Do not include markdown code fences, commentary, or any surrounding text.",
-        "The top-level JSON value must be an object or array.",
+        *_json_instructions(output_contract),
         "Use plain text for JSON string values; do not include Markdown formatting markers inside strings.",
         *output_contract_instructions(output_contract),
     )

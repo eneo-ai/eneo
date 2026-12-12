@@ -14,7 +14,6 @@ from eneo.main.exceptions import (
     BadRequestException,
     ConflictException,
     NotFoundException,
-    UnauthorizedException,
 )
 
 
@@ -1036,6 +1035,40 @@ async def _add(**arguments):
     return result, json.loads(result.content[0].text)
 
 
+async def test_add_step_preserves_a_nullable_list_and_upload_limit_together(
+    monkeypatch,
+):
+    save = _adding_chat(monkeypatch, [])
+    schema = {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"owner": {"type": ["string", "null"]}},
+            "required": ["owner"],
+            "additionalProperties": False,
+        },
+    }
+    result, page = await _add(
+        name="Beslut",
+        kind="structured",
+        values={
+            "instruction": "Läs besluten.",
+            "output_contract": schema,
+            "upload": {"input_format": "document", "max_files": 2},
+            "review": {"mode": "edit"},
+        },
+    )
+    assert result.isError is not True, page
+    save.assert_awaited_once()
+    (step,) = save.await_args.args[2].new_steps
+    assert step.configuration.output_contract == schema
+    assert step.configuration.input_config["runtime_input"]["max_files"] == 2
+    receipt = json.loads(page["content"])["step"]
+    assert receipt["output_contract"] == schema
+    assert receipt["configured_max_files"] == 2
+    assert receipt["review"] is True
+
+
 async def test_a_step_is_added_by_its_kind_in_one_revision_at_its_place(monkeypatch):
     from tests.unit.flows.application.test_flow_step_kinds import _step
 
@@ -1154,7 +1187,7 @@ async def test_an_addition_answers_whole_in_one_page(
     if limit is not None:
         # What is only shown gives way to a small page; read_flow has it.
         assert page["total_chars"] <= 512
-        assert "read_flow steps=[1]" in content["in_full"]
+        assert 'read_flow section="steps" steps=[1]' in content["in_full"]
         if '"' in described:
             # Neither the name, too long once escaped, nor the step in short.
             assert "name" not in handed and "step" not in content
@@ -1172,7 +1205,7 @@ async def test_an_addition_answers_whole_in_one_page(
     else:
         # The step in short; read_flow gives its details.
         assert "output_fields" not in step
-        assert "read_flow steps=[1]" in content["in_full"]
+        assert 'read_flow section="steps" steps=[1]' in content["in_full"]
 
 
 async def test_an_addition_is_saved_only_when_its_answer_fits_the_output_limit(
@@ -1342,7 +1375,14 @@ async def test_add_step_offers_kinds_and_closed_values_in_its_schema():
     # Its parts are inline, so the shape reads without references.
     upload = values["properties"]["upload"]["anyOf"][0]
     # An upload is given in the words its saved configuration has.
-    assert set(upload["properties"]) == {"input_format", "required", "enabled"}
+    assert "output_contract" in values["properties"]
+    assert "exactly one of example, output_contract" in (tool.description or "")
+    assert set(upload["properties"]) == {
+        "input_format",
+        "required",
+        "enabled",
+        "max_files",
+    }
     assert upload["properties"]["input_format"]["enum"] == ["document", "file"]
     assert upload["properties"]["enabled"]["const"] is True
     assert upload["required"] == ["input_format"]
@@ -2067,8 +2107,29 @@ async def test_a_turn_in_ask_mode_gets_no_tool_that_changes_the_flow():
     )
     offered = {tool.name for tool in asking.tools}
     assert offered.isdisjoint(flows.EDIT_MODE_TOOLS)
-    assert {"read_flow", "run_flow", "read_flow_suggestions"} <= offered
+    assert {"read_flow", "read_flow_suggestions"} <= offered
+    assert {"run_flow", "retry_run", "cancel_run", "review_run"} <= offered
     assert {tool.name for tool in editing.tools} - offered == flows.EDIT_MODE_TOOLS
+
+
+@pytest.mark.parametrize("editing", [True, False])
+async def test_flow_tools_never_advertise_temporary_file_references(editing):
+    from eneo.files.model_file_references import FILE_HANDLE_INSTRUCTION
+    from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
+
+    server = await flows.build_flows_mcp_server(
+        token="t", tenant_id=uuid4(), editing=editing
+    )
+    proxy = MCPProxySession([server])
+    offers = proxy.get_tools_for_llm()
+    assert len(offers) == len(server.tools) > 0
+    assert FILE_HANDLE_INSTRUCTION not in json.dumps(offers)
+    schemas = {tool.name: tool.input_schema for tool in server.tools}
+    for offer in offers:
+        function = offer["function"]
+        assert (
+            function["parameters"] == schemas[function["name"].removeprefix("flows__")]
+        )
 
 
 async def test_the_chat_has_no_tool_to_unpublish_a_flow():
@@ -2087,7 +2148,9 @@ async def test_the_chat_has_no_tool_to_unpublish_a_flow():
 _STEP_2_PROMPT = "Sammanfatta {{ step_1.output.text }}."
 
 
-def _reading_chat(monkeypatch, blockers=(), *, templates=(), editing=False):
+def _reading_chat(
+    monkeypatch, blockers=(), *, templates=(), editing=False, versions=None
+):
     """A view-mode chat over the example flow: step 2 reads step 1 as its
     input and again in its prompt; publish would refuse it for
     ``blockers``. The flow has ``templates`` (each an id and a file name),
@@ -2126,8 +2189,12 @@ def _reading_chat(monkeypatch, blockers=(), *, templates=(), editing=False):
     monkeypatch.setattr(
         flow_authoring_chat, "load_authoring_chat", AsyncMock(return_value=chat)
     )
-    if editing:
-        monkeypatch.setattr(flow_authoring_chat, "require_authoring_edit", AsyncMock())
+    public.published_version = None
+    public.permissions.can_edit = True
+    container.flow_repo.return_value.definition_version = AsyncMock(
+        side_effect=versions
+        or (lambda **_: (public.draft_revision, public.published_version))
+    )
     service = container.flow_service.return_value
     service.get_flow = AsyncMock(return_value=saved)
     service.get_flow_assistant_prompts = AsyncMock(return_value=prompts)
@@ -2137,7 +2204,9 @@ def _reading_chat(monkeypatch, blockers=(), *, templates=(), editing=False):
         else AsyncMock(return_value=list(blockers))
     )
     monkeypatch.setattr(
-        flow_authoring_operations, "get_flow", AsyncMock(return_value=public)
+        flow_authoring_operations,
+        "get_flow_definition",
+        AsyncMock(return_value=(public, saved)),
     )
     return public
 
@@ -2148,6 +2217,71 @@ async def _read(**kwargs):
     page = json.loads(result.content[0].text)
     assert page["next_offset"] is None
     return page, json.loads(page["content"])
+
+
+async def test_read_retries_once_when_a_writer_commits_between_header_and_steps(
+    monkeypatch,
+):
+    public = _reading_chat(monkeypatch, versions=[(7, None), (7, None)])
+    read = flow_authoring_operations.get_flow_definition
+    _, saved = read.return_value
+    read.side_effect = [
+        (public.model_copy(update={"draft_revision": 6, "name": "mixed"}), saved),
+        (public.model_copy(update={"draft_revision": 7, "name": "consistent"}), saved),
+    ]
+
+    page, content = await _read()
+
+    assert read.await_count == 2
+    assert (page["draft_revision"], content["name"]) == (7, "consistent")
+    assert "continuation" not in page
+
+
+async def test_read_never_returns_a_mixed_value_under_continued_writes(monkeypatch):
+    public = _reading_chat(monkeypatch, versions=[(7, None), (8, None)])
+    public.draft_revision = 6
+
+    result = await flows.read_flow(MagicMock(), section="steps")
+
+    assert result.isError is True
+    refusal = json.loads(result.content[0].text)
+    assert refusal["current_revision"] == 8
+    assert "content" not in refusal
+    assert flow_authoring_operations.get_flow_definition.await_count == 2
+
+
+@pytest.mark.parametrize("change", ["missing", "value", "revision"])
+async def test_continuation_cannot_join_different_versions_or_values(
+    monkeypatch, change
+):
+    public = _reading_chat(monkeypatch)
+    monkeypatch.setattr(flows, "_page_size", lambda: 100)
+    first = json.loads((await flows.read_flow(MagicMock())).content[0].text)
+    assert first["next_offset"] == 100
+    if change == "value":
+        public.name = "Changed"
+    if change == "revision":
+        public.draft_revision += 1
+
+    result = await flows.read_flow(
+        MagicMock(),
+        offset=100,
+        continuation=None if change == "missing" else first["continuation"],
+    )
+
+    assert result.isError is True
+    assert "restart" in json.loads(result.content[0].text)["message"]
+
+
+async def test_published_flow_hides_templates_even_with_a_saved_edit_preference(
+    monkeypatch,
+):
+    public = _reading_chat(monkeypatch, templates=_many_templates(1), editing=True)
+    public.published_version = 1
+
+    _, content = await _read()
+
+    assert "word_templates" not in content
 
 
 async def test_the_overview_lists_every_step_with_its_reads_and_readers(monkeypatch):
@@ -2220,9 +2354,13 @@ async def test_more_blockers_than_a_page_holds_are_read_in_full_page_by_page(
     _reading_chat(monkeypatch, blockers=[BadRequestException(m) for m in messages])
 
     text, offset, pages = "", 0, 0
+    continuation = None
     while offset is not None:
-        result = await flows.read_flow(MagicMock(), section="blockers", offset=offset)
+        result = await flows.read_flow(
+            MagicMock(), section="blockers", offset=offset, continuation=continuation
+        )
         page = json.loads(result.content[0].text)
+        continuation = page.get("continuation")
         text, offset, pages = text + page["content"], page["next_offset"], pages + 1
 
     assert pages > 1
@@ -2648,9 +2786,13 @@ async def test_an_editor_reads_every_template_and_adds_a_step_with_the_last(
     text, offset, pages = "", 0, 0
     with monkeypatch.context() as small_pages:
         small_pages.setattr(flows, "default_page_cap", lambda: 2000)
+        continuation = None
         while offset is not None:
-            result = await flows.read_flow(MagicMock(), offset=offset)
+            result = await flows.read_flow(
+                MagicMock(), offset=offset, continuation=continuation
+            )
             page = json.loads(result.content[0].text)
+            continuation = page.get("continuation")
             text, offset, pages = text + page["content"], page["next_offset"], pages + 1
 
     assert pages > 1
@@ -2715,11 +2857,7 @@ async def test_a_chat_left_in_edit_mode_without_edit_access_still_reads(monkeypa
     templates = _many_templates(11)
     public = _reading_chat(monkeypatch, templates=templates, editing=True)
     _fills_a_template(public, templates[0][0])
-    monkeypatch.setattr(
-        flow_authoring_chat,
-        "require_authoring_edit",
-        AsyncMock(side_effect=UnauthorizedException("No edit access.")),
-    )
+    public.permissions.can_edit = False
 
     page, content = await _read()
 
@@ -2801,7 +2939,7 @@ async def test_a_large_word_addition_still_says_which_template_it_got(monkeypatc
     # The step in short, in one whole page, with its template.
     assert page["next_offset"] is None
     content = json.loads(page["content"])
-    assert "read_flow steps=[2]" in content["in_full"]
+    assert 'read_flow section="steps" steps=[2]' in content["in_full"]
     assert content["step"]["word_template"] == {
         "id": _TEMPLATE_ID,
         "name": "Beslut.docx",
@@ -3365,7 +3503,10 @@ async def test_read_step_kinds_says_which_kinds_may_stand_first_and_why_not(
     assert review["allowed"] is False
     assert review["refusals"][0]["code"] == "typed_io_invalid_input_source_position"
     assert review["review"] is True
-    assert kinds["structured"]["needs"] == ["instruction", "example"]
+    assert kinds["structured"]["needs"] == ["instruction"]
+    assert kinds["structured"]["exactly_one_of"] == ["example", "output_contract"]
+    assert "example" not in kinds["structured"]["may_take"]
+    assert "exactly_one_of" not in kinds["ai"]
     assert "upload" in kinds["structured"]["may_take"]
     # Long material is a value of the kinds whose model reads the input.
     assert [

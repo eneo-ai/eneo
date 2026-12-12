@@ -88,6 +88,26 @@ def test_json_output_prompt_without_schema_matches_current_instructions() -> Non
     )
 
 
+@pytest.mark.parametrize("output_type", ["json", "docx", "pdf"])
+@pytest.mark.parametrize("root", ["array", ["array"]])
+def test_array_contract_requires_the_array_itself(output_type, root) -> None:
+    schema = {"type": root, "items": {"type": "object"}}
+    prompt = _prompt_for(
+        output_type=output_type, output_contract=schema, prompt="Extract records."
+    )
+
+    assert "top-level JSON array" in prompt
+    assert "Do not wrap it in an object" in prompt
+    assert "object or array" not in prompt
+    assert prompt.endswith(json.dumps(schema, ensure_ascii=False, sort_keys=True))
+
+
+@pytest.mark.parametrize("schema", [{"type": ["array", "object"]}, {"items": {}}])
+def test_ambiguous_contract_keeps_both_root_shapes(schema) -> None:
+    prompt = _prompt_for(output_type="json", output_contract=schema, prompt="")
+    assert "object or array" in prompt
+
+
 def test_json_output_prompt_with_schema_matches_current_instructions() -> None:
     schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
     schema_json = json.dumps(schema, ensure_ascii=False, sort_keys=True)
@@ -104,7 +124,7 @@ def test_json_output_prompt_with_schema_matches_current_instructions() -> None:
             "",
             "Return ONLY valid JSON.",
             "Do not include markdown code fences, commentary, or any surrounding text.",
-            "The top-level JSON value must be an object or array.",
+            "The top-level JSON value must be an object.",
             "Follow this JSON Schema exactly:",
             schema_json,
         ]
@@ -159,7 +179,7 @@ def test_document_output_prompt_with_schema_matches_current_instructions(
             f"The system will validate your JSON and render it into a {artifact_name} file after you respond.",
             "Return ONLY valid JSON.",
             "Do not include markdown code fences, commentary, or any surrounding text.",
-            "The top-level JSON value must be an object or array.",
+            "The top-level JSON value must be an object.",
             "Use plain text for JSON string values; do not include Markdown formatting markers inside strings.",
             "Follow this JSON Schema exactly:",
             schema_json,

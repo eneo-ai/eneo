@@ -85,6 +85,7 @@ from eneo.flows.runtime.step_execution_runtime import (
     json_mode_cache_key,
     prepare_step_execution,
     preview_step_execution_context,
+    resolve_json_response_format_plan,
 )
 from eneo.flows.runtime.step_failure_evidence import (
     failure_evidence,
@@ -3043,7 +3044,8 @@ async def test_complete_step_execution_does_not_force_json_object_for_array_docu
             },
         },
     )
-    original_kwargs = MagicMock(name="original_kwargs")
+    # This case has no stored format. A mock attribute otherwise simulates one.
+    original_kwargs = MagicMock(name="original_kwargs", response_format=None)
     assistant = MagicMock()
     assistant.get_prompt_text.return_value = ""
     assistant.completion_model_kwargs = original_kwargs
@@ -3889,6 +3891,67 @@ def test_build_output_payload_merges_output_payload_extensions():
         "rendered_docx_text_raw": "raw docx text",
         "summary_mode": "resolved_bindings",
     }
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"type": "json_object"},
+        {
+            "type": "json_schema",
+            "json_schema": {"name": "old", "schema": {"type": "object"}},
+        },
+    ],
+)
+def test_array_contract_never_inherits_a_stored_object_mode(monkeypatch, stored):
+    monkeypatch.setattr(
+        "eneo.flows.runtime.step_execution_runtime.detect_native_json_output_support",
+        lambda assistant: True,
+    )
+    assistant = MagicMock()
+    assistant.completion_model = None
+    assistant.completion_model_kwargs = ModelKwargs(response_format=stored)
+    plan = resolve_json_response_format_plan(
+        step=_step(
+            output_type="json",
+            output_contract={"type": "array", "items": {"type": "string"}},
+        ),
+        assistant=assistant,
+        state=_state(),
+    )
+    assert plan.response_format is None
+    assert plan.strip_stored_response_format
+    assert not plan.fallback_call_possible
+    text_plan = resolve_json_response_format_plan(
+        step=_step(output_type="text"), assistant=assistant, state=_state()
+    )
+    assert not text_plan.strip_stored_response_format
+
+
+@pytest.mark.parametrize(
+    "support, strip", [(None, False), (True, False), (False, True)]
+)
+def test_matching_saved_schema_survives_unless_unsupported(monkeypatch, support, strip):
+    monkeypatch.setattr(
+        "eneo.flows.runtime.step_execution_runtime.detect_native_json_output_support",
+        lambda assistant: support,
+    )
+    contract = {"type": "array", "items": {"type": "string"}}
+    assistant = MagicMock()
+    assistant.completion_model = None
+    assistant.completion_model_kwargs = ModelKwargs(
+        response_format={
+            "type": "json_schema",
+            "json_schema": {"name": "same", "schema": contract},
+        },
+    )
+    plan = resolve_json_response_format_plan(
+        step=_step(output_type="json", output_contract=contract),
+        assistant=assistant,
+        state=_state(),
+    )
+    assert plan.response_format is None
+    assert plan.strip_stored_response_format is strip
 
 
 def test_json_mode_cache_key_uses_provider_name_and_id():
