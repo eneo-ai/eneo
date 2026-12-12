@@ -15,6 +15,7 @@ import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
 import { flowKeys, type FlowPublic } from "./flows-api";
 import messages from "@/lib/i18n/messages/sv.json";
 import { FlowPage } from "./flow-page";
+import { FlowChangeCard } from "./chat/flow-change-card";
 
 /**
  * A narrow window on a computer. A phone (narrow and touched) gets the lean page, tested in
@@ -36,6 +37,7 @@ const state = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   flow: null as unknown,
   chat: null as unknown,
+  chatBody: null as React.ReactNode,
   editor: null as unknown,
   publish: null as unknown,
   runs: null as unknown,
@@ -167,6 +169,7 @@ vi.mock("@/features/chat/chat-view", async () => {
           <button type="button" onClick={onAnswerFinished}>
             Svar klart
           </button>
+          {state.chatBody}
           {footerActions}
           <p>{placeholder}</p>
         </div>
@@ -396,6 +399,7 @@ beforeEach(() => {
   state.suggestions = suggestions(4, []);
   state.runs = ok({ count: 1, items: [RUN], has_more: false });
   state.inserted = [];
+  state.chatBody = null;
   state.dirty = false;
   // Without edit access the chat is not offered; most tests are about the definition.
   state.chat = refused(403, { code: "insufficient_space_permission", message: "No." });
@@ -1232,6 +1236,52 @@ describe("FlowPage", () => {
     expect(screen.getByRole("tab", { name: "Definition", selected: true })).toBeTruthy();
     expect(definition.className).not.toContain("max-lg:hidden");
   });
+
+  it.each([
+    { narrow: true, search: "" },
+    { narrow: true, search: "?tab=runs" },
+    { narrow: false, search: "?tab=runs" }
+  ])(
+    "reveals the requested step from chat (narrow=$narrow, search=$search)",
+    async ({ narrow, search }) => {
+      if (narrow) setViewport(NARROW_WINDOW);
+      setRoute(`/${search}`);
+      window.history.replaceState(null, "", `/${search}`);
+      state.chat = ok({ ...CHAT, editing: true });
+      state.chatBody = (
+        <FlowChangeCard
+          steps={[
+            {
+              stepId: "step-2",
+              stepOrder: 2,
+              name: "Skriv svar",
+              fields: [{ field: "assistant.prompt", before: "Kort", after: "Utförlig" }]
+            }
+          ]}
+        />
+      );
+      renderPage();
+      const showChat = () =>
+        fireEvent.click(screen.getByRole("tab", { name: messages.flows_view_chat }));
+      if (narrow) showChat();
+      fireEvent.click(await screen.findByRole("button", { name: "Visa steget" }));
+      expect(await screen.findByText("Redigerar step-2")).toBeTruthy();
+      expect(window.location.search).toBe("?step=step-2");
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Fältet prompt" }))
+      );
+      if (!narrow) return;
+      const definition = () => screen.getByRole("tab", { name: "Definition", selected: true });
+      expect(definition()).toBeTruthy();
+
+      window.history.back();
+      await waitFor(() => expect(window.location.search).toBe(search));
+      showChat();
+      window.history.forward();
+      expect(await screen.findByText("Redigerar step-2")).toBeTruthy();
+      expect(definition()).toBeTruthy();
+    }
+  );
 
   it("hands a suggestion to the chat, bringing the chat into view on a phone, unsent", async () => {
     state.chat = ok({ ...CHAT, editing: false });

@@ -142,11 +142,13 @@ function hasRunsQueryOptions(flowId: string) {
   });
 }
 
-/** The page's address with ?step= set to `stepId`, or without it; other parameters stay. */
+/** A step belongs to the definition, even when opened from the chat beside the runs. */
 function stepUrl(stepId: string | null): URL {
   const url = new URL(window.location.href);
-  if (stepId) url.searchParams.set("step", stepId);
-  else url.searchParams.delete("step");
+  if (stepId) {
+    url.searchParams.set("step", stepId);
+    url.searchParams.delete("tab");
+  } else url.searchParams.delete("step");
   return url;
 }
 
@@ -213,7 +215,12 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   const editorRef = useRef<HTMLElement>(null);
   const noticeKey = useRef(0);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [view, setView] = useState<View>("definition");
+  // A narrow chat covers only the location where it was selected. The router
+  // keeps this object until a query change commits, including Back/Forward.
+  // A cancelled visit leaves both the chat and the current step in place.
+  const searchParams = useSearchParams();
+  const [chatAt, setChatAt] = useState<typeof searchParams | null>(null);
+  const view: View = chatAt === searchParams ? "chat" : "definition";
   // From lg the chat sits beside the definition with a handle between them;
   // below that the tabs toggle the two. The row is the basis of the chat's
   // share only while it is beside: a phone-wide row would clamp the
@@ -268,7 +275,6 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   const [draftProblems, setDraftProblems] = useState<number | null>(null);
   // The chat's composer while it is on screen (the chat panel reports it).
   const [chatComposer, setChatComposer] = useState<ComposerInsert | null>(null);
-  const searchParams = useSearchParams();
   // The open step lives in ?step=, so a refresh or a shared link opens it
   // again (an id the flow does not have shows the list).
   const search = parseFlowSearch({ step: searchParams.get("step"), tab: searchParams.get("tab") });
@@ -276,7 +282,10 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   const tab: PageTab = canViewRuns && search.tab === "runs" ? "runs" : "definition";
   // The field the editor moves focus to: a step opened to connect a service,
   // or the field a refusal names (again, while that step is open).
-  const [anchorRequest, setAnchorRequest] = useState<{ anchor: FieldAnchor } | null>(null);
+  const [anchorRequest, setAnchorRequest] = useState<{
+    stepId: string;
+    anchor: FieldAnchor;
+  } | null>(null);
   const tabsId = useId();
   const tabId = (id: NarrowTab) => `${tabsId}-tab-${id}`;
   const panelId = `${tabsId}-panel`;
@@ -293,17 +302,17 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   /** Below lg the chat is a tab of its own: picking another shows the definition's side. */
   function selectNarrowTab(next: NarrowTab) {
     if (next === "chat") {
-      setView("chat");
+      setChatAt(searchParams);
       return;
     }
-    setView("definition");
+    setChatAt(null);
     if (next !== tab) selectTab(next);
   }
 
   /** Brings the settings up, from the runs or the chat too, at `focus` when given. */
   function openSettings(focus?: SettingsRequest["focus"]) {
     if (tab === "runs") selectTab("definition");
-    if (!beside) setView("definition");
+    if (!beside) setChatAt(null);
     setSettingsRequest((last) => ({ nonce: (last?.nonce ?? 0) + 1, focus }));
   }
 
@@ -334,7 +343,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   const composer = useMemo<ComposerInsert | null>(() => {
     if (!chatComposer) return null;
     const showChat = () => {
-      if (!beside) flushSync(() => setView("chat"));
+      if (!beside) flushSync(() => setChatAt(searchParams));
     };
     return {
       insertText: (text) => {
@@ -346,10 +355,10 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
         chatComposer.insertToken(token);
       }
     };
-  }, [beside, chatComposer]);
+  }, [beside, chatComposer, searchParams]);
   const showStep = useCallback(
     (stepId: string) => {
-      if (!beside) flushSync(() => setView("definition"));
+      if (!beside) flushSync(() => setChatAt(null));
       return showStepCard(stepId);
     },
     [beside]
@@ -660,7 +669,11 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
    */
   function openStep(step: Pick<FlowStep, "id">, anchor: FieldAnchor | null = null) {
     if (!step.id) return;
-    setAnchorRequest(anchor ? { anchor } : null);
+    setAnchorRequest(anchor ? { stepId: step.id, anchor } : null);
+    if (step.id === openStepId && tab === "definition") {
+      if (!beside) setChatAt(null);
+      return;
+    }
     pushUrl(stepUrl(step.id), {
       state: { flowStepDepth: (readUrlState().flowStepDepth ?? 0) + 1 }
     });
@@ -996,7 +1009,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
                   <Button
                     label={t("flows_notice_go_to_field")}
                     size="sm"
-                    onClick={() => notice.anchor && setAnchorRequest({ anchor: notice.anchor })}
+                    onClick={() => notice.step && openStep(notice.step, notice.anchor)}
                   />
                 ) : undefined
               }
@@ -1106,7 +1119,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
                   <FlowStepEditor
                     flow={flow}
                     stepId={openedStep.id}
-                    anchorRequest={anchorRequest}
+                    anchorRequest={anchorRequest?.stepId === openStepId ? anchorRequest : null}
                     readOnly={!canEdit}
                     onAskChat={askChat}
                     suggestionFix={suggestionFix}

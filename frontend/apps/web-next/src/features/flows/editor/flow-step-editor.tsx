@@ -172,10 +172,10 @@ export function FlowStepEditor({ navigation, ...props }: EditorProps): React.JSX
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The way back, the step menu and the neighbouring steps: a bar that
-          stays put above the step (the step scrolls under it on a phone). */}
+          stays put unless both bars would cover the fields at high zoom. */}
       <nav
         aria-label={t("flow_step_editor_navigation")}
-        className="bg-ax-surface border-ax-border z-10 flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 max-lg:sticky max-lg:top-0"
+        className="bg-ax-surface border-ax-border max-lg:short:static z-10 flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 max-lg:sticky max-lg:top-0"
       >
         <Button
           label={t("flow_step_editor_all_steps")}
@@ -982,7 +982,8 @@ function StepEditorSession({
   return (
     <section aria-labelledby={headingId} className="flex min-h-0 flex-1 flex-col">
       {/* The step scrolls on its own between the bar above and the save bar
-          below from lg; on a phone the page scrolls and both bars stick. */}
+          below from lg. On narrow screens the page scrolls, including its
+          bars when the viewport is too short to fit a field between them. */}
       <form
         id={formId}
         noValidate
@@ -1238,7 +1239,7 @@ function StepEditorSession({
           steget" stands out only while there is something to save. */}
       <div
         data-clear-of-toasts
-        className="bg-ax-sunken border-ax-border-strong z-10 flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-t px-6 py-3 max-lg:sticky max-lg:bottom-0"
+        className="bg-ax-sunken border-ax-border-strong max-lg:short:static z-10 flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-t px-6 py-3 max-lg:sticky max-lg:bottom-0"
       >
         <div className="flex min-w-0 flex-1 basis-48 items-center gap-2 text-sm">
           {save.isPending ? (
