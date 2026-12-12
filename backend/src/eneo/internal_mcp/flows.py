@@ -211,6 +211,11 @@ def _serialized(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
+def _page_json(page: dict[str, Any]) -> str:
+    """Measure and send the same compact envelope, without coercing metadata."""
+    return json.dumps(page, ensure_ascii=False, separators=(",", ":"))
+
+
 def page_result(
     value: Any,
     *,
@@ -236,13 +241,11 @@ def page_result(
         "next_offset": end if end < len(serialized) else None,
         "content": serialized[offset:end],
     }
+    cap = default_page_cap()
+    text = _page_json(page)
     # Definition pages may be joined across fresh reads. A version
     # alone misses changes in derived values (e.g. the available templates).
-    if bind_pages and (
-        offset
-        or end < len(serialized)
-        or len(json.dumps(page, ensure_ascii=False)) > default_page_cap()
-    ):
+    if bind_pages and (offset or end < len(serialized) or len(text) > cap):
         fingerprint = hashlib.sha256(
             f"{flow_id}:{revision}:{serialized}".encode()
         ).hexdigest()[:16]
@@ -251,13 +254,13 @@ def page_result(
                 "Missing or stale continuation. Discard earlier pages and restart the read at offset 0."
             )
         page["continuation"] = fingerprint
-    while (
-        len(json.dumps(page, ensure_ascii=False)) > default_page_cap() and end > offset
-    ):
+        text = _page_json(page)
+    while len(text) > cap and end > offset:
         end = offset + (end - offset) // 2
         page.update(content=serialized[offset:end], next_offset=end)
+        text = _page_json(page)
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(page, ensure_ascii=False))],
+        content=[TextContent(type="text", text=text)],
         structuredContent={"flow_id": str(flow_id), "draft_revision": revision},
     )
 
@@ -559,9 +562,7 @@ def _with_introduced(
     ]
     page["introduced_suggestions"] = introduced[:MAX_REPORTED_INTRODUCED]
     page["suggestion_count"] = len(suggestions)
-    result.content = [
-        TextContent(type="text", text=json.dumps(page, ensure_ascii=False))
-    ]
+    result.content = [TextContent(type="text", text=_page_json(page))]
     return result
 
 
@@ -634,9 +635,7 @@ async def _with_publish_blockers(
     else:
         page["publish_blockers"] = blockers[:MAX_REPORTED_PUBLISH_BLOCKERS]
         page["publish_blocker_count"] = len(blockers)
-    result.content = [
-        TextContent(type="text", text=json.dumps(page, ensure_ascii=False))
-    ]
+    result.content = [TextContent(type="text", text=_page_json(page))]
     return result
 
 
@@ -661,7 +660,7 @@ def _within_page_cap(result: CallToolResult) -> CallToolResult:
     cap = default_page_cap()
 
     def over() -> bool:
-        return len(json.dumps(page, ensure_ascii=False)) > cap
+        return len(_page_json(page)) > cap
 
     def describe_blockers() -> None:
         listed = page.get("publish_blockers")
@@ -682,9 +681,7 @@ def _within_page_cap(result: CallToolResult) -> CallToolResult:
         describe_blockers()
     if over():
         page.pop("publish_blockers_note", None)
-    result.content = [
-        TextContent(type="text", text=json.dumps(page, ensure_ascii=False))
-    ]
+    result.content = [TextContent(type="text", text=_page_json(page))]
     return result
 
 

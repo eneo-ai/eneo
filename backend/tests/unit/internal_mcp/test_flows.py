@@ -17,9 +17,17 @@ from eneo.main.exceptions import (
 )
 
 
+def _compact_page(text: str):
+    # The cap applies to the actual tool response, including any truncation note.
+    assert len(text) <= flows.default_page_cap()
+    page = json.loads(text)
+    assert text == json.dumps(page, ensure_ascii=False, separators=(",", ":"))
+    return page
+
+
 def test_large_read_has_explicit_continuation_and_no_false_complete_claim(monkeypatch):
     monkeypatch.setattr(flows, "default_page_cap", lambda: 1600)
-    value = {"prompt": '😀"\n' * 4000}
+    value = {"prompt": "Översätt: " + '😀"\n' * 4000}
     serialized = json.dumps(
         value, ensure_ascii=False, default=str, separators=(",", ":")
     )
@@ -27,8 +35,7 @@ def test_large_read_has_explicit_continuation_and_no_false_complete_claim(monkey
     offset = 0
     while True:
         result = flows.page_result(value, flow_id=uuid4(), offset=offset, revision=3)
-        assert len(result.content[0].text) <= 1600
-        page = json.loads(result.content[0].text)
+        page = _compact_page(result.content[0].text)
         assert page["offset"] == offset and page["total_chars"] == len(serialized)
         collected += page["content"]
         if page["next_offset"] is None:
@@ -827,7 +834,7 @@ async def _update_step():
         changes={"user_description": "Steg 2"},
     )
     assert result.isError is not True
-    return json.loads(result.content[0].text)
+    return _compact_page(result.content[0].text)
 
 
 async def test_a_change_that_adds_a_duplicate_read_reports_it(monkeypatch):
@@ -1105,8 +1112,6 @@ async def test_a_full_page_says_its_publish_blockers_are_cut(monkeypatch, cap):
     assert len(page["publish_blockers"]) < page["publish_blocker_count"] == 3
     assert page["publish_blockers_complete"] is False
     assert 'read_flow section "blockers"' in page["publish_blockers_note"]
-    # The note is part of the page it fits in.
-    assert len(json.dumps(page, ensure_ascii=False)) <= cap
 
 
 @pytest.mark.parametrize(
@@ -1130,7 +1135,6 @@ async def test_a_crowded_change_result_stays_within_its_page(
     page = await _update_step()
 
     # The optional lists and the note give way; the counters and the flag stay.
-    assert len(json.dumps(page, ensure_ascii=False)) <= cap
     assert page["suggestion_count"] >= 1
     if isinstance(blockers, Exception):
         assert page["publish_blockers"] is page["publish_blocker_count"] is None
