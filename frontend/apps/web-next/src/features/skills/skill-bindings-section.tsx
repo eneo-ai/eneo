@@ -764,6 +764,7 @@ export function SkillBindingsEditor({
               organizationSpace ? { type: "organization" } : { type: "space", spaceId }
             )}
             referencePickerInline
+            footerInPlace
           />
         </DialogContent>
       </Dialog>

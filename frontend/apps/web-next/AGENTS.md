@@ -482,6 +482,12 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
   it, outside Konto, the full-screen editors, the chat's column and a
   document's prose); a form or reading page may cap itself narrower
   (`max-w-4xl`) and so starts on the same edge. Konto keeps its own frame.
+- Unsaved changes and their Save on a page: `PageSaveBar`
+  (`src/components/composites/page-save-bar.tsx`). It sticks to the bottom of
+  `main#main-content` across the panel's whole width, with its content in the
+  shared column; don't build a sticky footer or a floating card in the page's
+  own column. In a dialog pass `inPlace`. A submit button in it names its
+  form (`form`), because the bar renders outside the form.
 
 ## Tables
 
