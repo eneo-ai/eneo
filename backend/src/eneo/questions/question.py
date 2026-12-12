@@ -35,6 +35,7 @@ from eneo.skills.domain.skill import (
     SkillActivationEvidence,
     SkillExecutionReference,
 )
+from eneo.widgets.domain.specialist_answer import WidgetSpecialistAnswer
 
 
 # SubModels
@@ -352,6 +353,9 @@ class QuestionAdd(QuestionBase):
 
 
 class Question(QuestionAdd, InDB):
+    widget_specialist_answers: list[WidgetSpecialistAnswer] = Field(
+        default_factory=list[WidgetSpecialistAnswer]
+    )
     logging_details: Optional[LoggingDetailsInDB] = None  # pyright: ignore[reportIncompatibleVariableOverride]  # Pydantic narrows type from LoggingDetails to LoggingDetailsInDB
     info_blobs: list[InfoBlobInDB] = []
     session_id: Optional[UUID] = None
@@ -403,6 +407,9 @@ class Question(QuestionAdd, InDB):
 
 
 class Message(QuestionBase, InDB):
+    widget_specialist_answers: list[WidgetSpecialistAnswer] = Field(
+        default_factory=list[WidgetSpecialistAnswer]
+    )
     id: Optional[UUID] = None  # pyright: ignore[reportIncompatibleVariableOverride]  # Pydantic allows None override of required UUID in InDB
     completion_model: Optional[CompletionModel] = None
     references: list[InfoBlobPublicNoText]

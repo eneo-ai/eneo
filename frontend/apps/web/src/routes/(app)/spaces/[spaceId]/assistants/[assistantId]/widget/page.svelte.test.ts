@@ -99,6 +99,22 @@ function deferred<T>() {
 }
 
 describe("assistant widget page", () => {
+  test("a space editor can pause an active widget with an unreadable specialist", async () => {
+    const active: Widget = {
+      ...widget,
+      status: "active",
+      activation_blockers: ["package_unavailable"]
+    };
+    const pause = vi.fn().mockResolvedValue({ ...active, status: "paused" });
+    const data = routeData("a1", active, { pause });
+    render(WidgetPage, { data: { ...data, isAdmin: false } });
+    click(page.getByRole("button", { name: "widget_admin_pause", exact: true }));
+    await expect
+      .element(page.getByText("widget_admin_status_paused", { exact: true }))
+      .toBeVisible();
+    expect(pause).toHaveBeenCalledWith({ id: active.id });
+  });
+
   test("revalidating the same assistant preserves its unsaved creation name", async () => {
     const data = routeData("a1", null, {});
     const screen = render(WidgetPage, { data });

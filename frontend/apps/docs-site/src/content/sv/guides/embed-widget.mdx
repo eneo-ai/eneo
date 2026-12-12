@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@da7b3998ec38
+translationSource: guides/embed-widget.mdx@c68fbbfd2422
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -68,9 +68,15 @@ bilaga med _Öppna med verktyg_ ges i stället till modellen som text, som vilke
 annan bilaga som helst. Ryms assistentens bilagor då inte i modellens
 kontextfönster avvisas besökarnas frågor och servern loggar en varning; se till
 att bilagorna ryms eller välj en modell med större fönster.
-Specialister konsulteras inte heller: i en widget svarar assistenten själv, och
-servern loggar att specialisterna hoppades över.
 Publicera bara kunskap och verktyg som är lämpliga för anonyma besökare.
+
+**Specialister.** Vid aktivering får widgeten använda assistentens kopplade, publicerade specialister. Om huvudassistenten är inställd på att rådfråga specialister kräver aktiveringen minst en tillgänglig publicerad specialist. En specialist vars bilagor överskrider modellens inmatningsgräns för besökare är otillgänglig. Widgeten kan ändå aktiveras om en annan publicerad specialist kan svara. Om en kopplad specialist är ett utkast visar dess kunskapssamling en publiceringsvarning även när de publicerade specialisterna är otillgängliga. Även en förhandsvisning använder publicerade specialister. Publicering och bortkoppling gäller från nästa konsultation, även i en öppen chatt. En äldre aktiv widget använder huvudassistenten ensam tills en administratör pausar och aktiverar den igen. Att skapa och aktivera en widget följer de befintliga widgetbehörigheterna.
+
+I assistenten och samlingen kan redaktörer se om en aktiv widget kan använda innehållet, om konfigurationen hindrar det eller om Eneo saknar underlag för att avgöra det. Om flera specialister använder samma samling räcker det att en av dem är tillgänglig. När en redaktör rättar specialistens konfiguration uppdateras statusen utan att widgeten behöver aktiveras igen.
+
+**Visa specialistsvar** är avstängt från början. Slå på reglaget om besökaren ska kunna fälla ut specialistens namn och färdiga svar. Ett avbrutet specialistsvar döljs. **Visa källor** styr vilka citerade källor som visas och **Visa verktygsaktivitet** styr om verktygens namn syns i specialistsvaret. Slutsvaret kan bygga på specialistens kunskap i båda lägena. Publiceringsdialogen varnar när en kopplad assistent kan nå anonyma besökare. Widgetredigeraren visar huvudassistentens och de tillgängliga specialisternas externa verktyg och konfigurerade webbsökning.
+
+Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token från huvudassistenten, specialisterna och modellens verktygsrundor. Widgeten reserverar en uppskattad kostnad när frågan kommer in. Dyra eller samtidiga svar kan därför överskrida dagsbudgeten. En widgetfråga som använder orkestrering har också en gemensam gräns (`WIDGET_QUESTION_TOKEN_LIMIT`) på som standard 64 000 token för indata och utdata. Före varje modellanrop reserveras uppmätt indata och begränsat svarsutrymme. En specialist måste lämna en fjärdedel av gränsen till slutsvaret. För ett slutfört anrop används leverantörens tokenstatistik eller en uppskattning utifrån begäran och svaret. Ett avbrutet modellanrop behåller sin reservation. Om orkestreringen avbryts före det första modellanropet används noll token.
 
 <Callout type="warning">
   En ändring av assistentens MCP-servrar eller funktioner ändrar direkt vad en
@@ -207,7 +213,7 @@ och välj att ladda om och kasta osparade ändringar innan du fortsätter. En
 inaktuell sparning kan inte upphäva en paus eller arkivering.
 
 En redaktör kan **pausa** widgeten direkt för alla besökare. **Arkivering**
-kräver administratör och är permanent.
+kräver administratör och är permanent. Redaktören kan öppna widgeten från den delade ytan och pausa den även om en specialistbilaga inte går att läsa. Administratören kan också arkivera widgeten i det läget. Översikten visar vilka paket Eneo inte kunde kontrollera. Vid aktivering kontrolleras paketet igen.
 
 Medan en widget är aktiv är tillåtna webbplatser, integritet, botskydd och
 mallkopplingen organisationsadministratörens beslut: en redaktörs ändring av
@@ -609,7 +615,7 @@ kontaktar bara servrar med aktiverade verktyg.
   inte budgeten.
 - **Budgetavräkning.** Före ett svar reserveras token, och efter svaret ersätts
   reservationen en gång med den uppmätta användningen, inklusive varje omgång
-  verktygsanrop. Ett fel innan strömningen börjar släpper reservationen. Osäker
+  verktygsanrop. Ett fel före det första modellanropet släpper reservationen. Osäker
   användning efter ett avbrott förblir debiterad för dagen. Reservationen är en
   uppskattning för att avgöra om ett anrop kan starta, inte ett hårt tak för
   modellens svar; den faktiska användningen kan bli högre. En widget vars
@@ -638,6 +644,7 @@ backend. Standardvärdena passar de flesta installationer.
 | `WIDGET_CHALLENGE_RATE_LIMIT_PER_MINUTE` | `60`               | Anrop efter utmaningar, och separat efter besökartoken, per widget, IP-adress och minut.                                                                                                                                                                                                                                                                                                     |
 | `WIDGET_RATE_LIMIT_FAIL_OPEN`            | `false`            | Vad som händer när Redis inte svarar: `false` nekar widgettrafik (`503`); `true` hoppar över begränsningarna och kontrollen av återanvända utmaningar, så en löst uppgift kan användas igen under tiden.                                                                                                                                                                                     |
 | `WIDGET_BUDGET_TIMEZONE`                 | `Europe/Stockholm` | Tidszon vars midnatt startar ett nytt budgetdygn.                                                                                                                                                                                                                                                                                                                                            |
+| `WIDGET_QUESTION_TOKEN_LIMIT` | `64000` | Gemensam gräns för indata och utdata per orkestrerad widgetfråga, inklusive specialistkonsultationer. |
 | `WIDGET_BUDGET_RESERVATION_TOKENS`       | `8000`             | Token som reserveras mot den dagliga budgeten före varje svar och avräknas mot den uppmätta användningen efteråt. En uppskattning för att släppa in anrop, inte ett tak för ett svar.                                                                                                                                                                                                        |
 | `WIDGET_RETRIEVAL_CHUNKS`                | `30`               | Antal kunskapsavsnitt som hämtas för varje besökarfråga.                                                                                                                                                                                                                                                                                                                                     |
 

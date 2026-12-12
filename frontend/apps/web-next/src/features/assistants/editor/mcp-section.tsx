@@ -136,6 +136,12 @@ export function McpSection({ assistant }: { assistant: Assistant }) {
           title={t("widget_admin_assistant_notice_title")}
           description={t("widget_admin_assistant_notice_body")}
         />
+      ) : widgetStatus.data?.widget_exposure === "unavailable" ? (
+        <p className="text-ax-text-secondary text-sm">{t("widget_link_unavailable")}</p>
+      ) : widgetStatus.data?.widget_exposure === "unknown" ? (
+        <p className="text-ax-text-secondary text-sm">{t("widget_link_unknown")}</p>
+      ) : widgetStatus.data?.exposed_on_publication ? (
+        <p className="text-ax-text-secondary text-sm">{t("widget_specialist_publish_notice")}</p>
       ) : (
         <p className="text-ax-text-secondary text-sm">
           {widgetStatus.isError && `${t("widget_admin_assistant_status_unknown")} `}

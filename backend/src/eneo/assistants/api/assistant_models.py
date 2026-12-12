@@ -55,6 +55,7 @@ from eneo.skills.domain.skill import MAX_SKILL_ATTACHMENT_LIMIT
 from eneo.skills.presentation.skill_models import AssistantSkillBindingInput
 from eneo.users.user import UserSparse
 from eneo.websites.presentation.website_models import WebsitePublic
+from eneo.widgets.presentation.widget_models import WidgetExposureStatus
 
 
 class AssistantType(str, Enum):
@@ -471,14 +472,8 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
     )
 
 
-class AssistantWidgetStatus(BaseModel):
-    serves_active_widget: bool = Field(
-        description=(
-            "Whether an active web widget publishes this assistant to visitors. "
-            "Visitors get the assistant as configured, so changes to its MCP "
-            "servers and capabilities reach them immediately."
-        )
-    )
+class AssistantWidgetStatus(WidgetExposureStatus):
+    pass
 
 
 class AssistantPublic(InDB, ResourcePermissionsMixin):

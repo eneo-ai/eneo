@@ -216,6 +216,17 @@
 
   <Page.Main>
     <Settings.Page>
+      {#if data.servesActiveWidget}
+        <WidgetPublishedNotice
+          href={hasPermission(data.user)("admin") ? localizeHref("/admin/widgets") : undefined}
+        />
+      {:else if data.exposedOnPublication}
+        <p class="text-secondary text-sm">{m.widget_specialist_publish_notice()}</p>
+      {:else if data.widgetExposure === "unavailable"}
+        <p class="text-secondary text-sm">{m.widget_link_unavailable()}</p>
+      {:else if data.widgetExposure === "unknown"}
+        <p class="text-secondary text-sm">{m.widget_link_unknown()}</p>
+      {/if}
       <Settings.Group title={m.general()}>
         <Settings.Row
           title={m.name()}
@@ -489,17 +500,7 @@
       </Settings.Group>
 
       <Settings.Group title={m.tools()}>
-        {#if data.servesActiveWidget}
-          <WidgetPublishedNotice
-            href={hasPermission(data.user)("widgets")
-              ? localizeHref(
-                  `/spaces/${$currentSpace.routeId}/assistants/${data.assistant.id}/widget`
-                )
-              : hasPermission(data.user)("admin")
-                ? localizeHref("/admin/widgets")
-                : undefined}
-          />
-        {:else}
+        {#if !data.servesActiveWidget && !data.exposedOnPublication && (!data.widgetExposure || data.widgetExposure === "none")}
           <p class="text-secondary text-sm">
             {#if data.servesActiveWidget === null}{m.widget_admin_assistant_status_unknown()}{/if}
             {m.widget_admin_assistant_notice_conditional()}
@@ -648,6 +649,7 @@
           {#if data.assistant.permissions?.includes("publish")}
             <Settings.Row title={m.status()} description={m.publishing_description()}>
               <PublishingSetting
+                resourceKind="assistant"
                 endpoints={data.eneo.assistants}
                 resource={data.assistant}
                 hasUnsavedChanges={$currentChanges.hasUnsavedChanges}

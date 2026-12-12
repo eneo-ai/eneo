@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.widgets.domain.widget import Widget
 
 if TYPE_CHECKING:
@@ -44,6 +45,7 @@ class WidgetVisitorContext(BaseModel):
     # session service keeps placeholders inside the request transaction.
     never_persist: bool = False
     # Request-scoped policy supplied by build_visitor_user, also for previews.
+    allow_specialists: bool = Field(default=False, exclude=True)
     allow_external_tools: bool = Field(default=False, exclude=True)
 
     def reachable_servers(self, servers: Sequence["MCPServer"]) -> list["MCPServer"]:
@@ -84,3 +86,14 @@ class WidgetPrincipal:
     @property
     def tenant_id(self) -> UUID:
         return self.widget.tenant_id
+
+
+# What a widget visitor can run. A visitor is a synthetic principal with no
+# users row. Loopback servers accept its widget-scoped token, but a generated
+# file is owned by a user, so a visitor gets no image generation, no file
+# creation, no charts and no built-in provider, and files other MCP tools
+# return are dropped; file analysis has nothing to read, since visitors
+# cannot attach files. The assistant's knowledge, its own MCP servers and an
+# external web search provider serve visitors as configured. An allowlist, so
+# a new purpose is kept from anonymous visitors until it is admitted here.
+VISITOR_CAPABILITY_PURPOSES: frozenset[CapabilityPurpose] = frozenset({"web_search"})

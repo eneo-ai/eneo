@@ -168,6 +168,8 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
     actor = MagicMock()
     actor.can_edit_assistants = MagicMock(return_value=can_edit)
     actor_manager = MagicMock()
+    actor.can_read_space = MagicMock(return_value=True)
+    space_service.get_actor_for_read = AsyncMock(return_value=actor)
     actor_manager.get_space_actor_from_space = MagicMock(return_value=actor)
     tenant_service = MagicMock()
     # Stands in for the tenants row: the lock reads it and the update writes
@@ -188,6 +190,10 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
     for assistant_id in space.assistant_ids:
         repo.target_spaces.setdefault(assistant_id, space.id)
     return WidgetService(
+        rerank_service=AsyncMock(),
+        assistant_service=SimpleNamespace(
+            widget_prompt_fits=AsyncMock(return_value=True)
+        ),
         user=user,
         repo=repo,
         template_repo=template_repo or _InMemoryTemplateRepo(),
@@ -195,13 +201,24 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
         actor_manager=actor_manager,
         tenant_service=tenant_service,
         icon_repo=icon_repo or _FakeIconRepo(),
-        space_repo=SimpleNamespace(lock=AsyncMock()),
+        space_repo=SimpleNamespace(
+            lock=AsyncMock(),
+            get_widget_package_space=AsyncMock(return_value=space),
+        ),
     )
 
 
 @pytest.fixture
 def assistant():
-    return SimpleNamespace(id=uuid4(), published=True, mcp_servers=[])
+    return SimpleNamespace(
+        id=uuid4(),
+        published=True,
+        orchestrates=False,
+        rerank_model_id=None,
+        enabled_capabilities=[],
+        completion_model=SimpleNamespace(supports_tool_calling=True),
+        mcp_servers=[],
+    )
 
 
 async def test_create_requires_widgets_permission_and_space_edit_rights(assistant):
@@ -432,7 +449,12 @@ async def test_pause_is_allowed_for_editors_and_admins(assistant):
 
     editor_user = _user(Permission.WIDGETS)
     editor_user.tenant_id = admin_user.tenant_id
-    paused = await _service(editor_user, space, repo=repo).pause_widget(view.widget.id)
+    viewer = _service(editor_user, space, repo=repo, can_edit=False)
+    with pytest.raises(UnauthorizedException):
+        await viewer.pause_widget(view.widget.id)
+    editor = _service(editor_user, space, repo=repo)
+    paused = await editor.pause_widget(view.widget.id)
+    editor.space_repo.get_widget_package_space.assert_not_awaited()
     assert paused.widget.status == WidgetStatus.PAUSED
     # 1 from the allowed_origins update, 1 from the pause.
     assert paused.widget.token_generation == 2
@@ -1028,7 +1050,9 @@ async def test_blockers_of_many_widgets_load_each_space_once(assistant):
         second.widget.id: ["allowed_origins_empty", "target_cannot_answer"],
     }
     assert all(detail.external_tools == [] for detail in details.values())
-    editor.space_service.repo.one.assert_awaited_once_with(space.id)
+    editor.space_repo.get_widget_package_space.assert_awaited_once_with(
+        space.id, {assistant.id}, include_specialists=True
+    )
 
 
 # --- MCP servers outside Eneo (security audit M1) -----------------------------
@@ -1066,6 +1090,45 @@ async def _activatable(service, space, assistant):
             revision=view.widget.revision, allowed_origins=["https://www.kommun.se"]
         ),
     )
+
+
+async def test_widget_activation_and_visitor_view_follow_the_available_specialists(
+    assistant,
+):
+    child = SimpleNamespace(
+        id=uuid4(),
+        published=False,
+        completion_model=assistant.completion_model,
+        enabled_capabilities=["web_search"],
+        mcp_servers=[_external_server("Office", ["search"])],
+        rerank_model_id=uuid4(),
+    )
+    assistant.specialist_ids = {child.id}
+    assistant.orchestrates = True
+    space, _ = _space(uuid4(), assistant)
+    space.assistants = [assistant, child]
+    space.enabled_capabilities = ["web_search"]
+    admin = _service(_user(Permission.ADMIN, Permission.WIDGETS), space)
+    view = await _activatable(admin, space, assistant)
+    assert "no_available_specialists" in view.activation_blockers
+    assert not view.external_tools and not view.visitor_capabilities
+    child.published = True
+    admin.rerank_service.selectable.return_value = False
+    with pytest.raises(WidgetServingBlockedError):
+        await admin.activate_widget(view.widget.id)
+    assistant.rerank_model_id = uuid4()
+    admin.rerank_service.selectable.side_effect = (
+        lambda model_id, _: model_id != assistant.rerank_model_id
+    )
+    blocked = await admin.get_widget(view.widget.id)
+    assert blocked.activation_blockers == ["target_cannot_answer"]
+    with pytest.raises(WidgetServingBlockedError):
+        await admin.activate_widget(view.widget.id)
+    assistant.rerank_model_id = None
+    live = await admin.activate_widget(view.widget.id)
+    assert not live.activation_blockers
+    assert [tool.name for tool in live.external_tools] == ["Office"]
+    assert live.visitor_capabilities == ["web_search"]
 
 
 async def test_activation_lists_the_enabled_external_tools(assistant):

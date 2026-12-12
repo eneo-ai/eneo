@@ -40,12 +40,15 @@ from eneo.completion_models.domain.execution_budget import (
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     _acompletion_call as dispatch_completion,
 )
+from eneo.files.file_content_loader import FileContentMissingError
+from eneo.files.file_models import File, FileMetadata, FileType
 from eneo.main.exceptions import (
     BadRequestException,
     SecurityClassificationMismatchException,
     UnauthorizedException,
 )
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
+from eneo.object_content.content import ObjectContentUnavailableError
 from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session_service import SessionService
@@ -464,7 +467,11 @@ async def test_model_limit_prevents_another_outbound_request(
     assert provider.await_count == 1
 
 
-async def test_revoked_parent_receives_no_partial_evidence_after_child_timeout():
+@pytest.mark.parametrize("revoke_child", [True, False])
+@pytest.mark.parametrize("timeout", [True, False])
+async def test_revoked_package_member_cannot_release_specialist_evidence(
+    revoke_child, timeout
+):
     parent, child = uuid4(), uuid4()
     revoked = False
 
@@ -472,10 +479,11 @@ async def test_revoked_parent_receives_no_partial_evidence_after_child_timeout()
         nonlocal revoked
         yield Completion(text="Protected evidence", response_type=ResponseType.TEXT)
         revoked = True
-        raise TimeoutError()
+        if timeout:
+            raise TimeoutError()
 
     async def authorize(assistant_id: UUID) -> None:
-        if assistant_id == parent and revoked:
+        if assistant_id == (child if revoke_child else parent) and revoked:
             raise UnauthorizedException()
 
     runtime = AssistantDelegation(
@@ -627,6 +635,36 @@ async def test_specialist_configuration_is_projected_for_each_reader(turn: TurnF
     assert [link.id for link in edited.specialists] == [hidden.id]
 
 
+async def test_package_preflight_uses_one_space_for_multiple_specialists(
+    turn: TurnFixture,
+):
+    first, second = copy.deepcopy(turn.assistant), copy.deepcopy(turn.assistant)
+    first.id, second.id = uuid4(), uuid4()
+    give_specialists(turn, first, second)
+    prepared = await turn.service._prepare_turn(
+        question="", assistant_id=turn.assistant.id
+    )
+    plan = AssistantDelegationPlan(
+        turn.space.id,
+        turn.assistant.id,
+        tuple(
+            AssistantCandidate(child.id, child.name, "Review")
+            for child in (first, second)
+        ),
+    )
+    resolved = await turn.service._resolve_delegation_candidates(
+        prepared=prepared,
+        plan=plan,
+        disabled_mcp_server_ids=None,
+        disabled_capabilities=None,
+    )
+    assert [candidate.id for candidate in resolved.plan.candidates] == [
+        first.id,
+        second.id,
+    ]
+    assert turn.service.space_repo.get_space_by_assistant.await_count == 1
+
+
 @pytest.mark.parametrize("role", ["viewer", "editor"])
 async def test_normal_package_uses_only_published_specialists(
     turn: TurnFixture, role: str
@@ -742,14 +780,244 @@ async def test_only_editor_can_start_and_continue_a_draft_test(
     turn.history.create_question_placeholder.assert_not_awaited()
 
 
-async def test_a_widget_visitor_is_answered_by_the_assistant_alone(
+def _visit_package(turn: TurnFixture) -> None:
+    from eneo.actors import ActorFactory, ActorManager
+    from eneo.widgets.application.visitor_user import build_visitor_user
+    from eneo.widgets.domain.widget import Widget, WidgetStatus
+
+    widget = Widget.create(
+        tenant_id=turn.user.tenant_id,
+        space_id=turn.space.id,
+        target_id=turn.assistant.id,
+        name="Procurement widget",
+    ).model_copy(
+        update={
+            "id": uuid4(),
+            "status": WidgetStatus.ACTIVE,
+            "specialists_enabled": True,
+        }
+    )
+    visitor = build_visitor_user(widget, uuid4(), turn.user.tenant)
+    turn.service.user = visitor
+    turn.service.actor_manager = ActorManager(user=visitor, factory=ActorFactory())
+    turn.space.members.clear()
+
+
+@pytest.mark.parametrize(
+    "failure", [FileContentMissingError, ObjectContentUnavailableError]
+)
+async def test_widget_checks_actual_inline_content_per_owner_before_history(
+    turn: TurnFixture, failure
+):
+    healthy, damaged = copy.deepcopy(turn.assistant), copy.deepcopy(turn.assistant)
+    healthy.id, damaged.id = uuid4(), uuid4()
+    give_specialists(turn, healthy, damaged)
+    _visit_package(turn)
+    metadata = FileMetadata(
+        id=uuid4(),
+        created_at=turn.session.created_at,
+        updated_at=turn.session.updated_at,
+        name="policy.txt",
+        mimetype="text/plain",
+        file_type=FileType.TEXT,
+        user_id=turn.user.id,
+        tenant_id=turn.user.tenant_id,
+    )
+    damaged.deferred_attachment_metadata = (metadata,)
+    storage = AsyncMock(side_effect=failure("Attachment cannot be read"))
+    turn.service.space_repo.load_assistant_attachments = storage
+    # The administrative projection must distinguish an unreadable file from
+    # a file known to exceed the budget.
+    with pytest.raises(failure):
+        await turn.service.widget_prompt_fits(damaged)
+
+    prepared = await turn.service._prepare_turn(
+        question="", assistant_id=turn.assistant.id
+    )
+    plan = AssistantDelegationPlan(
+        turn.space.id,
+        turn.assistant.id,
+        tuple(
+            AssistantCandidate(child.id, child.name, "Review")
+            for child in (damaged, healthy)
+        ),
+    )
+    resolved = await turn.service._resolve_delegation_candidates(
+        prepared=prepared,
+        plan=plan,
+        disabled_mcp_server_ids=None,
+        disabled_capabilities=None,
+    )
+    assert [candidate.id for candidate in resolved.plan.candidates] == [healthy.id]
+    assert resolved.unavailable_candidates == 1
+    turn.service.space_repo.get_widget_package_space.assert_awaited_once_with(
+        turn.space.id, turn.assistant.id, include_specialists=True
+    )
+
+    turn.assistant.deferred_attachment_metadata = (metadata,)
+    async with turn.service.repo.session.begin():
+        with pytest.raises(failure):
+            await turn.service.ask(question="Policy?", assistant_id=turn.assistant.id)
+    turn.history.create_session_with_question_placeholder.assert_not_awaited()
+
+    storage.side_effect = None
+    content = File(**metadata.model_dump(), text="Policy", size=6, checksum="checksum")
+    storage.return_value = [content]
+    assert await turn.service.widget_prompt_fits(damaged)
+    content.text = " Policy" * 12000
+    assert not await turn.service.widget_prompt_fits(damaged)
+
+
+async def test_hydrating_existing_bindings_preserves_their_modes_after_upload_limits_change(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from eneo.files.file_models import FileWithoutContent
+    from eneo.main.config import get_settings
+
+    file = File(
+        id=uuid4(),
+        created_at=turn.session.created_at,
+        updated_at=turn.session.updated_at,
+        name="policy.txt",
+        mimetype="text/plain",
+        file_type=FileType.TEXT,
+        user_id=turn.user.id,
+        tenant_id=turn.user.tenant_id,
+        text="Policy",
+        size=6,
+        checksum="checksum",
+    )
+    facts = FileWithoutContent(**file.model_dump(exclude={"text"}))
+    turn.assistant.attachments = [facts]
+    turn.assistant.set_attachment_inline_text({facts.id: False})
+    turn.service.space_repo.load_assistant_attachments = AsyncMock(return_value=[file])
+    monkeypatch.setattr(get_settings(), "attachment_max_size_bytes", 1)
+    with pytest.raises(BadRequestException, match="maximum total size"):
+        turn.assistant.attachments = [file]
+
+    hydrated = await turn.service._with_attachment_content(turn.assistant)
+    assert hydrated.attachments == [file]
+    assert hydrated.attachment_inline_text == {file.id: False}
+    assert turn.assistant.attachments == [facts]
+    with pytest.raises(ValueError, match="must match"):
+        turn.assistant.with_attachment_content(
+            [file.model_copy(update={"id": uuid4()})]
+        )
+
+
+async def test_widget_counts_inline_document_and_rendered_pages_against_one_window(
+    turn: TurnFixture,
+):
+    from io import BytesIO
+
+    from PIL import Image
+
+    metadata = FileMetadata(
+        id=uuid4(),
+        created_at=turn.session.created_at,
+        updated_at=turn.session.updated_at,
+        name="policy.pdf",
+        mimetype="application/pdf",
+        file_type=FileType.TEXT,
+        user_id=turn.user.id,
+        tenant_id=turn.user.tenant_id,
+    )
+    text = File(**metadata.model_dump(), text="Policy", size=6, checksum="checksum")
+    buffer = BytesIO()
+    Image.new("RGB", (1024, 1024)).save(buffer, format="PNG")
+    blob = buffer.getvalue()
+    page = File(
+        **metadata.model_copy(
+            update={
+                "id": uuid4(),
+                "parent_file_id": text.id,
+                "mimetype": "image/png",
+                "file_type": FileType.IMAGE,
+            }
+        ).model_dump(),
+        blob=blob,
+        size=len(blob),
+        checksum="image",
+    )
+    turn.assistant.deferred_attachment_metadata = (metadata,)
+    turn.service.space_repo.load_assistant_attachments = AsyncMock(return_value=[text])
+    turn.service.file_service.with_derived_images = AsyncMock(return_value=[text, page])
+    model = turn.assistant.completion_model
+    model.max_input_tokens = 2300  # 300 tokens after the normal question reserve
+    assert await turn.service.widget_prompt_fits(turn.assistant)
+    model.vision = True
+    assert not await turn.service.widget_prompt_fits(turn.assistant)
+    model.max_input_tokens = 128000
+    assert await turn.service.widget_prompt_fits(turn.assistant)
+
+
+async def test_widget_uses_the_visitors_active_skill_budget_without_attachments(
+    turn: TurnFixture,
+):
+    from eneo.skills.domain.skill import (
+        ResolvedSkillBinding,
+        SkillActivationMode,
+        SkillBindingSource,
+        SkillRuntimeResolution,
+    )
+
+    _visit_package(turn)
+    turn.assistant.completion_model.max_input_tokens = 2300
+    revision = uuid4()
+    skill = ResolvedSkillBinding(
+        skill_id=uuid4(),
+        skill_revision_id=revision,
+        current_revision_id=revision,
+        skill_space_id=turn.space.id,
+        slug="policy",
+        revision_number=1,
+        current_revision_number=1,
+        display_name="Policy",
+        description="Apply the policy",
+        instructions=" Apply the policy." * 1000,
+        content_digest="a" * 64,
+        position=0,
+        source=SkillBindingSource.SPACE,
+        activation_mode=SkillActivationMode.ALWAYS,
+    )
+    bindings = turn.service.skill_service.resolve_assistant_bindings_for_runtime
+    bindings.return_value = SkillRuntimeResolution(eligible=(skill,), blocked=())
+    assert not await turn.service.widget_prompt_fits(turn.assistant)
+    async with turn.service.repo.session.begin():
+        with pytest.raises(BadRequestException, match="context window"):
+            await turn.service.ask(question="Policy?", assistant_id=turn.assistant.id)
+    turn.history.create_session_with_question_placeholder.assert_not_awaited()
+
+    bindings.return_value = SkillRuntimeResolution(
+        eligible=(dataclasses.replace(skill, instructions="Follow the policy."),),
+        blocked=(),
+    )
+    assert await turn.service.widget_prompt_fits(turn.assistant)
+    await turn.service._prepare_turn(question="Policy?", assistant_id=turn.assistant.id)
+
+
+async def test_widget_loses_its_last_published_specialist_before_persisting_a_question(
+    turn: TurnFixture,
+):
+    child = copy.deepcopy(turn.assistant)
+    child.id = uuid4()
+    give_specialists(turn, child)
+    child.published = False
+    _visit_package(turn)
+    async with turn.service.repo.session.begin():
+        with pytest.raises(BadRequestException) as unavailable:
+            await turn.service.ask(question="Policy?", assistant_id=turn.assistant.id)
+    assert unavailable.value.code == "no_available_specialists"
+    turn.history.create_session_with_question_placeholder.assert_not_awaited()
+
+
+async def test_a_widget_without_package_activation_is_answered_by_its_target_alone(
     turn: TurnFixture,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Each consultation is authorized against the asker's user row, which a
-    widget visitor does not have; the widget's assistant answers without its
-    specialists instead of failing."""
+    """Previously approved widgets keep their original deployment scope."""
     from eneo.actors import ActorFactory, ActorManager
     from eneo.widgets.application.visitor_user import build_visitor_user
     from eneo.widgets.domain.widget import Widget
@@ -808,6 +1076,52 @@ async def test_a_widget_visitor_is_answered_by_the_assistant_alone(
         getattr(skipped, "assistant_id"),
         getattr(skipped, "specialist_count"),
     ) == (str(widget.id), str(turn.assistant.id), 1)
+
+
+async def test_closing_after_injected_sources_releases_the_unread_specialist_stream(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    async with turn.service.repo.session.begin():
+        prepared = await turn.service._prepare_turn(
+            question="Test", assistant_id=turn.assistant.id
+        )
+        runtime = await turn.service._create_delegation(
+            plan=plan,
+            prepared=prepared,
+            session=turn.session,
+            version=2,
+            require_tool_approval=False,
+            disabled_mcp_server_ids=None,
+            disabled_capabilities=None,
+        )
+
+    source_id = uuid4()
+    public_url = "https://example.org/hours"
+    provider = AsyncMock()
+    source = SimpleNamespace(id=source_id, title="Hours", url=public_url)
+    chunk = SimpleNamespace(info_blob_id=source_id, text="Open today")
+    monkeypatch.setattr(
+        turn.service,
+        "_execute_turn",
+        AsyncMock(
+            return_value=(
+                SimpleNamespace(completion=provider),
+                SimpleNamespace(chunks=[chunk], info_blobs=[source]),
+            )
+        ),
+    )
+    stream = runtime.execute(
+        ConsultationRequest(assistant_id=specialist.id, question="Hours?")
+    )
+    assert (await anext(stream)).execution_model_id == specialist.completion_model.id
+    evidence = await anext(stream)
+    assert evidence.mcp_tool_references[0].meta["url"] == public_url
+    await stream.aclose()
+    provider.aclose.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -1145,6 +1459,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         version_state="current",
         text=evidence,
         title="IT policy",
+        url="https://example.org/it",
         score=1,
     )
     chunk = InfoBlobChunkInDBWithScore(
@@ -1280,6 +1595,8 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         assert clients[0].disconnect_task is not None
         saved = partial_save.call_args.kwargs["consultations"][0]
         assert saved.status == "cancelled"
+        assert saved.answer == saved.question == ""
+        assert not saved.references and not saved.tool_calls
         assert (saved.input_tokens, saved.output_tokens) == (40, 14)
         assert partial_save.call_args.kwargs["num_tokens_question"] == 20
         assert partial_save.call_args.kwargs["num_tokens_answer"] == 7
@@ -1314,6 +1631,8 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
     assert evidence in saved.answer
     assert len(saved.references) == 1
     assert saved.references[0].content == evidence
+    if knowledge_mode == "inject":
+        assert saved.references[0].meta["url"] == "https://example.org/it"
     skill_step = next(step for step in saved.tool_calls if step.server_name == "skills")
     assert skill_step.upload_free_reference_ids == ()
     knowledge_step = next(
@@ -1997,3 +2316,23 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         await asyncio.sleep(0.2)
     assert "".join(texts) == "One two three."
     turn.history.complete_question_with_answer.assert_awaited_once()
+
+
+async def test_widget_without_orchestration_keeps_its_configured_output_limit(
+    monkeypatch,
+):
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    provider = AsyncMock(return_value=response("Hello"))
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind():
+        await dispatch_completion(
+            model="gpt-4",
+            messages=[{"role": "user", "content": "Hello"}],
+            max_tokens=2000,
+        )
+    assert provider.await_args.kwargs["max_tokens"] == 2000
+    assert tokens.calls == []

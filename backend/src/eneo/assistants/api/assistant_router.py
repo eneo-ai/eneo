@@ -304,11 +304,11 @@ async def get_assistant_widget_status(
     id: UUID,
     container: Annotated[Container, Depends(get_container(with_user=True))],
 ):
-    assistant, _ = await container.assistant_service().get_assistant(id)
+    await container.assistant_service().authorize_assistant_read(id)
+    exposure = await container.widget_service().assistant_exposure(id)
     return AssistantWidgetStatus(
-        serves_active_widget=await container.widget_repo().serves_target(
-            tenant_id=container.user().tenant_id, target_id=assistant.id
-        )
+        widget_exposure=exposure.current,
+        exposed_on_publication=exposure.exposed_on_publication,
     )
 
 

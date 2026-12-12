@@ -20,7 +20,11 @@ from eneo.ai_models.completion_models.completion_model import (
     function_definition_to_tool,
 )
 from eneo.assistants.api.assistant_models import AssistantResponse, KnowledgeMode
-from eneo.assistants.assistant import Assistant, AssistantSpecialist
+from eneo.assistants.assistant import (
+    Assistant,
+    AssistantSpecialist,
+    require_model_supports_files,
+)
 from eneo.assistants.assistant_factory import AssistantFactory
 from eneo.assistants.assistant_repo import (
     AssistantRepository,
@@ -55,7 +59,7 @@ from eneo.files.attachment_budget import (
     assert_prompt_and_files_fit_context,
     attachment_token_ceiling,
 )
-from eneo.files.file_models import File, FileType
+from eneo.files.file_models import File, FileType, FileWithoutContent
 from eneo.files.file_reference import (
     inline_file_text_for_model,
     inlined_attachments,
@@ -114,7 +118,6 @@ from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
 from eneo.mcp_servers.domain.entities.mcp_server import (
-    CAPABILITY_PURPOSES,
     GENERAL_PURPOSE,
     allowed_capability_purposes,
     duplicate_capability_purposes,
@@ -122,6 +125,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     is_bundled_server,
     is_capability_purpose,
 )
+from eneo.object_content.content import ObjectContentError
 from eneo.prompts.api.prompt_models import PromptCreate
 from eneo.prompts.prompt import Prompt
 from eneo.prompts.prompt_service import PromptService
@@ -179,6 +183,14 @@ from eneo.templates.assistant_template.assistant_template_service import (
 from eneo.tokens.token_utils import log_token_count_drift, measure_provider_input_tokens
 from eneo.users.user import UserInDB, UserState
 from eneo.users.user_repo import UsersRepository
+from eneo.widgets.application.widget_authentication_service import (
+    WidgetAuthenticationService,
+)
+from eneo.widgets.application.widget_question_tokens import (
+    current_widget_question_tokens,
+)
+from eneo.widgets.domain.exceptions import WidgetPublicError
+from eneo.widgets.domain.visitor import VISITOR_CAPABILITY_PURPOSES
 from eneo.workflows.step_repo import StepRepository
 
 logger = get_logger(__name__)
@@ -195,18 +207,8 @@ _UNAVAILABLE_CANDIDATE: tuple[type[Exception], ...] = (
     KnowledgeModelUnavailableException,
     SecurityClassificationMismatchException,
     BadRequestException,
+    ObjectContentError,
 )
-
-# What a widget visitor can run. A visitor is a synthetic principal with no
-# users row. Loopback servers accept its widget-scoped token, but a generated
-# file is owned by a user, so a visitor gets no image generation, no file
-# creation, no charts and no built-in provider, and files other MCP tools
-# return are dropped; file analysis has nothing to read, since visitors
-# cannot attach files. The assistant's knowledge, its own MCP servers and an
-# external web search provider serve visitors as configured. An allowlist, so
-# a new purpose is kept from anonymous visitors until it is admitted here.
-VISITOR_CAPABILITY_PURPOSES: frozenset[str] = frozenset({"web_search"})
-assert VISITOR_CAPABILITY_PURPOSES <= frozenset(CAPABILITY_PURPOSES)
 
 _IMAGE_EXTENSIONS = {
     "image/jpeg": "jpeg",
@@ -292,6 +294,7 @@ _ON_DEMAND_CANDIDATE_REJECTION_MESSAGES: dict[
 
 if TYPE_CHECKING:
     from eneo.actors import ActorManager
+    from eneo.actors.actors.space_actor import PublishableResource, SpaceActor
     from eneo.ai_models.completion_models.completion_model import (
         CompletionModel as AICompletionModel,
     )
@@ -369,6 +372,40 @@ class _PreparedAssistantTurn:
     model_route: str
     initial_skill_context_tokens: int
     is_personal_default: bool
+    specialist_of_id: UUID | None = None
+
+    def provider_policy(self) -> tuple[object, ...]:
+        return (
+            self.effective_completion_model.id,
+            self.effective_completion_model.provider_id,
+            self.model_route,
+            self.assistant_to_ask.updated_at,
+            self.prompt_override,
+            self.skill_plan,
+            self.model_kwargs_override,
+            tuple(
+                (
+                    server.id,
+                    server.is_enabled,
+                    server.http_url,
+                    server.http_auth_type,
+                    server.security_classification,
+                    tuple(
+                        (
+                            tool.name,
+                            tool.is_enabled_by_default,
+                            tool.requires_approval,
+                            tool.removed_from_remote,
+                        )
+                        for tool in server.tools
+                    ),
+                )
+                for server in [
+                    *self.mcp_servers_override,
+                    *self.capability_mcp_servers,
+                ]
+            ),
+        )
 
 
 @dataclass(frozen=True)
@@ -376,7 +413,7 @@ class _ResolvedDelegation:
     """The specialists bound for one question and their expected policies."""
 
     plan: AssistantDelegationPlan
-    expected: dict[UUID, _PreparedAssistantTurn]
+    policies: dict[UUID, tuple[object, ...]]
     unavailable_candidates: int
 
 
@@ -544,6 +581,7 @@ class AssistantService:
         api_key_scope_revoker: ApiKeyScopeRevoker | None = None,
         effective_config_service: "EffectiveConfigService | None" = None,
         rerank_service: "RerankService | None" = None,
+        widget_authentication: WidgetAuthenticationService | None = None,
     ):
         super().__init__()
         self.repo = repo
@@ -568,6 +606,7 @@ class AssistantService:
             help_assistant_assignment_history_repo
         )
         self.auth_service = auth_service
+        self.widget_authentication = widget_authentication
         self.skill_service = skill_service
         self.api_key_scope_revoker = api_key_scope_revoker
         self.effective_config_service = effective_config_service
@@ -1799,7 +1838,7 @@ class AssistantService:
         )
         message_files = (
             await self.file_service.with_derived_images(countable)
-            if model.vision
+            if model.vision and countable
             else countable
         )
         assert_prompt_and_files_fit_context(
@@ -1809,11 +1848,57 @@ class AssistantService:
             files=persistent_files + message_files,
         )
 
+    async def _with_attachment_content(self, assistant: Assistant) -> Assistant:
+        deferred = assistant.deferred_attachment_metadata
+        if deferred or any(
+            isinstance(file, FileWithoutContent) for file in assistant.attachments
+        ):
+            files = await self.space_repo.load_assistant_attachments(
+                assistant.id, deferred or assistant.attachments
+            )
+            return assistant.with_attachment_content(files)
+        return assistant
+
+    async def widget_prompt_fits(self, assistant: Assistant) -> bool:
+        """Check persistent files and active Skill instructions as a visitor turn would."""
+        assistant = await self._with_attachment_content(assistant)
+        model = assistant.completion_model
+        if model is None:
+            return False
+        plan = await self._create_skill_turn_plan(
+            assistant=assistant,
+            effective_config=None,
+            space_is_personal=False,
+            model=model,
+        )
+        if not assistant.attachments and not plan.available:
+            return True
+        runtime = plan.to_activation_runtime(
+            selected_model_route=model.get_model_route(),
+            max_input_tokens=model.max_input_tokens,
+            supports_tool_calling=model.supports_tool_calling,
+        )
+        try:
+            await self._inline_attachments_for_visitor(
+                copy.copy(assistant),
+                model,
+                runtime.prompt,
+                validate_persistent_baseline=bool(
+                    plan.active_provenance(runtime.snapshot())
+                ),
+            )
+        except BadRequestException:
+            return False
+        return True
+
     async def _inline_attachments_for_visitor(
         self,
         assistant: "Assistant",
         model: "CompletionModel",
         prompt_text: str,
+        *,
+        files: list[File] | None = None,
+        validate_persistent_baseline: bool = False,
     ) -> None:
         """A visitor never gets the files tool, so an "open with tool"
         attachment would reach the model as a link nothing can open: every
@@ -1824,23 +1909,24 @@ class AssistantService:
         that cannot fit is refused and logged for the administrator. The
         choice is made on the turn's assistant copy and read by every later
         step (fit guard, derived pages, completion input)."""
-        if not assistant.url_only_attachment_ids(model):
+        files = files or []
+        if not assistant.attachments and not validate_persistent_baseline and not files:
             return
         assistant.withhold_file_reader()
-        files = await self._completion_prompt_files_for_model(
-            persistent_attachments=assistant.attachments, completion_model=model
-        )
+        require_model_supports_files(model, assistant.attachments + files)
         try:
-            assert_prompt_and_files_fit_context(
-                max_input_tokens=model.max_input_tokens,
-                model_name=model.name,
+            await self._assert_message_attachments_fit(
+                assistant=assistant,
+                model=model,
                 prompt_text=prompt_text,
                 files=files,
+                validate_persistent_baseline=bool(assistant.attachments)
+                or validate_persistent_baseline,
             )
         except BadRequestException:
             logger.warning(
-                "Widget visitor turn refused: the assistant's attachments marked "
-                "'open with tool' do not fit the model's window once inlined",
+                "Widget visitor turn refused: the prompt and attachments "
+                "do not fit the model's context window",
                 extra={"assistant_id": str(assistant.id)},
             )
             raise
@@ -2520,6 +2606,25 @@ class AssistantService:
             and space.default_assistant is not None
             and assistant.id == space.default_assistant.id
         )
+        self._require_assistant_read(
+            actor, assistant, is_personal_default=is_personal_default
+        )
+
+    async def authorize_assistant_read(self, assistant_id: UUID) -> None:
+        facts, assistant = await self.space_repo.get_assistant_read_facts(assistant_id)
+        self._require_assistant_read(
+            self.actor_manager.get_space_actor(facts),
+            assistant,
+            is_personal_default=facts.is_personal() and assistant.is_default,
+        )
+
+    @staticmethod
+    def _require_assistant_read(
+        actor: "SpaceActor",
+        assistant: "PublishableResource",
+        *,
+        is_personal_default: bool,
+    ) -> None:
         can_read = (
             actor.can_read_default_assistant()
             if is_personal_default
@@ -3571,6 +3676,20 @@ class AssistantService:
                     f"Embedding Model {item.embedding_model.name} is not in space."
                 )
 
+    async def _space_for_turn(
+        self, assistant_id: UUID, tool_assistant_id: UUID | None = None
+    ) -> "Space":
+        widget = self.user.active_widget
+        if widget is not None:
+            return await self.space_repo.get_widget_package_space(
+                widget.space_id,
+                widget.target_id,
+                include_specialists=widget.allow_specialists,
+            )
+        return await self.space_repo.get_space_by_assistant(
+            assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
+        )
+
     async def _prepare_turn(
         self,
         question: str,
@@ -3580,6 +3699,7 @@ class AssistantService:
         disabled_mcp_server_ids: list[UUID] | None = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         specialist_of: AssistantDelegationPlan | None = None,
+        space: "Space | None" = None,
     ) -> _PreparedAssistantTurn:
         """Resolve the ordinary ask policy without creating conversation rows."""
         # PRD §6 "Critical tests #2": defense-in-depth — never run a Help
@@ -3599,9 +3719,8 @@ class AssistantService:
                 history_repo=self.help_assistant_assignment_history_repo,
             )
 
-        space = await self.space_repo.get_space_by_assistant(
-            assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
-        )
+        if space is None:
+            space = await self._space_for_turn(assistant_id, tool_assistant_id)
         active_assistant = space.get_assistant(assistant_id=assistant_id)
         actor = self.actor_manager.get_space_actor_from_space(space=space)
 
@@ -3650,6 +3769,11 @@ class AssistantService:
             assistant_to_ask = tool_assistant
         else:
             assistant_to_ask = active_assistant
+
+        # A package snapshot carries metadata for its siblings' files. Materialize
+        # only this authorized specialist while checking its context window.
+        if specialist_of is not None or self.user.active_widget is not None:
+            assistant_to_ask = await self._with_attachment_content(assistant_to_ask)
 
         cleaned_question = clean_eneo_tag(question)
         files = await self.file_service.get_files_by_ids(file_ids=file_ids or [])
@@ -3827,31 +3951,30 @@ class AssistantService:
                 or not is_builtin_provider(server.http_auth_type)
             ]
 
+        validate_baseline = bool(skill_composition.provenance) or bool(
+            effective_config is not None
+            and (effective_config.models_enforced or effective_config.prompt_enforced)
+        )
         if self.user.active_widget is not None:
             # Use the assistant’s current tools within the organisation’s widget policy.
             mcp_servers_override = self.user.active_widget.reachable_servers(
                 mcp_servers_override
             )
             await self._inline_attachments_for_visitor(
-                assistant_to_ask, effective_completion_model, skill_composition.prompt
+                assistant_to_ask,
+                effective_completion_model,
+                skill_composition.prompt,
+                files=files,
+                validate_persistent_baseline=validate_baseline,
             )
-
-        # This message's own uploads have no save-time fit gate and are inlined
-        # whole, so reject an upload that can't fit before any session/question
-        # row is created — same "fail before persisting" carve-out as governance.
-        await self._assert_message_attachments_fit(
-            assistant=assistant_to_ask,
-            model=effective_completion_model,
-            prompt_text=skill_composition.prompt,
-            files=files,
-            validate_persistent_baseline=bool(skill_composition.provenance)
-            or bool(
-                effective_config is not None
-                and (
-                    effective_config.models_enforced or effective_config.prompt_enforced
-                )
-            ),
-        )
+        else:
+            await self._assert_message_attachments_fit(
+                assistant=assistant_to_ask,
+                model=effective_completion_model,
+                prompt_text=skill_composition.prompt,
+                files=files,
+                validate_persistent_baseline=validate_baseline,
+            )
 
         return _PreparedAssistantTurn(
             active_assistant=active_assistant,
@@ -3871,6 +3994,7 @@ class AssistantService:
             skill_activation=skill_activation,
             model_route=model_route,
             initial_skill_context_tokens=initial_skill_snapshot.measurement.tokens,
+            specialist_of_id=specialist_of.orchestrator_id if specialist_of else None,
             is_personal_default=is_personal_default,
         )
 
@@ -3906,6 +4030,7 @@ class AssistantService:
                     self.user,
                     assistant_id=assistant_to_ask.id,
                     table_tools=table_tools_attached,
+                    widget_orchestrator_id=prepared.specialist_of_id,
                     derived_from=self.user.credential,
                 )
             return scoped_token
@@ -4126,7 +4251,7 @@ class AssistantService:
         ):
             raise BadRequestException("Invalid orchestration configuration.")
 
-        expected: dict[UUID, _PreparedAssistantTurn] = {plan.orchestrator_id: prepared}
+        policies = {plan.orchestrator_id: prepared.provider_policy()}
         candidates: list[AssistantCandidate] = []
         unavailable = 0
         for candidate in plan.candidates:
@@ -4134,6 +4259,7 @@ class AssistantService:
                 child = await self._prepare_turn(
                     question="",
                     assistant_id=candidate.id,
+                    space=prepared.space,
                     specialist_of=plan,
                     disabled_mcp_server_ids=disabled_mcp_server_ids,
                     disabled_capabilities=disabled_capabilities,
@@ -4153,7 +4279,7 @@ class AssistantService:
                 continue
             if child.space.id != plan.space_id:
                 raise UnauthorizedException("Specialist is outside this space.")
-            expected[candidate.id] = child
+            policies[candidate.id] = child.provider_policy()
             candidates.append(candidate)
         if not candidates:
             raise BadRequestException(
@@ -4162,9 +4288,42 @@ class AssistantService:
             )
         return _ResolvedDelegation(
             plan=replace(plan, candidates=tuple(candidates)),
-            expected=expected,
+            policies=policies,
             unavailable_candidates=unavailable,
         )
+
+    async def _authorize_delegation_principal(self, assistant_id: UUID) -> None:
+        if self.user.active_widget is not None:
+            if self.widget_authentication is None:
+                raise UnauthorizedException("Widget authentication is unavailable.")
+            try:
+                visitor = await self.widget_authentication.revalidate_execution_scope(
+                    self.user.active_widget, assistant_id=assistant_id
+                )
+            except WidgetPublicError as exc:
+                raise UnauthorizedException("Widget is no longer available.") from exc
+            if (
+                visitor.active_widget is None
+                or not visitor.active_widget.allow_specialists
+                or visitor.active_widget.allow_external_tools
+                != self.user.active_widget.allow_external_tools
+                or visitor.tenant.security_enabled != self.user.tenant.security_enabled
+            ):
+                raise UnauthorizedException("The widget policy has changed.")
+            return
+        current_user = await UsersRepository(
+            self.repo.session
+        ).get_user_by_id_and_tenant_id(self.user.id, self.user.tenant_id)
+        if (
+            current_user is None
+            or not current_user.is_active
+            or current_user.state != UserState.ACTIVE
+            or current_user.credential_version != self.user.credential_version
+            or current_user.permissions != self.user.permissions
+            or current_user.user_groups_ids != self.user.user_groups_ids
+            or current_user.tenant.security_enabled != self.user.tenant.security_enabled
+        ):
+            raise UnauthorizedException("The user session is no longer eligible.")
 
     async def _create_delegation(
         self,
@@ -4177,6 +4336,7 @@ class AssistantService:
         disabled_mcp_server_ids: list[UUID] | None,
         disabled_capabilities: list[CapabilityPurpose] | None,
         resolved: _ResolvedDelegation | None = None,
+        visitor_retrieval_chunks: int | None = None,
     ) -> AssistantDelegation:
         if resolved is None:
             resolved = await self._resolve_delegation_candidates(
@@ -4186,73 +4346,17 @@ class AssistantService:
                 disabled_capabilities=disabled_capabilities,
             )
         plan = resolved.plan
-        expected = resolved.expected
-
-        def provider_policy(turn: _PreparedAssistantTurn) -> tuple[object, ...]:
-            return (
-                turn.effective_completion_model.id,
-                turn.effective_completion_model.provider_id,
-                turn.model_route,
-                turn.assistant_to_ask.updated_at,
-                turn.prompt_override,
-                turn.skill_plan,
-                turn.model_kwargs_override,
-                tuple(
-                    (
-                        server.id,
-                        server.is_enabled,
-                        server.http_url,
-                        server.http_auth_type,
-                        server.security_classification,
-                        tuple(
-                            (
-                                tool.name,
-                                tool.is_enabled_by_default,
-                                tool.requires_approval,
-                                tool.removed_from_remote,
-                            )
-                            for tool in server.tools
-                        ),
-                    )
-                    for server in [
-                        *turn.mcp_servers_override,
-                        *turn.capability_mcp_servers,
-                    ]
-                ),
-            )
-
-        policies = {
-            assistant_id: provider_policy(turn)
-            for assistant_id, turn in expected.items()
-        }
+        policies = resolved.policies
 
         async def authorize(assistant_id: UUID) -> None:
-            if assistant_id not in expected:
+            if assistant_id not in policies:
                 raise UnauthorizedException("Specialist is unavailable.")
-            # No model or tool request runs inside this transaction. A fresh
-            # transaction also prevents a long-lived ORM snapshot from acting
-            # as an authorization grant for the rest of the run.
-            async with self.repo.session.begin():
-                current_user = await UsersRepository(
-                    self.repo.session
-                ).get_user_by_id_and_tenant_id(self.user.id, self.user.tenant_id)
-                if (
-                    current_user is None
-                    or not current_user.is_active
-                    or current_user.state != UserState.ACTIVE
-                    or current_user.credential_version != self.user.credential_version
-                    or current_user.permissions != self.user.permissions
-                    or current_user.user_groups_ids != self.user.user_groups_ids
-                    or current_user.tenant.security_enabled
-                    != self.user.tenant.security_enabled
-                ):
-                    raise UnauthorizedException(
-                        "The user session is no longer eligible."
-                    )
+            # Widget requests may own an outer transaction for zero retention.
+            db = self.repo.session
+            async with nullcontext() if db.in_transaction() else db.begin():
+                await self._authorize_delegation_principal(assistant_id)
                 try:
-                    current_space = await self.space_repo.get_space_by_assistant(
-                        assistant_id=plan.orchestrator_id
-                    )
+                    current_space = await self._space_for_turn(assistant_id)
                     orchestrator = current_space.get_assistant(plan.orchestrator_id)
                 except NotFoundException as exc:
                     raise UnauthorizedException(
@@ -4284,6 +4388,7 @@ class AssistantService:
                 fresh = await self._prepare_turn(
                     question="",
                     assistant_id=assistant_id,
+                    space=current_space,
                     specialist_of=plan
                     if assistant_id != plan.orchestrator_id
                     else None,
@@ -4293,7 +4398,7 @@ class AssistantService:
                 await self._require_delegation_reranker(fresh)
                 if (
                     fresh.space.id != plan.space_id
-                    or provider_policy(fresh) != policies[assistant_id]
+                    or fresh.provider_policy() != policies[assistant_id]
                 ):
                     raise UnauthorizedException(
                         "Assistant configuration changed; start a new turn."
@@ -4309,7 +4414,8 @@ class AssistantService:
             # The parent owns history and approvals. The specialist receives
             # only its focused question and explicitly delegated attachments.
             child_session = session.model_copy(update={"questions": []})
-            async with self.repo.session.begin():
+            db = self.repo.session
+            async with nullcontext() if db.in_transaction() else db.begin():
                 child = await self._prepare_turn(
                     question=request.question,
                     assistant_id=request.assistant_id,
@@ -4330,51 +4436,56 @@ class AssistantService:
                 child_session,
                 inputs,
                 question_may_contain_uploads=parent_may_contain_uploads,
+                num_chunks_override=visitor_retrieval_chunks,
                 stream=True,
                 version=version,
                 require_tool_approval=require_tool_approval,
             )
-            if knowledge.chunks:
-                references = [
-                    McpToolReference(
-                        id=_injected_blob_reference_id(blob.id),
-                        tool_call_id=None,
-                        mcp_tool_name=None,
-                        uri=f"eneo://info-blob/{blob.id}",
-                        mime_type="text/plain",
-                        content="\n\n".join(
-                            chunk.text
-                            for chunk in knowledge.chunks
-                            if chunk.info_blob_id == blob.id
-                        ),
-                        meta={"title": blob.title, "info_blob_id": str(blob.id)},
-                        order=index,
-                    )
-                    for index, blob in enumerate(knowledge.info_blobs)
-                ]
-                yield Completion(
-                    response_type=ResponseType.TOOL_CALL,
-                    tool_calls_metadata=[
-                        ToolCallMetadata(
-                            server_name="knowledge",
-                            upload_free_reference_ids=tuple(
-                                ref.id for ref in references
-                            ),
-                            tool_name="retrieve",
-                            # The model-written query already lives on the consultation.
-                            # This shareable step contains only configured knowledge.
-                            arguments={"mode": "inject"},
-                            result_status="succeeded",
-                            is_internal=True,
-                            result="\n\n".join(
-                                chunk.text for chunk in knowledge.chunks
-                            ),
-                        )
-                    ],
-                    mcp_tool_references=references,
-                )
             child_stream = cast(AsyncGenerator[Completion, None], result.completion)
             async with aclosing(child_stream):
+                if knowledge.chunks:
+                    references = [
+                        McpToolReference(
+                            id=_injected_blob_reference_id(blob.id),
+                            tool_call_id=None,
+                            mcp_tool_name=None,
+                            uri=f"eneo://info-blob/{blob.id}",
+                            mime_type="text/plain",
+                            content="\n\n".join(
+                                chunk.text
+                                for chunk in knowledge.chunks
+                                if chunk.info_blob_id == blob.id
+                            ),
+                            meta={
+                                "title": blob.title,
+                                "info_blob_id": str(blob.id),
+                                **({"url": blob.url} if blob.url else {}),
+                            },
+                            order=index,
+                        )
+                        for index, blob in enumerate(knowledge.info_blobs)
+                    ]
+                    yield Completion(
+                        response_type=ResponseType.TOOL_CALL,
+                        tool_calls_metadata=[
+                            ToolCallMetadata(
+                                server_name="knowledge",
+                                upload_free_reference_ids=tuple(
+                                    ref.id for ref in references
+                                ),
+                                tool_name="retrieve",
+                                # The model-written query already lives on the consultation.
+                                # This shareable step contains only configured knowledge.
+                                arguments={"mode": "inject"},
+                                result_status="succeeded",
+                                is_internal=True,
+                                result="\n\n".join(
+                                    chunk.text for chunk in knowledge.chunks
+                                ),
+                            )
+                        ],
+                        mcp_tool_references=references,
+                    )
                 async for chunk in child_stream:
                     yield chunk
 
@@ -4407,6 +4518,16 @@ class AssistantService:
         delegation_plan: AssistantDelegationPlan | None = None,
         test_draft_specialists: bool = False,
     ):
+        visitor = self.user.active_widget
+        if visitor is not None and (
+            assistant_id != visitor.target_id
+            or tool_assistant_id is not None
+            or group_chat_id is not None
+            or delegation_plan is not None
+        ):
+            raise UnauthorizedException(
+                "This widget can only ask its target assistant."
+            )
         prepared = await self._prepare_turn(
             question=question,
             assistant_id=assistant_id,
@@ -4457,40 +4578,40 @@ class AssistantService:
                     code="draft_test_requires_orchestration",
                 )
 
-        # An assistant with specialists orchestrates its own answer when its
-        # effective model can call tools; a mention (tool_assistant_id) asks
-        # one assistant directly, as before. A widget visitor has no user row
-        # to authorize each consultation against, so a widget's assistant
-        # answers alone.
+        if (
+            visitor is not None
+            and not visitor.allow_specialists
+            and assistant_to_ask.specialists
+        ):
+            logger.info(
+                "Answered a widget visitor without consulting specialists",
+                extra={
+                    "widget_id": str(visitor.widget_id),
+                    "assistant_id": str(assistant_to_ask.id),
+                    "specialist_count": len(assistant_to_ask.specialists),
+                },
+            )
+        # Existing active widgets gain specialist access at their next activation.
         if (
             delegation_plan is None
             and group_chat_id is None
             and tool_assistant_id is None
             and assistant_to_ask.specialists
             and effective_completion_model.supports_tool_calling
+            and (visitor is None or visitor.allow_specialists)
         ):
-            if self.user.active_widget is not None:
-                logger.info(
-                    "Answered a widget visitor without consulting specialists",
-                    extra={
-                        "widget_id": str(self.user.active_widget.widget_id),
-                        "assistant_id": str(assistant_to_ask.id),
-                        "specialist_count": len(assistant_to_ask.specialists),
-                    },
-                )
-            else:
-                assert prepared.space.id is not None
-                delegation_plan = AssistantDelegationPlan(
-                    space_id=prepared.space.id,
-                    orchestrator_id=assistant_to_ask.id,
-                    include_drafts=test_draft_specialists,
-                    candidates=tuple(
-                        AssistantCandidate(
-                            specialist.id, specialist.name, specialist.description
-                        )
-                        for specialist in assistant_to_ask.specialists
-                    ),
-                )
+            assert prepared.space.id is not None
+            delegation_plan = AssistantDelegationPlan(
+                space_id=prepared.space.id,
+                orchestrator_id=assistant_to_ask.id,
+                include_drafts=test_draft_specialists,
+                candidates=tuple(
+                    AssistantCandidate(
+                        specialist.id, specialist.name, specialist.description
+                    )
+                    for specialist in assistant_to_ask.specialists
+                ),
+            )
         if delegation_plan is not None and self.user.active_api_key is not None:
             raise BadRequestException(
                 "Consulting specialists currently requires an interactive user session.",
@@ -4590,6 +4711,8 @@ class AssistantService:
         await self.session_service.record_stated_context(question_id, stated_context)
 
         if delegation_plan is not None:
+            if (tokens := current_widget_question_tokens()) is not None:
+                tokens.orchestrated = True
             delegation = await self._create_delegation(
                 plan=delegation_plan,
                 prepared=prepared,
@@ -4599,6 +4722,7 @@ class AssistantService:
                 disabled_mcp_server_ids=disabled_mcp_server_ids,
                 disabled_capabilities=disabled_capabilities,
                 resolved=resolved_delegation,
+                visitor_retrieval_chunks=num_chunks_override if visitor else None,
             )
 
             async def orchestrated_answer() -> AsyncGenerator[Completion, None]:

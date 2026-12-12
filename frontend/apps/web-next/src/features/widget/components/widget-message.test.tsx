@@ -64,3 +64,45 @@ describe("WidgetMessage source links", () => {
     }
   });
 });
+
+it.each([
+  [false, false, false],
+  [true, false, false],
+  [true, true, false],
+  [true, false, true]
+])(
+  "respects specialist, source and activity visibility (%s, %s, %s)",
+  (showSpecialists, showSources, showActivity) => {
+    const turn = {
+      ...message([]),
+      widget_specialist_answers: [
+        {
+          ordinal: 1,
+          name: "Biblioteket",
+          answer: "Öppet till fem",
+          sources: [{ title: "Öppettider", url: "https://example.org/tider" }],
+          activity: ["Bibliotekssök"]
+        }
+      ]
+    };
+    renderInApp(
+      <ol>
+        <WidgetMessage
+          message={turn}
+          index={0}
+          isLast
+          isLoading={false}
+          showSpecialists={showSpecialists}
+          showSources={showSources}
+          showActivity={showActivity}
+        />
+      </ol>
+    );
+    const summary = screen.queryByText(/Svar från Biblioteket/);
+    expect(Boolean(summary)).toBe(showSpecialists);
+    if (summary) fireEvent.click(summary);
+    expect(Boolean(screen.queryByText("Öppet till fem"))).toBe(showSpecialists);
+    expect(Boolean(screen.queryByText("Öppettider"))).toBe(showSpecialists && showSources);
+    expect(Boolean(screen.queryByText("Bibliotekssök"))).toBe(showSpecialists && showActivity);
+  }
+);

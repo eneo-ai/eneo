@@ -800,6 +800,7 @@ class Settings(BaseSettings):
     # also skips the ALTCHA replay check, so one solved proof of work can be
     # reused while Redis is down.
     widget_rate_limit_fail_open: bool = False
+    widget_question_token_limit: int = Field(default=64000, ge=4)
     widget_budget_timezone: str = "Europe/Stockholm"
     # Tokens reserved against the daily budget before a widget answer starts;
     # settled to the real usage afterwards. Sized for a RAG prompt plus a

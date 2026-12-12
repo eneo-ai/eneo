@@ -9,6 +9,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import aclosing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -187,8 +188,11 @@ class AssistantDelegation:
     def references_for(self, call_id: str) -> list[McpToolReference]:
         return self._result_references.get(call_id, [])
 
-    def _deny(
-        self, consultation: AssistantConsultation, call_id: str
+    def _withhold(
+        self,
+        consultation: AssistantConsultation,
+        call_id: str,
+        status: Literal["denied", "timeout", "cancelled"] = "denied",
     ) -> AssistantConsultation:
         # Streaming, cancellation recovery and persistence all read the same record.
         denied = AssistantConsultation(
@@ -197,14 +201,14 @@ class AssistantDelegation:
             assistant_id=consultation.assistant_id,
             assistant_name=consultation.assistant_name,
             question="",
-            status="denied",
+            status=status,
             usage=consultation.usage,
             completion_model_id=consultation.completion_model_id,
             input_tokens=consultation.input_tokens,
             output_tokens=consultation.output_tokens,
         )
         self.consultations[consultation.ordinal - 1] = denied
-        self._results[call_id] = json.dumps({"outcome": "denied"})
+        self._results[call_id] = json.dumps({"outcome": status})
         return denied
 
     @staticmethod
@@ -349,6 +353,7 @@ class AssistantDelegation:
                                     # persistence path. The child's completion
                                     # service resumes afterwards and mints its
                                     # same-turn URL from generated_file.
+                                    await self.authorize(request.assistant_id)
                                     chunk.consultation_id = consultation.id
                                     async with self.budget.pause():
                                         yield chunk
@@ -369,6 +374,8 @@ class AssistantDelegation:
                                     self.budget.record_output(chunk.text)
                                     consultation.answer += chunk.text
                                 if self._observe(consultation, chunk, files_by_call):
+                                    # A tool step can already contain specialist evidence.
+                                    await self.authorize(request.assistant_id)
                                     async with self.budget.pause():
                                         yield self._event(consultation)
                         if consultation.status == "running":
@@ -382,14 +389,16 @@ class AssistantDelegation:
                                 else "incomplete"
                             )
             except _ACCESS_DENIED:
-                consultation = self._deny(consultation, call_id)
+                consultation = self._withhold(consultation, call_id)
             except ExecutionLimitReached:
                 consultation.status = "incomplete"
             except TimeoutError:
                 consultation.status = "timeout"
             except (asyncio.CancelledError, GeneratorExit):
-                consultation.status = (
-                    "timeout" if self.budget.remaining_seconds <= 0 else "cancelled"
+                self._withhold(
+                    consultation,
+                    call_id,
+                    "timeout" if self.budget.remaining_seconds <= 0 else "cancelled",
                 )
                 raise
             except Exception:
@@ -407,12 +416,16 @@ class AssistantDelegation:
                     if step.unfinished:
                         step.result_status = "failed"
             try:
-                # One check for every outcome: complete, timed out, exhausted
-                # or failed consultations can all carry partial protected
-                # evidence, and only a still-eligible parent may receive it.
+                # Even an incomplete consultation can carry evidence. Both
+                # ends of the handoff must still be authorized to release it.
+                await self.authorize(request.assistant_id)
                 await self.authorize(self.parent_assistant_id)
             except _ACCESS_DENIED:
-                consultation = self._deny(consultation, call_id)
+                consultation = self._withhold(consultation, call_id)
+            except BaseException:
+                # The handoff itself can be interrupted. Abort persistence reads this same record.
+                self._withhold(consultation, call_id, "cancelled")
+                raise
             if call_id not in self._results:
                 self._results[call_id] = json.dumps(
                     {

@@ -7,8 +7,9 @@ from datetime import date, datetime
 from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.widgets.domain.widget import (
     MAX_DAILY_TOKEN_BUDGET,
     BotProtection,
@@ -22,7 +23,22 @@ from eneo.widgets.domain.widget import (
     WidgetTheme,
 )
 from eneo.widgets.domain.widget import WidgetUpdate as WidgetUpdate
+from eneo.widgets.domain.widget_repo import WidgetExposure
 from eneo.widgets.domain.widget_template import TemplateLockGroup
+
+
+class WidgetExposureStatus(BaseModel):
+    widget_exposure: WidgetExposure = Field(
+        default=WidgetExposure.NONE,
+        description="Current reachability through an active widget, evaluated for the visitor configuration.",
+    )
+
+    exposed_on_publication: bool = Field(json_schema_extra={"readOnly": True})
+
+    @computed_field
+    @property
+    def serves_active_widget(self) -> bool:
+        return self.widget_exposure is WidgetExposure.ACTIVE
 
 
 class WidgetCreate(BaseModel):
@@ -120,12 +136,18 @@ class WidgetPublic(BaseModel):
     bot_protection: BotProtection
     show_sources: bool
     show_tool_activity: bool
+    show_specialist_answers: bool = False
+    specialists_enabled: bool = False
     activation_blockers: list[str] = Field(
         description="Empty when the widget can be activated as configured."
     )
     template: Optional[WidgetTemplateLinkPublic] = Field(
         default=None,
         description="Set when the widget follows a template.",
+    )
+    visitor_capabilities: list[CapabilityPurpose] = Field(
+        default_factory=list[CapabilityPurpose],
+        description="Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.",
     )
     external_tools: list[WidgetExternalToolServerPublic] = Field(
         description="The assistant’s enabled tools on external MCP servers."

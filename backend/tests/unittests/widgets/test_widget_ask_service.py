@@ -196,6 +196,7 @@ def _service(*, ask_result=None, session_questions=0, tokens=(120, 80)):
     audit.log_async = AsyncMock()
     settings = SimpleNamespace(
         widget_budget_reservation_tokens=8_000,
+        widget_question_token_limit=64_000,
         widget_budget_timezone="Europe/Stockholm",
         widget_retrieval_chunks=30,
     )
@@ -510,13 +511,24 @@ async def test_settlement_reads_the_cumulative_tokens_of_every_provider_round():
     session = MagicMock()
     # Three tool rounds billed 4 800 prompt tokens; the last request alone
     # had 1 800.
-    session.execute = AsyncMock(return_value=await row(4_800, 300, 1_800, 120))
-    assert await WidgetAskService._question_tokens(session, uuid4()) == (4_800, 300)
+    session.execute = AsyncMock(
+        return_value=await row(
+            4_800,
+            300,
+            1_800,
+            120,
+            [
+                {"input_tokens": 400, "output_tokens": 10},
+                {"input_tokens": 350, "output_tokens": 20},
+            ],
+        )
+    )
+    assert await WidgetAskService._question_tokens(session, uuid4()) == (5_550, 330)
 
-    session.execute = AsyncMock(return_value=await row(None, None, 1_800, 120))
+    session.execute = AsyncMock(return_value=await row(None, None, 1_800, 120, None))
     assert await WidgetAskService._question_tokens(session, uuid4()) == (1_800, 120)
 
-    session.execute = AsyncMock(return_value=await row(None, None, None, None))
+    session.execute = AsyncMock(return_value=await row(None, None, None, None, []))
     assert await WidgetAskService._question_tokens(session, uuid4()) == (0, 0)
 
 
@@ -668,6 +680,36 @@ async def test_aborted_stream_retains_uncertain_charge_but_deletes_private_conte
     deps.budget.settle.assert_not_awaited()
     deps.budget.release.assert_not_awaited()
     deps.usage.delete_session.assert_awaited_once_with(deps.session.id)
+
+
+@pytest.mark.parametrize("send_call", [False, True])
+async def test_interrupted_orchestration_settles_only_dispatched_calls(send_call):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.widgets.application.widget_question_tokens import (
+        current_widget_question_tokens,
+    )
+
+    service, deps = _service()
+    prepared = deps.assistant_service.ask.return_value
+
+    def start(**_kwargs):
+        tokens = current_widget_question_tokens()
+        assert tokens is not None
+        tokens.orchestrated = True
+        if send_call:
+            tokens.admit(100, 25, budget=ExecutionBudget(), input_bytes=500).finish(
+                95, 10
+            )
+        return prepared
+
+    deps.assistant_service.ask.side_effect = start
+    response = await service.ask(
+        _principal(_widget()), question="q", session_id=None, client_ip=None
+    )
+    await response.answer.aclose()
+    deps.budget.settle.assert_awaited_once_with(
+        deps.budget.reserve.return_value, *((95, 10) if send_call else (0, 0))
+    )
 
 
 async def test_retention_failure_is_not_silently_committed():
@@ -1297,3 +1339,48 @@ async def test_a_persona_name_is_presentation_in_the_prompt_addendum():
     assert 'under the name "Sigge"' in addendum
     assert "remain an AI assistant" in addendum
     assert module.widget_prompt_addendum(_widget()) == module.WIDGET_STYLE_PROMPT
+
+
+async def test_specialist_external_calls_are_audited_once_even_when_answers_are_hidden():
+    from eneo.ai_models.completion_models.completion_model import AssistantConsultation
+
+    identities = [(uuid4(), uuid4(), uuid4()), (uuid4(), uuid4(), uuid4())]
+
+    async def stream():
+        for ordinal, (assistant_id, consultation_id, step) in enumerate(
+            identities, start=1
+        ):
+            item = AssistantConsultation(
+                id=consultation_id,
+                ordinal=ordinal,
+                assistant_id=assistant_id,
+                assistant_name="Office",
+                question="Internal request",
+                step_ids=[step],
+            )
+            for status in (
+                ("approved", "approved", "succeeded", "succeeded")
+                if ordinal == 1
+                else ("approved",)
+            ):
+                item.tool_calls = [_external_call(result_status=status)]
+                yield Completion(
+                    response_type=ResponseType.CONSULTATION, consultations=[item]
+                )
+
+    widget = _widget(
+        show_specialist_answers=False, privacy=WidgetPrivacy(retention_days=0)
+    )
+    service, deps = _service(ask_result=_ask_result(_stored_session(0), stream()))
+    response = await service.ask(
+        _principal(widget), question="Opening hours?", session_id=None, client_ip=None
+    )
+    await _drain(response)
+    records = [call.kwargs["metadata"] for call in deps.audit.log_async.await_args_list]
+    assert [row["result_status"] for row in records] == ["succeeded", "unknown"]
+    assert [
+        (row["assistant_id"], row["consultation_id"], row["step_id"]) for row in records
+    ] == [tuple(map(str, identity)) for identity in identities]
+    assert [row["tool_call_id"] for row in records] == ["call_9", "call_9"]
+    assert "Internal request" not in json.dumps(records)
+    deps.usage.delete_session.assert_awaited_once()

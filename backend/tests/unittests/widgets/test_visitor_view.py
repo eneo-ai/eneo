@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from eneo.ai_models.completion_models.completion_model import (
+    AssistantConsultation,
     Completion,
     McpToolReference,
     ResponseType,
@@ -25,6 +26,7 @@ from eneo.info_blobs.info_blob import (
     SourceMetadataEntry,
 )
 from eneo.questions.question import (
+    ConsultationInfo,
     McpToolReferencePublic,
     Question,
     ToolAssistant,
@@ -997,3 +999,73 @@ def test_a_streamed_knowledge_reference_names_only_the_document():
     assert set(reference) == set(_sse(chunk)["references"][0])
     # The pipeline's own event is not touched: persistence reads it.
     assert chunk.reference_chunks == [blob]
+
+
+@pytest.mark.parametrize("show_answers", [False, True])
+@pytest.mark.parametrize("show_sources", [False, True])
+@pytest.mark.parametrize("show_activity", [False, True])
+@pytest.mark.parametrize("injected", [False, True])
+@pytest.mark.parametrize("status", ["complete", "incomplete"])
+def test_specialist_visibility_is_identical_in_stream_and_history(
+    show_answers, show_sources, show_activity, status, injected
+):
+    view = VisitorView(
+        _widget(
+            show_specialist_answers=show_answers,
+            show_sources=show_sources,
+            show_tool_activity=show_activity,
+        )
+    )
+    ref = _mcp_ref()
+    public_url = ref.uri
+    if injected:
+        ref = replace(
+            ref,
+            uri=f"eneo://info-blob/{ref.id}",
+            meta={"title": "IT policy", "url": public_url},
+        )
+    item = AssistantConsultation(
+        id=uuid4(),
+        ordinal=1,
+        assistant_id=uuid4(),
+        assistant_name="Library",
+        question="Private assignment",
+        status=status,
+        answer=f'Open today <inref id="{str(ref.id)[:8]}"/>.',
+        step_ids=[uuid4()],
+        tool_calls=[_tool_call()],
+        references=[ref],
+        input_tokens=314,
+    )
+    session = _stored_session()
+    session.questions[0].consultations = [ConsultationInfo.from_execution(item)]
+    [message] = to_session_public(view.session(session)).messages
+    chunks = view.events(
+        Completion(response_type=ResponseType.CONSULTATION, consultations=[item])
+    )
+    streamed = [
+        a
+        for chunk in chunks
+        for a in json.loads(assistant_protocol.to_sse_response(chunk, session.id).data)[
+            "widget_specialist_answers"
+        ]
+    ]
+    assert message.consultations == []
+    assert streamed == [
+        answer.model_dump() for answer in message.widget_specialist_answers
+    ]
+    assert streamed == (
+        [
+            {
+                "ordinal": 1,
+                "name": "Library",
+                "answer": "Open today.",
+                "sources": [{"title": ref.meta["title"], "url": public_url}]
+                if show_sources
+                else [],
+                "activity": ["Search case files"] if show_activity else [],
+            }
+        ]
+        if show_answers and status == "complete"
+        else []
+    )

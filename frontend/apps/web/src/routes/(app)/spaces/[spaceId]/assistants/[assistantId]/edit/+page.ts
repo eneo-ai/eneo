@@ -71,6 +71,8 @@ export const load = async (event) => {
     canUseSkills,
     documentTemplates: documentTemplates.items,
     // Visitors get the assistant as configured, tools included.
+    widgetExposure: widgetStatus?.widget_exposure,
+    exposedOnPublication: widgetStatus?.exposed_on_publication ?? false,
     servesActiveWidget: widgetStatus?.serves_active_widget ?? null,
     rerankModels: models.rerankModels ?? []
   };

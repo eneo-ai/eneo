@@ -50,6 +50,7 @@ def build_visitor_user(
             preview=preview,
             never_persist=widget.privacy.never_persists,
             allow_external_tools=allowed,
+            allow_specialists=widget.can_consult_specialists(preview=preview),
         ),
         roles=[role],
         used_tokens=0,

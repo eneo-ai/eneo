@@ -29,6 +29,22 @@ export function CollectionDetail({ collectionId }: { collectionId: string }) {
     (model) => model.id === collection.embedding_model.id
   );
 
+  const widgetNotice = {
+    active: "widget_specialist_collection_notice",
+    on_publication: undefined,
+    unavailable: "widget_link_unavailable",
+    unknown: "widget_link_unknown",
+    none: undefined
+  } as const;
+  const exposure =
+    collection.widget_exposure ??
+    (collection.serves_active_widget
+      ? "active"
+      : collection.exposed_on_publication
+        ? "on_publication"
+        : "none");
+  const notice = widgetNotice[exposure];
+
   return (
     // A deleted file's row takes its menu button with it: focus goes to the title.
     <RemovalFocusScope target={headingRef}>
@@ -57,6 +73,12 @@ export function CollectionDetail({ collectionId }: { collectionId: string }) {
             </DockedActions>
           </PageHeader>
         </div>
+        {notice && <p className="text-ax-text-secondary text-sm">{t(notice)}</p>}
+        {(collection.exposed_on_publication || exposure === "on_publication") && (
+          <p className="text-ax-text-secondary text-sm">
+            {t("widget_specialist_collection_on_publication")}
+          </p>
+        )}
         <BlobTable blobs={blobs} canEdit={!readonly} labelledBy={headingId} />
       </div>
     </RemovalFocusScope>

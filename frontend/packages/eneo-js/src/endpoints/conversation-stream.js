@@ -13,7 +13,7 @@ import { EneoError } from "../client/client.js";
  * @property {(data: import("../types/resources").SSE.Text) => void} [onText]
  * @property {(data: import("../types/resources").SSE.Reasoning) => void} [onReasoning]
  * @property {(data: import("../types/resources").SSE.Files) => void} [onImage]
- * @property {(data: import("../types/resources").SSE.TokenUsage | import("../types/resources").SSE.Consultation) => void} [onEneoEvent]
+ * @property {(data: import("../types/resources").SSE.TokenUsage | import("../types/resources").SSE.Consultation | import("../types/resources").SSE.WidgetSpecialistAnswer) => void} [onEneoEvent]
  * @property {(data: import("../types/resources").SSE.ToolCall) => void} [onToolCall]
  * @property {(data: import("../types/resources").SSE.ToolCallDelta) => void} [onToolCallDelta]
  * @property {(data: import("../types/resources").SSE.ToolApprovalRequired) => void} [onToolApprovalRequired]
@@ -76,6 +76,20 @@ export async function readConversationStream(client, endpoint, args, callbacks, 
               callbacks?.onImage?.(data);
               break;
 
+            case "widget_specialist_answer": {
+              const answers = new Map(
+                (response.widget_specialist_answers ?? []).map((item) => [item.ordinal, item])
+              );
+              for (const item of data.widget_specialist_answers) answers.set(item.ordinal, item);
+              response.widget_specialist_answers = [...answers.values()].sort(
+                (a, b) => a.ordinal - b.ordinal
+              );
+              callbacks?.onEneoEvent?.({
+                ...data,
+                widget_specialist_answers: response.widget_specialist_answers
+              });
+              break;
+            }
             case "consultation": {
               const consultations = new Map(
                 (response.consultations ?? []).map((item) => [item.id, item])

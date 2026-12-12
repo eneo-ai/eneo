@@ -1020,6 +1020,11 @@ export class ChatService {
               if (isStale()) return;
               if (!ensureCurrentSession(event)) return;
 
+              if (event.eneo_event_type === "widget_specialist_answer" && ref) {
+                ref.widget_specialist_answers = event.widget_specialist_answers;
+                return;
+              }
+
               if (event.eneo_event_type === "consultation" && "consultations" in event && ref) {
                 const stored = new SvelteMap(
                   (ref.consultations ?? []).map((item) => [item.id, item])

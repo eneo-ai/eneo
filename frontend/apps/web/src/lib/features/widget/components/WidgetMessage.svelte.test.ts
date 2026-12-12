@@ -559,3 +559,31 @@ describe("WidgetMessage sources", () => {
     expect(document.activeElement?.id).toBe("widget-source-0-1");
   });
 });
+
+test("visitors can expand a published specialist answer with independent source and activity settings", async () => {
+  const turn = message("Samlat svar");
+  turn.widget_specialist_answers = [
+    {
+      ordinal: 1,
+      name: "Bibliotek",
+      answer: "Öppet till 18.",
+      sources: [{ title: "Öppettider", url: "https://example.org/hours" }],
+      activity: ["Katalogsökning"]
+    }
+  ];
+  render(WidgetMessage, {
+    message: turn,
+    index: 0,
+    isLast: true,
+    isLoading: true,
+    showSpecialists: true,
+    showSources: false,
+    showActivity: true
+  });
+  const control = page.getByText(/widget_specialist_answer_by/);
+  await expect.element(control).toBeVisible();
+  await userEvent.click(control);
+  await expect.element(page.getByText("Öppet till 18.")).toBeVisible();
+  await expect.element(page.getByText("Katalogsökning")).toBeVisible();
+  await expect.element(page.getByText("Öppettider")).not.toBeInTheDocument();
+});

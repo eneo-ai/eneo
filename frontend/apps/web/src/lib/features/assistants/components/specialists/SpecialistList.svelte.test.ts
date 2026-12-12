@@ -6,11 +6,18 @@ import { m } from "$lib/paraglide/messages";
 
 vi.mock("$lib/features/spaces/SpacesManager", () => ({
   getSpacesManager: () => ({
+    refreshCurrentSpace: vi.fn(),
     state: {
       currentSpace: readable({
         applications: {
           assistants: [
-            { id: "barista", name: "Barista", description: "Coffee questions", published: false },
+            {
+              id: "barista",
+              name: "Barista",
+              description: "Coffee questions",
+              published: false,
+              permissions: ["publish"]
+            },
             { id: "gardener", name: "Gardener", description: null, published: true },
             { id: "cook", name: "Cook", description: "Weeknight dinners" }
           ]
@@ -18,6 +25,10 @@ vi.mock("$lib/features/spaces/SpacesManager", () => ({
       })
     }
   })
+}));
+
+vi.mock("$lib/features/api-keys/expiringKeysStore", () => ({
+  getExpiringKeysStore: () => ({ forceRefresh: vi.fn() })
 }));
 
 import SpecialistList from "./SpecialistList.svelte";
@@ -52,6 +63,47 @@ describe("SpecialistList", () => {
     await removeButton("Barista").click();
     await expect.element(page.getByRole("status")).not.toBeInTheDocument();
   });
+
+  it.each([true, null, false])(
+    "checks widget exposure when quick-publishing a linked draft (%s)",
+    async (exposure) => {
+      const getWidgetStatus = vi.fn(async () => {
+        if (exposure === null) throw new Error("Status unavailable");
+        return { serves_active_widget: false, exposed_on_publication: exposure };
+      });
+      render(SpecialistList, {
+        specialists: specialists(),
+        publishing: {
+          getWidgetStatus,
+          publish: vi.fn(),
+          unpublish: vi.fn()
+        }
+      });
+      expect(getWidgetStatus).not.toHaveBeenCalled();
+      await page.getByRole("button", { name: m.publish(), exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await expect.element(dialog).toBeVisible();
+      expect(getWidgetStatus).toHaveBeenCalledWith({ id: "barista" });
+      if (exposure === false) {
+        await expect
+          .element(dialog.getByText(m.widget_specialist_publish_conditional()))
+          .not.toBeInTheDocument();
+        await expect
+          .element(dialog.getByText(m.widget_specialist_publish_notice()))
+          .not.toBeInTheDocument();
+      } else {
+        await expect
+          .element(
+            dialog.getByText(
+              exposure
+                ? m.widget_specialist_publish_notice()
+                : m.widget_specialist_publish_conditional()
+            )
+          )
+          .toBeVisible();
+      }
+    }
+  );
 
   it("keeps keyboard focus in the list when a specialist is removed", async () => {
     render(SpecialistList, { specialists: specialists() });
