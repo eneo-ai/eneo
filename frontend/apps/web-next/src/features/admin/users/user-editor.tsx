@@ -71,11 +71,14 @@ function RolePicker({
               {group.roles.map((role) => (
                 // The label's ::after covers the row: the tap target is the
                 // row, not the words (the theme makes it 44 px on touch).
+                // Astryx positions the ::after against its own row, so the
+                // field takes the whole width.
                 <div
                   key={role.id}
                   className="relative flex min-h-9 items-center [&_label]:after:absolute [&_label]:after:inset-0"
                 >
                   <CheckboxInput
+                    width="100%"
                     label={role.name}
                     value={selected.has(role.id)}
                     onChange={(checked) => onToggle(role.id, checked)}

@@ -3,7 +3,7 @@ import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { cleanup, screen } from "@testing-library/react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { menuFocus, openMenuOnRelease } from "./menus";
+import { menuFocus, openMenuByTouch } from "./menus";
 import { renderInApp } from "./render";
 
 afterEach(() => {
@@ -11,7 +11,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("opens a menu on release however late the next animation frame comes", async () => {
+it("opens a menu however late the next animation frame comes", async () => {
   // Astryx moves focus into an opened menu on the next animation frame. On a
   // loaded runner that frame can come later than a wall-clock wait allows.
   const frame = window.requestAnimationFrame.bind(window);
@@ -20,12 +20,12 @@ it("opens a menu on release however late the next animation frame comes", async 
   );
   renderInApp(<MoreMenu label="Fler åtgärder" items={[{ label: "Öppna", onClick: () => {} }]} />);
 
-  const menu = await openMenuOnRelease(screen.getByRole("button", { name: "Fler åtgärder" }));
+  const menu = await openMenuByTouch(screen.getByRole("button", { name: "Fler åtgärder" }));
 
   expect(document.activeElement).toBe(menu);
 });
 
-it("opens a menu on release when its focus comes frames after the open", async () => {
+it("opens a menu when its focus comes frames after the open", async () => {
   // A layout change or a remount can move Astryx's focus a frame or more past the
   // open; the helper waits for the focus itself, not for a number of frames.
   renderInApp(<MoreMenu label="Fler åtgärder" items={[{ label: "Öppna", onClick: () => {} }]} />);
@@ -38,7 +38,7 @@ it("opens a menu on release when its focus comes frames after the open", async (
   );
   button.addEventListener("click", () => queueMicrotask(() => (opening = false)));
 
-  const menu = await openMenuOnRelease(button);
+  const menu = await openMenuByTouch(button);
 
   expect(document.activeElement).toBe(menu);
 });
@@ -61,7 +61,7 @@ it("opens a menu its button appeared before", async () => {
   onTestFinished(() => root.unmount());
   root.render(<MoreMenu label={name} items={[{ label: "Öppna", onClick: () => {} }]} />);
 
-  const menu = await openMenuOnRelease(await appeared);
+  const menu = await openMenuByTouch(await appeared);
 
   expect(document.activeElement).toBe(menu);
 });

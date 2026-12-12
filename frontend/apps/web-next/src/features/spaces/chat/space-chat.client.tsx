@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useTranslations } from "use-intl";
 import { useEffect } from "react";
-import { ModelSelector } from "@/components/ai-elements/model-selector";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError, unwrap } from "@/lib/api/errors";
@@ -23,10 +22,6 @@ import {
 } from "@/features/chat/model-reasoning-picker";
 import { personalChatSkillsConfigurationQueryOptions } from "@/features/skills/personal-chat-skills";
 import { useSpace } from "@/features/spaces/use-space";
-
-/** The composer's compact (ghost) trigger look of the model picker. */
-const COMPOSER_PICKER_CLASS =
-  "text-ax-text-secondary hover:text-ax-text rounded-ax-element h-8 border-0 px-2 text-[13px] font-semibold pointer-coarse:h-11 pointer-coarse:min-w-11";
 
 /**
  * The personal chat's model and reasoning-level choices, with their saves.
@@ -89,9 +84,6 @@ function usePersonalChatModel() {
       assistant.completion_model?.id ??
       null,
     lockedModel,
-    // The picker shows the new choice while it saves and keeps focus; a
-    // disabled trigger would drop focus to the page.
-    selectModel: (id: string) => save({ completion_model: { id } }),
     /** Whether the governance policy lets people choose the reasoning level. */
     levelConfigurable: config?.reasoning_effort_user_configurable ?? false,
     storedLevel: assistant.completion_model_kwargs?.reasoning_effort ?? null,
@@ -111,37 +103,25 @@ function usePersonalChatModel() {
 }
 
 /**
- * The personal assistant's composer picker: the model, and in the same
- * control the reasoning level where the governance policy lets people choose it.
+ * The personal assistant's composer picker: the model, and beside it the
+ * reasoning level where the governance policy lets people choose it.
  */
 function ComposerPickers() {
   const { tenant } = useAppContext();
   const choice = usePersonalChatModel();
   if (!choice) return null;
 
-  if (choice.levelConfigurable) {
-    return (
-      <ModelReasoningPicker
-        assistantId={choice.assistantId}
-        models={choice.models}
-        selectedId={choice.selectedId}
-        locked={choice.lockedModel}
-        showPricing={tenant.show_model_pricing}
-        storedLevel={choice.storedLevel}
-        policyDefaultLevel={choice.policyDefaultLevel}
-        onSave={choice.saveChoice}
-      />
-    );
-  }
   return (
-    <ModelSelector
+    <ModelReasoningPicker
+      assistantId={choice.assistantId}
       models={choice.models}
       selectedId={choice.selectedId}
-      onSelect={choice.selectModel}
       locked={choice.lockedModel}
-      size="sm"
       showPricing={tenant.show_model_pricing}
-      className={COMPOSER_PICKER_CLASS}
+      levelConfigurable={choice.levelConfigurable}
+      storedLevel={choice.storedLevel}
+      policyDefaultLevel={choice.policyDefaultLevel}
+      onSave={choice.saveChoice}
     />
   );
 }

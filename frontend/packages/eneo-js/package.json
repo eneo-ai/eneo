@@ -23,6 +23,7 @@
   "exports": {
     ".": "./index.js",
     "./auth/password-generator": "./src/auth/password-generator.js",
+    "./integrations/sharepoint-fixture": "./src/integrations/sharepoint-fixture.js",
     "./integrations/sync-details": "./src/integrations/sync-details.js",
     "./integrations/sync-announcements": "./src/integrations/sync-announcements.js",
     "./widgets/*": "./src/widgets/*.js"

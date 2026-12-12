@@ -8,6 +8,7 @@ import { useTranslations } from "use-intl";
 import { AnimatedLayoutScope } from "@/components/astryx/collapsible";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CreateSpaceDialog } from "@/features/spaces/create-space-dialog";
+import { keepFieldsClearOfBars } from "@/lib/field-reveal";
 import { PHONE_SCREEN_QUERY, useTouchTablet } from "@/lib/hooks/use-media-match";
 import { ConnectionAnnouncer, ConnectionBanner } from "./connection-banner";
 import { MobileTopBar } from "./mobile-top-bar";
@@ -93,6 +94,8 @@ export function AppShellFrame({
     }
     wasMobile.current = isMobile;
   }, [isMobile]);
+
+  useEffect(keepFieldsClearOfBars, []);
 
   useEffect(() => {
     if (!isMobile) return;

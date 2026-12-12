@@ -137,6 +137,19 @@
           }
         },
         {
+          "id": "beta-sign-in-reference-copy",
+          "type": "improved",
+          "area": "account",
+          "title": {
+            "en": "Copy a sign-in reference for support",
+            "sv": "Kopiera inloggningens referens-ID till supporten"
+          },
+          "body": {
+            "en": "In the beta web app, sign-in errors show the reference ID on its own line. Choose Copy to copy it for support. A check mark stays beside the ID you copied.",
+            "sv": "I webbappens beta visas referens-ID:t på en egen rad när inloggningen misslyckas. Välj Kopiera om du behöver skicka det till supporten. En bock visar vilket ID du har kopierat."
+          }
+        },
+        {
           "id": "sso-sign-in-refusal-reasons",
           "type": "improved",
           "area": "platform",
@@ -321,6 +334,20 @@
           "body": {
             "en": "An assistant with the Ask a file function can take the pictures out of an attached PDF, Word or PowerPoint file and place them in a new document, for example when moving content into your organisation's template. Charts and diagrams drawn as vector graphics cannot be taken out.",
             "sv": "En assistent med funktionen Fråga fil kan ta ut bilderna ur en bifogad PDF-, Word- eller PowerPoint-fil och placera dem i ett nytt dokument, till exempel när innehåll flyttas till organisationens mall. Diagram och figurer som är ritade som vektorgrafik kan inte tas ut."
+          }
+        },
+        {
+          "id": "model-reasoning-levels",
+          "type": "new",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Set a model's reasoning levels yourself",
+            "sv": "Ställ in en modells resonemangsnivåer själv"
+          },
+          "body": {
+            "en": "When you add or edit a model with Reasoning Support under Administration › Models, you can choose Own reasoning levels and tick the levels the model takes, from None to Maximum. Use it for a model on your own servers, whose levels Eneo cannot look up. With no level ticked, users get no level picker for the model.",
+            "sv": "När ni lägger till eller redigerar en modell med Resonemangsstöd under Administration › Modeller kan ni välja Egna resonemangsnivåer och kryssa i vilka nivåer modellen tar emot, från Ingen till Maximal. Det är till för modeller på egna servrar, vars nivåer Eneo inte kan slå upp. Utan någon ikryssad nivå får användarna ingen nivåväljare för modellen."
           }
         }
       ]

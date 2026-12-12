@@ -1,3 +1,4 @@
+import { setupGuidance } from "./integrations/source-problems";
 import type { SpaceRouteId } from "@/features/spaces/space";
 import {
   sourceHref,
@@ -109,9 +110,12 @@ export function sourceRow(
     content: { key: "space_documents_count", values: { count: summary.documentCount } },
     status: {
       tone,
-      labelKey,
+      labelKey:
+        summary.setupIssue && summary.state === "attention"
+          ? setupGuidance[summary.setupIssue].title
+          : labelKey,
       ...(isPulsing ? { isPulsing } : {}),
-      ...(summary.state === "attention"
+      ...(summary.failedItems.length > 0
         ? { fixHref: sourceHref(routeId, source, { tab: "problems" }) }
         : {})
     },

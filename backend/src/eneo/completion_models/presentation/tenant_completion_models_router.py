@@ -3,11 +3,12 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from eneo.authentication.auth_dependencies import get_current_active_user
 from eneo.authentication.endpoint_access import Authentication, endpoint_access
 from eneo.completion_models.domain.model_kwargs_capabilities import (
+    ReasoningEffortLevel,
     SupportedModelKwargs,
 )
 from eneo.completion_models.presentation import CompletionModelPublic
@@ -44,6 +45,16 @@ class TenantCompletionModelCreate(BaseModel):
     input_cost_per_token: Decimal | None = None
     output_cost_per_token: Decimal | None = None
     model_kwargs_capabilities: SupportedModelKwargs | None = None
+    reasoning_effort_options: list[ReasoningEffortLevel] | None = Field(
+        default=None,
+        description=(
+            "The reasoning levels the model takes, set by hand for a model whose "
+            "levels cannot be discovered (a self-hosted one, say). Needs "
+            "`reasoning`. An empty list means the model reasons but takes no "
+            "level. Left out, the levels are discovered. Ignored when "
+            "`model_kwargs_capabilities` is given."
+        ),
+    )
     security_classification: ModelId | None = None
 
 
@@ -62,6 +73,17 @@ class TenantCompletionModelUpdate(BaseModel):
     input_cost_per_token: Decimal | None = None
     output_cost_per_token: Decimal | None = None
     model_kwargs_capabilities: SupportedModelKwargs | None = None
+    reasoning_effort_options: list[ReasoningEffortLevel] | None = Field(
+        default=None,
+        description=(
+            "The reasoning levels the model takes, set by hand. Needs a model "
+            "marked as reasoning. An empty list means the model reasons but "
+            "takes no level; `null` goes back to the discovered levels. Left "
+            "out, levels set by hand are kept for as long as the model stays "
+            "marked as reasoning. Ignored when `model_kwargs_capabilities` is "
+            "given."
+        ),
+    )
     # Cross-cutting fields that used to live on the legacy /models/{id} update
     # endpoint. Folded in so the edit dialog can save everything in one round
     # trip — partial-success ("display name saved, classification didn't")

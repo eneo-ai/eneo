@@ -17,6 +17,8 @@ export interface CatalogModel {
   supports_vision: boolean;
   supports_function_calling: boolean;
   supports_reasoning: boolean;
+  /** The levels the registry lists for the model; empty or absent when it lists none. */
+  reasoning_effort_options?: string[];
   output_vector_size?: number;
   // USD per token. Backend returns numbers (or null); null = not tracked.
   input_cost_per_token?: number | null;
@@ -48,6 +50,9 @@ function mapCatalogModel(item: Record<string, unknown>): CatalogModel {
     supports_vision: (item.supports_vision as boolean | undefined) ?? false,
     supports_function_calling: (item.supports_function_calling as boolean | undefined) ?? false,
     supports_reasoning: (item.supports_reasoning as boolean | undefined) ?? false,
+    reasoning_effort_options: Array.isArray(item.reasoning_effort_options)
+      ? item.reasoning_effort_options.map(String)
+      : undefined,
     output_vector_size: num(item.output_vector_size),
     input_cost_per_token: cost(item.input_cost_per_token),
     output_cost_per_token: cost(item.output_cost_per_token),

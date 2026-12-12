@@ -106,7 +106,10 @@ test("workbook tools produce a report, preserve revisions, and recheck export su
   }
   expect(tableFrames).toHaveLength(1);
   await tableFrames[0].getByRole("button", { name: /Show more rows|Visa fler rader/ }).click();
-  await expect(tableFrames[0].getByText(/601 rows|601 rader/, { exact: true })).toBeVisible();
+  // The next page is a tool call through the backend, not a redraw.
+  await expect(tableFrames[0].getByText(/601 rows|601 rader/, { exact: true })).toBeVisible({
+    timeout: 20_000
+  });
 
   const sessions = await api(`/assistants/${assistant.id}/sessions/`);
   const sessionId = sessions.items[0].id;

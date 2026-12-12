@@ -22,11 +22,15 @@ from eneo.mcp_servers.presentation.models import (
     MCPServerPublic,
     MCPServerUpdate,
 )
+from eneo.roles.permissions import Permission
 from eneo.settings.encryption_service import EncryptionService
 
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# The credential preview is shown to administrators only.
+_ADMIN = MagicMock(permissions=[Permission.ADMIN])
 
 
 def _make_encryption_service() -> EncryptionService:
@@ -465,14 +469,11 @@ class TestAssemblerHasCredentials:
         server.documentation_url = None
         server.security_classification = None
 
-        assembler = MCPServerAssembler(encryption_service=enc)
+        assembler = MCPServerAssembler(encryption_service=enc, user=_ADMIN)
         dto = assembler.from_domain_to_model(server)
         assert dto.has_credentials is True
-        assert dto.credential_preview is not None
-        # Should end with last 4 chars of the original token
-        assert dto.credential_preview.endswith("2345")
-        # Should contain masking characters
-        assert "*" in dto.credential_preview
+        # The mask, then the last 4 chars of the original token.
+        assert dto.credential_preview == "********2345"
 
     def test_credential_preview_without_encryption_service(self):
         """Test that credential_preview still works with plaintext tokens."""
@@ -501,12 +502,10 @@ class TestAssemblerHasCredentials:
         server.documentation_url = None
         server.security_classification = None
 
-        assembler = MCPServerAssembler(encryption_service=None)
+        assembler = MCPServerAssembler(encryption_service=None, user=_ADMIN)
         dto = assembler.from_domain_to_model(server)
         assert dto.has_credentials is True
-        assert dto.credential_preview is not None
-        assert dto.credential_preview.endswith("5678")
-        assert "*" in dto.credential_preview
+        assert dto.credential_preview == "********5678"
 
 
 # =============================================================================

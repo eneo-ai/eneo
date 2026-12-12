@@ -32,6 +32,36 @@ from eneo.files.text import (
 from tests.unittests.integration.sharepoint_fixtures import text_pdf
 
 
+def _pdf_with_drawing(path: Path, *, in_form: bool) -> Path:
+    """A text page followed by a page of twenty lines, drawn on it or in a form."""
+    lines = "0 0 m 9 9 l S " * 20
+    drawing = "/Fm1 Do" if in_form else lines
+    streams = {
+        4: "BT /F1 12 Tf 40 700 Td (Specification) Tj ET",
+        6: f"BT /F1 12 Tf 40 700 Td (Plan) Tj ET {drawing}",
+    }
+    resources = "/Resources<</Font<</F1 7 0 R>>/XObject<</Fm1 8 0 R>>>>"
+    objects = [
+        "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj",
+        "2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>endobj",
+        "7 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj",
+        "8 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 612 792]"
+        f"/Length {len(lines)}>>stream\n{lines}\nendstream\nendobj",
+    ]
+    for content_id, stream in streams.items():
+        objects.append(
+            f"{content_id - 1} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
+            f"{resources}/Contents {content_id} 0 R>>endobj"
+        )
+        objects.append(
+            f"{content_id} 0 obj<</Length {len(stream)}>>stream\n"
+            f"{stream}\nendstream\nendobj"
+        )
+    body = "\n".join(objects)
+    path.write_bytes(f"%PDF-1.4\n{body}\ntrailer<</Root 1 0 R>>\n%%EOF".encode())
+    return path
+
+
 class TestTextSanitizer:
     """Tests for TextSanitizer class."""
 
@@ -220,6 +250,26 @@ class TestTextExtractorPDF:
 
         assert within_budget == "[PAGE 1]\nFirst page\n\n[PAGE 2]\nSecond page"
         assert over_budget == within_budget
+
+    @pytest.mark.parametrize("in_form", [False, True], ids=["on_page", "in_form"])
+    def test_extract_from_pdf_reads_a_dense_page_from_its_text_layer(
+        self, tmp_path, in_form
+    ):
+        """A page with more objects than the layout budget keeps its text
+        without table detection; the other pages keep their table detection."""
+        path = _pdf_with_drawing(tmp_path / "plans.pdf", in_form=in_form)
+
+        with patch.object(
+            TextExtractor,
+            "_extract_pdf_page",
+            wraps=TextExtractor._extract_pdf_page,
+        ) as layout_parse:
+            result = TextExtractor.extract_from_pdf(
+                path, limits=FileExtractionLimits(pdf_layout_max_page_objects=10)
+            )
+
+        assert result == "[PAGE 1]\nSpecification\n\n[PAGE 2]\nPlan"
+        assert [call.args[0].page_number for call in layout_parse.call_args_list] == [1]
 
     def test_extract_from_pdf_renders_tables_as_markdown(self):
         """Tables should be appended as markdown, with table text excluded

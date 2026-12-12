@@ -9,6 +9,7 @@ Extracted from AuditService to improve single responsibility and testability.
 """
 
 import csv
+import json
 import logging
 import os
 from datetime import date, datetime, time
@@ -16,11 +17,18 @@ from decimal import Decimal
 from enum import Enum
 from io import StringIO
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Optional,
+    Sequence,
+)
 from uuid import UUID, uuid4
 
 import aiofiles
-import orjson
 
 from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.repositories.audit_log_repository import (
@@ -85,11 +93,11 @@ def _sanitize_csv_cell(value: str) -> str:
     return value
 
 
-def _orjson_default(obj: Any) -> Any:
+def _json_default(obj: Any) -> Any:
     """
-    Default handler for orjson serialization of non-standard types.
+    Default handler for the JSON serialization of non-standard types.
 
-    Handles types that orjson cannot serialize natively:
+    Handles types that the standard library's json cannot serialize:
     - UUID: Converted to string representation
     - Enum: Uses .value attribute
     - datetime/date/time: ISO 8601 format via .isoformat()
@@ -123,6 +131,18 @@ def _orjson_default(obj: Any) -> Any:
     if isinstance(obj, Path):
         return str(obj)
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _to_json(value: Any) -> str:
+    # Compact and unescaped: the text the exports have always held.
+    return json.dumps(
+        value, default=_json_default, ensure_ascii=False, separators=(",", ":")
+    )
+
+
+def _to_jsonl(rows: Sequence[Any]) -> bytes:
+    """One JSON document per line, each line ended."""
+    return "".join(_to_json(row) + "\n" for row in rows).encode("utf-8")
 
 
 class AuditExportService:
@@ -265,13 +285,8 @@ class AuditExportService:
             ts = str(ts)
 
         # Serialize metadata as JSON for consistent output format
-        # Use orjson with _orjson_default to handle UUID/Decimal/datetime in metadata
         metadata = log_dict["metadata"]
-        metadata_json = (
-            orjson.dumps(metadata, default=_orjson_default).decode("utf-8")
-            if metadata
-            else "{}"
-        )
+        metadata_json = _to_json(metadata) if metadata else "{}"
 
         description_value = log_dict["description"]
         actor_id_value = log_dict["actor_id"] or ""
@@ -385,9 +400,6 @@ class AuditExportService:
         - Is machine-readable and easily parsable
         - Works well with log analysis tools (jq, grep, etc.)
 
-        Uses orjson for performance and datetime handling (stdlib json
-        cannot serialize datetime objects).
-
         Args:
             tenant_id: Tenant ID
             user_id: Filter for GDPR export (user as actor OR target)
@@ -435,10 +447,7 @@ class AuditExportService:
 
         total_exported = 0
         async for log in log_stream:
-            # Use orjson for datetime support (stdlib json cannot serialize datetime)
-            output.write(
-                orjson.dumps(log, default=_orjson_default).decode("utf-8") + "\n"
-            )
+            output.write(_to_json(log) + "\n")
             total_exported += 1
 
             # Check max_records limit
@@ -572,13 +581,7 @@ class AuditExportService:
 
             # Yield batch when full - yield bytes directly (no decode overhead)
             if len(batch) >= self.STREAM_BATCH_SIZE:
-                chunk = (
-                    b"\n".join(
-                        orjson.dumps(item, default=_orjson_default) for item in batch
-                    )
-                    + b"\n"
-                )
-                yield chunk
+                yield _to_jsonl(batch)
                 batch.clear()
 
             # Check max_records limit
@@ -587,13 +590,7 @@ class AuditExportService:
 
         # Yield remaining rows
         if batch:
-            chunk = (
-                b"\n".join(
-                    orjson.dumps(item, default=_orjson_default) for item in batch
-                )
-                + b"\n"
-            )
-            yield chunk
+            yield _to_jsonl(batch)
 
     async def stream_export_to_file(
         self,
@@ -807,10 +804,4 @@ class AuditExportService:
             # Batch serialize with join - O(n) instead of O(n²) concatenation
             # Memory: ~45-50MB temporary allocation for 50k records, acceptable trade-off
             json_buffer = [row for row in buffer if isinstance(row, dict)]
-            chunk = (
-                b"\n".join(
-                    orjson.dumps(item, default=_orjson_default) for item in json_buffer
-                )
-                + b"\n"
-            )
-            await file.write(chunk)
+            await file.write(_to_jsonl(json_buffer))

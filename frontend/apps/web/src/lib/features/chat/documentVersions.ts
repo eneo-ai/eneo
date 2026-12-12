@@ -1,3 +1,4 @@
+import { previewKindOf } from "../file-preview/previewKind";
 import { referencedFileId } from "./fileReference";
 
 /** A file the assistant created; satisfied by `FilePublic`. */
@@ -36,6 +37,19 @@ export type ConversationDocument = {
 /** Whether a generated file is a document rather than an image (or one still being made). */
 export function isDocument(file: { id: string; mimetype: string }): boolean {
   return file.id !== "" && file.mimetype !== "" && !file.mimetype.startsWith("image/");
+}
+
+/**
+ * The document among the files one call made. A call for a Word or PDF file
+ * also leaves the text the file was rendered from, as a Markdown document:
+ * that one is the document, read beside the conversation, and the file is
+ * its download.
+ */
+export function documentOf<File extends { id: string; name: string; mimetype: string }>(
+  files: File[]
+): File | undefined {
+  const documents = files.filter(isDocument);
+  return documents.find((file) => previewKindOf(file) === "markdown") ?? documents[0];
 }
 
 /** The earlier file a tool call replaces: the one its `revises` argument links to. */

@@ -769,19 +769,29 @@ shell. There are three ways a template reaches the tool:
   **Admin → Tools → Create a file**, with one default per organisation. An
   assistant inherits the default, selects another template, or uses Eneo's
   built-in template (Swedish or English), which administrators can download
-  and adapt. Eneo hands the selected template to `create_document` itself when
-  the call renders Word or PDF and names no template of its own; the model
-  does not need to know about it. Uploads are checked for macros and bounds,
+  and adapt. Eneo hands the selected template to `create_document` itself
+  whenever the call renders Word or PDF; the model does not need to know about
+  it. Uploads are checked for macros and bounds,
   then inspected by the runtime, whose field and style findings the admin view
-  shows. Every library change is audited.
-- **Ad hoc.** The user attaches a `.docx` in the chat and asks for the
-  document "using the attached template". The model passes the attachment's
-  file reference as the call's `template`, which takes precedence over the
-  library.
+  shows. Every library change is audited. The personal chat follows the
+  organisation's default.
 - **Per assistant, as an attachment.** An administrator attaches the `.docx`
   to the assistant (**Bilagor**) and tells it in its instructions to use that
   template. Attachments open on demand, so the template does not load into
-  every answer.
+  every answer. A template the assistant is set up with this way takes
+  precedence over the library.
+- **Ad hoc, where the library is empty.** In an organisation with no template
+  in its library, the user attaches a `.docx` in the chat and asks for the
+  document "using the attached template", and the model passes the
+  attachment's file reference as the call's `template`.
+
+Where the library has a template, a Word file a user attaches in a
+conversation never takes its place, whether the assistant names it as the
+template or revises it: the document is rendered in the library's template,
+and the assistant is told so. A Word file the assistant made earlier in the
+conversation keeps its layout when it is revised. Whatever becomes of the Word
+or PDF file, the document's text is also kept as a Markdown document beside
+the conversation.
 
 The template keeps its styles, headers, footers, numbering and page setup, and
 the content is written in the template's own styles, resolved by name (a

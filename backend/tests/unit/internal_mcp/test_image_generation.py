@@ -18,12 +18,17 @@ from litellm.exceptions import BadRequestError, UnsupportedParamsError
 from eneo.files.file_models import FileType
 from eneo.internal_mcp import image_generation
 from eneo.internal_mcp.file_references import FileReferenceRejected
+from eneo.internal_mcp.image_download import (
+    REFUSED_ADDRESS_MESSAGE,
+    ImageDownloadError,
+)
 from eneo.internal_mcp.image_generation import (
     DEFAULT_MIME_TYPE,
     EDIT_REJECTED_MESSAGE,
     EDIT_UNSUPPORTED_MESSAGE,
     NO_IMAGE_MESSAGE,
     NOT_CONFIGURED_MESSAGE,
+    UNSUPPORTED_IMAGE_MESSAGE,
     generate_image,
     generate_with_litellm,
     image_bytes_from_response,
@@ -42,6 +47,9 @@ from eneo.model_providers.infrastructure.outbound_headers_runtime import (
 )
 
 DEFAULTS = {"default_size": "1024x1024", "default_quality": "high"}
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"generated"
+JPEG = b"\xff\xd8\xff" + b"edited"
 
 
 class TestResolveRequestParams:
@@ -68,12 +76,56 @@ class TestResolveRequestParams:
 
 class TestImageBytesFromResponse:
     async def test_base64_payload(self):
-        encoded = base64.b64encode(b"png-bytes").decode()
+        encoded = base64.b64encode(PNG).decode()
         response = SimpleNamespace(
             data=[SimpleNamespace(b64_json=encoded, url=None, revised_prompt="a cat")]
         )
 
-        assert await image_bytes_from_response(response) == (b"png-bytes", "a cat")
+        assert await image_bytes_from_response(response) == (PNG, "a cat")
+
+    async def test_url_payload_is_downloaded_within_the_tool_image_limits(
+        self, monkeypatch
+    ):
+        downloads: list[tuple[str, float, int]] = []
+
+        async def fake_download(url, *, timeout, max_bytes):
+            downloads.append((url, timeout, max_bytes))
+            return PNG
+
+        monkeypatch.setattr(image_generation, "download_image", fake_download)
+        response = SimpleNamespace(
+            data=[
+                SimpleNamespace(
+                    b64_json=None, url="https://images.example/1", revised_prompt=None
+                )
+            ]
+        )
+
+        assert await image_bytes_from_response(response, timeout=30) == (PNG, None)
+        assert downloads == [
+            ("https://images.example/1", 30, get_settings().mcp_tool_image_max_bytes)
+        ]
+
+    @pytest.mark.parametrize("inline", [True, False])
+    async def test_an_answer_that_is_not_an_image_is_rejected(
+        self, monkeypatch, inline
+    ):
+        """Whatever the provider answers with, only image bytes become the
+        generated image."""
+        page = b"<html><body>not an image</body></html>"
+
+        async def fake_download(url, *, timeout, max_bytes):
+            return page
+
+        monkeypatch.setattr(image_generation, "download_image", fake_download)
+        item = (
+            SimpleNamespace(b64_json=base64.b64encode(page).decode(), url=None)
+            if inline
+            else SimpleNamespace(b64_json=None, url="https://images.example/1")
+        )
+
+        with pytest.raises(ValueError, match=UNSUPPORTED_IMAGE_MESSAGE):
+            await image_bytes_from_response(SimpleNamespace(data=[item]))
 
     async def test_empty_response_is_rejected(self):
         with pytest.raises(ValueError, match=NO_IMAGE_MESSAGE):
@@ -119,7 +171,7 @@ class TestGenerateWithLitellm:
             return SimpleNamespace(
                 data=[
                     SimpleNamespace(
-                        b64_json=base64.b64encode(b"img").decode(),
+                        b64_json=base64.b64encode(PNG).decode(),
                         url=None,
                         revised_prompt=None,
                     )
@@ -148,7 +200,7 @@ class TestGenerateWithLitellm:
         }
         assert image.type == "image"
         assert image.mimeType == DEFAULT_MIME_TYPE
-        assert base64.b64decode(image.data) == b"img"
+        assert base64.b64decode(image.data) == PNG
         assert calls == [
             {
                 "model": "azure/gpt-image-1",
@@ -181,7 +233,7 @@ class TestGenerateWithLitellm:
             return SimpleNamespace(
                 data=[
                     SimpleNamespace(
-                        b64_json=base64.b64encode(b"img").decode(),
+                        b64_json=base64.b64encode(PNG).decode(),
                         url=None,
                         revised_prompt=None,
                     )
@@ -198,7 +250,7 @@ class TestGenerateWithLitellm:
             provider_type="openai",
         )
 
-        assert base64.b64decode(result.content[1].data) == b"img"
+        assert base64.b64decode(result.content[1].data) == PNG
         assert len(calls) == 2
         assert "response_format" in calls[0]
         assert "response_format" not in calls[1]
@@ -231,6 +283,29 @@ class TestGenerateWithLitellm:
         )
 
         with pytest.raises(OpenAIException):
+            await generate_with_litellm(
+                route="openai/gpt-image-1",
+                provider_kwargs={},
+                prompt="x",
+                params={},
+                provider_type="openai",
+            )
+
+    async def test_refused_image_address_reaches_the_model_as_the_tool_error(
+        self, monkeypatch
+    ):
+        async def fake_generation(**_kwargs):
+            return SimpleNamespace(
+                data=[SimpleNamespace(b64_json=None, url="http://169.254.169.254/")]
+            )
+
+        async def refuse(url, *, timeout, max_bytes):
+            raise ImageDownloadError(REFUSED_ADDRESS_MESSAGE)
+
+        monkeypatch.setattr(litellm_transport, "aimage_generation", fake_generation)
+        monkeypatch.setattr(image_generation, "download_image", refuse)
+
+        with pytest.raises(ImageDownloadError, match=REFUSED_ADDRESS_MESSAGE):
             await generate_with_litellm(
                 route="openai/gpt-image-1",
                 provider_kwargs={},
@@ -294,7 +369,7 @@ def test_image_generation_server_is_mounted():
     assert image_generation.mcp.name == "Eneo Image Generation"
 
 
-def _image_response(payload: bytes = b"img"):
+def _image_response(payload: bytes = PNG):
     return SimpleNamespace(
         data=[
             SimpleNamespace(
@@ -315,7 +390,7 @@ class TestGenerateWithReferenceImages:
 
         async def fake_edit(**kwargs):
             edits.append(kwargs)
-            return _image_response(b"edited")
+            return _image_response(JPEG)
 
         async def fake_generation(**kwargs):
             generations.append(kwargs)
@@ -348,7 +423,8 @@ class TestGenerateWithReferenceImages:
         ]
         text, image = result.content
         assert "edited from 2 reference images" in text.text
-        assert base64.b64decode(image.data) == b"edited"
+        assert base64.b64decode(image.data) == JPEG
+        assert image.mimeType == "image/jpeg"
 
     async def test_provider_rejected_parameter_is_dropped_on_edits(self, monkeypatch):
         calls: list[dict] = []
@@ -404,7 +480,7 @@ class TestGenerateWithReferenceImages:
 
         with pytest.raises(ValueError, match=EDIT_REJECTED_MESSAGE):
             await generate_with_litellm(
-                route="openai/dall-e-3",
+                route="openai/gpt-image-1",
                 provider_kwargs={},
                 prompt="x",
                 params={},
