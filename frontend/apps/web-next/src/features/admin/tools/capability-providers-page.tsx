@@ -16,6 +16,7 @@ import {
   type Capability,
   type CapabilityDescriptor
 } from "@/features/capabilities/capabilities";
+import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
 import { browserApi } from "@/lib/api/browser";
 import { toastApiError } from "@/lib/api/toast";
 import { cn } from "@/lib/utils";
@@ -291,8 +292,13 @@ export function CapabilityProvidersPage({ embedded = false }: { embedded?: boole
             aria-labelledby={`capability-${capability.purpose}`}
           >
             {/* Alone in the card (no source, offer or notice yet), its line would double the
-                card's bottom edge. */}
-            <header className="flex flex-wrap items-start justify-between gap-3 border-b p-5 last:border-b-0">
+                card's bottom edge and its tint would turn the whole card grey. */}
+            <header
+              className={cn(
+                "flex flex-wrap items-start justify-between gap-3 border-b p-5 last:border-b-0 last:bg-transparent",
+                CARD_HEADING_TINT
+              )}
+            >
               <div className="flex items-start gap-3">
                 <capability.icon className="text-primary mt-0.5 size-5" aria-hidden="true" />
                 <div>
