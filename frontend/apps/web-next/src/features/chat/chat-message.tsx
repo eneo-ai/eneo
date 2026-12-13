@@ -205,7 +205,9 @@ function Question({
           {/* Pasted text arrives as Markdown; a line break typed in a paragraph stays one.
               A page's references are drawn as pills in the text as it was typed. */}
           {references ? (
-            <ChatTokenizedText tokens={references.tokens(text)}>{text}</ChatTokenizedText>
+            <ChatTokenizedText className="whitespace-pre-wrap" tokens={references.tokens(text)}>
+              {text}
+            </ChatTokenizedText>
           ) : (
             text && <MessageResponse className="[&_p]:whitespace-pre-wrap">{text}</MessageResponse>
           )}

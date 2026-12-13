@@ -185,6 +185,12 @@ export function ConversationLayout({
   }, [hasOverlay, inline, overlayHeight, dismiss, scrollToBottom]);
   // The room the overlay takes from the conversation's end.
   const overlayRoom = hasOverlay && !inline ? overlayHeight : 0;
+  const showScrollButton = !inline && !sheetOver && (isScrolledUp || hasNewMessages);
+  // Keep the focus ring clear of Astryx's floating button and its bottom
+  // gap. Scroll padding guides focus without taking space from the list.
+  const scrollPaddingBottom = showScrollButton
+    ? `calc(${overlayRoom}px + var(--size-element-md) + var(--spacing-3) + var(--spacing-2))`
+    : overlayRoom || undefined;
   useLayoutEffect(() => {
     if (overlayRoom > 0 && reading.current !== "end") scrollIfLocked();
   }, [overlayRoom, scrollIfLocked]);
@@ -217,11 +223,7 @@ export function ConversationLayout({
           )}
           // Keep the 24 px of pb-6 under the question. Even a reduced-motion
           // transition can defer the new padding until after Astryx measures it.
-          style={
-            overlayRoom > 0
-              ? { paddingBottom: overlayRoom + 24, scrollPaddingBottom: overlayRoom }
-              : undefined
-          }
+          style={{ paddingBottom: overlayRoom ? overlayRoom + 24 : undefined, scrollPaddingBottom }}
         >
           <div ref={contentRef} className="flex flex-1 flex-col">
             <StillLayoutScope>{children}</StillLayoutScope>
@@ -234,7 +236,7 @@ export function ConversationLayout({
           style={overlayRoom > 0 ? { bottom: overlayRoom } : undefined}
         >
           <ChatLayoutScrollButton
-            isVisible={isScrolledUp || hasNewMessages}
+            isVisible={showScrollButton}
             label={hasNewMessages ? t("@astryx.chatLayout.newMessages") : undefined}
             onClick={() => {
               reading.current = null;

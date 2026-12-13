@@ -34,6 +34,21 @@ const layout = (followKey: string, children = "meddelanden") => (
   </ConversationLayout>
 );
 
+it("keeps the scroll button clear of focus without adding height or overriding a sheet", () => {
+  const view = render(layout("1:"));
+  const list = view.getByText("meddelanden").closest<HTMLElement>(".overflow-y-auto")!;
+  expect(list.style.scrollPaddingBottom).toContain("var(--size-element-md)");
+  expect(list.style.paddingBottom).toBe("");
+
+  view.rerender(
+    <ConversationLayout composer={<div />} sheetOver>
+      meddelanden
+    </ConversationLayout>
+  );
+  expect(list.style.scrollPaddingBottom).toBe("");
+  expect(list.classList.contains("scroll-pb-[62dvh]")).toBe(true);
+});
+
 it("jumps to the end when a question is sent, not when an answer grows, and not on first paint", () => {
   const view = render(layout("1:"));
   expect(scroll.scrollToBottom).not.toHaveBeenCalled();
