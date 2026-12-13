@@ -4,6 +4,8 @@ import { Text } from "@astryxdesign/core/Text";
 import { Braces, Download, FileImage, Printer } from "lucide-react";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
+import { PAGE_COLUMN } from "@/components/composites/page-frame";
+import { cn } from "@/lib/utils";
 import { saveBlob } from "@/features/files/signed-file-url";
 import { toast } from "@/lib/toast";
 import type { FlowDiagram } from "./flow-diagram";
@@ -63,7 +65,7 @@ export function DiagramDownload({ diagram, image, geometry, proposal, refreshing
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-1">
+    <div className={cn(PAGE_COLUMN, "flex flex-wrap items-center gap-x-4 gap-y-1")}>
       <DropdownMenu
         button={{
           label: t("flows_diagram_export"),

@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { type CSSProperties, useMemo, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
+import { PAGE_COLUMN } from "@/components/composites/page-frame";
+import { cn } from "@/lib/utils";
 import { DiagramDownload } from "./flow-diagram-download";
 import { MEDIA } from "@/lib/breakpoints";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
@@ -186,7 +188,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           : undefined
       }
     >
-      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-2">
+      <div className={cn(PAGE_COLUMN, "flex flex-wrap items-center justify-between gap-2")}>
         <SegmentedControl
           label={t("flows_diagram_mode")}
           value={detailed ? "details" : "simple"}
@@ -249,7 +251,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
         </div>
       </div>
       {partial && node && (
-        <Text weight="semibold" size="sm" display="block" className="mx-auto w-full max-w-7xl">
+        <Text weight="semibold" size="sm" display="block" className={PAGE_COLUMN}>
           {summary}
         </Text>
       )}
@@ -283,7 +285,10 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
         role="region"
         aria-label={node ? t("flows_diagram_selected") : t("flows_diagram_overview")}
         tabIndex={0}
-        className="focus-visible:outline-ring rounded-ax-inner mx-auto max-h-44 w-full max-w-7xl shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36 min-[144rem]:max-h-[min(20dvh,24rem)]"
+        className={cn(
+          PAGE_COLUMN,
+          "focus-visible:outline-ring rounded-ax-inner max-h-44 shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36 min-[144rem]:max-h-[min(20dvh,24rem)]"
+        )}
       >
         {node ? (
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-3 md:gap-x-6">
