@@ -3901,9 +3901,17 @@ def test_build_output_payload_merges_output_payload_extensions():
             "type": "json_schema",
             "json_schema": {"name": "old", "schema": {"type": "object"}},
         },
+        # Python considers True and 1 equal. JSON Schema distinguishes them.
+        {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "flags",
+                "schema": {"type": "array", "items": {"enum": [True]}},
+            },
+        },
     ],
 )
-def test_array_contract_never_inherits_a_stored_object_mode(monkeypatch, stored):
+def test_array_contract_drops_incompatible_stored_formats(monkeypatch, stored):
     monkeypatch.setattr(
         "eneo.flows.runtime.step_execution_runtime.detect_native_json_output_support",
         lambda assistant: True,
@@ -3914,7 +3922,7 @@ def test_array_contract_never_inherits_a_stored_object_mode(monkeypatch, stored)
     plan = resolve_json_response_format_plan(
         step=_step(
             output_type="json",
-            output_contract={"type": "array", "items": {"type": "string"}},
+            output_contract={"type": "array", "items": {"enum": [1]}},
         ),
         assistant=assistant,
         state=_state(),

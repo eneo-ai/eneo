@@ -40,6 +40,7 @@ from eneo.flows.citation_sidecar import (
     resolve_citation_mode,
     strip_inline_reference_tags,
 )
+from eneo.flows.domain.canonical_json_hash import json_values_differ
 from eneo.flows.domain.flow import FlowRun, FlowStepResult, FlowStepResultStatus
 from eneo.flows.domain.mapped_execution_policy import SummarizationBudget
 from eneo.flows.domain.provider_call import DigestCallInput, SummarizationCallInput
@@ -526,9 +527,8 @@ def resolve_json_response_format_plan(
         strip_stored = cached_support is False or mode == "json_object"
         if not strip_stored and mode == "json_schema":
             saved = stored_format.get("json_schema")
-            strip_stored = (
-                not isinstance(saved, dict)
-                or cast(dict[str, object], saved).get("schema") != step.output_contract
+            strip_stored = not isinstance(saved, dict) or json_values_differ(
+                cast(dict[str, object], saved).get("schema"), step.output_contract
             )
     return JsonResponseFormatPlan(
         response_format=response_format,
