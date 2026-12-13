@@ -273,7 +273,7 @@ export function DiagramCanvas({
     return result;
   }, [names, diagram, t]);
   const byId = useMemo(() => new Map(diagram.nodes.map((n) => [n.id, n])), [diagram]);
-  const nodes = useMemo<Box[]>(
+  const boxes = useMemo<Box[]>(
     () =>
       geometry.nodes.map((box) => ({
         id: box.id,
@@ -285,17 +285,16 @@ export function DiagramCanvas({
           item: byId.get(box.id)!,
           name: names?.get(box.id),
           links: links?.get(box.id),
-          active: selected === box.id,
+          active: false,
           detailed,
           vertical: geometry.direction === "TB"
         }
       })),
-    [geometry, byId, names, links, selected, detailed]
+    [geometry, byId, names, links, detailed]
   );
-  const edges = useMemo<Line[]>(
+  const lines = useMemo<Line[]>(
     () =>
       geometry.edges.map((line) => {
-        const active = line.source === selected || line.target === selected;
         const label = t("flows_diagram_connection", {
           source: byId.get(line.source)!.lines[0]!,
           target: byId.get(line.target)!.lines[0]!
@@ -306,11 +305,32 @@ export function DiagramCanvas({
           source: line.source,
           target: line.target,
           ariaLabel: line.label ? label + " · " + line.label : label,
-          markerEnd: active ? currentMarker : marker,
-          data: { line, active }
+          markerEnd: marker,
+          data: { line, active: false }
         };
       }),
-    [geometry, selected, byId, t]
+    [geometry, byId, t]
+  );
+  // React Flow can reuse unchanged nodes and connections by reference.
+  const nodes = useMemo(
+    () =>
+      selected
+        ? boxes.map((box) =>
+            box.id === selected ? { ...box, data: { ...box.data, active: true } } : box
+          )
+        : boxes,
+    [boxes, selected]
+  );
+  const edges = useMemo(
+    () =>
+      selected
+        ? lines.map((edge) =>
+            edge.source === selected || edge.target === selected
+              ? { ...edge, markerEnd: currentMarker, data: { ...edge.data!, active: true } }
+              : edge
+          )
+        : lines,
+    [lines, selected]
   );
   // Selection uses the camera. Do not overwrite its pending fit on re-render.
   const [initialFit] = useState(() => ({ ...fit, nodes: start ? [{ id: start }] : undefined }));

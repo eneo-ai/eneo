@@ -46,9 +46,9 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const duration = reduced ? 0 : 240;
   const camera = useRef<DiagramCamera | null>(null);
   const frameRef = useRef<DiagramFrame>(undefined);
-  const fitTo = (nodes?: { id: string }[]) => {
+  const fitTo = (nodes?: { id: string }[], ms = duration) => {
     frameRef.current = nodes;
-    void camera.current?.fitView({ ...fit, nodes, duration, interpolate: "linear" });
+    void camera.current?.fitView({ ...fit, nodes, duration: ms, interpolate: "linear" });
   };
   const zoom = (action: "zoomOut" | "zoomIn") => {
     frameRef.current = "manual";
@@ -67,6 +67,9 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const first = diagram.nodes.find((n) => n.kind === "step")!;
   const [selected, setSelected] = useState<string | null>(compact || long ? first.id : null);
   const focus = selected ?? (partial || detailed ? first.id : null);
+  // Rotating a phone remounts the canvas. Keep the chosen step readable
+  // in landscape too, but let a fresh landscape session show the overview.
+  const start = long || compact ? (focus ?? first.id) : phone ? (focus ?? undefined) : undefined;
   const around = partial ? focus : null;
   const visible = useMemo(
     () => (around ? diagramNeighborhood(diagram, around) : diagram),
@@ -144,9 +147,9 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const playLabel = playing ? t("flows_diagram_stop") : t("flows_diagram_play");
   const play = () => {
     if (!playing) {
-      // Panning can leave even a selected step off screen. Frame just the
-      // highlighted connections, or all nodes when viewing the overview.
-      fitTo(trace.nodes);
+      // After panning, frame the path immediately so the first pulse
+      // is visible instead of playing during the camera movement.
+      fitTo(trace.nodes, 0);
       announce(t(focus ? "flows_diagram_trace_hint" : "flows_diagram_play_hint"));
     }
     setPlaying(!playing);
@@ -288,7 +291,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           clear={clear}
           wide={wide}
           fit={fit}
-          start={long || compact ? (focus ?? first.id) : undefined}
+          start={start}
         />
       </div>
       <div
