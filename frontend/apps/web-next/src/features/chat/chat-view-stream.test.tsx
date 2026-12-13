@@ -986,6 +986,52 @@ describe("ChatView rating a streamed answer", () => {
 });
 
 describe("ChatView sending", () => {
+  it("sends a fresh upload when a picked file matches a previous attachment's metadata", async () => {
+    spies.mode = "answer";
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
+    );
+    const earlier = {
+      id: "earlier",
+      name: "Policy.pdf",
+      mimetype: "application/pdf",
+      size: 2,
+      original_size: 5
+    };
+    const appContext = testAppContext({
+      limits: {
+        attachments: {
+          formats: [{ mimetype: earlier.mimetype, extensions: ["pdf"], size: 1000, vision: false }]
+        }
+      }
+    });
+    const { container } = renderInApp(
+      <Harness
+        conversation={{ key: "session-1" }}
+        initialMessages={[
+          {
+            id: "q",
+            role: "user",
+            parts: [{ type: "text", text: "Läs policyn" }],
+            metadata: { files: [earlier] }
+          },
+          { id: "a", role: "assistant", parts: [{ type: "text", text: "Klart" }] }
+        ]}
+      />,
+      { appContext }
+    );
+    const edited = new File(["%PDF2"], earlier.name, { type: earlier.mimetype });
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [edited] }
+    });
+    await screen.findByRole("button", { name: "Ta bort Policy.pdf" });
+    ask("Läs den nya versionen");
+    await waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(spies.sent[0]?.body).toMatchObject({ files: [{ id: "file-1" }] });
+    vi.unstubAllGlobals();
+  });
+
   it("sends an @-mention to the group chat member it names", async () => {
     spies.mode = "answer";
     renderInApp(

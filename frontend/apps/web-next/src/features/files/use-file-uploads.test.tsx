@@ -98,31 +98,6 @@ it("surfaces backend deletion errors, including resolved HTTP errors", async () 
   expect(errors).toHaveBeenCalledTimes(1);
 });
 
-it("keeps a reused server file when it is removed or abandoned", async () => {
-  const { result, unmount } = renderHookInApp(() => useFileUploads({ previews: true }));
-  act(() => {
-    result.current.reuse(file(), { id: "earlier-1" });
-    result.current.reuse(file(), { id: "earlier-2" });
-  });
-  expect(
-    result.current.files.map((upload) => [upload.fileId, upload.uploading, upload.reused])
-  ).toEqual([
-    ["earlier-1", false, true],
-    ["earlier-2", false, true]
-  ]);
-  act(() => result.current.remove(result.current.files[0]!.key));
-  unmount();
-  expect(api.DELETE).not.toHaveBeenCalled();
-  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
-});
-
-it("remembers when a picked file was last changed", async () => {
-  const { result } = renderHookInApp(() => useFileUploads());
-  const picked = new File(["contents"], "notes.txt", { type: "text/plain", lastModified: 1234 });
-  await act(() => result.current.add([picked]));
-  expect(result.current.files[0]?.lastModified).toBe(1234);
-});
-
 it("resolves awaited uploads once they are all done, and rejects when one leaves", async () => {
   let finish!: (response: ReturnType<typeof ok>) => void;
   api.POST.mockReturnValueOnce(
@@ -130,11 +105,11 @@ it("resolves awaited uploads once they are all done, and rejects when one leaves
       finish = resolve;
     })
   );
+  api.POST.mockResolvedValueOnce({ data: { id: "uploaded-2" }, response: new Response("{}") });
   const { result } = renderHookInApp(() => useFileUploads());
   let pending!: Promise<void>;
   act(() => {
-    pending = result.current.add([file()]);
-    result.current.reuse(file(), { id: "earlier-1" });
+    pending = result.current.add([file(), file()]);
   });
   const keys = result.current.files.map((upload) => upload.key);
   const awaited = result.current.awaitUploads(keys);
@@ -148,7 +123,7 @@ it("resolves awaited uploads once they are all done, and rejects when one leaves
     finish(ok());
     await pending;
   });
-  expect((await awaited).map((upload) => upload.fileId)).toEqual(["uploaded-1", "earlier-1"]);
+  expect((await awaited).map((upload) => upload.fileId)).toEqual(["uploaded-1", "uploaded-2"]);
 
   const gone = result.current.awaitUploads(["missing"]);
   await expect(gone).rejects.toBeInstanceOf(UploadsNotReadyError);

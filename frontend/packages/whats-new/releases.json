@@ -280,6 +280,19 @@
           }
         },
         {
+          "id": "chat-fresh-attachment",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "Send the file you just selected",
+            "sv": "Skicka den fil du just har valt"
+          },
+          "body": {
+            "en": "When you select a file again in the new web app, the chat uploads it again. An earlier attachment with the same name, type and size could previously take its place.",
+            "sv": "När du väljer en fil på nytt i den nya webbappen laddar chatten upp den igen. Tidigare kunde en äldre bilaga med samma namn, typ och storlek följa med i stället."
+          }
+        },
+        {
           "id": "chat-review-answer",
           "type": "improved",
           "area": "chat",

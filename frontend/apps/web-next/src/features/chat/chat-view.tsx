@@ -67,7 +67,6 @@ import { appViewSubject, appViewTitle, messageAppViewCalls } from "@/features/mc
 import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { useAnswerFeedback } from "./answer-feedback";
 import { disabledCapabilitiesForRequest } from "./chat-capabilities";
-import { matchesUpload } from "./chat-attachment-plan";
 import {
   ChatMessage,
   PendingAnswer,
@@ -318,13 +317,9 @@ function useComposerDraft({ partner, initialSessionId }: ChatViewProps) {
     chatDraftOwner(tenant.id, user.id),
     `${partner.type}:${partner.id}:${initialSessionId ?? "new"}`
   );
-  // Reuse a file already sent in the active conversation without another upload.
-  const uploadsRef = useRef<PreviewFile[]>([]);
-  const attachments = useAttachments(partner, {
-    findExisting: (file) => uploadsRef.current.find((uploaded) => matchesUpload(file, uploaded))
-  });
+  const attachments = useAttachments(partner);
   const hasInput = text[0].trim() !== "" || attachments.attachments.length > 0;
-  return { text, attachments, uploadsRef, hasInput };
+  return { text, attachments, hasInput };
 }
 
 /** Remount for a new draft. The conversation itself always follows the session. */
@@ -357,8 +352,7 @@ function ConversationView({
   draft: {
     text: [input, setInput],
     hasInput,
-    attachments,
-    uploadsRef
+    attachments
   },
   leaveConfirmationRef,
   conversation,
@@ -712,12 +706,6 @@ function ConversationView({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- compared by content
   const documents = useMemo(() => documentsNow, [documentsKey]);
   const uploads = useMemo(() => conversationUploads(messages), [messages]);
-  useEffect(() => {
-    uploadsRef.current = uploads;
-    return () => {
-      uploadsRef.current = [];
-    };
-  }, [uploads, uploadsRef]);
   const allFilesNow = useMemo<PreviewFile[]>(
     () => [...uploads, ...messages.flatMap(messageGeneratedFiles)],
     [uploads, messages]
