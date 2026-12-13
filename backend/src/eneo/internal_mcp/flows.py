@@ -216,6 +216,19 @@ def _page_json(page: dict[str, Any]) -> str:
     return json.dumps(page, ensure_ascii=False, separators=(",", ":"))
 
 
+def _page(
+    flow_id: UUID, revision: int | None, serialized: str, offset: int, end: int
+) -> dict[str, Any]:
+    return {
+        "flow_id": str(flow_id),
+        "draft_revision": revision,
+        "offset": offset,
+        "total_chars": len(serialized),
+        "next_offset": end if end < len(serialized) else None,
+        "content": serialized[offset:end],
+    }
+
+
 def page_result(
     value: Any,
     *,
@@ -233,14 +246,7 @@ def page_result(
             "offset is beyond this value; read again from offset 0 after a change."
         )
     end = min(len(serialized), offset + _page_size())
-    page: dict[str, Any] = {
-        "flow_id": str(flow_id),
-        "draft_revision": revision,
-        "offset": offset,
-        "total_chars": len(serialized),
-        "next_offset": end if end < len(serialized) else None,
-        "content": serialized[offset:end],
-    }
+    page = _page(flow_id, revision, serialized, offset, end)
     cap = default_page_cap()
     text = _page_json(page)
     # Definition pages may be joined across fresh reads. A version
@@ -265,18 +271,26 @@ def page_result(
     )
 
 
+@dataclass(frozen=True)
+class _DraftReceipt:
+    """A draft change must be confirmed in one response. Only reads can page."""
+
+    revision: int
+    value: dict[str, Any]
+    card: dict[str, Any] | None = None
+
+
 async def _call(
     ctx: Context,
-    operation: Callable[..., Awaitable[CallToolResult | _SavedEdits]],
+    operation: Callable[..., Awaitable[CallToolResult | _SavedEdits | _DraftReceipt]],
     *,
     editing: bool = False,
     changes_draft: bool = False,
 ) -> CallToolResult:
     """Run ``operation`` for the chat's flow in one authoring transaction.
     ``editing`` requires edit mode; ``changes_draft`` (which implies it)
-    also reports the suggestions the change introduced (``_with_introduced``)
-    and what stands between the draft and publishing
-    (``_with_publish_blockers``).
+    also reports new suggestions and what stands between the draft and
+    publishing, with the receipt checked before commit.
     """
     from eneo.flows.application.flow_authoring_chat import (
         load_authoring_chat,
@@ -311,25 +325,22 @@ async def _call(
                         else None
                     )
                     outcome = await operation(scope.container, chat, request)
-                    if isinstance(outcome, CallToolResult) and (
-                        not changes_draft or outcome.isError
-                    ):
+                    if isinstance(outcome, CallToolResult):
+                        if changes_draft and not outcome.isError:
+                            raise TypeError("Draft changes must return a receipt.")
                         return outcome
                     after = (
                         await _draft_review(scope.container, chat.flow_id)
                         if before
                         else None
                     )
-                    result = (
-                        _change_result(outcome, before, after)
+                    receipt = (
+                        _change_receipt(outcome, before, after)
                         if isinstance(outcome, _SavedEdits)
                         else outcome
                     )
-                    result = _with_introduced(result, before, after)
-                    result = await _with_publish_blockers(
-                        result, scope.container, chat.flow_id
-                    )
-                    return _within_page_cap(result)
+                    blockers = await _publish_blockers(scope.container, chat.flow_id)
+                    return _draft_result(chat.flow_id, receipt, before, after, blockers)
             except BadRequestException as exc:
                 if exc.code != FlowApiErrorCode.STALE_REVISION:
                     raise
@@ -534,36 +545,25 @@ async def _draft_review(container, flow_id: UUID) -> _DraftReview | None:
         return None
 
 
-def _with_introduced(
-    result: CallToolResult, before: _DraftReview | None, after: _DraftReview | None
-) -> CallToolResult:
-    """``result`` with the suggestions the change introduced
-    (``introduced_suggestions``, in short) and the draft's
-    ``suggestion_count`` added to its page, dismissed suggestions left out
-    of both; ``result`` unchanged when either side could not be computed."""
+def _add_introduced(
+    page: dict[str, Any], before: _DraftReview | None, after: _DraftReview | None
+) -> None:
+    """Report new suggestions only when both sides could be read."""
     from eneo.flows.application.flow_suggestion_service import (
         MAX_REPORTED_INTRODUCED,
         introduced_suggestions,
         suggestion_summary,
     )
 
-    if before is None or result.isError or not result.content:
-        return result
-    if after is None:
-        return result
+    if before is None or after is None:
+        return
     steps, suggestions = after.flow.steps, after.suggestions
-    content = result.content[0]
-    if not isinstance(content, TextContent):
-        return result
-    page = json.loads(content.text)
     introduced = [
         suggestion_summary(suggestion, steps)
         for suggestion in introduced_suggestions(before.suggestions, suggestions)
     ]
     page["introduced_suggestions"] = introduced[:MAX_REPORTED_INTRODUCED]
     page["suggestion_count"] = len(suggestions)
-    result.content = [TextContent(type="text", text=_page_json(page))]
-    return result
 
 
 # The most publish blockers one change result lists; the count says how many
@@ -612,22 +612,19 @@ async def _publish_blockers(container, flow_id: UUID) -> list[dict[str, Any]] | 
     return blockers
 
 
-async def _with_publish_blockers(
-    result: CallToolResult, container, flow_id: UUID
+def _draft_result(
+    flow_id: UUID,
+    receipt: _DraftReceipt,
+    before: _DraftReview | None,
+    after: _DraftReview | None,
+    blockers: list[dict[str, Any]] | None,
 ) -> CallToolResult:
-    """``result`` with what stands between the draft, as the change left it,
-    and publishing added to its page: ``publish_blockers`` (the first
-    ``MAX_REPORTED_PUBLISH_BLOCKERS``; ``_within_page_cap`` may list fewer),
-    ``publish_blocker_count`` (all of them) and ``publish_blockers_complete``;
-    when the list could not be read (both null then), ``publish_blockers_note``
-    says so; ``_within_page_cap`` notes a cut list."""
-    if result.isError or not result.content:
-        return result
-    content = result.content[0]
-    if not isinstance(content, TextContent):
-        return result
-    blockers = await _publish_blockers(container, flow_id)
-    page = json.loads(content.text)
+    """Build the complete receipt once, with separate budgets for text and card."""
+    serialized = _serialized(receipt.value)
+    if len(serialized) > _page_size():
+        raise BadRequestException(_RECEIPT_TOO_LARGE)
+    page = _page(flow_id, receipt.revision, serialized, 0, len(serialized))
+    _add_introduced(page, before, after)
     if blockers is None:
         page["publish_blockers"] = page["publish_blocker_count"] = None
         page["publish_blockers_complete"] = False
@@ -635,11 +632,23 @@ async def _with_publish_blockers(
     else:
         page["publish_blockers"] = blockers[:MAX_REPORTED_PUBLISH_BLOCKERS]
         page["publish_blocker_count"] = len(blockers)
-    result.content = [TextContent(type="text", text=_page_json(page))]
-    return result
+    return CallToolResult(
+        content=[TextContent(type="text", text=_within_page_cap(page))],
+        structuredContent={
+            "flow_id": str(flow_id),
+            "draft_revision": receipt.revision,
+            **(receipt.card or {}),
+        },
+    )
 
 
-def _within_page_cap(result: CallToolResult) -> CallToolResult:
+_RECEIPT_TOO_LARGE = (
+    "The tool output limit is too small to confirm this save. "
+    "The change was rolled back. Try a smaller edit."
+)
+
+
+def _within_page_cap(page: dict[str, Any]) -> str:
     """The one owner of a change result's page budget, run once both the
     introduced suggestions and the publish blockers are on the page. Optional
     content gives way, last item first, until the serialised page fits: the
@@ -649,18 +658,9 @@ def _within_page_cap(result: CallToolResult) -> CallToolResult:
 
     The introduced suggestions are a hint and carry no completeness flag of
     their own: suggestion_count says how many the draft has, and
-    read_flow_suggestions returns them all. A page whose mandatory part alone
-    exceeds the cap is page_result's matter, not handled here."""
-    if result.isError or not result.content:
-        return result
-    content = result.content[0]
-    if not isinstance(content, TextContent):
-        return result
-    page = json.loads(content.text)
+    read_flow_suggestions returns them all. The mandatory content and the
+    counters must fit before the transaction can commit."""
     cap = default_page_cap()
-
-    def over() -> bool:
-        return len(_page_json(page)) > cap
 
     def describe_blockers() -> None:
         listed = page.get("publish_blockers")
@@ -674,15 +674,17 @@ def _within_page_cap(result: CallToolResult) -> CallToolResult:
             page["publish_blockers_note"] = _CUT_BLOCKERS_NOTE
 
     describe_blockers()
-    while over() and page.get("introduced_suggestions"):
-        page["introduced_suggestions"] = page["introduced_suggestions"][:-1]
-    while over() and page.get("publish_blockers"):
-        page["publish_blockers"] = page["publish_blockers"][:-1]
-        describe_blockers()
-    if over():
-        page.pop("publish_blockers_note", None)
-    result.content = [TextContent(type="text", text=_page_json(page))]
-    return result
+    while len(text := _page_json(page)) > cap:
+        if page.get("introduced_suggestions"):
+            page["introduced_suggestions"].pop()
+        elif page.get("publish_blockers"):
+            page["publish_blockers"].pop()
+            describe_blockers()
+        elif "publish_blockers_note" in page:
+            del page["publish_blockers_note"]
+        else:
+            raise BadRequestException(_RECEIPT_TOO_LARGE)
+    return text
 
 
 async def _call_runtime(
@@ -1024,9 +1026,7 @@ async def update_flow_settings(
             container,
             audit_context=_CHAT_AUDIT,
         )
-        return page_result(
-            {"saved": True}, flow_id=chat.flow_id, revision=flow.draft_revision
-        )
+        return _DraftReceipt(flow.draft_revision, {"saved": True})
 
     return await _call(ctx, operation, changes_draft=True)
 
@@ -1298,7 +1298,6 @@ class _StepEdit:
 class _SavedEdits:
     """The public result plus the context for an in-transaction receipt."""
 
-    flow_id: UUID
     revision: int
     updated: FlowPublic
     edits: dict[UUID, _StepEdit]
@@ -1361,17 +1360,12 @@ def _fit_receipt(page: dict[str, Any]) -> dict[str, Any]:
         if len(_serialized(compact)) > limit:
             del compact["steps"]
             compact["step_orders"] = [step["step_order"] for step in page["steps"]]
-    if len(_serialized(compact)) > limit:
-        raise BadRequestException(
-            "The tool output limit is too small to confirm this save. "
-            "The change was rolled back. Try a smaller edit."
-        )
     return compact
 
 
-def _change_result(
+def _change_receipt(
     saved: _SavedEdits, before: _DraftReview | None, after: _DraftReview | None
-) -> CallToolResult:
+) -> _DraftReceipt:
     """A missing or stale comparison must never stand in for the saved result."""
     from eneo.flows.application.flow_authoring_reads import (
         MAX_CHANGED_FIELDS,
@@ -1439,19 +1433,13 @@ def _change_result(
             page["also_changed"] = additional[:MAX_CHANGED_FIELDS]
             if len(additional) > MAX_CHANGED_FIELDS:
                 page["changes_complete"] = False
-    result = page_result(
-        _fit_receipt(page), flow_id=saved.flow_id, revision=saved.updated.draft_revision
-    )
-    # The card has its own display budget. A shorter model receipt does not
-    # hide available previews, nor does a failed comparison look complete.
-    structured = result.structuredContent
-    if structured is not None:
-        if cards:
-            structured["changes"] = cards
-        for key in ("also_changed", "changes_complete"):
-            if key in page:
-                structured[key] = page[key]
-    return result
+    # A shorter model receipt must not hide an available card preview.
+    preview = {
+        key: page[key] for key in ("also_changed", "changes_complete") if key in page
+    }
+    if cards:
+        preview["changes"] = cards
+    return _DraftReceipt(saved.updated.draft_revision, _fit_receipt(page), preview)
 
 
 async def with_word_template(
@@ -1683,7 +1671,7 @@ async def _save_edits(
             part.assistant_after = _public_fields(
                 saved_assistants[assistant_id], set(part.assistant_before)
             )
-    return _SavedEdits(chat.flow_id, expected_revision, updated, edited, single)
+    return _SavedEdits(expected_revision, updated, edited, single)
 
 
 _EXAMPLE_PROBLEMS = {
@@ -1701,15 +1689,12 @@ _EXAMPLE_PROBLEMS = {
 async def contract_from_example(
     ctx: Context, expected_revision: int, step_id: UUID, example: str
 ) -> CallToolResult:
-    """Give a step the output contract one example of its answer implies, the way
-    the editor's "Skapa från exempel" does: example is a JSON object whose keys
-    become required fields typed by their values (numbers as number, lists by
-    their first element). Saves output_type json and the contract on the step;
-    the example itself is not kept. The result lists the fields, marks a name a
-    later step cannot read as a reference (variable false) and a field a Word
-    field cannot read (word false: a list, an object or a null), and notes what
-    one example could not decide (an empty list, a null, a list of mixed
-    elements)."""
+    """Save output_type json and a contract from one example object. All keys
+    are required. Values set types (numbers as number, lists by first item).
+    The example is not saved. Notes flag empty or mixed lists and nulls.
+    variable false means a later step cannot reference that name. word false
+    means a Word field cannot use it. Large results give counts instead of
+    all fields. Follow in_full to check the saved contract."""
 
     async def operation(container, chat, request):
         from eneo.flows.api.flow_models import FlowEditorUpdateRequest
@@ -1751,27 +1736,44 @@ async def contract_from_example(
             container,
             audit_context=_CHAT_AUDIT,
         )
-        return page_result(
+        fields = [
             {
-                "saved": True,
-                "step_id": str(step_id),
-                "fields": [
-                    {
-                        "name": item.name,
-                        "type": item.schema.get("type"),
-                        "variable": item.variable,
-                        # Publish's rule for what a Word field may read: a
-                        # field it can name, of one required primitive type.
-                        "word": item.variable
-                        and template_bound_path_ok(reading.contract, (item.name,)),
-                    }
-                    for item in reading.fields
-                ],
-                "notes": list(reading.notes),
-            },
-            flow_id=chat.flow_id,
-            revision=updated.draft_revision,
-        )
+                "name": item.name,
+                "type": item.schema.get("type"),
+                "variable": item.variable,
+                "word": item.variable
+                and template_bound_path_ok(reading.contract, (item.name,)),
+            }
+            for item in reading.fields
+        ]
+        # The saved contract cannot tell us whether the example had mixed
+        # lists. Keep every note even if the full list of fields cannot fit.
+        receipt: dict[str, Any] = {
+            "saved": True,
+            "step_id": str(step_id),
+            "fields": fields,
+            "notes": list(reading.notes),
+        }
+        if len(_serialized(receipt)) > _page_size():
+            del receipt["fields"]
+            order = _saved_step(updated, step_id).step_order
+            limits = {
+                f"not_{key}": [item["name"] for item in fields if not item[key]]
+                for key in ("variable", "word")
+            }
+            receipt.update(
+                changes_complete=False,
+                field_count=len(fields),
+                not_variable_count=len(limits["not_variable"]),
+                not_word_count=len(limits["not_word"]),
+                in_full=f'read_flow section="steps" steps=[{order}] gives the saved contract.',
+            )
+            # One invalid reference may matter even if a long list of fields
+            # unsuitable for Word cannot fit. Never give a partial list.
+            for key, names in limits.items():
+                if names and len(_serialized(receipt | {key: names})) <= _page_size():
+                    receipt[key] = names
+        return _DraftReceipt(updated.draft_revision, receipt)
 
     return await _call(ctx, operation, changes_draft=True)
 
@@ -1955,7 +1957,8 @@ async def add_step(
         upload = (added.input_config or {}).get("runtime_input")
         if isinstance(upload, dict) and upload.get("max_files") is not None:
             details["configured_max_files"] = upload["max_files"]
-        return page_result(
+        return _DraftReceipt(
+            updated.draft_revision,
             _addition_receipt(
                 added,
                 details,
@@ -1969,8 +1972,6 @@ async def add_step(
                     for step_id, changes in change.step_edits
                 ],
             ),
-            flow_id=chat.flow_id,
-            revision=updated.draft_revision,
         )
 
     return await _call(ctx, operation, changes_draft=True)
@@ -2173,7 +2174,9 @@ async def move_step(
             raise NotFoundException("Step not found.")
         ids.remove(step_id)
         ids.insert(_index_at(position, len(ids) + 1), step_id)
-        return await _save_order(container, chat, request, expected_revision, ids)
+        return await _save_order(
+            container, chat, request, expected_revision, ids, target=step_id
+        )
 
     return await _call(ctx, operation, changes_draft=True)
 
@@ -2194,7 +2197,9 @@ async def remove_step(
         if step_id not in ids:
             raise NotFoundException("Step not found.")
         ids.remove(step_id)
-        return await _save_order(container, chat, request, expected_revision, ids)
+        return await _save_order(
+            container, chat, request, expected_revision, ids, target=step_id
+        )
 
     return await _call(ctx, operation, changes_draft=True)
 
@@ -2205,7 +2210,9 @@ def _index_at(position: int, places: int) -> int:
     return position - 1
 
 
-async def _save_order(container, chat, request, expected_revision, ids):
+async def _save_order(
+    container, chat, request, expected_revision, ids, *, target: UUID
+) -> _DraftReceipt:
     from eneo.flows.api.flow_models import FlowEditorUpdateRequest
     from eneo.flows.application.flow_authoring_operations import apply_editor_update
 
@@ -2222,17 +2229,26 @@ async def _save_order(container, chat, request, expected_revision, ids):
         container,
         audit_context=_CHAT_AUDIT,
     )
-    return page_result(
-        {
+    receipt: dict[str, Any] = {
+        "saved": True,
+        "steps": [
+            {"step_id": str(step.id), "step_order": step.step_order}
+            for step in updated.steps
+        ],
+    }
+    if len(_serialized(receipt)) > _page_size():
+        receipt = {
             "saved": True,
-            "steps": [
-                {"step_id": str(step.id), "step_order": step.step_order}
-                for step in updated.steps
-            ],
-        },
-        flow_id=chat.flow_id,
-        revision=updated.draft_revision,
-    )
+            "step_id": str(target),
+            "step_count": len(updated.steps),
+            "changes_complete": False,
+            "in_full": "read_flow gives the saved order.",
+        }
+        if target in ids:
+            receipt["step_order"] = _saved_step(updated, target).step_order
+        else:
+            receipt["removed"] = True
+    return _DraftReceipt(updated.draft_revision, receipt)
 
 
 @_tool(_ACTS)
@@ -2424,7 +2440,6 @@ async def apply_flow_suggestions(
             container=container,
         )
         return _SavedEdits(
-            chat.flow_id,
             expected_revision,
             result.flow,
             {},

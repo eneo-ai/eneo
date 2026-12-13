@@ -297,7 +297,8 @@ async def test_runtime_and_draft_tools_refuse_an_invalid_configuration_alike(
     assert refusal["errors"]
 
 
-async def test_a_saved_change_is_audited_after_its_commit(monkeypatch):
+@pytest.mark.parametrize("fits", [True, False])
+async def test_a_saved_change_is_audited_only_after_its_commit(monkeypatch, fits):
     order: list[str] = []
     container = _transaction_container(order)
     chat = SimpleNamespace(flow_id=uuid4(), space_id=uuid4(), editing=True)
@@ -310,9 +311,16 @@ async def test_a_saved_change_is_audited_after_its_commit(monkeypatch):
     async def operation(*_):
         order.append("write")
         flow_authoring_operations._change_audit(container)[0].add(action="saved")  # pyright: ignore[reportPrivateUsage]
-        return flows.page_result({"saved": True}, flow_id=chat.flow_id)
+        return flows._DraftReceipt(5, {"saved": True})
 
-    result = await flows._call(MagicMock(), operation, editing=True)
+    if not fits:
+        # Enough for "saved", too little for the mandatory counters.
+        monkeypatch.setattr(flows, "default_page_cap", lambda: 200)
+    result = await flows._call(MagicMock(), operation, changes_draft=True)
+    if not fits:
+        assert result.isError and "rolled back" in result.content[0].text
+        assert order == ["write", "rollback"]
+        return
     assert result.isError is not True
     # The tenant's audit settings are read in a transaction of their own.
     assert order == ["write", "commit", "audit", "commit"]
@@ -2012,6 +2020,84 @@ def test_every_draft_changing_tool_reports_introduced_suggestions():
         "remove_step",
         "apply_flow_suggestions",
     }
+
+
+async def test_a_large_contract_reports_its_limits_without_another_save(monkeypatch):
+    save = _changing_chat(monkeypatch, before="Read.", after="Read.")
+    example = {f'Fält "{n}"': "Private example" for n in range(497)}
+    example.update({"a.b": [], "tom": None, "blandad": [1, "två"]})
+    result = await flows.contract_from_example(
+        MagicMock(), 4, _DRAFT_IDS[1], json.dumps(example, ensure_ascii=False)
+    )
+    save.assert_awaited_once()
+    assert not result.isError
+    page = _compact_page(result.content[0].text)
+    assert page["next_offset"] is None
+    assert page["draft_revision"] == 5
+    receipt = json.loads(page["content"])
+    assert receipt["saved"] and receipt["step_id"] == str(_DRAFT_IDS[1])
+    assert receipt["notes"] == ["empty_list", "mixed_list", "null_value"]
+    assert receipt["field_count"] == 500
+    assert receipt["not_variable_count"] == 1
+    assert receipt["not_word_count"] == 3
+    assert receipt["not_variable"] == ["a.b"]
+    assert receipt["not_word"] == ["a.b", "tom", "blandad"]
+    assert receipt["changes_complete"] is False
+    assert 'read_flow section="steps" steps=[2]' in receipt["in_full"]
+    assert "Private example" not in page["content"]
+
+
+async def test_long_unusable_names_cannot_crowd_out_the_contract_notes(monkeypatch):
+    save = _changing_chat(monkeypatch, before="Read.", after="Read.")
+    result = await flows.contract_from_example(
+        MagicMock(), 4, _DRAFT_IDS[1], json.dumps({"a.b": 1, "x" * 5000: None})
+    )
+    save.assert_awaited_once()
+    assert not result.isError
+    page = _compact_page(result.content[0].text)
+    assert page["next_offset"] is None
+    receipt = json.loads(page["content"])
+    assert receipt["changes_complete"] is False
+    assert receipt["notes"] == ["null_value"]
+    assert receipt["not_variable_count"] == 1 and receipt["not_word_count"] == 2
+    assert receipt["not_variable"] == ["a.b"]
+    assert "not_word" not in receipt
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_a_long_order_confirms_the_target_without_another_save(
+    monkeypatch, remove
+):
+    save = _changing_chat(monkeypatch, before="Read.", after="Read.")
+    ids = [uuid4() for _ in range(256)]
+    target = ids.pop()
+    flow_authoring_operations.get_flow.return_value.steps = [
+        SimpleNamespace(id=key) for key in [*ids, target]
+    ]
+    if not remove:
+        ids.insert(1, target)
+    save.return_value.steps = [
+        SimpleNamespace(id=key, step_order=n) for n, key in enumerate(ids, 1)
+    ]
+    result = (
+        await flows.remove_step(MagicMock(), 4, target)
+        if remove
+        else await flows.move_step(MagicMock(), 4, target, 2)
+    )
+    save.assert_awaited_once()
+    assert [item.step_id for item in save.await_args.args[2].step_order] == ids
+    assert not result.isError
+    page = _compact_page(result.content[0].text)
+    assert page["next_offset"] is None
+    assert page["draft_revision"] == 5
+    receipt = json.loads(page["content"])
+    assert receipt["saved"] and receipt["step_id"] == str(target)
+    assert receipt["step_count"] == len(ids)
+    assert receipt["changes_complete"] is False
+    if remove:
+        assert receipt["removed"] is True
+    else:
+        assert receipt["step_order"] == 2
 
 
 async def test_an_example_gives_the_step_its_contract_and_is_not_kept(monkeypatch):

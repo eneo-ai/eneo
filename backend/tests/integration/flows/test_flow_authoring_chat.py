@@ -2686,6 +2686,38 @@ async def test_chat_refuses_unusable_structured_roots_without_saving(
     assert unchanged["draft_revision"] == revision and not unchanged["steps"]
 
 
+async def test_large_example_saves_once_and_the_last_field_can_be_checked(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    revision = flow["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    added = await flows.add_step(
+        ctx,
+        revision,
+        "Extract",
+        FlowStepKind.AI,
+        values={"instruction": "Extract fields."},
+    )
+    assert not added.isError, added.content[0].text
+    step_id = UUID(json.loads(_page(added)["content"])["step_id"])
+    example = {f"field{n}": n for n in range(499)}
+    example["last.field"] = 500
+    result = await flows.contract_from_example(
+        ctx, revision + 1, step_id, json.dumps(example)
+    )
+    assert not result.isError, result.content[0].text
+    page = _page(result)
+    assert page["next_offset"] is None
+    receipt = json.loads(page["content"])
+    assert receipt["saved"] and receipt["not_variable"] == ["last.field"]
+    assert receipt["not_word"] == ["last.field"]
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["draft_revision"] == page["draft_revision"] == revision + 2
+    assert set(saved["steps"][0]["output_contract"]["properties"]) == set(example)
+
+
 async def test_chat_saves_an_exact_array_contract_and_upload_limit_together(
     client, enabled_flow, db_container, admin_user
 ):
