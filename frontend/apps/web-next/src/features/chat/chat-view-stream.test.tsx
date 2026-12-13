@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserApi } from "@/lib/api/browser";
 import { recentConversationsQueryOptions } from "@/lib/api/conversations";
@@ -11,11 +11,11 @@ import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import { ChatView, type ActivityState } from "./chat-view";
 import type { Schema } from "@/lib/api/models";
-import type { ToolCallRecord } from "./side-panel/message-tool-calls";
 import { toast } from "@/lib/toast";
 import { useSidePanelStore } from "./side-panel/use-side-panel";
 import { ModelReasoningPicker } from "./model-reasoning-picker";
 import { awaitPartnerUpdates, queuePartnerUpdate } from "./partner-updates";
+import { clearChatDrafts } from "./use-chat-draft";
 
 const spies = vi.hoisted(() => ({
   announce: vi.fn(),
@@ -57,6 +57,7 @@ vi.mock("@/lib/chat/transport", () => ({
       const last = messages.at(-1);
       const text = last?.parts.find((part) => part.type === "text");
       spies.sent.push({ text: text?.type === "text" ? text.text : "", body });
+      const messageId = `answer-${spies.sent.length}`;
       if (spies.mode === "fail") throw new Error("Tjänsten svarar inte");
       if (spies.mode === "refused") {
         const { EneoApiError } = await import("@/lib/api/errors");
@@ -87,7 +88,7 @@ vi.mock("@/lib/chat/transport", () => ({
         // A tool asks first; the stream waits for the decision, or breaks.
         return new ReadableStream({
           start(controller) {
-            controller.enqueue({ type: "start", messageId: "answer-1" });
+            controller.enqueue({ type: "start", messageId });
             const tool = {
               server_name: "diarium",
               tool_name: "sok_arende",
@@ -148,7 +149,7 @@ vi.mock("@/lib/chat/transport", () => ({
         // Starts answering, then waits until the user stops it.
         return new ReadableStream({
           start(controller) {
-            controller.enqueue({ type: "start", messageId: "answer-1" });
+            controller.enqueue({ type: "start", messageId });
             controller.enqueue({ type: "text-start", id: "t" });
             controller.enqueue({ type: "text-delta", id: "t", delta: "Gränsen " });
             abortSignal?.addEventListener("abort", () =>
@@ -159,7 +160,7 @@ vi.mock("@/lib/chat/transport", () => ({
       }
       const newCard = spies.mode === "new-card" || spies.mode === "broken-after-card";
       const chunks = [
-        { type: "start", messageId: newCard ? "answer-card" : "answer-1" },
+        { type: "start", messageId },
         {
           type: "data-session",
           data: {
@@ -259,6 +260,8 @@ vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  clearChatDrafts();
   spies.announce.mockReset();
   spies.overLimit = false;
   spies.sent.length = 0;
@@ -275,59 +278,43 @@ const partner: ChatPartner = {
   name: "Upphandlingsassistenten"
 };
 
-function Harness({
-  footerActions,
-  focusComposerIfLost,
-  sendUnavailable,
-  recheckSend,
-  flowDraftEditingAllowed,
-  onWorkChange,
-  onSessionCreated,
-  onTitle,
-  onToolCallFinished,
-  onAnswerFinished,
-  chatPartner = partner,
-  conversation,
-  initialMessages,
-  modelSelector
-}: {
-  footerActions?: (sending: boolean) => ReactNode;
-  focusComposerIfLost?: boolean;
-  sendUnavailable?: string;
-  recheckSend?: () => string | undefined;
-  flowDraftEditingAllowed?: boolean;
-  onWorkChange?: (active: boolean) => void;
-  onSessionCreated?: (id: string) => void;
-  onTitle?: (title: string) => void;
-  onToolCallFinished?: (call: ToolCallRecord) => void;
-  onAnswerFinished?: () => void;
-  chatPartner?: ChatPartner;
-  conversation?: { key: string; fallback?: ReactNode };
-  initialMessages?: EneoUIMessage[];
-  modelSelector?: ReactNode;
-}) {
+type HarnessProps = Omit<
+  ComponentProps<typeof ChatView>,
+  "partner" | "initialSessionId" | "activity" | "onActivityChange"
+> & { chatPartner?: ChatPartner };
+
+function Harness({ chatPartner = partner, ...props }: HarnessProps) {
   const [activity, setActivity] = useState<ActivityState | null>(null);
   return (
     <ChatView
+      {...props}
       partner={chatPartner}
-      conversation={conversation}
-      initialSessionId={conversation?.key}
-      initialMessages={initialMessages}
+      initialSessionId={props.conversation?.key}
       activity={activity}
       onActivityChange={setActivity}
-      footerActions={footerActions}
-      focusComposerIfLost={focusComposerIfLost}
-      sendUnavailable={sendUnavailable}
-      recheckSend={recheckSend}
-      flowDraftEditingAllowed={flowDraftEditingAllowed}
-      onWorkChange={onWorkChange}
-      onSessionCreated={onSessionCreated}
-      onTitle={onTitle}
-      onToolCallFinished={onToolCallFinished}
-      onAnswerFinished={onAnswerFinished}
-      modelSelector={modelSelector}
     />
   );
+}
+
+function setupPdfUpload(size = 10_000_000) {
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static override createObjectURL() {
+        return "blob:policy";
+      }
+      static override revokeObjectURL = revoke;
+    }
+  );
+  const appContext = testAppContext({
+    limits: {
+      attachments: {
+        formats: [{ mimetype: "application/pdf", extensions: ["pdf"], size, vision: false }]
+      }
+    }
+  });
+  return { appContext, revoke };
 }
 
 function ask(question: string) {
@@ -577,19 +564,7 @@ describe("ChatView with a question to answer", () => {
     async (mode) => {
       spies.mode = mode;
       spies.overLimit = mode === "fail";
-      vi.stubGlobal(
-        "URL",
-        Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
-      );
-      const appContext = testAppContext({
-        limits: {
-          attachments: {
-            formats: [
-              { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-            ]
-          }
-        }
-      });
+      const { appContext } = setupPdfUpload();
       const { container } = renderInApp(<Harness initialMessages={askedForRecipient} />, {
         appContext
       });
@@ -615,7 +590,6 @@ describe("ChatView with a question to answer", () => {
         expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Ta bort Policy.pdf" })).toBeTruthy();
         spies.mode = "answer";
-        // The rejected request returns its action to the editable form.
         const card = screen.getByRole("region", { name: "Vem ska läsa PM:et?" });
         fireEvent.click(within(card).getByRole("button", { name: "Försök igen" }));
       }
@@ -1016,10 +990,6 @@ describe("ChatView rating a streamed answer", () => {
 describe("ChatView sending", () => {
   it("sends a fresh upload when a picked file matches a previous attachment's metadata", async () => {
     spies.mode = "answer";
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
-    );
     const earlier = {
       id: "earlier",
       name: "Policy.pdf",
@@ -1027,13 +997,7 @@ describe("ChatView sending", () => {
       size: 2,
       original_size: 5
     };
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [{ mimetype: earlier.mimetype, extensions: ["pdf"], size: 1000, vision: false }]
-        }
-      }
-    });
+    const { appContext } = setupPdfUpload(1_000);
     const { container } = renderInApp(
       <Harness
         conversation={{ key: "session-1" }}
@@ -1057,7 +1021,6 @@ describe("ChatView sending", () => {
     ask("Läs den nya versionen");
     await waitFor(() => expect(spies.sent).toHaveLength(1));
     expect(spies.sent[0]?.body).toMatchObject({ files: [{ id: "file-1" }] });
-    vi.unstubAllGlobals();
   });
 
   it("sends an @-mention to the group chat member it names", async () => {
@@ -1275,19 +1238,7 @@ describe("ChatView with nobody to answer", () => {
   ] satisfies [string, ChatPartner, ChatPartner][])(
     "keeps a failed question and its files when Retry finds nobody to answer: %s",
     async (_, before, after) => {
-      vi.stubGlobal(
-        "URL",
-        Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
-      );
-      const appContext = testAppContext({
-        limits: {
-          attachments: {
-            formats: [
-              { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-            ]
-          }
-        }
-      });
+      const { appContext } = setupPdfUpload();
       const view = renderInApp(<Harness chatPartner={before} />, { appContext });
       fireEvent.change(view.container.querySelector('input[type="file"]')!, {
         target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
@@ -1312,7 +1263,6 @@ describe("ChatView with nobody to answer", () => {
       expect(field.value).toBe("Sammanfatta policyn");
       expect(document.activeElement).toBe(field);
       expect(screen.getByRole("button", { name: "Ta bort Policy.pdf" })).toBeTruthy();
-      vi.unstubAllGlobals();
     }
   );
 });
@@ -1397,20 +1347,7 @@ describe("ChatView when generation fails", () => {
   });
 
   it("puts the question's attachments back in the composer, previews intact", async () => {
-    const revoke = vi.fn();
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: revoke })
-    );
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [
-            { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-          ]
-        }
-      }
-    });
+    const { appContext, revoke } = setupPdfUpload();
     const { container } = renderInApp(<Harness />, { appContext });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     const file = new File(["%PDF"], "Policy.pdf", { type: "application/pdf" });
@@ -1436,7 +1373,6 @@ describe("ChatView when generation fails", () => {
       expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull()
     );
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:policy"));
-    vi.unstubAllGlobals();
   });
 
   it("restores late-rejected text without reclaiming or reuploading accepted files", async () => {
@@ -1445,15 +1381,7 @@ describe("ChatView when generation fails", () => {
       vi.mocked(browserApi.POST).mock.calls.filter((call) => call[0] === "/api/v1/files/").length;
     const uploadsBefore = uploadCount();
     spies.mode = "late-context";
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [
-            { mimetype: "application/pdf", extensions: ["pdf"], size: 1000000, vision: false }
-          ]
-        }
-      }
-    });
+    const { appContext } = setupPdfUpload(1_000_000);
     const view = renderInApp(<Harness />, { appContext });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, {
       target: {
@@ -1483,21 +1411,9 @@ describe("ChatView when generation fails", () => {
   });
 
   it("keeps an upload and draft through a session restart without replaying the old answer", async () => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
-    );
     spies.mode = "answer";
     spies.holdUpload = () => {};
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [
-            { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-          ]
-        }
-      }
-    });
+    const { appContext } = setupPdfUpload();
     const work = vi.fn();
     const view = renderInApp(
       <Harness
@@ -1533,25 +1449,12 @@ describe("ChatView when generation fails", () => {
     expect(spies.sent[0]?.body).toMatchObject({ session_id: "new", files: [{ id: "file-1" }] });
     await waitFor(() => expect(spies.announce).toHaveBeenCalledWith("Svaret är klart"));
     expect(work).toHaveBeenLastCalledWith(false);
-    vi.unstubAllGlobals();
   });
 
   it("sends a question with uploads still running and issues the request once they are done", async () => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
-    );
     spies.mode = "answer";
     spies.holdUpload = () => {};
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [
-            { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-          ]
-        }
-      }
-    });
+    const { appContext } = setupPdfUpload();
     const { container } = renderInApp(<Harness />, { appContext });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     fireEvent.change(input, {
@@ -1576,24 +1479,11 @@ describe("ChatView when generation fails", () => {
     expect(spies.sent[0]?.body).toMatchObject({ files: [{ id: "file-1" }] });
     expect(await screen.findByText("Gränsen är 700 000 kr.")).toBeTruthy();
     expect(screen.queryByText(/Laddar upp bilagor/)).toBeNull();
-    vi.unstubAllGlobals();
   });
 
   it.each(["stop", "hold", "changed"])("restores a pending upload (%s)", async (reason) => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
-    );
     spies.holdUpload = () => {};
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [
-            { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-          ]
-        }
-      }
-    });
+    const { appContext } = setupPdfUpload();
     let hold: string | undefined;
     const { container, rerender } = renderInApp(<Harness recheckSend={() => hold} />, {
       appContext
@@ -1622,7 +1512,6 @@ describe("ChatView when generation fails", () => {
       rerender(<Harness sendUnavailable="Kontrollera läget igen." />);
     }
 
-    // Back to the start state with the draft and its attachment in the composer.
     await waitFor(() =>
       expect((screen.getByRole("textbox", { name: /^Fråga / }) as HTMLTextAreaElement).value).toBe(
         "Sammanfatta policyn"
@@ -1635,15 +1524,9 @@ describe("ChatView when generation fails", () => {
       spies.holdUpload!({ id: "file-1", name: "Policy.pdf" });
     });
     expect(spies.sent).toHaveLength(0);
-    vi.unstubAllGlobals();
   });
 
   it.each(["stop", "hold"])("undoes a queued send (%s)", async (reason) => {
-    const revoke = vi.fn();
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: revoke })
-    );
     spies.mode = "answer";
     let release!: () => void;
     const save = queuePartnerUpdate(
@@ -1653,20 +1536,7 @@ describe("ChatView when generation fails", () => {
         })
     );
     try {
-      const appContext = testAppContext({
-        limits: {
-          attachments: {
-            formats: [
-              {
-                mimetype: "application/pdf",
-                extensions: ["pdf"],
-                size: 10_000_000,
-                vision: false
-              }
-            ]
-          }
-        }
-      });
+      const { appContext, revoke } = setupPdfUpload();
       const { container, rerender } = renderInApp(<Harness />, { appContext });
       const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
       fireEvent.change(input, {
@@ -1699,30 +1569,17 @@ describe("ChatView when generation fails", () => {
       // The save queue is module state: never leave it waiting for the next test.
       release();
       await save;
-      vi.unstubAllGlobals();
     }
   });
 
   it("keeps a first question in the conversation, and the focus in its composer, from its uploads through a model save", async () => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
-    );
     spies.mode = "answer";
     spies.holdUpload = () => {};
     let release!: () => void;
     const saving = new Promise<void>((resolve) => (release = resolve));
     let save = Promise.resolve();
     try {
-      const appContext = testAppContext({
-        limits: {
-          attachments: {
-            formats: [
-              { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-            ]
-          }
-        }
-      });
+      const { appContext } = setupPdfUpload();
       const { container } = renderInApp(<Harness />, { appContext });
       const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
       fireEvent.change(input, {
@@ -1762,30 +1619,16 @@ describe("ChatView when generation fails", () => {
       // The save queue is module state: never leave it waiting for the next test.
       release();
       await save;
-      vi.unstubAllGlobals();
     }
   });
 
   it("sends nothing, and lets its attachment go, when the view goes while the question waits for a model save", async () => {
-    const revoke = vi.fn();
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: revoke })
-    );
     spies.mode = "answer";
     let release!: () => void;
     const saving = new Promise<void>((resolve) => (release = resolve));
     const save = queuePartnerUpdate(() => saving);
     try {
-      const appContext = testAppContext({
-        limits: {
-          attachments: {
-            formats: [
-              { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-            ]
-          }
-        }
-      });
+      const { appContext, revoke } = setupPdfUpload();
       const view = renderInApp(<Harness />, { appContext });
       const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
       fireEvent.change(input, {
@@ -1813,7 +1656,6 @@ describe("ChatView when generation fails", () => {
       // The save queue is module state: never leave it waiting for the next test.
       release();
       await save;
-      vi.unstubAllGlobals();
     }
   });
 });

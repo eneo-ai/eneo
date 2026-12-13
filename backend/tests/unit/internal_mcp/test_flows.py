@@ -2496,6 +2496,28 @@ async def _read(**kwargs):
     return page, json.loads(page["content"])
 
 
+async def _read_multiple_pages(monkeypatch, **kwargs):
+    text = ""
+    continuation = None
+    with monkeypatch.context() as small_pages:
+        small_pages.setattr(flows, "default_page_cap", lambda: 2000)
+        while True:
+            result = await flows.read_flow(
+                MagicMock(), offset=len(text), continuation=continuation, **kwargs
+            )
+            assert not result.isError, result.content[0].text
+            page = _compact_page(result.content[0].text)
+            assert page["offset"] == len(text)
+            assert page["content"]
+            text += page["content"]
+            if page["next_offset"] is None:
+                assert page["offset"] > 0
+                assert len(text) == page["total_chars"]
+                return json.loads(text)
+            assert page["next_offset"] == len(text)
+            continuation = page["continuation"]
+
+
 async def test_step_assistant_projection_is_bounded_and_pages_cannot_mix(monkeypatch):
     from pydantic import BaseModel
 
@@ -2682,22 +2704,11 @@ async def test_blockers_that_cannot_be_read_are_refused_and_say_so(monkeypatch):
 async def test_more_blockers_than_a_page_holds_are_read_in_full_page_by_page(
     monkeypatch,
 ):
-    monkeypatch.setattr(flows, "default_page_cap", lambda: 2000)
     messages = [f"Refusal {n}. " + "x" * 200 for n in range(40)]
     _reading_chat(monkeypatch, blockers=[BadRequestException(m) for m in messages])
 
-    text, offset, pages = "", 0, 0
-    continuation = None
-    while offset is not None:
-        result = await flows.read_flow(
-            MagicMock(), section="blockers", offset=offset, continuation=continuation
-        )
-        page = json.loads(result.content[0].text)
-        continuation = page.get("continuation")
-        text, offset, pages = text + page["content"], page["next_offset"], pages + 1
+    content = await _read_multiple_pages(monkeypatch, section="blockers")
 
-    assert pages > 1
-    content = json.loads(text)
     assert [blocker["message"] for blocker in content["publish_blockers"]] == messages
     assert content["publish_blocker_count"] == 40
 
@@ -3116,21 +3127,10 @@ async def test_an_editor_reads_every_template_and_adds_a_step_with_the_last(
     ]
     _reading_chat(monkeypatch, templates=templates, editing=True)
 
-    text, offset, pages = "", 0, 0
-    with monkeypatch.context() as small_pages:
-        small_pages.setattr(flows, "default_page_cap", lambda: 2000)
-        continuation = None
-        while offset is not None:
-            result = await flows.read_flow(
-                MagicMock(), offset=offset, continuation=continuation
-            )
-            page = json.loads(result.content[0].text)
-            continuation = page.get("continuation")
-            text, offset, pages = text + page["content"], page["next_offset"], pages + 1
+    content = await _read_multiple_pages(monkeypatch)
 
-    assert pages > 1
     # Each by its id and whole file name, the last changed first.
-    listed = json.loads(text)["word_templates"]
+    listed = content["word_templates"]
     assert [(template["id"], template["name"]) for template in listed] == templates
     eleventh = listed[10]
 

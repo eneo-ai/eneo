@@ -58,21 +58,13 @@ type ChatPanelProps = {
   flow: FlowPublic;
   /** A failed background read left the last known publication on screen. */
   flowRetry?: RetryRead;
-  /** A tool of the chat finished, or an answer ended: the flow may have changed. */
   onFlowMayHaveChanged: () => void;
   /** A refused mode change, shown with the page's other refusals. */
   onRefused: (error: unknown, title: string) => void;
-  /**
-   * The chat's composer while it is on screen, or null: the page's
-   * FlowReferences (the one reference card of the page, for the chat and
-   * the definition alike) and "Fråga assistenten" put things into it.
-   */
+  /** Expose the mounted composer to step references and prepared questions. */
   onComposer: (composer: ComposerInsert | null) => void;
   onWorkChange?: (active: boolean) => void;
-  /**
-   * Appends a request to the draft without sending or switching modes.
-   * Available when the composer is on the page.
-   */
+  /** Append to the draft without sending or switching modes. */
   onAskChat?: (text: string) => void;
 };
 

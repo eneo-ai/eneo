@@ -478,15 +478,7 @@ function StepAction({ step, title }: { step: ChangedStep; title: string }) {
 const CARD_COLLAPSIBLE_CLASS =
   "empty:hidden [&_.astryx-collapsible-trigger]:min-h-8 pointer-coarse:[&_.astryx-collapsible-trigger]:min-h-11 [&_.astryx-collapsible-trigger]:text-[13px] [&_.astryx-collapsible-trigger]:font-medium";
 
-/**
- * What a change of the chat did to the flow, drawn in the answer where the
- * change was made and kept with the conversation: the steps it touched, and
- * for each field its value before and after, so the person sees what the
- * change covered without opening every step. One changed step opens at
- * once; several fold, one per step. Values read as the editor says them,
- * folded to a few lines with "Visa mer". "Visa steget" opens the step at
- * the changed field.
- */
+/** Show the saved comparison, even if the flow has since changed. */
 export function FlowChangeCard({
   steps,
   additional = [],
