@@ -63,7 +63,7 @@ export function DiagramDownload({ diagram, image, geometry, proposal, refreshing
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+    <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-1">
       <DropdownMenu
         button={{
           label: t("flows_diagram_export"),

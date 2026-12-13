@@ -149,20 +149,53 @@ function Trace({ trace, setPlaying }: { trace: Playback; setPlaying: (playing: b
 
 const nodeTypes = { box: StepBox };
 const edgeTypes = { line: Connection };
-export const fit = { padding: { x: "14px", top: "16px", bottom: "52px" }, maxZoom: 1.15 } as const;
-// A phone can report its new orientation before the dialog has its new
-// width. Use React Flow's measured width, never the moving pan/zoom state.
-function RefitOnResize({ start }: { start?: string }) {
+const standardFit = { padding: { x: "14px", top: "16px", bottom: "52px" }, maxZoom: 1.15 } as const;
+const largeFit = { ...standardFit, maxZoom: 1.6 } as const;
+
+export function useDiagramFit() {
+  // Leave room for manual zoom. React Flow still scales down to fit long paths.
+  return useMediaQuery("(width >= 144rem)") ? largeFit : standardFit;
+}
+type DiagramFit = typeof standardFit | typeof largeFit;
+// Undefined is the overview. A step or playback frames specific nodes.
+export type DiagramFrame = "manual" | Playback["nodes"];
+
+// The dialog can resize after an orientation change. Use the measured canvas,
+// without subscribing to each frame of panning. A manual view keeps the same
+// world point in the centre and the same zoom when the window changes size.
+function RefitOnResize({ fit, frameRef }: { fit: DiagramFit; frameRef: RefObject<DiagramFrame> }) {
+  const handheld = useMediaQuery(HANDHELD_QUERY);
   const width = useViewportStore((state) => state.width);
-  const previous = useRef(width);
+  const height = useViewportStore((state) => state.height);
+  const previous = useRef<{
+    width: number;
+    height: number;
+    windowHeight: number;
+    fit: DiagramFit;
+  } | null>(null);
   const camera = useReactFlow<Box, Line>();
-  const refit = useEffectEvent(() => {
-    void camera.fitView(start ? { ...fit, nodes: [{ id: start }] } : fit);
+  const resize = useEffectEvent((dx: number, dy: number) => {
+    // Mobile browser controls can change height without a rotation.
+    if (handheld && !dx) return;
+    if (frameRef.current === "manual") {
+      if (!dx && !dy) return;
+      const { x, y, zoom } = camera.getViewport();
+      void camera.setViewport({ x: x + dx / 2, y: y + dy / 2, zoom });
+    } else {
+      void camera.fitView({ ...fit, nodes: frameRef.current });
+    }
   });
   useEffect(() => {
-    if (previous.current && width && previous.current !== width) refit();
-    previous.current = width;
-  }, [width]);
+    if (!width || !height) return;
+    const before = previous.current;
+    const windowHeight = window.innerHeight;
+    previous.current = { width, height, windowHeight, fit };
+    if (!before) return;
+    // The inspector changes height as steps are selected. Do not override that
+    // selection. A media query can settle one render after the measurement.
+    if (width !== before.width || windowHeight !== before.windowHeight || fit !== before.fit)
+      resize(width - before.width, height - before.height);
+  }, [width, height, fit]);
   return null;
 }
 
@@ -185,9 +218,11 @@ export function DiagramCanvas({
   setPlaying,
   reduced,
   camera: cameraRef,
+  frameRef,
   show,
   clear,
   wide,
+  fit,
   start
 }: {
   diagram: FlowDiagram;
@@ -199,13 +234,14 @@ export function DiagramCanvas({
   setPlaying: (playing: boolean) => void;
   reduced: boolean;
   camera: RefObject<DiagramCamera | null>;
+  frameRef: RefObject<DiagramFrame>;
   show: (id: string) => void;
   clear: () => void;
   wide: boolean;
+  fit: DiagramFit;
   start?: string;
 }) {
   const t = useTranslations();
-  const handheld = useMediaQuery(HANDHELD_QUERY);
   // A proposal has relationships, not confirmed file formats. Count the
   // complete sketch even when only a neighbourhood is drawn.
   const links = useMemo(() => {
@@ -277,7 +313,7 @@ export function DiagramCanvas({
     [geometry, selected, byId, t]
   );
   // Selection uses the camera. Do not overwrite its pending fit on re-render.
-  const [initialFit] = useState(() => (start ? { ...fit, nodes: [{ id: start }] } : fit));
+  const [initialFit] = useState(() => ({ ...fit, nodes: start ? [{ id: start }] : undefined }));
   return (
     <ReactFlow<Box, Line>
       nodes={nodes}
@@ -296,13 +332,17 @@ export function DiagramCanvas({
       edgesFocusable={false}
       deleteKeyCode={null}
       onInit={(instance) => {
+        frameRef.current = initialFit.nodes;
         cameraRef.current = instance;
+      }}
+      onMove={(event) => {
+        if (event) frameRef.current = "manual";
       }}
       onNodeClick={(_, node) => show(node.id)}
       onPaneClick={clear}
       aria-label={diagram.title}
     >
-      {handheld && <RefitOnResize start={start} />}
+      <RefitOnResize fit={fit} frameRef={frameRef} />
       {trace && <Trace trace={trace} setPlaying={setPlaying} />}
       <Background
         variant={BackgroundVariant.Dots}

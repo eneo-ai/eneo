@@ -19,7 +19,12 @@ import { DiagramDownload } from "./flow-diagram-download";
 import { MEDIA } from "@/lib/breakpoints";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { diagramFits, type FlowDiagram } from "./flow-diagram";
-import { DiagramCanvas, fit, type DiagramCamera } from "./flow-diagram-canvas";
+import {
+  DiagramCanvas,
+  useDiagramFit,
+  type DiagramCamera,
+  type DiagramFrame
+} from "./flow-diagram-canvas";
 import { diagramLayout, diagramTrace } from "./flow-diagram-layout";
 import { diagramNeighborhood, neighborhoodLine } from "./flow-diagram-scope";
 
@@ -29,6 +34,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const t = useTranslations();
   const announce = useAnnounce();
   const wide = useMediaQuery(MEDIA.lg);
+  const fit = useDiagramFit();
   const phone = usePhoneScreen();
   const touch = useMediaQuery("(pointer: coarse)");
   const landscape = useMediaQuery("(orientation: landscape)");
@@ -37,6 +43,15 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const duration = reduced ? 0 : 240;
   const camera = useRef<DiagramCamera | null>(null);
+  const frameRef = useRef<DiagramFrame>(undefined);
+  const fitTo = (nodes?: { id: string }[]) => {
+    frameRef.current = nodes;
+    void camera.current?.fitView({ ...fit, nodes, duration, interpolate: "linear" });
+  };
+  const zoom = (action: "zoomOut" | "zoomIn") => {
+    frameRef.current = "manual";
+    void camera.current?.[action]({ duration });
+  };
   // The dialog keys this instance by content. Never re-layout for unrelated chat updates.
   const [diagram] = useState(initial);
   const [detailed, setDetailed] = useState(false);
@@ -108,8 +123,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
             .filter(Boolean)
             .join(". ")
     );
-    if (!partial || (compact && id === focus))
-      void camera.current?.fitView({ ...fit, nodes: [{ id }], duration, interpolate: "linear" });
+    if (!partial || (compact && id === focus)) fitTo([{ id }]);
   };
   const rotate = direction === "LR" ? t("flows_diagram_down") : t("flows_diagram_right");
   const connectionCount = sources.length + targets.length;
@@ -119,7 +133,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     if (!playing) {
       // Panning can leave even a selected step off screen. Frame just the
       // highlighted connections, or all nodes when viewing the overview.
-      void camera.current?.fitView({ ...fit, nodes: trace.nodes, duration });
+      fitTo(trace.nodes);
       announce(t(focus ? "flows_diagram_trace_hint" : "flows_diagram_play_hint"));
     }
     setPlaying(!playing);
@@ -172,7 +186,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           : undefined
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-2">
         <SegmentedControl
           label={t("flows_diagram_mode")}
           value={detailed ? "details" : "simple"}
@@ -213,14 +227,14 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
             tooltip={touch ? undefined : t("flows_diagram_zoom_out")}
             icon={<ZoomOut aria-hidden />}
             variant="ghost"
-            onClick={() => void camera.current?.zoomOut({ duration })}
+            onClick={() => zoom("zoomOut")}
           />
           <IconButton
             label={t("flows_diagram_zoom_in")}
             tooltip={touch ? undefined : t("flows_diagram_zoom_in")}
             icon={<ZoomIn aria-hidden />}
             variant="ghost"
-            onClick={() => void camera.current?.zoomIn({ duration })}
+            onClick={() => zoom("zoomIn")}
           />
           <IconButton
             label={reset}
@@ -229,13 +243,13 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
             variant="ghost"
             onClick={() => {
               clear();
-              void camera.current?.fitView({ ...fit, duration });
+              fitTo();
             }}
           />
         </div>
       </div>
       {partial && node && (
-        <Text weight="semibold" size="sm" display="block">
+        <Text weight="semibold" size="sm" display="block" className="mx-auto w-full max-w-7xl">
           {summary}
         </Text>
       )}
@@ -256,9 +270,11 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           setPlaying={setPlaying}
           reduced={reduced}
           camera={camera}
+          frameRef={frameRef}
           show={show}
           clear={clear}
           wide={wide}
+          fit={fit}
           start={long || compact ? (focus ?? first.id) : undefined}
         />
       </div>
@@ -267,7 +283,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
         role="region"
         aria-label={node ? t("flows_diagram_selected") : t("flows_diagram_overview")}
         tabIndex={0}
-        className="focus-visible:outline-ring rounded-ax-inner max-h-44 shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36"
+        className="focus-visible:outline-ring rounded-ax-inner mx-auto max-h-44 w-full max-w-7xl shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36 min-[144rem]:max-h-[min(20dvh,24rem)]"
       >
         {node ? (
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-3 md:gap-x-6">
