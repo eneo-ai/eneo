@@ -207,9 +207,10 @@ step N (numbered from 1 in flow order), {{ step_N.output.structured.<field> }} a
 field of a JSON step's output_contract, {{ flow_input.<field> }} a run form field
 and {{ step_input.text }} the step's own upload. A step reads only earlier steps.
 Design the reads backwards from what must come out (the flow's result, or the
-Word template's fields): give each step what it needs for its part, read as
-narrowly as the task allows, and follow the rules under "Design every step by
-these rules". A step that needs chosen facts
+Word template's fields). Trace each required fact to a source. If an intermediate
+check drops identifiers or source names the result needs, pass them directly
+to the final step. Read as narrowly as the task allows and follow the rules
+under "Design every step by these rules". A step that needs chosen facts
 of a long text reads those fields of an earlier json step that declares them in
 its output_contract (source_refs in input_bindings; the shape is in
 update_step). A step that needs the whole text reads the whole text. A run form

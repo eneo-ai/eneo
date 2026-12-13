@@ -1277,9 +1277,9 @@ async def update_step(
     changes: dict[str, Any] | None = None,
     assistant_changes: dict[str, Any] | None = None,
 ) -> CallToolResult:
-    """Patch one saved step (changes), its assistant (assistant_changes) or both
-    in one revision. Use the flow's own
-    field names; input_config and output_config are each replaced whole (long material:
+    """Patch a step and/or its assistant in one revision. Pass changes and
+    assistant_changes as separate arguments. Use the flow's own field names;
+    input_config and output_config are each replaced whole (long material:
     input_config.long_material), except that a Word step keeps its template when
     output_config leaves template_asset_id out: only output_config null removes
     it. Renaming the step (user_description) rewrites
@@ -1534,6 +1534,11 @@ async def _step_edit(
         assistant_changes = None
     if not changes and assistant_changes is None:
         raise BadRequestException(f"The edit of step {step_id} changes nothing.")
+    if "assistant_changes" in changes:
+        raise BadRequestException(
+            f"Step {step.step_order}: put assistant_changes beside changes, "
+            "not inside it. Keep step fields in changes and retry the full request."
+        )
     fields = set(_step_fields())
     if set(changes) - fields:
         raise BadRequestException(

@@ -1986,6 +1986,28 @@ async def test_an_empty_assistant_change_beside_a_step_change_leaves_the_assista
     assert request.assistants == []
 
 
+@pytest.mark.parametrize("tool", ["update_step", "update_steps"])
+async def test_a_misplaced_assistant_change_explains_how_to_retry_the_whole_edit(
+    monkeypatch, tool
+):
+    save = _changing_chat(monkeypatch, before="Sammanfatta.", after="Sammanfatta.")
+    edit = {
+        "step_id": str(_DRAFT_IDS[1]),
+        "changes": {
+            "input_bindings": flows.INPUT_BINDINGS_EXAMPLES["text"],
+            "assistant_changes": {"prompt": {"text": "MARKOR-X"}},
+        },
+    }
+    arguments = edit if tool == "update_step" else {"edits": [edit]}
+
+    refused, text = await _through_the_server(tool, expected_revision=4, **arguments)
+
+    assert refused, text
+    assert "assistant_changes" in text and "beside changes" in text
+    assert "MARKOR-X" not in text
+    save.assert_not_awaited()
+
+
 async def test_update_step_refuses_an_argument_it_does_not_have_unsaved(monkeypatch):
     save = _changing_chat(monkeypatch, before="Sammanfatta.", after="Sammanfatta.")
 
