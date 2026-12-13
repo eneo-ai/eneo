@@ -910,6 +910,17 @@ If the reply cannot be drawn, read it as text. A proposal does not
 change the flow. Verify review points and recipients before asking
 the assistant to build it in **Edit** (**Redigera**).
 
+In this mobile example, the proposed language check reads step 1 and
+passes its result to step 4. Select either link below the picture to
+inspect that step.
+
+<img
+  src="/images/flows/proposed-step.png"
+  alt="Unsaved proposal on a phone with step 3 selected. The links list step 1 as its source and step 4 as its destination."
+  width="260"
+  loading="lazy"
+/>
+
 **Check the configured flow.** In the new web app, editors can select
 **Show diagram** (**Visa diagram**) beside the steps. Numbers show
 execution order. Arrows show what each step reads. Choose **Follow a step**
@@ -917,6 +928,11 @@ execution order. Arrows show what each step reads. Choose **Follow a step**
 steps use its result. The diagram describes the revision shown in the
 editor. It does not show what happened in a run. Use the step list for
 details or if a diagram is unavailable.
+
+Here the Word and PDF steps both read the decision from step 2.
+Step 4 runs after step 3, but it does not read the Word document.
+
+![Configured flow in which step 2 supplies both the Word and PDF steps for delivery.](/images/flows/configured-flow.png)
 
 Select a step to see its connections and known input and output formats.
 Choose **Detailed** (**Detaljerad**) to see these on all steps. A sketch
