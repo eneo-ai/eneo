@@ -595,7 +595,7 @@ describe("ChatView with a question to answer", () => {
       expect(spies.sent).toHaveLength(mode === "fail" ? 2 : 1);
       for (const sent of spies.sent)
         expect(sent).toMatchObject({
-          text: mode === "fail" ? "Nämnden. Ett tillägg" : "Nämnden",
+          text: mode === "fail" ? "Nämnden\n\nEtt tillägg" : "Nämnden",
           body: { files: [] }
         });
       expect(screen.getByDisplayValue("En ny fråga")).toBe(document.activeElement);

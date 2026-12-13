@@ -121,9 +121,19 @@ describe("questionAnswer", () => {
   };
 
   it("names the picks in the question's order, then the person's own words", () => {
-    expect(questionAnswer(question, ["Mallar", "Riktlinjer"], "")).toBe("Riktlinjer, Mallar");
-    expect(questionAnswer(question, ["Mallar"], " Bara de nya. ")).toBe("Mallar. Bara de nya.");
+    expect(questionAnswer(question, ["Mallar", "Riktlinjer"], "")).toBe("• Riktlinjer\n• Mallar");
+    expect(questionAnswer(question, ["Mallar"], " Bara de nya. ")).toBe("Mallar\n\nBara de nya.");
     expect(questionAnswer(question, [], "Inget av dem")).toBe("Inget av dem");
     expect(questionAnswer(question, [], "  ")).toBe("");
+  });
+
+  it("distinguishes a label with punctuation from separate choices or a note", () => {
+    const options = ["A", "B", "A, B", "A. B"].map((label) => ({ label, description: null }));
+    const prompt = { ...question, options };
+    expect(questionAnswer(prompt, ["A, B"], "")).toBe("A, B");
+    expect(questionAnswer(prompt, ["A", "B"], "")).toBe("• A\n• B");
+    expect(questionAnswer(prompt, ["A. B"], "")).toBe("A. B");
+    expect(questionAnswer(prompt, ["A"], "B")).toBe("A\n\nB");
+    expect(questionAnswer(prompt, ["B", "A"], "- C\n- D")).toBe("• A\n• B\n\n- C\n- D");
   });
 });

@@ -37,7 +37,7 @@ type ReferenceComposer = Pick<ComposerInsert, "insertToken">;
 
 /** The flow a chat is about, how to show one of its steps, and the one open reference card. */
 type FlowReferencesValue = {
-  flow: Flow;
+  flow: Flow & Pick<FlowPublic, "draft_revision">;
   /** Brings the step's card into view; false when the card is not on the page. */
   onShowStep: (stepId: string) => boolean;
   /** Opens the step's editor at a connection field ("Anslut tjänst"); absent, it is not offered. */
@@ -386,7 +386,7 @@ export function FlowReferences({
   composer = null,
   children
 }: {
-  flow: Flow;
+  flow: FlowReferencesValue["flow"];
   onShowStep: (stepId: string) => boolean;
   onConnectStep?: (stepId: string, anchor: FieldAnchor) => void;
   /** The chat's composer, for "Infoga i meddelandet"; null while there is none. */

@@ -163,7 +163,7 @@ describe("QuestionPrompt", () => {
     expect(onAnswer).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox", { name: /Riktlinjer/ }));
     fireEvent.click(screen.getByRole("button", { name: "Svara" }));
-    expect(onAnswer).toHaveBeenCalledWith("Riktlinjer, Mallar");
+    expect(onAnswer).toHaveBeenCalledWith("• Riktlinjer\n• Mallar");
   });
 
   it("hands over to the composer on Esc in the field or the free-answer action", () => {

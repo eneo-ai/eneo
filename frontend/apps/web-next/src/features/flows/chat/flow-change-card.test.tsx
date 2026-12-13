@@ -134,7 +134,55 @@ describe("FlowChangeCard", () => {
     expect(within(card).getByText("(tomt)")).toBeTruthy();
     expect(within(card).getByText("Ja")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: "Visa steget" })).toBeNull();
+    expect(within(card).queryByText(messages.flows_change_card_step_unavailable)).toBeNull();
     await expectNoAxeViolations(container);
+  });
+
+  it("waits for the saved revision before describing a missing or renamed step", () => {
+    const renderReceipt = (revision: number, steps: ReturnType<typeof makeStep>[]) => (
+      <FlowReferences flow={makeFlow({ draft_revision: revision, steps })} onShowStep={vi.fn()}>
+        {flowChangeCardFor(call())}
+      </FlowReferences>
+    );
+    const { rerender } = renderInApp(renderReceipt(4, []));
+    expect(screen.getByText(messages.flows_change_card_newer)).toBeTruthy();
+    expect(screen.queryByText(messages.flows_change_card_step_unavailable)).toBeNull();
+    rerender(renderReceipt(4, [makeStep(2, { user_description: "Före ändringen" })]));
+    expect(screen.queryByText(/Visas nu som/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Visa steget" })).toBeNull();
+    rerender(renderReceipt(5, [makeStep(2, { user_description: "Skriv svaret" })]));
+    expect(screen.queryByText(messages.flows_change_card_newer)).toBeNull();
+    expect(screen.getByRole("button", { name: "Visa steget" })).toBeTruthy();
+  });
+
+  it("keeps the receipt but never links to a replacement with the same name and order", () => {
+    const replacement = makeStep(2, { id: "replacement", user_description: "Skriv svaret" });
+    const flow = makeFlow({ steps: [makeStep(1), replacement] });
+    renderInApp(
+      <FlowReferences flow={flow} onShowStep={vi.fn()} onConnectStep={vi.fn()}>
+        <FlowChangeCard steps={changedSteps(call())} />
+      </FlowReferences>
+    );
+    expect(screen.getByText("Sammanfatta brevet i tre punkter.")).toBeTruthy();
+    expect(screen.getByText(messages.flows_change_card_step_unavailable)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: messages.flows_change_card_show_step })).toBeNull();
+  });
+
+  it("names the current destination when a step has moved or been renamed", () => {
+    const moved = makeStep(1, { id: "step-2", user_description: "Granska svaret" });
+    const onShowStep = vi.fn(() => true);
+    renderInApp(
+      <FlowReferences flow={makeFlow({ steps: [moved] })} onShowStep={onShowStep}>
+        <FlowChangeCard steps={changedSteps(call())} />
+      </FlowReferences>
+    );
+    expect(screen.getByRole("button", { name: /Steg 2: Skriv svaret/ })).toBeTruthy();
+    const action = screen.getByRole("button", {
+      name: "Visa steget",
+      description: "Visas nu som Steg 1: Granska svaret."
+    });
+    fireEvent.click(action);
+    expect(onShowStep).toHaveBeenCalledWith("step-2");
   });
 
   it("folds several steps and brings a step into view through the page's references", () => {
@@ -149,7 +197,10 @@ describe("FlowChangeCard", () => {
       }
     ];
     renderInApp(
-      <FlowReferences flow={makeFlow()} onShowStep={onShowStep}>
+      <FlowReferences
+        flow={makeFlow({ steps: [makeStep(1), makeStep(2), makeStep(3)] })}
+        onShowStep={onShowStep}
+      >
         <FlowChangeCard steps={steps} />
       </FlowReferences>
     );
@@ -171,6 +222,115 @@ function cardFor(fields: { field: string; before: unknown; after: unknown }[]) {
 }
 
 describe("FlowChangeCard's values", () => {
+  it("shows upload requirements and limits even when the format stays the same", () => {
+    const uploads = (required: boolean, max_files: number) => ({
+      runtime_input: { enabled: true, input_format: "document", required, max_files }
+    });
+    const fields = [{ field: "input_config", before: uploads(false, 1), after: uploads(true, 2) }];
+    renderInApp(<FlowChangeCard steps={cardFor(fields)} />);
+    const [before, after] = screen.getAllByRole("definition");
+    const required = messages.flow_runtime_input_required;
+    const limit = messages.flow_step_editor_uploads_max_files;
+    expect(within(before!).getByText(`${required}: Nej`)).toBeTruthy();
+    expect(within(before!).getByText(`${limit}: 1`)).toBeTruthy();
+    expect(within(after!).getByText(`${required}: Ja`)).toBeTruthy();
+    expect(within(after!).getByText(`${limit}: 2`)).toBeTruthy();
+    expect(screen.queryByText(/Vad som laddas upp|Ta emot filer när flödet körs/)).toBeNull();
+  });
+
+  it("shows changes to upload instructions, labels and allowed file types", () => {
+    const before = { runtime_input: { enabled: true } };
+    const after = {
+      runtime_input: {
+        enabled: true,
+        label: "Ansökan",
+        description: "Bifoga hela ansökan.",
+        accepted_mimetypes_override: ["application/pdf"]
+      }
+    };
+    renderInApp(<FlowChangeCard steps={cardFor([{ field: "input_config", before, after }])} />);
+    expect(screen.getByText(`${messages.flow_step_editor_uploads_label}: Ansökan`)).toBeTruthy();
+    expect(
+      screen.getByText(`${messages.flow_step_editor_uploads_description}: Bifoga hela ansökan.`)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(`${messages.flow_runtime_input_mimetypes_label}: application/pdf`)
+    ).toBeTruthy();
+    expect(screen.queryByText(/Kräv filuppladdning|Högst antal filer/)).toBeNull();
+  });
+
+  it("distinguishes removing a step limit from allowing unlimited uploads", () => {
+    const before = { runtime_input: { enabled: true, max_files: 2 } };
+    const after = { runtime_input: { enabled: true } };
+    renderInApp(<FlowChangeCard steps={cardFor([{ field: "input_config", before, after }])} />);
+    expect(screen.getByText("Högst antal filer: 2")).toBeTruthy();
+    expect(screen.getByText("Högst antal filer: Ingen gräns i steget")).toBeTruthy();
+  });
+
+  it("labels the limits of a preview when both field names and types changed", () => {
+    const before = { properties: { antal: { type: "string" } } };
+    const after = { properties: { antal: { type: "number" }, enhet: { type: "string" } } };
+    renderInApp(<FlowChangeCard steps={cardFor([{ field: "output_contract", before, after }])} />);
+    expect(screen.getByText("antal, enhet")).toBeTruthy();
+    expect(screen.getByText(messages.flows_change_card_field_names_only)).toBeTruthy();
+  });
+
+  it("shows the first field added to an empty object schema", () => {
+    const before = { properties: {} };
+    const after = { properties: { antal: { type: "number" } } };
+    renderInApp(<FlowChangeCard steps={cardFor([{ field: "output_contract", before, after }])} />);
+    expect(screen.getByText("antal")).toBeTruthy();
+    expect(screen.getByText(messages.flows_change_card_empty)).toBeTruthy();
+  });
+
+  it("marks the settings as a selection when a delivery changes its URL and body template", () => {
+    const delivery = (url: string, template: string) => ({
+      url,
+      auth: { mode: "none" },
+      body: { mode: "text_template", template },
+      timeout_seconds: 30
+    });
+    const before = delivery("https://example.org/a", "Första texten");
+    const after = delivery("https://example.org/b", "Andra texten");
+    renderInApp(<FlowChangeCard steps={cardFor([{ field: "output_config", before, after }])} />);
+    expect(screen.getByText(/example\.org\/b/)).toBeTruthy();
+    expect(screen.queryByText(/Andra texten/)).toBeNull();
+    expect(screen.getByText(/urval av inställningarna/)).toBeTruthy();
+  });
+
+  it("preserves JSON written as instruction text", () => {
+    const after = '{"question":"Läs underlaget"}';
+    const fields = [{ field: "assistant.prompt", before: null, after }];
+    renderInApp(<FlowChangeCard steps={cardFor(fields)} />);
+    expect(screen.getByText(after)).toBeTruthy();
+  });
+
+  it.each([
+    { field: "input_bindings", before: null, after: '{"question":"Läs …' },
+    { field: "assistant.groups", before: '[{"id": …', after: [] },
+    { field: "assistant.completion_model_kwargs", before: null, after: '{"value": …' },
+    { field: "input_config", before: { runtime_input: true }, after: '{"runtime_input": …' },
+    { field: "output_contract", before: null, after: { type: "array", items: { type: "string" } } },
+    { field: "input_contract", before: null, after: '{"properties": …' },
+    {
+      field: "output_contract",
+      before: { properties: { antal: { type: "string" } } },
+      after: { properties: { antal: { type: "number" } } }
+    },
+    {
+      field: "input_config",
+      before: { runtime_input: { enabled: false, max_files: 1 } },
+      after: { runtime_input: { enabled: false, max_files: 2 } }
+    },
+    { field: "input_config", before: null, after: {} }
+  ])("explains an indistinguishable $field preview without raw values", (field) => {
+    renderInApp(<FlowChangeCard steps={cardFor([field])} />);
+    expect(screen.getByText(messages.flows_change_card_difference_hidden)).toBeTruthy();
+    expect(screen.queryByText(messages.flows_change_card_before)).toBeNull();
+    expect(screen.queryByText(messages.flows_change_card_after)).toBeNull();
+    expect(screen.queryByText(/properties|antal|runtime_input|max_files/)).toBeNull();
+  });
+
   it("says a delivery's address and settings in words, only the parts that changed", () => {
     const http = (url: string) => ({
       url,
@@ -198,7 +358,7 @@ describe("FlowChangeCard's values", () => {
     expect(screen.queryByText(/\{"url"/)).toBeNull();
   });
 
-  it("names a Word field by its tag and folds a long value until Visa hela", () => {
+  it("names a Word field by its tag and folds a long value until Visa mer", () => {
     const long = "Sammanfatta mötet. ".repeat(20);
     renderInApp(
       <FlowChangeCard
@@ -221,16 +381,73 @@ describe("FlowChangeCard's values", () => {
     expect(screen.queryByText(/Protokoll\.docx/)).toBeNull();
     // The field was added: before, there was none.
     expect(screen.getByText(messages.flows_change_card_empty)).toBeTruthy();
-    // The button's name says what it does; it carries no expanded state on top.
-    const more = screen.getByRole("button", { name: messages.flows_change_card_show_all });
-    expect(more.hasAttribute("aria-expanded")).toBe(false);
+    const more = screen.getByRole("button", {
+      name: messages.flows_change_card_show_all,
+      expanded: false
+    });
+    expect(document.getElementById(more.getAttribute("aria-controls")!)?.tagName).toBe("DL");
     // Folded, the instruction is clamped to four lines; open, it shows whole.
     expect(document.querySelector(".line-clamp-4")).not.toBeNull();
     fireEvent.click(more);
     expect(document.querySelector(".line-clamp-4")).toBeNull();
-    expect(screen.getByRole("button", { name: messages.flows_change_card_show_less })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: messages.flows_change_card_show_less, expanded: true })
+    ).toBe(more);
     // A short value has nothing more to show.
     expect(screen.getAllByRole("button", { name: /Visa/ })).toHaveLength(1);
+  });
+
+  it.each([undefined, 3, 5])(
+    "does not resolve references against a different revision (%s)",
+    (revision) => {
+      const flow = makeFlow({
+        draft_revision: 4,
+        steps: [
+          makeStep(1, { id: "step-2", user_description: "Ny mottagare" }),
+          makeStep(2, { id: "step-1" })
+        ]
+      });
+      const after = "Läs {{step_1.output.text}} från @[Underlag](step:step-1)";
+      renderInApp(
+        <FlowReferences flow={flow} onShowStep={vi.fn(() => true)}>
+          <FlowChangeCard
+            revision={revision}
+            steps={cardFor([{ field: "assistant.prompt", before: null, after }])}
+          />
+        </FlowReferences>
+      );
+      const saved = screen.getAllByRole("definition")[1]!;
+      expect(saved.textContent).toBe("Läs {{step_1.output.text}} från Underlag");
+      expect(within(saved).queryByRole("button")).toBeNull();
+      expect(
+        screen.getByText(
+          revision === 5 ? messages.flows_change_card_newer : messages.flows_change_card_historical
+        )
+      ).toBeTruthy();
+    }
+  );
+
+  it("keeps an unclipped reference usable and a clipped one out of the tab order", () => {
+    const ref = "{{step_1.output.text}}";
+    const after = { runtime_input: { enabled: true, description: "Läs mer. ".repeat(30) + ref } };
+    const before = { runtime_input: { enabled: true, description: ref } };
+    const flow = makeFlow({ steps: [makeStep(1), makeStep(2)] });
+    renderInApp(
+      <FlowReferences flow={flow} onShowStep={vi.fn(() => true)}>
+        <FlowChangeCard
+          revision={flow.draft_revision}
+          steps={cardFor([{ field: "input_config", before, after }])}
+        />
+      </FlowReferences>
+    );
+    const [previous, saved] = screen.getAllByRole("definition");
+    expect(within(previous!).getByRole("button")).toBeTruthy();
+    expect(within(saved!).queryByRole("button")).toBeNull();
+    const toggle = screen.getByRole("button", { name: messages.flows_change_card_show_all });
+    fireEvent.click(toggle);
+    expect(within(saved!).getByRole("button")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(within(saved!).queryByRole("button")).toBeNull();
   });
 
   it("opens the step at the changed field", () => {

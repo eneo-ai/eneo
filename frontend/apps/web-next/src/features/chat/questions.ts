@@ -80,7 +80,8 @@ export function questionToAnswer(messages: EneoUIMessage[], busy: boolean): Open
 /**
  * The message an answer is sent as: the picked labels, in the question's
  * order, and the person's own words after them. Empty when nothing was
- * picked or written.
+ * picked or written. Options are single lines and can contain commas or
+ * periods. Keep selections and free text distinct even for those labels.
  */
 export function questionAnswer(
   question: AskedQuestion,
@@ -92,5 +93,7 @@ export function questionAnswer(
     .filter((label) => picked.includes(label));
   const own = other.trim();
   if (labels.length === 0) return own;
-  return own ? `${labels.join(", ")}. ${own}` : labels.join(", ");
+  // A Markdown list can absorb a list in the person's own note.
+  const choices = labels.length === 1 ? labels[0]! : `• ${labels.join("\n• ")}`;
+  return own ? `${choices}\n\n${own}` : choices;
 }

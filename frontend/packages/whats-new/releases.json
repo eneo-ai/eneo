@@ -197,8 +197,8 @@
             "sv": "Se vilka steg flödesassistenten ändrade"
           },
           "body": {
-            "en": "In the new web app, the chat shows when changing one step also updates the instructions in another. If the chat cannot show all changes, it tells you to check the flow in the editor.",
-            "sv": "I den nya webbappen ser du i chatten när en ändring i ett steg också uppdaterar instruktionen i ett annat. Om chatten inte kan visa alla ändringar får du veta att du behöver kontrollera flödet i redigeraren."
+            "en": "In the new web app, you can compare upload requirements and file limits in chat. You can also see when a change updates another step’s instructions. If the preview cannot show the difference, open the step to check its settings.",
+            "sv": "I den nya webbappen kan du jämföra filkrav och filgränser i chatten. Du ser också när en ändring påverkar instruktionen i ett annat steg. Om skillnaden inte syns i chatten kan du öppna steget och kontrollera inställningarna."
           }
         },
         {
@@ -288,8 +288,8 @@
             "sv": "Ändra ditt val innan du svarar"
           },
           "body": {
-            "en": "In the new web app, you can change your selection and add details before you select Answer. Use Shift+Enter for a new line. In the flow chat, check the mode next to Answer to see whether your reply can change the draft.",
-            "sv": "I den nya webbappen kan du ändra ditt val och lägga till en kommentar innan du väljer Svara. Använd Skift+Retur för en ny rad. I flödeschatten ser du intill Svara om svaret kan ändra utkastet."
+            "en": "In the new web app, you can change your choices and add a comment before you select Answer. Multiple choices appear on separate lines. In the flow chat, the mode next to Answer tells you whether your reply can change the draft.",
+            "sv": "I den nya webbappen kan du ändra dina val och lägga till en kommentar innan du väljer Svara. Flera val visas på varsin rad. I flödeschatten ser du intill Svara om svaret kan ändra utkastet."
           }
         },
         {
