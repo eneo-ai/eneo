@@ -1,0 +1,381 @@
+import { describe, expect, it } from "vitest";
+import { testTranslator } from "@/test/i18n";
+import { diagramFits, flowDiagram } from "./flow-diagram";
+import { makeStep } from "./flow-fixtures";
+import type { FlowPublic, FlowStep } from "./flows-api";
+
+const sv = testTranslator("sv");
+const en = testTranslator("en");
+
+function diagram(
+  steps: FlowStep[],
+  texts: Record<number, string> = {},
+  metadataJson: FlowPublic["metadata_json"] = null
+) {
+  const prompts = new Map(steps.map((step) => [step.assistant_id, texts[step.step_order] ?? ""]));
+  return flowDiagram(steps, prompts, sv, 7, metadataJson);
+}
+
+function toolStep(query: string) {
+  return makeStep(2, {
+    input_source: "tool",
+    input_config: {
+      tool: {
+        mcp_server_id: "private-server",
+        tool_id: "private-tool",
+        arguments: { query }
+      }
+    }
+  });
+}
+
+function completeDiagram(steps: FlowStep[]) {
+  const graph = diagram(steps);
+  if (!graph) throw new Error("Expected a complete diagram");
+  return graph;
+}
+
+const fits = (steps: FlowStep[]) => diagramFits(completeDiagram(steps));
+
+describe("flowDiagram", () => {
+  it("labels the configured revision, step types and review in both languages", () => {
+    const step = makeStep(1, {
+      input_type: "audio",
+      output_mode: "transcribe_only",
+      review_policy: { mode: "view" }
+    });
+    const graph = diagram([step]);
+    expect(graph?.title).toBe("Konfigurerat flöde · revision 7");
+    expect(graph?.description).toContain("Numren visar körordningen.");
+    expect(graph?.nodes).toContainEqual({
+      id: "s1",
+      kind: "step",
+      order: 1,
+      lines: ["Steg 1", "Ljud → Text, transkriberat ljud", "Pausar för godkännande"],
+      details: {
+        input: "Ljud",
+        output: "Text",
+        operation: "Transkribera ljud",
+        review: "Pausar för godkännande"
+      }
+    });
+    const english = flowDiagram([step], new Map(), en, 8);
+    expect(english?.title).toBe("Configured flow · revision 8");
+    expect(english?.nodes.find((node) => node.kind === "step")?.lines).toEqual([
+      "Step 1",
+      "Audio → Text, transcribed audio",
+      "Pauses for approval"
+    ]);
+    expect(english?.nodes.find((node) => node.kind === "step")?.details).toEqual({
+      input: "Audio",
+      output: "Text",
+      operation: "Transcribe audio",
+      review: "Pauses for approval"
+    });
+  });
+
+  it("names configured formats, keeping intermediate JSON and file names out of the delivery", () => {
+    const graph = diagram([
+      makeStep(1, { input_type: "document", output_type: "json" }),
+      makeStep(2, {
+        output_type: "pdf",
+        output_config: { deliverable: { label: "Private", file_name: "Private.pdf" } }
+      }),
+      makeStep(3, { output_type: "docx" })
+    ]);
+    expect(graph?.nodes.find((node) => node.id === "s1")?.details).toEqual({
+      input: "Dokument",
+      output: "JSON",
+      operation: "Bearbeta med AI"
+    });
+    expect(graph?.nodes.find((node) => node.kind === "delivery")?.details).toEqual({
+      output: "PDF, Word (.docx)"
+    });
+    expect(JSON.stringify(graph)).not.toMatch(/private/i);
+  });
+
+  it("keeps two reads of the same material independent and only delivers the chosen outputs", () => {
+    const first = makeStep(1);
+    const second = makeStep(2, { input_source: "flow_input" });
+    const independent = diagram([second, first]);
+    expect(independent?.nodes.filter((node) => node.kind === "source")).toEqual([
+      { id: "material", kind: "source", lines: ["Det som skickas in"] }
+    ]);
+    expect(independent?.edges).toEqual([
+      { source: "material", target: "s1" },
+      { source: "material", target: "s2" },
+      { source: "s2", target: "delivery" }
+    ]);
+    expect(diagram([first, second], { 2: "{{step_1.output.text}}" })?.edges).toContainEqual({
+      source: "s1",
+      target: "s2"
+    });
+    expect(
+      diagram([makeStep(1, { output_type: "json" })])?.nodes.some(
+        (node) => node.kind === "delivery"
+      )
+    ).toBe(false);
+  });
+
+  it("honours explicit sources and ignores a shared assistant's prompt on a deterministic step", () => {
+    const graph = diagram(
+      [
+        makeStep(1),
+        makeStep(2, {
+          output_mode: "compose_text",
+          assistant_id: "assistant-3",
+          input_bindings: { question: "Fast text" }
+        }),
+        makeStep(3, { input_bindings: { question: "{{step_1.output.text}}" } })
+      ],
+      { 3: "{{step_1.output.text}}" }
+    );
+    expect(graph?.edges).toEqual([
+      { source: "material", target: "s1" },
+      { source: "s1", target: "s3" },
+      { source: "s3", target: "delivery" }
+    ]);
+  });
+
+  it("keeps the sender's header reads separate from the delivery and ignores its input source", () => {
+    const send = makeStep(4, {
+      input_source: "all_previous_steps",
+      output_mode: "http_post",
+      output_config: {
+        url: "https://private.example/path",
+        body: { mode: "run_result" },
+        custom_headers: [{ name: "X-Private", value: "{{step_2.output.text}}" }]
+      }
+    });
+    const graph = diagram([
+      makeStep(1, { output_config: { deliverable: { label: "Private" } } }),
+      makeStep(2),
+      makeStep(3),
+      send
+    ]);
+    expect(graph?.edges.filter((edge) => edge.target === "delivery")).toEqual([
+      { source: "s1", target: "delivery" },
+      { source: "s3", target: "delivery" }
+    ]);
+    expect(graph?.edges.filter((edge) => edge.target === "s4")).toEqual([
+      { source: "s2", target: "s4", label: "HTTP-huvud" },
+      { source: "delivery", target: "s4" }
+    ]);
+    expect(graph?.nodes.find((node) => node.id === "s4")?.details).toEqual({
+      input: "Leverans",
+      output: "JSON",
+      operation: "Skickar leveransen via HTTP"
+    });
+    expect(JSON.stringify(graph)).not.toMatch(/private/i);
+    expect(diagram([makeStep(1, { output_type: "json" }), { ...send, step_order: 2 }])).toBeNull();
+  });
+
+  it("distinguishes an unknown sender header name from a declared field or step", () => {
+    const steps = [
+      makeStep(1, { user_description: "Granska" }),
+      makeStep(2, {
+        output_mode: "http_post",
+        output_config: {
+          url: "https://private.example/",
+          body: { mode: "run_result" },
+          custom_headers: [{ name: "X-Private", value: "{{Granska}} {{ärende}}" }]
+        }
+      })
+    ];
+    expect(diagram(steps)).toBeNull();
+    const metadata = {
+      form_schema: { fields: [{ name: "ärende", label: "Privat ärende" }] }
+    };
+    const graph = diagram(steps, {}, metadata);
+    expect(graph?.edges.filter((edge) => edge.label)).toEqual([
+      { source: "s1", target: "s2", label: "HTTP-huvud" },
+      { source: "material", target: "s2", label: "HTTP-huvud" }
+    ]);
+    expect(JSON.stringify(graph)).not.toMatch(/granska|ärende/i);
+  });
+
+  it("only follows a Word template's bound fields and omits incomplete templates", () => {
+    const word = makeStep(3, { output_mode: "template_fill", output_type: "docx" });
+    const steps = [makeStep(1), makeStep(2)];
+    expect(diagram([...steps, word])).toBeNull();
+    const graph = diagram([
+      ...steps,
+      {
+        ...word,
+        output_config: {
+          template_asset_id: "private-template",
+          bindings: { title: "{{step_1.output.text}}" }
+        }
+      }
+    ]);
+    expect(graph?.edges.filter((edge) => edge.target === "s3")).toEqual([
+      { source: "s1", target: "s3" }
+    ]);
+    expect(graph?.nodes.find((node) => node.id === "s3")?.details).toEqual({
+      output: "Word (.docx)",
+      operation: "Fyll i Word-mall"
+    });
+    const wordLine = graph?.nodes.find((node) => node.id === "s3")?.lines[1];
+    expect(wordLine).toContain("Word");
+    expect(wordLine).not.toContain("→");
+    expect(JSON.stringify(graph)).not.toContain("private-template");
+  });
+
+  it("only attributes declared prompt fields to the submitted material", () => {
+    const steps = [makeStep(1), makeStep(2)];
+    const prompts = { 2: "{{ärende}}" };
+    expect(diagram(steps, prompts)).toBeNull();
+    const metadata = { form_schema: { fields: [{ name: "ärende", label: "Ärende" }] } };
+    expect(diagram(steps, prompts, metadata)?.edges).toContainEqual({
+      source: "material",
+      target: "s2"
+    });
+  });
+
+  it("follows HTTP and tool references without exposing names, ids, prompts, settings or addresses", () => {
+    const secret = 'Private"]\nclick s1 "https://private.example';
+    const graph = diagram(
+      [
+        makeStep(1, { id: secret, user_description: secret, assistant_id: secret }),
+        toolStep("{{step_1.output.text}}"),
+        makeStep(3, {
+          input_source: "http_get",
+          input_config: {
+            url: "https://private.example/{{step_1.output.text}}",
+            custom_headers: [{ name: "X-Private", value: "{{step_2.output.text}}" }]
+          }
+        })
+      ],
+      { 1: secret }
+    );
+    expect(graph?.edges).toEqual([
+      { source: "material", target: "s1" },
+      { source: "s1", target: "s2" },
+      { source: "tool2", target: "s2" },
+      { source: "s1", target: "s3" },
+      { source: "s2", target: "s3" },
+      { source: "http3", target: "s3" },
+      { source: "s3", target: "delivery" }
+    ]);
+    expect(JSON.stringify(graph)).not.toMatch(/private|click|https|step_1/i);
+    expect(diagram([makeStep(1, { output_type: secret as FlowStep["output_type"] })])).toBeNull();
+  });
+
+  it("withholds the graph when a tool or HTTP template refers to an unavailable step", () => {
+    const missing = "{{step_3.output.text}}";
+    expect(diagram([makeStep(1), toolStep(missing)])).toBeNull();
+    expect(diagram([makeStep(1), toolStep("prefix {{step_1.output.text}}")])).toBeNull();
+    const url = "https://private.example/";
+    expect(
+      diagram([makeStep(1, { input_source: "http_get", input_config: { url: url + missing } })])
+    ).toBeNull();
+    expect(
+      diagram([
+        makeStep(1),
+        makeStep(2, {
+          output_mode: "http_post",
+          output_config: { url, body: { mode: "text_template", template: missing } }
+        })
+      ])
+    ).toBeNull();
+  });
+
+  it("ignores secret headers and the webhook's reference to its own completed answer", () => {
+    const graph = diagram([
+      makeStep(1),
+      makeStep(2, {
+        input_source: "flow_input",
+        output_mode: "http_post",
+        output_config: {
+          url: "https://private.example/",
+          body: { mode: "text_template", template: "{{step_2.output.text}}" },
+          custom_headers: [{ name: "X-Private", secret: true, value: "{{step_1.output.text}}" }]
+        }
+      })
+    ]);
+    expect(graph?.edges).toEqual([
+      { source: "material", target: "s1" },
+      { source: "material", target: "s2" }
+    ]);
+    expect(graph?.nodes.find((node) => node.id === "s2")?.details).toEqual({
+      input: "Text",
+      output: "Text",
+      operation: "Skicka via HTTP"
+    });
+  });
+
+  it("does not infer an HTTP body format from the step result", () => {
+    const graph = diagram([
+      makeStep(1, {
+        output_mode: "http_post",
+        output_config: { url: "https://private.example/", body: { mode: "auto" } }
+      })
+    ]);
+    expect(graph?.nodes.find((node) => node.id === "s1")?.details).toEqual({
+      input: "Text",
+      operation: "Skicka via HTTP"
+    });
+  });
+
+  it("leaves incomplete and unsupported configurations to the step list", () => {
+    expect(diagram([])).toBeNull();
+    expect(flowDiagram([makeStep(1)], new Map(), sv, 7)).toBeNull();
+    const prompts = new Map([["assistant-1", ""]]);
+    for (const rev of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(flowDiagram([makeStep(1)], prompts, sv, rev)).toBeNull();
+    }
+    expect(diagram([makeStep(1), makeStep(3)])).toBeNull();
+    expect(diagram([makeStep(1, { input_bindings: { unknown: true } })])).toBeNull();
+    expect(diagram([makeStep(1)], { 1: "{{step_1.output.text}}" })).toBeNull();
+    expect(diagram([makeStep(1), makeStep(2)], { 2: "{{step_1_deleted}}" })).toBeNull();
+  });
+
+  it("limits step count, distinct sources and dense connections independently", () => {
+    const chain = Array.from({ length: 50 }, (_, i) => makeStep(i + 1));
+    expect(diagram(chain)?.nodes).toHaveLength(52);
+    expect(diagram([...chain, makeStep(51)])).toBeNull();
+
+    // 50 steps, one shared input, 28 separate HTTP sources and one delivery.
+    const external = (count: number) =>
+      chain.map((step, index) =>
+        index < count
+          ? makeStep(step.step_order, {
+              input_source: "http_get",
+              input_config: { url: "https://private.example/" }
+            })
+          : index === count
+            ? makeStep(step.step_order, { input_source: "flow_input" })
+            : step
+      );
+    expect(diagram(external(28))?.nodes).toHaveLength(80);
+    expect(fits(external(28))).toBe(true);
+    expect(fits(external(29))).toBe(false);
+
+    // 1 input + 1..12 earlier reads + 10 ordinary reads + 1 delivery.
+    const dense = chain
+      .slice(0, 23)
+      .map((step, i) => (i < 13 ? makeStep(i + 1, { input_source: "all_previous_steps" }) : step));
+    expect(diagram(dense)?.edges).toHaveLength(90);
+    expect(fits(dense)).toBe(true);
+    expect(fits([...dense, makeStep(24)])).toBe(false);
+  });
+
+  it("keeps all reads of 30 dense steps available for a partial view", () => {
+    const graph = completeDiagram(
+      Array.from({ length: 30 }, (_, i) => makeStep(i + 1, { input_source: "all_previous_steps" }))
+    );
+    expect(graph.nodes).toHaveLength(32);
+    expect(graph.edges).toHaveLength(437);
+    expect(graph.edges.filter((edge) => edge.target === "s30")).toHaveLength(29);
+    expect(diagramFits(graph)).toBe(false);
+  });
+
+  it("allows 400 total hops but defers longer routes even with few edges", () => {
+    // 1 + ... + 27 = 378 from material, 21 adjacent reads and one delivery.
+    const steps = Array.from({ length: 48 }, (_, i) =>
+      i < 27 ? makeStep(i + 1, { input_source: "flow_input" }) : makeStep(i + 1)
+    );
+    expect(fits(steps)).toBe(true);
+    expect(fits([...steps, makeStep(49)])).toBe(false);
+  });
+});

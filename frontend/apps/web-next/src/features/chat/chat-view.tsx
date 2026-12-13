@@ -1493,7 +1493,7 @@ function ConversationView({
     <ToolApprovalsContext value={approvalsHere}>
       {leaveConfirmation}
       <SidePanel
-        reserveLauncherSpace={Boolean(visibleQuestion)}
+        reserveLauncherSpace={Boolean(visibleQuestion || references?.answerPreview)}
         panel={panel}
         messages={messages}
         contents={panelContents}

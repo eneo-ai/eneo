@@ -27,6 +27,8 @@ export type ChatReferences = {
   /** Turns an answer's references into links the components draw as pills. */
   remarkPlugins: NonNullable<MessageResponseProps["remarkPlugins"]>;
   components: NonNullable<MessageResponseProps["components"]>;
+  /** Optional, read-only view of a complete answer’s final block. */
+  answerPreview?: (text: string) => { before: string; content: ReactNode } | null;
   /** A control above the text field that puts text in it (a "Referera" button). */
   headerActions?: (input: ComposerInsert) => ReactNode;
   /** The composer on screen, as something to insert into; null while there is none. */

@@ -1,6 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import {
   DropdownMenu,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem
 } from "@astryxdesign/core/DropdownMenu";
@@ -13,7 +14,7 @@ import {
   useQuery,
   useQueryClient
 } from "@tanstack/react-query";
-import { MessageSquare, Pencil } from "lucide-react";
+import { MessageSquare, Pencil, Workflow } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
@@ -92,11 +93,13 @@ function ModePicker({
   published,
   sending,
   hasAnswerDraft,
+  onAskChat,
   mode,
   retryRead
 }: {
   editing: boolean;
   hasAnswerDraft: boolean;
+  onAskChat?: ChatPanelProps["onAskChat"];
   published: boolean;
   sending: boolean;
   mode: ChatMode;
@@ -188,6 +191,15 @@ function ModePicker({
             icon={<Pencil aria-hidden="true" />}
           />
         </DropdownMenuRadioGroup>
+        {!editing && onAskChat && (
+          <DropdownMenuItem
+            icon={<Workflow aria-hidden="true" />}
+            label={t("flows_chat_sketch")}
+            description={t("flows_chat_sketch_hint")}
+            isDisabled={locked}
+            onClick={() => onAskChat(t("flows_chat_sketch_request"))}
+          />
+        )}
       </DropdownMenu>
       <ConfirmDialogControlled
         open={confirmSwitch}
@@ -383,6 +395,7 @@ function AuthoringConversation({
           published={published}
           sending={sending}
           hasAnswerDraft={hasAnswerDraft}
+          onAskChat={onAskChat}
           mode={mode}
           retryRead={retryRead}
         />

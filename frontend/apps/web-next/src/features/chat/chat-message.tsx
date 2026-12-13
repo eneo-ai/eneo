@@ -751,7 +751,16 @@ function AssistantMessage({
         {message.parts.map((part, index) => {
           if (part.type === "text") {
             if (!part.text.trim()) return null;
-            const streamingThis = isStreaming && part === textParts.at(-1);
+            const last = part === textParts.at(-1);
+            const streamingThis = isStreaming && last;
+            const preview =
+              last &&
+              !isStreaming &&
+              part.state !== "streaming" &&
+              !message.parts.some((item) => item.type === "data-error")
+                ? references?.answerPreview?.(part.text)
+                : null;
+            const body = preview?.before ?? part.text;
             return (
               <CitationSourcesProvider
                 key={index}
@@ -760,17 +769,17 @@ function AssistantMessage({
                 onOpenSource={openSource}
               >
                 <DocumentLinksProvider value={documentLinks}>
-                  <MessageResponse
-                    className={ANSWER_TEXT_CLASS}
-                    remarkPlugins={remarkPlugins}
-                    components={references?.components ?? answerLinkComponents}
-                    isAnimating={streamingThis}
-                  >
-                    {resolveInrefs(
-                      streamingThis ? trimPartialInref(part.text) : part.text,
-                      sourceIds
-                    )}
-                  </MessageResponse>
+                  {body.trim() && (
+                    <MessageResponse
+                      className={ANSWER_TEXT_CLASS}
+                      remarkPlugins={remarkPlugins}
+                      components={references?.components ?? answerLinkComponents}
+                      isAnimating={streamingThis}
+                    >
+                      {resolveInrefs(streamingThis ? trimPartialInref(body) : body, sourceIds)}
+                    </MessageResponse>
+                  )}
+                  {preview?.content}
                 </DocumentLinksProvider>
               </CitationSourcesProvider>
             );

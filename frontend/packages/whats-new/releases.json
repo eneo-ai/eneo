@@ -189,6 +189,19 @@
           }
         },
         {
+          "id": "flow-chat-diagrams",
+          "type": "new",
+          "area": "spaces",
+          "title": {
+            "en": "Follow a flow from input to result",
+            "sv": "Följ ett flöde från underlag till resultat"
+          },
+          "body": {
+            "en": "In the new web app, ask for a sketch from the Ask menu. To check a saved flow, choose Show diagram beside the steps. Select a step to trace its sources or download the whole diagram as an SVG image.",
+            "sv": "I den nya webbappen kan du be om en skiss i menyn Fråga. Välj Visa diagram vid stegen för att kontrollera ett sparat flöde. Välj ett steg för att följa dess källor eller hämta hela diagrammet som en SVG-bild."
+          }
+        },
+        {
           "id": "chat-token-estimate-files",
           "type": "improved",
           "area": "chat",

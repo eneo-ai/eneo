@@ -7,6 +7,8 @@ import { useTranslations } from "use-intl";
 import { useCallback, useMemo, useState } from "react";
 import type { ChatReferences, ComposerInsert } from "@/features/chat/chat-references";
 import type { FlowPublic } from "../editor/step-types";
+import { SketchOutline } from "../flow-diagram-dialog";
+import { flowSketch } from "../flow-sketch";
 import { stepLabel } from "../flow-labels";
 import { referenceComponents, referenceRemarkPlugins } from "./answer-references";
 import { ReferencePill, ReferencePillButton, referenceLabel } from "./reference-pill";
@@ -151,6 +153,12 @@ export function useFlowChatReferences(flow: Flow): {
       plainText: (text) => referencePlainText(text, flow, t),
       remarkPlugins: referenceRemarkPlugins,
       components: referenceComponents,
+      answerPreview: (text) => {
+        const sketch = flowSketch(text, t);
+        return (
+          sketch && { before: sketch.before, content: <SketchOutline diagram={sketch.diagram} /> }
+        );
+      },
       headerActions,
       onComposer: setComposer
     }),

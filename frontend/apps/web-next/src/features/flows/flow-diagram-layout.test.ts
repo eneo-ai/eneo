@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import type { FlowDiagram } from "./flow-diagram";
+import { diagramLayout, diagramSvg } from "./flow-diagram-layout";
+
+const diagram: FlowDiagram = {
+  title: "Konfigurerat flöde · revision 12",
+  description:
+    "Numren visar körordningen. Pilarna visar vilka källor stegen läser och vad som ingår i leveransen.",
+  nodes: [
+    { id: "material", kind: "source", lines: ["Det som skickas in"] },
+    { id: "s1", kind: "step", order: 1, lines: ["Steg 1", "Text → Text, bearbetas med AI"] },
+    {
+      id: "s2",
+      kind: "step",
+      order: 2,
+      lines: ["Steg 2", "Text → Word-dokument, ifylld Word-mall"]
+    },
+    { id: "delivery", kind: "delivery", lines: ["Leverans"] },
+    { id: "s3", kind: "step", order: 3, lines: ["Steg 3", "Skickar leveransen via HTTP"] }
+  ],
+  edges: [
+    { source: "material", target: "s1" },
+    { source: "material", target: "s2" },
+    { source: "s2", target: "delivery" },
+    { source: "delivery", target: "s3" },
+    { source: "s1", target: "s3", label: "HTTP-huvud" }
+  ]
+};
+
+function coordinates(path: string) {
+  return path.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+}
+
+describe("diagramLayout", () => {
+  it("lays out branches top to bottom and connects their centered handles through routed points", () => {
+    const original = structuredClone(diagram);
+    const layout = diagramLayout(diagram);
+    expect(diagram).toEqual(original);
+    expect(diagramLayout(diagram)).toEqual(layout);
+    expect(layout.nodes).toHaveLength(diagram.nodes.length);
+    expect(layout.edges).toHaveLength(diagram.edges.length);
+    for (const node of layout.nodes) {
+      expect(node.x).toBeGreaterThanOrEqual(0);
+      expect(node.y).toBeGreaterThanOrEqual(0);
+      expect(node.x + node.width).toBeLessThanOrEqual(layout.width);
+      expect(node.y + node.height).toBeLessThanOrEqual(layout.height);
+    }
+    const nodes = new Map(layout.nodes.map((n) => [n.id, n]));
+    for (const edge of layout.edges) {
+      const from = nodes.get(edge.source)!;
+      const to = nodes.get(edge.target)!;
+      expect(from.y + from.height).toBeLessThan(to.y);
+      const points = coordinates(edge.path);
+      expect(points.slice(0, 2)).toEqual([from.x + from.width / 2, from.y + from.height]);
+      expect(points.slice(-2)).toEqual([to.x + to.width / 2, to.y]);
+      expect(edge.path).not.toMatch(/undefined|NaN|Infinity/);
+    }
+    const header = layout.edges.find((e) => e.label)!;
+    expect(header.path).toContain("L");
+    expect(header.labelX).toBeGreaterThan(0);
+    expect(header.labelX).toBeLessThan(layout.width);
+    expect(header.labelY).toBeGreaterThan(nodes.get(header.source)!.y);
+    expect(header.labelY).toBeLessThan(nodes.get(header.target)!.y);
+  });
+
+  it.each(["TB", "LR"] as const)(
+    "centers parallel siblings and routes a direct dependency between them in %s",
+    (direction) => {
+      const branch: FlowDiagram = {
+        ...diagram,
+        nodes: [
+          diagram.nodes[0]!,
+          { id: "s1", kind: "step", lines: ["Steg 1"] },
+          diagram.nodes[2]!,
+          diagram.nodes[3]!
+        ],
+        edges: [
+          ...diagram.edges.slice(0, 2),
+          { source: "s1", target: "delivery" },
+          { source: "s2", target: "delivery" },
+          { source: "material", target: "delivery" }
+        ]
+      };
+      const layout = diagramLayout(branch, direction);
+      expect(layout.direction).toBe(direction);
+      const vertical = direction === "TB";
+      const axis = vertical ? "y" : "x";
+      const cross = vertical ? "x" : "y";
+      const size = vertical ? "width" : "height";
+      const center = (node: (typeof layout.nodes)[number]) => node[cross] + node[size] / 2;
+      const source = layout.nodes[0]!;
+      const first = layout.nodes[1]!;
+      const second = layout.nodes[2]!;
+      const end = layout.nodes[3]!;
+      expect(first.height).toBe(second.height);
+      expect(first.height).toBeGreaterThanOrEqual(88);
+      expect(source.height).toBeGreaterThanOrEqual(54);
+      expect(first[axis]).toBe(second[axis]);
+      expect(first[cross] + first[size]).toBeLessThan(second[cross]);
+      expect(center(source)).toBe(center(end));
+      expect((center(first) + center(second)) / 2).toBe(center(source));
+      const paths = layout.edges.map((edge) => coordinates(edge.path));
+      const direct = paths.at(-1)!;
+      expect(direct.slice(0, 2)).toEqual(
+        vertical
+          ? [center(source), source.y + source.height]
+          : [source.x + source.width, center(source)]
+      );
+      expect(direct.slice(-2)).toEqual(vertical ? [center(end), end.y] : [end.x, center(end)]);
+      expect(new Set(paths.slice(2).map((path) => path.slice(-2).join(","))).size).toBe(3);
+      expect(layout.edges.every((edge) => edge.path.includes("C"))).toBe(true);
+      expect(diagramSvg(branch, layout)).toContain(layout.edges.at(-1)!.path);
+    }
+  );
+
+  it.each(["TB", "LR"] as const)(
+    "retains a detour around an intervening node in %s",
+    (direction) => {
+      const layout = diagramLayout(
+        {
+          ...diagram,
+          nodes: diagram.nodes.slice(0, 3),
+          edges: [...diagram.edges.slice(0, 2), { source: "s1", target: "s2" }]
+        },
+        direction
+      );
+      expect(
+        layout.edges.find((edge) => edge.source === "material" && edge.target === "s2")?.path
+      ).toContain("L");
+    }
+  );
+
+  it("breaks wide characters before they can overflow the image or the map", () => {
+    const word = "W".repeat(24);
+    const layout = diagramLayout({
+      ...diagram,
+      nodes: [{ id: "s1", kind: "step", lines: [word] }],
+      edges: []
+    });
+    expect(layout.nodes[0]!.lines).toEqual(["W".repeat(12), "W".repeat(12)]);
+  });
+
+  it("keeps all letters in long Swedish words and allows enough room for every line", () => {
+    const word = "Samhällsbyggnadsförvaltningens handläggningsförfaranden";
+    const layout = diagramLayout({
+      ...diagram,
+      nodes: [{ id: "s1", kind: "step", lines: [word] }],
+      edges: []
+    });
+    const node = layout.nodes[0]!;
+    expect(node.lines.every((line) => line.length <= 24)).toBe(true);
+    expect(node.lines.join("").replaceAll(" ", "")).toBe(word.replaceAll(" ", ""));
+    expect(node.height).toBeGreaterThanOrEqual(node.lines.length * 20 + 52);
+  });
+});
+
+describe("diagramSvg", () => {
+  it("exports a standalone, labelled image with the same paths and visible wrapped explanation", () => {
+    const layout = diagramLayout(diagram);
+    const svg = diagramSvg(diagram, layout);
+    expect(svg).toBe(diagramSvg(diagram, layout));
+    expect(svg).not.toMatch(/foreignObject|href=|light-dark|var\(|NaN|undefined/);
+    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    expect(doc.querySelector("parsererror")).toBeNull();
+    expect(doc.querySelector("title")?.textContent).toBe(diagram.title);
+    expect(doc.querySelector("desc")?.textContent).toBe(diagram.description);
+    const text = Array.from(doc.querySelectorAll("text"), (el) => el.textContent).join(" ");
+    expect(text).toContain(diagram.title);
+    expect(text).toContain(diagram.description);
+    expect(text).toContain("HTTP-huvud");
+    const paths = Array.from(doc.querySelectorAll('path[marker-end="url(#arrow)"]'), (p) =>
+      p.getAttribute("d")
+    );
+    expect(paths).toEqual(layout.edges.map((e) => e.path));
+    const fills = Array.from(doc.querySelectorAll("rect[stroke]"), (el) => el.getAttribute("fill"));
+    expect(new Set(fills).size).toBe(3);
+  });
+
+  it("escapes all text, including the edge label, as XML", () => {
+    const text = '<script>&"Å"</script>';
+    const hostile: FlowDiagram = {
+      title: text,
+      description: text,
+      nodes: [
+        { id: "a", kind: "step", lines: [text] },
+        { id: "b", kind: "step", lines: ["B"] }
+      ],
+      edges: [{ source: "a", target: "b", label: text }]
+    };
+    const svg = diagramSvg(hostile, diagramLayout(hostile));
+    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    expect(doc.querySelector("parsererror,script")).toBeNull();
+    expect(
+      Array.from(doc.querySelectorAll("text")).filter((el) => el.textContent === text)
+    ).toHaveLength(4);
+  });
+});

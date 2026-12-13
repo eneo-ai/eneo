@@ -968,9 +968,14 @@ function FlowWorkspace({
       onDirtyChange={setSettingsDirty}
     />
   );
+  const flowReadFailed =
+    flowQuery.isRefetchError || (flowQuery.fetchStatus !== "idle" && flowQuery.failureCount > 0);
   const stepList = (
     <FlowStepList
       key="steps"
+      definitionFailed={flowReadFailed}
+      definitionRefreshing={flowQuery.fetchStatus !== "idle"}
+      metadataJson={flow.metadata_json}
       flowId={flow.id}
       draftRevision={flow.draft_revision}
       steps={steps}
@@ -1293,8 +1298,7 @@ function FlowWorkspace({
             <FlowChatPanel
               flow={flow}
               flowRetry={
-                flowQuery.isRefetchError ||
-                (flowQuery.fetchStatus !== "idle" && flowQuery.failureCount > 0)
+                flowReadFailed
                   ? { run: () => void refreshFlow("reload"), busy: flowQuery.isFetching }
                   : undefined
               }

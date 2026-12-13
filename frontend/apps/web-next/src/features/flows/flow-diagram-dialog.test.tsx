@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { testTranslator } from "@/test/i18n";
+import { renderInApp } from "@/test/render";
+import type { FlowDiagram } from "./flow-diagram";
+import { FlowDiagramButton, SketchOutline } from "./flow-diagram-dialog";
+import { flowSketch } from "./flow-sketch";
+
+// Exercise the real dialog and lazy boundary without measuring a canvas in jsdom.
+vi.mock("./flow-diagram-view", () => ({
+  default: ({
+    diagram,
+    names,
+    refreshing
+  }: {
+    diagram: FlowDiagram;
+    names?: Map<string, string>;
+    refreshing?: boolean;
+  }) => <button aria-disabled={refreshing}>{names?.get("s1") ?? diagram.description}</button>
+}));
+
+afterEach(cleanup);
+const t = testTranslator("sv");
+const sketch = flowSketch(
+  "```flow\n1. Läs ansökan <- 0\n2. Kontrollera <- 1\n3. Skriv utkast <- 1,2\n```",
+  t
+)!.diagram;
+
+describe("flow diagrams", () => {
+  it("numbers only the proposed steps and names their actual sources before opening the sketch", async () => {
+    renderInApp(<SketchOutline diagram={sketch} />);
+    expect(screen.getByText(t("flows_sketch_title"))).toBeTruthy();
+    const list = screen.getByRole("list");
+    expect(list.tagName).toBe("OL");
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    const expected = [
+      ["Läs ansökan", "Det som skickas in"],
+      ["Kontrollera", "Steg 1"],
+      ["Skriv utkast", "Steg 1, Steg 2"]
+    ] as const;
+    for (const [index, [name, sources]] of expected.entries()) {
+      const row = within(rows[index]!);
+      expect(row.getByText(name)).toBeTruthy();
+      expect(row.getByText(t("flows_sketch_from", { sources }))).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole("button", { name: t("flows_sketch_open") }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(sketch.description)).toBeTruthy();
+  });
+
+  it("drops the previous diagram while the open dialog refreshes and shows the recovered revision", async () => {
+    const read = vi.fn((): FlowDiagram | null => ({ ...sketch, title: "Revision 1" }));
+    const props = {
+      read,
+      names: () => new Map([["s1", "Första namnet"]]),
+      loading: false,
+      failed: false
+    };
+    const { rerender } = renderInApp(<FlowDiagramButton {...props} />);
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: t("flows_diagram_show") }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const control = await dialog.findByText("Första namnet");
+    control.focus();
+    rerender(<FlowDiagramButton {...props} refreshing />);
+    expect(dialog.getByText("Första namnet")).toBe(control);
+    expect(document.activeElement).toBe(control);
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    rerender(<FlowDiagramButton {...props} />);
+    expect(document.activeElement).toBe(control);
+    expect(control.getAttribute("aria-disabled")).not.toBe("true");
+
+    rerender(<FlowDiagramButton {...props} loading />);
+    expect(dialog.getByText(t("flows_diagram_loading"))).toBeTruthy();
+    expect(dialog.queryByText("Första namnet")).toBeNull();
+    expect(dialog.queryByText("Revision 1")).toBeNull();
+
+    rerender(<FlowDiagramButton {...props} failed />);
+    expect(dialog.getByText(t("flows_diagram_error"))).toBeTruthy();
+    expect(dialog.queryByText("Första namnet")).toBeNull();
+
+    read.mockReturnValue(null);
+    rerender(<FlowDiagramButton {...props} />);
+    expect(dialog.getByText(t("flows_diagram_unavailable"))).toBeTruthy();
+
+    read.mockReturnValue({ ...sketch, title: "Revision 2" });
+    rerender(<FlowDiagramButton {...props} names={() => new Map([["s1", "Andra namnet"]])} />);
+    expect(await dialog.findByText("Andra namnet")).toBeTruthy();
+    expect(dialog.getByText("Revision 2")).toBeTruthy();
+    expect(dialog.queryByText("Första namnet")).toBeNull();
+    expect(dialog.queryByText(t("flows_diagram_unavailable"))).toBeNull();
+  });
+});

@@ -10,6 +10,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { Fragment, useId, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
+import { FlowDiagramButton } from "./flow-diagram-dialog";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { EmptyState } from "@/components/composites/empty-state";
 import { ListError } from "@/components/composites/query-state";
@@ -22,8 +23,9 @@ import {
 } from "./editor/step-configs";
 import { useFocusHandoff } from "./use-focus-handoff";
 import { stepUsesModel } from "./editor/step-rules";
+import { flowDiagram } from "./flow-diagram";
 import { flowDeliverables, type RunDeliverables } from "./flow-deliverables";
-import type { FlowStep } from "./flows-api";
+import type { FlowPublic, FlowStep } from "./flows-api";
 import type { StepChange } from "./flow-changes";
 import {
   inputTypeLabel,
@@ -372,19 +374,27 @@ function useStepPrompts(
   steps: readonly FlowStep[],
   enabled: boolean,
   revision: number
-): StepPrompts {
+) {
   const assistants = useQueries({
     queries: (enabled ? steps : [])
       .filter((step) => stepUsesModel(step))
       .map((step) => flowAssistantQueryOptions(flowId, step.assistant_id, revision))
   });
-  return new Map(
+  const prompts: StepPrompts = new Map(
     assistants.flatMap((query) =>
       query.data?.readForRevision === revision
         ? [[query.data.id, query.data.prompt?.text ?? ""] as [string, string]]
         : []
     )
   );
+  return {
+    prompts,
+    failed: assistants.some((query) => query.isError),
+    loading: assistants.some(
+      (query) => query.isPending || query.data?.readForRevision !== revision
+    ),
+    refreshing: assistants.some((query) => query.fetchStatus !== "idle")
+  };
 }
 
 /**
@@ -405,6 +415,9 @@ function useStepPrompts(
  */
 export function FlowStepList({
   flowId,
+  definitionFailed = false,
+  definitionRefreshing = false,
+  metadataJson,
   draftRevision,
   steps,
   canEdit,
@@ -419,6 +432,9 @@ export function FlowStepList({
   ...actions
 }: StepActions & {
   flowId: string;
+  definitionFailed?: boolean;
+  definitionRefreshing?: boolean;
+  metadataJson?: FlowPublic["metadata_json"];
   /** The draft revision on screen, which keys the suggestions. */
   draftRevision: number;
   steps: readonly FlowStep[];
@@ -442,7 +458,12 @@ export function FlowStepList({
   const headingId = useId();
   const [removing, setRemoving] = useState<FlowStep | null>(null);
   const [removePending, setRemovePending] = useState(false);
-  const prompts = useStepPrompts(flowId, steps, mayEdit, draftRevision);
+  const { prompts, failed, loading, refreshing } = useStepPrompts(
+    flowId,
+    steps,
+    mayEdit,
+    draftRevision
+  );
   const run = flowDeliverables(steps);
   const suggestions = useQuery({
     ...flowSuggestionsQueryOptions(flowId, draftRevision, measure?.runs ?? 0),
@@ -496,7 +517,20 @@ export function FlowStepList({
         >
           {t("flows_steps_heading")}
         </Heading>
-        {canEdit && steps.length > 0 ? addButton : null}
+        {mayEdit && steps.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <FlowDiagramButton
+              read={() => flowDiagram(steps, prompts, t, draftRevision, metadataJson)}
+              names={() =>
+                new Map(steps.map((step) => [`s${step.step_order}`, stepName(step) ?? ""]))
+              }
+              loading={loading}
+              failed={definitionFailed || failed}
+              refreshing={definitionRefreshing || refreshing}
+            />
+            {canEdit ? addButton : null}
+          </div>
+        ) : null}
       </div>
       {suggestions.isError ? (
         <ListError

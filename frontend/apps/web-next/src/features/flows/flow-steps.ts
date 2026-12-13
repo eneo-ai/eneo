@@ -225,11 +225,29 @@ function webhookTarget(
  * and its address takes no reference (`runResultUrlFixed`).
  */
 export function senderReads(sender: FlowStep, steps: readonly FlowStep[]): StepRead[] {
+  return senderReadSummary(sender, steps).reads;
+}
+
+// Cards can show partial reads. A diagram needs every reference resolved.
+type KnownRead = (token: string, order: number) => boolean;
+
+export function senderReadSummary(
+  sender: FlowStep,
+  steps: readonly FlowStep[],
+  isKnown?: KnownRead
+) {
+  let unresolved = false;
   const config = isRecord(sender.output_config) ? sender.output_config : {};
   const reads = new Map<number, FlowStep | null>();
   let readsFlowInput = false;
   for (const token of headerTokens(config)) {
     const target = webhookTarget(token, sender, steps);
+    if (
+      target?.kind === "not_earlier" ||
+      target?.kind === "deleted" ||
+      isKnown?.(token, sender.step_order + 1) === false
+    )
+      unresolved = true;
     if (target?.kind === "step") {
       reads.set(target.order, steps.find((step) => step.step_order === target.order) ?? null);
     } else if (target?.kind === "deleted" && !reads.has(target.order)) {
@@ -238,15 +256,19 @@ export function senderReads(sender: FlowStep, steps: readonly FlowStep[]): StepR
       readsFlowInput = true;
     }
   }
-  return [
-    ...[...reads]
-      .sort(([a], [b]) => a - b)
-      .map(([order, step]) => ({ kind: "step" as const, order, step })),
-    ...(readsFlowInput ? [{ kind: "flow_input" as const }] : [])
-  ];
+  return {
+    unresolved,
+    reads: [
+      ...[...reads]
+        .sort(([a], [b]) => a - b)
+        .map(([order, step]) => ({ kind: "step" as const, order, step })),
+      ...(readsFlowInput ? [{ kind: "flow_input" as const }] : [])
+    ]
+  };
 }
 
 type ReadFacts = {
+  unresolved: boolean;
   /** Earlier steps named in the step's bindings or tool arguments (alias or name). */
   named: Set<number>;
   /** Earlier steps read by position: the previous step, or all earlier ones. */
@@ -260,11 +282,17 @@ type ReadFacts = {
 /** A step's prompt by its assistant id, for the steps whose assistant has been read. */
 export type StepPrompts = ReadonlyMap<string, string>;
 
-function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): ReadFacts {
+function readFacts(
+  step: FlowStep,
+  steps: readonly FlowStep[],
+  prompt = "",
+  isKnown?: KnownRead
+): ReadFacts {
   const earlier = steps
     .filter((candidate) => candidate.step_order < step.step_order)
     .sort((a, b) => a.step_order - b.step_order);
   const facts: ReadFacts = {
+    unresolved: false,
     named: new Set(),
     implicit: new Set(),
     deleted: new Set(),
@@ -283,6 +311,7 @@ function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): Rea
         facts.deleted.add(target.order);
         break;
       case "not_earlier":
+        facts.unresolved = true;
         break;
       case "step":
         if (target.via === "previous") facts.implicit.add(target.order);
@@ -293,7 +322,10 @@ function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): Rea
         break;
     }
   };
-  const readToken = (token: string) => read(readTarget(token, step, steps));
+  const readToken = (token: string) => {
+    if (isKnown?.(token, step.step_order) === false) facts.unresolved = true;
+    read(readTarget(token, step, steps));
+  };
 
   // The core fills a Word step from its fields alone: it never calls the
   // step's assistant, so the prompt is not read (an assistant can be shared
@@ -309,7 +341,10 @@ function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): Rea
   if (step.input_source === "tool") toolArgumentTokens(step).forEach(readToken);
   if (step.input_source === "http_get") callTokens(step.input_config).forEach(readToken);
   if (step.output_mode === "http_post") {
-    callTokens(step.output_config).forEach((token) => read(webhookTarget(token, step, steps)));
+    callTokens(step.output_config).forEach((token) => {
+      if (isKnown?.(token, step.step_order + 1) === false) facts.unresolved = true;
+      read(webhookTarget(token, step, steps));
+    });
   }
   const { question, refs } = bindingsOf(step);
   if (question.trim() || refs.length > 0) {
@@ -352,7 +387,16 @@ export function stepReads(
   steps: readonly FlowStep[],
   prompts: StepPrompts = new Map()
 ): StepRead[] {
-  const facts = readFacts(step, steps, prompts.get(step.assistant_id));
+  return stepReadSummary(step, steps, prompts.get(step.assistant_id)).reads;
+}
+
+export function stepReadSummary(
+  step: FlowStep,
+  steps: readonly FlowStep[],
+  prompt = "",
+  isKnown?: KnownRead
+) {
+  const facts = readFacts(step, steps, prompt, isKnown);
   const orders = new Set([...facts.named, ...facts.implicit]);
   const reads: StepRead[] = [
     ...[...orders].map((order) => ({
@@ -366,7 +410,10 @@ export function stepReads(
     .sort((a, b) => a.order - b.order)
     .map((read) => ({ kind: "step" as const, ...read }));
   if (facts.readsFlowInput) reads.push({ kind: "flow_input" });
-  return [...reads, ...facts.extra];
+  return {
+    reads: [...reads, ...facts.extra],
+    unresolved: facts.unresolved || facts.deleted.size > 0
+  };
 }
 
 /**

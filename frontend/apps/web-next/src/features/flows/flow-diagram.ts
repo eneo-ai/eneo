@@ -1,0 +1,220 @@
+import { readMeaning, readTone } from "./editor/request-preview";
+import {
+  readHttpConfig,
+  readInputBindings,
+  readTemplateFill,
+  readToolConfig,
+  runResultHost
+} from "./editor/step-configs";
+import { outputModeLabel } from "./editor/step-labels";
+import {
+  INPUT_SOURCES,
+  INPUT_TYPES,
+  OUTPUT_MODES,
+  OUTPUT_TYPES,
+  stepUsesModel,
+  templateBindingToken
+} from "./editor/step-rules";
+import { flowDeliverables } from "./flow-deliverables";
+import { inputTypeLabel, producesLabel, readLabel } from "./flow-labels";
+import { senderReadSummary, stepReadSummary, type StepPrompts } from "./flow-steps";
+import type { FlowPublic, FlowStep } from "./flows-api";
+
+type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+export type FlowDiagram = {
+  title: string;
+  description: string;
+  nodes: {
+    id: string;
+    kind: "step" | "source" | "delivery";
+    lines: string[];
+    order?: number;
+    details?: {
+      input?: string;
+      output?: string;
+      operation?: string;
+      review?: string;
+    };
+  }[];
+  edges: { source: string; target: string; label?: string }[];
+};
+
+const MAX_STEPS = 50;
+const MAX_NODES = 80;
+const MAX_EDGES = 90;
+const MAX_HOPS = 400;
+
+/** Limit layout work without cutting dependencies out of the saved model. */
+export function diagramFits({ nodes, edges }: FlowDiagram): boolean {
+  if (nodes.length > MAX_NODES || edges.length > MAX_EDGES) return false;
+  const positions = new Map<string, number>([["material", 0]]);
+  let last = 0;
+  for (const node of nodes) {
+    if (node.order === undefined) continue;
+    positions.set(node.id, node.order);
+    last = Math.max(last, node.order);
+  }
+  positions.set("delivery", last + 1);
+  let hops = 0;
+  for (const edge of edges) {
+    const source = positions.get(edge.source);
+    const target = positions.get(edge.target);
+    // Each external HTTP or tool source sits next to its own step.
+    hops += source === undefined || target === undefined ? 1 : Math.abs(target - source);
+  }
+  return hops <= MAX_HOPS;
+}
+
+function formatLabel(type: FlowStep["output_type"], t: Translate): string {
+  return type === "docx" ? t("flows_diagram_docx") : t(`flow_add_step_io_${type}`);
+}
+
+function outputFormat(step: FlowStep, t: Translate): string | undefined {
+  if (step.output_mode !== "http_post") return formatLabel(step.output_type, t);
+  // Only an explicit body format tells us what the HTTP call sends.
+  const { mode } = readHttpConfig(step.output_config, "output").body;
+  if (mode === "run_result" || mode === "json_template") return formatLabel("json", t);
+  if (mode === "text_template") return formatLabel("text", t);
+  return undefined;
+}
+
+// These are shape checks. Keep dependency resolution with the step cards.
+function supported(step: FlowStep, sends: boolean): boolean {
+  if (step.output_mode === "http_post" && !readHttpConfig(step.output_config, "output").url.trim())
+    return false;
+  if (sends) return true;
+  if (step.output_mode === "template_fill")
+    return !!readTemplateFill(step.output_config).templateAssetId;
+  if (readInputBindings(step.input_bindings).status === "unsupported") return false;
+  if (step.input_source === "http_get")
+    return !!readHttpConfig(step.input_config, "input").url.trim();
+  if (step.input_source !== "tool") return true;
+  const tool = readToolConfig(step.input_config);
+  return (
+    !!tool &&
+    Object.values(tool.arguments).every(
+      (value) => typeof value !== "string" || !value.includes("{{") || !!templateBindingToken(value)
+    )
+  );
+}
+
+/**
+ * A diagram of the saved configuration, using the step cards' reading rules.
+ * Only catalog labels and validated numbers may enter the downloadable diagram.
+ * In particular, label helpers echo unknown API values, so check the enums first.
+ */
+export function flowDiagram(
+  steps: readonly FlowStep[],
+  prompts: StepPrompts,
+  t: Translate,
+  revision: number,
+  metadataJson: FlowPublic["metadata_json"] = null
+): FlowDiagram | null {
+  if (
+    !steps.length ||
+    steps.length > MAX_STEPS ||
+    !Number.isSafeInteger(revision) ||
+    revision < 0
+  ) {
+    return null;
+  }
+  const ordered = [...steps].sort((a, b) => a.step_order - b.step_order);
+  const flow = { steps: ordered, metadata_json: metadataJson };
+  const isKnown = (token: string, order: number) =>
+    readTone(readMeaning(token, order, flow)) === "reads";
+  const { sender, deliverables } = flowDeliverables(ordered);
+  if (sender && (!deliverables.length || !runResultHost(sender))) return null;
+
+  const nodes = new Map<string, FlowDiagram["nodes"][number]>();
+  const edges: FlowDiagram["edges"] = [];
+  for (const [index, step] of ordered.entries()) {
+    const order = step.step_order;
+    if (
+      order !== index + 1 ||
+      !INPUT_SOURCES.includes(step.input_source) ||
+      !INPUT_TYPES.includes(step.input_type) ||
+      !OUTPUT_TYPES.includes(step.output_type) ||
+      !OUTPUT_MODES.includes(step.output_mode) ||
+      (step.output_mode === "http_post" && order !== steps.length)
+    ) {
+      return null;
+    }
+
+    // A deterministic step may share an assistant without reading its prompt.
+    const usesModel = stepUsesModel(step);
+    const prompt = usesModel ? prompts.get(step.assistant_id) : "";
+    const sends = step === sender;
+    if (prompt === undefined || !supported(step, sends)) return null;
+
+    const id = `s${order}`;
+    const lines = [t("flows_step_label_unnamed", { order })];
+    // A Word template reads its bound fields, never the configured step input.
+    const input = sends
+      ? t("flows_step_deliverable")
+      : step.output_mode === "template_fill"
+        ? undefined
+        : inputTypeLabel(step.input_type, t);
+    const output = outputFormat(step, t);
+    if (sends) {
+      lines.push(t("flows_diagram_sender"));
+    } else {
+      lines.push((input ? input + " → " : "") + producesLabel(step, t));
+    }
+    const mode = step.review_policy?.mode;
+    const review = mode && t(mode === "edit" ? "flows_review_edit" : "flows_review_view");
+    if (review) lines.push(review);
+    nodes.set(id, {
+      id,
+      kind: "step",
+      lines,
+      order,
+      details: {
+        ...(input && { input }),
+        ...(output && { output }),
+        operation: sends ? t("flows_diagram_sender") : outputModeLabel(step.output_mode, t),
+        ...(review && { review })
+      }
+    });
+
+    const { reads, unresolved } = sends
+      ? senderReadSummary(step, ordered, isKnown)
+      : stepReadSummary(step, ordered, prompt, isKnown);
+    if (unresolved) return null;
+    for (const read of reads) {
+      let source: string;
+      if (read.kind === "step") {
+        if (!read.step) return null;
+        source = `s${read.order}`;
+      } else {
+        // Two web addresses or tools need not be the same, even with identical labels.
+        source = read.kind === "flow_input" ? "material" : `${read.kind}${order}`;
+        nodes.set(source, { id: source, kind: "source", lines: [readLabel(read, t)] });
+      }
+      edges.push(
+        sends ? { source, target: id, label: t("flows_diagram_header") } : { source, target: id }
+      );
+    }
+  }
+
+  // A run-result sender takes the delivery as a whole. Its configured input
+  // source is ignored. Only its headers can read an earlier step directly.
+  if (deliverables.length) {
+    const formats = new Set(deliverables.map((step) => formatLabel(step.output_type, t)));
+    nodes.set("delivery", {
+      id: "delivery",
+      kind: "delivery",
+      lines: [t("flows_step_deliverable")],
+      details: { output: [...formats].join(", ") }
+    });
+    for (const step of deliverables)
+      edges.push({ source: `s${step.step_order}`, target: "delivery" });
+    if (sender) edges.push({ source: "delivery", target: `s${sender.step_order}` });
+  }
+  return {
+    title: t("flows_diagram_revision", { revision }),
+    description: t("flows_diagram_description"),
+    nodes: [...nodes.values()],
+    edges
+  };
+}

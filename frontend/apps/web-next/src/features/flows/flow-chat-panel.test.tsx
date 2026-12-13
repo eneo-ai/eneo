@@ -316,6 +316,27 @@ describe("FlowChatPanel when the chat cannot open", () => {
   });
 });
 
+describe("FlowChatPanel sketch request", () => {
+  it("only prepares a question in Ask, leaving the session and mode alone", async () => {
+    openChat(false);
+    const insert = vi.fn();
+    renderPanel(makeFlow(), insert);
+    fireEvent.click(await screen.findByRole("button", { name: "Läge: Fråga" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Infoga fråga om en skiss/ }));
+    expect(insert).toHaveBeenCalledWith(messages.flows_chat_sketch_request);
+    expect(api.PATCH).not.toHaveBeenCalled();
+    expect(api.POST).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer a sketch shortcut when tools can edit", async () => {
+    openChat(true);
+    renderPanel(makeFlow(), vi.fn());
+    fireEvent.click(await screen.findByRole("button", { name: "Läge: Redigera" }));
+    await screen.findByRole("menuitemradio", { name: /Fråga/ });
+    expect(screen.queryByText(messages.flows_chat_sketch)).toBeNull();
+  });
+});
+
 describe("FlowChatPanel on a published flow", () => {
   it("says the chat cannot change it and offers no edit mode, even one saved before", async () => {
     openChat(true);
