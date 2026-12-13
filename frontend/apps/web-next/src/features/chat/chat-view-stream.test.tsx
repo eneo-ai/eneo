@@ -26,6 +26,8 @@ const spies = vi.hoisted(() => ({
     | "refused"
     | "json"
     | "answer"
+    | "new-card"
+    | "broken-after-card"
     | "hold"
     | "approval"
     | "approval-break"
@@ -155,8 +157,9 @@ vi.mock("@/lib/chat/transport", () => ({
           }
         });
       }
+      const newCard = spies.mode === "new-card" || spies.mode === "broken-after-card";
       const chunks = [
-        { type: "start", messageId: "answer-1" },
+        { type: "start", messageId: newCard ? "answer-card" : "answer-1" },
         {
           type: "data-session",
           data: {
@@ -166,6 +169,24 @@ vi.mock("@/lib/chat/transport", () => ({
             web_search_references: []
           }
         },
+        ...(newCard
+          ? [
+              {
+                type: "tool-input-available",
+                toolCallId: "ask-2",
+                toolName: "ask_user",
+                input: {},
+                dynamic: true,
+                providerMetadata: recipientMetadata
+              },
+              {
+                type: "tool-output-available",
+                toolCallId: "ask-2",
+                output: { status: "succeeded" },
+                dynamic: true
+              }
+            ]
+          : []),
         ...(spies.mode === "tool"
           ? [
               {
@@ -186,7 +207,9 @@ vi.mock("@/lib/chat/transport", () => ({
         { type: "text-start", id: "t" },
         { type: "text-delta", id: "t", delta: "Gränsen är 700 000 kr." },
         { type: "text-end", id: "t" },
-        { type: "finish" }
+        spies.mode === "broken-after-card"
+          ? { type: "error", errorText: "Avbrutet" }
+          : { type: "finish" }
       ];
       return new ReadableStream({
         start(controller) {
@@ -257,6 +280,7 @@ function Harness({
   focusComposerIfLost,
   sendUnavailable,
   recheckSend,
+  flowDraftEditingAllowed,
   onWorkChange,
   onSessionCreated,
   onTitle,
@@ -271,6 +295,7 @@ function Harness({
   focusComposerIfLost?: boolean;
   sendUnavailable?: string;
   recheckSend?: () => string | undefined;
+  flowDraftEditingAllowed?: boolean;
   onWorkChange?: (active: boolean) => void;
   onSessionCreated?: (id: string) => void;
   onTitle?: (title: string) => void;
@@ -294,6 +319,7 @@ function Harness({
       focusComposerIfLost={focusComposerIfLost}
       sendUnavailable={sendUnavailable}
       recheckSend={recheckSend}
+      flowDraftEditingAllowed={flowDraftEditingAllowed}
       onWorkChange={onWorkChange}
       onSessionCreated={onSessionCreated}
       onTitle={onTitle}
@@ -311,6 +337,23 @@ function ask(question: string) {
 }
 
 /** A saved conversation whose last answer ends with a question to the person. */
+const recipientMetadata = {
+  eneo: {
+    server_name: "questions",
+    is_internal: true,
+    result_status: "succeeded",
+    structured_content: {
+      question: "Vem ska läsa PM:et?",
+      header: "Mottagare",
+      options: [
+        { label: "Nämnden", description: "Beslutsunderlag." },
+        { label: "Ledningen", description: null }
+      ],
+      multi_select: false
+    }
+  }
+};
+
 const askedForRecipient: EneoUIMessage[] = [
   { id: "q1", role: "user", parts: [{ type: "text", text: "Skriv en PM" }] },
   {
@@ -325,22 +368,7 @@ const askedForRecipient: EneoUIMessage[] = [
         state: "output-available",
         input: {},
         output: { status: "succeeded" },
-        providerMetadata: {
-          eneo: {
-            server_name: "questions",
-            is_internal: true,
-            result_status: "succeeded",
-            structured_content: {
-              question: "Vem ska läsa PM:et?",
-              header: "Mottagare",
-              options: [
-                { label: "Nämnden", description: "Beslutsunderlag." },
-                { label: "Ledningen", description: null }
-              ],
-              multi_select: false
-            }
-          }
-        }
+        providerMetadata: recipientMetadata
       } as EneoUIMessage["parts"][number]
     ]
   }
@@ -1790,26 +1818,108 @@ describe("ChatView when generation fails", () => {
   });
 });
 
-describe("ChatView with a saved question that got no answer", () => {
-  it("opens with the failure row, and Försök igen asks the question again", async () => {
-    spies.mode = "answer";
-    renderInApp(
-      <Harness
-        initialMessages={[
-          {
-            id: "m1-q",
-            role: "user",
-            parts: [{ type: "text", text: "Sammanfatta brevet" }],
-            metadata: { files: [], unanswered: true }
-          }
-        ]}
-      />
+describe("flow message editing across mode changes", () => {
+  it("uses the current mode for an identical answer on a new card", async () => {
+    spies.mode = "new-card";
+    const view = renderInApp(
+      <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
     );
-
-    expect(screen.getByText("Det kom inget svar på frågan.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
-    await waitFor(() => expect(spies.sent).toHaveLength(1));
-    expect(spies.sent[0]!.text).toBe("Sammanfatta brevet");
-    await waitFor(() => expect(screen.queryByText("Det kom inget svar på frågan.")).toBeNull());
+    const pick = () => fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    const answer = () => fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    pick();
+    answer();
+    await screen.findByText("Gränsen är 700 000 kr.");
+    await screen.findByRole("radio", { name: /Nämnden/, checked: false });
+    view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
+    spies.mode = "answer";
+    pick();
+    answer();
+    await waitFor(() => expect(spies.sent).toHaveLength(2));
+    expect(spies.sent).toMatchObject([
+      { text: "Nämnden", body: { flow_draft_editing_allowed: false } },
+      { text: "Nämnden", body: { flow_draft_editing_allowed: true } }
+    ]);
   });
+
+  it("keeps the original card identity if a stream breaks after the next question", async () => {
+    spies.mode = "broken-after-card";
+    const view = renderInApp(
+      <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
+    );
+    const pick = () => fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    pick();
+    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    await screen.findByRole("button", { name: "Försök igen" });
+    view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
+    pick();
+    spies.mode = "fail";
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await waitFor(() => expect(spies.sent).toHaveLength(2));
+    spies.mode = "answer";
+    fireEvent.click(await screen.findByRole("button", { name: "Svara" }));
+    await waitFor(() => expect(spies.sent).toHaveLength(3));
+    expect(spies.sent.map(({ body }) => body)).toMatchObject([
+      { flow_draft_editing_allowed: false },
+      { flow_draft_editing_allowed: false },
+      { flow_draft_editing_allowed: true }
+    ]);
+  });
+
+  it.each(["message", "card"])("keeps an Ask %s in Ask when retried in Edit", async (source) => {
+    const initialMessages = source === "card" ? askedForRecipient : undefined;
+    const view = renderInApp(
+      <Harness initialMessages={initialMessages} flowDraftEditingAllowed={false} />
+    );
+    if (source === "card") {
+      fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    } else {
+      ask("Beskriv flödet");
+    }
+    await screen.findByRole("button", { name: "Försök igen" });
+    view.rerender(<Harness initialMessages={initialMessages} flowDraftEditingAllowed />);
+    expect(screen.getByText(/Ett nytt försök ändrar inte flödet/)).toBeTruthy();
+    spies.mode = "answer";
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent.map(({ body }) => body)).toMatchObject([
+      { flow_draft_editing_allowed: false },
+      { flow_draft_editing_allowed: false }
+    ]);
+    ask("Lägg till ett steg");
+    await waitFor(() =>
+      expect(spies.sent[2]?.body).toMatchObject({ flow_draft_editing_allowed: true })
+    );
+  });
+});
+
+describe("ChatView with a saved question that got no answer", () => {
+  it.each([undefined, true])(
+    "retries unanswered messages without assuming edit mode (%s)",
+    async (editing) => {
+      spies.mode = "answer";
+      renderInApp(
+        <Harness
+          flowDraftEditingAllowed={editing}
+          initialMessages={[
+            {
+              id: "m1-q",
+              role: "user",
+              parts: [{ type: "text", text: "Sammanfatta brevet" }],
+              metadata: { files: [], unanswered: true }
+            }
+          ]}
+        />
+      );
+
+      expect(screen.getByText("Det kom inget svar på frågan.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      await waitFor(() => expect(spies.sent).toHaveLength(1));
+      expect(spies.sent[0]!.text).toBe("Sammanfatta brevet");
+      expect(spies.sent[0]!.body).toMatchObject({
+        flow_draft_editing_allowed: editing === undefined ? undefined : false
+      });
+      await waitFor(() => expect(screen.queryByText("Det kom inget svar på frågan.")).toBeNull());
+    }
+  );
 });

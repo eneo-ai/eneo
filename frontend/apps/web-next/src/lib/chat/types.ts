@@ -235,5 +235,7 @@ export type ConversationBody = {
   require_tool_approval?: boolean;
   /** The chat shows a question the assistant asks (its `ask_user` step) above the composer. */
   allow_questions?: boolean;
+  /** A flow message may narrow the tools available in the server's saved mode. */
+  flow_draft_editing_allowed?: boolean;
   disabled_mcp_server_ids?: string[];
 };

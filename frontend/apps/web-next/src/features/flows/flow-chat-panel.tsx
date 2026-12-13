@@ -356,7 +356,7 @@ function AuthoringConversation({
   // without a network round trip or waiting for the next render.
   function recheckSend(question: string) {
     // Includes retrying a failed Ask and restoring a draft in a new session.
-    if (editing && hasSketchRequest(question)) return t("flows_chat_sketch_remove");
+    if (editing && hasSketchRequest(question)) return t("flows_chat_sketch_send_in_ask");
     const key = flowKeys.authoringChat(flow.id);
     const latest = queryClient.getQueryState<FlowAuthoringChat>(key);
     // Unpublishing can reactivate a saved Edit preference.
@@ -417,6 +417,7 @@ function AuthoringConversation({
         />
       )}
       sendUnavailable={retryRead?.reason ?? mode.hold}
+      flowDraftEditingAllowed={editing}
       recheckSend={recheckSend}
       answerContext={{
         hint: t(editing ? "flows_chat_answer_edit" : "flows_chat_answer_ask"),

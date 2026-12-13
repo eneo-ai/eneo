@@ -39,6 +39,7 @@ vi.mock("@/features/spaces/use-space", async () => {
 vi.mock("@/features/chat/chat-view", () => ({
   ChatView: ({
     references,
+    flowDraftEditingAllowed,
     footerActions,
     sendUnavailable,
     recheckSend,
@@ -48,6 +49,7 @@ vi.mock("@/features/chat/chat-view", () => ({
     partner
   }: {
     references: ChatReferences;
+    flowDraftEditingAllowed?: boolean;
     footerActions?: React.ComponentProps<typeof ChatView>["footerActions"];
     sendUnavailable?: string;
     recheckSend: (question: string) => string | undefined;
@@ -68,6 +70,7 @@ vi.mock("@/features/chat/chat-view", () => ({
       <p>{answerContext?.hint}</p>
       <p>{placeholder}</p>
       <p>composer: {composerLabel ?? "partner"}</p>
+      <p>editing: {String(flowDraftEditingAllowed)}</p>
     </div>
   )
 }));
@@ -343,10 +346,10 @@ describe("FlowChatPanel sketch request", () => {
     fireEvent.click(screen.getByRole("button", { name: "Queue" }));
     queryClient.setQueryData(flowKeys.flow("flow-1"), makeFlow());
     expect(draft.queue.mock.calls[0]![0]("My draft " + english.flows_chat_sketch_request)).toBe(
-      messages.flows_chat_sketch_remove
+      messages.flows_chat_sketch_send_in_ask
     );
     expect(draft.queue.mock.calls[0]![0]("My draft " + messages.flows_chat_sketch_request)).toBe(
-      messages.flows_chat_sketch_remove
+      messages.flows_chat_sketch_send_in_ask
     );
   });
 
@@ -489,6 +492,7 @@ describe("FlowChatPanel mode changes", () => {
     renderPanel(makeFlow({ published_version: null }));
 
     expect(await screen.findByRole("button", { name: "Läge: Redigera" })).toBeTruthy();
+    expect(screen.getByText("editing: true")).toBeTruthy();
     expect(screen.getByText(messages.flows_chat_placeholder_edit)).toBeTruthy();
     expect(screen.getByText(messages.flows_chat_answer_edit)).toBeTruthy();
     expect(screen.queryByText(messages.flows_chat_published_intro)).toBeNull();
@@ -504,6 +508,7 @@ describe("FlowChatPanel mode changes", () => {
     renderPanel(makeFlow({ published_version: null }));
 
     expect(await screen.findByRole("button", { name: "Läge: Fråga" })).toBeTruthy();
+    expect(screen.getByText("editing: false")).toBeTruthy();
     expect(screen.getByText(messages.flows_chat_partner_description_ask)).toBeTruthy();
     expect(screen.queryByText(messages.flows_chat_partner_description)).toBeNull();
   });

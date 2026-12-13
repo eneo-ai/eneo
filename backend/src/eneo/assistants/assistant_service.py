@@ -3855,6 +3855,7 @@ class AssistantService:
         disabled_mcp_server_ids: list[UUID] | None = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         session_id: UUID | None = None,
+        flow_draft_editing_allowed: bool | None = None,
     ) -> _PreparedAssistantTurn:
         """Resolve the ordinary ask policy without creating conversation rows."""
         # PRD §6 "Critical tests #2": defense-in-depth — never run a Help
@@ -3889,6 +3890,10 @@ class AssistantService:
             authoring_flow_id, authoring_editing = await self._authoring_chat_binding(
                 session_id=session_id, assistant_id=assistant_id
             )
+            # A question sent in Ask stays in Ask if another tab switched to
+            # Edit. Only the server binding can grant access to editing tools.
+            if flow_draft_editing_allowed is False:
+                authoring_editing = False
         if tool_assistant_id is not None and any(
             assistant.id == tool_assistant_id and assistant.hidden
             for assistant in space.assistants
@@ -4728,6 +4733,7 @@ class AssistantService:
         disabled_mcp_server_ids: list["UUID"] | None = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         delegation_plan: AssistantDelegationPlan | None = None,
+        flow_draft_editing_allowed: bool | None = None,
     ):
         prepared = await self._prepare_turn(
             question=question,
@@ -4737,6 +4743,7 @@ class AssistantService:
             disabled_mcp_server_ids=disabled_mcp_server_ids,
             disabled_capabilities=disabled_capabilities,
             session_id=session_id,
+            flow_draft_editing_allowed=flow_draft_editing_allowed,
         )
         active_assistant = prepared.active_assistant
         assistant_to_ask = prepared.assistant_to_ask

@@ -172,6 +172,14 @@ class ConversationRequest(_ConversationTarget):
     stream: bool = False
     tools: Optional[UseTools] = None
     require_tool_approval: bool = False
+    flow_draft_editing_allowed: bool | None = Field(
+        default=None,
+        description=(
+            "Set false to withhold flow editing tools for this message, even if "
+            "another tab enabled editing. True or omitted follows the saved mode "
+            "and permissions. Only applies to a flow authoring chat."
+        ),
+    )
     # The client can show a question the assistant asks (the built-in
     # eneo_ask_user tool): the model may end a turn by asking, and the
     # answer comes as the next message. Ignored for group chats and

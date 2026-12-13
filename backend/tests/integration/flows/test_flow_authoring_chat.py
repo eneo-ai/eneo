@@ -1711,7 +1711,9 @@ async def _set_editing(client, setup: ModelChoices, chat: dict, editing: bool) -
     return response.json()
 
 
-def _capture_model_history(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+def _capture_model_history(
+    monkeypatch: pytest.MonkeyPatch, *, offered_tools: list[set[str]] | None = None
+) -> list[list[str]]:
     """Answer every turn without a provider; record the history it was given."""
     histories: list[list[str]] = []
 
@@ -1720,6 +1722,14 @@ def _capture_model_history(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         histories.append(
             [item.question for item in (session.questions if session else [])]
         )
+        if offered_tools is not None:
+            offered_tools.append(
+                {
+                    tool.name
+                    for server in kwargs["internal_mcp_servers"]
+                    for tool in server.tools
+                }
+            )
         model = kwargs.get("completion_model_override") or self.completion_model
         return (
             CompletionModelResponse(
@@ -1730,6 +1740,39 @@ def _capture_model_history(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     monkeypatch.setattr(Assistant, "ask", ask)
     return histories
+
+
+async def test_a_flow_message_can_only_narrow_the_saved_mode(
+    client, model_choices: ModelChoices, monkeypatch: pytest.MonkeyPatch
+):
+    setup = model_choices
+    offered: list[set[str]] = []
+    _capture_model_history(monkeypatch, offered_tools=offered)
+
+    async def send(**options):
+        response = await client.post(
+            "/api/v1/conversations/?version=3",
+            headers=setup.headers,
+            json={
+                "session_id": setup.chat["session_id"],
+                "question": "Beskriv stegen.",
+                **options,
+            },
+        )
+        assert response.status_code == 200, response.text
+        tools = offered[-1]
+        assert {"read_flow", "run_flow"} <= tools
+        return tools & flows.EDIT_MODE_TOOLS
+
+    # A second tab enables editing before the first tab's Ask reaches us.
+    editing = await _set_editing(client, setup, setup.chat, True)
+    assert editing["session_id"] == setup.chat["session_id"]
+    assert not await send(flow_draft_editing_allowed=False)
+    # This did not change the saved mode, including for older clients.
+    assert await send() == flows.EDIT_MODE_TOOLS
+    assert await send(flow_draft_editing_allowed=True) == flows.EDIT_MODE_TOOLS
+    await _set_editing(client, setup, editing, False)
+    assert not await send(flow_draft_editing_allowed=True)
 
 
 async def test_edit_mode_after_a_pause_starts_a_new_conversation_the_model_sees_alone(

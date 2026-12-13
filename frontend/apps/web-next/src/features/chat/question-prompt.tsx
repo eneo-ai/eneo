@@ -30,7 +30,7 @@ export function QuestionPrompt({
   onAnswer,
   draft,
   onChange,
-  retryText,
+  retry,
   onDismiss,
   unavailable,
   answerHint,
@@ -45,7 +45,7 @@ export function QuestionPrompt({
   /** The conversation keeps the draft while another turn is in flight. */
   draft?: AnswerDraft;
   onChange: (draft: AnswerDraft) => void;
-  retryText?: string;
+  retry?: { text: string; hint?: string; send: () => void };
   /** The person would rather type: focus goes to the composer. */
   onDismiss: () => void;
   /** The host's readable reference names, without changing option identity. */
@@ -66,11 +66,12 @@ export function QuestionPrompt({
   const setPicked = (picked: string[]) => onChange({ ...identity, picked, other });
   const setOther = (other: string) => onChange({ ...identity, picked, other });
   const answer = questionAnswer(question, picked, other);
-  const retry = retryText !== undefined && answer === retryText;
+  const repeat = retry?.text === answer ? retry : undefined;
   const canSend = answer.length > 0 && !readOnly && !unavailable;
 
   const send = () => {
     if (unavailable) announce(unavailable);
+    else if (canSend && repeat) repeat.send();
     else if (canSend) onAnswer(answer);
   };
   // Number shortcuts belong to the options, never to the page or a
@@ -199,12 +200,12 @@ export function QuestionPrompt({
           id={hintId}
           className="text-ax-text-secondary m-0 min-w-0 flex-1 basis-28 text-xs wrap-anywhere"
         >
-          {unavailable ?? answerHint ?? hint}
+          {unavailable ?? repeat?.hint ?? answerHint ?? hint}
         </p>
         <Button
           variant="primary"
           size="sm"
-          label={retry ? t("chat_retry") : t("chat_question_send")}
+          label={repeat ? t("chat_retry") : t("chat_question_send")}
           icon={<ArrowUp aria-hidden="true" className="size-4" />}
           aria-describedby={hintId}
           className="ms-auto shrink-0"

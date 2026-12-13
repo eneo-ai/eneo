@@ -95,6 +95,7 @@ class ConversationService:
         allow_questions: bool = False,
         disabled_mcp_server_ids: "list[UUID] | None" = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
+        flow_draft_editing_allowed: bool | None = None,
     ) -> "AssistantResponse":
         """
         Routes a conversation request to the appropriate service based on the parameters.
@@ -146,6 +147,7 @@ class ConversationService:
                 return await self.assistant_service.ask(  # type: ignore[return-value]
                     question=question,
                     assistant_id=session.assistant.id,
+                    flow_draft_editing_allowed=flow_draft_editing_allowed,
                     file_ids=file_ids,
                     stream=stream,
                     session_id=session_id,
