@@ -516,7 +516,9 @@ function ConversationView({
   const startInputRef = useRef<ComposerHandle>(null);
   const startDockInputRef = useRef<ComposerHandle>(null);
   const phone = useMediaQuery(PHONE);
-  const startDocked = useMediaQuery(DOCK_START);
+  // A chat column is narrow even on desktop. Keep the same editor when
+  // switching to its phone tab so inline tokens and the caret survive.
+  const startDocked = useMediaQuery(DOCK_START) || inColumn === true;
   /** The start composer's field the user has: docked or centred (DOCK_START). */
   const startInput = () => (startDocked ? startDockInputRef : startInputRef).current;
   const startField = useEffectEvent(startInput);

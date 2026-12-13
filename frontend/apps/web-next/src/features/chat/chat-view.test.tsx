@@ -76,11 +76,13 @@ function Harness({
   partner,
   messages = [],
   sessionId = null,
+  inColumn,
   references
 }: {
   partner: ChatPartner;
   messages?: EneoUIMessage[];
   sessionId?: string | null;
+  inColumn?: boolean;
   references?: ChatReferences;
 }) {
   const [activity, setActivity] = useState<ActivityState | null>(null);
@@ -92,6 +94,7 @@ function Harness({
         initialSessionId={sessionId}
         activity={activity}
         onActivityChange={setActivity}
+        inColumn={inColumn}
         references={references}
       />
     </div>
@@ -220,6 +223,26 @@ describe("ChatView start state where the composer is docked: phones and touch sc
     expect(centred).not.toBe(docked);
     expect(document.activeElement).toBe(centred);
     expect((centred as HTMLTextAreaElement).value).toBe("Ett halvskrivet utkast");
+  });
+
+  it("keeps the column's token editor mounted across changes in screen width", () => {
+    setViewport("desktop");
+    renderInApp(
+      <Harness
+        partner={assistant}
+        inColumn
+        references={{ triggers: [], tokens: () => [], remarkPlugins: [], components: {} }}
+      />
+    );
+    const field = chatComposer();
+    field.focus();
+    typeIntoComposer(field, "Beskriv förslaget.");
+    for (const viewport of ["phone", "desktop"] as const) {
+      act(() => setViewport(viewport));
+      expect(chatComposer()).toBe(field);
+      expect(document.activeElement).toBe(field);
+      expect(field.textContent).toBe("Beskriv förslaget.");
+    }
   });
 
   it("keeps the same docked field, and the focus, when a phone is turned", () => {
