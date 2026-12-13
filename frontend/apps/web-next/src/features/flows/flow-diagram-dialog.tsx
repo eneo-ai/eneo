@@ -6,6 +6,7 @@ import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
 import { Workflow } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslations } from "use-intl";
 import type { FlowDiagram } from "./flow-diagram";
 import { useFocusHandoff } from "./use-focus-handoff";
@@ -40,7 +41,8 @@ type Props =
 
 export function FlowDiagramButton(props: Props) {
   const t = useTranslations();
-  const [open, setOpen] = useState(false);
+  // Mount on first use, then let Astryx close the dialog and restore focus.
+  const [open, setOpen] = useState<boolean>();
   const proposal = "sketch" in props;
   const label = proposal ? t("flows_sketch_open") : t("flows_diagram_show");
   const loading = !proposal && props.loading;
@@ -51,7 +53,25 @@ export function FlowDiagramButton(props: Props) {
   const layout = useRef<HTMLDivElement>(null);
   // A new revision may renumber steps. Return to the focusable DialogHeader
   // title instead of treating the old step number as the same selection.
-  const handoff = useFocusHandoff(open && viewKey, () => layout.current?.querySelector("h2"));
+  const handoff = useFocusHandoff(open ? viewKey : false, () =>
+    layout.current?.querySelector("h2")
+  );
+
+  function renderView() {
+    if (failed) return <DiagramError />;
+    if (loading) return pending;
+    if (!diagram) return <DiagramNotice message={t("flows_diagram_unavailable")} />;
+    return (
+      <Suspense fallback={pending}>
+        <DiagramView
+          key={viewKey}
+          diagram={diagram}
+          refreshing={!proposal && props.refreshing}
+          names={proposal ? undefined : props.names()}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <>
@@ -67,36 +87,27 @@ export function FlowDiagramButton(props: Props) {
           setOpen(true);
         }}
       />
-      <Dialog isOpen={open} onOpenChange={setOpen} variant="fullscreen">
-        <Layout
-          ref={layout}
-          header={<DialogHeader title={diagram?.title ?? label} onOpenChange={setOpen} />}
-          content={
-            open ? (
-              <LayoutContent>
-                <div className="contents" {...handoff}>
-                  {failed ? (
-                    <DiagramError />
-                  ) : loading ? (
-                    pending
-                  ) : diagram ? (
-                    <Suspense fallback={pending}>
-                      <DiagramView
-                        key={viewKey}
-                        diagram={diagram}
-                        refreshing={!proposal && props.refreshing}
-                        names={proposal ? undefined : props.names()}
-                      />
-                    </Suspense>
-                  ) : (
-                    <DiagramNotice message={t("flows_diagram_unavailable")} />
-                  )}
-                </div>
-              </LayoutContent>
-            ) : null
-          }
-        />
-      </Dialog>
+      {/* Keep graph and live-region updates outside the shell. Its :has()
+          rules otherwise restyle the whole step list behind the dialog. */}
+      {open !== undefined &&
+        createPortal(
+          <Dialog isOpen={open} onOpenChange={setOpen} variant="fullscreen">
+            <Layout
+              ref={layout}
+              header={<DialogHeader title={diagram?.title ?? label} onOpenChange={setOpen} />}
+              content={
+                open ? (
+                  <LayoutContent>
+                    <div className="contents" {...handoff}>
+                      {renderView()}
+                    </div>
+                  </LayoutContent>
+                ) : null
+              }
+            />
+          </Dialog>,
+          document.body
+        )}
     </>
   );
 }

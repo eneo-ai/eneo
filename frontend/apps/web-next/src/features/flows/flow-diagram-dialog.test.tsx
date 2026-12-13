@@ -49,7 +49,8 @@ describe("flow diagrams", () => {
   });
 
   it("numbers only the proposed steps and names their actual sources before opening the sketch", async () => {
-    renderInApp(<SketchOutline diagram={sketch} />);
+    const { container } = renderInApp(<SketchOutline diagram={sketch} />);
+    expect(document.querySelector("dialog")).toBeNull();
     expect(screen.getByText(t("flows_sketch_title"))).toBeTruthy();
     const list = screen.getByRole("list");
     expect(list.tagName).toBe("OL");
@@ -67,6 +68,7 @@ describe("flow diagrams", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: t("flows_sketch_open") }));
     const dialog = await screen.findByRole("dialog");
+    expect(container.contains(dialog)).toBe(false);
     expect(await within(dialog).findByText(sketch.description)).toBeTruthy();
   });
 
