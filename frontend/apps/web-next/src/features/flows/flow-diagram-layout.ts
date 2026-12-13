@@ -168,6 +168,7 @@ export function diagramLayout(diagram: FlowDiagram, direction: "TB" | "LR" = "TB
       ...edge,
       id: `${source}-${target}`,
       path,
+      targetDepth: depth(target),
       labelX: route.x ?? (sourceX + targetX) / 2,
       labelY: route.y ?? (sourceY + targetY) / 2
     };
@@ -205,6 +206,34 @@ const palette = {
 };
 
 type DiagramLayout = ReturnType<typeof diagramLayout>;
+
+// Follow the actual data path. Parallel inputs arrive together, and a
+// delivery can feed a final sending step even though it has no step number.
+export function diagramTrace({ edges }: DiagramLayout, selected: string | null) {
+  const lines = selected
+    ? edges.filter((edge) => edge.source === selected || edge.target === selected)
+    : edges;
+  const depth = (line: (typeof lines)[number]) =>
+    selected ? Number(line.source === selected) : line.targetDepth;
+  const levels = [...new Set(lines.map(depth))].sort((a, b) => a - b);
+  const ranks = new Map(levels.map((level, index) => [level, index]));
+  // A short chain gets time for each hop. Bound the total for a long one.
+  const duration = 640;
+  const interval = Math.min(duration, 1800 / Math.max(1, levels.length - 1));
+  const paths = lines.map((line) => ({
+    id: line.id,
+    path: line.path,
+    delay: ranks.get(depth(line))! * interval
+  }));
+  const endpoints = new Set(lines.flatMap(({ source, target }) => [source, target]));
+  const nodes = selected ? Array.from(endpoints, (id) => ({ id })) : undefined;
+  return {
+    paths,
+    nodes,
+    duration,
+    end: paths.length ? duration + interval * (levels.length - 1) : 0
+  };
+}
 
 function svgNode({ kind, x, y, width, height, lines }: DiagramLayout["nodes"][number]) {
   const { fill, stroke } = palette[kind];

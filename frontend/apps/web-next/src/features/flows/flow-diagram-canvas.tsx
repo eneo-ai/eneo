@@ -7,6 +7,9 @@ import {
   Position,
   BaseEdge,
   MiniMap,
+  ViewportPortal,
+  useReactFlow,
+  useViewportStore,
   type Edge,
   type EdgeProps,
   type Node,
@@ -14,23 +17,21 @@ import {
   type ReactFlowInstance
 } from "@xyflow/react";
 import { Inbox, PackageCheck } from "lucide-react";
-import { memo, useMemo, type RefObject } from "react";
+import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslations } from "use-intl";
 import type { FlowDiagram } from "./flow-diagram";
-import type { diagramLayout } from "./flow-diagram-layout";
+import type { diagramTrace, diagramLayout } from "./flow-diagram-layout";
 import "@xyflow/react/dist/base.css";
 import "./flow-diagram.css";
 
 type Geometry = ReturnType<typeof diagramLayout>;
+type Playback = ReturnType<typeof diagramTrace>;
 type Item = FlowDiagram["nodes"][number];
 type Box = Node<
   { item: Item; name?: string; active: boolean; detailed: boolean; vertical: boolean },
   "box"
 >;
-type Line = Edge<
-  { line: Geometry["edges"][number]; active: boolean; replay: number; delay: number },
-  "line"
->;
+type Line = Edge<{ line: Geometry["edges"][number]; active: boolean }, "line">;
 export type DiagramCamera = ReactFlowInstance<Box, Line>;
 
 const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
@@ -70,37 +71,72 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
 
 function Connection({ data, markerEnd }: EdgeProps<Line>) {
   if (!data) return null;
-  const { line, active, replay, delay } = data;
+  const { line, active } = data;
   return (
-    <>
-      <BaseEdge
-        path={line.path}
-        label={line.label}
-        labelX={line.labelX}
-        labelY={line.labelY}
-        labelStyle={{ fill: "var(--color-text-primary)", fontSize: 14 }}
-        labelBgStyle={{ fill: "var(--color-background-surface)" }}
-        markerEnd={markerEnd}
-        interactionWidth={0}
-        className={active ? "flow-map-current" : undefined}
-      />
-      {(active || replay > 0) && (
-        <path
-          key={replay}
-          aria-hidden="true"
-          d={line.path}
-          pathLength={1}
-          className="flow-map-pulse"
-          style={{ animationDelay: replay > 0 ? delay + "ms" : undefined }}
-        />
-      )}
-    </>
+    <BaseEdge
+      path={line.path}
+      label={line.label}
+      labelX={line.labelX}
+      labelY={line.labelY}
+      labelStyle={{ fill: "var(--color-text-primary)", fontSize: 14 }}
+      labelBgStyle={{ fill: "var(--color-background-surface)" }}
+      markerEnd={markerEnd}
+      interactionWidth={0}
+      className={active ? "flow-map-current" : undefined}
+    />
+  );
+}
+
+// One transient layer in the same viewport. Playing a trace never replaces
+// the underlying graph, and finishing it leaves no animated paths behind.
+function Trace({ trace, setPlaying }: { trace: Playback; setPlaying: (playing: boolean) => void }) {
+  const { paths, duration, end } = trace;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPlaying(false), end);
+    return () => window.clearTimeout(timer);
+  }, [end, setPlaying]);
+
+  return (
+    <ViewportPortal>
+      <svg
+        aria-hidden="true"
+        width="1"
+        height="1"
+        className="pointer-events-none absolute overflow-visible"
+      >
+        {paths.map(({ id, path, delay }) => (
+          <path
+            key={id}
+            d={path}
+            pathLength={1}
+            className="flow-map-pulse"
+            style={{ animationDelay: delay + "ms", animationDuration: duration + "ms" }}
+          />
+        ))}
+      </svg>
+    </ViewportPortal>
   );
 }
 
 const nodeTypes = { box: StepBox };
 const edgeTypes = { line: Connection };
 export const fit = { padding: { x: "14px", top: "16px", bottom: "52px" }, maxZoom: 1.15 } as const;
+// A phone can report its new orientation before the dialog has its new
+// width. Use React Flow's measured width, never the moving pan/zoom state.
+function RefitOnResize({ start }: { start?: string }) {
+  const width = useViewportStore((state) => state.width);
+  const previous = useRef(width);
+  const camera = useReactFlow<Box, Line>();
+  const refit = useEffectEvent(() => {
+    void camera.fitView(start ? { ...fit, nodes: [{ id: start }] } : fit);
+  });
+  useEffect(() => {
+    if (previous.current && width && previous.current !== width) refit();
+    previous.current = width;
+  }, [width]);
+  return null;
+}
+
 const marker = {
   type: MarkerType.ArrowClosed,
   markerUnits: "userSpaceOnUse",
@@ -116,7 +152,9 @@ export function DiagramCanvas({
   names,
   selected,
   detailed,
-  replay,
+  trace,
+  setPlaying,
+  reduced,
   camera: cameraRef,
   show,
   clear,
@@ -128,7 +166,9 @@ export function DiagramCanvas({
   names?: Map<string, string>;
   selected: string | null;
   detailed: boolean;
-  replay: number;
+  trace: Playback | null;
+  setPlaying: (playing: boolean) => void;
+  reduced: boolean;
   camera: RefObject<DiagramCamera | null>;
   show: (id: string) => void;
   clear: () => void;
@@ -155,28 +195,28 @@ export function DiagramCanvas({
       })),
     [geometry, byId, names, selected, detailed]
   );
-  const edges = useMemo<Line[]>(() => {
-    const ranks = new Map(
-      diagram.nodes.filter((node) => node.kind === "step").map((node, index) => [node.id, index])
-    );
-    return geometry.edges.map((line) => {
-      const active = line.source === selected || line.target === selected;
-      const rank = ranks.get(line.target) ?? ranks.size;
-      return {
-        id: line.id,
-        type: "line",
-        source: line.source,
-        target: line.target,
-        markerEnd: active ? currentMarker : marker,
-        data: {
-          line,
-          active,
-          replay,
-          delay: Math.min(280, 1800 / diagram.nodes.length) * rank
-        }
-      };
-    });
-  }, [geometry, selected, replay, diagram]);
+  const edges = useMemo<Line[]>(
+    () =>
+      geometry.edges.map((line) => {
+        const active = line.source === selected || line.target === selected;
+        const label = t("flows_diagram_connection", {
+          source: byId.get(line.source)!.lines[0]!,
+          target: byId.get(line.target)!.lines[0]!
+        });
+        return {
+          id: line.id,
+          type: "line",
+          source: line.source,
+          target: line.target,
+          ariaLabel: line.label ? label + " · " + line.label : label,
+          markerEnd: active ? currentMarker : marker,
+          data: { line, active }
+        };
+      }),
+    [geometry, selected, byId, t]
+  );
+  // Selection uses the camera. Do not overwrite its pending fit on re-render.
+  const [initialFit] = useState(() => (start ? { ...fit, nodes: [{ id: start }] } : fit));
   return (
     <ReactFlow<Box, Line>
       nodes={nodes}
@@ -184,7 +224,8 @@ export function DiagramCanvas({
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       fitView
-      fitViewOptions={start ? { ...fit, nodes: [{ id: start }] } : fit}
+      fitViewOptions={initialFit}
+      zoomOnDoubleClick={!reduced}
       minZoom={0.01}
       maxZoom={2}
       nodesDraggable={false}
@@ -200,6 +241,8 @@ export function DiagramCanvas({
       onPaneClick={clear}
       aria-label={diagram.title}
     >
+      <RefitOnResize start={start} />
+      {trace && <Trace trace={trace} setPlaying={setPlaying} />}
       <Background
         variant={BackgroundVariant.Dots}
         gap={22}

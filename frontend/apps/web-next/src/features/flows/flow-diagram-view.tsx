@@ -10,15 +10,18 @@ import {
   Download,
   Focus,
   Play,
+  Square,
   ZoomIn,
   ZoomOut
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { saveBlob } from "@/features/files/signed-file-url";
+import { MEDIA } from "@/lib/breakpoints";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { diagramFits, type FlowDiagram } from "./flow-diagram";
 import { DiagramCanvas, fit, type DiagramCamera } from "./flow-diagram-canvas";
-import { diagramLayout, diagramSvg } from "./flow-diagram-layout";
+import { diagramLayout, diagramSvg, diagramTrace } from "./flow-diagram-layout";
 import { diagramNeighborhood, neighborhoodLine } from "./flow-diagram-scope";
 
 type Props = { diagram: FlowDiagram; names?: Map<string, string>; refreshing?: boolean };
@@ -26,24 +29,26 @@ type Props = { diagram: FlowDiagram; names?: Map<string, string>; refreshing?: b
 export default function DiagramView({ diagram: initial, names, refreshing }: Props) {
   const t = useTranslations();
   const announce = useAnnounce();
-  const wide = useMediaQuery("(min-width: 64rem)");
-  const compact = useMediaQuery("(max-width: 40rem)");
+  const wide = useMediaQuery(MEDIA.lg);
+  const phone = usePhoneScreen();
+  const landscape = useMediaQuery("(orientation: landscape)");
+  const narrow = useMediaQuery(`not all and ${MEDIA.sm}`);
+  const compact = narrow || (phone && !landscape);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const duration = reduced ? 0 : 240;
   const camera = useRef<DiagramCamera | null>(null);
   // The dialog keys this instance by content. Never re-layout for unrelated chat updates.
   const [diagram] = useState(initial);
   const [detailed, setDetailed] = useState(false);
-  const [replay, setReplay] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  if (reduced && playing) setPlaying(false);
   const [orientation, setOrientation] = useState<"LR" | "TB" | null>(null);
-  const [selected, setSelected] = useState<string | null>(() =>
-    compact ? diagram.nodes.find((n) => n.kind === "step")!.id : null
-  );
-  const partial = !diagramFits(diagram);
+  const partial = useMemo(() => !diagramFits(diagram), [diagram]);
   const long = !partial && diagram.nodes.length > 10;
-  const direction = orientation ?? (wide ? "LR" : "TB");
+  const direction = orientation ?? (wide || landscape ? "LR" : "TB");
   const byId = useMemo(() => new Map(diagram.nodes.map((node) => [node.id, node])), [diagram]);
   const first = diagram.nodes.find((n) => n.kind === "step")!;
+  const [selected, setSelected] = useState<string | null>(compact || long ? first.id : null);
   const focus = selected ?? (partial || detailed ? first.id : null);
   const around = partial ? focus : null;
   const visible = useMemo(
@@ -51,6 +56,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     [diagram, around]
   );
   const geometry = useMemo(() => diagramLayout(visible, direction), [visible, direction]);
+  const trace = useMemo(() => diagramTrace(geometry, focus), [geometry, focus]);
   const node = focus ? byId.get(focus) : null;
   const label = (id: string) => {
     const item = byId.get(id)!;
@@ -77,16 +83,16 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
       })
     : diagram.description;
   const clear = () => {
+    setPlaying(false);
     // Both views require a selection. Fitting the camera must not switch steps.
     if (partial || detailed) return;
     setSelected(null);
-    setReplay(0);
     announce(diagram.description);
   };
   const show = (id: string) => {
     const info = links(id);
     setSelected(id);
-    setReplay(0);
+    setPlaying(false);
     announce(
       info.targets.length + info.sources.length > 6
         ? t("flows_diagram_link_count", {
@@ -106,6 +112,27 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
       void camera.current?.fitView({ ...fit, nodes: [{ id }], duration, interpolate: "linear" });
   };
   const rotate = direction === "LR" ? t("flows_diagram_down") : t("flows_diagram_right");
+  const connectionCount = sources.length + targets.length;
+  const canPlay = !reduced && trace.paths.length > 0;
+  const playLabel = playing ? t("flows_diagram_stop") : t("flows_diagram_play");
+  const play = () => {
+    if (!playing) {
+      // Panning can leave even a selected step off screen. Frame just the
+      // highlighted connections, or all nodes when viewing the overview.
+      void camera.current?.fitView({ ...fit, nodes: trace.nodes, duration });
+      announce(t(focus ? "flows_diagram_trace_hint" : "flows_diagram_play_hint"));
+    }
+    setPlaying(!playing);
+  };
+  const inlinePlay = compact && !names;
+  const playIcon = playing ? <Square aria-hidden /> : <Play aria-hidden />;
+  const playback =
+    canPlay &&
+    (phone && !inlinePlay ? (
+      <IconButton label={playLabel} tooltip={playLabel} icon={playIcon} onClick={play} />
+    ) : (
+      <Button size="sm" label={playLabel} icon={playIcon} onClick={play} />
+    ));
   const reset = partial ? t("flows_diagram_recenter") : t("flows_diagram_fit");
   const more = node?.details;
   const fields = [
@@ -137,33 +164,28 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   return (
     <div className="flow-map flex h-full min-h-96 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          label={t("flows_diagram_mode")}
-          value={detailed ? "details" : "simple"}
-          onChange={(value) => setDetailed(value === "details")}
-          size="sm"
-        >
-          <SegmentedControlItem value="simple" label={t("flows_diagram_simple")} />
-          <SegmentedControlItem value="details" label={t("flows_diagram_details")} />
-        </SegmentedControl>
+        {names && (
+          <SegmentedControl
+            label={t("flows_diagram_mode")}
+            value={detailed ? "details" : "simple"}
+            onChange={(value) => {
+              setPlaying(false);
+              setDetailed(value === "details");
+            }}
+            size="sm"
+          >
+            <SegmentedControlItem value="simple" label={t("flows_diagram_simple")} />
+            <SegmentedControlItem value="details" label={t("flows_diagram_details")} />
+          </SegmentedControl>
+        )}
         <DropdownMenu
           button={{ label: t("flows_diagram_focus"), size: "sm" }}
           presentation="adaptive"
           items={diagram.nodes.map((n) => ({ label: label(n.id), onClick: () => show(n.id) }))}
         />
-        <div className="flex flex-wrap items-center gap-1">
-          {!reduced && (
-            <Button
-              size="sm"
-              label={t("flows_diagram_play")}
-              icon={<Play aria-hidden />}
-              onClick={() => {
-                void camera.current?.fitView({ ...fit, duration });
-                setReplay((n) => n + 1);
-                announce(t("flows_diagram_play_hint"));
-              }}
-            />
-          )}
+        {inlinePlay && playback}
+        <div className="phone:grow phone:justify-between flex flex-wrap items-center gap-1 md:grow-0">
+          {!inlinePlay && playback}
           <IconButton
             label={rotate}
             tooltip={rotate}
@@ -175,7 +197,10 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
               )
             }
             variant="ghost"
-            onClick={() => setOrientation(direction === "LR" ? "TB" : "LR")}
+            onClick={() => {
+              setPlaying(false);
+              setOrientation(direction === "LR" ? "TB" : "LR");
+            }}
           />
           <IconButton
             label={t("flows_diagram_zoom_out")}
@@ -204,26 +229,26 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
         </div>
       </div>
       {partial && node && (
-        <div>
-          <Text weight="semibold" size="sm" display="block">
-            {summary}
-          </Text>
-          {compact && (
-            <div className="text-center text-sm font-semibold tabular-nums" aria-hidden="true">
-              {neighborhoodLine(visible, node.id)}
-            </div>
-          )}
+        <Text weight="semibold" size="sm" display="block">
+          {summary}
+        </Text>
+      )}
+      {compact && node && connectionCount > 0 && (partial || connectionCount <= 4) && (
+        <div className="text-center text-sm font-semibold tabular-nums" aria-hidden="true">
+          {neighborhoodLine(visible, node.id)}
         </div>
       )}
       <div className="rounded-ax-container border-ax-border relative min-h-56 flex-1 overflow-hidden border">
         <DiagramCanvas
-          key={direction + (around ?? "")}
+          key={direction + (compact ? "-compact" : "") + (around ?? "")}
           diagram={visible}
           geometry={geometry}
           names={names}
           selected={focus}
           detailed={detailed}
-          replay={replay}
+          trace={playing && canPlay ? trace : null}
+          setPlaying={setPlaying}
+          reduced={reduced}
           camera={camera}
           show={show}
           clear={clear}
@@ -236,10 +261,10 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
         role="region"
         aria-label={node ? t("flows_diagram_selected") : t("flows_diagram_overview")}
         tabIndex={0}
-        className="focus-visible:outline-ring rounded-ax-inner max-h-36 shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="focus-visible:outline-ring rounded-ax-inner max-h-44 shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36"
       >
         {node ? (
-          <div className="grid gap-x-6 gap-y-1 lg:grid-cols-3">
+          <div className="grid gap-x-6 gap-y-1 md:grid-cols-3">
             <div>
               <Text weight="semibold" display="block">
                 {label(node.id)}
@@ -258,8 +283,6 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
                 </dl>
               ) : names ? (
                 node.lines.slice(1).join(" · ")
-              ) : detailed ? (
-                t("flows_diagram_proposed_formats")
               ) : null}
             </div>
             {(
@@ -295,7 +318,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           isDisabled={refreshing}
           onClick={download}
         />
-        <Text type="supporting" size="sm" className="min-w-40 flex-1">
+        <Text type="supporting" size="sm" className="min-w-36 flex-1">
           {refreshing
             ? t("flows_diagram_loading")
             : names

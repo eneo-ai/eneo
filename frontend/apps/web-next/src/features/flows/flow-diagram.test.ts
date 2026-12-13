@@ -16,8 +16,8 @@ function diagram(
   return flowDiagram(steps, prompts, sv, 7, metadataJson);
 }
 
-function toolStep(query: string) {
-  return makeStep(2, {
+function toolStep(query: string, order = 2) {
+  return makeStep(order, {
     input_source: "tool",
     input_config: {
       tool: {
@@ -230,6 +230,38 @@ describe("flowDiagram", () => {
       source: "material",
       target: "s2"
     });
+  });
+
+  it("distinguishes repeated external sources by the receiving step in both languages", () => {
+    const steps = [
+      toolStep("private query", 1),
+      toolStep("private query"),
+      ...Array.from({ length: 6 }, (_, index) => makeStep(index + 3)),
+      ...[9, 10].map((order) =>
+        makeStep(order, {
+          input_source: "http_get",
+          input_config: { url: "https://private.example/" }
+        })
+      )
+    ];
+    const prompts = new Map(steps.map((step) => [step.assistant_id, ""]));
+    const labels = (t: typeof sv) => {
+      const graph = flowDiagram(steps, prompts, t, 7);
+      expect(JSON.stringify(graph)).not.toMatch(/private|https|Steg nummer/i);
+      return graph?.nodes.filter((node) => node.kind === "source").map((node) => node.lines);
+    };
+    expect(labels(sv)).toEqual([
+      ["Verktyg · Steg 1"],
+      ["Verktyg · Steg 2"],
+      ["HTTP · Steg 9"],
+      ["HTTP · Steg 10"]
+    ]);
+    expect(labels(en)).toEqual([
+      ["Tool · Step 1"],
+      ["Tool · Step 2"],
+      ["HTTP · Step 9"],
+      ["HTTP · Step 10"]
+    ]);
   });
 
   it("follows HTTP and tool references without exposing names, ids, prompts, settings or addresses", () => {

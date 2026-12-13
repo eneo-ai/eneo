@@ -148,7 +148,8 @@ export function flowDiagram(
     if (prompt === undefined || !supported(step, sends)) return null;
 
     const id = `s${order}`;
-    const lines = [t("flows_step_label_unnamed", { order })];
+    const stepNumber = t("flows_step_label_unnamed", { order });
+    const lines = [stepNumber];
     // A Word template reads its bound fields, never the configured step input.
     const input = sends
       ? t("flows_step_deliverable")
@@ -187,9 +188,14 @@ export function flowDiagram(
         if (!read.step) return null;
         source = `s${read.order}`;
       } else {
-        // Two web addresses or tools need not be the same, even with identical labels.
-        source = read.kind === "flow_input" ? "material" : `${read.kind}${order}`;
-        nodes.set(source, { id: source, kind: "source", lines: [readLabel(read, t)] });
+        // Distinguish external sources by their receiving step. The short catalog
+        // labels leave room for two-digit step numbers in the SVG.
+        const shared = read.kind === "flow_input";
+        source = shared ? "material" : `${read.kind}${order}`;
+        const label = shared
+          ? readLabel(read, t)
+          : `${t(`flow_add_step_io_${read.kind}`)} · ${stepNumber}`;
+        nodes.set(source, { id: source, kind: "source", lines: [label] });
       }
       edges.push(
         sends ? { source, target: id, label: t("flows_diagram_header") } : { source, target: id }

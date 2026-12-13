@@ -398,17 +398,18 @@ export function stepReadSummary(
 ) {
   const facts = readFacts(step, steps, prompt, isKnown);
   const orders = new Set([...facts.named, ...facts.implicit]);
-  const reads: StepRead[] = [
-    ...[...orders].map((order) => ({
-      order,
-      step: steps.find((candidate) => candidate.step_order === order) ?? null
-    })),
-    ...[...facts.deleted]
-      .filter((order) => !orders.has(order))
-      .map((order) => ({ order, step: null }))
-  ]
-    .sort((a, b) => a.order - b.order)
-    .map((read) => ({ kind: "step" as const, ...read }));
+  // Resolve all reads in one pass, keeping the first match for each order.
+  const byOrder = new Map<number, FlowStep>();
+  for (const candidate of steps) {
+    if (byOrder.size === orders.size) break;
+    const order = candidate.step_order;
+    if (orders.has(order) && !byOrder.has(order)) byOrder.set(order, candidate);
+  }
+  // A deleted reference alone must stay missing even if its number was reused.
+  for (const order of facts.deleted) orders.add(order);
+  const reads: StepRead[] = [...orders]
+    .sort((a, b) => a - b)
+    .map((order) => ({ kind: "step" as const, order, step: byOrder.get(order) ?? null }));
   if (facts.readsFlowInput) reads.push({ kind: "flow_input" });
   return {
     reads: [...reads, ...facts.extra],

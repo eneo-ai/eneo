@@ -89,24 +89,15 @@
 .flow-map-pulse {
   pointer-events: none;
   fill: none;
-  stroke: var(--color-text-accent);
-  stroke-width: 5;
+  stroke: var(--color-text-primary);
+  stroke-width: 6;
   stroke-linecap: round;
   stroke-dasharray: 0.18 1;
   opacity: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .flow-map-pulse {
-    animation: flow-map-trace 760ms ease-in-out;
-  }
-  .flow-map-box {
-    animation: flow-map-enter 220ms ease-out;
-  }
-}
-@keyframes flow-map-enter {
-  from {
-    opacity: 0;
-    transform: translateY(5px);
+    animation: flow-map-trace ease-in-out;
   }
 }
 @keyframes flow-map-trace {

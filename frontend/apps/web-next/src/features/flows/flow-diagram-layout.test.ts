@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { FlowDiagram } from "./flow-diagram";
-import { diagramLayout, diagramSvg } from "./flow-diagram-layout";
+import { diagramLayout, diagramSvg, diagramTrace } from "./flow-diagram-layout";
 
 const diagram: FlowDiagram = {
   title: "Konfigurerat flöde · revision 12",
@@ -152,6 +152,31 @@ describe("diagramLayout", () => {
     expect(node.lines.every((line) => line.length <= 24)).toBe(true);
     expect(node.lines.join("").replaceAll(" ", "")).toBe(word.replaceAll(" ", ""));
     expect(node.height).toBeGreaterThanOrEqual(node.lines.length * 20 + 52);
+  });
+});
+
+describe("diagramTrace", () => {
+  it.each(["LR", "TB"] as const)("follows the delivery before the sender in %s", (direction) => {
+    const view = diagramLayout(diagram, direction);
+    const { paths, end } = diagramTrace(view, null);
+    const delays = new Map(paths.map(({ id, delay }) => [id, delay]));
+    expect(delays.get("material-s2")).toBe(0);
+    expect(delays.get("s2-delivery")).toBeLessThan(delays.get("delivery-s3")!);
+    expect(delays.get("s1-s3")).toBe(delays.get("delivery-s3"));
+    expect(end).toBeLessThan(2500);
+  });
+
+  it("plays just the highlighted links, starting immediately even at a source", () => {
+    const view = diagramLayout(diagram);
+    const { paths, nodes, duration, end } = diagramTrace(view, "delivery");
+    expect(nodes).toEqual([{ id: "s2" }, { id: "delivery" }, { id: "s3" }]);
+    expect(diagramTrace(view, null).nodes).toBeUndefined();
+    expect(paths.map(({ id, delay }) => [id, delay])).toEqual([
+      ["s2-delivery", 0],
+      ["delivery-s3", duration]
+    ]);
+    expect(end).toBe(2 * duration);
+    expect(diagramTrace(view, "material").paths.map(({ delay }) => delay)).toEqual([0, 0]);
   });
 });
 

@@ -58,6 +58,21 @@ describe("stepReads", () => {
     expect(stepReads(reader, steps)).toEqual([{ kind: "step", order: 1, step: null }]);
   });
 
+  it("keeps the first match and leaves gaps and deleted references missing in unsorted steps", () => {
+    const first = makeStep(1);
+    const third = makeStep(3, { user_description: "Granska" });
+    const duplicate = makeStep(3, { user_description: "Sammanfatta" });
+    const reader = makeStep(5, {
+      input_bindings: { question: "{{step_3}} {{step_2}} {{step_1}} {{step_4_deleted}}" }
+    });
+    expect(stepReads(reader, [third, first, duplicate, makeStep(4), reader])).toEqual([
+      { kind: "step", order: 1, step: first },
+      { kind: "step", order: 2, step: null },
+      { kind: "step", order: 3, step: third },
+      { kind: "step", order: 4, step: null }
+    ]);
+  });
+
   it("reads a tool step's whole-reference arguments next to the tool", () => {
     const tool = makeStep(2, {
       input_source: "tool",
