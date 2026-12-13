@@ -5,9 +5,10 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
 import { Workflow } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import type { FlowDiagram } from "./flow-diagram";
+import { useFocusHandoff } from "./use-focus-handoff";
 
 function DiagramNotice({ message }: { message: string }) {
   const announce = useAnnounce();
@@ -46,6 +47,11 @@ export function FlowDiagramButton(props: Props) {
   const failed = !proposal && props.failed;
   const diagram = open && !loading && !failed ? (proposal ? props.sketch : props.read()) : null;
   const pending = <DiagramNotice message={t("flows_diagram_loading")} />;
+  const viewKey = JSON.stringify(diagram);
+  const layout = useRef<HTMLDivElement>(null);
+  // A new revision may renumber steps. Return to the focusable DialogHeader
+  // title instead of treating the old step number as the same selection.
+  const handoff = useFocusHandoff(open && viewKey, () => layout.current?.querySelector("h2"));
 
   return (
     <>
@@ -63,26 +69,29 @@ export function FlowDiagramButton(props: Props) {
       />
       <Dialog isOpen={open} onOpenChange={setOpen} variant="fullscreen">
         <Layout
+          ref={layout}
           header={<DialogHeader title={diagram?.title ?? label} onOpenChange={setOpen} />}
           content={
             open ? (
               <LayoutContent>
-                {failed ? (
-                  <DiagramError />
-                ) : loading ? (
-                  pending
-                ) : diagram ? (
-                  <Suspense fallback={pending}>
-                    <DiagramView
-                      key={JSON.stringify(diagram)}
-                      diagram={diagram}
-                      refreshing={!proposal && props.refreshing}
-                      names={proposal ? undefined : props.names()}
-                    />
-                  </Suspense>
-                ) : (
-                  <DiagramNotice message={t("flows_diagram_unavailable")} />
-                )}
+                <div className="contents" {...handoff}>
+                  {failed ? (
+                    <DiagramError />
+                  ) : loading ? (
+                    pending
+                  ) : diagram ? (
+                    <Suspense fallback={pending}>
+                      <DiagramView
+                        key={viewKey}
+                        diagram={diagram}
+                        refreshing={!proposal && props.refreshing}
+                        names={proposal ? undefined : props.names()}
+                      />
+                    </Suspense>
+                  ) : (
+                    <DiagramNotice message={t("flows_diagram_unavailable")} />
+                  )}
+                </div>
               </LayoutContent>
             ) : null
           }

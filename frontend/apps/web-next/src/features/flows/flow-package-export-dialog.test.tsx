@@ -38,12 +38,12 @@ describe("FlowPackageExportDialog layout", () => {
 
     expect(screen.getByText("Vad som ingår i paketet")).toBeTruthy();
     expect(screen.getByText("Innehåller 2 steg.")).toBeTruthy();
-    expect(screen.getByText(/Körhistorik och inloggningsuppgifter följer inte med/)).toBeTruthy();
+    expect(screen.getByText(/krav på modeller och kunskapskällor/)).toBeTruthy();
+    expect(screen.getByText(/Körhistorik och sparade inloggningsuppgifter utelämnas/)).toBeTruthy();
+    expect(screen.getByText(/API-nycklar, lösenord eller andra känsliga uppgifter/)).toBeTruthy();
     // No Word-template clause when there is no Word template to choose.
     expect(screen.queryByText(/Word-mallar/)).toBeNull();
-    expect(
-      screen.getByText("Det här namnet får flödet när någon importerar paketet.")
-    ).toBeTruthy();
+    expect(screen.getByText("Paketets namn ändrar inte namnet i flödesdefinitionen.")).toBeTruthy();
     // No Word templates in this flow, so there is nothing to choose.
     expect(screen.queryByRole("checkbox", { name: "Inkludera Word-mallar" })).toBeNull();
   });

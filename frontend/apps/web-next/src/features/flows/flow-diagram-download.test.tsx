@@ -14,9 +14,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("prints the whole list with an excerpt and includes proposal names only for the chosen file", async () => {
+it("prints the whole list with an excerpt without copying any free text", async () => {
   const { diagram } = flowSketch(
-    "```flow\n1. Ring Anna <- 0 | Kontrollera privat uppgift.\n2. Granska <- 1\n3. Svara <- 1,2\n```",
+    "```flow\n1. KONTROLL-ABC-9876 <- 0 | Kontrollera privat uppgift.\n2. Granska <- 1\n3. Svara <- 1,2\n```",
     t
   )!;
   const image = {
@@ -51,12 +51,8 @@ it("prints the whole list with an excerpt and includes proposal names only for t
     expect(doc.body.textContent + svg).not.toContain("privat");
     return { text: doc.body.textContent, svg };
   };
-  const anonymous = await print();
-  expect(anonymous.text).not.toContain("Anna");
-  expect(anonymous.svg).not.toContain("Anna");
-  fireEvent.click(screen.getByRole("checkbox", { name: t("flows_diagram_names") }));
-  const named = await print();
-  expect(named.text).toContain("Ring Anna");
-  expect(named.svg).toContain("Ring Anna");
-  expect(await print()).toEqual(anonymous);
+  const { text, svg } = await print();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(text).toContain(t("flows_diagram_names_omitted"));
+  expect(text + svg).not.toMatch(/KONTROLL|Granska|Svara|privat/);
 });

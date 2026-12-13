@@ -21,7 +21,7 @@ export function diagramJson(diagram: FlowDiagram, kind: "proposal" | "configured
       ref,
       kind: node.kind,
       order: node.order,
-      label: node.kind !== "step" ? node.lines[0] : kind === "proposal" ? node.lines[1] : undefined,
+      label: node.kind === "step" ? undefined : node.lines[0],
       input: details?.input,
       operation: details?.operation,
       output: details?.output,
@@ -33,7 +33,7 @@ export function diagramJson(diagram: FlowDiagram, kind: "proposal" | "configured
   const edges = diagram.edges.map((edge) => ({
     source: refs.get(edge.source),
     target: refs.get(edge.target),
-    label: edge.label
+    label: kind === "configured" ? edge.label : undefined
   }));
   return JSON.stringify(
     {
@@ -66,15 +66,18 @@ export function diagramPicture(diagram: FlowDiagram, resourcesLabel: string): Fl
   };
 }
 
-// Sketch titles are model-written and can contain personal names. Keep
-// only the localized step numbers unless the user opts in for this file.
+// The sketch parser supplies catalogue text, generated identifiers and step
+// numbers. Only the screen may display model-written names and explanations.
 export function withoutSketchNames(diagram: FlowDiagram): FlowDiagram {
   return {
-    ...diagram,
-    nodes: diagram.nodes.map((node) =>
-      node.kind === "step"
-        ? { id: node.id, kind: node.kind, order: node.order, lines: [node.lines[0]!] }
-        : node
-    )
+    title: diagram.title,
+    description: diagram.description,
+    nodes: diagram.nodes.map(({ id, kind, order, lines }) => ({
+      id,
+      kind,
+      order,
+      lines: [lines[0]!]
+    })),
+    edges: diagram.edges.map(({ source, target }) => ({ source, target }))
   };
 }

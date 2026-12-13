@@ -81,8 +81,10 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     return name ? item.lines[0] + " · " + name : item.lines[0]!;
   };
   const links = (id: string) => {
-    const connection = (other: string, via?: string) =>
-      via ? label(other) + " (" + via + ")" : label(other);
+    const connection = (id: string, via?: string) => ({
+      id,
+      text: via ? label(id) + " (" + via + ")" : label(id)
+    });
     return {
       sources: diagram.edges
         .filter((e) => e.target === id)
@@ -106,6 +108,9 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     setSelected(null);
     announce(diagram.description);
   };
+  // A connection can lead outside the current viewport or even its neighbourhood.
+  // Return keyboard focus to the new details only when leaving the old list.
+  const focusDetails = useRef(false);
   const show = (id: string) => {
     const info = links(id);
     setSelected(id);
@@ -119,8 +124,14 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           })
         : [
             label(id),
-            info.sources.length ? t("flows_sketch_from", { sources: info.sources.join(", ") }) : "",
-            info.targets.length ? t("flows_diagram_to", { targets: info.targets.join(", ") }) : ""
+            info.sources.length
+              ? t("flows_sketch_from", {
+                  sources: info.sources.map((item) => item.text).join(", ")
+                })
+              : "",
+            info.targets.length
+              ? t("flows_diagram_to", { targets: info.targets.map((item) => item.text).join(", ") })
+              : ""
           ]
             .filter(Boolean)
             .join(". ")
@@ -141,18 +152,15 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     setPlaying(!playing);
   };
   const playIcon = playing ? <Square aria-hidden /> : <Play aria-hidden />;
-  const playback =
-    canPlay &&
-    (phone ? (
-      <IconButton
-        label={playLabel}
-        tooltip={touch ? undefined : playLabel}
-        icon={playIcon}
-        onClick={play}
-      />
-    ) : (
-      <Button size="sm" label={playLabel} icon={playIcon} onClick={play} />
-    ));
+  const playback = canPlay && (
+    <Button
+      size="sm"
+      className="min-w-20"
+      label={playLabel}
+      icon={phone ? undefined : playIcon}
+      onClick={play}
+    />
+  );
   const reset = partial ? t("flows_diagram_recenter") : t("flows_diagram_fit");
   const more = node?.details;
   const fields = [
@@ -201,13 +209,16 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           <SegmentedControlItem value="simple" label={t("flows_diagram_simple")} />
           <SegmentedControlItem value="details" label={t("flows_diagram_details")} />
         </SegmentedControl>
-        <DropdownMenu
-          button={{ label: t("flows_diagram_focus"), size: "sm" }}
-          presentation="adaptive"
-          items={diagram.nodes.map((n) => ({ label: label(n.id), onClick: () => show(n.id) }))}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <DropdownMenu
+            button={{ label: t("flows_diagram_focus"), size: "sm" }}
+            presentation="adaptive"
+            items={diagram.nodes.map((n) => ({ label: label(n.id), onClick: () => show(n.id) }))}
+          />
+          {!phone && playback}
+        </div>
         <div className="phone:grow phone:justify-between flex flex-wrap items-center gap-1 md:grow-0">
-          {playback}
+          {phone && playback}
           <IconButton
             label={rotate}
             tooltip={touch ? undefined : rotate}
@@ -282,12 +293,18 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
       </div>
       <div
         key={focus}
+        ref={(region) => {
+          if (region && focusDetails.current) {
+            focusDetails.current = false;
+            region.focus({ preventScroll: true });
+          }
+        }}
         role="region"
         aria-label={node ? t("flows_diagram_selected") : t("flows_diagram_overview")}
         tabIndex={0}
         className={cn(
           PAGE_COLUMN,
-          "focus-visible:outline-ring rounded-ax-inner max-h-44 shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36 min-[144rem]:max-h-[min(20dvh,24rem)]"
+          "focus-visible:outline-ring rounded-ax-inner max-h-[clamp(11rem,26dvh,15rem)] shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36 min-[144rem]:max-h-[min(20dvh,24rem)]"
         )}
       >
         {node ? (
@@ -334,13 +351,28 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
             ).map(
               ([heading, values]) =>
                 values.length > 0 && (
-                  <div key={heading}>
+                  <div
+                    key={heading}
+                    className={!sources.length || !targets.length ? "col-span-2" : undefined}
+                  >
                     <Text weight="semibold" display="block">
                       {heading} ({values.length})
                     </Text>
                     <ul>
-                      {values.map((text, index) => (
-                        <li key={index}>{text}</li>
+                      {values.map(({ id, text }) => (
+                        <li key={id}>
+                          {/* The whole name must wrap on a phone. An ellipsis can hide the difference between two steps. */}
+                          <button
+                            type="button"
+                            className="text-ax-text-accent hover:bg-ax-hover focus-visible:outline-ring rounded-ax-inner min-h-6 max-w-full cursor-pointer text-start wrap-anywhere underline underline-offset-2 focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11"
+                            onClick={() => {
+                              focusDetails.current = true;
+                              show(id);
+                            }}
+                          >
+                            {text}
+                          </button>
+                        </li>
                       ))}
                     </ul>
                   </div>

@@ -272,6 +272,13 @@ function renderDismissable(fix?: SuggestionFix) {
 }
 
 describe("FlowStepList", () => {
+  it("returns to the step heading when the diagram becomes unavailable", () => {
+    const { rerender, ui } = renderList(false, null, {}, true);
+    screen.getByRole("button", { name: "Visa diagram" }).focus();
+    rerender(ui(5, false));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Steg" }));
+  });
+
   it("offers the step that names the speakers in the card of the step it follows", async () => {
     const onAccept = vi.fn();
     const { container } = renderList(true, { stepId: "step-1", pending: false, onAccept });

@@ -117,8 +117,11 @@ In the API and backend this maps to `created_by_user_id` and `owner_user_id`. Th
 ## Export and import a flow
 
 Choose **Export** in the flow editor to download an `.eneopkg` package. It carries
-step instructions, form fields, settings, and resource requirements. Run history,
-credentials, and knowledge-source contents are excluded. At import, choose the
+the flow name and description, step instructions, form fields, settings and
+resource requirements. Changing the package name does not remove the original
+flow name. Check the text for API keys, passwords and other sensitive information
+before sharing. Run history,
+stored credentials and knowledge-source contents are excluded. At import, choose the
 local models and knowledge sources that the new draft should use.
 
 If the flow fills a Word template, **Include Word templates** is selected by
@@ -927,24 +930,23 @@ On a phone the diagram reads from top to bottom in
 portrait and from left to right in landscape. You can change direction,
 pan, zoom and fit the view to the diagram.
 
-Select a step and choose **Play** (**Spela upp**) to follow its incoming
+Select a step and choose **Animate** (**Animera**) to follow its incoming
 and outgoing arrows. A long diagram opens at the first step. For a full
 diagram, choose **Simple** (**Enkel**) if available, then **Fit diagram to view**
-(**Visa hela diagrammet**) to clear the selection. Choose **Play** to follow all the arrows.
+(**Visa hela diagrammet**) to clear the selection. Choose **Animate** to follow all the arrows.
 **Stop** (**Stoppa**) ends the animation. These controls are
 hidden when reduced motion is enabled. Playing the animation never
 runs the flow.
 
 For a densely connected flow, the picture shows up to two incoming
-and two outgoing connections for the selected step. Read the lists
-below the picture for all its connections. Select another step to follow
-it.
+and two outgoing connections for the selected step. The lists below the picture show
+all its connections. Select a source or a destination there to bring it
+into view, even when it is outside the picture.
 
-Open **Export** (**Exportera**) to share an explanation. The files omit
-custom step names, addresses and instructions from a configured flow.
-In a proposal, step numbers are enough to follow the arrows. To include
-the proposed names in one file, check **Include step names**
-(**Ta med stegnamn**). Review them before sharing.
+Open **Export** (**Exportera**) to share an explanation. The files use
+step numbers and omit custom names, proposed names, instructions and
+addresses. Check that you can share the structure of the flow before
+passing the file on.
 
 - **Save SVG** (**Hämta SVG**) saves the whole diagram at any zoom.
   **Save excerpt as SVG** (**Hämta utsnitt som SVG**) saves the pictured

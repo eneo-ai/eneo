@@ -1,8 +1,6 @@
-import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { Text } from "@astryxdesign/core/Text";
 import { Braces, Download, FileImage, Printer } from "lucide-react";
-import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { PAGE_COLUMN } from "@/components/composites/page-frame";
 import { cn } from "@/lib/utils";
@@ -23,13 +21,11 @@ type Props = {
 
 export function DiagramDownload({ diagram, image, geometry, proposal, refreshing }: Props) {
   const t = useTranslations();
-  const [includeNames, setIncludeNames] = useState(false);
   const excerpt = diagram !== image;
   const download = (format: "svg" | "print" | "json") => {
     if (refreshing) return;
-    const redact = proposal && !includeNames;
     const forExport = (source: FlowDiagram) =>
-      redact
+      proposal
         ? {
             ...withoutSketchNames(source),
             description: source.description + " " + t("flows_diagram_names_omitted")
@@ -37,18 +33,15 @@ export function DiagramDownload({ diagram, image, geometry, proposal, refreshing
         : source;
     const model = forExport(diagram);
     const base = proposal ? "flow-sketch" : "flow-diagram";
-    // Consent to share suggested names applies to this file only.
-    setIncludeNames(false);
     if (format === "json") {
       const json = diagramJson(model, proposal ? "proposal" : "configured");
       saveBlob(new Blob([json], { type: "application/json" }), base + "-description.json");
       return;
     }
-    const picture = proposal
-      ? excerpt
-        ? forExport(image)
-        : model
-      : diagramPicture(image, t("flows_diagram_resources"));
+    const picture = diagramPicture(
+      excerpt ? forExport(image) : model,
+      t("flows_diagram_resources")
+    );
     const svg = diagramSvg(
       picture,
       picture === image ? geometry : diagramLayout(picture, geometry.direction)
@@ -94,18 +87,11 @@ export function DiagramDownload({ diagram, image, geometry, proposal, refreshing
           }
         ]}
       />
-      {proposal ? (
-        <CheckboxInput
-          label={t("flows_diagram_names")}
-          value={includeNames}
-          onChange={setIncludeNames}
-        />
-      ) : null}
       <Text type="supporting" size="sm" className="min-w-36 flex-1">
         {refreshing
           ? t("flows_diagram_loading")
           : proposal
-            ? t(includeNames ? "flows_diagram_export_sketch" : "flows_diagram_anonymous")
+            ? t("flows_diagram_anonymous")
             : t("flows_diagram_export_saved")}
       </Text>
     </div>

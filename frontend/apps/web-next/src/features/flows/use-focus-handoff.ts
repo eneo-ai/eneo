@@ -2,20 +2,23 @@ import { useLayoutEffect, useRef, type FocusEvent } from "react";
 
 /**
  * Hands focus to `target` when the controls these handlers are on go away
- * (`gone` turns true) while one of them has focus: a newer version of the
+ * (the flag turns true or their React key changes) while one has focus: a newer version of the
  * flow can take them away with nothing clicked, and focus would be left on
  * the page. Focus that has moved on, or a control that stays, is left alone.
  */
-export function useFocusHandoff(gone: boolean, target: () => HTMLElement | null | undefined) {
+export function useFocusHandoff(
+  removedOrKey: boolean | string,
+  target: () => HTMLElement | null | undefined
+) {
   // Whether focus was last inside: a control taken away sends no blur that names where focus went.
   const inside = useRef(false);
   useLayoutEffect(() => {
-    if (!gone || !inside.current) return;
+    if (removedOrKey === false || !inside.current) return;
     inside.current = false;
     const active = document.activeElement;
     if (!active || active === document.body || !active.isConnected) target()?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the change of `gone` counts; `target` is read then
-  }, [gone]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read the target only when the controls go away or are replaced
+  }, [removedOrKey]);
   return {
     onFocus: () => {
       inside.current = true;

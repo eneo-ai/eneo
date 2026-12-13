@@ -8,7 +8,7 @@ import { flowSketch } from "./flow-sketch";
 const t = testTranslator("sv");
 
 describe("diagramJson", () => {
-  it("defaults to numbered steps and keeps explanations outside every file", () => {
+  it("uses numbered steps and keeps free text outside every file", () => {
     const { diagram } = flowSketch(
       "```flow\n1. Ring Anna <- 0 | Kontrollera privat uppgift.\n```",
       t
@@ -20,10 +20,10 @@ describe("diagramJson", () => {
       kind: "step",
       order: 1
     });
-    expect(diagramJson(diagram, "proposal")).toContain("Ring Anna");
+    expect(diagramJson(diagram, "proposal")).not.toContain("Ring Anna");
     expect(diagramJson(diagram, "proposal")).not.toContain("privat");
   });
-  it("keeps the proposal names and all reads, without the surrounding answer or inferred formats", () => {
+  it("keeps all reads without proposal names, the answer or inferred formats", () => {
     const text = "Private answer\n\n```flow\n1. Läs ansökan <- 0\n2. Granska <- 0,1\n```";
     const { diagram } = flowSketch(text, t)!;
     expect(JSON.parse(diagramJson(diagram, "proposal"))).toEqual({
@@ -33,8 +33,8 @@ describe("diagramJson", () => {
       description: diagram.description,
       nodes: [
         { ref: "source-1", kind: "source", label: "Det som skickas in" },
-        { ref: "step-1", kind: "step", order: 1, label: "Läs ansökan" },
-        { ref: "step-2", kind: "step", order: 2, label: "Granska" }
+        { ref: "step-1", kind: "step", order: 1 },
+        { ref: "step-2", kind: "step", order: 2 }
       ],
       edges: [
         { source: "source-1", target: "step-1" },

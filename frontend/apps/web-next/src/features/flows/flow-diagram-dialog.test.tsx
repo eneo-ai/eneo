@@ -92,7 +92,18 @@ describe("flow diagrams", () => {
     expect(document.activeElement).toBe(control);
     expect(control.getAttribute("aria-disabled")).not.toBe("true");
 
+    read.mockReturnValue({ ...sketch, title: "Ny revision", edges: sketch.edges.slice(0, 1) });
+    rerender(<FlowDiagramButton {...props} />);
+    const heading = dialog.getByRole("heading", { name: "Ny revision" });
+    expect(document.activeElement).toBe(heading);
+    const close = dialog.getByRole("button", { name: "Stäng" });
+    close.focus();
+    read.mockReturnValue({ ...sketch, title: "Revision 1" });
+    rerender(<FlowDiagramButton {...props} />);
+    expect(document.activeElement).toBe(close);
+    dialog.getByText("Första namnet").focus();
     rerender(<FlowDiagramButton {...props} loading />);
+    expect(document.activeElement).toBe(dialog.getByRole("heading"));
     expect(dialog.getByText(t("flows_diagram_loading"))).toBeTruthy();
     expect(dialog.queryByText("Första namnet")).toBeNull();
     expect(dialog.queryByText("Revision 1")).toBeNull();

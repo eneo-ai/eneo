@@ -290,6 +290,15 @@ export function FlowPackageExportDialog({
                   >
                     {t("flow_package_export_contents")}
                   </Text>
+                  <Text
+                    as="p"
+                    display="block"
+                    size="sm"
+                    weight="medium"
+                    className="m-0 max-w-prose"
+                  >
+                    {t("flow_package_export_check_text")}
+                  </Text>
                 </div>
                 {templateSteps > 0 ? (
                   <CheckboxInput

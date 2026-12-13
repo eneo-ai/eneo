@@ -492,6 +492,8 @@ export function FlowStepList({
   const fixOnCard = useSuggestionFix(suggestionFix, cardStep);
   const dismissOnCard = useSuggestionDismissal(dismissal, cardStep);
   const listHeading = () => document.getElementById(headingId);
+  const canShowDiagram = mayEdit && steps.length > 0;
+  const diagramHandoff = useFocusHandoff(!canShowDiagram, listHeading);
   // Measured on the section, which is there with or without steps.
   const listRef = useRef<HTMLElement>(null);
   const labelColumn = useFlowReadLabel(listRef);
@@ -512,7 +514,7 @@ export function FlowStepList({
 
   return (
     <section ref={listRef} aria-labelledby={headingId} className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Heading
           level={2}
           id={headingId}
@@ -523,8 +525,11 @@ export function FlowStepList({
         >
           {t("flows_steps_heading")}
         </Heading>
-        {mayEdit && steps.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
+        {canShowDiagram ? (
+          <div
+            {...diagramHandoff}
+            className="flex w-max max-w-full grow flex-wrap items-center justify-between gap-2"
+          >
             <FlowDiagramButton
               read={() =>
                 flowDiagram(steps, prompts, t, draftRevision, metadataJson, resourcesByAssistant)
