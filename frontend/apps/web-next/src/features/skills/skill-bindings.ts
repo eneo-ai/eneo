@@ -1,5 +1,5 @@
 import type { Schema } from "@/lib/api/models";
-import { candidateRevisionId, type SkillCandidate } from "./skill-binding-catalog";
+import type { SkillPreviewTarget } from "./skill-binding-catalog";
 
 export type Binding = Schema<"AssistantSkillBindingInput">;
 export type BindingSummary = Schema<"AssistantSkillBindingSummary"> | Schema<"SkillBindingSummary">;
@@ -17,7 +17,7 @@ export function bindingsFromSummaries(summaries: BindingSummary[]): Binding[] {
 
 export function appendBinding(
   bindings: Binding[],
-  skill: SkillCandidate,
+  skill: Pick<SkillPreviewTarget, "id" | "revisionId">,
   assistant: boolean
 ): Binding[] {
   if (bindings.some((binding) => binding.skill_id === skill.id)) return bindings;
@@ -25,7 +25,7 @@ export function appendBinding(
     ...bindings,
     {
       skill_id: skill.id,
-      skill_revision_id: candidateRevisionId(skill),
+      skill_revision_id: skill.revisionId,
       ...(assistant ? { activation_mode: "always" as const } : {})
     }
   ];

@@ -7816,5 +7816,18 @@
   "organization_skills_rollout_personal_chat_changed": "Personlig chatt har bytt version och behåller den nya kopplingen.",
   "skills_rollout_publication_changed": "Publiceringen har ändrats. Den här uppdateringen har avslutats.",
   "skills_publish_assistant_type": "assistenter",
-  "skills_publish_app_type": "appar"
+  "skills_publish_app_type": "appar",
+  "skills_moved_to_position": "{name} flyttades till plats {position} av {total}.",
+  "skills_detach_from_app": "Koppla loss {name} från appen",
+  "skills_detach_from_assistant": "Koppla loss {name} från assistenten",
+  "skills_detach_from_personal_chat": "Koppla loss {name} från Personlig chatt",
+  "skills_detached_from_draft": "{name} har kopplats loss i utkastet.",
+  "skills_preview_changed": "Versionen har ändrats",
+  "skills_preview_changed_description": "Version {version} har publicerats. Granska den innan du lägger till den i utkastet.",
+  "skills_review_latest": "Granska den nya versionen",
+  "skills_review_latest_aria": "Granska den nya versionen av {name}",
+  "skills_review_update_description": "Kontrollera instruktionerna innan du byter version i utkastet.",
+  "skills_apply_revision_to_draft": "Byt version i utkastet",
+  "skills_back_to_chat": "Tillbaka till chatten",
+  "skills_create_and_return": "Skapa och återgå till chatten"
 }

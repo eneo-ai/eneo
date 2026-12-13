@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pushUrl, replaceUrl } from "@/test/navigation";
 import { replaceInstructionText } from "@/test/skill-instructions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -8,20 +9,26 @@ const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 const patch = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
+const personal = vi.hoisted(() => ({ active: false }));
 const push = vi.hoisted(() => vi.fn());
+const back = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api/browser", () => ({
   browserApi: { GET: get, POST: post, PATCH: patch, DELETE: remove }
 }));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({
-    space: { id: "space-1", skill_permissions: ["read", "create", "edit", "delete"] },
-    routeId: "space-1",
+    space: {
+      id: "space-1",
+      personal: personal.active,
+      skill_permissions: ["read", "create", "edit", "delete"]
+    },
+    routeId: personal.active ? "personal" : "space-1",
     can: () => true
   })
 }));
 vi.mock("@/lib/navigation", async () => ({
   ...(await import("@/test/navigation")),
-  useRouter: () => ({ push })
+  useRouter: () => ({ push, back })
 }));
 vi.mock("use-intl", () => ({
   useTranslations: () => (key: string) => key,
@@ -72,6 +79,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  personal.active = false;
   vi.clearAllMocks();
 });
 
@@ -236,6 +244,41 @@ describe("space Skills", () => {
     );
     await waitFor(() => expect(push).toHaveBeenCalledWith("/spaces/space-1/skills/skill-1"));
   });
+
+  it.each(["chat", "copied link"])(
+    "returns to the originating conversation when creation opens from a %s",
+    async (entry) => {
+      personal.active = true;
+      const href =
+        "/spaces/personal/skills/new?from=chat&session_id=chat-7&next=https%3A%2F%2Fexample.org";
+      if (entry === "chat") pushUrl(href, { state: { skillCreationFromChat: true } });
+      else pushUrl(href);
+      show(<SpaceSkillNewPage />);
+      expect(screen.getByRole("link", { name: "skills_back_to_chat" }).getAttribute("href")).toBe(
+        "/spaces/personal/chat?session_id=chat-7"
+      );
+      fireEvent.change(screen.getByLabelText("skills_display_name_label"), {
+        target: { value: "Reports" }
+      });
+      fireEvent.change(screen.getByLabelText("skills_description_label"), {
+        target: { value: "Find reports" }
+      });
+      replaceInstructionText(screen.getByLabelText("skills_instructions_label"), "Search");
+      fireEvent.click(screen.getByRole("button", { name: "skills_create_and_return" }));
+      if (entry === "chat") {
+        await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+        expect(replaceUrl).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(replaceUrl).toHaveBeenCalledWith("/spaces/personal/chat?session_id=chat-7")
+        );
+        expect(replaceUrl).toHaveBeenCalledTimes(1);
+        expect(back).not.toHaveBeenCalled();
+      }
+      expect(push).not.toHaveBeenCalled();
+      expect(post).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("changes availability and saves a new immutable revision", async () => {
     show(<SpaceSkillDetailPage skillId="skill-1" />);

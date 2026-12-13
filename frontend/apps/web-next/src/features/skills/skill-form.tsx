@@ -39,6 +39,7 @@ type Props = {
 } & (
   | {
       mode: "create";
+      createLabel?: string;
       onSubmit: (value: SkillCreation) => Promise<void>;
       initialValue?: never;
       onDirtyChange?: (dirty: boolean) => void;
@@ -316,7 +317,9 @@ export function SkillForm(props: Props) {
             >
               {busy
                 ? t(props.mode === "create" ? "skills_creating" : "saving")
-                : t(props.mode === "create" ? "skills_create_action" : "skills_save_version")}
+                : props.mode === "create"
+                  ? (props.createLabel ?? t("skills_create_action"))
+                  : t("skills_save_version")}
             </Button>
             {cleanRevision && receipt && props.afterSave}
           </div>

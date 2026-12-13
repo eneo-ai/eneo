@@ -107,6 +107,18 @@ export function spaceRoute(segments: readonly string[], organization = false): S
   return { kind: "page", section: first, isSectionRoot: rest.length === 0 };
 }
 
+/** The creation form and its phone page bar return to the same personal conversation. */
+export function skillCreationChatHref(
+  space: Pick<Space, "personal">,
+  routeId: SpaceRouteId,
+  search: Pick<URLSearchParams, "get">
+): string | null {
+  if (!space.personal || search.get("from") !== "chat") return null;
+  const sessionId = search.get("session_id");
+  const chat = `/spaces/${routeId}/chat`;
+  return sessionId ? `${chat}?${new URLSearchParams({ session_id: sessionId })}` : chat;
+}
+
 /** A row of the space's sidebar: a section, or the personal space's chat. */
 export type SpaceNavItem = { id: SpaceSectionId | "chat"; href: string };
 

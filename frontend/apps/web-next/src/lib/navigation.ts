@@ -45,6 +45,8 @@ export type ReadonlySearchParams = Omit<URLSearchParams, "append" | "delete" | "
 export type UrlState = {
   /** A phone settings section has an index entry immediately behind it. */
   settingsSectionFromIndex?: boolean;
+  /** The originating chat is immediately behind this skill creation form. */
+  skillCreationFromChat?: boolean;
 };
 
 export type UrlOptions = {
@@ -58,6 +60,7 @@ import { stringifySearch } from "./router/search";
 declare module "@tanstack/react-router" {
   interface HistoryState {
     settingsSectionFromIndex?: UrlState["settingsSectionFromIndex"];
+    skillCreationFromChat?: UrlState["skillCreationFromChat"];
   }
 }
 

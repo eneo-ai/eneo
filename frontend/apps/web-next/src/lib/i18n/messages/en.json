@@ -7816,5 +7816,18 @@
   "organization_skills_rollout_personal_chat_changed": "Personal Chat switched versions and kept its new binding.",
   "skills_rollout_publication_changed": "Publication has changed. This update has ended.",
   "skills_publish_assistant_type": "assistants",
-  "skills_publish_app_type": "apps"
+  "skills_publish_app_type": "apps",
+  "skills_moved_to_position": "Moved {name} to position {position} of {total}.",
+  "skills_detach_from_app": "Detach {name} from the app",
+  "skills_detach_from_assistant": "Detach {name} from the assistant",
+  "skills_detach_from_personal_chat": "Detach {name} from Personal Chat",
+  "skills_detached_from_draft": "Detached {name} in the draft.",
+  "skills_preview_changed": "The version has changed",
+  "skills_preview_changed_description": "Version {version} was published. Review it before adding it to the draft.",
+  "skills_review_latest": "Review the new version",
+  "skills_review_latest_aria": "Review the new version of {name}",
+  "skills_review_update_description": "Check the instructions before changing the version in the draft.",
+  "skills_apply_revision_to_draft": "Change version in draft",
+  "skills_back_to_chat": "Back to chat",
+  "skills_create_and_return": "Create and return to chat"
 }
