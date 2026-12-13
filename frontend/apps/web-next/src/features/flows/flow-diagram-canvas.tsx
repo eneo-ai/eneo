@@ -51,6 +51,8 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
   const input = details?.input ?? data.links?.from;
   const output = details?.output ?? data.links?.to;
   const title = name || (details ? details.operation : lines[1]) || lines[0];
+  const expanded = active || detailed;
+  const operation = expanded && title !== details?.operation ? details?.operation : undefined;
   return (
     <div className="flow-map-box" data-kind={kind} data-active={active}>
       <Handle
@@ -62,9 +64,16 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
         <>
           <div className="flex min-w-0 items-center gap-3">
             <span className="flow-map-number">{item.order}</span>
-            <strong className="line-clamp-2 min-w-0 break-words">{title}</strong>
+            {operation ? (
+              <div className="min-w-0">
+                <strong className="block truncate">{title}</strong>
+                <span className="text-ax-text-secondary block truncate text-sm">{operation}</span>
+              </div>
+            ) : (
+              <strong className="line-clamp-2 min-w-0 break-words">{title}</strong>
+            )}
           </div>
-          {(active || detailed) && (input || output) && (
+          {expanded && (input || output) && (
             <dl className="flow-map-format">
               {input && (
                 <div>

@@ -288,11 +288,16 @@ function FlowWorkspace({
     if (!unsaved) setNotice((last) => (last?.cause === "unsaved" ? null : last));
   }, []);
   const [chatWork, setChatWork] = useState(false);
-  const [fieldFocused, setFieldFocused] = useState(false);
+  const [focusNeedsWorkspace, setFocusNeedsWorkspace] = useState(false);
   const [retentionOpen, setRetentionOpen] = useState(false);
   const [filteringRuns, setFilteringRuns] = useState(false);
   const hasWork =
-    unsavedEdits || chatWork || fieldFocused || retentionOpen || filteringRuns || addAt !== null;
+    unsavedEdits ||
+    chatWork ||
+    focusNeedsWorkspace ||
+    retentionOpen ||
+    filteringRuns ||
+    addAt !== null;
   useLayoutEffect(() => {
     onWorkChange(hasWork);
   }, [hasWork, onWorkChange]);
@@ -1030,11 +1035,14 @@ function FlowWorkspace({
     >
       <div
         className="flex min-w-0 flex-1 flex-col lg:min-h-0"
-        // A touch keyboard can resize the viewport before the first keystroke.
+        // A resize must preserve both a newly focused field and a dialog opened from this workspace.
         onFocusCapture={(event) =>
-          setFieldFocused(event.target.matches("input, textarea, [contenteditable=true]"))
+          setFocusNeedsWorkspace(
+            event.target.matches("input, textarea, [contenteditable=true]") ||
+              !!event.target.closest('dialog, [role="dialog"], [role="alertdialog"]')
+          )
         }
-        onBlurCapture={() => setFieldFocused(false)}
+        onBlurCapture={() => setFocusNeedsWorkspace(false)}
       >
         <PageBar until="phone" parent={{ label: t("flows"), href: `/spaces/${routeId}/flows` }} />
         <div

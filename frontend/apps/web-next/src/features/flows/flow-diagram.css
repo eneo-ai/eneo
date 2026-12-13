@@ -103,7 +103,7 @@
 }
 .flow-map .flow-map-current {
   stroke: var(--color-text-accent);
-  stroke-width: 3;
+  stroke-width: 4;
 }
 .flow-map-pulse {
   pointer-events: none;

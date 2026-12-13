@@ -1445,6 +1445,19 @@ describe("FlowPage", () => {
     }
   );
 
+  it("keeps the focused diagram open when a touch workspace narrows", async () => {
+    setViewport("tablet-portrait");
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: messages.flows_diagram_show }));
+    const dialog = await screen.findByRole("dialog");
+    const title = within(dialog).getByRole("heading");
+    act(() => title.focus());
+    expect(document.activeElement).toBe(title);
+    act(() => setViewport({ width: 390, height: 844, pointer: "coarse" }));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(document.activeElement).toBe(title);
+  });
+
   it("keeps a short workspace through blur and a finished turn, then reassesses on the next split", async () => {
     setViewport("tablet-portrait");
     state.chat = ok({ ...CHAT, editing: false });
