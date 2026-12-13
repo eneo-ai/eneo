@@ -277,6 +277,10 @@ test("shows separate rollout reasons and resumes an app failure without replayin
     await expect(receipt.getByText("Uppdateringen är klar", { exact: true })).toHaveCount(3);
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 900 });
+      if (width === 320) {
+        await page.getByRole("link", { name: "Publicering", exact: true }).click();
+        await expect(receipt).toBeVisible();
+      }
       for (const name of ["Assistenter", "Appkopplingar"]) {
         const bounds = await page.getByRole("table", { name, exact: true }).evaluate((table) => {
           const viewport = table.closest(".astryx-table-scroll-wrapper");

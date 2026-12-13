@@ -1069,7 +1069,9 @@ it("opens the organization Skill list, saved editor and creation form for an adm
   expect(
     screen.getByRole("textbox", { name: messages.skills_instructions_label }).textContent
   ).toBe(revision.instructions);
-  expect(screen.getByRole("button", { name: messages.save_changes })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: messages.skills_save_version }).getAttribute("aria-disabled")
+  ).toBe("true");
   expect(document.title).toBe(`${messages.skills} · ${messages.organization} · Eneo`);
   await act(() => router.navigate({ href: "/spaces/organization/skills/new" }));
   await screen.findByRole("button", { name: messages.skills_create_action });
