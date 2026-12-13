@@ -1,5 +1,6 @@
 import type { ChatComposerToken, ChatComposerTrigger } from "@astryxdesign/core/Chat";
 import type { ReactNode } from "react";
+import type { EneoUIMessage } from "@/lib/chat/types";
 import type { MessageResponseProps } from "@/components/ai-elements/message";
 
 /** The composer's editing operations, shared by its toolbar and the page. */
@@ -28,7 +29,11 @@ export type ChatReferences = {
   remarkPlugins: NonNullable<MessageResponseProps["remarkPlugins"]>;
   components: NonNullable<MessageResponseProps["components"]>;
   /** Optional, read-only view of a complete answer’s final block. */
-  answerPreview?: (text: string) => { before: string; content: ReactNode } | null;
+  answerPreview?: (
+    text: string,
+    answer: EneoUIMessage,
+    previous?: EneoUIMessage
+  ) => { before: string; content: ReactNode } | null;
   /** A control above the text field that puts text in it (a "Referera" button). */
   headerActions?: (input: ComposerInsert) => ReactNode;
   /** The composer on screen, as something to insert into; null while there is none. */

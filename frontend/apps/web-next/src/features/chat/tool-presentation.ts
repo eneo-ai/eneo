@@ -106,6 +106,7 @@ const CAPABILITY_STEPS: Record<string, { label: string; server: string }> = {
  * with the latest runs has its own (`tool_flows_read_flow_suggestions_runs`).
  */
 const FLOW_TOOLS = new Set([
+  "sketch_flow",
   "read_flow",
   "update_flow_settings",
   "read_step_assistant",

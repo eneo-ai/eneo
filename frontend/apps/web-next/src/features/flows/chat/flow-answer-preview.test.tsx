@@ -15,20 +15,31 @@ const assistant = { id: "assistant", name: "Flödesassistenten" };
 const block = "```flow\n1. Läs ansökan <- 0\n```";
 const sketch = { type: "text", text: block, state: "done" } as const;
 
+const legacyHistory: EneoUIMessage[] = [
+  { id: "first", role: "user", parts: [{ type: "text", text: "[flow-sketch] Skissa först." }] },
+  { id: "answer", role: "assistant", parts: [sketch] }
+];
+
 function Answer({
   parts,
+  history = legacyHistory,
+  previous,
   streaming = false
 }: {
   parts: EneoUIMessage["parts"];
   streaming?: boolean;
+  history?: EneoUIMessage[];
+  previous?: EneoUIMessage;
 }) {
-  const { references, composer } = useFlowChatReferences(flow);
+  const { references, composer, sketchCardFor } = useFlowChatReferences(flow, history);
   return (
     <FlowReferences flow={flow} composer={composer} onShowStep={() => true}>
       <ChatMessage
         assistant={assistant}
         message={{ id: "answer", role: "assistant", parts }}
         references={references}
+        previousMessage={previous}
+        toolCards={sketchCardFor}
         isStreaming={streaming}
       />
     </FlowReferences>
@@ -59,6 +70,86 @@ describe("the flow chat's answer preview", () => {
     const { container } = renderInApp(<Answer parts={parts} />);
     expect(openSketch()).toBeNull();
     expect(container.textContent).toContain("Läs ansökan");
+  });
+
+  it("does not turn a copied block in an ordinary answer into a proposal", () => {
+    renderInApp(<Answer parts={[sketch]} history={[]} />);
+    expect(openSketch()).toBeNull();
+  });
+
+  it("keeps a revised sketch in the history after an unmarked follow-up", () => {
+    const history: EneoUIMessage[] = [
+      legacyHistory[0]!,
+      { ...legacyHistory[1]!, id: "original" },
+      { id: "follow", role: "user", parts: [{ type: "text", text: "Lägg till granskning." }] },
+      legacyHistory[1]!
+    ];
+    renderInApp(<Answer parts={[sketch]} history={history} />);
+    expect(openSketch()).toBeTruthy();
+  });
+
+  it("does not interpret a new answer as text-based history when reopening an old chat", () => {
+    const history = legacyHistory.map((message) => ({ ...message, id: "old-" + message.id }));
+    renderInApp(<Answer parts={[sketch]} history={history} />);
+    expect(openSketch()).toBeNull();
+  });
+
+  it("can finish a restored sketch draft before the next reload", () => {
+    renderInApp(<Answer parts={[sketch]} history={[]} previous={legacyHistory[0]} />);
+    expect(openSketch()).toBeTruthy();
+  });
+
+  it("preserves a restored draft's text sketch after an unsuccessful tool call", () => {
+    const failure = {
+      type: "dynamic-tool",
+      toolName: "sketch_flow",
+      toolCallId: "rejected",
+      input: {},
+      state: "output-error",
+      errorText: "Invalid sources"
+    } as const;
+    renderInApp(<Answer parts={[failure, sketch]} history={[]} previous={legacyHistory[0]} />);
+    expect(openSketch()).toBeTruthy();
+  });
+
+  it("shows human review from a completed internal tool even without a text answer", () => {
+    const card = (internal: boolean, text = false) => (
+      <Answer
+        history={[]}
+        previous={text ? legacyHistory[0] : undefined}
+        parts={[
+          {
+            type: "dynamic-tool",
+            toolName: "sketch_flow",
+            toolCallId: "sketch",
+            input: {},
+            state: "output-available",
+            output: { status: "succeeded" },
+            resultProviderMetadata: {
+              eneo: {
+                server_name: "flows",
+                is_internal: internal,
+                result_status: "succeeded",
+                structured_content: {
+                  steps: [
+                    { name: "Läs ansökan", purpose: "Läs PDF:en.", review: true, sources: [0] }
+                  ]
+                }
+              }
+            }
+          },
+          ...(text ? [sketch] : [])
+        ]}
+      />
+    );
+    const view = renderInApp(card(false));
+    expect(openSketch()).toBeNull();
+    view.rerender(card(true));
+    expect(openSketch()).toBeTruthy();
+    expect(screen.getByText("Granskas av en person")).toBeTruthy();
+    expect(screen.getByText("Läs PDF:en.")).toBeTruthy();
+    view.rerender(card(true, true));
+    expect(screen.getAllByRole("button", { name: "Visa skissen" })).toHaveLength(1);
   });
 
   it("leaves ordinary replies and chats without flow references alone", () => {

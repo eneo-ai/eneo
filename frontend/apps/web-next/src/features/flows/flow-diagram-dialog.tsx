@@ -157,6 +157,11 @@ export function SketchOutline({
         {steps.map(({ node, sources }) => (
           <li key={node.id} className="break-words">
             <Text weight="semibold">{node.lines[1]}</Text>
+            {node.details?.review && (
+              <Text display="block" weight="medium" size="sm">
+                {node.details.review}
+              </Text>
+            )}
             {node.explanation && <Text display="block">{node.explanation}</Text>}
             <Text type="supporting" display="block" size="sm">
               {t("flows_sketch_from", { sources })}

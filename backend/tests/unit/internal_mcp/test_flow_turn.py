@@ -9,8 +9,10 @@ from eneo.internal_mcp.flows import EDIT_MODE_TOOLS, build_flows_mcp_server
 from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 
 
-async def _proxy(monkeypatch):
-    server = await build_flows_mcp_server(token="test", tenant_id=uuid4())
+async def _proxy(monkeypatch, *, sketch=False):
+    server = await build_flows_mcp_server(
+        token="test", tenant_id=uuid4(), sketch_enabled=sketch
+    )
     proxy = MCPProxySession([server])
     client = AsyncMock()
     monkeypatch.setattr(proxy, "_get_or_create_client", AsyncMock(return_value=client))
@@ -99,6 +101,72 @@ async def test_a_parallel_edit_cannot_race_a_run_read(monkeypatch, write_first):
     call.assert_awaited_once_with("read_run", {"run_id": run})
     await proxy.call_tools_parallel([edit])
     call.assert_awaited_with("update_step", {"expected_revision": 5})
+
+
+@pytest.mark.parametrize("action", ["add_step", "run_flow"])
+@pytest.mark.parametrize("action_first", [False, True])
+async def test_proposing_a_sketch_excludes_actions_in_this_and_later_rounds(
+    monkeypatch, action, action_first
+):
+    proxy, call = await _proxy(monkeypatch, sketch=True)
+    call.return_value = {"content": [{"type": "text", "text": "shown"}]}
+    proposal = ("flows__sketch_flow", {"steps": []})
+    other = (f"flows__{action}", {})
+    results = await proxy.call_tools_parallel(
+        [other, proposal] if action_first else [proposal, other]
+    )
+    assert results[0 if action_first else 1]["is_error"]
+    call.assert_awaited_once_with("sketch_flow", {"steps": []})
+    for tool in (
+        *EDIT_MODE_TOOLS,
+        "run_flow",
+        "cancel_run",
+        "review_run",
+        "retry_run",
+        "sketch_flow",
+    ):
+        assert (await proxy.call_tool(f"flows__{tool}", {}))["is_error"]
+    await proxy.call_tool("flows__read_flow", {})
+    assert call.await_count == 2
+
+
+async def test_a_rejected_read_still_requires_the_run_before_editing(monkeypatch):
+    proxy, call = await _proxy(monkeypatch)
+    invalid = {"run_id": str(uuid4()), "section": "summary\x00"}
+    assert (await proxy.call_tool("flows__read_run", invalid))["is_error"]
+    assert (await proxy.call_tool("flows__update_steps", {"expected_revision": 5}))[
+        "is_error"
+    ]
+    call.assert_not_awaited()
+
+
+async def test_rejected_arguments_do_not_consume_the_sketch(monkeypatch):
+    proxy, call = await _proxy(monkeypatch, sketch=True)
+    call.return_value = {"content": []}
+    invalid = {"steps": [{"name": "Läs\x00filen"}]}
+    assert (await proxy.call_tool("flows__sketch_flow", invalid))["is_error"]
+    await proxy.call_tool("flows__sketch_flow", {"steps": []})
+    call.assert_awaited_once_with("sketch_flow", {"steps": []})
+
+
+async def test_correcting_an_invalid_sketch_does_not_unlock_edits(monkeypatch):
+    proxy, call = await _proxy(monkeypatch, sketch=True)
+    call.side_effect = [{"is_error": True, "content": []}, {"content": []}]
+    assert (await proxy.call_tool("flows__sketch_flow", {}))["is_error"]
+    assert (await proxy.call_tool("flows__add_step", {}))["is_error"]
+    await proxy.call_tool("flows__sketch_flow", {"steps": []})
+    call.assert_awaited_with("sketch_flow", {"steps": []})
+    assert call.await_count == 2
+
+
+async def test_a_write_cannot_be_followed_by_an_unsaved_proposal(monkeypatch):
+    proxy, call = await _proxy(monkeypatch, sketch=True)
+    call.return_value = {"content": []}
+    await proxy.call_tool("flows__update_steps", {})
+    assert (await proxy.call_tool("flows__sketch_flow", {}))["is_error"]
+    await proxy.call_tool("flows__add_step", {})
+    call.assert_awaited_with("add_step", {})
+    assert call.await_count == 2
 
 
 @pytest.mark.parametrize("removed", ["requested", "refused", "other"])

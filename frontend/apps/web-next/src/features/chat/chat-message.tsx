@@ -637,6 +637,7 @@ function AssistantMessage({
   documents,
   draft,
   references,
+  previousMessage,
   toolCards,
   showQuestion
 }: {
@@ -655,6 +656,7 @@ function AssistantMessage({
   documents: ConversationDocument[];
   draft: DocumentDraft | null;
   references?: ChatReferences;
+  previousMessage?: EneoUIMessage;
   toolCards?: ToolCards;
   showQuestion: boolean;
 }) {
@@ -758,7 +760,7 @@ function AssistantMessage({
               !isStreaming &&
               part.state !== "streaming" &&
               !message.parts.some((item) => item.type === "data-error")
-                ? references?.answerPreview?.(part.text)
+                ? references?.answerPreview?.(part.text, message, previousMessage)
                 : null;
             const body = preview?.before ?? part.text;
             return (
@@ -854,6 +856,7 @@ export function ChatMessage({
   documents = NO_DOCUMENTS,
   draft = null,
   references,
+  previousMessage,
   toolCards,
   showQuestion = false
 }: {
@@ -884,6 +887,7 @@ export function ChatMessage({
   draft?: DocumentDraft | null;
   /** What the conversation can refer to: pills in questions and answers. */
   references?: ChatReferences;
+  previousMessage?: EneoUIMessage;
   /** A page's own card for a tool call of an answer (the flow chat's run card), drawn above the text. */
   toolCards?: ToolCards;
   /** A past question belongs to its assistant turn, regardless of what came next. */
@@ -915,6 +919,7 @@ export function ChatMessage({
       documents={documents}
       draft={draft}
       references={references}
+      previousMessage={previousMessage}
       toolCards={toolCards}
       showQuestion={showQuestion}
     />

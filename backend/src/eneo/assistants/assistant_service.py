@@ -382,6 +382,7 @@ class _PreparedAssistantTurn:
     # the changing ones only while the chat is in edit mode.
     authoring_flow_id: UUID | None = None
     authoring_editing: bool = False
+    flow_sketch_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -3856,6 +3857,7 @@ class AssistantService:
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         session_id: UUID | None = None,
         flow_draft_editing_allowed: bool | None = None,
+        flow_sketch_enabled: bool = False,
     ) -> _PreparedAssistantTurn:
         """Resolve the ordinary ask policy without creating conversation rows."""
         # PRD §6 "Critical tests #2": defense-in-depth — never run a Help
@@ -4164,6 +4166,7 @@ class AssistantService:
             is_personal_default=is_personal_default,
             authoring_flow_id=authoring_flow_id,
             authoring_editing=authoring_editing,
+            flow_sketch_enabled=flow_sketch_enabled,
         )
 
     async def _authoring_chat_binding(
@@ -4271,6 +4274,7 @@ class AssistantService:
                 token=mint_scoped_token(),
                 tenant_id=self.user.tenant_id,
                 editing=prepared.authoring_editing,
+                sketch_enabled=prepared.flow_sketch_enabled,
             )
 
         # Referenced attachments: whenever signed reference URLs render in the
@@ -4734,6 +4738,7 @@ class AssistantService:
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         delegation_plan: AssistantDelegationPlan | None = None,
         flow_draft_editing_allowed: bool | None = None,
+        flow_sketch_enabled: bool = False,
     ):
         prepared = await self._prepare_turn(
             question=question,
@@ -4744,6 +4749,7 @@ class AssistantService:
             disabled_capabilities=disabled_capabilities,
             session_id=session_id,
             flow_draft_editing_allowed=flow_draft_editing_allowed,
+            flow_sketch_enabled=flow_sketch_enabled,
         )
         active_assistant = prepared.active_assistant
         assistant_to_ask = prepared.assistant_to_ask

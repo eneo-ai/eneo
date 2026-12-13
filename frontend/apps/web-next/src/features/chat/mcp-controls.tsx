@@ -1,7 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Switch } from "@astryxdesign/core/Switch";
-import { Plug, ShieldCheck, X } from "lucide-react";
+import { Plug, ShieldCheck, Workflow, X } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useState } from "react";
 import { CAPABILITIES, readinessKey, type Capability } from "@/features/capabilities/capabilities";
@@ -73,6 +73,14 @@ export function activeMcpServerCount(
   ).length;
 }
 
+function hasToolsRequiringApproval(
+  servers: McpServerSummary[],
+  capabilities: ChatCapability[],
+  hasSpecialists = false
+) {
+  return servers.length > 0 || capabilities.length > 0 || hasSpecialists;
+}
+
 export function mcpConversationOptions({
   servers,
   capabilities,
@@ -96,7 +104,7 @@ export function mcpConversationOptions({
   return {
     require_tool_approval:
       supportsToolApproval &&
-      (servers.length + capabilities.length > 0 || hasSpecialists) &&
+      hasToolsRequiringApproval(servers, capabilities, hasSpecialists) &&
       !autoAcceptTools
         ? true
         : undefined,
@@ -110,7 +118,7 @@ export function mcpConversationOptions({
  * under the label's text, past the icon (28 px, 4 px margin, the label's 4 px gap).
  */
 const ROW_CLASS =
-  "py-1.5 [&>.astryx-switch-field]:flex [&>.astryx-switch-field]:flex-col [&>.astryx-switch-field]:justify-center [&_label+span]:ps-9";
+  "py-1.5 pe-1 [&>.astryx-switch-field]:flex [&>.astryx-switch-field]:flex-col [&>.astryx-switch-field]:justify-center [&_label+span]:ps-9";
 /**
  * A row's icon, set in the switch's label (Astryx's `labelIcon`) so it sits on
  * the label's line: beside the label, a description under it pulled them apart.
@@ -130,6 +138,7 @@ function ToolGroup({ title, children }: { title: string; children: React.ReactNo
 }
 
 export type ChatToolsProps = {
+  flowSketch?: { enabled: boolean; onChange: (enabled: boolean) => void };
   hasSpecialists?: boolean;
   capabilities?: ChatCapability[];
   disabledCapabilities?: Set<Capability>;
@@ -145,6 +154,7 @@ export type ChatToolsProps = {
 
 /** How many capabilities and servers the chat offers, and how many of them are on. */
 export function toolCounts({
+  flowSketch,
   capabilities = [],
   disabledCapabilities = new Set(),
   servers = [],
@@ -152,8 +162,9 @@ export function toolCounts({
   modelSupportsTools = true
 }: ChatToolsProps): { total: number; active: number } {
   return {
-    total: capabilities.length + servers.length,
+    total: capabilities.length + servers.length + Number(!!flowSketch),
     active:
+      Number(modelSupportsTools && !!flowSketch?.enabled) +
       activeCapabilityCount(capabilities, disabledCapabilities) +
       activeMcpServerCount(servers, disabledServerIds, modelSupportsTools)
   };
@@ -168,6 +179,7 @@ export function toolCounts({
  * tool call for it to govern.
  */
 export function ToolsPanel({
+  flowSketch,
   capabilities = [],
   disabledCapabilities = new Set(),
   servers = [],
@@ -190,6 +202,7 @@ export function ToolsPanel({
 }) {
   const t = useTranslations();
   const { total, active } = toolCounts({
+    flowSketch,
     capabilities,
     disabledCapabilities,
     servers,
@@ -215,6 +228,7 @@ export function ToolsPanel({
 
   // All-on / all-off only sweeps the rows that can be used.
   function setAll(enabled: boolean) {
+    if (modelSupportsTools) flowSketch?.onChange(enabled);
     if (capabilities.length > 0) {
       const next = new Set(disabledCapabilities);
       for (const capability of capabilities) {
@@ -285,8 +299,31 @@ export function ToolsPanel({
           !stacked && !tabbed && "max-h-72"
         )}
       >
-        {capabilities.length > 0 && (
+        {(flowSketch || capabilities.length > 0) && (
           <ToolGroup title={t("capabilities")}>
+            {flowSketch && (
+              <li className={ROW_CLASS}>
+                <Switch
+                  label={t("flows_chat_sketch_function")}
+                  labelIcon={
+                    <span aria-hidden="true" className={ROW_ICON_CLASS}>
+                      <Workflow className="size-4" />
+                    </span>
+                  }
+                  description={t(
+                    modelSupportsTools
+                      ? "flows_chat_sketch_description"
+                      : readinessKey("model_no_tool_calling")
+                  )}
+                  labelPosition="start"
+                  labelSpacing="spread"
+                  size="sm"
+                  value={modelSupportsTools && flowSketch.enabled}
+                  isDisabled={!modelSupportsTools}
+                  onChange={flowSketch.onChange}
+                />
+              </li>
+            )}
             {capabilities.map((capability) => {
               const Icon = CAPABILITIES.find((item) => item.purpose === capability.purpose)?.icon;
               return (
@@ -355,7 +392,7 @@ export function ToolsPanel({
       {hasSpecialists && (
         <p className="text-ax-text-secondary text-sm">{t("assistant_delegated_tools")}</p>
       )}
-      {modelSupportsTools && (
+      {modelSupportsTools && hasToolsRequiringApproval(servers, capabilities, hasSpecialists) && (
         <div className="border-ax-border flex shrink-0 items-start gap-2.5 border-t pt-2">
           <ShieldCheck
             aria-hidden="true"

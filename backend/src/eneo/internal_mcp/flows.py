@@ -7,6 +7,8 @@ import hashlib
 import inspect
 import json
 import logging
+import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
@@ -24,7 +26,7 @@ from pydantic import (
     with_config,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing_extensions import Annotated, Required, TypedDict
+from typing_extensions import Annotated, NotRequired, Required, TypedDict
 
 from eneo.flows.domain.step_kinds import (
     STEP_KIND_DESCRIPTIONS,
@@ -2827,16 +2829,126 @@ async def review_run(
     return await _call_runtime(ctx, operation)
 
 
-async def build_flows_mcp_server(*, token: str, tenant_id: UUID, editing: bool = True):
-    """The flows server for one turn: every tool in edit mode, the reading and
-    run tools alone while the chat only asks."""
+@with_config(ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True))
+class SketchStep(TypedDict):
+    name: Annotated[str, Field(min_length=1, max_length=64)]
+    sources: Annotated[list[int], Field(min_length=1, max_length=20)]
+    purpose: Annotated[str, Field(min_length=1, max_length=120)]
+    review: NotRequired[bool]
+
+
+_Sketch = Annotated[list[SketchStep], Field(min_length=1, max_length=20)]
+_SKETCH = TypeAdapter(_Sketch)
+# Keep display checks out of the model's JSON schema. The web client also
+# checks saved results before rendering them (flow-sketch.ts).
+_SKETCH_NAME = TypeAdapter(
+    Annotated[
+        str,
+        Field(
+            pattern=r"^[[\p{L}\p{M}\p{N} ,()'’-]--\p{Default_Ignorable_Code_Point}]+$"
+        ),
+    ]
+)
+# A purpose is a sentence, not a node identifier. Preserve punctuation in
+# prose, rejecting markup, address delimiters and invisible characters.
+_SKETCH_PURPOSE = TypeAdapter(
+    Annotated[
+        str,
+        Field(
+            pattern=r"^[[\p{L}\p{M}\p{N}\p{P} +]--[\p{Default_Ignorable_Code_Point}/\\@*_#\x60]]+$"
+        ),
+    ]
+)
+_SKETCH_ID = re.compile(
+    r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{16,}"
+    r"|\b(?:s\d+|(?:step|flow|assistant|tool|model)-[a-z0-9-]+)\b",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+@_tool(_READS, closed=True)
+async def sketch_flow(
+    ctx: Context,
+    steps: Annotated[list[dict[str, Any]], WithJsonSchema(_closed_schema(_Sketch))],
+) -> CallToolResult:
+    """Show an interactive unsaved workflow proposal when asked for a sketch,
+    preview or flowchart. Never edit or run in the same turn. Ordered steps:
+    sources are 0 for input or earlier step numbers starting at 1 (50 links total).
+    Use unique short names, plain purpose and review=true for human review.
+    No personal data, IDs, links or secrets."""
+
+    async def operation(container, chat, request):
+        try:
+            proposal = _SKETCH.validate_python(steps, strict=True)
+        except ValidationError:
+            raise BadRequestException(
+                "Use 1–20 steps with name (1–64 chars), sources (integer list), "
+                "purpose (1–120 chars) and optional review (boolean)."
+            ) from None
+        names: set[str] = set()
+        links = 0
+        for number, step in enumerate(proposal, 1):
+            name, purpose = step["name"], step["purpose"]
+            key = " ".join(unicodedata.normalize("NFC", name).casefold().split())
+            if key in names:
+                raise BadRequestException(f"Step {number}: use a unique step name.")
+            for label, text, validator in (
+                ("name", name, _SKETCH_NAME),
+                ("purpose", purpose, _SKETCH_PURPOSE),
+            ):
+                try:
+                    validator.validate_python(text)
+                except ValidationError:
+                    raise BadRequestException(
+                        f"Step {number}: use simple words in {label}, without links or markup."
+                    ) from None
+                if not text[0].isalnum() or _SKETCH_ID.search(text):
+                    raise BadRequestException(
+                        f"Step {number}: start {label} with a letter or digit and omit IDs."
+                    )
+            names.add(key)
+            sources = step["sources"]
+            links += len(sources)
+            if (
+                len(set(sources)) != len(sources)
+                or min(sources) < 0
+                or max(sources) >= number
+            ):
+                raise BadRequestException(
+                    f"Step {number}: use each source once, 0 for input or an earlier step number."
+                )
+        if links > 50:
+            raise BadRequestException("Use at most 50 source links in one sketch.")
+        return CallToolResult(
+            content=[
+                TextContent(
+                    type="text",
+                    text=(
+                        "Proposal prepared. No changes saved. Summarize its purpose, "
+                        "assumptions, review and recipients without repeating the step list."
+                    ),
+                )
+            ],
+            structuredContent={"steps": proposal},
+        )
+
+    return await _call(ctx, operation)
+
+
+async def build_flows_mcp_server(
+    *, token: str, tenant_id: UUID, editing: bool = True, sketch_enabled: bool = False
+):
+    """Offer the proposal tool only to a client that can display it."""
+    excluded = set() if editing else set(EDIT_MODE_TOOLS)
+    if not sketch_enabled:
+        excluded.add("sketch_flow")
     return await build_ephemeral_server(
         mcp,
         name=FLOWS_SERVER_NAME,
         description="Configure the flow bound to this chat.",
         token=token,
         tenant_id=tenant_id,
-        exclude_tools=() if editing else EDIT_MODE_TOOLS,
+        exclude_tools=excluded,
         # Saved endpoints must outlive the chat. Runs take file IDs via the
         # run contract, never a temporary conversation download link.
         accepts_conversation_files=False,

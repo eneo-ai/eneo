@@ -1788,6 +1788,37 @@ async def test_a_flow_message_can_only_narrow_the_saved_mode(
     assert not await send(flow_draft_editing_allowed=True)
 
 
+@pytest.mark.parametrize("editing", [False, True])
+async def test_flow_sketch_is_opt_in_per_message_and_preserves_editing_tools(
+    client, model_choices: ModelChoices, monkeypatch: pytest.MonkeyPatch, editing: bool
+):
+    setup = model_choices
+    chat = setup.chat
+    if editing:
+        chat = await _set_editing(client, setup, chat, True)
+    offered: list[set[str]] = []
+    _capture_model_history(monkeypatch, offered_tools=offered)
+
+    for options in ({"flow_sketch_enabled": True}, {}, {"flow_sketch_enabled": False}):
+        response = await client.post(
+            "/api/v1/conversations/?version=3",
+            headers=setup.headers,
+            json={
+                "session_id": chat["session_id"],
+                "question": "Beskriv stegen.",
+                **options,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    enabled, omitted, disabled = offered
+    assert "sketch_flow" not in omitted
+    assert enabled == omitted | {"sketch_flow"}
+    assert disabled == omitted
+    expected_edits = flows.EDIT_MODE_TOOLS if editing else set()
+    assert enabled & flows.EDIT_MODE_TOOLS == expected_edits
+
+
 async def test_edit_mode_after_a_pause_starts_a_new_conversation_the_model_sees_alone(
     client,
     model_choices: ModelChoices,

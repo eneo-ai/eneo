@@ -38,7 +38,7 @@ import type { ComposerInsert } from "@/features/chat/chat-references";
 import { flowChangeCardFor } from "./chat/flow-change-card";
 import { flowRunCardFor } from "./chat/flow-run-card";
 import { shouldRefreshFlowAfterTool } from "./chat/flows-tool-call";
-import { SketchAction, hasSketchRequest } from "./chat/sketch-request";
+import { SketchInstructions, hasSketchRequest } from "./chat/sketch-request";
 import { useFlowChatReferences } from "./chat/use-flow-chat-references";
 import {
   FlowChatSettings,
@@ -92,14 +92,12 @@ function ModePicker({
   published,
   sending,
   hasAnswerDraft,
-  composer,
   draft,
   mode,
   retryRead
 }: {
   editing: boolean;
   hasAnswerDraft: boolean;
-  composer: ComposerInsert | null;
   draft: string;
   published: boolean;
   sending: boolean;
@@ -198,15 +196,8 @@ function ModePicker({
           />
         </DropdownMenuRadioGroup>
       </DropdownMenu>
-      {composer && !retry && !hasAnswerDraft && (
-        <SketchAction
-          composer={composer}
-          editing={editing}
-          request={hasSketch && !draft.includes(request) ? "" : request}
-          added={hasSketch}
-          locked={locked || mode.changing}
-          switchToAsk={() => mode.change(false)}
-        />
+      {hasSketch && !editing && !retry && (
+        <SketchInstructions request={draft.includes(request) ? request : ""} />
       )}
       <ConfirmDialogControlled
         open={confirmSwitch}
@@ -247,15 +238,6 @@ function AuthoringConversation({
   const queryClient = useQueryClient();
   const published = flow.published_version != null;
   const editing = chat.editing && !published;
-  const { references, composer } = useFlowChatReferences(
-    flow,
-    !editing && !mode.changing && !mode.retry && !mode.hold && !flowRetry
-  );
-  // The page's references (pills, the card, "Fråga assistenten") reach the composer through it.
-  useEffect(() => {
-    onComposer(composer);
-  }, [composer, onComposer]);
-  useEffect(() => () => onComposer(null), [onComposer]);
   const { space, routeId } = useSpace();
   const spaceName = useSpaceDisplayName();
   const { tenant, user } = useAppContext();
@@ -294,6 +276,17 @@ function AuthoringConversation({
     () => (conversation.data ? mapSessionMessages(conversation.data.messages) : []),
     [conversation.data]
   );
+
+  const { references, composer, sketchCardFor } = useFlowChatReferences(
+    flow,
+    initialMessages,
+    !editing && !mode.changing && !mode.retry && !mode.hold && !flowRetry
+  );
+  // The page's references (pills, the card, "Fråga assistenten") reach the composer through it.
+  useEffect(() => {
+    onComposer(composer);
+  }, [composer, onComposer]);
+  useEffect(() => () => onComposer(null), [onComposer]);
 
   const failed = [assistant, conversation].find((query) => query.isError);
   const fallback = failed ? (
@@ -408,7 +401,9 @@ function AuthoringConversation({
       // A run the chat starts shows in the answer, with its progress and
       // result; a change shows the steps it touched, each field before and after.
       toolCards={(call) =>
-        flowRunCardFor(call, flow, routeId, onAskChat) ?? flowChangeCardFor(call)
+        sketchCardFor(call) ??
+        flowRunCardFor(call, flow, routeId, onAskChat) ??
+        flowChangeCardFor(call)
       }
       footerActions={(sending, hasAnswerDraft, draft) => (
         <ModePicker
@@ -417,7 +412,6 @@ function AuthoringConversation({
           sending={sending}
           hasAnswerDraft={hasAnswerDraft}
           draft={draft}
-          composer={composer}
           mode={mode}
           retryRead={retryRead}
         />

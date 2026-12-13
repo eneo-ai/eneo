@@ -237,5 +237,7 @@ export type ConversationBody = {
   allow_questions?: boolean;
   /** A flow message may narrow the tools available in the server's saved mode. */
   flow_draft_editing_allowed?: boolean;
+  /** Only the flow chat can display a structured workflow proposal. */
+  flow_sketch_enabled?: boolean;
   disabled_mcp_server_ids?: string[];
 };

@@ -411,6 +411,16 @@ function ConversationView({
   const [timings] = useState(() => new ActivityTimings());
   useSyncExternalStore(timings.subscribe, timings.getVersion);
   const toolChoices = useToolChoices(partner);
+  // Like the runtime functions, this choice belongs to the mounted conversation.
+  // Sketching uses the internal flow server, not a provider in the space.
+  const [sketchEnabled, setSketchEnabled] = useState(true);
+  const flowSketch =
+    flowDraftEditingAllowed === undefined
+      ? undefined
+      : {
+          enabled: toolChoices.modelSupportsTools && sketchEnabled,
+          onChange: setSketchEnabled
+        };
 
   const [mentionId, setMentionId] = useState<string>(NO_MENTION);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -947,6 +957,7 @@ function ConversationView({
       // The assistant may end a turn with a question; the dock shows it.
       allow_questions: partner.type !== "group-chat" ? true : undefined,
       flow_draft_editing_allowed: retry && retryInAsk ? false : flowDraftEditingAllowed,
+      flow_sketch_enabled: flowSketch?.enabled,
       disabled_capabilities: disabledCapabilitiesForRequest(toolChoices.disabledCapabilities),
       ...mcpOptions
     };
@@ -1297,6 +1308,7 @@ function ConversationView({
     ) : null;
 
   const toolsProps = {
+    flowSketch,
     capabilities: toolChoices.capabilities,
     disabledCapabilities: toolChoices.disabledCapabilities,
     servers: toolChoices.mcpServers,
@@ -1636,6 +1648,9 @@ function ConversationView({
                     documents={documents.documents}
                     draft={streaming ? liveDraft : null}
                     references={references}
+                    previousMessage={
+                      references?.answerPreview ? messages[messageIndex - 1] : undefined
+                    }
                     toolCards={toolCards}
                     showQuestion={messageIndex < messages.length - 1}
                   />

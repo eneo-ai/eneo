@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowSketch } from "./flow-sketch";
+import { flowSketch, proposalDiagram } from "./flow-sketch";
 
 const t = (key: string, values?: Record<string, string | number>) =>
   values ? key + " " + values.order : key;
@@ -85,12 +85,17 @@ describe("flowSketch", () => {
     expect(flowSketch("Plan\n" + block(first + "\n2. Granska <- 1" + suffix), t)).toBeNull();
   });
 
-  it.each(["Kontrollerar t.ex. datum.", "Checks e.g. dates."])(
-    "keeps abbreviations in %s",
-    (text) => {
-      expect(flowSketch(block(first + " | " + text), t)?.diagram.nodes[1]?.explanation).toBe(text);
-    }
-  );
+  it.each([
+    "Läs bilagor (PDF).",
+    "Läs bilagor (PDF)",
+    "Kontrollerar t.ex. datum.",
+    "Checks e.g. dates.",
+    "Hämtar uppgifter ur PDF:en.",
+    "PDF:ens innehåll jämförs med pdf:erna.",
+    "Läser PM:et, frågar AI:n och kontrollerar API:ts svar."
+  ])("keeps abbreviations in %s", (text) => {
+    expect(flowSketch(block(first + " | " + text), t)?.diagram.nodes[1]?.explanation).toBe(text);
+  });
 
   it.each([
     " |  Extra mellanslag",
@@ -107,12 +112,21 @@ describe("flowSketch", () => {
     " | Skriv **nu**.",
     " | [Läs](https://example.test)",
     " | Gå till https://example.test.",
+    " | Läs PDF:en från https://example.test.",
+    " | Läs PDF:en.example.test.",
+    " | Öppna HTTPS:en.",
+    " | Läs privat-PDF:en.",
+    " | API:secret",
+    " | PDF: en fil.",
+    " | Läs PDF:en och s12.",
     " | Hämta från exempel.se.",
     " | Kontakta handläggare@example.test.",
     " | Läs 127.0.0.1.",
     " | Öppna {{step_1.output.text}}.",
     " | Kör `kod`.",
     " | Kör alert(1).",
+    " | Läs bilagor (s1).",
+    " | Läs bilagor (exempel.se).",
     " | " + "Ö".repeat(121)
   ])(
     "keeps validated reads but replaces an unsupported explanation with a notice (%#)",
@@ -188,6 +202,7 @@ describe("flowSketch", () => {
     " ",
     "[Läs](https://example.test)",
     "Hämta www.example.test",
+    "Läs PDF:en",
     "Läs <b>text</b>",
     "Skriv **nu**",
     "Öppna {{step_1.output.text}}",
@@ -219,5 +234,100 @@ describe("flowSketch", () => {
     }).join("\n");
     expect(flowSketch(block(rows), t)?.diagram.edges).toHaveLength(50);
     expect(flowSketch(block(rows + ",5"), t)).toBeNull();
+  });
+});
+
+describe("proposalDiagram", () => {
+  const read = { name: "Läs ansökan", sources: [0], purpose: "Hämtar uppgifter ur PDF:en." };
+  const check = { name: "Kontrollera", sources: [0, 1], purpose: "Jämför datumen." };
+
+  it("uses the same diagram as a text sketch and marks only explicit reviews", () => {
+    const text = block(
+      first + " | " + read.purpose + "\n2. Kontrollera <- 0, 1 | " + check.purpose
+    );
+    const legacy = flowSketch(text, t)!.diagram;
+    expect(proposalDiagram([read, { ...check, review: false }], t)).toEqual(legacy);
+    const reviewed = proposalDiagram([read, { ...check, review: true }], t)!;
+    expect(reviewed.nodes[1]).not.toHaveProperty("details");
+    expect(reviewed.nodes[2]).toEqual({
+      ...legacy.nodes[2],
+      details: { review: "flows_sketch_review" }
+    });
+  });
+
+  it.each(
+    [
+      null,
+      { steps: [read] },
+      [],
+      [null],
+      [read, { ...check, review: "false" }],
+      [read, { ...check, prompt: "Extra" }],
+      [read, { ...check, name: null }],
+      [read, { ...check, name: "LÄS  ANSÖKAN" }],
+      [read, { ...check, name: "Läs assistant-private" }],
+      [read, { ...check, name: "A".repeat(65) }],
+      [read, { ...check, purpose: "" }],
+      [read, { ...check, purpose: [] }],
+      [read, { name: "Skriv", sources: [1] }],
+      [read, { ...check, sources: "1" }],
+      [read, { ...check, sources: [] }],
+      [read, { ...check, sources: [0, 0] }],
+      [read, { ...check, sources: [2] }],
+      [read, { ...check, sources: [-1] }],
+      [read, { ...check, sources: [0.5] }],
+      [read, { ...check, sources: ["1"] }],
+      [read, { ...check, sources: [true] }]
+    ].map((steps) => ({ steps }))
+  )("rejects malformed or ambiguous proposals (%#)", ({ steps }) => {
+    expect(proposalDiagram(steps, t)).toBeNull();
+  });
+
+  it.each([
+    "Se https://example.test.",
+    "Se test@example.test.",
+    "Se API:secret.",
+    "Läs 127.0.0.1.",
+    "Läs **underlaget**.",
+    "Läs\u034f nu.",
+    "Se s1.",
+    "Läs | mer",
+    "Läs\nmer",
+    "A".repeat(121),
+    "A".repeat(115) + " (PDF)"
+  ])("omits unsafe purposes without losing validated steps or reads (%#)", (purpose) => {
+    const diagram = proposalDiagram([read, { ...check, purpose }], t)!;
+    expect(diagram.nodes[1]?.explanation).toBe(read.purpose);
+    expect(diagram.nodes[2]?.explanation).toBe("flows_diagram_explanation_omitted");
+    expect(diagram.edges).toHaveLength(3);
+  });
+
+  it("shows lists and parentheses in a structured purpose without exposing references", () => {
+    for (const purpose of [
+      "Kontrollera: namn och datum (även bilagor).",
+      "Kontrollera uppgifter (namn, datum).",
+      "Möte kl. 10:30.",
+      "Gör ett kort internt protokollsutkast på svenska av inklistrade mötesanteckningar; lämna resultatet som text i Eneo.",
+      "Granska bilagorna – t.ex. förslaget ”Fritid” och PDF:en."
+    ]) {
+      expect(proposalDiagram([{ ...read, purpose }], t)?.nodes[1]?.explanation).toBe(purpose);
+    }
+    expect(
+      proposalDiagram([{ ...read, purpose: "Läs: exempel.se." }], t)?.nodes[1]?.explanation
+    ).toBe("flows_diagram_explanation_omitted");
+  });
+
+  it("shares the limits on steps and reads", () => {
+    const steps = Array.from({ length: 20 }, (_, i) => ({
+      name: "Steg " + (i + 1),
+      sources: i < 10 ? [0] : [0, 1, 2, 3],
+      purpose: "Läser materialet."
+    }));
+    expect(proposalDiagram(steps, t)?.edges).toHaveLength(50);
+    expect(
+      proposalDiagram([read, ...steps.map((step) => ({ ...step, sources: [0] }))], t)
+    ).toBeNull();
+    steps[19]!.sources.push(4);
+    expect(proposalDiagram(steps, t)).toBeNull();
   });
 });

@@ -16,7 +16,7 @@ import {
   type NodeProps,
   type ReactFlowInstance
 } from "@xyflow/react";
-import { Inbox, PackageCheck } from "lucide-react";
+import { Inbox, PackageCheck, UserRoundCheck } from "lucide-react";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
@@ -50,7 +50,7 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
   const t = useTranslations();
   const input = details?.input ?? data.links?.from;
   const output = details?.output ?? data.links?.to;
-  const title = name || (details ? details.operation : lines[1]) || lines[0];
+  const title = name || (data.links ? lines[1] : details?.operation) || lines[0];
   const expanded = active || detailed;
   const operation = expanded && title !== details?.operation ? details?.operation : undefined;
   return (
@@ -70,7 +70,15 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
                 <span className="text-ax-text-secondary block truncate text-sm">{operation}</span>
               </div>
             ) : (
-              <strong className="line-clamp-2 min-w-0 break-words">{title}</strong>
+              <strong className="line-clamp-2 min-w-0 text-balance break-words hyphens-auto [hyphenate-limit-chars:12_4_4]">
+                {title}
+              </strong>
+            )}
+            {details?.review && (
+              <span className="text-ax-text-secondary shrink-0" title={details.review}>
+                <UserRoundCheck aria-hidden />
+                <span className="sr-only">{details.review}</span>
+              </span>
             )}
           </div>
           {expanded && (input || output) && (

@@ -1707,6 +1707,28 @@ describe("flow message editing across mode changes", () => {
     ]);
   });
 
+  it("uses the flow tool switch without changing the question or enabling edits on retry", async () => {
+    renderInApp(<Harness flowDraftEditingAllowed={false} />);
+    ask("Skissa på ett förslag");
+    await screen.findByRole("button", { name: "Försök igen" });
+    fireEvent.click(screen.getByRole("button", { name: /Verktyg: 1 av 1/ }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Flödesskisser" }));
+    fireEvent.click(screen.getByRole("button", { name: /Verktyg: 0 av 1/ }));
+    spies.mode = "answer";
+    fireEvent.click(await screen.findByRole("button", { name: "Försök igen" }));
+    await waitFor(() => expect(spies.sent).toHaveLength(2));
+    expect(spies.sent).toMatchObject([
+      {
+        text: "Skissa på ett förslag",
+        body: { flow_sketch_enabled: true, flow_draft_editing_allowed: false }
+      },
+      {
+        text: "Skissa på ett förslag",
+        body: { flow_sketch_enabled: false, flow_draft_editing_allowed: false }
+      }
+    ]);
+  });
+
   it.each(["message", "card"])("keeps an Ask %s in Ask when retried in Edit", async (source) => {
     const initialMessages = source === "card" ? askedForRecipient : undefined;
     const view = renderInApp(

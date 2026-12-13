@@ -66,6 +66,47 @@ function McpHarness({
 }
 
 describe("ChatTools", () => {
+  it("offers a read-only sketch without an unrelated approval switch", async () => {
+    renderInChat(
+      <ChatTools
+        flowSketch={{ enabled: true, onChange: vi.fn() }}
+        autoAcceptTools
+        onAutoAcceptToolsChange={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Verktyg: 1 av 1 aktiva" }));
+    const panel = await screen.findByRole("dialog", { name: "Verktyg" });
+    expect(within(panel).getAllByRole("switch")).toHaveLength(1);
+    expect(
+      within(panel).getByRole("switch", { name: "Flödesskisser", checked: true })
+    ).toBeTruthy();
+  });
+
+  it("counts sketching with the functions and includes it in both bulk actions", async () => {
+    const setSketch = vi.fn();
+    const setCapabilities = vi.fn();
+    renderInChat(
+      <ChatTools
+        flowSketch={{ enabled: false, onChange: setSketch }}
+        capabilities={[{ purpose: "charts", available: true, reason: null }]}
+        autoAcceptTools
+        onDisabledCapabilitiesChange={setCapabilities}
+        onAutoAcceptToolsChange={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Verktyg: 1 av 2 aktiva" }));
+    const panel = await screen.findByRole("dialog", { name: "Verktyg" });
+    const functions = within(panel).getByRole("list", { name: "Funktioner" });
+    expect(within(functions).getByRole("switch", { name: "Flödesskisser" })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Alla på" }));
+    expect(setSketch).toHaveBeenLastCalledWith(true);
+    expect(setCapabilities).toHaveBeenLastCalledWith(new Set());
+    fireEvent.click(within(panel).getByRole("button", { name: "Alla av" }));
+    expect(setSketch).toHaveBeenLastCalledWith(false);
+    expect(setCapabilities).toHaveBeenLastCalledWith(new Set(["charts"]));
+    await expectNoAxeViolations(panel);
+  });
+
   it("switches servers and tool approval from the tools popover", async () => {
     const onDisabled = vi.fn();
     renderInChat(<McpHarness onDisabled={onDisabled} />);

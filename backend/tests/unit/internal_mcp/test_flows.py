@@ -2479,6 +2479,74 @@ def test_every_tool_that_needs_edit_mode_is_withheld_while_the_chat_asks():
     assert needs_edit == flows.EDIT_MODE_TOOLS
 
 
+@pytest.mark.parametrize(
+    "purpose",
+    [
+        "Läs bilagor (PDF) och PDF:en.",
+        "Gör ett kort internt protokollsutkast på svenska av inklistrade mötesanteckningar; "
+        "lämna resultatet som text i Eneo.",
+        "Granska bilagorna – t.ex. förslaget ”Fritid” och PDF:en.",
+    ],
+)
+async def test_sketch_is_an_opt_in_read_with_a_compact_receipt(monkeypatch, purpose):
+    _reading_chat(monkeypatch)
+    steps = [
+        {
+            "name": "Läs ansökan",
+            "sources": [0],
+            "purpose": purpose,
+        },
+        {
+            "name": "Föreslå svar",
+            "sources": [1],
+            "purpose": "Skriv svar.",
+            "review": True,
+        },
+    ]
+    result = await flows.sketch_flow(None, steps)
+    assert not result.isError
+    assert result.structuredContent == {"steps": steps}
+    assert "ansökan" not in result.content[0].text
+    off = await flows.build_flows_mcp_server(token="t", tenant_id=uuid4())
+    assert "sketch_flow" not in {tool.name for tool in off.tools}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "Läs"},
+        {"sources": [2]},
+        {"sources": [-1]},
+        {"sources": [1, 1]},
+        {"sources": [True]},
+        {"sources": []},
+        {"endpoint": "private-value"},
+        {"purpose": "X" * 121},
+        {"name": "https://private-value"},
+        {"name": "Step-by-step check"},
+        {"name": "Läs s12"},
+        {"name": "Lä\u034fs"},
+        {"purpose": "Läs https://private-value"},
+        {"purpose": "Läs\u034f nu."},
+        {"purpose": "Läs **underlaget**."},
+        {"purpose": "Läs s12."},
+        {"review": "yes"},
+    ],
+)
+async def test_invalid_sketch_is_refused_without_echoing_arguments(monkeypatch, change):
+    _reading_chat(monkeypatch)
+    result = await flows.sketch_flow(
+        None,
+        [
+            {"name": "Läs", "sources": [0], "purpose": "Underlag."},
+            {"name": "Granska", "sources": [1], "purpose": "private-value", **change},
+        ],
+    )
+    assert result.isError
+    assert "private-value" not in result.content[0].text
+    assert not result.structuredContent
+
+
 async def test_a_turn_in_ask_mode_gets_no_tool_that_changes_the_flow():
     asking = await flows.build_flows_mcp_server(
         token="t", tenant_id=uuid4(), editing=False
@@ -3789,6 +3857,7 @@ def test_a_refusal_that_names_no_unsupported_key_gets_no_shape_hint():
 
 _ACTING_TOOLS = {"run_flow", "retry_run", "cancel_run", "review_run", "publish_flow"}
 _READING_TOOLS = {
+    "sketch_flow",
     "read_flow",
     "read_step_assistant",
     "read_step_kinds",

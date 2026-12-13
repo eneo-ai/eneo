@@ -6,13 +6,19 @@ import { AtSign } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useCallback, useMemo, useState } from "react";
 import type { ChatReferences, ComposerInsert } from "@/features/chat/chat-references";
+import type { EneoUIMessage } from "@/lib/chat/types";
 import type { FlowPublic } from "../editor/step-types";
 import { SketchOutline } from "../flow-diagram-dialog";
-import { flowSketch } from "../flow-sketch";
+import { flowSketch, proposalDiagram } from "../flow-sketch";
+import {
+  messageToolCalls,
+  type ToolCallRecord
+} from "@/features/chat/side-panel/message-tool-calls";
+import { isFlowsToolCall } from "./flows-tool-call";
 import { stepLabel } from "../flow-labels";
 import { referenceComponents, referenceRemarkPlugins } from "./answer-references";
 import { ReferencePill, ReferencePillButton, referenceLabel } from "./reference-pill";
-import { SketchInstructions } from "./sketch-request";
+import { SketchInstructions, hasSketchRequest } from "./sketch-request";
 import { referencePlainText } from "./reference-text";
 import {
   RUN_CHOICES,
@@ -26,6 +32,24 @@ import {
 
 type Flow = Pick<FlowPublic, "steps" | "metadata_json">;
 type ChoiceItem = SearchableItem<{ choice: ReferenceChoice; group: string }>;
+
+function askedForSketch(message?: EneoUIMessage) {
+  return (
+    message?.role === "user" &&
+    message.parts.some((part) => part.type === "text" && hasSketchRequest(part.text))
+  );
+}
+
+function isSketchResult(call: ToolCallRecord) {
+  return (
+    call.toolName === "sketch_flow" &&
+    call.isInternal === true &&
+    isFlowsToolCall(call) &&
+    call.state === "output-available" &&
+    call.resultStatus === "succeeded" &&
+    call.approved !== false
+  );
+}
 
 function toReference(choice: ReferenceChoice, flow: Flow): Reference {
   if (choice.kind === "step") {
@@ -64,12 +88,14 @@ function ReferenceRow({ choice, flow }: { choice: ReferenceChoice; flow: Flow })
  */
 export function useFlowChatReferences(
   flow: Flow,
+  history: EneoUIMessage[],
   allowSketchQuestions = false
 ): {
   /** For the ChatView. */
   references: ChatReferences;
   /** For FlowReferences around it: the composer on screen, or null. */
   composer: ComposerInsert | null;
+  sketchCardFor: (call: ToolCallRecord) => React.ReactNode;
 } {
   const t = useTranslations();
 
@@ -126,6 +152,20 @@ export function useFlowChatReferences(
     [items, flow, t]
   );
 
+  // The old button included an instruction only in the first question.
+  // Keep the following saved revisions until the chat moves to the tool.
+  const legacyAnswers = useMemo(() => {
+    const ids = new Set<string>();
+    let requested = false;
+    for (const message of history) {
+      if (askedForSketch(message)) requested = true;
+      if (message.role !== "assistant" || !requested) continue;
+      if (messageToolCalls(message).some(isSketchResult)) requested = false;
+      else ids.add(message.id);
+    }
+    return ids;
+  }, [history]);
+
   const request = t("flows_chat_sketch_request");
   const tokens = useCallback(
     (text: string): ChatComposerToken[] => {
@@ -158,6 +198,29 @@ export function useFlowChatReferences(
 
   // The chat's composer, for the reference card's "Infoga i meddelandet".
   const [composer, setComposer] = useState<ComposerInsert | null>(null);
+  // A proposal's numbers do not refer to saved steps. A follow-up only
+  // inserts editable text, without sending it or enabling edits.
+  const ask = useMemo(
+    () =>
+      allowSketchQuestions && composer
+        ? (text: string) => {
+            composer.startLineAtEnd();
+            composer.insertText(text);
+          }
+        : undefined,
+    [allowSketchQuestions, composer]
+  );
+
+  function sketchCardFor(call: ToolCallRecord) {
+    if (!isSketchResult(call)) return null;
+    const diagram = proposalDiagram(call.structuredContent?.steps, t);
+    return diagram ? (
+      <SketchOutline diagram={diagram} ask={ask} />
+    ) : (
+      <Text>{t("flows_chat_sketch_unavailable")}</Text>
+    );
+  }
+
   const references = useMemo<ChatReferences>(
     () => ({
       triggers,
@@ -166,18 +229,12 @@ export function useFlowChatReferences(
         referencePlainText(text.replaceAll(request, t("flows_chat_sketch_label")), flow, t),
       remarkPlugins: referenceRemarkPlugins,
       components: referenceComponents,
-      answerPreview: (text) => {
+      answerPreview: (text, answer, previous) => {
+        // A restored draft can still send the old instruction. Prefer a tool card if present.
+        if (!legacyAnswers.has(answer.id) && !askedForSketch(previous)) return null;
+        if (messageToolCalls(answer).some(isSketchResult)) return null;
         const sketch = flowSketch(text, t);
         if (!sketch) return null;
-        // A numbered proposal is not the saved step list. Insert plain text,
-        // never a persisted step reference, and leave sending to the user.
-        const ask =
-          allowSketchQuestions && composer
-            ? (text: string) => {
-                composer.startLineAtEnd();
-                composer.insertText(text);
-              }
-            : undefined;
         return {
           before: sketch.before,
           content: <SketchOutline diagram={sketch.diagram} ask={ask} />
@@ -186,7 +243,7 @@ export function useFlowChatReferences(
       headerActions,
       onComposer: setComposer
     }),
-    [triggers, tokens, headerActions, flow, t, allowSketchQuestions, composer, request]
+    [triggers, tokens, headerActions, flow, t, ask, request, legacyAnswers]
   );
-  return { references, composer };
+  return { references, composer, sketchCardFor };
 }

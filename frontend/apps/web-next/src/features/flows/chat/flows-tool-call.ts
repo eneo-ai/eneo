@@ -14,7 +14,7 @@ export function shouldRefreshFlowAfterTool(
   call: ToolCallRecord,
   flow: Pick<FlowPublic, "id" | "draft_revision">
 ): boolean {
-  if (!isFlowsToolCall(call)) return false;
+  if (!isFlowsToolCall(call) || call.toolName === "sketch_flow") return false;
   // Skip only a confirmed read of this exact draft. Writes, errors and
   // missing or different revisions still need an immediate refresh.
   const currentRead =

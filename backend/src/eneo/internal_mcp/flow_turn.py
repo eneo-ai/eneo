@@ -1,6 +1,6 @@
-"""Draft edits after reading historical evidence in one assistant turn."""
+"""Keep flow proposals and historical evidence scoped to one assistant turn."""
 
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 EDIT_MODE_TOOLS = frozenset(
@@ -38,6 +38,34 @@ class FlowTurn:
         self._next_offsets: dict[str, int] = {}
         self._missing_step = False
         self._removed: set[str] = set()
+        self._intent: Literal["open", "acting", "proposing", "sketch_requested"] = (
+            "open"
+        )
+
+    def prefer_sketch(self) -> None:
+        """Reserve a proposal before any parallel flow calls can start."""
+        if self._intent == "open":
+            self._intent = "proposing"
+
+    def begin_call(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        if tool == "sketch_flow":
+            if self._intent == "acting":
+                return (
+                    "An action was already attempted. Offer a sketch in a new message."
+                )
+            if self._intent == "sketch_requested":
+                return "Only one proposal per message. Do not retry."
+            self._intent = "sketch_requested"
+        elif not tool.startswith("read_"):
+            if self._intent in ("proposing", "sketch_requested"):
+                return (
+                    "This message is for a sketch only. Wait for a new request to act."
+                )
+            refusal = self.refusal(tool, arguments)
+            if refusal:
+                return refusal
+            self._intent = "acting"
+        return None
 
     def begin_read(self, arguments: dict[str, Any]) -> None:
         run = _uuid(arguments.get("run_id"))
@@ -52,6 +80,8 @@ class FlowTurn:
         self, tool: str, arguments: dict[str, Any], result: dict[str, Any]
     ) -> None:
         if result.get("is_error"):
+            if tool == "sketch_flow":
+                self._intent = "proposing"
             return
         raw = result.get("structured_content")
         if not isinstance(raw, dict):

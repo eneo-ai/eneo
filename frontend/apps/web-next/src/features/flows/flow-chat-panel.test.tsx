@@ -72,7 +72,9 @@ vi.mock("@/features/chat/chat-view", () => ({
     partner?: { description?: string; personalSpace?: boolean };
   }) => (
     <div>
-      {draft.answer && references.answerPreview?.(draft.answer)?.content}
+      {draft.answer &&
+        references.answerPreview?.(draft.answer, { id: "old-answer", role: "assistant", parts: [] })
+          ?.content}
       <MockComposer onComposer={references.onComposer} />
       <button type="button" onClick={() => draft.queue(recheckSend)}>
         Queue
@@ -125,7 +127,19 @@ function openChat(editing: boolean, modelId?: string) {
   api.GET.mockImplementation(async (path: string) =>
     path === "/api/v1/assistants/{id}/"
       ? ok({ id: "assistant-chat", name: "Medborgarbrev", mcp_servers: [] })
-      : ok({ id: "session-1", name: "", messages: [] })
+      : ok({
+          id: "session-1",
+          name: "",
+          messages: draft.answer
+            ? [
+                {
+                  id: "old-answer",
+                  question: messages.flows_chat_sketch_request,
+                  answer: draft.answer
+                }
+              ]
+            : []
+        })
   );
 }
 
@@ -370,27 +384,10 @@ describe("FlowChatPanel when the chat cannot open", () => {
 });
 
 describe("FlowChatPanel sketch request", () => {
-  it("only prepares a question in Ask, leaving the session and mode alone", async () => {
-    openChat(false);
-    renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: "Skiss" }));
-    expect(draft.token).toHaveBeenCalledWith(
-      expect.objectContaining({ value: messages.flows_chat_sketch_request })
-    );
-    expect(api.PATCH).not.toHaveBeenCalled();
-    expect(api.POST).toHaveBeenCalledTimes(1);
-  });
-
-  it("can dismiss the sketch prompt without changing mode or inserting a request", async () => {
+  it("still protects a queued legacy sketch request across languages", async () => {
     openChat(true);
     const { queryClient } = renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: "Skiss" }));
-    expect(await screen.findByRole("button", { name: "Byt till Fråga" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
-    expect(screen.queryByRole("button", { name: "Byt till Fråga" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Läge: Redigera" })).toBeTruthy();
-    expect(draft.token).not.toHaveBeenCalled();
-    expect(api.PATCH).not.toHaveBeenCalled();
+    await screen.findByRole("button", { name: "Läge: Redigera" });
     fireEvent.click(screen.getByRole("button", { name: "Queue" }));
     queryClient.setQueryData(flowKeys.flow("flow-1"), makeFlow());
     expect(draft.queue.mock.calls[0]![0]("My draft " + english.flows_chat_sketch_request)).toBe(
@@ -402,7 +399,7 @@ describe("FlowChatPanel sketch request", () => {
   });
 
   it.each([messages, english])(
-    "blocks duplicates and switching to Edit across locales (%#)",
+    "guards a restored sketch when switching to Edit across locales (%#)",
     async (catalog) => {
       openChat(false);
       draft.text = "Beskriv beslutet.\n" + catalog.flows_chat_sketch_request;
