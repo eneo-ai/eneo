@@ -468,8 +468,11 @@ def json_mode_cache_key(assistant: RuntimeAssistantProtocol) -> str:
 @dataclass(frozen=True, slots=True)
 class JsonResponseFormatPlan:
     response_format: dict[str, object] | None
-    fallback_call_possible: bool
     strip_stored_response_format: bool
+
+    @property
+    def fallback_call_possible(self) -> bool:
+        return self.response_format is not None
 
 
 def resolve_json_response_format_plan(
@@ -486,11 +489,11 @@ def resolve_json_response_format_plan(
         # existing no-fallback behavior.
         return JsonResponseFormatPlan(
             response_format=None,
-            fallback_call_possible=False,
             strip_stored_response_format=False,
         )
 
     cache_key = json_mode_cache_key(assistant)
+    schema_rejected = cache_key in state.json_schema_rejected_models
     cached_support = state.json_mode_supported.get(cache_key)
     if cached_support is None:
         detected_support = detect_native_json_output_support(assistant)
@@ -505,7 +508,7 @@ def resolve_json_response_format_plan(
             step.output_contract is not None
             and model_route
             and completion_model
-            and cache_key not in state.json_schema_rejected_models
+            and not schema_rejected
         ):
             response_format = schema_response_format(
                 litellm_model=model_route,
@@ -527,12 +530,17 @@ def resolve_json_response_format_plan(
         strip_stored = cached_support is False or mode == "json_object"
         if not strip_stored and mode == "json_schema":
             saved = stored_format.get("json_schema")
-            strip_stored = not isinstance(saved, dict) or json_values_differ(
-                cast(dict[str, object], saved).get("schema"), step.output_contract
+            strip_stored = (
+                schema_rejected
+                or not isinstance(saved, dict)
+                or json_values_differ(
+                    cast(dict[str, object], saved).get("schema"), step.output_contract
+                )
             )
+            if not strip_stored:
+                response_format = stored_format
     return JsonResponseFormatPlan(
         response_format=response_format,
-        fallback_call_possible=response_format is not None,
         strip_stored_response_format=strip_stored,
     )
 

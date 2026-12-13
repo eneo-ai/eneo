@@ -441,6 +441,56 @@ async def test_preview_reuses_measured_fallback_after_capability_rejection(
 
 
 @pytest.mark.asyncio
+async def test_rejected_saved_list_schema_falls_back_once_per_run(preflight_dispatch):
+    h = preflight_dispatch
+    schema = {"type": "array", "items": {"type": "string"}}
+    h.step = _step(output_type="json", output_contract=schema)
+    h.prepared.effective_prompt = _prompt_for_output_format(
+        output_type="json", output_contract=schema, prompt="Explain."
+    )
+    h.assistant.completion_model_kwargs = ModelKwargs(
+        response_format={
+            "type": "json_schema",
+            "json_schema": {"name": "list", "schema": schema},
+        }
+    )
+    response = h.transport.return_value
+    response.choices[0].message.content = '["A"]'
+    h.transport.side_effect = [
+        ProviderCapabilityRejectedException(
+            "Response format unsupported",
+            capability="response_format",
+            retry_without_capability_safe=True,
+            code="provider_capability_rejected",
+        ),
+        response,
+    ]
+
+    await complete_step_execution(
+        step=h.step, run=_run(), state=h.state, prepared=h.prepared, deps=h.deps
+    )
+    first, fallback = h.transport.await_args_list
+    assert first.kwargs["response_format"]["type"] == "json_schema"
+    assert fallback.kwargs.get("response_format") is None
+    assert "Follow this JSON Schema" in json.dumps(fallback.kwargs["messages"])
+    following = build_prepared_completion_call(
+        step=_step(step_order=2, output_type="json", output_contract=schema),
+        state=h.state,
+        prepared=h.prepared,
+    )
+    assert following.preferred_model_kwargs.response_format is None
+    assert following.effective_prompt == h.prepared.effective_prompt
+    later_object = resolve_json_response_format_plan(
+        step=_step(
+            step_order=3, output_type="json", output_contract={"type": "object"}
+        ),
+        state=h.state,
+        assistant=h.assistant,
+    )
+    assert later_object.response_format == {"type": "json_object"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("elapsed", [3590, 3601])
 @pytest.mark.parametrize("capability_retry", [False, True])
 async def test_dispatch_refreshes_expiring_references_and_remeasures(
@@ -3937,9 +3987,17 @@ def test_array_contract_drops_incompatible_stored_formats(monkeypatch, stored):
 
 
 @pytest.mark.parametrize(
-    "support, strip", [(None, False), (True, False), (False, True)]
+    "support, rejected, strip",
+    [
+        (None, False, False),
+        (True, False, False),
+        (False, False, True),
+        (True, True, True),
+    ],
 )
-def test_matching_saved_schema_survives_unless_unsupported(monkeypatch, support, strip):
+def test_matching_saved_schema_survives_unless_unsupported(
+    monkeypatch, support, rejected, strip
+):
     monkeypatch.setattr(
         "eneo.flows.runtime.step_execution_runtime.detect_native_json_output_support",
         lambda assistant: support,
@@ -3953,12 +4011,16 @@ def test_matching_saved_schema_survives_unless_unsupported(monkeypatch, support,
             "json_schema": {"name": "same", "schema": contract},
         },
     )
+    state = _state()
+    if rejected:
+        state.json_schema_rejected_models.add(json_mode_cache_key(assistant))
     plan = resolve_json_response_format_plan(
         step=_step(output_type="json", output_contract=contract),
         assistant=assistant,
-        state=_state(),
+        state=state,
     )
-    assert plan.response_format is None
+    expected = None if strip else assistant.completion_model_kwargs.response_format
+    assert plan.response_format == expected
     assert plan.strip_stored_response_format is strip
 
 

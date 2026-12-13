@@ -25,6 +25,23 @@ def _compact_page(text: str):
     return page
 
 
+@pytest.mark.parametrize("cap", [160, 161])
+def test_read_refuses_a_page_too_small_to_advance(monkeypatch, cap):
+    monkeypatch.setattr(flows, "default_page_cap", lambda: cap)
+
+    with pytest.raises(BadRequestException, match="output limit"):
+        flows.page_result(
+            {"name": "A" * 200}, flow_id=uuid4(), revision=1, bind_pages=True
+        )
+
+
+def test_small_page_keeps_the_receipt_of_a_started_run(monkeypatch):
+    monkeypatch.setattr(flows, "default_page_cap", lambda: 100)
+    flow_id, run_id = uuid4(), str(uuid4())
+    receipt = flows._runtime_result({"id": run_id}, flow_id=flow_id)
+    assert receipt.structuredContent == {"flow_id": str(flow_id), "run_id": run_id}
+
+
 def test_large_read_has_explicit_continuation_and_no_false_complete_claim(monkeypatch):
     monkeypatch.setattr(flows, "default_page_cap", lambda: 1600)
     value = {"prompt": "Översätt: " + '😀"\n' * 4000}

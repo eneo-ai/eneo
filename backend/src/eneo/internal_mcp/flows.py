@@ -265,6 +265,10 @@ def page_result(
         end = offset + (end - offset) // 2
         page.update(content=serialized[offset:end], next_offset=end)
         text = _page_json(page)
+    if bind_pages and (len(text) > cap or page["next_offset"] == offset):
+        raise BadRequestException(
+            "The tool output limit is too small to return a page."
+        )
     return CallToolResult(
         content=[TextContent(type="text", text=text)],
         structuredContent={"flow_id": str(flow_id), "draft_revision": revision},
