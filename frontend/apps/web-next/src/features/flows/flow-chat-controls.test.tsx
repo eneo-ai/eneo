@@ -133,8 +133,28 @@ describe("FlowChatSettings", () => {
 
     await openSettings();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("Gäller bara den här chatten.")).toBeTruthy();
+    expect(screen.getByText("Modellinställningarna gäller bara den här chatten.")).toBeTruthy();
     await expectNoAxeViolations(document.body);
+  });
+
+  it("shares the token meter preference with ordinary chats without a server write", async () => {
+    const key = "contextUsageBarPinned";
+    window.localStorage.setItem(key, "true");
+    try {
+      renderControls();
+      const dialog = await openSettings();
+      const name = "Fäst tokenmätaren i alla chattar";
+      const toggle = within(dialog).getByRole("switch", { name, checked: true });
+      expect(within(dialog).getByText(/Gäller i den här webbläsaren/)).toBeTruthy();
+      fireEvent.click(toggle);
+      expect(window.localStorage.getItem(key)).toBe("false");
+      fireEvent.click(within(dialog).getByRole("switch", { name, checked: false }));
+      expect(window.localStorage.getItem(key)).toBe("true");
+      expect(api.PATCH).not.toHaveBeenCalled();
+      expect(api.POST).not.toHaveBeenCalled();
+    } finally {
+      window.localStorage.removeItem(key);
+    }
   });
 
   it("lists the space's models that use tools, with the default first and marked", async () => {

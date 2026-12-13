@@ -18,6 +18,18 @@ The chat's context counter uses compact numbers: `250k` means 250,000 tokens and
 breakdown. The `≈` marker indicates an estimate; rounding the displayed numbers
 does not change context-limit warnings or the underlying token counts.
 
+In the new web app, open **Chat settings** in the flow assistant to
+pin the meter for all chats in this browser. The meter estimates how
+much space the next model call will use. Open it for the breakdown and,
+when available, the token total across the conversation. One reply can
+involve several calls.
+
+If the estimate leaves out file contents, the meter shows how many files
+are affected. Reading them later can use more tokens. An uploaded file
+does not mean the assistant has read every page. Ask which sources and
+sections it used. If a message exceeds the available space, shorten it,
+remove attachments or start a new conversation.
+
 ## Accurate Counting With Major Providers
 
 When using hosted providers such as OpenAI, Anthropic, or Azure, Eneo receives the actual token counts directly from the provider's API response. This is the most accurate method because:

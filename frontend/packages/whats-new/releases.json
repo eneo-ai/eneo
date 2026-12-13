@@ -189,6 +189,19 @@
           }
         },
         {
+          "id": "chat-token-estimate-files",
+          "type": "improved",
+          "area": "chat",
+          "title": {
+            "en": "See what the token estimate includes",
+            "sv": "Se vad tokenmätaren räknar med"
+          },
+          "body": {
+            "en": "In the new web app, the meter shows how many files have contents missing from the estimate. Open it to see token usage for the conversation. You can pin the meter for all chats from the flow assistant’s settings.",
+            "sv": "I den nya webbappen visar mätaren hur många filers innehåll som saknas i uppskattningen. Öppna den för att se chattens tokenåtgång. I flödesassistentens inställningar kan du fästa mätaren i alla chattar."
+          }
+        },
+        {
           "id": "flow-chat-saved-changes",
           "type": "improved",
           "area": "spaces",

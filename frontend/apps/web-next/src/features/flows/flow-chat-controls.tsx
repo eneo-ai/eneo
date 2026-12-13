@@ -1,6 +1,7 @@
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Popover } from "@astryxdesign/core/Popover";
+import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessageSquarePlus, SlidersHorizontal, Sparkles } from "lucide-react";
@@ -11,6 +12,7 @@ import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog"
 import { useAppContext } from "@/components/providers/app-context";
 import type { Schema } from "@/lib/api/models";
 import { modelDisplayName } from "@/lib/models/model-display-name";
+import { setContextUsagePinned, useContextUsagePinned } from "@/features/chat/context-usage-bar";
 import {
   effectiveReasoningEffort,
   reasoningEffortLabel,
@@ -122,6 +124,7 @@ function FlowChatSettingsFields({
   const announce = useAnnounce();
   const { space } = useSpace();
   const { tenant } = useAppContext();
+  const contextUsagePinned = useContextUsagePinned();
   const saveChat = useSaveChat(chat);
   const models = flowChatModels(space.completion_models);
   const effectiveId = flowChatModelId(chat, models);
@@ -195,6 +198,12 @@ function FlowChatSettingsFields({
           }
         />
       ) : null}
+      <Switch
+        label={t("flows_chat_pin_meter")}
+        description={t("flows_chat_pin_meter_hint")}
+        value={contextUsagePinned}
+        onChange={setContextUsagePinned}
+      />
     </div>
   );
 }

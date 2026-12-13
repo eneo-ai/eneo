@@ -125,6 +125,7 @@ export function deriveContextUsage({
     lockedOutputTokens,
     pendingTextTokens,
     pendingFileTokens,
+    excludedFileCount: preflight?.excluded_file_count ?? 0,
     assistantPromptTokens,
     assistantAttachmentTokens,
     skillContextTokens,

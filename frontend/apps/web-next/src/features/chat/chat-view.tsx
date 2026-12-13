@@ -1316,6 +1316,7 @@ function ConversationView({
       <ContextUsageBar
         usage={usage}
         pending={preflightPending}
+        fileEstimateMissing={attachments.fileIds.length > 0 && !preflight}
         modelName={partner.completionModel?.name}
         cumulativeTokens={cumulative.tokens}
         turnCount={cumulative.turns}

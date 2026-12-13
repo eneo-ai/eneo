@@ -573,7 +573,7 @@ describe("ChatView with a question to answer", () => {
       const attachments = await screen.findByRole("list", { name: "1 bilaga bifogad" });
       await waitFor(() => expect(within(attachments).queryByText("Laddar upp…")).toBeNull());
       if (mode === "fail") {
-        await screen.findByText(/Estimatet överskrider/);
+        await screen.findByText(/beräknas ta mer plats än modellen har kvar/);
         fireEvent.change(screen.getByRole("textbox", { name: "Eget svar eller tillägg" }), {
           target: { value: "Ett tillägg" }
         });

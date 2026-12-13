@@ -23,6 +23,7 @@ function usage(usedTokens: number, overrides: Partial<ContextUsage> = {}): Conte
     lockedOutputTokens: 0,
     pendingTextTokens: Math.min(200, usedTokens),
     pendingFileTokens: 0,
+    excludedFileCount: 0,
     assistantPromptTokens: 0,
     assistantAttachmentTokens: 0,
     skillContextTokens: 0,
@@ -76,6 +77,42 @@ describe("ContextUsageBar", () => {
     expect(screen.getByRole("button", { name: /^Kontextanvändning:/ }).textContent).toMatch(
       /800 \/ 10.000/
     );
+  });
+
+  it("explains excluded file contents even below the threshold with zero file tokens", async () => {
+    renderMeter(usage(0, { excludedFileCount: 20 }));
+    const trigger = screen.getByRole("button", { name: /20 filer ej medräknade/ });
+    fireEvent.click(trigger);
+    const details = await screen.findByRole("dialog", { name: "Beräknad kontextanvändning" });
+    expect(within(details).getByText(/Innehållet i 20 filer ingår inte/)).toBeTruthy();
+    expect(within(details).queryByText("Dölj mätaren")).toBeNull();
+    expect(within(details).getByText("Konversationens tokenåtgång")).toBeTruthy();
+  });
+
+  it("keeps the file popover and focus while recalculating and after failure", async () => {
+    const { rerender } = renderMeter(usage(1_000, { excludedFileCount: 20 }));
+    const trigger = screen.getByRole("button", { name: /20 filer ej medräknade/ });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Stäng" });
+    close.focus();
+    for (const pending of [true, false]) {
+      rerender(
+        <ContextUsageBar
+          usage={usage(800)}
+          pending={pending}
+          fileEstimateMissing
+          cumulativeTokens={9_000}
+          turnCount={2}
+        />
+      );
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(document.activeElement).toBe(close);
+      expect(meter()).toBe(trigger);
+      expect(trigger.textContent).toContain(pending ? "Beräknar" : "saknas");
+      expect(trigger.textContent).not.toContain("%");
+      expect(within(dialog).queryByText(/Innehållet i 20 filer/)).toBeNull();
+    }
   });
 
   it("renders nothing while the window has room", () => {
