@@ -77,7 +77,8 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
       })
     : diagram.description;
   const clear = () => {
-    if (partial) return;
+    // Both views require a selection. Fitting the camera must not switch steps.
+    if (partial || detailed) return;
     setSelected(null);
     setReplay(0);
     announce(diagram.description);
