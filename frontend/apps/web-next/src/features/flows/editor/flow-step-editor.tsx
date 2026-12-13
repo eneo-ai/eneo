@@ -431,7 +431,7 @@ function StepEditorSession({
   // Files uploaded in this edit go again when it ends without saving them.
   const uploads = useEditorUploads(propFlow, latestStep?.assistant_id ?? "");
   const assistantQuery = useQuery({
-    ...flowAssistantQueryOptions(latest.id, latestStep?.assistant_id ?? ""),
+    ...flowAssistantQueryOptions(latest.id, latestStep?.assistant_id ?? "", latest.draft_revision),
     enabled: latestStep !== null,
     // The form edits what is saved now, not what the step list read earlier.
     refetchOnMount: "always"
@@ -541,7 +541,7 @@ function StepEditorSession({
       });
       const updated = await updateFlowEditor(current.flow.id, update);
       if (update.assistants?.length) {
-        await refreshFlowAssistant(queryClient, current.flow.id, current.assistantId);
+        await refreshFlowAssistant(queryClient, updated, current.assistantId);
       }
       return updated;
     },
@@ -607,7 +607,7 @@ function StepEditorSession({
     mutationFn: async () => {
       const fresh = await getFlow(latest.id);
       const step = findStep(fresh, stepId);
-      if (step) await refreshFlowAssistant(queryClient, fresh.id, step.assistant_id);
+      if (step) await refreshFlowAssistant(queryClient, fresh, step.assistant_id);
       return fresh;
     },
     onSuccess: (fresh) => {
@@ -1068,7 +1068,7 @@ function StepEditorSession({
                   size="sm"
                   onClick={() => {
                     setPinned(latest);
-                    void refreshFlowAssistant(queryClient, latest.id, session.assistantId);
+                    void refreshFlowAssistant(queryClient, latest, session.assistantId);
                   }}
                 />
               }

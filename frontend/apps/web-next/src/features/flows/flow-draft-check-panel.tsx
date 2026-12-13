@@ -190,10 +190,10 @@ function cachedFacts(
 ): DraftFacts {
   const assistants = new Map<string, FlowAssistant>();
   for (const step of flow.steps) {
-    const data = queryClient.getQueryData<FlowAssistant>(
-      flowAssistantQueryOptions(flow.id, step.assistant_id).queryKey
+    const data = queryClient.getQueryData(
+      flowAssistantQueryOptions(flow.id, step.assistant_id, flow.draft_revision).queryKey
     );
-    if (data) assistants.set(data.id, data);
+    if (data?.readForRevision === flow.draft_revision) assistants.set(data.id, data);
   }
   return {
     assistants,
@@ -330,7 +330,9 @@ export function FlowDraftCheck({
   const headingRef = pageHeadingRef ?? ownHeadingRef;
   const modelSteps = flow.steps.filter((step) => stepUsesModel(step) && step.assistant_id);
   const assistants = useQueries({
-    queries: modelSteps.map((step) => flowAssistantQueryOptions(flow.id, step.assistant_id))
+    queries: modelSteps.map((step) =>
+      flowAssistantQueryOptions(flow.id, step.assistant_id, flow.draft_revision)
+    )
   });
   const hasTools = flow.steps.some((step) => step.input_source === "tool");
   const toolOptions = useQuery({ ...toolOptionsQueryOptions(flow.id), enabled: hasTools });
@@ -366,18 +368,25 @@ export function FlowDraftCheck({
   };
 
   const pending =
-    assistants.some((query) => query.isPending) ||
+    assistants.some(
+      (query) =>
+        query.isPending || (query.isFetching && query.data?.readForRevision !== flow.draft_revision)
+    ) ||
     (hasTools && toolOptions.isPending) ||
     (flow.steps.length > 0 && preview.isPending);
   const unchecked =
-    assistants.some((query) => query.isError) ||
+    assistants.some(
+      (query) => query.isError || query.data?.readForRevision !== flow.draft_revision
+    ) ||
     (hasTools && toolOptions.isError) ||
     preview.isError;
 
   const check = checkDraft(flow, {
     assistants: new Map(
       assistants.flatMap((query) =>
-        query.data ? [[query.data.id, query.data] as [string, FlowAssistant]] : []
+        query.data?.readForRevision === flow.draft_revision
+          ? [[query.data.id, query.data] as [string, FlowAssistant]]
+          : []
       )
     ),
     toolOptions: toolOptions.data?.items ?? null,

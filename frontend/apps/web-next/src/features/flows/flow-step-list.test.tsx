@@ -130,14 +130,14 @@ function renderList(
     onAdd: vi.fn()
   };
   // The page's one FlowReferences, so references show as the chat's pills.
-  const ui = (draftRevision: number) => (
+  const ui = (draftRevision: number, allowed = mayEdit) => (
     <FlowReferences flow={makeFlow({ steps: list })} onShowStep={() => true}>
       <FlowStepList
         flowId="flow-1"
         draftRevision={draftRevision}
         steps={list}
         canEdit={canEdit}
-        mayEdit={mayEdit}
+        mayEdit={allowed}
         headingRef={createRef()}
         speakerOffer={speakerOffer}
         {...suggestionActions}
@@ -1122,6 +1122,59 @@ describe("FlowStepList", () => {
     expect(screen.queryByRole("button", { name: "Lägg till steg" })).toBeNull();
     // Suggestions are for editors: they are not asked for.
     expect(api.GET).not.toHaveBeenCalledWith("/api/v1/flows/{id}/suggestions/", expect.anything());
+  });
+
+  it("reads a changed draft when editing becomes available on the same screen", async () => {
+    prompts.byAssistant = { "assistant-3": "Läs {{step_2.output.text}}." };
+    const { rerender, ui } = renderList(false, null, {}, true);
+    const third = () => within(screen.getByRole("article", { name: "Steg 3 Granska" }));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    rerender(null);
+    rerender(ui(5, false));
+    expect(promptReads()).toBe(2);
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
+
+    rerender(ui(5, true));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    expect(promptReads()).toBe(4);
+  });
+
+  it("stops showing cached prompt sources when editing access is lost", async () => {
+    prompts.byAssistant = { "assistant-3": "Läs {{step_2.output.text}}." };
+    const { rerender, ui } = renderList(false, null, {}, true);
+    const third = () => within(screen.getByRole("article", { name: "Steg 3 Granska" }));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    rerender(ui(4, false));
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
+    expect(promptReads()).toBe(2);
+  });
+
+  it("does not join an unfinished read from the previous visit", async () => {
+    api.GET.mockImplementationOnce(() => new Promise(() => {}));
+    const { rerender, ui } = renderList(false, null, {}, true);
+    expect(promptReads()).toBe(2);
+    rerender(null);
+    rerender(ui(5));
+    await waitFor(() => expect(promptReads()).toBe(4));
+  });
+
+  it("reuses prompts on return only for the same draft revision", async () => {
+    prompts.byAssistant = { "assistant-3": "Jämför med {{step_2.output.text}}." };
+    const { rerender, ui } = renderList();
+    const third = () => within(screen.getByRole("article", { name: "Steg 3 Granska" }));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    rerender(null);
+    rerender(ui(4));
+    expect(third().getByText("Steg 2: Skriv svar")).toBeTruthy();
+    expect(promptReads()).toBe(2);
+
+    rerender(null);
+    prompts.byAssistant = {};
+    rerender(ui(5));
+    // The old dependency must be gone even before the next answer arrives.
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
+    await waitFor(() => expect(promptReads()).toBe(4));
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
   });
 
   it("reads each AI step's prompt once for an editor, not again on a refocus", async () => {

@@ -365,17 +365,24 @@ function StepCard({
 
 /**
  * The prompts of the flow's AI steps, read through the step assistants as
- * they arrive. Only an editor may read the assistants (`enabled`).
+ * they arrive. Only editors may subscribe, even to cached prompts.
  */
-function useStepPrompts(flowId: string, steps: readonly FlowStep[], enabled: boolean): StepPrompts {
+function useStepPrompts(
+  flowId: string,
+  steps: readonly FlowStep[],
+  enabled: boolean,
+  revision: number
+): StepPrompts {
   const assistants = useQueries({
-    queries: steps
+    queries: (enabled ? steps : [])
       .filter((step) => stepUsesModel(step))
-      .map((step) => ({ ...flowAssistantQueryOptions(flowId, step.assistant_id), enabled }))
+      .map((step) => flowAssistantQueryOptions(flowId, step.assistant_id, revision))
   });
   return new Map(
     assistants.flatMap((query) =>
-      query.data ? [[query.data.id, query.data.prompt?.text ?? ""] as [string, string]] : []
+      query.data?.readForRevision === revision
+        ? [[query.data.id, query.data.prompt?.text ?? ""] as [string, string]]
+        : []
     )
   );
 }
@@ -435,7 +442,7 @@ export function FlowStepList({
   const headingId = useId();
   const [removing, setRemoving] = useState<FlowStep | null>(null);
   const [removePending, setRemovePending] = useState(false);
-  const prompts = useStepPrompts(flowId, steps, mayEdit);
+  const prompts = useStepPrompts(flowId, steps, mayEdit, draftRevision);
   const run = flowDeliverables(steps);
   const suggestions = useQuery({
     ...flowSuggestionsQueryOptions(flowId, draftRevision, measure?.runs ?? 0),

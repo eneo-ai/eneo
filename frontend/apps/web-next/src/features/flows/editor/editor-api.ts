@@ -90,22 +90,34 @@ export function executionLimitsQueryOptions() {
   });
 }
 
-/**
- * A step assistant, read again when the flow's draft revision moves (the
- * flow page invalidates them all): a save can rewrite its prompt, but time
- * alone does not. Not retried: a refusal would only be repeated.
- */
-export function flowAssistantQueryOptions(flowId: string, assistantId: string) {
+// Keep the editor, attachment cleanup and step list on one cached assistant.
+// The stamp is the editor revision at read start, not a server-side snapshot.
+type AssistantRead = FlowAssistant & { readForRevision: number };
+
+async function readAssistant(
+  flowId: string,
+  assistantId: string,
+  revision: number,
+  signal?: AbortSignal
+): Promise<AssistantRead> {
+  const assistant = await unwrapFlow<FlowAssistant>(
+    browserApi.GET("/api/v1/flows/{id}/assistants/{assistant_id}/", {
+      params: { path: { id: flowId, assistant_id: assistantId } },
+      signal
+    })
+  );
+  return { ...assistant, readForRevision: revision };
+}
+
+export function flowAssistantQueryOptions(flowId: string, assistantId: string, revision: number) {
   return queryOptions({
     queryKey: flowEditorKeys.assistant(flowId, assistantId),
-    queryFn: (): Promise<FlowAssistant> =>
-      unwrapFlow(
-        browserApi.GET("/api/v1/flows/{id}/assistants/{assistant_id}/", {
-          params: { path: { id: flowId, assistant_id: assistantId } }
-        })
-      ),
+    queryFn: ({ signal }) => readAssistant(flowId, assistantId, revision, signal),
     retry: false,
-    staleTime: Infinity
+    staleTime: Infinity,
+    // Changes while mounted invalidate these queries in FlowWorkspace. On
+    // return a different revision may already be in the flow cache.
+    refetchOnMount: (query) => (query.state.data?.readForRevision === revision ? true : "always")
   });
 }
 
@@ -234,14 +246,6 @@ export function getFlow(flowId: string): Promise<FlowPublic> {
   return unwrapFlow(browserApi.GET("/api/v1/flows/{id}/", { params: { path: { id: flowId } } }));
 }
 
-export function getFlowAssistant(flowId: string, assistantId: string): Promise<FlowAssistant> {
-  return unwrapFlow(
-    browserApi.GET("/api/v1/flows/{id}/assistants/{assistant_id}/", {
-      params: { path: { id: flowId, assistant_id: assistantId } }
-    })
-  );
-}
-
 /** One editor change: sparse step edits, new steps, the order and the step assistants. */
 export function updateFlowEditor(flowId: string, update: EditorUpdate): Promise<FlowPublic> {
   return unwrapFlow(
@@ -271,10 +275,12 @@ export function testHttp(flowId: string, request: HttpTestRequest): Promise<Http
 /** Puts a freshly read assistant in the cache, so the form shows what was saved. */
 export async function refreshFlowAssistant(
   queryClient: QueryClient,
-  flowId: string,
+  flow: FlowPublic,
   assistantId: string
 ): Promise<FlowAssistant> {
-  const assistant = await getFlowAssistant(flowId, assistantId);
-  queryClient.setQueryData(flowEditorKeys.assistant(flowId, assistantId), assistant);
+  const assistant = await readAssistant(flow.id, assistantId, flow.draft_revision);
+  queryClient.setQueryData<AssistantRead>(flowEditorKeys.assistant(flow.id, assistantId), (old) =>
+    old && old.readForRevision > assistant.readForRevision ? old : assistant
+  );
   return assistant;
 }

@@ -21,7 +21,7 @@ vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
   useAnnounce: () => state.announce
 }));
 
-import { templateInspectionQueryOptions } from "./editor/editor-api";
+import { flowEditorKeys, templateInspectionQueryOptions } from "./editor/editor-api";
 import { FlowDraftCheck } from "./flow-draft-check-panel";
 import { SUGGESTIONS_SUMMARY_ID } from "./flow-suggestions-section";
 import { flowSuggestionsQueryOptions } from "./flow-suggestions";
@@ -69,6 +69,34 @@ const ASSISTANTS = {
 };
 
 describe("FlowDraftCheck", () => {
+  it("never reports a previous revision's blocker during a return visit or failed read", async () => {
+    const flow = makeFlow({ draft_revision: 5 });
+    const queryClient = testQueryClient();
+    queryClient.setQueryData(flowEditorKeys.assistant(flow.id, "assistant-2"), {
+      ...makeAssistant({ id: "assistant-2", completion_model: null }),
+      readForRevision: 4
+    });
+    route(ASSISTANTS);
+    const original = api.GET.getMockImplementation()!;
+    const held = Promise.withResolvers<never>();
+    api.GET.mockImplementation((path, init) =>
+      init.params.path.assistant_id === "assistant-2" ? held.promise : original(path, init)
+    );
+    renderInApp(
+      <FlowDraftCheck
+        flow={flow}
+        transcription={{ models: [], services: [] }}
+        onOpenStep={vi.fn()}
+      />,
+      { queryClient }
+    );
+    await screen.findByText("Kontrollerar utkastet…");
+    expect(screen.queryByText("Välj en AI-modell för steget.")).toBeNull();
+    held.reject(new Error("offline"));
+    await screen.findByText("Allt gick inte att kontrollera. Försök igen.");
+    expect(screen.queryByText("Välj en AI-modell för steget.")).toBeNull();
+  });
+
   it("lists what stops publishing per step and opens the step it is about", async () => {
     route({
       "assistant-1": makeAssistant({ id: "assistant-1" }),
