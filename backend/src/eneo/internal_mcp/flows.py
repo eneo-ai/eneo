@@ -34,6 +34,7 @@ from eneo.flows.domain.step_kinds import (
     step_kind_value_names,
 )
 from eneo.internal_mcp.constants import FLOWS_SERVER_NAME
+from eneo.internal_mcp.flow_turn import EDIT_MODE_TOOLS
 from eneo.internal_mcp.foundation import (
     build_ephemeral_server,
     default_page_cap,
@@ -237,6 +238,7 @@ def page_result(
     revision: int | None = None,
     bind_pages: bool = False,
     continuation: str | None = None,
+    page_metadata: dict[str, Any] | None = None,
 ) -> CallToolResult:
     if offset < 0:
         raise BadRequestException("offset must be non-negative.")
@@ -269,9 +271,12 @@ def page_result(
         raise BadRequestException(
             "The tool output limit is too small to return a page."
         )
+    identity: dict[str, Any] = {"flow_id": str(flow_id), "draft_revision": revision}
+    if page_metadata is not None:
+        identity.update(page_metadata, offset=offset, next_offset=page["next_offset"])
     return CallToolResult(
         content=[TextContent(type="text", text=text)],
-        structuredContent={"flow_id": str(flow_id), "draft_revision": revision},
+        structuredContent=identity,
     )
 
 
@@ -734,8 +739,7 @@ async def _call_runtime(
     ctx: Context, operation: Callable[..., Awaitable[CallToolResult]]
 ) -> CallToolResult:
     from eneo.flows.application.flow_authoring_chat import (
-        FlowAuthoringChatPublic,
-        load_authoring_chat,
+        load_authoring_chat_with_access,
         scoped_request,
     )
 
@@ -746,14 +750,13 @@ async def _call_runtime(
             if scope.session_id is None:
                 raise NotFoundException("Flow authoring chat not found.")
             async with cast(AsyncSession, scope.container.session()).begin():
-                chat = await load_authoring_chat(
+                chat, access = await load_authoring_chat_with_access(
                     scope.container,
                     session_id=scope.session_id,
                     assistant_id=scope.assistant_id,
                 )
-                binding = FlowAuthoringChatPublic.model_validate(chat)
                 request = scoped_request(chat.space_id)
-            return await operation(scope.container, binding, request)
+            return await operation(scope.container, access.flow, request)
     except (
         BadRequestException,
         ConflictException,
@@ -819,12 +822,21 @@ def _step_overview(step: Any) -> dict[str, Any]:
     """A step in short, as the overview gives it: what it reads and gives,
     the fields its result declares and whether a person reviews it."""
     from eneo.flows.application.flow_authoring_reads import output_fields
+    from eneo.flows.domain.runtime_input import parse_runtime_input_config
 
     item = {
         key: value
         for key, value in step.model_dump(mode="json").items()
         if key in _OVERVIEW_STEP_FIELDS
     }
+    try:
+        upload = parse_runtime_input_config(step.input_config)
+    except BadRequestException:
+        item["upload_unreadable"] = True
+    else:
+        if upload.enabled:
+            item["upload_required"] = upload.required
+            item["configured_max_files"] = upload.max_files
     item["output_fields"] = output_fields(step.output_contract)
     item["review"] = step.review_policy is not None
     return item
@@ -1988,9 +2000,6 @@ async def add_step(
         # the saved schema while it fits; a short receipt points to the step.
         if added.output_contract is not None:
             details["output_contract"] = added.output_contract
-        upload = (added.input_config or {}).get("runtime_input")
-        if isinstance(upload, dict) and upload.get("max_files") is not None:
-            details["configured_max_files"] = upload["max_files"]
         return _DraftReceipt(
             expected_revision,
             updated.draft_revision,
@@ -2540,7 +2549,7 @@ async def run_flow(
     starts; a denied call started nothing, so do not repeat it unless asked
     again."""
 
-    async def operation(container, chat, request):
+    async def operation(container, flow, request):
         from fastapi import BackgroundTasks
 
         from eneo.flows.api.flow_models import FlowRunCreateRequest
@@ -2555,7 +2564,7 @@ async def run_flow(
         )
         tasks = BackgroundTasks()
         result = await create_flow_run(
-            id=chat.flow_id,
+            id=flow.id,
             request=request,
             run_in=body,
             background_tasks=tasks,
@@ -2565,7 +2574,7 @@ async def run_flow(
         # The core has committed its run/outbox before this existing dispatch.
         # FastAPI normally drains these tasks after the response; MCP must do it.
         await tasks()
-        return _runtime_result(result, flow_id=chat.flow_id)
+        return _runtime_result(result, flow_id=flow.id)
 
     return await _call_runtime(ctx, operation)
 
@@ -2582,7 +2591,7 @@ async def retry_run(ctx: Context, run_id: UUID, idempotency_key: str) -> CallToo
     run it already started. The person confirms the retry in the chat first;
     a denied call started nothing."""
 
-    async def operation(container, chat, request):
+    async def operation(container, flow, request):
         from fastapi import BackgroundTasks
         from starlette.responses import Response
 
@@ -2592,7 +2601,7 @@ async def retry_run(ctx: Context, run_id: UUID, idempotency_key: str) -> CallToo
 
         tasks = BackgroundTasks()
         result = await retry_flow_run_from_failed_step(
-            id=chat.flow_id,
+            id=flow.id,
             run_id=run_id,
             request=request,
             response=Response(),
@@ -2603,11 +2612,11 @@ async def retry_run(ctx: Context, run_id: UUID, idempotency_key: str) -> CallToo
         # The core has committed the run before this dispatch; MCP drains
         # the tasks FastAPI would drain after the response.
         await tasks()
-        page = _runtime_result(result, flow_id=chat.flow_id)
+        page = _runtime_result(result, flow_id=flow.id)
         if not isinstance(result, Response):
             # The new run, for the chat's run card.
             page.structuredContent = {
-                "flow_id": str(chat.flow_id),
+                "flow_id": str(flow.id),
                 "run_id": str(result.run.id),
                 "source_run_id": str(result.source_run_id),
                 "created": result.created,
@@ -2622,57 +2631,90 @@ RunSection = Literal["summary", "all"]
 
 @_tool(_READS)
 async def read_run(
-    ctx: Context, run_id: UUID, section: RunSection = "summary", offset: int = 0
+    ctx: Context,
+    run_id: UUID,
+    section: RunSection = "summary",
+    offset: int = 0,
+    continuation: str | None = None,
 ) -> CallToolResult:
     """Read a run of this flow. The summary (the default) gives the run's
     status, timing, tokens, error and result in short, and each step in one
     line: its status, duration, tokens, whether its prompt was cut, its
     long-material coverage, its diagnostics, its error and its review's
-    outcome, so you can say which step costs or failed and why; open_review
-    names a review still waiting for a decision and whether its result can
-    be edited. Section "all" pages the whole run detail. Both are audited
-    evidence reads."""
+    outcome. draft_step_order is its current position by identity, null
+    if gone. Follow next_offset with continuation for more summary pages.
+    open_review names a pending review and whether editing is allowed.
+    "all" pages the full run detail. Both reads are audited."""
 
-    async def operation(container, chat, request):
+    async def operation(container, flow, request):
         from starlette.responses import Response
 
         from eneo.flows.api.flow_run_lifecycle_router import get_flow_run
 
         result = await get_flow_run(
-            id=chat.flow_id, run_id=run_id, request=request, container=container
+            id=flow.id, run_id=run_id, request=request, container=container
         )
         if section == "all" or isinstance(result, Response):
-            return _runtime_result(result, flow_id=chat.flow_id, offset=offset)
+            return _runtime_result(result, flow_id=flow.id, offset=offset)
         from eneo.flows.api.flow_run_steps_router import (
             get_flow_graph,
             list_flow_run_steps,
         )
         from eneo.flows.application.flow_authoring_reads import run_summary
+        from eneo.flows.flow_api_error_code import FlowApiErrorCode
 
         steps = await list_flow_run_steps(
-            id=chat.flow_id, run_id=run_id, request=request, container=container
+            id=flow.id, run_id=run_id, request=request, container=container
         )
         # The graph and checkpoint reads run on the chat's session, which does
         # not begin a transaction by itself as a request's session does.
         async with container.session().begin():
             graph = await get_flow_graph(
-                id=chat.flow_id, request=request, run_id=run_id, container=container
+                id=flow.id, request=request, run_id=run_id, container=container
             )
             checkpoints = await container.flow_run_review_checkpoint_repo().list_review_checkpoints_for_run(
                 run_id=run_id, tenant_id=container.user().tenant_id
             )
+            # A writer can commit between loading the draft header and its steps.
+            current = await container.flow_repo().definition_version(
+                flow_id=flow.id, tenant_id=container.user().tenant_id
+            )
+            if current != (flow.draft_revision, flow.published_version):
+                return _refusal(
+                    "The draft changed. Read the run summary again from offset 0.",
+                    code=FlowApiErrorCode.STALE_REVISION.value,
+                    current_revision=current[0],
+                )
         labels = {
             node.step_order: node.label
             for node in graph.nodes
             if node.step_order is not None
         }
-        page = page_result(
-            run_summary(result, steps, labels, checkpoints),
-            flow_id=chat.flow_id,
-            offset=offset,
+        draft_orders = {step.id: step.step_order for step in flow.steps}
+        summary = run_summary(
+            result,
+            steps,
+            labels,
+            checkpoints,
+            draft_orders=draft_orders,
         )
-        page.structuredContent = {"flow_id": str(chat.flow_id), "run_id": str(run_id)}
-        return page
+        return page_result(
+            summary,
+            flow_id=flow.id,
+            revision=flow.draft_revision,
+            offset=offset,
+            bind_pages=True,
+            continuation=continuation,
+            page_metadata={
+                "run_id": str(run_id),
+                # A missing step can be on a later page.
+                "missing_step_ids": [
+                    str(step.step_id)
+                    for step in steps
+                    if step.step_id not in draft_orders
+                ],
+            },
+        )
 
     return await _call_runtime(ctx, operation)
 
@@ -2682,14 +2724,14 @@ async def cancel_run(ctx: Context, run_id: UUID) -> CallToolResult:
     """Cancel a run of this flow only when the user asks to cancel it. The
     person confirms it in the chat first; a denied call cancelled nothing."""
 
-    async def operation(container, chat, request):
+    async def operation(container, flow, request):
         from eneo.flows.api.flow_run_lifecycle_router import cancel_flow_run
 
         return _runtime_result(
             await cancel_flow_run(
-                id=chat.flow_id, run_id=run_id, request=request, container=container
+                id=flow.id, run_id=run_id, request=request, container=container
             ),
-            flow_id=chat.flow_id,
+            flow_id=flow.id,
         )
 
     return await _call_runtime(ctx, operation)
@@ -2699,15 +2741,15 @@ async def cancel_run(ctx: Context, run_id: UUID) -> CallToolResult:
 async def read_review(ctx: Context, run_id: UUID, offset: int = 0) -> CallToolResult:
     """Read the active review and its revision before proposing a review decision."""
 
-    async def operation(container, chat, request):
+    async def operation(container, flow, request):
         from eneo.flows.api.flow_run_review_router import (
             get_active_flow_run_review_checkpoint,
         )
 
         result = await get_active_flow_run_review_checkpoint(
-            id=chat.flow_id, run_id=run_id, request=request, container=container
+            id=flow.id, run_id=run_id, request=request, container=container
         )
-        return _runtime_result(result, flow_id=chat.flow_id, offset=offset)
+        return _runtime_result(result, flow_id=flow.id, offset=offset)
 
     return await _call_runtime(ctx, operation)
 
@@ -2727,7 +2769,7 @@ async def review_run(
     person confirms the decision in the chat first; a denied call decided
     nothing."""
 
-    async def operation(container, chat, request):
+    async def operation(container, flow, request):
         from fastapi import BackgroundTasks
 
         from eneo.flows.api import flow_run_review_router as review
@@ -2759,7 +2801,7 @@ async def review_run(
             }
         )
         kwargs: dict[str, Any] = dict(
-            id=chat.flow_id,
+            id=flow.id,
             run_id=run_id,
             checkpoint_id=checkpoint_id,
             request=request,
@@ -2775,27 +2817,9 @@ async def review_run(
             kwargs.update(background_tasks=tasks, idempotency_key=idempotency_key)
         result = await handlers[action](**kwargs)
         await tasks()
-        return _runtime_result(result, flow_id=chat.flow_id)
+        return _runtime_result(result, flow_id=flow.id)
 
     return await _call_runtime(ctx, operation)
-
-
-EDIT_MODE_TOOLS = frozenset(
-    {
-        "update_flow_settings",
-        "update_step",
-        "update_steps",
-        "contract_from_example",
-        "add_step",
-        "move_step",
-        "remove_step",
-        "publish_flow",
-        "apply_flow_suggestions",
-        "dismiss_flow_suggestion",
-    }
-)
-"""The tools ``_call`` refuses outside edit mode. A turn in Fråga mode does not
-offer them, so the model never calls what would be refused."""
 
 
 async def build_flows_mcp_server(*, token: str, tenant_id: UUID, editing: bool = True):

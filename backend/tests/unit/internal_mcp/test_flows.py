@@ -2231,17 +2231,11 @@ async def test_an_example_that_gives_no_contract_is_refused_without_saving(monke
 async def test_read_run_summarises_a_run_from_its_audited_reads(monkeypatch):
     from eneo.flows.api import flow_run_lifecycle_router, flow_run_steps_router
 
-    container = _transaction_container([])
-    chat = SimpleNamespace(flow_id=uuid4(), space_id=uuid4(), editing=False)
-    monkeypatch.setattr(flows, "internal_tool_context", _tool_context(container))
-    monkeypatch.setattr(
-        flow_authoring_chat, "load_authoring_chat", AsyncMock(return_value=chat)
-    )
-    monkeypatch.setattr(
-        flow_authoring_chat,
-        "FlowAuthoringChatPublic",
-        SimpleNamespace(model_validate=lambda item: item),
-    )
+    container, flow = _runtime_chat(monkeypatch)
+    version = AsyncMock(side_effect=lambda **_: (flow.draft_revision, None))
+    container.flow_repo.return_value.definition_version = version
+    current = SimpleNamespace(id=uuid4(), step_order=1, user_description="Sammanfatta")
+    flow.steps = [current]
     run_id = uuid4()
     detail = SimpleNamespace(
         id=run_id,
@@ -2255,6 +2249,7 @@ async def test_read_run_summarises_a_run_from_its_audited_reads(monkeypatch):
         result=None,
     )
     step = SimpleNamespace(
+        step_id=uuid4(),
         step_order=1,
         status="completed",
         current_attempt_no=1,
@@ -2300,11 +2295,13 @@ async def test_read_run_summarises_a_run_from_its_audited_reads(monkeypatch):
     assert result.isError is not True
     page = json.loads(result.content[0].text)
     summary = json.loads(page["content"])
+    assert page["draft_revision"] == flow.draft_revision
     assert summary["run_id"] == str(run_id)
     assert summary["steps"] == [
         {
             "step_order": 1,
             "name": "Sammanfatta",
+            "draft_step_order": None,
             "status": "completed",
             "attempts": 1,
             "duration_seconds": None,
@@ -2323,35 +2320,75 @@ async def test_read_run_summarises_a_run_from_its_audited_reads(monkeypatch):
     ]
     assert summary["open_review"] is None
     assert result.structuredContent == {
-        "flow_id": str(chat.flow_id),
+        "flow_id": str(flow.id),
         "run_id": str(run_id),
+        "draft_revision": flow.draft_revision,
+        "missing_step_ids": [str(step.step_id)],
+        "offset": 0,
+        "next_offset": None,
     }
     # Every read goes through the audited router reads for this flow's run.
     for read in (get_run, list_steps, graph):
-        assert read.await_args.kwargs["id"] == chat.flow_id
+        assert read.await_args.kwargs["id"] == flow.id
         assert read.await_args.kwargs["run_id"] == run_id
+
+    # The same name and position above could not identify the original step.
+    # Moving and renaming it must preserve the link, even across pages.
+    current.id = step.step_id
+    current.step_order = 3
+    current.user_description = "Ny rubrik"
+    flow.draft_revision += 1
+    moved = await flows.read_run(MagicMock(), run_id=run_id)
+    assert moved.structuredContent["missing_step_ids"] == []
+    row = json.loads(_compact_page(moved.content[0].text)["content"])["steps"][0]
+    assert (row["name"], row["step_order"], row["draft_step_order"]) == (
+        "Sammanfatta",
+        1,
+        3,
+    )
+
+    monkeypatch.setattr(flows, "_page_size", lambda: 200)
+    start = await flows.read_run(MagicMock(), run_id)
+    first = json.loads(start.content[0].text)
+    assert first["next_offset"] is not None
+    assert start.structuredContent["next_offset"] == first["next_offset"]
+    flow.draft_revision += 1
+    stale = await flows.read_run(
+        MagicMock(),
+        run_id,
+        offset=first["next_offset"],
+        continuation=first["continuation"],
+    )
+    assert stale.isError
+    assert "stale continuation" in stale.content[0].text
+
+    version.side_effect = None
+    version.return_value = (flow.draft_revision + 1, None)
+    inconsistent = await flows.read_run(MagicMock(), run_id)
+    assert inconsistent.isError
+    assert json.loads(inconsistent.content[0].text)["code"] == "stale_revision"
 
 
 def _runtime_chat(monkeypatch):
     """A chat whose runtime tools reach the flow's run endpoints."""
     container = _transaction_container([])
-    chat = SimpleNamespace(flow_id=uuid4(), space_id=uuid4(), editing=False)
+    flow = SimpleNamespace(
+        id=uuid4(), draft_revision=5, published_version=None, steps=[]
+    )
+    chat = SimpleNamespace(flow_id=flow.id, space_id=uuid4(), editing=False)
     monkeypatch.setattr(flows, "internal_tool_context", _tool_context(container))
     monkeypatch.setattr(
-        flow_authoring_chat, "load_authoring_chat", AsyncMock(return_value=chat)
-    )
-    monkeypatch.setattr(
         flow_authoring_chat,
-        "FlowAuthoringChatPublic",
-        SimpleNamespace(model_validate=lambda item: item),
+        "load_authoring_chat_with_access",
+        AsyncMock(return_value=(chat, SimpleNamespace(flow=flow))),
     )
-    return container, chat
+    return container, flow
 
 
 async def test_retry_run_starts_the_failed_run_again_and_names_the_new_run(monkeypatch):
     from eneo.flows.api import flow_run_retry_router
 
-    _, chat = _runtime_chat(monkeypatch)
+    _, flow = _runtime_chat(monkeypatch)
     source_id, new_id = uuid4(), uuid4()
     public = MagicMock()
     public.run = SimpleNamespace(id=new_id)
@@ -2371,13 +2408,13 @@ async def test_retry_run_starts_the_failed_run_again_and_names_the_new_run(monke
 
     assert result.isError is not True
     kwargs = retry.await_args.kwargs
-    assert kwargs["id"] == chat.flow_id
+    assert kwargs["id"] == flow.id
     assert kwargs["run_id"] == source_id
     assert kwargs["idempotency_key"] == "k-1"
     page = json.loads(result.content[0].text)
     assert json.loads(page["content"])["reused_step_orders"] == [1]
     assert result.structuredContent == {
-        "flow_id": str(chat.flow_id),
+        "flow_id": str(flow.id),
         "run_id": str(new_id),
         "source_run_id": str(source_id),
         "created": True,
@@ -2682,6 +2719,24 @@ async def test_published_flow_hides_templates_even_with_a_saved_edit_preference(
     _, content = await _read()
 
     assert "word_templates" not in content
+
+
+async def test_overview_retains_legacy_uploads_and_is_readable_for_invalid_ones(
+    monkeypatch,
+):
+    draft = _reading_chat(monkeypatch)
+    step = draft.steps[0]
+    step.input_config = {"runtime_input": True}
+    _, overview = await _read()
+    first = overview["steps"][0]
+    assert first["upload_required"] is False
+    assert first["configured_max_files"] is None
+
+    step.input_config = {"runtime_input": {"enabled": True, "max_files": -1}}
+    _, overview = await _read()
+    first = overview["steps"][0]
+    assert first["upload_unreadable"]
+    assert "configured_max_files" not in first
 
 
 async def test_the_overview_lists_every_step_with_its_reads_and_readers(monkeypatch):

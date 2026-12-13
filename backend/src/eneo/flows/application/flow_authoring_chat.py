@@ -81,7 +81,12 @@ logger = get_logger(__name__)
 # holds each against the rules a draft save and a publish apply; a section
 # names one as ${name}.
 CONFIGURATION_EXAMPLES: dict[str, Any] = {
-    "runtime_input": {"enabled": True, "required": True, "input_format": "document"},
+    "runtime_input": {
+        "enabled": True,
+        "required": True,
+        "input_format": "document",
+        "max_files": 1,
+    },
     "long_material": {"mode": "digest"},
     "word_bindings": {"datum": "{{ flow_input.datum }}"},
     "http_request": {
@@ -128,9 +133,9 @@ changing it and the settings before changing the run form, and use the revision
 you read on the change. A read comes in pages: follow next_offset until it is
 null before you say you have read a whole value. Preserve settings the user has
 not asked to change. Keep temporary chat file links out of the flow.
-add_step adds a step by its kind with the values the kind
-takes; the other tools take the flow's own fields: input_source, input_type,
-output_mode and output_type describe a saved step.
+add_step adds a step by its kind. For an empty flow, start with the
+overview and add_step's kind list. Read settings for form or settings work,
+read_step_kinds if placement is unclear.
 
 Speak to the person in plain language, as the flow editor does, and describe
 what a step reads and gives. Name a step as @[<user_description>](step:<id>)
@@ -177,8 +182,11 @@ request or a tool. add_step sets what a new step reads for its place: a step
 put first takes the run over from the step that was first, which then reads
 the new step. read_step_kinds says which kinds may stand at a place and why
 the others may not. A first step that takes an upload says so with upload,
-for example ${runtime_input};
-an audio upload is a transcribe step. When the flow cannot run without the
+for example ${runtime_input} for one document per run.
+Set upload.max_files to the stated limit. It caps files per field, not
+records. Policy may lower it. Required means at least one, never an exact
+count above one. Explain that limit when several files are expected.
+An audio upload is a transcribe step. When the flow cannot run without the
 upload it is required. When the person may type the material instead of
 uploading it, also add a text field to the run form and make the upload not
 required. A saved first step gets the same value with update_step as
@@ -265,11 +273,12 @@ the next, what should come out and in which form, and where a person should
 review. In edit mode, build it: a step per part with its own instruction
 written from the user's text, its reads and its result, the run form fields
 it needs, and a name for each step; then say in a few sentences what the flow
-does, step by step, and what to try it with. Make one step of work that is
-one judgment, and a step of its own where a result is used again later, where
-the format changes (text to structured values, a file), or where a person
-reviews. When the user's text is short enough to be one step, one step is
-right; do not pad. For a requested build in "Fråga", describe the steps you would build
+does, step by step, and what to try it with. Preserve the scope of each
+field in both instructions and schema. An assigned owner can be a person,
+role or group unless restricted. Extract only what the source supports.
+Use one step per judgment. Split for reuse or a change of format. For editable
+review, set review on the ai or structured step itself, before file creation.
+For a requested build in "Fråga", describe the steps you would build
 in plain words, after the sentence that says nothing was changed and how to
 switch to "Redigera".
 Build the whole flow in the turn that asks for it. A turn has as many rounds
@@ -342,12 +351,19 @@ def _capabilities() -> str:
     return textwrap.fill(text, width=80) + "\n"
 
 
-_QUESTIONS = """Ask only where the answer changes the shape of the flow, for example
-one combined result or one per source, full or relevant material, review before
-delivery, or how the speakers of a recorded conversation are named.
+_QUESTIONS = """Ask only where the answer changes the shape of the flow and the request
+leaves it open. Build for the stated scope without asking about extensions.
+A meeting alone leaves the source open. If it changes the steps, distinguish
+written notes or minutes, a finished transcript, and a recording.
+Skip that question when the source is clear. A document of meeting minutes
+is written input. Go straight to extracting from it.
+One document per run settles both source and count. Build a document upload
+(max_files=1) even for many records. Chat attachments alone set no run limit.
+For several sources with no clear grouping, ask whether to combine them or
+give one result per source.
 Ask one question at a time, in plain words. Never ask what the flow, an uploaded
-file or an earlier answer already says. An answer already
-given is settled unless corrected. If a file's role is unclear, first distinguish
+file or an earlier answer already says. An answer already given is settled
+unless corrected. If a file's role is unclear, first distinguish
 instructions to follow, an example of what a run gets as input, or a template
 of the result. For minor choices like names, take a reasonable first option
 and say what you chose.
@@ -388,10 +404,9 @@ itself is not saved. If the fields are unclear, ask for one when the wanted
 result is structured. For an exact shape use output_contract instead: preserve
 the root type (array for a list), items, required keys, nullable types and
 additionalProperties: false for exact keys. A required key can still allow null.
-For one document field set upload.max_files to the requested file limit.
-Verify the saved
-contract and limit in the change result or read_flow section "steps" before
-claiming a match. If unsupported, explain the gap instead of substituting.
+Verify the saved contract and file limit in the change result or read_flow
+section "steps" before claiming a match. If unsupported, explain the gap
+instead of substituting.
 """
 
 _COHERENT_CHANGES = """Respect the scope of a correction: change only what was asked. If a
@@ -467,7 +482,15 @@ Check result quality and preserve review steps.
 _RUN_HELP = """When the person asks about a run (why it failed, what it cost, how to
 improve from it), read it with read_run first: its summary names the failing
 step, the error code, whether the error is retryable, and each step's tokens,
-duration, cut prompt, coverage and review. Say which kind the problem is: a
+duration, cut prompt, coverage and review.
+For a draft change based on a run, use only draft_step_order in that summary
+to locate the same step. A null means it is gone. Unless you just removed
+it, stop editing this turn and ask which current step they mean. A bare yes
+does not name one.
+On an explicit choice use the current draft without rereading the run. Read its
+current settings with read_flow section "steps" at the same draft_revision; if revisions differ,
+read the summary again. Skip a fix already made.
+Say which kind the problem is: a
 setting of the flow (a prompt, a contract, a read), missing input or a
 connection that is not configured, a transient error of a service (retryable),
 or content the person dislikes. A transient error never changes a prompt: say
@@ -588,10 +611,8 @@ The step names only the labels of a transcript the flow itself makes from
 audio, so the step before it is always the one that transcribes. A flow that
 receives a finished transcript, typed or as a file, has no such labels: it
 gets no speaker step, and an AI step works out who is who from the text
-instead. A meeting does not imply a recording. If the source is unknown and
-changes the steps, first distinguish written notes or minutes, a finished
-transcript, and a recording. Skip that question when the source is clear.
-Written notes need neither transcription nor speaker mapping.
+instead.
+Settle how the speakers of a recorded conversation are named only for audio.
 A flow built for a recorded conversation between several people (a meeting,
 an interview, a talk between a manager and an employee) depends on who said
 what, so settle the speakers before you build it, asking only what the
@@ -651,7 +672,6 @@ AUTHORING_INSTRUCTIONS = (
     _AUTHORING_BASICS
     + _TASK_TO_FLOW
     + _capabilities()
-    + _QUESTIONS
     + _EXPECTED_RESULT
     + _FROM_EXAMPLE
     + _COHERENT_CHANGES
@@ -665,6 +685,7 @@ AUTHORING_INSTRUCTIONS = (
     + _CONNECTIONS
     + _TRANSCRIPTION
     + _SPEAKERS
+    + _QUESTIONS
 )
 
 
@@ -719,7 +740,7 @@ async def load_authoring_chat(
     lock: bool = False,
 ) -> FlowAuthoringChats:
     """Load the caller's current chat, with its binding and access checked."""
-    chat, _ = await _load_chat_with_access(
+    chat, _ = await load_authoring_chat_with_access(
         container,
         session_id=session_id,
         assistant_id=assistant_id,
@@ -736,7 +757,7 @@ async def authoring_chat_binding(
 
     Keep the saved preference intact. Every action checks access again under lock.
     """
-    chat, access = await _load_chat_with_access(
+    chat, access = await load_authoring_chat_with_access(
         container, session_id=session_id, assistant_id=assistant_id
     )
     editing = (
@@ -752,7 +773,7 @@ async def authoring_chat_binding(
     return chat.flow_id, editing
 
 
-async def _load_chat_with_access(
+async def load_authoring_chat_with_access(
     container: Container,
     *,
     session_id: UUID,

@@ -326,6 +326,8 @@ def run_summary(
     steps: Sequence[Any],
     labels: Mapping[int, str],
     checkpoints: Sequence[Any],
+    *,
+    draft_orders: Mapping[UUID, int],
 ) -> dict[str, Any]:
     """The compact view of one run the chat reasons from: the run's status,
     timing, tokens, error and result in short, and each step in one line
@@ -336,7 +338,8 @@ def run_summary(
     lets the result be edited: that is the one place a run's content can
     still be corrected. ``detail`` is the run's audited detail, ``steps`` its
     step results, ``labels`` the step names of the run's version by order and
-    ``checkpoints`` its review checkpoints."""
+    ``checkpoints`` its review checkpoints. Only the step id links a run to
+    this draft. Names and positions can be reused after a deletion."""
     reviews: dict[int, Any] = {}
     open_review: dict[str, Any] | None = None
     for checkpoint in checkpoints:
@@ -361,6 +364,7 @@ def run_summary(
         review = reviews.get(order)
         item: dict[str, Any] = {
             "step_order": order,
+            "draft_step_order": draft_orders.get(step.step_id),
             "name": labels.get(order) or f"Steg {order}",
             "status": _value(step.status),
             "attempts": getattr(step, "current_attempt_no", None),

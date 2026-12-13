@@ -2814,6 +2814,9 @@ async def test_chat_saves_an_exact_array_contract_and_upload_limit_together(
         == step["input_config"]["runtime_input"]["max_files"]
         == 2
     )
+    overview = json.loads(_page(await flows.read_flow(ctx))["content"])
+    assert overview["steps"][0]["configured_max_files"] == 2
+    assert overview["steps"][0]["upload_required"] is True
 
 
 async def test_a_step_added_with_an_upload_and_long_material_is_saved_with_both(

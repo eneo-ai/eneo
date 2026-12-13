@@ -637,7 +637,7 @@ async def test_offered_edit_tools_follow_the_editor_without_changing_the_prefere
     )
     monkeypatch.setattr(
         flow_authoring_chat,
-        "_load_chat_with_access",
+        "load_authoring_chat_with_access",
         AsyncMock(return_value=(chat, access)),
     )
     monkeypatch.setattr(

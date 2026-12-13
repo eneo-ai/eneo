@@ -1,0 +1,115 @@
+"""Draft edits after reading historical evidence in one assistant turn."""
+
+from typing import Any, cast
+from uuid import UUID
+
+EDIT_MODE_TOOLS = frozenset(
+    {
+        "update_flow_settings",
+        "update_step",
+        "update_steps",
+        "contract_from_example",
+        "add_step",
+        "move_step",
+        "remove_step",
+        "publish_flow",
+        "apply_flow_suggestions",
+        "dismiss_flow_suggestion",
+    }
+)
+"""The tools ``_call`` refuses outside edit mode. A turn in Fråga mode does not
+offer them, so the model never calls what would be refused."""
+
+
+def _uuid(value: object) -> str | None:
+    try:
+        return str(UUID(str(value)))
+    except ValueError:
+        return None
+
+
+class FlowTurn:
+    """One per proxy and bound flow. The stateless tool server cannot remember
+    which historical steps the model saw in earlier rounds of this turn.
+    """
+
+    def __init__(self) -> None:
+        self._revisions: dict[str, int | None] = {}
+        self._next_offsets: dict[str, int] = {}
+        self._missing_step = False
+        self._removed: set[str] = set()
+
+    def begin_read(self, arguments: dict[str, Any]) -> None:
+        run = _uuid(arguments.get("run_id"))
+        if run is None:
+            return
+        if arguments.get("section") == "all":
+            self._revisions.setdefault(run, None)
+        else:
+            self._revisions[run] = None
+
+    def record_result(
+        self, tool: str, arguments: dict[str, Any], result: dict[str, Any]
+    ) -> None:
+        if result.get("is_error"):
+            return
+        raw = result.get("structured_content")
+        if not isinstance(raw, dict):
+            return
+        facts = cast(dict[str, object], raw)
+        revision = facts.get("draft_revision")
+        if type(revision) is not int:
+            return
+
+        if tool == "remove_step":
+            # A requested deletion is expected to disappear on the next read.
+            step = _uuid(arguments.get("step_id"))
+            if step and arguments.get("expected_revision") == revision - 1:
+                self._removed.add(step)
+            return
+        if tool != "read_run" or arguments.get("section") == "all":
+            return
+
+        run = _uuid(arguments.get("run_id"))
+        missing = facts.get("missing_step_ids")
+        if run is None or facts.get("run_id") != run or not isinstance(missing, list):
+            return
+        if any(
+            not isinstance(step_id, str) or step_id not in self._removed
+            for step_id in cast(list[object], missing)
+        ):
+            self._missing_step = True
+        # A moved step may be on a later page. The server validates the
+        # continuation against the run and draft. Here we also require no gaps.
+        offset = facts.get("offset")
+        next_offset = facts.get("next_offset")
+        expected = self._next_offsets.pop(run, 0)
+        if offset != 0 and offset != expected:
+            return
+        if type(next_offset) is int:
+            self._next_offsets[run] = next_offset
+        elif next_offset is None and "next_offset" in facts:
+            self._revisions[run] = revision
+
+    def refusal(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        if tool not in EDIT_MODE_TOOLS:
+            return None
+        if self._missing_step:
+            return (
+                "Draft edit refused. An original run step no longer exists. "
+                "Do not retry this turn. Ask the person to name the current step. "
+                "On their reply edit that step from read_flow without rereading the old run."
+            )
+        # Dismissing a suggestion uses its own fingerprint, not a draft revision.
+        if tool == "dismiss_flow_suggestion":
+            return None
+        if any(
+            revision is None or revision != arguments.get("expected_revision")
+            for revision in self._revisions.values()
+        ):
+            return (
+                "Draft edit refused. Read all pages of each run summary from "
+                "offset 0 at the current revision. If unavailable, ask the person to "
+                "name the current step and edit from read_flow on their reply."
+            )
+        return None

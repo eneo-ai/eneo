@@ -296,6 +296,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
     )
     steps = [
         SimpleNamespace(
+            step_id=uuid4(),
             step_order=2,
             status="failed",
             current_attempt_no=2,
@@ -310,6 +311,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
             error_message="Step timed out.",
         ),
         SimpleNamespace(
+            step_id=uuid4(),
             step_order=1,
             status="completed",
             current_attempt_no=1,
@@ -333,8 +335,13 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
         ),
     ]
 
+    # The first step moved. A different step now occupies position one.
     summary = run_summary(
-        detail, steps, {1: "Läs brevet", 2: "Skriv svaret"}, checkpoints
+        detail,
+        steps,
+        {1: "Läs brevet", 2: "Skriv svaret"},
+        checkpoints,
+        draft_orders={steps[1].step_id: 2, uuid4(): 1},
     )
 
     assert summary["run_id"] == str(run_id)
@@ -359,6 +366,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
     assert [s["step_order"] for s in summary["steps"]] == [1, 2]
     assert summary["steps"][0] == {
         "step_order": 1,
+        "draft_step_order": 2,
         "name": "Läs brevet",
         "status": "completed",
         "attempts": 1,
@@ -374,6 +382,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
     assert summary["open_review"] is None
     assert summary["steps"][1] == {
         "step_order": 2,
+        "draft_step_order": None,
         "name": "Skriv svaret",
         "status": "failed",
         "attempts": 2,
@@ -400,6 +409,7 @@ def test_a_run_summary_names_the_review_that_still_waits_and_whether_its_result_
         result=None,
     )
     step = SimpleNamespace(
+        step_id=uuid4(),
         step_order=1,
         status="completed",
         current_attempt_no=1,
@@ -422,7 +432,9 @@ def test_a_run_summary_names_the_review_that_still_waits_and_whether_its_result_
         review_mode="edit",
     )
 
-    summary = run_summary(detail, [step], {1: "Skriv svaret"}, [waiting])
+    summary = run_summary(
+        detail, [step], {1: "Skriv svaret"}, [waiting], draft_orders={step.step_id: 1}
+    )
 
     # An edited review still waits for its decision, so the result can
     # still be corrected there.
@@ -445,7 +457,9 @@ def test_a_run_summary_names_the_review_that_still_waits_and_whether_its_result_
         state="awaiting_review",
         review_mode="view",
     )
-    assert run_summary(detail, [step], {}, [viewing])["open_review"] == {
+    assert run_summary(detail, [step], {}, [viewing], draft_orders={step.step_id: 1})[
+        "open_review"
+    ] == {
         "step_order": 1,
         "checkpoint_id": str(checkpoint_id),
         "editable": False,
@@ -465,6 +479,7 @@ def test_a_run_summary_shows_the_start_of_a_text_result_and_names_a_missing_step
         result=SimpleNamespace(kind="inline_text", text="x" * 500),
     )
     step = SimpleNamespace(
+        step_id=uuid4(),
         step_order=1,
         status="completed",
         current_attempt_no=1,
@@ -479,7 +494,7 @@ def test_a_run_summary_shows_the_start_of_a_text_result_and_names_a_missing_step
         error_message=None,
     )
 
-    summary = run_summary(detail, [step], {}, [])
+    summary = run_summary(detail, [step], {}, [], draft_orders={})
 
     assert summary["result"] == {
         "kind": "inline_text",

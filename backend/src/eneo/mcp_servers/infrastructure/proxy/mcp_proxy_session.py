@@ -36,8 +36,10 @@ from eneo.files.model_file_references import (
 )
 from eneo.internal_mcp.constants import (
     FILES_SERVER_NAME,
+    FLOWS_SERVER_NAME,
     IMAGE_GENERATION_SERVER_NAME,
 )
+from eneo.internal_mcp.flow_turn import EDIT_MODE_TOOLS, FlowTurn
 from eneo.libs.json_text import contains_null_character
 from eneo.main.config import get_settings
 from eneo.main.logging import get_logger
@@ -205,6 +207,11 @@ class MCPProxySession:
         """
         super().__init__()
         self.mcp_servers = mcp_servers
+        self._flow_turns = {
+            server.id: FlowTurn()
+            for server in mcp_servers
+            if server.is_internal and server.name == FLOWS_SERVER_NAME
+        }
         self._include_reference_identities = False
         self.auth_credentials_map = auth_credentials_map or {}
         self.identity_headers = identity_headers or {}
@@ -1347,6 +1354,17 @@ class MCPProxySession:
 
         server, original_tool_name, _ = self._tool_registry[tool_name]
 
+        turn = self._flow_turns.get(server.id)
+        if turn is not None:
+            refusal = turn.refusal(original_tool_name, arguments)
+            if refusal:
+                return {
+                    "content": [{"type": "text", "text": refusal}],
+                    "is_error": True,
+                }
+            if original_tool_name == "read_run":
+                turn.begin_read(arguments)
+
         if contains_null_character(arguments):
             return {
                 "content": [
@@ -1461,6 +1479,8 @@ class MCPProxySession:
             # Execute tool with timing
             start_time = time.perf_counter()
             result = await client.call_tool(original_tool_name, arguments)
+            if turn is not None:
+                turn.record_result(original_tool_name, arguments, result)
             elapsed_ms = (time.perf_counter() - start_time) * 1000
 
             is_error = result.get("is_error", False)
@@ -1538,11 +1558,32 @@ class MCPProxySession:
         logger.debug(f"[MCPProxy] Executing {len(tool_calls)} tool(s): {tool_names}")
         total_start = time.perf_counter()
 
+        # A speculative write in the same round cannot have seen the read.
+        # Refuse it regardless of call order, without serializing other tools.
+        reading_runs = {
+            entry[0].id
+            for name, _ in tool_calls
+            if (entry := self._tool_registry.get(name))
+            and entry[0].id in self._flow_turns
+            and entry[1] == "read_run"
+        }
+
         # Each call connects to its server on first use (under the server's
         # lock, so parallel calls to one server share one connect attempt).
         async def execute_single(
             tool_name: str, arguments: dict[str, Any]
         ) -> dict[str, Any]:
+            if reading_runs and (entry := self._tool_registry.get(tool_name)):
+                if entry[0].id in reading_runs and entry[1] in EDIT_MODE_TOOLS:
+                    return {
+                        "is_error": True,
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Read the run before editing the draft in a separate round.",
+                            }
+                        ],
+                    }
             try:
                 return await self.call_tool(tool_name, arguments)
             except ExecutionLimitReached:

@@ -119,7 +119,10 @@ from eneo.flows.published_definition import (
     build_published_definition_json,
     parse_published_runtime_steps,
 )
-from eneo.flows.runtime.document_runtime_preflight import require_document_runtime
+from eneo.flows.runtime.document_runtime_preflight import (
+    document_runtime_blocker,
+    require_document_runtime,
+)
 from eneo.main.exceptions import BadRequestException, NotFoundException
 from eneo.main.models import NOT_PROVIDED, NotProvided, ResourcePermission
 from eneo.settings.encryption_service import EncryptionService
@@ -879,13 +882,9 @@ class FlowService:
         self._refuse_step_timeouts_above_the_maximum(flow.steps)
 
     async def publish_blockers(self, flow: Flow) -> list[BadRequestException]:
-        """What publish would refuse ``flow``'s draft for, as far as the draft
-        itself says, in the order publish meets it: every refusal of the step
-        rules (``publish_step_refusals``, of which publish raises the first),
-        then, in a flow that transcribes, the transcription choice publish
-        refuses (speakers to label and no service chosen to label them), then
-        a Word step's template fields without a binding, which publish meets
-        as it builds each step's definition. Nothing is written.
+        """Check document service configuration, step rules, transcription
+        choices and Word bindings in publish order, without service calls
+        to the document runtime or writes.
         The template fields are those the draft saved; publish reads them
         from the template file itself. Publish's other checks (the
         organisation's limits, the security classification, stored secrets)
@@ -911,6 +910,8 @@ class FlowService:
                 )
             except BadRequestException as exc:
                 refusals.append(exc)
+        if (blocker := document_runtime_blocker(flow.steps)) is not None:
+            refusals.insert(0, blocker)
         refusals.extend(_unbound_template_field_refusals(flow.steps))
         return refusals
 
