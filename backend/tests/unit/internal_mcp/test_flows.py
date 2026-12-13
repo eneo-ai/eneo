@@ -328,7 +328,7 @@ async def test_a_saved_change_is_audited_only_after_its_commit(monkeypatch, fits
     async def operation(*_):
         order.append("write")
         flow_authoring_operations._change_audit(container)[0].add(action="saved")  # pyright: ignore[reportPrivateUsage]
-        return flows._DraftReceipt(5, {"saved": True})
+        return flows._DraftReceipt(4, 5, {"saved": True})
 
     if not fits:
         # Enough for "saved", too little for the mandatory counters.
@@ -979,6 +979,33 @@ async def test_an_unavailable_prompt_comparison_marks_the_card_incomplete(monkey
     assert result.structuredContent["changes"][0]["fields"] == []
 
 
+@pytest.mark.parametrize("reason", ["unreadable", "stale", "short"])
+async def test_settings_save_marks_unavailable_or_oversized_comparison(
+    monkeypatch, reason
+):
+    save = _changing_chat(
+        monkeypatch, before="Original", after="Rewritten", fail=reason == "unreadable"
+    )
+    if reason == "stale":
+        save.return_value.draft_revision = 6
+    if reason == "short":
+        monkeypatch.setattr(flows, "_page_size", lambda: 60)
+
+    result = await flows.update_flow_settings(MagicMock(), 4, {"description": "Ny"})
+
+    save.assert_awaited_once()
+    assert not result.isError
+    page = json.loads(result.content[0].text)
+    assert json.loads(page["content"]) == {"saved": True, "changes_complete": False}
+    if reason == "short":
+        assert result.structuredContent["also_changed"] == [
+            {"step_order": 2, "fields": ["assistant.prompt"]}
+        ]
+    else:
+        assert result.structuredContent["changes_complete"] is False
+        assert "also_changed" not in result.structuredContent
+
+
 def test_compact_receipts_keep_identifiers_and_skipped_suggestions(monkeypatch):
     monkeypatch.setattr(flows, "_page_size", lambda: 200)
     page = {"saved": True, "also_changed": [{"fields": ["x" * 250]}]}
@@ -1023,6 +1050,7 @@ async def test_a_write_never_needs_resending_to_read_the_rest_of_its_receipt(
     assert content["saved"] is True
     assert content["changes_complete"] is False
     assert content["step_id"] == str(_DRAFT_IDS[1])
+    assert "changes_complete" not in result.structuredContent
     assert result.structuredContent["changes"][0]["fields"][0]["after"] == "x" * 400
 
 

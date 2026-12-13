@@ -524,6 +524,8 @@ def saved_change_fields(
     current_prompts: Mapping[UUID, StoredAssistantPrompt],
     step_fields: Sequence[str],
     reported: Mapping[UUID, set[str]],
+    *,
+    order_reported: bool = False,
 ) -> list[dict[str, Any]]:
     """Name changes not in the primary receipt, including rewritten readers.
     Only compare domain data here. Never expose raw configuration or prompts."""
@@ -535,17 +537,23 @@ def saved_change_fields(
     ]
     if settings:
         changes.append({"settings": settings})
+    # Renumbering many steps must not crowd a rewritten reader out of the receipt.
+    compared = list(step_fields)
+    if not order_reported:
+        compared.append("step_order")
+    compared.append("assistant_id")
     current = {step.id: step for step in after.steps}
     for old in before.steps:
         if old.id is None:
             continue
         step = current.pop(old.id, None)
         if step is None:
-            changes.append({"removed_step_order": old.step_order})
+            if not order_reported:
+                changes.append({"removed_step_order": old.step_order})
             continue
         fields = [
             key
-            for key in (*step_fields, "step_order", "assistant_id")
+            for key in compared
             if json_values_differ(getattr(old, key), getattr(step, key))
         ]
         if previous_prompts.get(old.assistant_id) != current_prompts.get(
@@ -556,7 +564,10 @@ def saved_change_fields(
         remaining = [name for name in fields if name not in shown]
         if remaining:
             changes.append({"step_order": step.step_order, "fields": remaining})
-    changes.extend({"added_step_order": step.step_order} for step in current.values())
+    if not order_reported:
+        changes.extend(
+            {"added_step_order": step.step_order} for step in current.values()
+        )
     return changes
 
 

@@ -570,7 +570,7 @@ function StartRunForm({
       hidden={reviewing}
       noValidate
       onSubmit={submit}
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-5 [&_:focus]:scroll-my-4"
     >
       <ContractNotices flow={flow} contract={contract} />
       {/* Only there with a problem: an empty box would add a second gap to the form's rhythm. */}

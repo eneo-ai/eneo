@@ -106,9 +106,10 @@ export function ConversationLayout({
     const list = scrollRef.current;
     if (!area || !list || !area.clientHeight) return;
     const { left, width, top } = area.getBoundingClientRect();
-    const atEnd = inline
-      ? list.getBoundingClientRect().bottom <= top + 24
-      : area.scrollHeight - area.scrollTop <= area.clientHeight + 10;
+    // A short question can fit below the last reply even at maximum scroll.
+    const atEnd =
+      area.scrollHeight - area.scrollTop <= area.clientHeight + 10 ||
+      (inline && list.getBoundingClientRect().bottom <= top + 24);
     if (atEnd) {
       // Only the list has Astryx's follow listener. Remember reaching the
       // question in the phone column until the list takes over again.

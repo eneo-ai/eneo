@@ -279,14 +279,25 @@ test.describe("on the smallest phone", () => {
     await onScreen(page, dialog.getByRole("button", { name: "Avbryt", exact: true }));
     await fitsTheWidth(page);
 
-    const name = dialog.getByLabel(/^Namn i listan över körningar/);
+    const name = page.getByLabel(/^Namn i listan över körningar/);
     await name.tap();
     await name.fill("Beslutsmöte");
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(name).toBeFocused();
     await expect(name).toHaveValue("Beslutsmöte");
-    // A field covered by the footer can still have an on-screen bounding box.
     await expect(name).toBeInViewport({ ratio: 0.99 });
+    // Astryx draws the focus border outside the native input. Check the whole
+    // control against the footer without scrolling it back into view.
+    const footer = dialog.locator(".astryx-layout-footer");
+    const control = dialog.locator(".astryx-text-input").filter({ has: name });
+    await expect
+      .poll(async () => {
+        const [field, actions] = await Promise.all([control.boundingBox(), footer.boundingBox()]);
+        if (!field || !actions) return false;
+        // The scroll offset can round a fractional edge to the nearest CSS pixel.
+        return Math.round(field.y + field.height) <= Math.round(actions.y);
+      })
+      .toBe(true);
     await onScreen(page, dialog.getByRole("button", { name: "Nästa", exact: true }));
   });
 });

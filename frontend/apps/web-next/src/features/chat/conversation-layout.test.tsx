@@ -68,7 +68,10 @@ it("jumps to the end when a question is sent, not when an answer grows, and not 
   expect(scroll.scrollToBottom).toHaveBeenCalledTimes(2);
 });
 
-it("keeps the same part of a message in view when the phone takes over scrolling", async () => {
+it.each([
+  { question: "long", scrollHeight: 2500, scrollTop: 1800 },
+  { question: "short", scrollHeight: 2000, scrollTop: 1600 }
+])("follows a $question question after resize", async ({ scrollHeight, scrollTop }) => {
   const view = render(
     <ConversationLayout composer={<div />} overlay={<div>Fråga</div>}>
       <div className="astryx-chat-message">Tidigare svar</div>
@@ -103,11 +106,15 @@ it("keeps the same part of a message in view when the phone takes over scrolling
   expect(message.getBoundingClientRect().top).toBe(24);
   expect(scroll.scrollToBottom).not.toHaveBeenCalled();
 
-  // Reading down to a long question on the phone resumes following the end.
-  // The list itself never receives the column's scroll event.
-  Object.defineProperty(column, "clientHeight", { value: 400 });
-  list.getBoundingClientRect = () => new DOMRect(0, -1800, 320, 1800);
-  column.scrollTop = 1800;
+  // A long question can reach the top. With a short one the column stops
+  // at its bottom with the last reply still visible at the top.
+  Object.defineProperties(column, {
+    clientHeight: { value: 400 },
+    scrollHeight: { value: scrollHeight }
+  });
+  list.getBoundingClientRect = () => new DOMRect(0, -column.scrollTop, 320, 1800);
+  message.getBoundingClientRect = () => new DOMRect(0, 900 - column.scrollTop, 320, 876);
+  column.scrollTop = scrollTop;
   fireEvent.scroll(column);
   act(() => setViewport("desktop"));
   const overlay = view.getByText("Fråga").parentElement!.parentElement!;

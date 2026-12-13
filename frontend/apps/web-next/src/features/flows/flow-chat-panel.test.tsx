@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatReferences } from "@/features/chat/chat-references";
 import messages from "@/lib/i18n/messages/sv.json";
 import english from "@/lib/i18n/messages/en.json";
+import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { FlowChatPanel } from "./flow-chat-panel";
@@ -15,6 +16,9 @@ import { flowKeys, type FlowAuthoringChat, type FlowPublic } from "./flows-api";
 const draft = vi.hoisted(() => ({
   answering: false,
   text: "",
+  answer: "",
+  startLineAtEnd: vi.fn(),
+  insertText: vi.fn(),
   token: vi.fn(),
   queue: vi.fn<(check: (question: string) => string | undefined) => void>()
 }));
@@ -22,7 +26,11 @@ const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() }));
 
 function MockComposer({ onComposer }: Pick<ChatReferences, "onComposer">) {
   useEffect(() => {
-    onComposer?.({ startLineAtEnd: vi.fn(), insertText: vi.fn(), insertToken: draft.token });
+    onComposer?.({
+      startLineAtEnd: draft.startLineAtEnd,
+      insertText: draft.insertText,
+      insertToken: draft.token
+    });
     return () => onComposer?.(null);
   }, [onComposer]);
   return null;
@@ -64,6 +72,7 @@ vi.mock("@/features/chat/chat-view", () => ({
     partner?: { description?: string; personalSpace?: boolean };
   }) => (
     <div>
+      {draft.answer && references.answerPreview?.(draft.answer)?.content}
       <MockComposer onComposer={references.onComposer} />
       <button type="button" onClick={() => draft.queue(recheckSend)}>
         Queue
@@ -128,6 +137,7 @@ async function bannerStatus(text: string) {
 
 afterEach(() => {
   draft.answering = false;
+  draft.answer = "";
   draft.text = "";
   cleanup();
   vi.clearAllMocks();
@@ -408,6 +418,25 @@ describe("FlowChatPanel sketch request", () => {
 });
 
 describe("FlowChatPanel on a published flow", () => {
+  it("appends a sketch question in Ask even when Edit was saved", async () => {
+    const t = testTranslator("sv");
+    openChat(true);
+    draft.answer = "```flow\n1. Läs ansökan <- 0\n2. Granska <- 1\n```";
+    renderPanel(makeFlow({ published_version: 1 }));
+
+    fireEvent.click(await screen.findByRole("button", { name: messages.flows_diagram_ask_step }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Steg 2 · Granska/ }));
+
+    expect(draft.startLineAtEnd).toHaveBeenCalledBefore(draft.insertText);
+    expect(draft.insertText).toHaveBeenCalledExactlyOnceWith(
+      t("flows_diagram_ask_question", { order: 2, name: "Granska", sources: "Steg 1" })
+    );
+    expect(screen.getByRole("button", { name: "Läge: Fråga" })).toBeTruthy();
+    expect(draft.queue).not.toHaveBeenCalled();
+    expect(api.PATCH).not.toHaveBeenCalled();
+    expect(api.POST).toHaveBeenCalledTimes(1);
+  });
+
   it("says the chat cannot change it and offers no edit mode, even one saved before", async () => {
     openChat(true);
     renderPanel(makeFlow({ published_version: 1 }));

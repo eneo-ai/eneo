@@ -8,7 +8,7 @@ import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from uuid import UUID
 
@@ -279,9 +279,13 @@ def page_result(
 class _DraftReceipt:
     """A draft change must be confirmed in one response. Only reads can page."""
 
+    expected_revision: int
     revision: int
     value: dict[str, Any]
-    card: dict[str, Any] | None = None
+    reported: dict[UUID, set[str]] = field(default_factory=dict)
+    order_reported: bool = False
+    comparison_incomplete: bool = False
+    cards: list[dict[str, Any]] = field(default_factory=list)
 
 
 async def _call(
@@ -338,8 +342,15 @@ async def _call(
                         if before
                         else None
                     )
+                    if (
+                        before is None
+                        or after is None
+                        or before.flow.draft_revision != outcome.expected_revision
+                        or after.flow.draft_revision != outcome.revision
+                    ):
+                        before = after = None
                     receipt = (
-                        _change_receipt(outcome, before, after)
+                        _edit_receipt(outcome, before, after)
                         if isinstance(outcome, _SavedEdits)
                         else outcome
                     )
@@ -624,7 +635,35 @@ def _draft_result(
     blockers: list[dict[str, Any]] | None,
 ) -> CallToolResult:
     """Build the complete receipt once, with separate budgets for text and card."""
-    serialized = _serialized(receipt.value)
+    from eneo.flows.application.flow_authoring_reads import (
+        MAX_CHANGED_FIELDS,
+        saved_change_fields,
+    )
+
+    preview: dict[str, Any] = {}
+    if receipt.comparison_incomplete or not before or not after:
+        preview["changes_complete"] = False
+    if before and after:
+        additional = saved_change_fields(
+            before.flow,
+            after.flow,
+            before.prompts,
+            after.prompts,
+            sorted(_step_fields()),
+            receipt.reported,
+            order_reported=receipt.order_reported,
+        )
+        if additional:
+            preview["also_changed"] = additional[:MAX_CHANGED_FIELDS]
+            if len(additional) > MAX_CHANGED_FIELDS:
+                preview["changes_complete"] = False
+
+    # A shorter model receipt must not hide an available card preview.
+    serialized = _serialized(receipt.value | preview)
+    if "also_changed" in preview and len(serialized) > _page_size():
+        serialized = _serialized(receipt.value | {"changes_complete": False})
+    if receipt.cards:
+        preview["changes"] = receipt.cards
     if len(serialized) > _page_size():
         raise BadRequestException(_RECEIPT_TOO_LARGE)
     page = _page(flow_id, receipt.revision, serialized, 0, len(serialized))
@@ -641,7 +680,7 @@ def _draft_result(
         structuredContent={
             "flow_id": str(flow_id),
             "draft_revision": receipt.revision,
-            **(receipt.card or {}),
+            **preview,
         },
     )
 
@@ -1030,7 +1069,7 @@ async def update_flow_settings(
             container,
             audit_context=_CHAT_AUDIT,
         )
-        return _DraftReceipt(flow.draft_revision, {"saved": True})
+        return _DraftReceipt(expected_revision, flow.draft_revision, {"saved": True})
 
     return await _call(ctx, operation, changes_draft=True)
 
@@ -1302,11 +1341,15 @@ class _StepEdit:
 class _SavedEdits:
     """The public result plus the context for an in-transaction receipt."""
 
-    revision: int
+    expected_revision: int
     updated: FlowPublic
     edits: dict[UUID, _StepEdit]
     single: bool = False
     fixes: dict[str, list[str]] | None = None
+
+    @property
+    def revision(self) -> int:
+        return self.updated.draft_revision
 
 
 def _step_receipt(
@@ -1345,11 +1388,16 @@ def _step_receipt(
     return card, model
 
 
+def _receipt_size(value: dict[str, Any]) -> int:
+    """Reserve room to flag a missing or oversized comparison before saving."""
+    return len(_serialized(value | {"changes_complete": False}))
+
+
 def _fit_receipt(page: dict[str, Any]) -> dict[str, Any]:
     """A write has no second page. Shed previews before identities. Never
     lose which suggestions were applied or skipped, even on a short page."""
     limit = _page_size()
-    if len(_serialized(page)) <= limit:
+    if _receipt_size(page) <= limit:
         return page
     compact: dict[str, Any] = {"saved": True, "changes_complete": False}
     if "applied" in page:
@@ -1367,27 +1415,16 @@ def _fit_receipt(page: dict[str, Any]) -> dict[str, Any]:
     return compact
 
 
-def _change_receipt(
+def _edit_receipt(
     saved: _SavedEdits, before: _DraftReview | None, after: _DraftReview | None
 ) -> _DraftReceipt:
-    """A missing or stale comparison must never stand in for the saved result."""
-    from eneo.flows.application.flow_authoring_reads import (
-        MAX_CHANGED_FIELDS,
-        saved_change_fields,
-    )
+    from eneo.flows.application.flow_authoring_reads import MAX_CHANGED_FIELDS
 
     page: dict[str, Any] = {"saved": True}
+    incomplete = False
     cards: list[dict[str, Any]] = []
     steps: list[dict[str, Any]] = []
     by_id = {step.id: step for step in saved.updated.steps}
-    if (
-        before is None
-        or after is None
-        or before.flow.draft_revision != saved.revision
-        or after.flow.draft_revision != saved.updated.draft_revision
-    ):
-        before = after = None
-        page["changes_complete"] = False
     reported: dict[UUID, set[str]] = {}
     for step_id, edit in saved.edits.items():
         step = by_id[step_id]
@@ -1397,9 +1434,9 @@ def _change_receipt(
             if not keys.issubset(edit.assistant_before or {}) or not keys.issubset(
                 edit.assistant_after or {}
             ):
-                page["changes_complete"] = False
+                incomplete = True
         if len(card) > MAX_CHANGED_FIELDS:
-            page["changes_complete"] = False
+            incomplete = True
         shown = card[:MAX_CHANGED_FIELDS]
         reported[step_id] = {field["field"] for field in shown}
         cards.append(
@@ -1424,26 +1461,14 @@ def _change_receipt(
         page.update(steps[0])
     else:
         page["steps"] = steps
-    if before and after:
-        additional = saved_change_fields(
-            before.flow,
-            after.flow,
-            before.prompts,
-            after.prompts,
-            sorted(_step_fields()),
-            reported,
-        )
-        if additional:
-            page["also_changed"] = additional[:MAX_CHANGED_FIELDS]
-            if len(additional) > MAX_CHANGED_FIELDS:
-                page["changes_complete"] = False
-    # A shorter model receipt must not hide an available card preview.
-    preview = {
-        key: page[key] for key in ("also_changed", "changes_complete") if key in page
-    }
-    if cards:
-        preview["changes"] = cards
-    return _DraftReceipt(saved.updated.draft_revision, _fit_receipt(page), preview)
+    return _DraftReceipt(
+        saved.expected_revision,
+        saved.revision,
+        _fit_receipt(page),
+        reported=reported,
+        comparison_incomplete=incomplete,
+        cards=cards,
+    )
 
 
 async def with_word_template(
@@ -1758,7 +1783,7 @@ async def contract_from_example(
             "fields": fields,
             "notes": list(reading.notes),
         }
-        if len(_serialized(receipt)) > _page_size():
+        if _receipt_size(receipt) > _page_size():
             del receipt["fields"]
             order = _saved_step(updated, step_id).step_order
             limits = {
@@ -1777,7 +1802,12 @@ async def contract_from_example(
             for key, names in limits.items():
                 if names and len(_serialized(receipt | {key: names})) <= _page_size():
                     receipt[key] = names
-        return _DraftReceipt(updated.draft_revision, receipt)
+        return _DraftReceipt(
+            expected_revision,
+            updated.draft_revision,
+            receipt,
+            reported={step_id: {"output_type", "output_contract"}},
+        )
 
     return await _call(ctx, operation, changes_draft=True)
 
@@ -1918,7 +1948,7 @@ async def add_step(
                 for step_id, changes in change.step_edits
             ],
         )
-        if (size := len(_serialized(least))) > _page_size():
+        if (size := _receipt_size(least)) > _page_size():
             # A page is a quarter of the page cap, which is half the limit.
             raise BadRequestException(
                 "The step was not added: this server's limit on a tool's "
@@ -1962,6 +1992,7 @@ async def add_step(
         if isinstance(upload, dict) and upload.get("max_files") is not None:
             details["configured_max_files"] = upload["max_files"]
         return _DraftReceipt(
+            expected_revision,
             updated.draft_revision,
             _addition_receipt(
                 added,
@@ -1976,6 +2007,7 @@ async def add_step(
                     for step_id, changes in change.step_edits
                 ],
             ),
+            order_reported=True,
         )
 
     return await _call(ctx, operation, changes_draft=True)
@@ -2030,7 +2062,7 @@ def _least_receipt(
             {key: value for key, value in step.items() if key != "name"}
             for step in hand_over
         ],
-        "in_full": f'read_flow section="steps" steps=[{step_order}] gives the step in full.',
+        "in_full": f'read_flow section="steps" steps=[{step_order}]',
     }
 
 
@@ -2059,11 +2091,7 @@ def _addition_receipt(
         "in_full": least["in_full"],
     }
     return next(
-        (
-            shape
-            for shape in (receipt, short)
-            if len(_serialized(shape)) <= _page_size()
-        ),
+        (shape for shape in (receipt, short) if _receipt_size(shape) <= _page_size()),
         least,
     )
 
@@ -2240,7 +2268,7 @@ async def _save_order(
             for step in updated.steps
         ],
     }
-    if len(_serialized(receipt)) > _page_size():
+    if _receipt_size(receipt) > _page_size():
         receipt = {
             "saved": True,
             "step_id": str(target),
@@ -2252,7 +2280,9 @@ async def _save_order(
             receipt["step_order"] = _saved_step(updated, target).step_order
         else:
             receipt["removed"] = True
-    return _DraftReceipt(updated.draft_revision, receipt)
+    return _DraftReceipt(
+        expected_revision, updated.draft_revision, receipt, order_reported=True
+    )
 
 
 @_tool(_ACTS)

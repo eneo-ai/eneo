@@ -82,6 +82,16 @@ describe("changedSteps", () => {
 });
 
 describe("FlowChangeCard", () => {
+  it.each(["move_step", "remove_step", "add_step", "update_flow_settings"])(
+    "shows a rewritten instruction after %s even without a step preview",
+    (toolName) => {
+      const structuredContent = { also_changed: [{ step_order: 2, fields: ["assistant.prompt"] }] };
+      renderInApp(<>{flowChangeCardFor(call({ toolName, structuredContent }))}</>);
+      const card = screen.getByRole("region", { name: "Sparade ändringar" });
+      expect(within(card).getByText("Steg 2 · Instruktion")).toBeTruthy();
+    }
+  );
+
   it("reports an incomplete comparison even when no field preview is available", async () => {
     const structuredContent = { changes: [], changes_complete: false };
     const { container } = renderInApp(<>{flowChangeCardFor(call({ structuredContent }))}</>);

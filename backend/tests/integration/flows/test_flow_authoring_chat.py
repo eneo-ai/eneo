@@ -542,6 +542,15 @@ async def test_reordered_steps_keep_reading_the_steps_they_read(client, enabled_
     assert len(current["steps"]) == 3
 
 
+def _assert_reader_changes(result, *expected):
+    receipt = json.loads(_page(result)["content"])
+    assert receipt["saved"] and receipt.get("changes_complete", True)
+    assert receipt["also_changed"] == result.structuredContent["also_changed"]
+    assert [item for item in receipt["also_changed"] if "settings" not in item] == [
+        {"step_order": order, "fields": [field]} for order, field in expected
+    ]
+
+
 async def test_chat_moves_and_removes_steps_through_the_same_rules(
     client, enabled_flow, db_container, admin_user
 ):
@@ -595,6 +604,8 @@ async def test_chat_moves_and_removes_steps_through_the_same_rules(
     assert await _prompt(client, base, headers, write) == (
         "Write from {{step_3.output}}."
     )
+    _assert_reader_changes(moved, (4, "assistant.prompt"))
+    assert "Write from" not in moved.content[0].text
 
     removed = await flows.remove_step(ctx, revision, UUID(draft["id"]))
     assert not removed.isError, removed.content[0].text
@@ -608,6 +619,7 @@ async def test_chat_moves_and_removes_steps_through_the_same_rules(
     assert await _prompt(client, base, headers, write) == (
         "Write from {{step_2.output}}."
     )
+    _assert_reader_changes(removed, (3, "assistant.prompt"))
 
     ahead = await flows.move_step(ctx, revision, UUID(write["id"]), 2)
     assert ahead.isError
@@ -714,6 +726,7 @@ async def test_chat_renames_carry_reads_and_a_refused_edit_audits_nothing(
     assert await _prompt(client, base, headers, write) == (
         "Write from {{ Facts }} for {{ flow_input.ort }}."
     )
+    _assert_reader_changes(field_renamed, (2, "assistant.prompt"))
 
     removed = await flows.update_flow_settings(
         ctx, revision, {"metadata_json": {"form_schema": {"fields": []}}}
@@ -2408,6 +2421,7 @@ async def test_a_recording_put_first_takes_the_run_input_over_in_one_revision(
     assert steps[2]["input_bindings"] == {
         "question": "Sammanfattning: {{ step_2.output.text }}"
     }
+    _assert_reader_changes(added, (2, "input_source"), (3, "input_bindings"))
     metadata = current["metadata_json"]
     assert metadata["form_schema"]["fields"][0]["role"] == "run_label"
     assert metadata["wizard"]["transcription_enabled"] is True

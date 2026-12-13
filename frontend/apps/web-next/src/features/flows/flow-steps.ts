@@ -6,7 +6,8 @@
  * (`flowInputBindings.ts`, `flowStepMaterial.ts` in apps/web) for display.
  * The prompt lives on the step assistant, so the caller passes it in.
  */
-import { sendsRunResult } from "./editor/step-configs";
+import type { TextPlace } from "./editor/request-preview";
+import { readTextProcessingMode, sendsRunResult } from "./editor/step-configs";
 import type { FlowPublic, FlowStep, FlowStepSlot } from "./flows-api";
 
 /** One source a step reads. */
@@ -230,24 +231,26 @@ export function senderReads(sender: FlowStep, steps: readonly FlowStep[]): StepR
 }
 
 // Cards can show partial reads. A diagram needs every reference resolved.
-type KnownRead = (token: string, order: number) => boolean;
+export type ClassifyRead = (
+  token: string,
+  order: number,
+  place?: TextPlace
+) => "dependency" | "generated" | "unresolved";
 
 export function senderReadSummary(
   sender: FlowStep,
   steps: readonly FlowStep[],
-  isKnown?: KnownRead
+  classify?: ClassifyRead
 ) {
   let unresolved = false;
   const config = isRecord(sender.output_config) ? sender.output_config : {};
   const reads = new Map<number, FlowStep | null>();
   let readsFlowInput = false;
   for (const token of headerTokens(config)) {
+    const kind = classify?.(token, sender.step_order + 1);
+    if (kind === "generated") continue;
     const target = webhookTarget(token, sender, steps);
-    if (
-      target?.kind === "not_earlier" ||
-      target?.kind === "deleted" ||
-      isKnown?.(token, sender.step_order + 1) === false
-    )
+    if (target?.kind === "not_earlier" || target?.kind === "deleted" || kind === "unresolved")
       unresolved = true;
     if (target?.kind === "step") {
       reads.set(target.order, steps.find((step) => step.step_order === target.order) ?? null);
@@ -287,7 +290,7 @@ function readFacts(
   step: FlowStep,
   steps: readonly FlowStep[],
   prompt = "",
-  isKnown?: KnownRead
+  classify?: ClassifyRead
 ): ReadFacts {
   const earlier = steps
     .filter((candidate) => candidate.step_order < step.step_order)
@@ -323,10 +326,12 @@ function readFacts(
         break;
     }
   };
-  const readToken = (token: string) => {
-    if (isKnown?.(token, step.step_order) === false) facts.unresolved = true;
-    read(readTarget(token, step, steps));
+  const readReference = (token: string, place?: TextPlace) => {
+    const kind = classify?.(token, step.step_order, place);
+    if (kind === "unresolved") facts.unresolved = true;
+    if (kind !== "generated") read(readTarget(token, step, steps));
   };
+  const readToken = (token: string) => readReference(token);
 
   // The core fills a Word step from its fields alone: it never calls the
   // step's assistant, so the prompt is not read (an assistant can be shared
@@ -338,13 +343,17 @@ function readFacts(
   }
   // The prompt, an HTTP call's texts and a tool's arguments are read whatever
   // the step's material is: the core fills them all in.
-  tokensOf(prompt).forEach(readToken);
+  const place = {
+    sectionIndex: readTextProcessingMode(step.input_config) === "process_each_section"
+  };
+  tokensOf(prompt).forEach((token) => readReference(token, place));
   if (step.input_source === "tool") toolArgumentTokens(step).forEach(readToken);
   if (step.input_source === "http_get") callTokens(step.input_config).forEach(readToken);
   if (step.output_mode === "http_post") {
     callTokens(step.output_config).forEach((token) => {
-      if (isKnown?.(token, step.step_order + 1) === false) facts.unresolved = true;
-      read(webhookTarget(token, step, steps));
+      const kind = classify?.(token, step.step_order + 1);
+      if (kind === "unresolved") facts.unresolved = true;
+      if (kind !== "generated") read(webhookTarget(token, step, steps));
     });
   }
   const { question, refs } = bindingsOf(step);
@@ -395,9 +404,9 @@ export function stepReadSummary(
   step: FlowStep,
   steps: readonly FlowStep[],
   prompt = "",
-  isKnown?: KnownRead
+  classify?: ClassifyRead
 ) {
-  const facts = readFacts(step, steps, prompt, isKnown);
+  const facts = readFacts(step, steps, prompt, classify);
   const orders = new Set([...facts.named, ...facts.implicit]);
   // Resolve all reads in one pass, keeping the first match for each order.
   const byOrder = new Map<number, FlowStep>();

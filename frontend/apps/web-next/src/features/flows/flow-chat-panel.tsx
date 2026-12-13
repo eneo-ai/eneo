@@ -246,9 +246,10 @@ function AuthoringConversation({
   const t = useTranslations();
   const queryClient = useQueryClient();
   const published = flow.published_version != null;
+  const editing = chat.editing && !published;
   const { references, composer } = useFlowChatReferences(
     flow,
-    !chat.editing && !mode.changing && !mode.retry && !mode.hold && !flowRetry
+    !editing && !mode.changing && !mode.retry && !mode.hold && !flowRetry
   );
   // The page's references (pills, the card, "Fråga assistenten") reach the composer through it.
   useEffect(() => {
@@ -319,7 +320,6 @@ function AuthoringConversation({
       : undefined;
   const model = assistant.data;
   const confirming = mode.changing || Boolean(mode.retry);
-  const editing = chat.editing && !published;
   // The chat's assistant is hidden and named after the flow; the panel names
   // it by what it does. A published flow has no draft to change (the panel's
   // header says why); in Fråga the chat changes nothing either.

@@ -17,7 +17,12 @@ import {
 } from "./editor/step-rules";
 import { flowDeliverables } from "./flow-deliverables";
 import { inputTypeLabel, producesLabel, readLabel } from "./flow-labels";
-import { senderReadSummary, stepReadSummary, type StepPrompts } from "./flow-steps";
+import {
+  senderReadSummary,
+  stepReadSummary,
+  type ClassifyRead,
+  type StepPrompts
+} from "./flow-steps";
 import type { FlowPublic, FlowStep } from "./flows-api";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -145,8 +150,11 @@ export function flowDiagram(
   }
   const ordered = [...steps].sort((a, b) => a.step_order - b.step_order);
   const flow = { steps: ordered, metadata_json: metadataJson };
-  const isKnown = (token: string, order: number) =>
-    readTone(readMeaning(token, order, flow)) === "reads";
+  const classify: ClassifyRead = (token, order, place) => {
+    const meaning = readMeaning(token, order, flow, place);
+    if (readTone(meaning) !== "reads") return "unresolved";
+    return meaning.kind === "date" || meaning.kind === "section_index" ? "generated" : "dependency";
+  };
   const { sender, deliverables } = flowDeliverables(ordered);
   if (sender && (!deliverables.length || !runResultHost(sender))) return null;
 
@@ -207,8 +215,8 @@ export function flowDiagram(
     });
 
     const { reads, unresolved } = sends
-      ? senderReadSummary(step, ordered, isKnown)
-      : stepReadSummary(step, ordered, prompt, isKnown);
+      ? senderReadSummary(step, ordered, classify)
+      : stepReadSummary(step, ordered, prompt, classify);
     if (unresolved) return null;
     for (const read of reads) {
       let source: string;

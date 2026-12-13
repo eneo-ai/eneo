@@ -23,7 +23,16 @@ import { useFlowReferences } from "./reference-pill";
 import { STEP_MENTION } from "./references";
 
 /** Only these internal writes carry a receipt. */
-const CHANGE_TOOLS = new Set(["update_step", "update_steps", "apply_flow_suggestions"]);
+const CHANGE_TOOLS = new Set([
+  "update_flow_settings",
+  "update_step",
+  "update_steps",
+  "contract_from_example",
+  "add_step",
+  "move_step",
+  "remove_step",
+  "apply_flow_suggestions"
+]);
 
 export type ChangedField = { field: string; before: unknown; after: unknown };
 

@@ -5,6 +5,7 @@ import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import { FlowReferences } from "./chat/reference-pill";
 import messages from "@/lib/i18n/messages/sv.json";
 import { makeFlow, makeStep } from "./flow-fixtures";
@@ -15,6 +16,12 @@ const state = vi.hoisted(() => ({ announce: vi.fn() }));
 vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@astryxdesign/core/hooks")>()),
   useAnnounce: () => state.announce
+}));
+
+// Read the real dialog's accessible connections without sizing a canvas in jsdom.
+vi.mock("./flow-diagram-canvas", () => ({
+  DiagramCanvas: () => null,
+  useDiagramFit: () => ({})
 }));
 
 const prompts = vi.hoisted(() => ({
@@ -273,6 +280,25 @@ function renderDismissable(fix?: SuggestionFix) {
 }
 
 describe("FlowStepList", () => {
+  it.each([
+    { prompt: "{{datum}}", config: null },
+    { prompt: "{{section_index}}", config: { text_processing: { mode: "process_each_section" } } }
+  ])(
+    "shows only the previous step as the source for a prompt using $prompt",
+    async ({ prompt, config }) => {
+      setViewport("phone");
+      const second = makeStep(2, { user_description: "Granska", input_config: config });
+      prompts.byAssistant[second.assistant_id] = prompt;
+      renderList(false, null, {}, true, [makeStep(1, { user_description: "Läs" }), second]);
+      fireEvent.click(screen.getByRole("button", { name: "Visa diagram" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.click(await dialog.findByRole("button", { name: "Steg 2 · Granska" }));
+      const details = within(dialog.getByRole("region", { name: "Valt steg" }));
+      expect(details.getByRole("button", { name: "Steg 1 · Läs" })).toBeTruthy();
+      expect(details.queryByRole("button", { name: "Det som skickas in" })).toBeNull();
+    }
+  );
+
   it("returns to the step heading when the diagram becomes unavailable", () => {
     const { rerender, ui } = renderList(false, null, {}, true);
     screen.getByRole("button", { name: "Visa diagram" }).focus();

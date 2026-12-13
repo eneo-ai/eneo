@@ -174,7 +174,7 @@ describe("flowDiagram", () => {
       output_config: {
         url: "https://private.example/path",
         body: { mode: "run_result" },
-        custom_headers: [{ name: "X-Private", value: "{{step_2.output.text}}" }]
+        custom_headers: [{ name: "X-Private", value: "{{step_2.output.text}} {{datum}}" }]
       }
     });
     const graph = diagram([
@@ -263,9 +263,28 @@ describe("flowDiagram", () => {
     expect(diagram(steps, { 3: "{{step_1_deleted . output.text}}" })).toBeNull();
   });
 
+  it("allows the section number only in a per-section prompt, never in bindings", () => {
+    const first = makeStep(1);
+    const prompts = { 2: "{{section_index}}" };
+    expect(diagram([first, makeStep(2)], prompts)).toBeNull();
+    const second = makeStep(2, {
+      input_config: { text_processing: { mode: "process_each_section" } },
+      input_bindings: { question: "{{section_index}}" }
+    });
+    expect(diagram([first, second], prompts)).toBeNull();
+  });
+
+  it("keeps a step named like the system date as a dependency", () => {
+    const steps = [makeStep(1, { user_description: "datum" }), makeStep(2), makeStep(3)];
+    expect(diagram(steps, { 3: "{{datum}}" })?.edges).toContainEqual({
+      source: "s1",
+      target: "s3"
+    });
+  });
+
   it("only attributes declared prompt fields to the submitted material", () => {
     const steps = [makeStep(1), makeStep(2)];
-    const prompts = { 2: "{{ärende}}" };
+    const prompts = { 2: "{{datum}} {{ärende}}" };
     expect(diagram(steps, prompts)).toBeNull();
     const metadata = { form_schema: { fields: [{ name: "ärende", label: "Ärende" }] } };
     expect(diagram(steps, prompts, metadata)?.edges).toContainEqual({
