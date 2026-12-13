@@ -1,5 +1,6 @@
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Button } from "@astryxdesign/core/Button";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
@@ -91,30 +92,58 @@ export function FlowDiagramButton(props: Props) {
   );
 }
 
-export function SketchOutline({ diagram }: { diagram: FlowDiagram }) {
+export function SketchOutline({
+  diagram,
+  ask
+}: {
+  diagram: FlowDiagram;
+  ask?: (question: string) => void;
+}) {
   const t = useTranslations();
+  const labels = new Map(diagram.nodes.map((node) => [node.id, node.lines[0]]));
+  const steps = diagram.nodes
+    .filter((node) => node.kind === "step")
+    .map((node) => ({
+      node,
+      sources: diagram.edges
+        .filter((edge) => edge.target === node.id)
+        .map((edge) => labels.get(edge.source))
+        .join(", ")
+    }));
   return (
     <div className="flex flex-col items-start gap-2">
       <Text weight="semibold">{diagram.title}</Text>
+      <div className="flex flex-wrap gap-2">
+        <FlowDiagramButton sketch={diagram} />
+        {ask && (
+          <DropdownMenu
+            presentation="adaptive"
+            button={{ label: t("flows_diagram_ask_step"), size: "sm" }}
+            items={steps.map(({ node, sources }) => ({
+              label: node.lines.join(" · "),
+              onClick: () =>
+                ask(
+                  t("flows_diagram_ask_question", {
+                    order: node.order!,
+                    name: node.lines[1]!,
+                    sources
+                  })
+                )
+            }))}
+          />
+        )}
+      </div>
       <ol className="list-decimal space-y-2 ps-5 text-sm">
-        {diagram.nodes
-          .filter((node) => node.kind === "step")
-          .map((node) => {
-            const sources = diagram.edges
-              .filter((edge) => edge.target === node.id)
-              .map((edge) => diagram.nodes.find((n) => n.id === edge.source)!.lines[0])
-              .join(", ");
-            return (
-              <li key={node.id} className="break-words">
-                {node.lines[1]}
-                <Text type="supporting" display="block" size="sm">
-                  {t("flows_sketch_from", { sources })}
-                </Text>
-              </li>
-            );
-          })}
+        {steps.map(({ node, sources }) => (
+          <li key={node.id} className="break-words">
+            <Text weight="semibold">{node.lines[1]}</Text>
+            {node.explanation && <Text display="block">{node.explanation}</Text>}
+            <Text type="supporting" display="block" size="sm">
+              {t("flows_sketch_from", { sources })}
+            </Text>
+          </li>
+        ))}
       </ol>
-      <FlowDiagramButton sketch={diagram} />
     </div>
   );
 }

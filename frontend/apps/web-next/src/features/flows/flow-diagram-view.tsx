@@ -7,21 +7,20 @@ import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import {
   ArrowDownFromLine,
   ArrowRightFromLine,
-  Download,
   Focus,
   Play,
   Square,
   ZoomIn,
   ZoomOut
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { type CSSProperties, useMemo, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
-import { saveBlob } from "@/features/files/signed-file-url";
+import { DiagramDownload } from "./flow-diagram-download";
 import { MEDIA } from "@/lib/breakpoints";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { diagramFits, type FlowDiagram } from "./flow-diagram";
 import { DiagramCanvas, fit, type DiagramCamera } from "./flow-diagram-canvas";
-import { diagramLayout, diagramSvg, diagramTrace } from "./flow-diagram-layout";
+import { diagramLayout, diagramTrace } from "./flow-diagram-layout";
 import { diagramNeighborhood, neighborhoodLine } from "./flow-diagram-scope";
 
 type Props = { diagram: FlowDiagram; names?: Map<string, string>; refreshing?: boolean };
@@ -31,6 +30,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const announce = useAnnounce();
   const wide = useMediaQuery(MEDIA.lg);
   const phone = usePhoneScreen();
+  const touch = useMediaQuery("(pointer: coarse)");
   const landscape = useMediaQuery("(orientation: landscape)");
   const narrow = useMediaQuery(`not all and ${MEDIA.sm}`);
   const compact = narrow || (phone && !landscape);
@@ -124,12 +124,16 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     }
     setPlaying(!playing);
   };
-  const inlinePlay = compact && !names;
   const playIcon = playing ? <Square aria-hidden /> : <Play aria-hidden />;
   const playback =
     canPlay &&
-    (phone && !inlinePlay ? (
-      <IconButton label={playLabel} tooltip={playLabel} icon={playIcon} onClick={play} />
+    (phone ? (
+      <IconButton
+        label={playLabel}
+        tooltip={touch ? undefined : playLabel}
+        icon={playIcon}
+        onClick={play}
+      />
     ) : (
       <Button size="sm" label={playLabel} icon={playIcon} onClick={play} />
     ));
@@ -139,56 +143,58 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     [t("flows_diagram_in"), more?.input],
     [t("flows_diagram_does"), more?.operation],
     [t("flows_diagram_out"), more?.output],
-    [t("flows_diagram_review"), more?.review]
+    [t("flows_diagram_review"), more?.review],
+    [t("mcp_section_connection"), more?.external],
+    [t("flows_diagram_resources"), more?.resources?.join(", ")]
   ] as const;
-  const download = () => {
-    if (refreshing) return;
-    const image =
-      partial && node
-        ? {
-            ...visible,
-            title: visible.title + " · " + t("flows_diagram_excerpt"),
-            description: t("flows_diagram_scope_image", {
-              name: node.lines[0]!,
-              shown: visible.edges.length,
-              total: sources.length + targets.length
-            })
-          }
-        : visible;
-    saveBlob(
-      new Blob([diagramSvg(image, geometry)], { type: "image/svg+xml;charset=utf-8" }),
-      partial ? "flow-detail.svg" : names ? "flow.svg" : "flow-sketch.svg"
-    );
-  };
-
+  const image =
+    partial && node
+      ? {
+          ...visible,
+          title: visible.title + " · " + t("flows_diagram_excerpt"),
+          description: t("flows_diagram_scope_image", {
+            name: node.lines[0]!,
+            shown: visible.edges.length,
+            total: sources.length + targets.length
+          })
+        }
+      : visible;
   return (
-    <div className="flow-map flex h-full min-h-96 flex-col gap-3">
+    <div
+      className="flow-map flex h-full min-h-96 flex-col gap-3"
+      data-tracing={playing && canPlay && !!focus}
+      style={
+        playing
+          ? ({
+              "--flow-hop": trace.duration + "ms",
+              "--flow-out": trace.end - trace.duration + "ms"
+            } as CSSProperties)
+          : undefined
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {names && (
-          <SegmentedControl
-            label={t("flows_diagram_mode")}
-            value={detailed ? "details" : "simple"}
-            onChange={(value) => {
-              setPlaying(false);
-              setDetailed(value === "details");
-            }}
-            size="sm"
-          >
-            <SegmentedControlItem value="simple" label={t("flows_diagram_simple")} />
-            <SegmentedControlItem value="details" label={t("flows_diagram_details")} />
-          </SegmentedControl>
-        )}
+        <SegmentedControl
+          label={t("flows_diagram_mode")}
+          value={detailed ? "details" : "simple"}
+          onChange={(value) => {
+            setPlaying(false);
+            setDetailed(value === "details");
+          }}
+          size="sm"
+        >
+          <SegmentedControlItem value="simple" label={t("flows_diagram_simple")} />
+          <SegmentedControlItem value="details" label={t("flows_diagram_details")} />
+        </SegmentedControl>
         <DropdownMenu
           button={{ label: t("flows_diagram_focus"), size: "sm" }}
           presentation="adaptive"
           items={diagram.nodes.map((n) => ({ label: label(n.id), onClick: () => show(n.id) }))}
         />
-        {inlinePlay && playback}
         <div className="phone:grow phone:justify-between flex flex-wrap items-center gap-1 md:grow-0">
-          {!inlinePlay && playback}
+          {playback}
           <IconButton
             label={rotate}
-            tooltip={rotate}
+            tooltip={touch ? undefined : rotate}
             icon={
               direction === "LR" ? (
                 <ArrowDownFromLine aria-hidden />
@@ -204,21 +210,21 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           />
           <IconButton
             label={t("flows_diagram_zoom_out")}
-            tooltip={t("flows_diagram_zoom_out")}
+            tooltip={touch ? undefined : t("flows_diagram_zoom_out")}
             icon={<ZoomOut aria-hidden />}
             variant="ghost"
             onClick={() => void camera.current?.zoomOut({ duration })}
           />
           <IconButton
             label={t("flows_diagram_zoom_in")}
-            tooltip={t("flows_diagram_zoom_in")}
+            tooltip={touch ? undefined : t("flows_diagram_zoom_in")}
             icon={<ZoomIn aria-hidden />}
             variant="ghost"
             onClick={() => void camera.current?.zoomIn({ duration })}
           />
           <IconButton
             label={reset}
-            tooltip={reset}
+            tooltip={touch ? undefined : reset}
             icon={<Focus aria-hidden />}
             variant="ghost"
             onClick={() => {
@@ -233,7 +239,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           {summary}
         </Text>
       )}
-      {compact && node && connectionCount > 0 && (partial || connectionCount <= 4) && (
+      {compact && node && connectionCount > 0 && (partial || (names && connectionCount <= 4)) && (
         <div className="text-center text-sm font-semibold tabular-nums" aria-hidden="true">
           {neighborhoodLine(visible, node.id)}
         </div>
@@ -241,7 +247,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
       <div className="rounded-ax-container border-ax-border relative min-h-56 flex-1 overflow-hidden border">
         <DiagramCanvas
           key={direction + (compact ? "-compact" : "") + (around ?? "")}
-          diagram={visible}
+          diagram={diagram}
           geometry={geometry}
           names={names}
           selected={focus}
@@ -264,26 +270,40 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
         className="focus-visible:outline-ring rounded-ax-inner max-h-44 shrink-0 overflow-auto text-sm break-words focus-visible:outline-2 focus-visible:outline-offset-2 md:max-h-36"
       >
         {node ? (
-          <div className="grid gap-x-6 gap-y-1 md:grid-cols-3">
-            <div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-3 md:gap-x-6">
+            <div className="col-span-2 md:col-span-1">
               <Text weight="semibold" display="block">
                 {label(node.id)}
               </Text>
-              {detailed && more ? (
-                <dl>
+              {node.explanation && <p>{node.explanation}</p>}
+              {more ? (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3">
                   {fields.map(
                     ([title, value]) =>
                       value && (
-                        <div key={title} className="flex flex-wrap gap-x-2">
+                        <div key={title} className="contents">
                           <dt className="text-ax-text-secondary">{title}</dt>
                           <dd>{value}</dd>
                         </div>
                       )
                   )}
                 </dl>
-              ) : names ? (
-                node.lines.slice(1).join(" · ")
               ) : null}
+              {more?.resources && (
+                <Text type="supporting" display="block" size="sm">
+                  {t("flows_diagram_resources_hint")}
+                </Text>
+              )}
+              {!names && detailed && (
+                <Text type="supporting" display="block" size="sm">
+                  {t("flows_diagram_proposal_formats")}
+                </Text>
+              )}
+              {!names && !targets.length && (
+                <Text display="block" size="sm">
+                  {t("flows_diagram_proposal_end")}
+                </Text>
+              )}
             </div>
             {(
               [
@@ -310,22 +330,13 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           diagram.description
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          label={partial ? t("flows_diagram_download_excerpt") : t("flows_diagram_download")}
-          icon={<Download aria-hidden />}
-          isDisabled={refreshing}
-          onClick={download}
-        />
-        <Text type="supporting" size="sm" className="min-w-36 flex-1">
-          {refreshing
-            ? t("flows_diagram_loading")
-            : names
-              ? t("flows_diagram_export_saved")
-              : t("flows_diagram_export_sketch")}
-        </Text>
-      </div>
+      <DiagramDownload
+        diagram={diagram}
+        image={image}
+        geometry={geometry}
+        proposal={!names}
+        refreshing={refreshing}
+      />
     </div>
   );
 }

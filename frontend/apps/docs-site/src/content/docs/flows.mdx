@@ -890,8 +890,11 @@ with and who needs the result. In the **Ask** (**Fråga**) menu, choose
 the question before sending. You can ask who should check the result or
 whether a document is an example or a new upload for each run.
 
-If the assistant returns a complete sketch, check the numbered steps
-and their sources, then choose **View sketch** (**Visa skissen**).
+If the assistant returns a complete sketch, check the numbered steps,
+their sources and any short explanations. In Ask mode, **Ask about a
+step** (**Fråga om ett steg**) inserts an editable follow-up question
+about the proposal. Review it before sending. Choose **View sketch**
+(**Visa skissen**) to explore the proposal before building it.
 If the reply cannot be drawn, read it as text. A proposal does not
 change the flow. Verify review points and recipients before asking
 the assistant to build it in **Edit** (**Redigera**).
@@ -904,9 +907,15 @@ steps use its result. The diagram describes the revision shown in the
 editor. It does not show what happened in a run. Use the step list for
 details or if a diagram is unavailable.
 
-In a configured flow, choose **Detailed** (**Detaljerad**) for input
-and output formats, processing and review. A sketch has no confirmed
-file formats. On a phone the diagram reads from top to bottom in
+Select a step to see its connections and known input and output formats.
+Choose **Detailed** (**Detaljerad**) to see these on all steps. A sketch
+shows proposed connections without confirmed formats. In a configured
+flow, check the selected step for processing, review and connected resources.
+HTTP and MCP labels show which connections are configured. The counts
+refer to resources linked to the step’s assistant. To check what a run
+actually used, look at its recorded evidence where available.
+
+On a phone the diagram reads from top to bottom in
 portrait and from left to right in landscape. You can change direction,
 pan, zoom and fit the view to the diagram.
 
@@ -921,13 +930,24 @@ runs the flow.
 For a densely connected flow, the picture shows up to two incoming
 and two outgoing connections for the selected step. Read the lists
 below the picture for all its connections. Select another step to follow
-it. **Save excerpt as SVG** (**Hämta utsnitt som SVG**) saves just the
-pictured connections.
+it.
 
-**Save SVG** (**Hämta SVG**) downloads the whole diagram at any zoom.
-The configured diagram leaves out custom names, addresses and instructions.
-A proposal image includes the step names suggested in chat. Check them
-before sharing the file.
+Open **Export** (**Exportera**) to share an explanation. The files omit
+custom step names, addresses and instructions from a configured flow.
+In a proposal, step numbers are enough to follow the arrows. To include
+the proposed names in one file, check **Include step names**
+(**Ta med stegnamn**). Review them before sharing.
+
+- **Save SVG** (**Hämta SVG**) saves the whole diagram at any zoom.
+  **Save excerpt as SVG** (**Hämta utsnitt som SVG**) saves the pictured
+  connections in a dense flow.
+- **Print or save as PDF** (**Skriv ut eller spara som PDF**) opens a
+  new tab with the picture and a readable list of all steps, including
+  the connections outside an excerpt. Choose a PDF destination if your
+  browser offers one.
+- **Save description as JSON** (**Hämta beskrivning som JSON**) includes
+  all steps and connections. To transfer an editable flow, use a flow
+  package instead.
 
 **Answer a question.** Select the options that apply, add details in your
 own words if needed, then choose **Svara**. In the new web app, multiple

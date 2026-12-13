@@ -197,8 +197,8 @@
             "sv": "Följ ett flöde från underlag till resultat"
           },
           "body": {
-            "en": "In the new web app, request a sketch from the Ask menu or choose Show diagram beside the steps in a saved flow. Select a step to follow the arrows in and out, or download the diagram or excerpt as an SVG image.",
-            "sv": "I den nya webbappen kan du be om en skiss i menyn Fråga eller välja Visa diagram vid stegen i ett sparat flöde. Välj ett steg för att följa pilarna in och ut, eller hämta diagrammet eller utsnittet som SVG-bild."
+            "en": "In the new web app, ask for a sketch before building a flow or choose Show diagram beside the steps. Select a step to follow its inputs and outputs. Export a picture or JSON description, or print an explanation of all steps.",
+            "sv": "I den nya webbappen kan du be om en skiss innan du bygger flödet eller välja Visa diagram vid stegen. Välj ett steg för att följa informationen in och ut. Hämta en bild eller en beskrivning i JSON, eller skriv ut en förklaring av alla steg."
           }
         },
         {

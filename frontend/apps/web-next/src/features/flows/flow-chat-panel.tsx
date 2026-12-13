@@ -237,7 +237,10 @@ function AuthoringConversation({
   const t = useTranslations();
   const queryClient = useQueryClient();
   const published = flow.published_version != null;
-  const { references, composer } = useFlowChatReferences(flow);
+  const { references, composer } = useFlowChatReferences(
+    flow,
+    !chat.editing && !mode.changing && !mode.retry && !mode.hold && !flowRetry
+  );
   // The page's references (pills, the card, "Fråga assistenten") reach the composer through it.
   useEffect(() => {
     onComposer(composer);

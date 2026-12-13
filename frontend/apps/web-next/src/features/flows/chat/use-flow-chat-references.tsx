@@ -61,7 +61,10 @@ function ReferenceRow({ choice, flow }: { choice: ReferenceChoice; flow: Flow })
  * same references are pills in sent questions and in answers. Render inside
  * a FlowReferencesProvider, which the pills read the flow from.
  */
-export function useFlowChatReferences(flow: Flow): {
+export function useFlowChatReferences(
+  flow: Flow,
+  allowSketchQuestions = false
+): {
   /** For the ChatView. */
   references: ChatReferences;
   /** For FlowReferences around it: the composer on screen, or null. */
@@ -155,14 +158,25 @@ export function useFlowChatReferences(flow: Flow): {
       components: referenceComponents,
       answerPreview: (text) => {
         const sketch = flowSketch(text, t);
-        return (
-          sketch && { before: sketch.before, content: <SketchOutline diagram={sketch.diagram} /> }
-        );
+        if (!sketch) return null;
+        // A numbered proposal is not the saved step list. Insert plain text,
+        // never a persisted step reference, and leave sending to the user.
+        const ask =
+          allowSketchQuestions && composer
+            ? (text: string) => {
+                composer.startLineAtEnd();
+                composer.insertText(text);
+              }
+            : undefined;
+        return {
+          before: sketch.before,
+          content: <SketchOutline diagram={sketch.diagram} ask={ask} />
+        };
       },
       headerActions,
       onComposer: setComposer
     }),
-    [triggers, tokens, headerActions, flow, t]
+    [triggers, tokens, headerActions, flow, t, allowSketchQuestions, composer]
   );
   return { references, composer };
 }

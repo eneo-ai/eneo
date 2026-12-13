@@ -28,6 +28,26 @@ const sketch = flowSketch(
 )!.diagram;
 
 describe("flow diagrams", () => {
+  it("explains a proposal and prepares a question about its own step, never a saved step link", async () => {
+    const diagram = flowSketch(
+      "```flow\n1. Läs ansökan <- 0\n2. Granska <- 1 | Hitta uppgifter som saknas.\n```",
+      t
+    )!.diagram;
+    const ask = vi.fn();
+    const { rerender } = renderInApp(<SketchOutline diagram={diagram} />);
+    expect(screen.getByText("Hitta uppgifter som saknas.")).toBeTruthy();
+    const name = t("flows_diagram_ask_step");
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    rerender(<SketchOutline diagram={diagram} ask={ask} />);
+    fireEvent.click(screen.getByRole("button", { name }));
+    const item = await screen.findByRole("menuitem", { name: /Steg 2 · Granska/ });
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(item);
+    expect(ask).toHaveBeenCalledWith(
+      t("flows_diagram_ask_question", { order: 2, name: "Granska", sources: "Steg 1" })
+    );
+  });
+
   it("numbers only the proposed steps and names their actual sources before opening the sketch", async () => {
     renderInApp(<SketchOutline diagram={sketch} />);
     expect(screen.getByText(t("flows_sketch_title"))).toBeTruthy();

@@ -23,7 +23,7 @@ import {
 } from "./editor/step-configs";
 import { useFocusHandoff } from "./use-focus-handoff";
 import { stepUsesModel } from "./editor/step-rules";
-import { flowDiagram } from "./flow-diagram";
+import { flowDiagram, type DiagramResourceCounts } from "./flow-diagram";
 import { flowDeliverables, type RunDeliverables } from "./flow-deliverables";
 import type { FlowPublic, FlowStep } from "./flows-api";
 import type { StepChange } from "./flow-changes";
@@ -366,8 +366,8 @@ function StepCard({
 }
 
 /**
- * The prompts of the flow's AI steps, read through the step assistants as
- * they arrive. Only editors may subscribe, even to cached prompts.
+ * The prompts and resource counts of the flow's AI steps. Only editors
+ * may subscribe, even to cached assistants.
  */
 function useStepPrompts(
   flowId: string,
@@ -380,15 +380,21 @@ function useStepPrompts(
       .filter((step) => stepUsesModel(step))
       .map((step) => flowAssistantQueryOptions(flowId, step.assistant_id, revision))
   });
-  const prompts: StepPrompts = new Map(
-    assistants.flatMap((query) =>
-      query.data?.readForRevision === revision
-        ? [[query.data.id, query.data.prompt?.text ?? ""] as [string, string]]
-        : []
-    )
-  );
+  const prompts = new Map<string, string>();
+  const resourcesByAssistant = new Map<string, DiagramResourceCounts>();
+  for (const { data } of assistants) {
+    if (data?.readForRevision !== revision) continue;
+    prompts.set(data.id, data.prompt?.text ?? "");
+    resourcesByAssistant.set(data.id, {
+      collections: data.groups?.length ?? 0,
+      sites: data.websites?.length ?? 0,
+      integrations: data.integration_knowledge_list?.length ?? 0,
+      files: data.attachments?.length ?? 0
+    });
+  }
   return {
     prompts,
+    resourcesByAssistant,
     failed: assistants.some((query) => query.isError),
     loading: assistants.some(
       (query) => query.isPending || query.data?.readForRevision !== revision
@@ -458,7 +464,7 @@ export function FlowStepList({
   const headingId = useId();
   const [removing, setRemoving] = useState<FlowStep | null>(null);
   const [removePending, setRemovePending] = useState(false);
-  const { prompts, failed, loading, refreshing } = useStepPrompts(
+  const { prompts, resourcesByAssistant, failed, loading, refreshing } = useStepPrompts(
     flowId,
     steps,
     mayEdit,
@@ -520,7 +526,9 @@ export function FlowStepList({
         {mayEdit && steps.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             <FlowDiagramButton
-              read={() => flowDiagram(steps, prompts, t, draftRevision, metadataJson)}
+              read={() =>
+                flowDiagram(steps, prompts, t, draftRevision, metadataJson, resourcesByAssistant)
+              }
               names={() =>
                 new Map(steps.map((step) => [`s${step.step_order}`, stepName(step) ?? ""]))
               }

@@ -22,6 +22,14 @@ import type { FlowPublic, FlowStep } from "./flows-api";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
+/** Configured sources and files, independent of any run's retrieval results. */
+export type DiagramResourceCounts = {
+  collections: number;
+  sites: number;
+  integrations: number;
+  files: number;
+};
+
 export type FlowDiagram = {
   title: string;
   description: string;
@@ -30,11 +38,14 @@ export type FlowDiagram = {
     kind: "step" | "source" | "delivery";
     lines: string[];
     order?: number;
+    explanation?: string;
     details?: {
       input?: string;
       output?: string;
       operation?: string;
       review?: string;
+      resources?: string[];
+      external?: string;
     };
   }[];
   edges: { source: string; target: string; label?: string }[];
@@ -79,6 +90,18 @@ function outputFormat(step: FlowStep, t: Translate): string | undefined {
   return undefined;
 }
 
+function resourceLabels(counts: DiagramResourceCounts, t: Translate): string[] {
+  const entries = [
+    ["flows_diagram_collections", counts.collections],
+    ["flows_diagram_sites", counts.sites],
+    ["flows_diagram_integrations", counts.integrations],
+    ["flows_diagram_files", counts.files]
+  ] as const;
+  return entries.flatMap(([key, count]) =>
+    Number.isSafeInteger(count) && count > 0 ? [t(key, { count })] : []
+  );
+}
+
 // These are shape checks. Keep dependency resolution with the step cards.
 function supported(step: FlowStep, sends: boolean): boolean {
   if (step.output_mode === "http_post" && !readHttpConfig(step.output_config, "output").url.trim())
@@ -109,7 +132,8 @@ export function flowDiagram(
   prompts: StepPrompts,
   t: Translate,
   revision: number,
-  metadataJson: FlowPublic["metadata_json"] = null
+  metadataJson: FlowPublic["metadata_json"] = null,
+  resourcesByAssistant?: ReadonlyMap<string, DiagramResourceCounts>
 ): FlowDiagram | null {
   if (
     !steps.length ||
@@ -165,6 +189,8 @@ export function flowDiagram(
     const mode = step.review_policy?.mode;
     const review = mode && t(mode === "edit" ? "flows_review_edit" : "flows_review_view");
     if (review) lines.push(review);
+    const counts = usesModel && resourcesByAssistant?.get(step.assistant_id);
+    const resources = counts ? resourceLabels(counts, t) : [];
     nodes.set(id, {
       id,
       kind: "step",
@@ -174,7 +200,9 @@ export function flowDiagram(
         ...(input && { input }),
         ...(output && { output }),
         operation: sends ? t("flows_diagram_sender") : outputModeLabel(step.output_mode, t),
-        ...(review && { review })
+        ...(review && { review }),
+        ...(resources.length > 0 && { resources }),
+        ...(step.output_mode === "http_post" && { external: t("flows_diagram_post") })
       }
     });
 
@@ -194,7 +222,7 @@ export function flowDiagram(
         source = shared ? "material" : `${read.kind}${order}`;
         const label = shared
           ? readLabel(read, t)
-          : `${t(`flow_add_step_io_${read.kind}`)} · ${stepNumber}`;
+          : `${t(read.kind === "tool" ? "flows_diagram_mcp" : "flows_diagram_get")} · ${stepNumber}`;
         nodes.set(source, { id: source, kind: "source", lines: [label] });
       }
       edges.push(

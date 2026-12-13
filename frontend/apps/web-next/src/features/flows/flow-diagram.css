@@ -47,12 +47,31 @@
   font-weight: 650;
   font-size: 20px;
 }
+.flow-map-box[data-kind="step"] {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 5px;
+}
 .flow-map-format {
-  display: block;
-  color: var(--color-text-secondary);
-  margin-top: 4px;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  border-top: 1px solid var(--color-border-emphasized);
+  padding-top: 4px;
   font-size: 14px;
-  line-height: 18px;
+  line-height: 17px;
+}
+.flow-map-format > div {
+  display: flex;
+  gap: 5px;
+}
+.flow-map-format dt {
+  color: var(--color-text-secondary);
+}
+.flow-map-format dd {
+  font-weight: 600;
 }
 .flow-map-box:not([data-kind="step"]) {
   justify-content: center;
@@ -96,8 +115,25 @@
   opacity: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* Only the selected card follows the incoming and outgoing arrows. */
+  .flow-map[data-tracing="true"] .flow-map-box[data-active="true"] .flow-map-format > div {
+    animation-name: flow-map-field;
+    animation-duration: var(--flow-hop);
+    animation-timing-function: ease-in-out;
+    border-radius: var(--radius-element);
+  }
+  .flow-map[data-tracing="true"] .flow-map-format > [data-output] {
+    animation-delay: var(--flow-out);
+  }
   .flow-map-pulse {
     animation: flow-map-trace ease-in-out;
+  }
+}
+@keyframes flow-map-field {
+  30%,
+  75% {
+    outline: 2px solid var(--color-text-accent);
+    outline-offset: 1px;
   }
 }
 @keyframes flow-map-trace {

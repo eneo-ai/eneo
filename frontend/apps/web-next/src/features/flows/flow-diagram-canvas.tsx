@@ -17,6 +17,8 @@ import {
   type ReactFlowInstance
 } from "@xyflow/react";
 import { Inbox, PackageCheck } from "lucide-react";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslations } from "use-intl";
 import type { FlowDiagram } from "./flow-diagram";
@@ -27,8 +29,16 @@ import "./flow-diagram.css";
 type Geometry = ReturnType<typeof diagramLayout>;
 type Playback = ReturnType<typeof diagramTrace>;
 type Item = FlowDiagram["nodes"][number];
+type SketchLinks = { from?: string; to?: string };
 type Box = Node<
-  { item: Item; name?: string; active: boolean; detailed: boolean; vertical: boolean },
+  {
+    item: Item;
+    name?: string;
+    active: boolean;
+    detailed: boolean;
+    vertical: boolean;
+    links?: SketchLinks;
+  },
   "box"
 >;
 type Line = Edge<{ line: Geometry["edges"][number]; active: boolean }, "line">;
@@ -37,7 +47,9 @@ export type DiagramCamera = ReactFlowInstance<Box, Line>;
 const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
   const { item, name, active, detailed, vertical } = data;
   const { details, kind, lines } = item;
-  const format = [details?.input, details?.output].filter(Boolean).join(" → ");
+  const t = useTranslations();
+  const input = details?.input ?? data.links?.from;
+  const output = details?.output ?? data.links?.to;
   const title = name || (details ? details.operation : lines[1]) || lines[0];
   return (
     <div className="flow-map-box" data-kind={kind} data-active={active}>
@@ -48,11 +60,28 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
       />
       {kind === "step" ? (
         <>
-          <span className="flow-map-number">{item.order}</span>
-          <div className="min-w-0">
-            <strong className="line-clamp-2 break-words">{title}</strong>
-            {detailed && format && <span className="flow-map-format">{format}</span>}
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flow-map-number">{item.order}</span>
+            <strong className="line-clamp-2 min-w-0 break-words">{title}</strong>
           </div>
+          {(active || detailed) && (input || output) && (
+            <dl className="flow-map-format">
+              {input && (
+                <div>
+                  <dt>
+                    {t(data.links ? "flows_diagram_from_short" : "flows_diagram_input_short")}
+                  </dt>
+                  <dd>{input}</dd>
+                </div>
+              )}
+              {output && (
+                <div data-output>
+                  <dt>{t(data.links ? "flows_diagram_to_short" : "flows_diagram_output_short")}</dt>
+                  <dd>{output}</dd>
+                </div>
+              )}
+            </dl>
+          )}
         </>
       ) : (
         <>
@@ -176,6 +205,37 @@ export function DiagramCanvas({
   start?: string;
 }) {
   const t = useTranslations();
+  const handheld = useMediaQuery(HANDHELD_QUERY);
+  // A proposal has relationships, not confirmed file formats. Count the
+  // complete sketch even when only a neighbourhood is drawn.
+  const links = useMemo(() => {
+    if (names) return;
+    const refs = new Map(
+      diagram.nodes.map((n) => [
+        n.id,
+        n.kind === "source" ? t("flows_diagram_material_short") : n.lines[0]
+      ])
+    );
+    const result = new Map<string, SketchLinks>();
+    for (const node of diagram.nodes) {
+      if (node.kind !== "step") continue;
+      const incoming = diagram.edges.filter((edge) => edge.target === node.id);
+      const outgoing = diagram.edges.filter((edge) => edge.source === node.id);
+      result.set(node.id, {
+        from:
+          incoming.length > 1
+            ? t("flows_diagram_link_sources", { count: incoming.length })
+            : refs.get(incoming[0]!.source),
+        to:
+          outgoing.length > 1
+            ? t("flows_diagram_link_steps", { count: outgoing.length })
+            : outgoing.length
+              ? refs.get(outgoing[0]!.target)
+              : undefined
+      });
+    }
+    return result;
+  }, [names, diagram, t]);
   const byId = useMemo(() => new Map(diagram.nodes.map((n) => [n.id, n])), [diagram]);
   const nodes = useMemo<Box[]>(
     () =>
@@ -188,12 +248,13 @@ export function DiagramCanvas({
         data: {
           item: byId.get(box.id)!,
           name: names?.get(box.id),
+          links: links?.get(box.id),
           active: selected === box.id,
           detailed,
           vertical: geometry.direction === "TB"
         }
       })),
-    [geometry, byId, names, selected, detailed]
+    [geometry, byId, names, links, selected, detailed]
   );
   const edges = useMemo<Line[]>(
     () =>
@@ -241,7 +302,7 @@ export function DiagramCanvas({
       onPaneClick={clear}
       aria-label={diagram.title}
     >
-      <RefitOnResize start={start} />
+      {handheld && <RefitOnResize start={start} />}
       {trace && <Trace trace={trace} setPlaying={setPlaying} />}
       <Background
         variant={BackgroundVariant.Dots}

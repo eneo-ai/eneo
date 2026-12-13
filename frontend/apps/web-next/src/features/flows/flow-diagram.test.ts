@@ -137,6 +137,36 @@ describe("flowDiagram", () => {
     ]);
   });
 
+  it("shows only positive resource counts for the model step's own assistant", () => {
+    const shared = "private-shared-assistant";
+    const empty = "private-empty-assistant";
+    const steps = [
+      makeStep(1, { assistant_id: empty }),
+      makeStep(2, { assistant_id: shared, output_mode: "compose_text" }),
+      makeStep(3, { assistant_id: shared })
+    ];
+    const prompts = new Map([
+      [shared, "private instruction"],
+      [empty, ""]
+    ]);
+    const counts = new Map([
+      [shared, { collections: 1, sites: 2, integrations: 3, files: 4 }],
+      [empty, { collections: 0, sites: 0, integrations: 0, files: 0 }]
+    ]);
+    const graph = flowDiagram(steps, prompts, sv, 7, null, counts);
+    const details = (id: string) => graph?.nodes.find((node) => node.id === id)?.details;
+    expect(details("s1")).not.toHaveProperty("resources");
+    expect(details("s2")).not.toHaveProperty("resources");
+    expect(details("s3")?.resources).toEqual([
+      sv("flows_diagram_collections", { count: 1 }),
+      sv("flows_diagram_sites", { count: 2 }),
+      sv("flows_diagram_integrations", { count: 3 }),
+      sv("flows_diagram_files", { count: 4 })
+    ]);
+    expect(graph?.edges).toEqual(diagram(steps)?.edges);
+    expect(JSON.stringify(graph)).not.toContain("private");
+  });
+
   it("keeps the sender's header reads separate from the delivery and ignores its input source", () => {
     const send = makeStep(4, {
       input_source: "all_previous_steps",
@@ -164,7 +194,8 @@ describe("flowDiagram", () => {
     expect(graph?.nodes.find((node) => node.id === "s4")?.details).toEqual({
       input: "Leverans",
       output: "JSON",
-      operation: "Skickar leveransen via HTTP"
+      operation: "Skickar leveransen via HTTP",
+      external: "HTTP POST"
     });
     expect(JSON.stringify(graph)).not.toMatch(/private/i);
     expect(diagram([makeStep(1, { output_type: "json" }), { ...send, step_order: 2 }])).toBeNull();
@@ -251,16 +282,16 @@ describe("flowDiagram", () => {
       return graph?.nodes.filter((node) => node.kind === "source").map((node) => node.lines);
     };
     expect(labels(sv)).toEqual([
-      ["Verktyg · Steg 1"],
-      ["Verktyg · Steg 2"],
-      ["HTTP · Steg 9"],
-      ["HTTP · Steg 10"]
+      ["MCP-verktyg · Steg 1"],
+      ["MCP-verktyg · Steg 2"],
+      ["HTTP GET · Steg 9"],
+      ["HTTP GET · Steg 10"]
     ]);
     expect(labels(en)).toEqual([
-      ["Tool · Step 1"],
-      ["Tool · Step 2"],
-      ["HTTP · Step 9"],
-      ["HTTP · Step 10"]
+      ["MCP tool · Step 1"],
+      ["MCP tool · Step 2"],
+      ["HTTP GET · Step 9"],
+      ["HTTP GET · Step 10"]
     ]);
   });
 
@@ -332,7 +363,8 @@ describe("flowDiagram", () => {
     expect(graph?.nodes.find((node) => node.id === "s2")?.details).toEqual({
       input: "Text",
       output: "Text",
-      operation: "Skicka via HTTP"
+      operation: "Skicka via HTTP",
+      external: "HTTP POST"
     });
   });
 
@@ -345,12 +377,14 @@ describe("flowDiagram", () => {
     ]);
     expect(graph?.nodes.find((node) => node.id === "s1")?.details).toEqual({
       input: "Text",
-      operation: "Skicka via HTTP"
+      operation: "Skicka via HTTP",
+      external: "HTTP POST"
     });
   });
 
   it("leaves incomplete and unsupported configurations to the step list", () => {
     expect(diagram([])).toBeNull();
+    expect(diagram([makeStep(1, { input_source: "http_post" as never })])).toBeNull();
     expect(flowDiagram([makeStep(1)], new Map(), sv, 7)).toBeNull();
     const prompts = new Map([["assistant-1", ""]]);
     for (const rev of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
