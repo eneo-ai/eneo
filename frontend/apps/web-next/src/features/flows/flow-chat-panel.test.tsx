@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import type { ChatView } from "@/features/chat/chat-view";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatReferences } from "@/features/chat/chat-references";
 import messages from "@/lib/i18n/messages/sv.json";
+import english from "@/lib/i18n/messages/en.json";
 import { renderInApp } from "@/test/render";
 import { FlowChatPanel } from "./flow-chat-panel";
 import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
@@ -11,13 +13,15 @@ import { flowKeys, type FlowAuthoringChat, type FlowPublic } from "./flows-api";
 
 const draft = vi.hoisted(() => ({
   answering: false,
-  queue: vi.fn<(check: () => string | undefined) => void>()
+  text: "",
+  token: vi.fn(),
+  queue: vi.fn<(check: (question: string) => string | undefined) => void>()
 }));
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() }));
 
 function MockComposer({ onComposer }: Pick<ChatReferences, "onComposer">) {
   useEffect(() => {
-    onComposer?.({ startLineAtEnd: vi.fn(), insertText: vi.fn(), insertToken: vi.fn() });
+    onComposer?.({ startLineAtEnd: vi.fn(), insertText: vi.fn(), insertToken: draft.token });
     return () => onComposer?.(null);
   }, [onComposer]);
   return null;
@@ -44,9 +48,9 @@ vi.mock("@/features/chat/chat-view", () => ({
     partner
   }: {
     references: ChatReferences;
-    footerActions?: (sending: boolean, hasAnswerDraft: boolean) => React.ReactNode;
+    footerActions?: React.ComponentProps<typeof ChatView>["footerActions"];
     sendUnavailable?: string;
-    recheckSend: () => string | undefined;
+    recheckSend: (question: string) => string | undefined;
     answerContext?: { hint: string; readOnly: boolean };
     placeholder?: string;
     composerLabel?: string;
@@ -59,7 +63,7 @@ vi.mock("@/features/chat/chat-view", () => ({
       </button>
       <p>{partner?.description}</p>
       {partner?.personalSpace ? <p>personal lists</p> : null}
-      {footerActions?.(false, draft.answering)}
+      {footerActions?.(false, draft.answering, draft.text)}
       {sendUnavailable && <p>{sendUnavailable}</p>}
       <p>{answerContext?.hint}</p>
       <p>{placeholder}</p>
@@ -110,6 +114,7 @@ async function bannerStatus(text: string) {
 
 afterEach(() => {
   draft.answering = false;
+  draft.text = "";
   cleanup();
   vi.clearAllMocks();
 });
@@ -189,7 +194,7 @@ describe("FlowChatPanel when the chat cannot open", () => {
     const key = flowKeys.authoringChat("flow-1");
     const saved = queryClient.getQueryData<FlowAuthoringChat>(key);
     queryClient.setQueryData(flowKeys.flow("flow-1"), makeFlow());
-    expect(check()).toBeUndefined();
+    expect(check("Beskriv flödet")).toBeUndefined();
     await act(async () => {
       for (const changed of [
         { editing: false },
@@ -197,16 +202,16 @@ describe("FlowChatPanel when the chat cannot open", () => {
         { assistant_id: "another" }
       ]) {
         queryClient.setQueryData(key, { ...saved, ...changed });
-        expect(check()).toBe(messages.flows_chat_send_interrupted);
+        expect(check("Beskriv flödet")).toBe(messages.flows_chat_send_interrupted);
       }
       queryClient.setQueryData(key, saved);
-      expect(check()).toBeUndefined();
+      expect(check("Beskriv flödet")).toBeUndefined();
     });
     expect(api.POST).toHaveBeenCalledTimes(1);
     api.GET.mockResolvedValueOnce({ error: {}, response: new Response(null, { status: 503 }) });
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: ["assistants", "assistant-chat"] });
-      expect(check()).toBe(messages.flows_chat_send_interrupted);
+      expect(check("Beskriv flödet")).toBe(messages.flows_chat_send_interrupted);
     });
   });
 
@@ -218,10 +223,10 @@ describe("FlowChatPanel when the chat cannot open", () => {
     queryClient.setQueryData(key, flow);
     fireEvent.click(await screen.findByRole("button", { name: "Queue" }));
     const [check] = draft.queue.mock.calls[0]!;
-    expect(check()).toBeUndefined();
+    expect(check("Beskriv flödet")).toBeUndefined();
     // The preference is still Edit. Only the publication made the chat read-only.
     queryClient.setQueryData(key, { ...flow, published_version: null });
-    expect(check()).toBe(messages.flows_chat_send_interrupted);
+    expect(check("Beskriv flödet")).toBe(messages.flows_chat_send_interrupted);
     expect(api.PATCH).not.toHaveBeenCalled();
   });
 
@@ -319,22 +324,49 @@ describe("FlowChatPanel when the chat cannot open", () => {
 describe("FlowChatPanel sketch request", () => {
   it("only prepares a question in Ask, leaving the session and mode alone", async () => {
     openChat(false);
-    const insert = vi.fn();
-    renderPanel(makeFlow(), insert);
-    fireEvent.click(await screen.findByRole("button", { name: "Läge: Fråga" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Infoga fråga om en skiss/ }));
-    expect(insert).toHaveBeenCalledWith(messages.flows_chat_sketch_request);
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Skiss" }));
+    expect(draft.token).toHaveBeenCalledWith(
+      expect.objectContaining({ value: messages.flows_chat_sketch_request })
+    );
     expect(api.PATCH).not.toHaveBeenCalled();
     expect(api.POST).toHaveBeenCalledTimes(1);
   });
 
-  it("does not offer a sketch shortcut when tools can edit", async () => {
+  it("offers an explicit switch from Edit and never inserts a sketch there", async () => {
     openChat(true);
-    renderPanel(makeFlow(), vi.fn());
-    fireEvent.click(await screen.findByRole("button", { name: "Läge: Redigera" }));
-    await screen.findByRole("menuitemradio", { name: /Fråga/ });
-    expect(screen.queryByText(messages.flows_chat_sketch)).toBeNull();
+    const { queryClient } = renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Skiss" }));
+    expect(await screen.findByRole("button", { name: "Byt till Fråga" })).toBeTruthy();
+    expect(draft.token).not.toHaveBeenCalled();
+    expect(api.PATCH).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
+    queryClient.setQueryData(flowKeys.flow("flow-1"), makeFlow());
+    expect(draft.queue.mock.calls[0]![0]("My draft " + english.flows_chat_sketch_request)).toBe(
+      messages.flows_chat_sketch_remove
+    );
+    expect(draft.queue.mock.calls[0]![0]("My draft " + messages.flows_chat_sketch_request)).toBe(
+      messages.flows_chat_sketch_remove
+    );
   });
+
+  it.each([messages, english])(
+    "blocks duplicates and switching to Edit across locales (%#)",
+    async (catalog) => {
+      openChat(false);
+      draft.text = "Beskriv beslutet.\n" + catalog.flows_chat_sketch_request;
+      renderPanel();
+      expect(await screen.findByRole("button", { name: "Om skiss" })).toBeTruthy();
+      expect(draft.token).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Läge: Fråga" }));
+      expect(
+        (await screen.findByRole("menuitemradio", { name: /Redigera/ })).getAttribute(
+          "aria-disabled"
+        )
+      ).toBe("true");
+      expect(api.PATCH).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe("FlowChatPanel on a published flow", () => {

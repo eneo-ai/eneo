@@ -294,13 +294,13 @@ type ChatViewProps = {
   /** A card the page draws for a tool call of an answer (the flow chat's run card). */
   toolCards?: ToolCards;
   /** Controls after the composer's pills (the flow chat's Fråga/Redigera picker). */
-  footerActions?: (sending: boolean, hasAnswerDraft: boolean) => ReactNode;
+  footerActions?: (sending: boolean, hasAnswerDraft: boolean, draft: string) => ReactNode;
   /** Keep the unsent draft mounted while a replacement conversation is loading. */
   conversation?: { key: string; fallback?: ReactNode; preserveOnSearchChange?: boolean };
   /** Explain a temporary hold on sending. Text, files and card answers stay editable. */
   sendUnavailable?: string;
   /** Recheck the state at send time, even before a new hold has rendered. */
-  recheckSend?: () => string | undefined;
+  recheckSend?: (question: string) => string | undefined;
   /** Explain the effect of answering a question separately from the draft. */
   answerContext?: { hint: string; readOnly: boolean };
   /** The text field's placeholder, when the page has a better one than "Fråga …". */
@@ -933,12 +933,12 @@ function ConversationView({
     };
   }
 
-  function canDispatch() {
+  function canDispatch(question: string) {
     if (sendUnavailable) {
       announce(sendUnavailable);
       return false;
     }
-    const reason = recheckSend?.();
+    const reason = recheckSend?.(question);
     // A changed but valid mode has no persistent hold to explain the stop.
     if (reason) toast.warning(reason);
     return !reason;
@@ -955,7 +955,7 @@ function ConversationView({
     // Preflight measures the composer's draft, not a separate card answer.
     const fromCard = source === "answer";
     if (!question || sending || (!fromCard && usage.willExceedContext)) return;
-    if (!canDispatch()) return;
+    if (!canDispatch(question)) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
@@ -1009,7 +1009,7 @@ function ConversationView({
           if (!mounted.current) return;
           pendingAbort.current = null;
           // The upload may have resolved just before the wait was stopped.
-          if (controller.signal.aborted || !canDispatch()) {
+          if (controller.signal.aborted || !canDispatch(pending.question)) {
             withdrawQuestion(pending, first);
             return;
           }
@@ -1093,7 +1093,7 @@ function ConversationView({
       void awaitPartnerUpdates().then(() => {
         if (controller.signal.aborted) return;
         // A view that has gone sends nothing, as for a question waiting for its uploads.
-        if (!mounted.current || !canDispatch()) {
+        if (!mounted.current || !canDispatch(draft?.question ?? text)) {
           controller.abort();
           return;
         }
@@ -1310,7 +1310,7 @@ function ConversationView({
     quote: composerQuote,
     triggers: references?.triggers,
     headerActions: references?.headerActions,
-    footerActions: footerActions?.(sending, answering),
+    footerActions: footerActions?.(sending, answering, input),
     onInput: references?.onComposer,
     contextBar: (
       <ContextUsageBar

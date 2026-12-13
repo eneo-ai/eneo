@@ -1,7 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import {
   DropdownMenu,
-  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem
 } from "@astryxdesign/core/DropdownMenu";
@@ -14,7 +13,7 @@ import {
   useQuery,
   useQueryClient
 } from "@tanstack/react-query";
-import { MessageSquare, Pencil, Workflow } from "lucide-react";
+import { MessageSquare, Pencil } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
@@ -38,6 +37,7 @@ import type { ComposerInsert } from "@/features/chat/chat-references";
 import { flowChangeCardFor } from "./chat/flow-change-card";
 import { flowRunCardFor } from "./chat/flow-run-card";
 import { isFlowsToolCall } from "./chat/flows-tool-call";
+import { SketchAction, hasSketchRequest } from "./chat/sketch-request";
 import { useFlowChatReferences } from "./chat/use-flow-chat-references";
 import { FlowChatSettings, NewConversationButton, OptimizeFlowButton } from "./flow-chat-controls";
 import {
@@ -93,13 +93,15 @@ function ModePicker({
   published,
   sending,
   hasAnswerDraft,
-  onAskChat,
+  composer,
+  draft,
   mode,
   retryRead
 }: {
   editing: boolean;
   hasAnswerDraft: boolean;
-  onAskChat?: ChatPanelProps["onAskChat"];
+  composer: ComposerInsert | null;
+  draft: string;
   published: boolean;
   sending: boolean;
   mode: ChatMode;
@@ -108,6 +110,8 @@ function ModePicker({
   const t = useTranslations();
   const label = editing ? t("flows_chat_mode_edit") : t("flows_chat_mode_ask");
   const locked = sending || Boolean(mode.hold);
+  const request = t("flows_chat_sketch_request");
+  const hasSketch = hasSketchRequest(draft);
   const [confirmSwitch, setConfirmSwitch] = useState(false);
   const retry =
     retryRead ??
@@ -169,6 +173,7 @@ function ModePicker({
           onChange={(value) => {
             if (locked) return;
             const enterEdit = value === "edit";
+            if (enterEdit && hasSketch) return;
             if (enterEdit && !editing && hasAnswerDraft) setConfirmSwitch(true);
             else mode.change(enterEdit);
           }}
@@ -185,29 +190,34 @@ function ModePicker({
             description={
               published
                 ? t("flows_chat_mode_edit_published")
-                : t("flows_chat_mode_edit_description")
+                : hasSketch
+                  ? t("flows_chat_sketch_remove")
+                  : t("flows_chat_mode_edit_description")
             }
-            isDisabled={published}
+            isDisabled={published || hasSketch}
             icon={<Pencil aria-hidden="true" />}
           />
         </DropdownMenuRadioGroup>
-        {!editing && onAskChat && (
-          <DropdownMenuItem
-            icon={<Workflow aria-hidden="true" />}
-            label={t("flows_chat_sketch")}
-            description={t("flows_chat_sketch_hint")}
-            isDisabled={locked}
-            onClick={() => onAskChat(t("flows_chat_sketch_request"))}
-          />
-        )}
       </DropdownMenu>
+      {composer && !retry && !hasAnswerDraft && (
+        <SketchAction
+          composer={composer}
+          editing={editing}
+          request={hasSketch && !draft.includes(request) ? "" : request}
+          added={hasSketch}
+          locked={locked || mode.changing}
+          switchToAsk={() => mode.change(false)}
+        />
+      )}
       <ConfirmDialogControlled
         open={confirmSwitch}
         onOpenChange={setConfirmSwitch}
         title={t("flows_chat_switch_title")}
         description={t("flows_chat_switch_risk")}
         cancelLabel={t("flows_chat_keep_answering")}
-        confirmLabel={locked || published || editing ? null : t("flows_chat_switch_confirm")}
+        confirmLabel={
+          locked || published || editing || hasSketch ? null : t("flows_chat_switch_confirm")
+        }
         variant="default"
         onConfirm={() => {
           setConfirmSwitch(false);
@@ -344,7 +354,9 @@ function AuthoringConversation({
   // A file can finish uploading in the same tick as a query or mutation
   // changes. Compare the original intent with the cache before dispatch,
   // without a network round trip or waiting for the next render.
-  function recheckSend() {
+  function recheckSend(question: string) {
+    // Includes retrying a failed Ask and restoring a draft in a new session.
+    if (editing && hasSketchRequest(question)) return t("flows_chat_sketch_remove");
     const key = flowKeys.authoringChat(flow.id);
     const latest = queryClient.getQueryState<FlowAuthoringChat>(key);
     // Unpublishing can reactivate a saved Edit preference.
@@ -392,13 +404,14 @@ function AuthoringConversation({
       toolCards={(call) =>
         flowRunCardFor(call, flow, routeId, onAskChat) ?? flowChangeCardFor(call)
       }
-      footerActions={(sending, hasAnswerDraft) => (
+      footerActions={(sending, hasAnswerDraft, draft) => (
         <ModePicker
           editing={editing}
           published={published}
           sending={sending}
           hasAnswerDraft={hasAnswerDraft}
-          onAskChat={onAskChat}
+          draft={draft}
+          composer={composer}
           mode={mode}
           retryRead={retryRead}
         />

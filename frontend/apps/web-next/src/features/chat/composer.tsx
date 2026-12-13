@@ -437,8 +437,11 @@ function ComposerInput({
       triggers={triggers}
       className={cn(
         "py-0.5",
-        minRows === 2 && "[&_[contenteditable]]:min-h-[2.75rem]",
-        waiting && minRows === 1 && "[&_[contenteditable]]:min-h-[1.5rem]"
+        // An empty token field can collapse after closing a fullscreen
+        // dialog. Reserve the line even while the placeholder is visible.
+        minRows === 2
+          ? "[&_[contenteditable=true]]:min-h-[2.75rem]"
+          : "[&_[contenteditable=true]]:min-h-[1.5rem]"
       )}
     />
   );

@@ -12,6 +12,7 @@ import { flowSketch } from "../flow-sketch";
 import { stepLabel } from "../flow-labels";
 import { referenceComponents, referenceRemarkPlugins } from "./answer-references";
 import { ReferencePill, ReferencePillButton, referenceLabel } from "./reference-pill";
+import { SketchInstructions } from "./sketch-request";
 import { referencePlainText } from "./reference-text";
 import {
   RUN_CHOICES,
@@ -125,13 +126,21 @@ export function useFlowChatReferences(
     [items, flow, t]
   );
 
+  const request = t("flows_chat_sketch_request");
   const tokens = useCallback(
-    (text: string): ChatComposerToken[] =>
-      referencesIn(text, flow).map((reference) => ({
+    (text: string): ChatComposerToken[] => {
+      const result: ChatComposerToken[] = referencesIn(text, flow).map((reference) => ({
         value: reference.raw,
         render: () => <ReferencePillButton reference={reference} />
-      })),
-    [flow]
+      }));
+      if (text.includes(request))
+        result.push({
+          value: request,
+          render: () => <SketchInstructions request={request} sent />
+        });
+      return result;
+    },
+    [flow, request]
   );
 
   const headerActions = useCallback(
@@ -153,7 +162,8 @@ export function useFlowChatReferences(
     () => ({
       triggers,
       tokens,
-      plainText: (text) => referencePlainText(text, flow, t),
+      plainText: (text) =>
+        referencePlainText(text.replaceAll(request, t("flows_chat_sketch_label")), flow, t),
       remarkPlugins: referenceRemarkPlugins,
       components: referenceComponents,
       answerPreview: (text) => {
@@ -176,7 +186,7 @@ export function useFlowChatReferences(
       headerActions,
       onComposer: setComposer
     }),
-    [triggers, tokens, headerActions, flow, t, allowSketchQuestions, composer]
+    [triggers, tokens, headerActions, flow, t, allowSketchQuestions, composer, request]
   );
   return { references, composer };
 }

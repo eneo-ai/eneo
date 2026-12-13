@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ChatView as ConversationView } from "@/features/chat/chat-view";
 import { focusManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Suspense, useEffect, useRef } from "react";
@@ -158,7 +159,7 @@ vi.mock("@/features/chat/chat-view", async () => {
       onToolCallFinished: (call: { serverName: string; isInternal: boolean }) => void;
       onAnswerFinished: () => void;
       sendUnavailable?: string | null;
-      footerActions?: (sending: boolean) => React.ReactNode;
+      footerActions?: React.ComponentProps<typeof ConversationView>["footerActions"];
       placeholder?: string;
       references?: { onComposer?: (input: unknown) => void };
     }) {
@@ -180,7 +181,7 @@ vi.mock("@/features/chat/chat-view", async () => {
           </button>
           {state.chatBody}
           {sendUnavailable}
-          {footerActions?.(false)}
+          {footerActions?.(false, false, "")}
           <p>{placeholder}</p>
         </div>
       );

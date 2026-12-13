@@ -320,11 +320,11 @@ function ReferenceCard({
                       {" · "}
                       <span className={connection.configured ? undefined : "text-ax-warning"}>
                         {t(
-                          connection.authMode === "none"
-                            ? "flows_chat_reference_connection_open"
-                            : connection.configured
-                              ? "flows_chat_reference_connection_stored"
-                              : "flows_chat_reference_connection_missing"
+                          !connection.configured
+                            ? "flows_chat_reference_connection_missing"
+                            : connection.authMode === "none"
+                              ? "flows_chat_reference_connection_open"
+                              : "flows_chat_reference_connection_stored"
                         )}
                       </span>
                     </span>
@@ -332,6 +332,11 @@ function ReferenceCard({
                 ))}
               </ul>
             ) : null}
+            {step?.id && refs.onConnectStep && toConnect && (
+              <Text type="supporting" size="sm">
+                {t("flows_chat_reference_connection_hint")}
+              </Text>
+            )}
             <div className="flex flex-wrap gap-2">
               {step?.id && refs.onConnectStep && toConnect ? (
                 <Button
