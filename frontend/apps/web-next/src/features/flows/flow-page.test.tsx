@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   toastWarning: vi.fn(),
   flow: null as unknown,
   chat: null as unknown,
+  tool: { toolName: "update_step", structuredContent: null as Record<string, unknown> | null },
   chatBody: null as React.ReactNode,
   chatWork: undefined as ((active: boolean) => void) | undefined,
   editor: null as unknown,
@@ -156,7 +157,14 @@ vi.mock("@/features/chat/chat-view", async () => {
       references
     }: {
       onWorkChange?: (active: boolean) => void;
-      onToolCallFinished: (call: { serverName: string; isInternal: boolean }) => void;
+      onToolCallFinished: (
+        call: typeof state.tool & {
+          serverName: string;
+          isInternal: boolean;
+          state: string;
+          resultStatus: string;
+        }
+      ) => void;
       onAnswerFinished: () => void;
       sendUnavailable?: string | null;
       footerActions?: React.ComponentProps<typeof ConversationView>["footerActions"];
@@ -172,7 +180,15 @@ vi.mock("@/features/chat/chat-view", async () => {
         <div>
           <button
             type="button"
-            onClick={() => onToolCallFinished({ serverName: "flows", isInternal: true })}
+            onClick={() =>
+              onToolCallFinished({
+                ...state.tool,
+                serverName: "flows",
+                isInternal: true,
+                state: "output-available",
+                resultStatus: "succeeded"
+              })
+            }
           >
             Verktyg klart
           </button>
@@ -411,6 +427,7 @@ beforeEach(() => {
   state.suggestions = suggestions(4, []);
   state.runs = ok({ count: 1, items: [RUN], has_more: false });
   state.inserted = [];
+  state.tool = { toolName: "update_step", structuredContent: null };
   state.chatBody = null;
   state.chatWork = undefined;
   state.dirty = false;
@@ -1165,7 +1182,34 @@ describe("FlowPage", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("shows what the chat's tools changed and says so", async () => {
+  it("skips redundant reads but announces a concurrent edit when a read-only answer finishes", async () => {
+    state.chat = ok({ ...CHAT, editing: false });
+    state.flow = ok(
+      makeFlow({
+        draft_revision: 5,
+        steps: [makeStep(1, { user_description: "Kontrollera underlaget" }), steps[1]!]
+      })
+    );
+    renderPage();
+    const reads = () => api.GET.mock.calls.filter(([path]) => path === "/api/v1/flows/{id}/");
+    state.tool = {
+      toolName: "read_flow",
+      structuredContent: { flow_id: "flow-1", draft_revision: 4 }
+    };
+    const read = await screen.findByRole("button", { name: "Verktyg klart" });
+    fireEvent.click(read);
+    fireEvent.click(read);
+    expect(reads()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Svar klart" }));
+    expect(await screen.findByText("Ändrat")).toBeTruthy();
+    expect(state.announce).toHaveBeenCalledWith("Steg 1: Kontrollera underlaget ändrades.");
+    expect(reads()).toHaveLength(1);
+    // The same receipt no longer describes the draft on screen.
+    fireEvent.click(screen.getByRole("button", { name: "Verktyg klart" }));
+    await waitFor(() => expect(reads()).toHaveLength(2));
+  });
+
+  it("shows what changed when a tool finishes and says so", async () => {
     const chat = { flow_id: "flow-1", assistant_id: "assistant-chat", session_id: "session-1" };
     state.chat = ok({ ...chat, editing: true });
     state.flow = ok(
@@ -1178,9 +1222,9 @@ describe("FlowPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Verktyg klart" }));
 
     expect(await screen.findByText("Granska svaret")).toBeTruthy();
-    expect(state.announce).toHaveBeenCalledWith("Chatten lade till Steg 3: Granska svaret.");
+    expect(state.announce).toHaveBeenCalledWith("Steg 3: Granska svaret lades till.");
     // The new card is marked, for a while.
-    expect(screen.getByText("Tillagt av chatten")).toBeTruthy();
+    expect(screen.getByText("Tillagt")).toBeTruthy();
 
     // An answer that changed nothing is not news.
     state.announce.mockClear();
@@ -1298,9 +1342,7 @@ describe("FlowPage", () => {
     await screen.findByText("Granska svaret");
     await act(async () => slow.resolve(ok(makeFlow({ draft_revision: 5, steps }))));
     expect(queryClient.getQueryData(flowKeys.flow(latest.id))).toEqual(latest);
-    expect(state.announce).toHaveBeenCalledExactlyOnceWith(
-      "Chatten lade till Steg 3: Granska svaret."
-    );
+    expect(state.announce).toHaveBeenCalledExactlyOnceWith("Steg 3: Granska svaret lades till.");
   });
 
   it("keeps a publication and checks for newer edits when a chat read overlapped it", async () => {
@@ -1361,7 +1403,7 @@ describe("FlowPage", () => {
     expect(screen.getByDisplayValue("Fortsätt här")).toBe(field);
     expect(screen.queryByText(messages.flows_chat_flow_failed)).toBeNull();
     expect(queryClient.getQueryState(list)?.isInvalidated).toBe(true);
-    expect(screen.queryByText("Tillagt av chatten")).toBeNull();
+    expect(screen.queryByText("Tillagt")).toBeNull();
     expect(state.announce).toHaveBeenCalledWith(messages.flows_chat_flow_reloaded);
   });
 

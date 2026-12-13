@@ -128,7 +128,7 @@ function StepCard({
     dismissBusy?: string | null;
   };
   speakerOffer: SpeakerStepOffer | null;
-  /** What the chat just did to this step, while the mark lasts. */
+  /** A temporary marker for the change since the previous revision. */
   change: StepChange | null;
   /** The read views' label column, as wide as the list allows. */
   label: ReturnType<typeof useFlowReadLabel>;
@@ -375,10 +375,14 @@ function useStepPrompts(
   enabled: boolean,
   revision: number
 ) {
+  const assistantIds = new Set<string>();
+  if (enabled) {
+    for (const step of steps) {
+      if (stepUsesModel(step)) assistantIds.add(step.assistant_id);
+    }
+  }
   const assistants = useQueries({
-    queries: (enabled ? steps : [])
-      .filter((step) => stepUsesModel(step))
-      .map((step) => flowAssistantQueryOptions(flowId, step.assistant_id, revision))
+    queries: Array.from(assistantIds, (id) => flowAssistantQueryOptions(flowId, id, revision))
   });
   const prompts = new Map<string, string>();
   const resourcesByAssistant = new Map<string, DiagramResourceCounts>();
@@ -449,7 +453,7 @@ export function FlowStepList({
   mayEdit: boolean;
   headingRef: React.Ref<HTMLHeadingElement>;
   speakerOffer?: SpeakerStepOffer | null;
-  /** The steps the chat just added, changed or moved, by id, while the mark lasts. */
+  /** The steps added, changed or moved since the previous revision, by id. */
   changes?: ReadonlyMap<string, StepChange> | null;
   /** Puts a prepared request about a suggestion in the flow chat's composer. */
   onAskChat?: (text: string) => void;

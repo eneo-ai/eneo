@@ -36,7 +36,7 @@ import { useSpaceDisplayName } from "@/features/spaces/space-display-name";
 import type { ComposerInsert } from "@/features/chat/chat-references";
 import { flowChangeCardFor } from "./chat/flow-change-card";
 import { flowRunCardFor } from "./chat/flow-run-card";
-import { isFlowsToolCall } from "./chat/flows-tool-call";
+import { shouldRefreshFlowAfterTool } from "./chat/flows-tool-call";
 import { SketchAction, hasSketchRequest } from "./chat/sketch-request";
 import { useFlowChatReferences } from "./chat/use-flow-chat-references";
 import { FlowChatSettings, NewConversationButton, OptimizeFlowButton } from "./flow-chat-controls";
@@ -440,7 +440,7 @@ function AuthoringConversation({
             : undefined
       }
       onToolCallFinished={(call) => {
-        if (isFlowsToolCall(call)) onFlowMayHaveChanged();
+        if (shouldRefreshFlowAfterTool(call, flow)) onFlowMayHaveChanged();
       }}
       onAnswerFinished={() => {
         onFlowMayHaveChanged();

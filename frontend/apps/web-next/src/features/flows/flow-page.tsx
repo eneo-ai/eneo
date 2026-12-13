@@ -123,7 +123,7 @@ type EditorChange = Omit<FlowEditorUpdate, "expected_revision" | "definition"> &
 type SettingsRequest = NonNullable<ComponentProps<typeof FlowSettings>["openRequest"]>;
 
 const CHAT_WIDTH_STORAGE_KEY = "eneo:flow-chat-width";
-/** How long a card the chat touched stays marked. */
+/** How long a changed step stays marked. */
 const CHAT_CHANGE_MARK_MS = 8000;
 
 /**
@@ -619,8 +619,8 @@ function FlowWorkspace({
     void queryClient.invalidateQueries({ queryKey: flowEditorKeys.assistants(flowId) });
   }, [flow.draft_revision, flowId, queryClient]);
 
-  /** After the chat's tools ran or it answered: reread the flow and say when it changed. */
-  // The cards the chat's tools touched last, marked for a while.
+  // A refresh during a conversation can also pick up another editor's changes.
+  // Describe the difference. Only the tool receipts identify who made it.
   const [chatChanges, setChatChanges] = useState<ReadonlyMap<string, StepChange> | null>(null);
   useEffect(() => {
     if (!chatChanges) return;
@@ -644,8 +644,6 @@ function FlowWorkspace({
 
     void queryClient.invalidateQueries({ queryKey: flowKeys.list(after.space_id) });
     if (origin === "reload") {
-      // A reload can include a colleague's edits.
-      // Only a chat completion may attribute a change to the assistant.
       setChatChanges(null);
       announce(t("flows_chat_flow_reloaded"));
       return;
@@ -668,7 +666,7 @@ function FlowWorkspace({
     } else {
       apply();
     }
-    announce(describeChanges(changes, after, t) ?? t("flows_chat_changed_flow"));
+    announce(describeChanges(changes, after, t) ?? t("flows_chat_flow_reloaded"));
   }
 
   /**

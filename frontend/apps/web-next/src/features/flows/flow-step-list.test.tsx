@@ -8,6 +8,7 @@ import { renderInApp } from "@/test/render";
 import { FlowReferences } from "./chat/reference-pill";
 import messages from "@/lib/i18n/messages/sv.json";
 import { makeFlow, makeStep } from "./flow-fixtures";
+import { flowEditorKeys } from "./editor/editor-api";
 import type { SuggestionDismissal, SuggestionFix } from "./flow-suggestion-item";
 
 const state = vi.hoisted(() => ({ announce: vi.fn() }));
@@ -1129,6 +1130,18 @@ describe("FlowStepList", () => {
     expect(screen.queryByRole("button", { name: "Lägg till steg" })).toBeNull();
     // Suggestions are for editors: they are not asked for.
     expect(api.GET).not.toHaveBeenCalledWith("/api/v1/flows/{id}/suggestions/", expect.anything());
+  });
+
+  it("observes an assistant only once when two steps use it", async () => {
+    const { queryClient } = renderList(true, null, {}, true, [
+      makeStep(1),
+      makeStep(2, { assistant_id: "assistant-1" })
+    ]);
+    await waitFor(() => expect(promptReads()).toBe(1));
+    const query = queryClient.getQueryCache().find({
+      queryKey: flowEditorKeys.assistant("flow-1", "assistant-1")
+    });
+    expect(query?.getObserversCount()).toBe(1);
   });
 
   it("reads a changed draft when editing becomes available on the same screen", async () => {
