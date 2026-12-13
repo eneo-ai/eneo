@@ -381,11 +381,14 @@ describe("FlowChatPanel sketch request", () => {
     expect(api.POST).toHaveBeenCalledTimes(1);
   });
 
-  it("offers an explicit switch from Edit and never inserts a sketch there", async () => {
+  it("can dismiss the sketch prompt without changing mode or inserting a request", async () => {
     openChat(true);
     const { queryClient } = renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "Skiss" }));
     expect(await screen.findByRole("button", { name: "Byt till Fråga" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
+    expect(screen.queryByRole("button", { name: "Byt till Fråga" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Läge: Redigera" })).toBeTruthy();
     expect(draft.token).not.toHaveBeenCalled();
     expect(api.PATCH).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Queue" }));

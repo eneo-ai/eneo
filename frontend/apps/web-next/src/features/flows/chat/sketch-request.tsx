@@ -3,7 +3,7 @@ import { Popover } from "@astryxdesign/core/Popover";
 import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { Info, Workflow } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import type { ComposerInsert } from "@/features/chat/chat-references";
 
@@ -17,8 +17,8 @@ export function SketchInstructions({ request, sent = false }: { request: string;
   const t = useTranslations();
   return (
     <Popover
-      presentation="adaptive"
       placement="above"
+      alignment="center"
       width={320}
       label={t("flows_chat_sketch_label")}
       closeButtonLabel={t("close")}
@@ -67,6 +67,7 @@ export function SketchAction({
   const t = useTranslations();
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     // The edit popover and its trigger disappear after confirmation. Only
     // restore focus if the person did not move on while the request ran.
@@ -96,7 +97,7 @@ export function SketchAction({
       label={t("flows_chat_sketch")}
       icon={<Workflow aria-hidden />}
       size="sm"
-      className="h-8 pointer-coarse:h-11"
+      className="phone:gap-1 phone:px-1 h-8 pointer-coarse:h-11"
       variant="ghost"
       isDisabled={locked}
       onClick={editing ? undefined : insert}
@@ -106,23 +107,29 @@ export function SketchAction({
   // Switching permissions and inserting a request are separate actions.
   return (
     <Popover
-      presentation="adaptive"
+      isOpen={open}
+      onOpenChange={setOpen}
       placement="above"
+      alignment="center"
       width={280}
       label={label}
-      closeButtonLabel={t("close")}
+      hasCloseButton={false}
       content={
         <div className="flex flex-col items-start gap-3">
           <Text size="sm">{t("flows_chat_sketch_hint")}</Text>
-          <Button
-            size="sm"
-            label={t("flows_chat_sketch_switch")}
-            isDisabled={locked}
-            onClick={() => {
-              returnFocus.current = true;
-              switchToAsk();
-            }}
-          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              label={t("flows_chat_sketch_switch")}
+              isDisabled={locked}
+              onClick={() => {
+                setOpen(false);
+                returnFocus.current = true;
+                switchToAsk();
+              }}
+            />
+            <Button variant="ghost" size="sm" label={t("cancel")} onClick={() => setOpen(false)} />
+          </div>
         </div>
       }
     >
