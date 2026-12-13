@@ -7,6 +7,7 @@ import type { ChatReferences } from "@/features/chat/chat-references";
 import messages from "@/lib/i18n/messages/sv.json";
 import english from "@/lib/i18n/messages/en.json";
 import { renderInApp } from "@/test/render";
+import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { FlowChatPanel } from "./flow-chat-panel";
 import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
 import { flowKeys, type FlowAuthoringChat, type FlowPublic } from "./flows-api";
@@ -33,7 +34,11 @@ vi.mock("@/features/spaces/use-space", async () => {
   const { useSpaceFromQuery } = await import("@/features/spaces/testing/space-query");
   const { makeSpace } = await import("@/features/spaces/testing/space-fixture");
   // A personal space: its own chat lists other conversations, the flow chat must not.
-  return { useSpace: () => useSpaceFromQuery(() => makeSpace({ overrides: { personal: true } })) };
+  const overrides = {
+    personal: true,
+    completion_models: [{ id: "model-1", name: "Model 1", supports_tool_calling: true }]
+  };
+  return { useSpace: () => useSpaceFromQuery(() => makeSpace({ overrides })) };
 });
 // The conversation is the chat feature's; the panel decides its welcome, footer and placeholder.
 vi.mock("@/features/chat/chat-view", () => ({
@@ -97,10 +102,16 @@ function renderPanel(
 }
 
 /** The chat opens, with its assistant and an empty conversation, in the given mode. */
-function openChat(editing: boolean) {
+function openChat(editing: boolean, modelId?: string) {
   const ok = (data: unknown) => ({ data, response: new Response(null, { status: 200 }) });
   api.POST.mockResolvedValue(
-    ok({ flow_id: "flow-1", assistant_id: "assistant-chat", session_id: "session-1", editing })
+    ok({
+      flow_id: "flow-1",
+      assistant_id: "assistant-chat",
+      session_id: "session-1",
+      editing,
+      completion_model_id: modelId
+    })
   );
   api.GET.mockImplementation(async (path: string) =>
     path === "/api/v1/assistants/{id}/"
@@ -202,7 +213,10 @@ describe("FlowChatPanel when the chat cannot open", () => {
       for (const changed of [
         { editing: false },
         { session_id: "new" },
-        { assistant_id: "another" }
+        { assistant_id: "another" },
+        { completion_model_id: "model-1" },
+        { default_completion_model_id: "model-1" },
+        { reasoning_effort: "high" }
       ]) {
         queryClient.setQueryData(key, { ...saved, ...changed });
         expect(check("Beskriv flödet")).toBe(messages.flows_chat_send_interrupted);
@@ -216,6 +230,27 @@ describe("FlowChatPanel when the chat cannot open", () => {
       await queryClient.invalidateQueries({ queryKey: ["assistants", "assistant-chat"] });
       expect(check("Beskriv flödet")).toBe(messages.flows_chat_send_interrupted);
     });
+  });
+
+  it("keeps a queued Ask on its chosen model when only the unused default changes", async () => {
+    openChat(false, "model-1");
+    const flow = makeFlow();
+    const { queryClient } = renderPanel(flow);
+    const key = flowKeys.authoringChat(flow.id);
+    queryClient.setQueryData(flowKeys.flow(flow.id), flow);
+    fireEvent.click(await screen.findByRole("button", { name: "Queue" }));
+    const [check] = draft.queue.mock.calls[0]!;
+    const chat = queryClient.getQueryData<FlowAuthoringChat>(key);
+    queryClient.setQueryData(key, { ...chat, default_completion_model_id: "new-default" });
+    expect(check("Läs dokumentet")).toBeUndefined();
+    queryClient.setQueryData(key, { ...chat, completion_model_id: null });
+    expect(check("Läs dokumentet")).toBe(messages.flows_chat_send_interrupted);
+    queryClient.setQueryData(key, chat);
+    queryClient.setQueryData(
+      ["spaces", "space-1"],
+      makeSpace({ overrides: { personal: true, completion_models: [] } })
+    );
+    expect(check("Läs dokumentet")).toBe(messages.flows_chat_send_interrupted);
   });
 
   it("does not turn a question queued on a published flow into an edit", async () => {

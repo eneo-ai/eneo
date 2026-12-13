@@ -31,6 +31,7 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { ChatView, type ActivityState } from "@/features/chat/chat-view";
 import { partnerCompletionModel } from "@/features/chat/partner-model";
+import { spaceQueryOptions } from "@/features/spaces/space";
 import { useSpace } from "@/features/spaces/use-space";
 import { useSpaceDisplayName } from "@/features/spaces/space-display-name";
 import type { ComposerInsert } from "@/features/chat/chat-references";
@@ -39,7 +40,13 @@ import { flowRunCardFor } from "./chat/flow-run-card";
 import { shouldRefreshFlowAfterTool } from "./chat/flows-tool-call";
 import { SketchAction, hasSketchRequest } from "./chat/sketch-request";
 import { useFlowChatReferences } from "./chat/use-flow-chat-references";
-import { FlowChatSettings, NewConversationButton, OptimizeFlowButton } from "./flow-chat-controls";
+import {
+  FlowChatSettings,
+  NewConversationButton,
+  OptimizeFlowButton,
+  flowChatModelId,
+  flowChatModels
+} from "./flow-chat-controls";
 import {
   authoringChatQueryOptions,
   chatWriteScope,
@@ -351,6 +358,8 @@ function AuthoringConversation({
     if (editing && hasSketchRequest(question)) return t("flows_chat_sketch_send_in_ask");
     const key = flowKeys.authoringChat(flow.id);
     const latest = queryClient.getQueryState<FlowAuthoringChat>(key);
+    // Another tab can change the model in place without replacing the assistant.
+    const latestSpace = queryClient.getQueryData(spaceQueryOptions(browserApi, routeId).queryKey);
     // Unpublishing can reactivate a saved Edit preference.
     const definition = queryClient.getQueryState<FlowPublic>(flowKeys.flow(flow.id));
     if (
@@ -362,6 +371,11 @@ function AuthoringConversation({
       latest.data?.session_id !== chat.session_id ||
       latest.data?.assistant_id !== chat.assistant_id ||
       latest.data?.editing !== chat.editing ||
+      latest.data.completion_model_id !== chat.completion_model_id ||
+      latest.data.reasoning_effort !== chat.reasoning_effort ||
+      !latestSpace ||
+      flowChatModelId(latest.data, flowChatModels(latestSpace.completion_models)) !==
+        flowChatModelId(chat, flowChatModels(space.completion_models)) ||
       queryClient.getQueryState(assistantKey)?.status !== "success" ||
       queryClient.isMutating({ mutationKey: flowKeys.publication(flow.id) }) ||
       queryClient.isMutating({ mutationKey: key }) ||

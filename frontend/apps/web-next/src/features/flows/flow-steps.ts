@@ -31,7 +31,8 @@ export function stepName(step: Pick<FlowStep, "user_description">): string | nul
 }
 
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
-const STEP_ALIAS = /^step_(\d+)(?:$|[._])/;
+// The core trims each path segment, so "step_1 .output.text" still reads step 1.
+const STEP_ALIAS = /^step_(\d+)(?:$|_|\s*\.)/;
 /** A read of a step a change removed, as the reference editor marks it (`step_2_deleted`). */
 const DELETED_STEP_ALIAS = /^step_(\d+)_deleted/;
 /** The reference editor's word for "the step before this one". */

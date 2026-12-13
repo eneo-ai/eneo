@@ -252,6 +252,17 @@ describe("flowDiagram", () => {
     expect(JSON.stringify(graph)).not.toContain("private-template");
   });
 
+  it("keeps the same dependency for a spaced step path and a step name", () => {
+    const steps = [makeStep(1, { user_description: "Läs text" }), makeStep(2), makeStep(3)];
+    for (const prompt of ["{{step_1 . output.text}}", "{{ Läs text }}"]) {
+      expect(diagram(steps, { 3: prompt })?.edges.filter((edge) => edge.target === "s3")).toEqual([
+        { source: "s1", target: "s3" },
+        { source: "s2", target: "s3" }
+      ]);
+    }
+    expect(diagram(steps, { 3: "{{step_1_deleted . output.text}}" })).toBeNull();
+  });
+
   it("only attributes declared prompt fields to the submitted material", () => {
     const steps = [makeStep(1), makeStep(2)];
     const prompts = { 2: "{{ärende}}" };
