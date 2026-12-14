@@ -7830,6 +7830,8 @@
   "chat_history_title": "Konversationer",
   "chat_waiting_to_send": "Väntar på att skicka…",
   "chat_cancel_send": "Stoppa och ändra",
+  "chat_cancel_retry": "Avbryt nytt försök",
+  "chat_saving_settings": "Sparar chattinställningar…",
   "chat_send_offline": "Du är offline. Skicka frågan när du är uppkopplad igen.",
   "chat_show_all_sources": "Visa alla {count} källor",
   "chat_skills_named": "Skills: {count, plural, one {# aktiv} other {# aktiva}} i din personliga chatt",

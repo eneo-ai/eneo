@@ -201,7 +201,7 @@ class SpeakerMappingStepHandler:
             effective_prompt=instructions,
             step_input=replace(prepared.step_input, text=question),
         )
-        call_prepared.completion_call = build_prepared_completion_call(
+        call_prepared.completion_call = await build_prepared_completion_call(
             step=step, state=state, prepared=call_prepared
         )
         (activated,) = await self.activate_prepared_assistant_steps(

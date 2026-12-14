@@ -296,8 +296,8 @@
             "sv": "Behåll ditt svar till flödesassistenten"
           },
           "body": {
-            "en": "In the new web app, your answer stays in place when you narrow the window or switch to the flow’s steps. If you send a separate message while answering, you can choose to keep working on your answer instead.",
-            "sv": "I den nya webbappen finns ditt svar kvar när du gör fönstret smalare eller växlar till flödets steg. Om du försöker skicka ett annat meddelande kan du välja att fortsätta svara på frågan i stället."
+            "en": "In the new web app, your answer stays in place when you narrow the window or switch to the flow’s steps. If you try to send a separate message, you can keep answering instead. Cancel a waiting retry to return to the conversation with your draft intact.",
+            "sv": "I den nya webbappen finns ditt svar kvar när du gör fönstret smalare eller växlar till flödets steg. Om du försöker skicka ett annat meddelande kan du fortsätta svara i stället. Du kan avbryta ett nytt försök som väntar på att skickas och behålla ditt utkast."
           }
         },
         {

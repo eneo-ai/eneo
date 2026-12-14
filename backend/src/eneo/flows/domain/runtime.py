@@ -246,6 +246,13 @@ class RunExecutionState:
         default_factory=_empty_counted_tool_server_levels
     )
 
+    # Reuse the same decision across previews, mapped calls and actual dispatch.
+    object_format_proofs: dict[bytes, bool] = field(default_factory=dict[bytes, bool])
+    object_format_lock: asyncio.Lock = field(
+        default_factory=asyncio.Lock, repr=False, compare=False
+    )
+    object_format_seconds: float = 0.0
+
     def all_previous_text_before(self, step_order: int) -> str:
         segments: list[str] = []
         for completed_order in sorted(self.completed_by_order):

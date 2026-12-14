@@ -1702,6 +1702,8 @@
   "chat_history_title": "Conversations",
   "chat_waiting_to_send": "Waiting to send…",
   "chat_cancel_send": "Stop and edit",
+  "chat_cancel_retry": "Cancel retry",
+  "chat_saving_settings": "Saving chat settings…",
   "chat_send_offline": "You're offline. Send the question when you're back online.",
   "chat_show_all_sources": "Show all {count} sources",
   "chat_skills_named": "Skills: {count} active in your personal chat",

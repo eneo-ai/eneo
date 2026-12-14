@@ -390,6 +390,100 @@ describe("flowDiagram", () => {
     expect(diagram([first, makeStep(2), section], { 3: "{{section_index.value}}" })).toBeNull();
   });
 
+  it("separates form paths from literal step names in source refs", () => {
+    const form = { form_schema: { fields: [{ name: "case_id" }] } };
+    for (const name of ["flow_input.case_id", "flow.input.case_id"]) {
+      const first = makeStep(1, { user_description: name });
+      const steps = [first, makeStep(2), makeStep(3)];
+      const graph = diagram(steps, { 3: "{{ " + name + " }}" }, form);
+      expect(graph?.edges.filter((edge) => edge.target === "s3")).toEqual([
+        { source: "s2", target: "s3" },
+        { source: "material", target: "s3" }
+      ]);
+
+      const direct = makeStep(3, {
+        input_bindings: { source_refs: [{ step_ref: name, output: "text" }] }
+      });
+      expect(
+        diagram([first, makeStep(2), direct], {}, form)?.edges.filter(
+          (edge) => edge.target === "s3"
+        )
+      ).toEqual([{ source: "s1", target: "s3" }]);
+    }
+  });
+
+  it("counts a document name's form fields separately from its contents", () => {
+    const form = { form_schema: { fields: [{ name: "case_id" }] } };
+    const file = (file_name: string) => ({ label: "Private {{flow_input.case_id}}", file_name });
+    const document = (name: string) =>
+      makeStep(2, {
+        output_type: "pdf",
+        output_mode: "render_verbatim",
+        output_config: { deliverable: file(name) }
+      });
+    const name = "Private {{ flow_input . case_id }}";
+    const word = makeStep(2, {
+      output_type: "docx",
+      output_mode: "template_fill",
+      output_config: {
+        template_asset_id: "template",
+        bindings: { title: "{{step_1.output.text}}" },
+        deliverable: file(name)
+      }
+    });
+    for (const step of [document(name), word]) {
+      const graph = diagram([makeStep(1), step], {}, form);
+      expect(graph?.edges.filter((edge) => edge.target === "s2")).toEqual([
+        { source: "s1", target: "s2" },
+        { source: "material", target: "s2" }
+      ]);
+      expect(JSON.stringify(graph)).not.toMatch(/case_id|private/i);
+    }
+    expect(
+      diagram([makeStep(1), document("Report")], {}, form)?.edges.filter(
+        (edge) => edge.target === "s2"
+      )
+    ).toEqual([{ source: "s1", target: "s2" }]);
+    for (const invalid of [
+      "{{step_1}}",
+      "{{flow_input.unknown}}",
+      "{{flow_input.case_id.more}}",
+      "{{flow_input.case_id"
+    ]) {
+      expect(diagram([makeStep(1), document(invalid)], {}, form), invalid).toBeNull();
+    }
+  });
+
+  it("shows one source for speaker settings supplied by the form and keeps field names private", () => {
+    const form = {
+      form_schema: { fields: [{ name: "attendees" }, { name: "total", type: "number" }] }
+    };
+    const transcript = makeStep(1, { input_type: "audio", output_mode: "transcribe_only" });
+    const mapping = (fields: Record<string, string>) =>
+      makeStep(2, {
+        output_type: "json",
+        output_mode: "speaker_mapping",
+        output_config: { speaker_mapping: { infer_names: true, ...fields } }
+      });
+    const names = { participants_field: "attendees" };
+    const count = { speaker_count_field: "total" };
+    for (const config of [names, count, { ...names, ...count }]) {
+      const graph = diagram([transcript, mapping(config)], {}, form);
+      expect(graph?.edges.filter((edge) => edge.target === "s2")).toEqual([
+        { source: "s1", target: "s2" },
+        { source: "material", target: "s2" }
+      ]);
+      expect(graph?.nodes.find((node) => node.id === "material")?.lines).toEqual([
+        "Det som skickas in"
+      ]);
+      expect(JSON.stringify(graph)).not.toMatch(/attendees|total/);
+    }
+    expect(
+      diagram([transcript, mapping({})], {}, form)?.edges.filter((edge) => edge.target === "s2")
+    ).toEqual([{ source: "s1", target: "s2" }]);
+    expect(diagram([transcript, mapping(names)])).toBeNull();
+  });
+
   it("keeps the run input and previous result ahead of step names", () => {
     for (const name of ["flow", "flow_input"]) {
       const steps = [makeStep(1, { user_description: name }), makeStep(2), makeStep(3)];

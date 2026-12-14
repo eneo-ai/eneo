@@ -24,6 +24,9 @@ A contract checker's child also has a memory budget (on Linux): past it an
 allocation fails inside the check, which then answers as one that raised, and
 a check that raised ends its child after answering.
 
+An optional object-format hint borrows one contract slot at most. Its own
+deadline includes queueing and startup. An unfinished hint means no preference.
+
 An idle child ends on parent pipe EOF; active work carries an alarm that ends
 the child within the check limit plus one second if its parent disappears.
 """
@@ -52,6 +55,7 @@ from eneo.flows.domain.schema_engine import (
     ContractFinding,
     ContractNotEvaluable,
     ContractViolation,
+    enum_allows_object,
     evaluate_contract,
     evaluate_property,
     property_schema,
@@ -70,6 +74,7 @@ TOOL_ARGUMENT_CHECK_TIMEOUT_SECONDS = 2.0
 # leaves room for a loaded host. The check's time grows with the value's size
 # and the contract's work per item.
 CONTRACT_CHECK_TIMEOUT_SECONDS = 60.0
+OBJECT_ALTERNATIVE_TIMEOUT_SECONDS = 2.0
 # Importing jsonschema takes about 0.15 s on an idle host. Startup failure is a
 # host fault, so it has a separate, generous budget.
 _START_TIMEOUT_SECONDS = 10.0
@@ -119,12 +124,13 @@ ToolArgumentCheckResult = ContractFinding | ArgumentCheckUnfinished
 FixedPropertyCheckResult = (
     FixedPropertyViolation | ContractNotEvaluable | ArgumentCheckUnfinished | None
 )
-_CheckAnswer = ContractFinding | FixedPropertyViolation
+_CheckAnswer = ContractFinding | FixedPropertyViolation | bool
 
 
 class _Operation(Enum):
     WHOLE_VALUE = auto()
     FIXED_PROPERTIES = auto()
+    OBJECT_ALTERNATIVE = auto()
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,16 +179,21 @@ def serve_tool_argument_checks(connection: Connection, alarm_seconds: float) -> 
             request = connection.recv()
         except EOFError:
             return
-        signal.setitimer(signal.ITIMER_REAL, alarm_seconds)
         try:
             if not isinstance(request, _Request):
                 raise TypeError("Unexpected tool check request")
+            alarm = alarm_seconds
+            if request.operation is _Operation.OBJECT_ALTERNATIVE:
+                alarm = min(alarm, OBJECT_ALTERNATIVE_TIMEOUT_SECONDS + 1)
+            signal.setitimer(signal.ITIMER_REAL, alarm)
             schema: dict[str, object] = json.loads(request.schema_text)
             answer: _CheckAnswer | _CheckRaised
             if request.operation is _Operation.WHOLE_VALUE:
                 answer = evaluate_contract(json.loads(request.value_text), schema)
-            else:
+            elif request.operation is _Operation.FIXED_PROPERTIES:
                 answer = _fixed_properties(json.loads(request.value_text), schema)
+            else:
+                answer = enum_allows_object(schema)
         except Exception as exc:  # the child's boundary: the parent logs the type
             answer = _CheckRaised(type(exc).__name__)
         finally:
@@ -320,7 +331,12 @@ class _Slot:
                 )
             except (EOFError, OSError) as exc:
                 raise ToolArgumentCheckFailed("its process ended") from exc
-        if answer is None or isinstance(answer, ContractNotEvaluable | _CheckRaised):
+        if isinstance(answer, _CheckRaised):
+            return answer
+        if request.operation is _Operation.OBJECT_ALTERNATIVE:
+            if isinstance(answer, bool):
+                return answer
+        elif answer is None or isinstance(answer, ContractNotEvaluable):
             return answer
         if request.operation is _Operation.WHOLE_VALUE and isinstance(
             answer, ContractViolation
@@ -396,6 +412,7 @@ class ToolArgumentChecker:
         # A stack: the last released warm child first, slots without one last.
         self._idle: list[_Slot] = []
         self._admission = asyncio.Semaphore(1)
+        self._hint_gate = asyncio.Lock()
 
     async def check(
         self,
@@ -421,6 +438,27 @@ class ToolArgumentChecker:
         """
         return await self._check(fixed, schema, _Operation.FIXED_PROPERTIES)
 
+    async def check_object_alternative(self, schema: Mapping[str, object]) -> bool:
+        """Only one optional hint can compete with mandatory contract checks."""
+        try:
+            async with asyncio.timeout(OBJECT_ALTERNATIVE_TIMEOUT_SECONDS):
+                self._of_running_loop()
+                async with self._hint_gate:
+                    answer = await self._check(
+                        None, schema, _Operation.OBJECT_ALTERNATIVE
+                    )
+                    return answer is True
+        except (TimeoutError, ToolArgumentCheckFailed):
+            return False
+
+    @overload
+    async def _check(
+        self,
+        value: None,
+        schema: Mapping[str, object],
+        operation: Literal[_Operation.OBJECT_ALTERNATIVE],
+    ) -> bool | ArgumentCheckUnfinished: ...
+
     @overload
     async def _check(
         self,
@@ -442,7 +480,7 @@ class ToolArgumentChecker:
         value: CheckedValue,
         schema: Mapping[str, object],
         operation: _Operation,
-    ) -> ToolArgumentCheckResult | FixedPropertyCheckResult:
+    ) -> ToolArgumentCheckResult | FixedPropertyCheckResult | bool:
         limit = self._limit_seconds()
         deadline = asyncio.get_running_loop().time() + limit
         try:
@@ -451,6 +489,10 @@ class ToolArgumentChecker:
             raise ToolArgumentsNotJson from exc
         try:
             schema_text = _json_text(schema)
+        except TypeError:
+            if operation is _Operation.OBJECT_ALTERNATIVE:
+                return False
+            raise
         except (RecursionError, ValueError):
             logger.warning("A schema cannot be written as JSON text.")
             return ArgumentCheckUnfinished(timed_out=False)
@@ -499,6 +541,10 @@ class ToolArgumentChecker:
             if (
                 isinstance(answer, _CheckRaised)
                 or len(request.value_text) > _RECYCLE_ABOVE_BYTES
+                or (
+                    operation is _Operation.OBJECT_ALTERNATIVE
+                    and len(request.schema_text) > _RECYCLE_ABOVE_BYTES
+                )
             ):
                 slot.end_child()
         finally:
@@ -531,6 +577,7 @@ class ToolArgumentChecker:
             ]
             self._idle = list(self._slots)
             self._loop, self._admission = loop, asyncio.Semaphore(len(self._slots))
+            self._hint_gate = asyncio.Lock()
         # Taken together: a check still running on an old loop puts its slot
         # back on that loop's stack, never on the new one.
         return self._admission, self._idle
@@ -568,6 +615,11 @@ async def check_contract_value(
     """Check a step's input or output value, a scalar included, in the
     contract checker, with the contract limit."""
     return await _CONTRACT_CHECKER.check(value, schema)
+
+
+async def check_object_alternative(schema: Mapping[str, object]) -> bool:
+    """Whether an enumerated object can satisfy this step's contract."""
+    return await _CONTRACT_CHECKER.check_object_alternative(schema)
 
 
 async def check_fixed_tool_properties(
