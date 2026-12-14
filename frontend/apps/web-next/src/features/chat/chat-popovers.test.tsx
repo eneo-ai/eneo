@@ -52,13 +52,11 @@ function McpHarness({
       disabledServerIds={disabled}
       autoAcceptTools={autoAccept}
       modelSupportsTools={modelSupportsTools}
-      onDisabledCapabilitiesChange={(next) => {
-        onDisabledCapabilities(next);
-        setDisabledCapabilities(next);
-      }}
-      onDisabledServerIdsChange={(next) => {
-        onDisabled(next);
-        setDisabled(next);
+      onDisabledToolsChange={({ capabilities, serverIds }) => {
+        onDisabledCapabilities(capabilities);
+        setDisabledCapabilities(capabilities);
+        onDisabled(serverIds);
+        setDisabled(serverIds);
       }}
       onAutoAcceptToolsChange={setAutoAccept}
     />
@@ -74,7 +72,7 @@ describe("ChatTools", () => {
         onAutoAcceptToolsChange={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: "Verktyg: 1 av 1 aktiva" }));
+    fireEvent.click(screen.getByRole("button", { name: "Verktyg: 1 av 1 aktiv" }));
     const panel = await screen.findByRole("dialog", { name: "Verktyg" });
     expect(within(panel).getAllByRole("switch")).toHaveLength(1);
     expect(
@@ -90,7 +88,7 @@ describe("ChatTools", () => {
         flowSketch={{ enabled: false, onChange: setSketch }}
         capabilities={[{ purpose: "charts", available: true, reason: null }]}
         autoAcceptTools
-        onDisabledCapabilitiesChange={setCapabilities}
+        onDisabledToolsChange={({ capabilities }) => setCapabilities(capabilities)}
         onAutoAcceptToolsChange={vi.fn()}
       />
     );
@@ -98,6 +96,18 @@ describe("ChatTools", () => {
     const panel = await screen.findByRole("dialog", { name: "Verktyg" });
     const functions = within(panel).getByRole("list", { name: "Funktioner" });
     expect(within(functions).getByRole("switch", { name: "Flödesskisser" })).toBeTruthy();
+    expect(
+      within(functions).getByRole("switch", {
+        name: "Diagram",
+        description: /värden och trender/
+      })
+    ).toBeTruthy();
+    expect(
+      within(panel).getByRole("switch", {
+        name: "Kör anslutna verktyg automatiskt",
+        description: /kräver alltid ditt godkännande/
+      })
+    ).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Alla på" }));
     expect(setSketch).toHaveBeenLastCalledWith(true);
     expect(setCapabilities).toHaveBeenLastCalledWith(new Set());

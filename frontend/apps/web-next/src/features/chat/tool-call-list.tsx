@@ -12,7 +12,7 @@ import { browserApi } from "@/lib/api/browser";
 import { EneoApiError, unwrap } from "@/lib/api/errors";
 import { retryTransientFailure } from "@/lib/api/query";
 import { cn } from "@/lib/utils";
-import type { StepStatus, ToolCall, ToolPart } from "./activity";
+import { ACTIVITY_STATUS_KEY, type StepStatus, type ToolCall, type ToolPart } from "./activity";
 import { callTimingKey, type TurnDurations } from "./activity-timings";
 import { formatSeconds } from "./format";
 import {
@@ -30,16 +30,6 @@ import { useCopy } from "@/lib/hooks/use-copy";
  * result. The server is named once above the rows when the calls share it.
  */
 
-const STATUS_KEY = {
-  done: "chat_step_status_done",
-  running: "chat_step_status_running",
-  waiting: "chat_step_status_waiting",
-  error: "chat_step_status_error",
-  denied: "chat_step_status_denied",
-  "previous-attempt": "chat_tool_status_previous_attempt",
-  stopped: "chat_step_status_stopped"
-} as const satisfies Record<StepStatus, string>;
-
 const CALL_ICON: Record<StepStatus, { icon: LucideIcon; className: string; spin?: boolean }> = {
   done: { icon: CircleCheck, className: "text-ax-success" },
   running: { icon: LoaderCircle, className: "text-ax-text-accent", spin: true },
@@ -47,6 +37,7 @@ const CALL_ICON: Record<StepStatus, { icon: LucideIcon; className: string; spin?
   error: { icon: CircleX, className: "text-ax-error" },
   denied: { icon: Ban, className: "text-ax-warning" },
   "previous-attempt": { icon: Clock, className: "text-ax-text-secondary" },
+  deferred: { icon: Clock, className: "text-ax-text-secondary" },
   stopped: { icon: Square, className: "text-ax-text-secondary" }
 };
 
@@ -250,7 +241,7 @@ export function ToolCallList({
   const locale = useLocale();
   const presented = calls.map((call) => ({
     call,
-    presentation: toolPresentation(call.part, t, call.status === "done"),
+    presentation: toolPresentation(call.part, t, call.status === "done", call.approval),
     target: toolTarget(call.part, t, { files, locale })
   }));
   const servers = new Set(presented.map((item) => item.presentation.server));
@@ -270,14 +261,19 @@ export function ToolCallList({
         onChange={(value) => setOpen(Array.isArray(value) ? value : [value])}
       >
         {presented.map(({ call, presentation, target }) => {
-          const status = t(STATUS_KEY[call.status]);
+          const status = t(ACTIVITY_STATUS_KEY[call.status]);
           const problem =
             call.status === "error"
               ? (callError(call.part, t) ?? status)
               : call.status === "denied" || call.status === "stopped"
                 ? status
                 : null;
-          const detail = call.status === "previous-attempt" ? status : (problem ?? target);
+          const detail =
+            call.approval === "pending"
+              ? t("chat_tool_awaiting_approval")
+              : call.status === "previous-attempt" || call.status === "deferred"
+                ? status
+                : (problem ?? target);
           const description = [sharedServer ? null : presentation.server, detail]
             .filter(Boolean)
             .join(" · ");
@@ -319,12 +315,18 @@ export function ToolCallList({
             >
               <div className="flex flex-col gap-2.5 ps-6 pb-2">
                 <CallArguments part={call.part} files={files} />
-                <CallResult
-                  part={call.part}
-                  sessionId={sessionId}
-                  shown={open.includes(call.part.toolCallId)}
-                  stored={stored}
-                />
+                {call.status === "deferred" ? (
+                  <p className="text-ax-text-secondary text-sm">
+                    {t("chat_tool_deferred_description")}
+                  </p>
+                ) : (
+                  <CallResult
+                    part={call.part}
+                    sessionId={sessionId}
+                    shown={open.includes(call.part.toolCallId)}
+                    stored={stored}
+                  />
+                )}
               </div>
             </Collapsible>
           );

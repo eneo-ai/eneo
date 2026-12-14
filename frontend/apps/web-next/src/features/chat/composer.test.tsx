@@ -490,7 +490,7 @@ describe("Composer panels", () => {
           <ChatTools
             servers={[{ id: "lou", name: "LOU-register", description: null, icon_url: null }]}
             autoAcceptTools={false}
-            onDisabledServerIdsChange={vi.fn()}
+            onDisabledToolsChange={vi.fn()}
             onAutoAcceptToolsChange={vi.fn()}
           />
         }

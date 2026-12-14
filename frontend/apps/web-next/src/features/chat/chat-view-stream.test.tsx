@@ -1707,6 +1707,44 @@ describe("flow message editing across mode changes", () => {
     ]);
   });
 
+  it("turns off sketches, capabilities and servers together in the outgoing request", async () => {
+    const tools: ChatPartner = {
+      ...partner,
+      enabledCapabilities: ["charts"],
+      availableCapabilities: [{ purpose: "charts", available: true, reason: null }],
+      mcpServers: [
+        {
+          id: "diarium",
+          name: "Diarium",
+          purpose: "general",
+          is_enabled: true,
+          description: null,
+          http_url: null,
+          http_auth_type: null,
+          tags: null,
+          readiness_reason: null,
+          icon_url: null,
+          security_classification: null,
+          tools: []
+        }
+      ]
+    };
+    spies.mode = "answer";
+    renderInApp(<Harness chatPartner={tools} flowDraftEditingAllowed={false} />, {
+      appContext: testAppContext({ permissions: ["charts"] })
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Verktyg: 3 av 3/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Alla av" }));
+    fireEvent.click(screen.getByRole("button", { name: /Verktyg: 0 av 3/ }));
+    ask("Beskriv flödet");
+    await waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(spies.sent[0]?.body).toMatchObject({
+      flow_sketch_enabled: false,
+      disabled_capabilities: ["charts"],
+      disabled_mcp_server_ids: ["diarium"]
+    });
+  });
+
   it("uses the flow tool switch without changing the question or enabling edits on retry", async () => {
     renderInApp(<Harness flowDraftEditingAllowed={false} />);
     ask("Skissa på ett förslag");

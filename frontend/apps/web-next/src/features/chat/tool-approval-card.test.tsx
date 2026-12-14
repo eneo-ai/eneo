@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolApprovalData } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import { ToolApprovalCard } from "./message-parts";
+import { ToolDecisionBar } from "./tool-approvals";
 
 const api = vi.hoisted(() => ({
   POST: vi.fn(async () => ({ data: {}, response: new Response() }))
@@ -176,9 +178,56 @@ describe("ToolApprovalCard", () => {
     expect(
       within(card).getByRole("button", { name: "Avvisa: Starta en körning av flödet" })
     ).toBeTruthy();
-    // Neither the server and id nor the run's version and key; all of it is one press away.
+    expect(within(card).getByText(/Version 3/)).toBeTruthy();
+    const details = within(card).getByRole("button", {
+      name: "Visa indata och detaljer",
+      expanded: false
+    });
     expect(within(card).queryByText(/run_flow|idempotency_key/)).toBeNull();
-    expect(within(card).getByRole("button", { name: "Visa alla argument" })).toBeTruthy();
+    fireEvent.click(details);
+    expect(details.getAttribute("aria-expanded")).toBe("true");
+    expect(within(card).getByText("Indata till flödet")).toBeTruthy();
+    const text = within(card).getByText("Hej");
+    const key = within(card).getByText("run-key-1");
+    expect(text.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("opens a single run's input directly from Review on a phone", async () => {
+    setViewport("phone");
+    const run = flowsCall("call-1", "run_flow", {
+      expected_flow_version: 2,
+      inputs: { text: "Släckt gatlykta" }
+    });
+    renderInApp(
+      <ToolDecisionBar
+        data={{ approval_id: "run", status: "pending", tools: [run] }}
+        assistantName="Flödesassistenten"
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Granska.*Starta en körning/ }));
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByText("Släckt gatlykta")).toBeTruthy();
+    expect(
+      sheet.getByRole("button", { name: "Visa indata och detaljer", expanded: true })
+    ).toBeTruthy();
+    expect(api.POST).not.toHaveBeenCalled();
+  });
+
+  it("shows which version a batch would run before offering approval on a phone", async () => {
+    setViewport("phone");
+    const run = flowsCall("call-2", "run_flow", { expected_flow_version: 3, inputs: {} });
+    renderInApp(
+      <ToolDecisionBar
+        data={{ approval_id: "batch", status: "pending", tools: [lookup, run] }}
+        assistantName="Flödesassistenten"
+      />
+    );
+    expect(screen.queryByRole("button", { name: /Godkänn alla/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Granska 2 verktyg" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByText(/Version 3/)).toBeTruthy();
+    expect(sheet.getByRole("button", { name: "Godkänn alla (2)" })).toBeTruthy();
+    expect(api.POST).not.toHaveBeenCalled();
   });
 
   it("names a review call by its action, and one it does not know neutrally", () => {

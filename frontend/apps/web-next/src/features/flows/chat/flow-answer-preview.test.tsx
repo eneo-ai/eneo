@@ -15,23 +15,22 @@ const assistant = { id: "assistant", name: "Flödesassistenten" };
 const block = "```flow\n1. Läs ansökan <- 0\n```";
 const sketch = { type: "text", text: block, state: "done" } as const;
 
-const legacyHistory: EneoUIMessage[] = [
-  { id: "first", role: "user", parts: [{ type: "text", text: "[flow-sketch] Skissa först." }] },
-  { id: "answer", role: "assistant", parts: [sketch] }
-];
+const legacyRequest: EneoUIMessage = {
+  id: "first",
+  role: "user",
+  parts: [{ type: "text", text: "[flow-sketch] Skissa först." }]
+};
 
 function Answer({
   parts,
-  history = legacyHistory,
-  previous,
+  previous = legacyRequest,
   streaming = false
 }: {
   parts: EneoUIMessage["parts"];
   streaming?: boolean;
-  history?: EneoUIMessage[];
   previous?: EneoUIMessage;
 }) {
-  const { references, composer, sketchCardFor } = useFlowChatReferences(flow, history);
+  const { references, composer, sketchCardFor } = useFlowChatReferences(flow);
   return (
     <FlowReferences flow={flow} composer={composer} onShowStep={() => true}>
       <ChatMessage
@@ -47,6 +46,47 @@ function Answer({
 }
 
 const openSketch = () => screen.queryByRole("button", { name: "Visa skissen" });
+
+describe("file references in a run approval", () => {
+  function Details({ version, internal = true }: { version: number; internal?: boolean }) {
+    const { references } = useFlowChatReferences(makeFlow({ published_version: 2 }));
+    return references.approvalDetails?.(
+      {
+        is_internal: internal,
+        server_name: "flows",
+        tool_name: "run_flow",
+        arguments: {
+          expected_flow_version: version,
+          step_inputs: { "step-1": { file_ids: ["new", "unknown", "old"] } }
+        }
+      },
+      [
+        { id: "old", name: "Underlag.pdf" },
+        { id: "new", name: "Ansökan.pdf" }
+      ]
+    );
+  }
+
+  it("uses the current published step and keeps file order and unresolved ids", () => {
+    renderInApp(<Details version={2} />);
+    expect(screen.getByText(/Steg 1.*Sammanfatta/)).toBeTruthy();
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Ansökan.pdf",
+      "unknown",
+      "Underlag.pdf"
+    ]);
+  });
+
+  it("never relabels another version or an external server's inputs", () => {
+    renderInApp(
+      <>
+        <Details version={1} />
+        <Details version={2} internal={false} />
+      </>
+    );
+    expect(screen.queryByText(/Sammanfatta|Ansökan.pdf/)).toBeNull();
+  });
+});
 
 describe("the flow chat's answer preview", () => {
   it("replaces only the final block when streaming finishes, keeping the explanation and step link", () => {
@@ -72,31 +112,17 @@ describe("the flow chat's answer preview", () => {
     expect(container.textContent).toContain("Läs ansökan");
   });
 
-  it("does not turn a copied block in an ordinary answer into a proposal", () => {
-    renderInApp(<Answer parts={[sketch]} history={[]} />);
-    expect(openSketch()).toBeNull();
-  });
-
-  it("keeps a revised sketch in the history after an unmarked follow-up", () => {
-    const history: EneoUIMessage[] = [
-      legacyHistory[0]!,
-      { ...legacyHistory[1]!, id: "original" },
-      { id: "follow", role: "user", parts: [{ type: "text", text: "Lägg till granskning." }] },
-      legacyHistory[1]!
-    ];
-    renderInApp(<Answer parts={[sketch]} history={history} />);
+  it("only treats a text block as a sketch in the answer to an explicit legacy request", () => {
+    const { rerender, container } = renderInApp(<Answer parts={[sketch]} />);
     expect(openSketch()).toBeTruthy();
-  });
-
-  it("does not interpret a new answer as text-based history when reopening an old chat", () => {
-    const history = legacyHistory.map((message) => ({ ...message, id: "old-" + message.id }));
-    renderInApp(<Answer parts={[sketch]} history={history} />);
+    const followUp: EneoUIMessage = {
+      id: "follow",
+      role: "user",
+      parts: [{ type: "text", text: "Citera exemplet." }]
+    };
+    rerender(<Answer parts={[sketch]} previous={followUp} />);
     expect(openSketch()).toBeNull();
-  });
-
-  it("can finish a restored sketch draft before the next reload", () => {
-    renderInApp(<Answer parts={[sketch]} history={[]} previous={legacyHistory[0]} />);
-    expect(openSketch()).toBeTruthy();
+    expect(container.textContent).toContain("Läs ansökan");
   });
 
   it("preserves a restored draft's text sketch after an unsuccessful tool call", () => {
@@ -108,15 +134,13 @@ describe("the flow chat's answer preview", () => {
       state: "output-error",
       errorText: "Invalid sources"
     } as const;
-    renderInApp(<Answer parts={[failure, sketch]} history={[]} previous={legacyHistory[0]} />);
+    renderInApp(<Answer parts={[failure, sketch]} />);
     expect(openSketch()).toBeTruthy();
   });
 
   it("shows human review from a completed internal tool even without a text answer", () => {
     const card = (internal: boolean, text = false) => (
       <Answer
-        history={[]}
-        previous={text ? legacyHistory[0] : undefined}
         parts={[
           {
             type: "dynamic-tool",
@@ -138,7 +162,7 @@ describe("the flow chat's answer preview", () => {
               }
             }
           },
-          ...(text ? [sketch] : [])
+          ...(text ? [{ ...sketch, text: "Förklaring.\n\n" + block }] : [])
         ]}
       />
     );
@@ -150,6 +174,9 @@ describe("the flow chat's answer preview", () => {
     expect(screen.getByText("Läs PDF:en.")).toBeTruthy();
     view.rerender(card(true, true));
     expect(screen.getAllByRole("button", { name: "Visa skissen" })).toHaveLength(1);
+    expect(screen.getByText("Förklaring.").compareDocumentPosition(openSketch()!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
   });
 
   it("leaves ordinary replies and chats without flow references alone", () => {

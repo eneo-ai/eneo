@@ -721,6 +721,10 @@ function AssistantMessage({
   );
   const textParts = message.parts.filter((part) => part.type === "text");
   const hasText = text.trim().length > 0;
+  const awaitingText =
+    isStreaming &&
+    !hasText &&
+    !message.parts.some((part) => approvalForPart(part)?.status === "pending");
 
   return (
     <AxChatMessage
@@ -743,13 +747,8 @@ function AssistantMessage({
             onToggle={(trigger) => onActivityToggle?.(trigger)}
           />
         )}
-        {toolCards
-          ? messageToolCalls(message).map((call) => (
-              <Fragment key={call.toolCallId}>{toolCards(call)}</Fragment>
-            ))
-          : null}
-        {isStreaming && !hasText && !activity.hasActivity && <ThinkingStatus />}
-        {isStreaming && !hasText && <AnswerSkeleton />}
+        {awaitingText && !activity.hasActivity && <ThinkingStatus />}
+        {awaitingText && <AnswerSkeleton />}
         {message.parts.map((part, index) => {
           if (part.type === "text") {
             if (!part.text.trim()) return null;
@@ -793,6 +792,11 @@ function AssistantMessage({
           }
           return null;
         })}
+        {toolCards
+          ? messageToolCalls(message).map((call) => (
+              <Fragment key={call.toolCallId}>{toolCards(call)}</Fragment>
+            ))
+          : null}
         {question && (
           <p className="text-ax-text m-0 text-sm font-medium">
             {references?.plainText?.(question) ?? question}
@@ -888,7 +892,7 @@ export function ChatMessage({
   /** What the conversation can refer to: pills in questions and answers. */
   references?: ChatReferences;
   previousMessage?: EneoUIMessage;
-  /** A page's own card for a tool call of an answer (the flow chat's run card), drawn above the text. */
+  /** A page's own card for a tool call of an answer (the flow chat's run card), drawn after the answer. */
   toolCards?: ToolCards;
   /** A past question belongs to its assistant turn, regardless of what came next. */
   showQuestion?: boolean;

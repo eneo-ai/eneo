@@ -279,7 +279,6 @@ function AuthoringConversation({
 
   const { references, composer, sketchCardFor } = useFlowChatReferences(
     flow,
-    initialMessages,
     !editing && !mode.changing && !mode.retry && !mode.hold && !flowRetry
   );
   // The page's references (pills, the card, "Fråga assistenten") reach the composer through it.

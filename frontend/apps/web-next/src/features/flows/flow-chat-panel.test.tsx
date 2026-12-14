@@ -52,6 +52,7 @@ vi.mock("@/features/spaces/use-space", async () => {
 vi.mock("@/features/chat/chat-view", () => ({
   ChatView: ({
     references,
+    initialMessages = [],
     flowDraftEditingAllowed,
     footerActions,
     sendUnavailable,
@@ -62,6 +63,7 @@ vi.mock("@/features/chat/chat-view", () => ({
     partner
   }: {
     references: ChatReferences;
+    initialMessages?: React.ComponentProps<typeof ChatView>["initialMessages"];
     flowDraftEditingAllowed?: boolean;
     footerActions?: React.ComponentProps<typeof ChatView>["footerActions"];
     sendUnavailable?: string;
@@ -72,9 +74,8 @@ vi.mock("@/features/chat/chat-view", () => ({
     partner?: { description?: string; personalSpace?: boolean };
   }) => (
     <div>
-      {draft.answer &&
-        references.answerPreview?.(draft.answer, { id: "old-answer", role: "assistant", parts: [] })
-          ?.content}
+      {initialMessages[1] &&
+        references.answerPreview?.(draft.answer, initialMessages[1], initialMessages[0])?.content}
       <MockComposer onComposer={references.onComposer} />
       <button type="button" onClick={() => draft.queue(recheckSend)}>
         Queue

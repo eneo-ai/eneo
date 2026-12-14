@@ -137,6 +137,11 @@ function ToolGroup({ title, children }: { title: string; children: React.ReactNo
   );
 }
 
+export type DisabledTools = {
+  capabilities: Set<Capability>;
+  serverIds: Set<string>;
+};
+
 export type ChatToolsProps = {
   flowSketch?: { enabled: boolean; onChange: (enabled: boolean) => void };
   hasSpecialists?: boolean;
@@ -147,8 +152,7 @@ export type ChatToolsProps = {
   autoAcceptTools: boolean;
   /** Whether the partner's model can call tools at all; false renders every row unavailable. */
   modelSupportsTools?: boolean;
-  onDisabledCapabilitiesChange?: (next: Set<Capability>) => void;
-  onDisabledServerIdsChange?: (next: Set<string>) => void;
+  onDisabledToolsChange?: (next: DisabledTools) => void;
   onAutoAcceptToolsChange: (next: boolean) => void;
 };
 
@@ -187,8 +191,7 @@ export function ToolsPanel({
   autoAcceptTools,
   modelSupportsTools = true,
   hasSpecialists,
-  onDisabledCapabilitiesChange,
-  onDisabledServerIdsChange,
+  onDisabledToolsChange,
   onAutoAcceptToolsChange,
   stacked,
   tabbed = false,
@@ -216,37 +219,35 @@ export function ToolsPanel({
     const next = new Set(disabledCapabilities);
     if (enabled) next.delete(purpose);
     else next.add(purpose);
-    onDisabledCapabilitiesChange?.(next);
+    onDisabledToolsChange?.({ capabilities: next, serverIds: disabledServerIds });
   }
 
   function setServer(id: string, enabled: boolean) {
     const next = new Set(disabledServerIds);
     if (enabled) next.delete(id);
     else next.add(id);
-    onDisabledServerIdsChange?.(next);
+    onDisabledToolsChange?.({ capabilities: disabledCapabilities, serverIds: next });
   }
 
   // All-on / all-off only sweeps the rows that can be used.
   function setAll(enabled: boolean) {
-    if (modelSupportsTools) flowSketch?.onChange(enabled);
-    if (capabilities.length > 0) {
-      const next = new Set(disabledCapabilities);
-      for (const capability of capabilities) {
-        if (!capability.available) continue;
-        if (enabled) next.delete(capability.purpose);
-        else next.add(capability.purpose);
-      }
-      onDisabledCapabilitiesChange?.(next);
+    if (!modelSupportsTools) return;
+    flowSketch?.onChange(enabled);
+    const next = {
+      capabilities: new Set(disabledCapabilities),
+      serverIds: new Set(disabledServerIds)
+    };
+    for (const { available, purpose } of capabilities) {
+      if (!available) continue;
+      if (enabled) next.capabilities.delete(purpose);
+      else next.capabilities.add(purpose);
     }
-    if (servers.length > 0) {
-      const next = new Set(disabledServerIds);
-      for (const server of servers) {
-        if (mcpServerUnavailableReason(server, modelSupportsTools) !== null) continue;
-        if (enabled) next.delete(server.id);
-        else next.add(server.id);
-      }
-      onDisabledServerIdsChange?.(next);
+    for (const server of servers) {
+      if (mcpServerUnavailableReason(server, modelSupportsTools) !== null) continue;
+      if (enabled) next.serverIds.delete(server.id);
+      else next.serverIds.add(server.id);
     }
+    onDisabledToolsChange?.(next);
   }
 
   return (
@@ -266,7 +267,9 @@ export function ToolsPanel({
           </div>
         )}
         <div className="text-ax-text-secondary flex items-center justify-between gap-2 text-xs">
-          <span>{total > 0 && t("mcp_servers_active_count", { active, total })}</span>
+          <span role={total > 1 ? "status" : undefined}>
+            {total > 0 && t("chat_tools_active_count", { active, total })}
+          </span>
           {total > 1 && modelSupportsTools && (
             // Never disabled: a button that disables itself when pressed
             // would drop keyboard focus. Pressing it again changes nothing.
@@ -338,7 +341,11 @@ export function ToolsPanel({
                       </span>
                     }
                     description={
-                      capability.available ? undefined : t(readinessKey(capability.reason))
+                      !capability.available
+                        ? t(readinessKey(capability.reason))
+                        : flowSketch && capability.purpose === "charts"
+                          ? t("flows_chat_charts_description")
+                          : undefined
                     }
                     labelPosition="start"
                     labelSpacing="spread"
@@ -400,8 +407,12 @@ export function ToolsPanel({
           />
           <div className="min-w-0 flex-1">
             <Switch
-              label={t("mcp_run_tools_automatically")}
-              description={autoAcceptTools ? t("auto_accept_tools_on") : t("auto_accept_tools_off")}
+              label={t(flowSketch ? "flows_chat_auto_tools" : "mcp_run_tools_automatically")}
+              description={
+                flowSketch
+                  ? t("flows_chat_auto_tools_scope")
+                  : t(autoAcceptTools ? "auto_accept_tools_on" : "auto_accept_tools_off")
+              }
               labelPosition="start"
               labelSpacing="spread"
               size="sm"
@@ -433,7 +444,7 @@ export function ChatTools(props: ChatToolsProps) {
       text={t("chat_tools")}
       name={t("chat_tools_named", {
         status: total
-          ? t("mcp_servers_active_count", { active, total })
+          ? t("chat_tools_active_count", { active, total })
           : t("assistant_delegated_tools")
       })}
       count={active}

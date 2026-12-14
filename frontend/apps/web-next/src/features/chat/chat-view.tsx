@@ -83,6 +83,7 @@ import {
   pendingTools,
   ToolApprovalsContext,
   ToolDecisionBar,
+  type ToolApprovals,
   toolLabel,
   useToolApprovalState
 } from "./tool-approvals";
@@ -900,9 +901,14 @@ function ConversationView({
   // The decision is made: the composer is back where the bar was, and the
   // focus goes with it if it had none left.
   const barApprovalId = decisionBar?.approval_id ?? null;
-  const approvalsHere = useMemo(
-    () => ({ ...approvals, barApprovalId }),
-    [approvals, barApprovalId]
+  const approvalDetails = references?.approvalDetails;
+  const approvalsHere = useMemo<ToolApprovals>(
+    () => ({
+      ...approvals,
+      barApprovalId,
+      approvalDetails: approvalDetails && ((tool) => approvalDetails(tool, allFiles))
+    }),
+    [approvals, barApprovalId, approvalDetails, allFiles]
   );
   const deciding = decisionBar !== null;
   const wasDeciding = useRef(false);
@@ -1316,8 +1322,7 @@ function ConversationView({
     autoAcceptTools: toolChoices.autoAcceptTools,
     modelSupportsTools: toolChoices.modelSupportsTools,
     hasSpecialists: toolChoices.hasSpecialists,
-    onDisabledCapabilitiesChange: toolChoices.setDisabledCapabilities,
-    onDisabledServerIdsChange: toolChoices.setDisabledMcpServerIds,
+    onDisabledToolsChange: toolChoices.setDisabledTools,
     onAutoAcceptToolsChange: toolChoices.setAutoAcceptTools
   };
   const tools = withSkills ? <ChatSkills tools={toolsProps} /> : <ChatTools {...toolsProps} />;

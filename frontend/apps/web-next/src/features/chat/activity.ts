@@ -4,7 +4,12 @@ import { citedSourceIndices } from "@/lib/chat/inref";
 import { asString, hostOf } from "@/lib/chat/metadata";
 import type { EneoUIMessage, KnowledgeOrigin, StatedContext } from "@/lib/chat/types";
 import { mcpReferencesFromParts, mergeSources, type SourceChip } from "./message-parts";
-import { eneoToolMetadata, isSkillCall, type AttachedFile } from "./tool-presentation";
+import {
+  eneoToolMetadata,
+  isSkillCall,
+  type AttachedFile,
+  type ToolApproval
+} from "./tool-presentation";
 
 /**
  * The activity of one assistant turn, derived from its message parts: the
@@ -21,7 +26,18 @@ type McpReference = Schema<"McpToolReferencePublic">;
 
 /** `stopped`: the turn ended (stopped or failed) before the step finished. */
 export type StepStatus =
-  "waiting" | "running" | "done" | "error" | "denied" | "stopped" | "previous-attempt";
+  "waiting" | "running" | "done" | "error" | "denied" | "stopped" | "previous-attempt" | "deferred";
+
+export const ACTIVITY_STATUS_KEY = {
+  done: "chat_step_status_done",
+  running: "chat_step_status_running",
+  waiting: "chat_step_status_waiting",
+  error: "chat_step_status_error",
+  denied: "chat_step_status_denied",
+  "previous-attempt": "chat_tool_status_previous_attempt",
+  deferred: "chat_tool_status_deferred",
+  stopped: "chat_step_status_stopped"
+} as const satisfies Record<StepStatus, string>;
 
 export type ActivityStep =
   | { kind: "reasoning"; key: string; status: StepStatus; text: string }
@@ -58,7 +74,7 @@ export type ToolCall = {
   part: ToolPart;
   status: StepStatus;
   /** Approval record for tools that needed approval; null when none was needed. */
-  approval: "approved" | "denied" | null;
+  approval: ToolApproval;
   /** MCP resources this call read (documents with page ranges, pages). */
   references: McpReference[];
 };
@@ -94,6 +110,9 @@ function eneoMetadata(value: unknown): Record<string, unknown> {
 }
 
 function toolStatus(part: ToolPart): StepStatus {
+  // A question or skill selection can end a round before sibling calls run.
+  const metadata = eneoToolMetadata(part);
+  if (metadata.result_status === "deferred" && metadata.approved !== false) return "deferred";
   switch (part.state) {
     case "input-streaming":
     case "approval-requested":
@@ -122,6 +141,7 @@ const STATUS_PRIORITY: readonly StepStatus[] = [
   "denied",
   "stopped",
   "done",
+  "deferred",
   "previous-attempt"
 ];
 
@@ -157,8 +177,8 @@ function previousToolAttempts(parts: Part[], streaming: boolean): Set<string> {
 }
 
 /** Approval decisions from the stream's approval parts and persisted tool calls. */
-function approvals(parts: Part[]): Map<string, "approved" | "denied"> {
-  const decisions = new Map<string, "approved" | "denied">();
+function approvals(parts: Part[], streaming: boolean) {
+  const decisions = new Map<string, ToolApproval>();
   for (const part of parts) {
     if (part.type !== "data-tool-approval") continue;
     for (const tool of part.data.tools) {
@@ -167,20 +187,21 @@ function approvals(parts: Part[]): Map<string, "approved" | "denied"> {
         decisions.set(tool.tool_call_id, "denied");
       } else if (tool.approved === true) {
         decisions.set(tool.tool_call_id, "approved");
+      } else if (streaming && part.data.status === "pending") {
+        decisions.set(tool.tool_call_id, "pending");
       }
     }
   }
   return decisions;
 }
 
-function toolApproval(
-  part: ToolPart,
-  decisions: Map<string, "approved" | "denied">
-): "approved" | "denied" | null {
+function toolApproval(part: ToolPart, decisions: Map<string, ToolApproval>): ToolApproval {
   const persisted = eneoToolMetadata(part).approved;
   if (persisted === true) return "approved";
   if (persisted === false) return "denied";
-  return decisions.get(part.toolCallId) ?? null;
+  const decision = decisions.get(part.toolCallId);
+  if (decision === "pending" && part.state.startsWith("output-")) return null;
+  return decision ?? null;
 }
 
 function sourceDocumentOrigin(part: Extract<Part, { type: "source-document" }>): {
@@ -325,7 +346,7 @@ export function deriveActivity(
   } = {}
 ): Activity {
   const parts = message.parts;
-  const decisions = approvals(parts);
+  const decisions = approvals(parts, streaming);
   const previousAttempts = previousToolAttempts(parts, streaming);
   const mcpReferences = mcpReferencesFromParts(parts, message.metadata?.mcpToolReferences);
   const steps: ActivityStep[] = [];
@@ -360,10 +381,16 @@ export function deriveActivity(
           part
         });
       } else {
+        const status = toolStatus(part);
+        const approval = status === "denied" ? "denied" : toolApproval(part, decisions);
         const call: ToolCall = {
           part,
-          status: previousAttempts.has(part.toolCallId) ? "previous-attempt" : toolStatus(part),
-          approval: toolApproval(part, decisions),
+          status: previousAttempts.has(part.toolCallId)
+            ? "previous-attempt"
+            : approval === "pending"
+              ? "waiting"
+              : status,
+          approval,
           references: mcpReferences.filter(
             (reference) =>
               reference.tool_call_id === part.toolCallId &&

@@ -14,6 +14,7 @@ import {
   messageToolCalls,
   type ToolCallRecord
 } from "@/features/chat/side-panel/message-tool-calls";
+import { isFlowRun } from "@/features/chat/tool-presentation";
 import { isFlowsToolCall } from "./flows-tool-call";
 import { stepLabel } from "../flow-labels";
 import { referenceComponents, referenceRemarkPlugins } from "./answer-references";
@@ -30,7 +31,7 @@ import {
   type ReferenceChoice
 } from "./references";
 
-type Flow = Pick<FlowPublic, "steps" | "metadata_json">;
+type Flow = Pick<FlowPublic, "steps" | "metadata_json" | "published_version">;
 type ChoiceItem = SearchableItem<{ choice: ReferenceChoice; group: string }>;
 
 function askedForSketch(message?: EneoUIMessage) {
@@ -49,6 +50,12 @@ function isSketchResult(call: ToolCallRecord) {
     call.resultStatus === "succeeded" &&
     call.approved !== false
   );
+}
+
+function inputFileIds(value: unknown): string[] {
+  if (!value || typeof value !== "object" || !("file_ids" in value)) return [];
+  const ids: unknown = value.file_ids;
+  return Array.isArray(ids) && ids.every((id) => typeof id === "string") ? ids : [];
 }
 
 function toReference(choice: ReferenceChoice, flow: Flow): Reference {
@@ -88,7 +95,6 @@ function ReferenceRow({ choice, flow }: { choice: ReferenceChoice; flow: Flow })
  */
 export function useFlowChatReferences(
   flow: Flow,
-  history: EneoUIMessage[],
   allowSketchQuestions = false
 ): {
   /** For the ChatView. */
@@ -151,20 +157,6 @@ export function useFlowChatReferences(
     ],
     [items, flow, t]
   );
-
-  // The old button included an instruction only in the first question.
-  // Keep the following saved revisions until the chat moves to the tool.
-  const legacyAnswers = useMemo(() => {
-    const ids = new Set<string>();
-    let requested = false;
-    for (const message of history) {
-      if (askedForSketch(message)) requested = true;
-      if (message.role !== "assistant" || !requested) continue;
-      if (messageToolCalls(message).some(isSketchResult)) requested = false;
-      else ids.add(message.id);
-    }
-    return ids;
-  }, [history]);
 
   const request = t("flows_chat_sketch_request");
   const tokens = useCallback(
@@ -229,9 +221,41 @@ export function useFlowChatReferences(
         referencePlainText(text.replaceAll(request, t("flows_chat_sketch_label")), flow, t),
       remarkPlugins: referenceRemarkPlugins,
       components: referenceComponents,
+      approvalDetails: (tool, files) => {
+        const args = tool.arguments;
+        if (
+          !isFlowRun(tool) ||
+          flow.published_version == null ||
+          args?.expected_flow_version !== flow.published_version ||
+          !args.step_inputs ||
+          typeof args.step_inputs !== "object" ||
+          Array.isArray(args.step_inputs)
+        )
+          return null;
+
+        const names = new Map(files.map((file) => [file.id, file.name]));
+        const inputs = args.step_inputs as Record<string, unknown>;
+        return flow.steps.map((step) => {
+          if (!step.id) return null;
+          const ids = inputFileIds(inputs[step.id]);
+          if (!ids.length) return null;
+          return (
+            <div key={step.id} className="mb-2 text-sm wrap-anywhere">
+              <p className="font-medium">{stepLabel(step, t)}</p>
+              <ul>
+                {ids.map((id, index) => (
+                  <li key={index}>
+                    <bdi>{names.get(id) ?? id}</bdi>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        });
+      },
       answerPreview: (text, answer, previous) => {
         // A restored draft can still send the old instruction. Prefer a tool card if present.
-        if (!legacyAnswers.has(answer.id) && !askedForSketch(previous)) return null;
+        if (!askedForSketch(previous)) return null;
         if (messageToolCalls(answer).some(isSketchResult)) return null;
         const sketch = flowSketch(text, t);
         if (!sketch) return null;
@@ -243,7 +267,7 @@ export function useFlowChatReferences(
       headerActions,
       onComposer: setComposer
     }),
-    [triggers, tokens, headerActions, flow, t, ask, request, legacyAnswers]
+    [triggers, tokens, headerActions, flow, t, ask, request]
   );
   return { references, composer, sketchCardFor };
 }

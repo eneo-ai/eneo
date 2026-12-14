@@ -133,6 +133,22 @@ export function SketchOutline({
   return (
     <div className="flex flex-col items-start gap-2">
       <Text weight="semibold">{diagram.title}</Text>
+      <ol className="list-decimal space-y-2 ps-5 text-sm">
+        {steps.map(({ node, sources }) => (
+          <li key={node.id} className="break-words">
+            <Text weight="semibold">{node.lines[1]}</Text>
+            {node.details?.review && (
+              <Text display="block" weight="medium" size="sm">
+                {node.details.review}
+              </Text>
+            )}
+            {node.explanation && <Text display="block">{node.explanation}</Text>}
+            <Text type="supporting" display="block" size="sm">
+              {t("flows_sketch_from", { sources })}
+            </Text>
+          </li>
+        ))}
+      </ol>
       <div className="flex flex-wrap gap-2">
         <FlowDiagramButton sketch={diagram} />
         {ask && (
@@ -153,22 +169,6 @@ export function SketchOutline({
           />
         )}
       </div>
-      <ol className="list-decimal space-y-2 ps-5 text-sm">
-        {steps.map(({ node, sources }) => (
-          <li key={node.id} className="break-words">
-            <Text weight="semibold">{node.lines[1]}</Text>
-            {node.details?.review && (
-              <Text display="block" weight="medium" size="sm">
-                {node.details.review}
-              </Text>
-            )}
-            {node.explanation && <Text display="block">{node.explanation}</Text>}
-            <Text type="supporting" display="block" size="sm">
-              {t("flows_sketch_from", { sources })}
-            </Text>
-          </li>
-        ))}
-      </ol>
     </div>
   );
 }

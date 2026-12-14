@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordedToolPart } from "@/lib/chat/map-session";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import { renderInApp, testQueryClient } from "@/test/render";
-import type { ToolCall } from "./activity";
+import { deriveActivity, type ToolCall } from "./activity";
 import { ToolCallList } from "./tool-call-list";
 
 const api = vi.hoisted(() => ({ GET: vi.fn() }));
@@ -68,6 +68,34 @@ beforeEach(() => api.GET.mockReset());
 afterEach(cleanup);
 
 describe("ToolCallList", () => {
+  it("distinguishes a deferred read from a failed call when reopening a question", () => {
+    const read = recordedToolPart(
+      { server_name: "flows", tool_name: "read_flow", result_status: "deferred" },
+      "read"
+    );
+    const question = recordedToolPart(
+      {
+        server_name: "questions",
+        is_internal: true,
+        tool_name: "ask_user",
+        arguments: { header: "Mottagare", multi_select: false },
+        result_status: "succeeded"
+      },
+      "clarify"
+    );
+    const activity = deriveActivity({ id: "answer", role: "assistant", parts: [read, question] });
+    expect(activity.errorCount).toBe(0);
+    const group = activity.steps[0]!;
+    expect(group.status).toBe("done");
+    if (group.kind !== "tool") throw new Error("Missing tool calls");
+    renderInApp(list(true, group.calls));
+    fireEvent.click(screen.getByRole("button", { name: /Kördes inte/ }));
+    expect(screen.getByText(/Frågor · Mottagare/)).toBeTruthy();
+    expect(screen.getByText(/inget resultat att visa/i)).toBeTruthy();
+    expect(screen.queryByText("deferred")).toBeNull();
+    expect(api.GET).not.toHaveBeenCalled();
+  });
+
   it("asks for a finished call's result only once its row is opened", async () => {
     api.GET.mockImplementation(async () => found());
     renderInApp(list(true, [call, second]));

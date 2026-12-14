@@ -1,7 +1,8 @@
 import type { ChatComposerToken, ChatComposerTrigger } from "@astryxdesign/core/Chat";
 import type { ReactNode } from "react";
-import type { EneoUIMessage } from "@/lib/chat/types";
+import type { EneoUIMessage, ToolCallInfo } from "@/lib/chat/types";
 import type { MessageResponseProps } from "@/components/ai-elements/message";
+import type { AttachedFile } from "./tool-presentation";
 
 /** The composer's editing operations, shared by its toolbar and the page. */
 export type ComposerInsert = {
@@ -28,6 +29,8 @@ export type ChatReferences = {
   /** Turns an answer's references into links the components draw as pills. */
   remarkPlugins: NonNullable<MessageResponseProps["remarkPlugins"]>;
   components: NonNullable<MessageResponseProps["components"]>;
+  /** Resolve references used in an approval without changing its arguments. */
+  approvalDetails?: (tool: ToolCallInfo, files: readonly AttachedFile[]) => ReactNode;
   /** Optional, read-only view of a complete answer’s final block. */
   answerPreview?: (
     text: string,

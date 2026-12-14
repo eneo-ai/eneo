@@ -197,8 +197,8 @@
             "sv": "Följ ett flöde från underlag till resultat"
           },
           "body": {
-            "en": "In the new web app, ask for a sketch before building a flow or choose Show diagram beside the steps. Select a step to follow its inputs and outputs. Export a picture or JSON description, or print an explanation of all steps.",
-            "sv": "I den nya webbappen kan du be om en skiss innan du bygger flödet eller välja Visa diagram vid stegen. Välj ett steg för att följa informationen in och ut. Hämta en bild eller en beskrivning i JSON, eller skriv ut en förklaring av alla steg."
+            "en": "In the new web app, ask the flow assistant for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps to follow the data, export an image or JSON description, or print an explanation. Before approving a run in chat, you can check the version and input.",
+            "sv": "Be flödesassistenten om en skiss i den nya webbappen eller stäng av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen för att följa informationen, hämta en bild eller en beskrivning i JSON eller skriva ut en förklaring. Innan du godkänner en körning i chatten kan du kontrollera version och indata."
           }
         },
         {

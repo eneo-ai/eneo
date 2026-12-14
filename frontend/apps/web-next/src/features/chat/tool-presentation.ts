@@ -15,6 +15,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 
 /** A file attached to the conversation or its assistant, as the session lists them. */
 export type AttachedFile = { id: string; name: string };
+export type ToolApproval = "approved" | "denied" | "pending" | null;
 type ToolLike = {
   toolName: string;
   input?: unknown;
@@ -146,6 +147,10 @@ const FLOW_APPROVALS = new Set([
 ]);
 const REVIEW_ACTIONS = new Set(["approve", "reject", "edit", "resume", "approve_and_continue"]);
 
+export function isFlowRun(tool: ToolCallInfo) {
+  return tool.is_internal === true && tool.server_name === "flows" && tool.tool_name === "run_flow";
+}
+
 /**
  * What a call waiting for approval will do, when it is one of Eneo's own
  * flows calls ("Publicera flödet"); null for every other tool, an external
@@ -153,12 +158,15 @@ const REVIEW_ACTIONS = new Set(["approve", "reject", "edit", "resume", "approve_
  */
 export function approvalLabel(tool: ToolCallInfo, t: Translate): string | null {
   if (tool.server_name !== "flows" || !isOwnServer(tool.is_internal)) return null;
-  if (!FLOW_APPROVALS.has(tool.tool_name)) return null;
-  const action = tool.arguments?.action;
-  if (tool.tool_name === "review_run" && typeof action === "string" && REVIEW_ACTIONS.has(action)) {
+  return flowActionLabel(tool.tool_name, tool.arguments?.action, t);
+}
+
+function flowActionLabel(name: string, action: unknown, t: Translate) {
+  if (!FLOW_APPROVALS.has(name)) return null;
+  if (name === "review_run" && typeof action === "string" && REVIEW_ACTIONS.has(action)) {
     return t(`tool_flows_review_run_approval_${action}`);
   }
-  return t(`tool_flows_${tool.tool_name}_approval`);
+  return t(`tool_flows_${name}_approval`);
 }
 
 function argumentsOf(part: ToolLike): Record<string, unknown> {
@@ -296,7 +304,12 @@ export function suggestionRunsLabel(part: ToolLike, t: Translate): string | null
 }
 
 /** Human-facing names for Eneo tools and capability calls; external MCP titles stay intact. */
-export function toolPresentation(part: ToolLike, t: Translate, done: boolean) {
+export function toolPresentation(
+  part: ToolLike,
+  t: Translate,
+  done: boolean,
+  approval?: ToolApproval
+) {
   const { serverName, title, purpose, ownServer, bundled } = metadata(part);
   const args = argumentsOf(part);
   const query = searchQuery(args);
@@ -324,6 +337,10 @@ export function toolPresentation(part: ToolLike, t: Translate, done: boolean) {
     return { label: t(`tool_ask_user${suffix}`), server: t("questions_server") };
   }
   if (ownServer && serverName === "flows" && FLOW_TOOLS.has(part.toolName)) {
+    if (approval === "pending" || approval === "denied") {
+      const label = flowActionLabel(part.toolName, args.action, t);
+      if (label) return { label, server: t("flows") };
+    }
     const runs = part.toolName === "read_flow_suggestions" && args.include_runs === true;
     return {
       label: t(`tool_flows_${part.toolName}${runs ? "_runs" : ""}${suffix}`),
@@ -431,6 +448,9 @@ export function toolTarget(
   }
   if (query && (purpose === "web_search" || (ownServer && serverName === "knowledge"))) {
     return query;
+  }
+  if (ownServer && serverName === "questions" && part.toolName === "ask_user") {
+    return typeof args.header === "string" ? args.header : null;
   }
   if (ownServer && serverName === "flows") {
     const name = part.toolName === "add_step" && typeof args.name === "string" ? args.name : "";

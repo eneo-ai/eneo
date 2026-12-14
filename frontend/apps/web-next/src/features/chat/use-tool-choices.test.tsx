@@ -50,8 +50,12 @@ function renderChoices(
 describe("useToolChoices", () => {
   it("remembers the personal assistant's choices for the next conversation", () => {
     const first = renderChoices(personal);
-    act(() => first.result.current.toggleCapability("image_generation"));
-    act(() => first.result.current.setDisabledMcpServerIds(new Set(["kalender"])));
+    act(() =>
+      first.result.current.setDisabledTools({
+        capabilities: new Set(["image_generation"]),
+        serverIds: new Set(["kalender"])
+      })
+    );
     expect([...first.result.current.disabledCapabilities]).toEqual(["image_generation"]);
     first.unmount();
 
@@ -63,7 +67,12 @@ describe("useToolChoices", () => {
   it("does not remember choices made with a space assistant", () => {
     const assistant: ChatPartner = { ...personal, type: "assistant", id: "assistant-1" };
     const first = renderChoices(assistant);
-    act(() => first.result.current.toggleCapability("web_search"));
+    act(() =>
+      first.result.current.setDisabledTools({
+        capabilities: new Set(["web_search"]),
+        serverIds: new Set()
+      })
+    );
     first.unmount();
 
     expect(renderChoices(assistant).result.current.disabledCapabilities.size).toBe(0);

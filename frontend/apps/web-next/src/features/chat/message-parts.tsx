@@ -13,6 +13,7 @@ import type { EneoUIMessage, SessionData, ToolApprovalData } from "@/lib/chat/ty
 import { sanitizeImageSrc, sanitizeWebHref } from "@/lib/safe-url";
 import { cn } from "@/lib/utils";
 import { FileTypeTile, useSignedUrl } from "./attachments";
+import { isFlowRun } from "./tool-presentation";
 import {
   namesAction,
   pendingTools,
@@ -295,6 +296,9 @@ export function ToolApprovalCard({ data }: { data: ToolApprovalData }) {
   const asksHere = barApprovalId !== data.approval_id;
   const timedOut = data.status === "timeout_denied";
   const pending = pendingTools(data, decisions);
+  // The phone bar already shows the run and its version. Keep the question
+  // in view until there is a decision to record in the conversation.
+  if (!asksHere && data.tools.length === 1 && pending[0] && isFlowRun(pending[0])) return null;
   const send = (control: string, items: { tool_call_id: string; approved: boolean }[]) =>
     decide(data.approval_id, control, items);
   const decideAll = (approved: boolean) =>
