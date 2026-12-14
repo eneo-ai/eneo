@@ -2324,6 +2324,61 @@ describe("FlowRunPage", () => {
       ).toEqual({ "Idempotency-Key": "review-approve:checkpoint-1:2" });
     });
 
+    it.each(["same save", "local edit", "newer revision"])(
+      "approves only the unchanged save when refresh beats the edit response (%s)",
+      async (scenario) => {
+        const edit = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+        const approve =
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/";
+        const saved = makeCheckpoint({
+          revision: 2,
+          state: "edited",
+          current_payload_json: { text: "Min rättning" }
+        });
+        answerReview();
+        state.routes[edit] = () => ({ body: saved });
+        state.routes[approve] = () => ({
+          body: {
+            checkpoint: makeCheckpoint({ ...saved, revision: 4, state: "resumed" }),
+            run: makeRunSummary()
+          }
+        });
+        const release = holdAnswers(edit);
+        renderRun(["flows_view", "flows_manage"]);
+        const field = await screen.findByLabelText(/^Stegets text/);
+        fireEvent.change(field, { target: { value: "Min rättning" } });
+        fireEvent.click(
+          screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+        );
+        await waitFor(() => expect(calls(edit)).toHaveLength(1));
+
+        answerReview({ ...saved, revision: scenario === "newer revision" ? 3 : 2 });
+        fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+        await screen.findByRole("button", { name: messages.flow_run_extras_review_approve_only });
+        expect(calls(approve)).toHaveLength(0);
+        if (scenario === "local edit") {
+          fireEvent.change(field, { target: { value: "Ny rättning" } });
+        }
+        await act(async () => release());
+
+        if (scenario === "same save") {
+          await waitFor(() =>
+            expect(state.announce).toHaveBeenCalledWith(messages.flow_runs_review_approved)
+          );
+          expect(calls(approve).map(({ init }) => init.body)).toEqual([
+            { expected_checkpoint_revision: 2 }
+          ]);
+          expect(screen.queryByText(messages.flow_runs_review_check_again)).toBeNull();
+        } else {
+          await screen.findByText(messages.flow_runs_review_check_again);
+          expect(calls(approve)).toHaveLength(0);
+          if (scenario === "local edit") {
+            expect(screen.getByDisplayValue("Ny rättning")).toBeTruthy();
+          }
+        }
+      }
+    );
+
     it.each([false, true])(
       "retries approval from the saved revision after a lost response (edit again: %s)",
       async (editAgain) => {

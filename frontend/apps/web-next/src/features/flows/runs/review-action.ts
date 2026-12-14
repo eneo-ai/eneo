@@ -96,14 +96,36 @@ export class UnconfirmedApproval extends Error {
   }
 }
 
+/** A refresh can display the committed edit before the edit request returns. */
+function stillReviewingEdit(
+  displayed: WorkingReview,
+  reviewable: WorkingReview | null,
+  saved: ReviewCheckpoint
+): boolean {
+  if (!reviewable) return false;
+  if (reviewable === displayed) return true;
+  const { base, draft, reason } = reviewable;
+  return (
+    base.id === saved.id &&
+    base.revision === saved.revision &&
+    base.state === saved.state &&
+    base.output_type === saved.output_type &&
+    sameJson(base.current_payload_json, saved.current_payload_json) &&
+    reason === displayed.reason &&
+    !draftChanged(draft, base) &&
+    !reviewExpired(base, Date.now())
+  );
+}
+
 /** A decision is bound to the displayed revision, including across a transcript flush.
  * A combined action can only approve the direct response to its own edit. */
 export async function submitReview(
-  checkpoint: ReviewCheckpoint,
+  displayed: WorkingReview,
   action: ReviewAction,
   saved: (checkpoint: ReviewCheckpoint) => void,
-  stillCurrent: () => boolean
+  reviewable: () => WorkingReview | null
 ): Promise<ReviewCheckpoint | "expired" | null> {
+  const checkpoint = displayed.base;
   // A background tab can resume after the deadline before its timer fires.
   if (action.kind !== "resume" && reviewExpired(checkpoint, Date.now())) return "expired";
   switch (action.kind) {
@@ -126,7 +148,7 @@ export async function submitReview(
           current.revision === checkpoint.revision + 1 &&
           current.state === "edited" &&
           containsValue(current, action.value);
-        const proceed = matches && stillCurrent();
+        const proceed = matches && stillReviewingEdit(displayed, reviewable(), current);
         if (current.id === checkpoint.id) saved(current);
         if (matches && reviewExpired(current, Date.now())) return "expired";
         if (!proceed) return null;

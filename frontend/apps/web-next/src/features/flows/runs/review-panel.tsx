@@ -560,17 +560,17 @@ function ReviewEditor({
       action: ReviewAction;
       displayed: WorkingReview;
     }) => {
-      const current = () => reviewable.current === displayed;
+      const current = () => reviewable.current;
       if (action.kind === "approve" || action.kind === "approveOnly") {
-        if (!current()) return null;
+        if (current() !== displayed) return null;
         const transcript = transcriptDraft.current;
         if (transcript && !(await transcript.flush())) {
           holdApproval();
           return;
         }
-        if (!current()) return null;
+        if (current() !== displayed) return null;
       }
-      return submitReview(displayed.base, action, (next) => saved(displayed, next), current);
+      return submitReview(displayed, action, (next) => saved(displayed, next), current);
     },
     onSuccess: (next, { action, displayed }) => {
       if (next === undefined) return;
