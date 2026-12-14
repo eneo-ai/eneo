@@ -41,6 +41,8 @@ async def service():
         session_repo=session_repo,
         question_repo=question_repo,
         user=TEST_USER,
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
         include_user_uploads=True,
     )
 
@@ -96,6 +98,7 @@ async def test_succeeds_with_assistant_id(service: SessionService):
 
 
 async def test_update_error_when_session_does_not_exist(service: SessionService):
+    service.session_repo.get_ownership.return_value = None
     service.session_repo.update.return_value = None
     session_upsert = SessionUpdate(name="new_test_name", id=TEST_UUID)
 
@@ -107,6 +110,9 @@ async def test_a_title_dropped_for_a_removed_turn_returns_the_session_as_it_is(
     service: SessionService,
 ):
     current = SessionInDB(user_id=TEST_USER.id, name="", id=TEST_UUID)
+    service.session_repo.get_ownership.return_value = SessionOwnership(
+        TEST_USER.id, None, None, None, None, None
+    )
     service.session_repo.update.return_value = None
     service.session_repo.get.return_value = current
 

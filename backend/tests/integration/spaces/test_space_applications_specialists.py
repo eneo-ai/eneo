@@ -29,14 +29,22 @@ async def _space(client, headers) -> UUID:
     return UUID(created.json()["id"])
 
 
-async def _assistant(client, headers, space_id: UUID) -> UUID:
+async def _assistant(client, headers, space_id: UUID, *, publish: bool = True) -> UUID:
     created = await client.post(
         "/api/v1/assistants/",
         json={"name": f"a-{uuid4().hex[:6]}", "space_id": str(space_id)},
         headers=headers,
     )
     assert created.status_code == 200, created.text
-    return UUID(created.json()["id"])
+    assistant_id = UUID(created.json()["id"])
+    if publish:
+        published = await client.post(
+            f"/api/v1/assistants/{assistant_id}/publish/",
+            params={"published": "true"},
+            headers=headers,
+        )
+        assert published.status_code == 200, published.text
+    return assistant_id
 
 
 async def _consult(client, headers, assistant_id: UUID, specialists: list[UUID]):
@@ -58,10 +66,17 @@ def _specialists(applications: dict) -> dict[UUID, set[UUID]]:
 async def test_application_lists_name_each_assistants_specialists(client, headers):
     space_id = await _space(client, headers)
     lead, hr, it = [await _assistant(client, headers, space_id) for _ in range(3)]
-    await _consult(client, headers, lead, [hr, it])
+    draft = await _assistant(client, headers, space_id, publish=False)
+    await _consult(client, headers, lead, [hr, it, draft])
+    detail = await client.get(f"/api/v1/assistants/{lead}/", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert {
+        UUID(link["id"]): link["available_in_chat"]
+        for link in detail.json()["specialists"]
+    } == {hr: True, it: True, draft: False}
     # A specialist may consult the assistant that consults it.
     await _consult(client, headers, hr, [lead])
-    expected = {lead: {hr, it}, hr: {lead}, it: set()}
+    expected = {lead: {hr, it}, hr: {lead}, it: set(), draft: set()}
 
     applications = await client.get(
         f"/api/v1/spaces/{space_id}/applications/", headers=headers

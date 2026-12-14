@@ -6,6 +6,8 @@ This page is for operators, administrators and API consumers who upgrade from 2.
 
 The general update procedure is in [Updating Eneo](/guides/deployment#updating-eneo). The changes in 2.3.0 to 2.3.2 are in their [release notes](https://github.com/eneo-ai/eneo/releases); changes up to 2.2 are in [Upgrading to 2.2.0](/guides/upgrade-2-2-0) and [Upgrading to 1.7.0](/guides/upgrade-1-7-0).
 
+Before rolling back a deployment that supports specialist draft tests, stop the application and workers. A previous backend may list saved tests as ordinary conversations. The session migration refuses to downgrade while draft tests exist. Restore the matching pre-upgrade backup before starting the previous backend, or use a database verified to contain no draft tests.
+
 ## Do this before you upgrade [#before-you-upgrade]
 
 <Callout type="warning">
@@ -369,7 +371,7 @@ Migration `202611241000` creates `service_principals` and gives each existing se
 
 **Do:** stop every backend and worker before `db-init`, and plan downtime in proportion to the size of `files` and `sessions`. SQL of your own that reads `files.user_id` must read `files.owner_user_id`; SQL that inserts a service key into `api_keys_v2` must set `service_principal_id`; SQL that finds a service key's conversations must use `sessions.service_principal_id`.
 
-**Rollback:** `alembic downgrade 202611271000`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first.
+**Rollback:** `alembic downgrade 202612081100`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first.
 
 ### Resources and scheduled work no longer need a person [#creator-optional]
 

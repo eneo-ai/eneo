@@ -6,7 +6,14 @@ import { ClassificationToken } from "@/components/composites/classification-toke
 import { PageBar } from "@/components/shell/page-bar";
 import { useSpace } from "../use-space";
 import { useSpaceDisplayName } from "../space-display-name";
-import { phoneSections, spaceLandingHref, spaceSections, type SpaceRoute } from "./space-sections";
+import { useSearchParams } from "@/lib/navigation";
+import {
+  skillCreationChatHref,
+  phoneSections,
+  spaceLandingHref,
+  spaceSections,
+  type SpaceRoute
+} from "./space-sections";
 import { SpaceTabs } from "./space-tabs";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +42,11 @@ export function SpacePhoneHeader({
   const t = useTranslations();
   const { space, routeId, can } = useSpace();
   const name = useSpaceDisplayName();
+  const search = useSearchParams();
+  const chatParent =
+    route.section === "skills" && segments.length === 2 && segments[1] === "new"
+      ? skillCreationChatHref(space, routeId, search)
+      : null;
   const sections = spaceSections(space, can, routeId);
   const { tabs, manage } = phoneSections(sections);
   const section = sections.find((candidate) => candidate.id === route.section) ?? null;
@@ -77,7 +89,7 @@ export function SpacePhoneHeader({
       {parent ? (
         <PageBar
           until="phone"
-          parent={parent}
+          parent={chatParent ? { label: t("chat"), href: chatParent } : parent}
           title={
             tabbed ? name : route.isSectionRoot && route.section ? t(route.section) : undefined
           }

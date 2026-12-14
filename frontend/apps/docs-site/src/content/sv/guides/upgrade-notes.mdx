@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@725fc411c89f
+translationSource: guides/upgrade-notes.mdx@719bb10478c8
 ---
 
 import { Callout } from "nextra/components";
@@ -10,6 +10,8 @@ import { Callout } from "nextra/components";
 Den här sidan är till för driftansvariga, administratörer och API-konsumenter som uppgraderar från 2.3 till nästa version. Gå igenom checklistan först och läs sedan tabellen för ditt område: "Inget" i kolumnen Gör kräver inget av dig, och en länkad ändring har ett detaljavsnitt längre ned.
 
 Den allmänna uppdateringsrutinen finns i [Uppgradera och återställ](/guides/deployment#uppgradera-och-återställ). Ändringarna i 2.3.0–2.3.2 finns i deras [versionsanteckningar](https://github.com/eneo-ai/eneo/releases); ändringar fram till 2.2 finns i [Uppgradera till 2.2.0](/guides/upgrade-2-2-0) och [Uppgradera till 1.7.0](/guides/upgrade-1-7-0).
+
+Stoppa applikationen och dess workers före återställning från en version med utkasttester för specialister. En äldre backend kan visa sparade tester som vanliga samtal. Sessionsmigreringen stoppar en nedgradering om utkasttester finns kvar. Återställ den matchande säkerhetskopian från före uppgraderingen, eller kontrollera att databasen saknar utkasttester, innan den äldre backenden startas.
 
 ## Gör detta före uppgraderingen [#before-you-upgrade]
 
@@ -374,7 +376,7 @@ Migreringen `202611241000` skapar `service_principals` och ger varje befintlig t
 
 **Gör:** stoppa varje backend och worker före `db-init`, och planera driftstopp i proportion till storleken på `files` och `sessions`. Egen SQL som läser `files.user_id` ska läsa `files.owner_user_id`; SQL som lägger in en tjänstenyckel i `api_keys_v2` ska sätta `service_principal_id`; SQL som letar upp en tjänstenyckels konversationer ska använda `sessions.service_principal_id`.
 
-**Återställning:** `alembic downgrade 202611271000`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först.
+**Återställning:** `alembic downgrade 202612081100`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först.
 
 ### Resurser och schemalagt arbete behöver inte längre en person [#creator-optional]
 

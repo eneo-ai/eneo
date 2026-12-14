@@ -91,6 +91,7 @@ class ConversationService:
         tool_assistant_id: Optional["UUID"] = None,
         version: int = 1,
         require_tool_approval: bool = False,
+        test_draft_specialists: bool = False,
         disabled_mcp_server_ids: "list[UUID] | None" = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
     ) -> "AssistantResponse":
@@ -175,6 +176,7 @@ class ConversationService:
                 return await self.assistant_service.ask(  # type: ignore[return-value]
                     question=question,
                     assistant_id=assistant_id,
+                    test_draft_specialists=test_draft_specialists,
                     file_ids=file_ids,
                     stream=stream,
                     session_id=None,  # explicitly None for new conversation

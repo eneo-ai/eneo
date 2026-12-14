@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 
 class Sessions(BasePublic):
+    test_draft_specialists: Mapped[bool] = mapped_column(server_default=sa.false())
+
     # A session belongs to exactly one principal: a person (user_id), the
     # service principal behind a service key (service_principal_id), or a
     # widget visitor (widget_id + visitor_id).

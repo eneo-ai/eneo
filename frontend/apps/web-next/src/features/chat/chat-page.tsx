@@ -1,6 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useQuery } from "@tanstack/react-query";
 import { replaceUrl, useSearchParams, type UrlOptions } from "@/lib/navigation";
+import { Banner } from "@astryxdesign/core/Banner";
 import { useTranslations } from "use-intl";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { LoadingState } from "@/components/composites/loading-state";
@@ -30,6 +31,7 @@ type ActiveConversation = {
   title: string | null;
   /** The first question was sent (the header then shows a title). */
   started: boolean;
+  testDraftSpecialists?: boolean;
   /** Replaces a deleted conversation: its composer takes focus if focus was lost. */
   focusComposer?: boolean;
 };
@@ -67,6 +69,7 @@ function savedConversationState(session: Schema<"SessionPublic">): ActiveConvers
     messages: mapSessionMessages(session.messages),
     // An untitled session has an empty name: the header then says "Ny konversation".
     title: session.name || null,
+    testDraftSpecialists: session.test_draft_specialists,
     started: session.messages.length > 0
   };
 }
@@ -421,6 +424,9 @@ export function ChatPage({
             tabIndex={-1}
             className="focus-visible:outline-ring flex min-h-0 min-w-0 flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2"
           >
+            {active?.testDraftSpecialists && (
+              <Banner status="warning" title={t("specialists_test_notice")} />
+            )}
             {active ? (
               <ChatView
                 key={active.key}
@@ -429,6 +435,7 @@ export function ChatPage({
                 onDebugReadyChange={setDebugReady}
                 partner={partner}
                 initialSessionId={active.sessionId}
+                testDraftSpecialists={active.testDraftSpecialists}
                 initialMessages={active.messages}
                 focusComposerIfLost={active.focusComposer}
                 modelSelector={modelSelector}
