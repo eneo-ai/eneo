@@ -1278,14 +1278,18 @@ function ConversationView({
   const queuedUploads: PendingUpload[] = (queuedQuestion?.files ?? []).map(
     ({ id, name, size, mimetype }) => ({ key: id, name, size, mimetype, uploading: false })
   );
-  const composerAttachments = pendingQuestion
-    ? {
-        ...attachments,
-        attachments: attachments.attachments.filter(
-          (attachment) => !pendingKeys.has(attachment.key)
-        )
-      }
-    : attachments;
+  const composerAttachments = {
+    ...attachments,
+    attachments: pendingQuestion
+      ? attachments.attachments.filter((file) => !pendingKeys.has(file.key))
+      : attachments.attachments,
+    removeAttachment(key: string) {
+      const fileId = attachments.attachments.find((file) => file.key === key)?.fileId;
+      attachments.removeAttachment(key);
+      // Removing a restored upload deletes it. The original request can no longer be sent.
+      if (fileId && lastQuestion?.files.some((file) => file.id === fileId)) discardRetry();
+    }
+  };
 
   // Attachments still uploading do not block: the question waits for them in
   // the conversation. An empty draft is the composer's to explain.
@@ -1487,22 +1491,28 @@ function ConversationView({
       />
     ) : null;
 
-  const logRetry = lastQuestion !== retryInCard ? lastQuestion : null;
+  const logRetry = failure && lastQuestion !== retryInCard ? lastQuestion : null;
+  const separateFiles = logRetry?.files.some((file) => !attachments.fileIds.includes(file.id));
   const preservedDraft = lastQuestion?.cardAnswer
     ? currentAnswer === lastQuestion.cardAnswer.draft
-    : lastQuestion && input.trim() === lastQuestion.text;
+    : lastQuestion && !separateFiles && restoredQuestion === lastQuestion;
   const answerTooLong = failure?.context && retryInCard && retryInCard === lastQuestion;
   function retryHint(previous: SentQuestion) {
     const ask = retryInAsk(previous);
-    if (hasRetryUploads) {
-      return t(ask ? "flows_chat_retry_ask_files" : "chat_retry_files", {
-        count: previous.files.length
-      });
+    if (separateFiles) {
+      const count = previous.files.length;
+      const resend = t(ask ? "flows_chat_retry_ask_files" : "chat_retry_files", { count });
+      const newMessage = t(
+        hasRetryUploads ? "chat_retry_temporary_files" : "chat_retry_saved_files",
+        { count }
+      );
+      return `${resend} ${newMessage}`;
     }
     return ask ? t("flows_chat_retry_ask") : undefined;
   }
   function discardRetry() {
     retryUploads.discard();
+    setRestoredQuestion(undefined);
     setLastQuestion(null);
     clearError();
     (started ? dockInputRef.current : startInput())?.focus();

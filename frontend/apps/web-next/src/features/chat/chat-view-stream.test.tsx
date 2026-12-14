@@ -1588,6 +1588,39 @@ describe("ChatView when generation fails", () => {
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:policy"));
   });
 
+  it.each(["original", "new"] as const)(
+    "retracts a retry only when the removed file belongs to it (%s)",
+    async (removed) => {
+      const { appContext } = setupPdfUpload();
+      const { container } = renderInApp(<Harness />, { appContext });
+      const attach = async (id: string, name: string) => {
+        spies.holdUpload = () => {};
+        fireEvent.change(container.querySelector('input[type="file"]')!, {
+          target: { files: [new File(["%PDF"], name, { type: "application/pdf" })] }
+        });
+        await act(async () => spies.holdUpload!({ id, name }));
+      };
+      await attach("a", "Policy.pdf");
+      ask("Sammanfatta policyn");
+      const retry = await screen.findByRole("button", { name: "Försök igen" });
+      await attach("b", "Brev.pdf");
+      const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / });
+      fireEvent.change(field, { target: { value: "Granska brevet" } });
+      const original = removed === "original";
+      const file = original ? "Policy.pdf" : "Brev.pdf";
+      fireEvent.click(screen.getByRole("button", { name: `Ta bort ${file}` }));
+      expect(field.value).toBe("Granska brevet");
+      expect(retry.isConnected).toBe(!original);
+      spies.mode = "answer";
+      fireEvent.click(original ? screen.getByRole("button", { name: "Skicka meddelande" }) : retry);
+      await screen.findByText("Gränsen är 700 000 kr.");
+      expect(spies.sent[1]).toMatchObject({
+        text: original ? "Granska brevet" : "Sammanfatta policyn",
+        body: { files: [{ id: original ? "b" : "a" }] }
+      });
+    }
+  );
+
   it("keeps a rejected question separate from an attachment added while waiting", async () => {
     spies.mode = "late-context";
     const { appContext } = setupPdfUpload();
@@ -1628,8 +1661,13 @@ describe("ChatView when generation fails", () => {
       "Sammanfatta policyn"
     );
     expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull();
+    expect(screen.queryByText(/Ditt utkast har bevarats/)).toBeNull();
+    const retry = screen.getByRole("button", {
+      name: "Försök igen",
+      description: /1 bilaga.*bifoga.*igen/
+    });
     spies.mode = "fail";
-    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    fireEvent.click(retry);
     await screen.findByText("Något gick fel. Försök igen.");
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe("");
     spies.mode = "answer";
@@ -1935,7 +1973,12 @@ describe("flow message editing across mode changes", () => {
       await waitFor(() => expect(spies.sent).toHaveLength(2));
       await screen.findByText("Något gick fel. Försök igen.");
       expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull();
-      expect(screen.getByText(/1 bilaga i läget Fråga/)).toBeTruthy();
+      expect(
+        screen.getByRole("button", {
+          name: "Försök igen",
+          description: /1 bilaga i läget Fråga.*tas bort/
+        })
+      ).toBe(retry());
       expect(revoke).not.toHaveBeenCalled();
       const deletes = vi.mocked(browserApi.DELETE).mock.calls.length;
 
