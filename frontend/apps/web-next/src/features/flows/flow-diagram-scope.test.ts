@@ -50,6 +50,25 @@ describe("diagramNeighborhood", () => {
     expect(layout.nodes.find(({ id }) => id === "s30")!.row).toBe(false);
   });
 
+  it.each([true, false])(
+    "keeps a simple phone excerpt aligned around the selected step (narrow %s)",
+    (narrow) => {
+      const view = diagramNeighborhood(diagram, "s30");
+      const layout = phoneStepLayout(view, "s30", narrow, false);
+      const rows = [...layout.nodes].sort((a, b) => a.y - b.y);
+      expect(rows.map((node) => node.id)).toEqual(["s28", "s29", "s30", "delivery"]);
+      for (const [index, node] of rows.entries()) {
+        expect(node.row).toBe(true);
+        expect(node.height).toBe(rows[0]!.height);
+        expect(node.x + node.width / 2).toBe(layout.width / 2);
+        const previous = rows[index - 1];
+        if (previous) expect(node.y - (previous.y + previous.height)).toBeGreaterThanOrEqual(16);
+      }
+      const detail = phoneStepLayout(view, "s30", narrow, true);
+      expect(detail.nodes.find((node) => node.id === "s30")!.row).toBe(false);
+    }
+  );
+
   it("plays parallel destinations together even when their phone rows differ", () => {
     const view = diagramNeighborhood(diagram, "s15", 6);
     const layout = phoneStepLayout(view, "s15", false, false);

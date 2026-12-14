@@ -59,7 +59,9 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
   const input = details?.compactInput ?? details?.input ?? data.links?.from;
   const output = details?.output ?? data.links?.to;
   const title = name || (data.links ? lines[1] : details?.operation) || lines[0];
-  const rowDetail = data.via ?? (detailed && !data.stacked ? details?.operation : undefined);
+  // A connection label describes the neighbour, never the selected step.
+  const via = active ? undefined : data.via;
+  const rowDetail = via ?? (detailed && !data.stacked ? details?.operation : undefined);
   const expanded = detailed || (active && !data.overview && !data.stacked);
   const operation =
     expanded && !data.overview && title !== details?.operation ? details?.operation : undefined;
@@ -69,6 +71,7 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
       data-kind={kind}
       data-active={active}
       data-row={data.row || undefined}
+      data-stacked={data.stacked || undefined}
       data-overview={data.overview || undefined}
     >
       <Handle

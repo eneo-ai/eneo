@@ -80,16 +80,18 @@
   justify-content: center;
   font-size: 14px;
 }
+.flow-map-box:is([data-row], [data-stacked]) {
+  font-size: 15px;
+  line-height: 18px;
+  padding-inline: 10px;
+}
 .flow-map-box[data-row] {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  font-size: 15px;
-  line-height: 18px;
-  padding-inline: 10px;
   gap: 8px;
 }
-.flow-map-box[data-row] .flow-map-number {
+.flow-map-box:is([data-row], [data-stacked]) .flow-map-number {
   min-width: 28px;
   height: 28px;
   font-size: 16px;
@@ -139,6 +141,13 @@
   scroll-margin-block: 0.75rem;
   outline: 3px solid var(--color-text-accent);
   outline-offset: 3px;
+}
+.flow-map-box[data-stacked][data-active="true"] {
+  outline-offset: -3px;
+  border-color: var(--color-text-accent);
+}
+.flow-map-box[data-stacked]:not([data-kind="step"]) > svg {
+  margin-inline: 4px;
 }
 .flow-map-box .react-flow__handle {
   visibility: hidden;

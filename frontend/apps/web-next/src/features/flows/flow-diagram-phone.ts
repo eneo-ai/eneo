@@ -19,14 +19,20 @@ export function phoneStepLayout(
   const targets = view.edges.filter((edge) => edge.source === id);
   const items = new Map(view.nodes.map((node) => [node.id, node]));
   const width = narrow ? 190 : 232;
-  const row = narrow ? 56 : 48;
-  const gap = 8;
+  const row = 56;
+  const gap = 16;
   const lane = (count: number) => (count ? 20 + 12 * (count - 1) : 0);
-  const x = MARGIN + lane(sources.length);
+  const ports = Math.max(sources.length, targets.length);
+  // Two lanes per side fit even at 320px. Reserve only the necessary
+  // space for wider fans so the extra lines do not shrink the text.
+  const left = lane(ports <= 2 ? ports : sources.length);
+  const right = lane(ports <= 2 ? ports : targets.length);
+  const x = MARGIN + left;
   const y = MARGIN + sources.length * (row + gap);
-  const content = detailed ? (narrow ? 144 : 116) : items.get(id)!.details?.review ? 96 : 72;
-  const height = Math.max(content, portSpan(Math.max(sources.length, targets.length)));
-  const nodes: Layout["nodes"] = [{ ...items.get(id)!, x, y, width, height, row: false }];
+  const selected = items.get(id)!;
+  const expanded = detailed && selected.kind === "step";
+  const height = Math.max(expanded ? (narrow ? 144 : 116) : row, portSpan(ports));
+  const nodes: Layout["nodes"] = [{ ...selected, x, y, width, height, row: !expanded }];
   const edges: Layout["edges"] = [];
 
   function connect(links: Link[], incoming: boolean) {
@@ -65,7 +71,7 @@ export function phoneStepLayout(
     direction: "TB",
     nodes,
     edges,
-    width: x + width + lane(targets.length) + MARGIN,
+    width: x + width + right + MARGIN,
     height: y + height + targets.length * (row + gap) + MARGIN
   };
 }
