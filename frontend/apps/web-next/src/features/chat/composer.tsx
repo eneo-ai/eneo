@@ -527,6 +527,7 @@ export type ComposerProps = {
    * stays enabled (ACCESSIBILITY.md, forms).
    */
   sendBlocked?: string | null;
+  submissionHint?: string;
   /**
    * Nobody can answer here (no usable AI model): said under the field from
    * the start and read with it, and the reason every send stops. The field
@@ -638,6 +639,7 @@ export function Composer({
   onChange,
   onSubmit,
   sendBlocked = null,
+  submissionHint,
   unavailable = null,
   busy,
   cancelSendLabel,
@@ -669,6 +671,7 @@ export function Composer({
   const waitingToSend = cancelSendLabel !== undefined;
   const announce = useAnnounce();
   const hintId = useId();
+  const submissionId = useId();
   const problemId = useId();
   const unavailableId = useId();
   // What stopped the last send, shown at the field until the draft changes.
@@ -756,7 +759,12 @@ export function Composer({
             <Input
               ref={inputRefs}
               label={label}
-              describedBy={[problem && problemId, unavailable && unavailableId, hintId]
+              describedBy={[
+                problem && problemId,
+                unavailable && unavailableId,
+                submissionHint && submissionId,
+                hintId
+              ]
                 .filter(Boolean)
                 .join(" ")}
               invalid={problem !== null}
@@ -848,6 +856,11 @@ export function Composer({
         >
           <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
           {unavailable}
+        </p>
+      )}
+      {submissionHint && (
+        <p id={submissionId} className="text-ax-text-secondary px-1 text-sm">
+          {submissionHint}
         </p>
       )}
       <span id={hintId} className="sr-only">

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as chunkRecovery from "@/lib/chunk-recovery";
 import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
+import * as editorApi from "./editor/editor-api";
+import { makeFlow } from "./flow-fixtures";
 import type { FlowDiagram } from "./flow-diagram";
 import { FlowDiagramButton, SketchOutline } from "./flow-diagram-dialog";
 import { flowSketch } from "./flow-sketch";
@@ -122,6 +124,37 @@ describe("flow diagrams", () => {
     const dialog = await screen.findByRole("dialog");
     expect(container.contains(dialog)).toBe(false);
     expect(await within(dialog).findByText(sketch.description)).toBeTruthy();
+  });
+
+  it("verifies a saved diagram on reconnect when prompts were ready offline", async () => {
+    const flow = makeFlow();
+    const check = Promise.withResolvers<typeof flow>();
+    const getFlow = vi.spyOn(editorApi, "getFlow").mockReturnValue(check.promise);
+    onlineManager.setOnline(false);
+    renderInApp(
+      <FlowDiagramButton
+        read={() => sketch}
+        names={() => new Map()}
+        loading={false}
+        verify={{ flowId: flow.id, revision: flow.draft_revision }}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("flows_diagram_show") }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(t("offline_banner_title"))).toBeTruthy();
+    expect(dialog.queryByText(t("flows_diagram_loading"))).toBeNull();
+    expect(dialog.queryByText(sketch.description)).toBeNull();
+    expect(getFlow).not.toHaveBeenCalled();
+
+    act(() => onlineManager.setOnline(true));
+    expect(await dialog.findByText(t("flows_diagram_loading"))).toBeTruthy();
+    expect(getFlow).toHaveBeenCalledOnce();
+    expect(dialog.queryByText(sketch.description)).toBeNull();
+    expect(dialog.queryByRole("heading", { name: sketch.title })).toBeNull();
+
+    await act(async () => check.resolve(flow));
+    expect(await dialog.findByText(sketch.description)).toBeTruthy();
+    expect(dialog.getByRole("heading", { name: sketch.title })).toBeTruthy();
   });
 
   it("drops the previous diagram while the open dialog refreshes and shows the recovered revision", async () => {

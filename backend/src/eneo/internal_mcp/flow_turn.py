@@ -36,6 +36,7 @@ class FlowTurn:
     def __init__(self) -> None:
         self._revisions: dict[str, int | None] = {}
         self._next_pages: dict[str, tuple[int, int]] = {}
+        self._final_pages: dict[str, tuple[int, int, str]] = {}
         self._missing_step = False
         self._unidentified_read = False
         self._removed: set[str] = set()
@@ -124,15 +125,28 @@ class FlowTurn:
         # continuation against the run and draft. Here we also require no gaps.
         offset = facts.get("offset")
         next_offset = facts.get("next_offset")
-        # A repeated page must not consume the next expected offset.
-        if offset != 0 and self._next_pages.get(run) != (revision, offset):
+        # Only a successful replay of the same terminal page can reverify a
+        # completed summary. The continuation is in the request, not the facts.
+        previous = self._final_pages.pop(run, None)
+        continuation = arguments.get("continuation")
+        final = next_offset is None and "next_offset" in facts
+        if type(offset) is not int or offset != arguments.get("offset", 0):
+            return
+        # A repeated intermediate page must not consume the next expected offset.
+        if (
+            offset != 0
+            and self._next_pages.get(run) != (revision, offset)
+            and not (final and previous == (revision, offset, continuation))
+        ):
             return
         if type(next_offset) is int:
             self._next_pages[run] = (revision, next_offset)
         else:
             self._next_pages.pop(run, None)
-            if next_offset is None and "next_offset" in facts:
+            if final:
                 self._revisions[run] = revision
+                if offset and isinstance(continuation, str) and continuation:
+                    self._final_pages[run] = (revision, offset, continuation)
 
     def _draft_refusal(self, tool: str, arguments: dict[str, Any]) -> str | None:
         if tool not in EDIT_MODE_TOOLS:

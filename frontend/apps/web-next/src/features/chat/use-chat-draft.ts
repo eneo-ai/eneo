@@ -43,19 +43,29 @@ function pruneOtherOwners(owner: string) {
   }
 }
 
-function read(owner: string, scope: string): string {
+type Draft = { value: string; askOnly: boolean };
+
+// Keep the permission with the text, including through a reload. Never
+// interpret user input as metadata or persist files, tool calls or a retry.
+function read(owner: string, scope: string): Draft {
   try {
     pruneOtherOwners(owner);
-    return sessionStorage.getItem(keyOf(owner, scope)) ?? "";
+    const question = sessionStorage.getItem(keyOf(owner, "ask:" + scope));
+    if (question !== null) return { value: question, askOnly: true };
+    return { value: sessionStorage.getItem(keyOf(owner, scope)) ?? "", askOnly: false };
   } catch {
-    return "";
+    return { value: "", askOnly: false };
   }
 }
 
-function write(owner: string, scope: string, value: string) {
+function write(owner: string, scope: string, { value, askOnly }: Draft) {
   try {
-    if (value.trim()) sessionStorage.setItem(keyOf(owner, scope), value);
-    else sessionStorage.removeItem(keyOf(owner, scope));
+    const message = keyOf(owner, scope);
+    const question = keyOf(owner, "ask:" + scope);
+    sessionStorage.removeItem(askOnly ? message : question);
+    const key = askOnly ? question : message;
+    if (value.trim()) sessionStorage.setItem(key, value);
+    else sessionStorage.removeItem(key);
   } catch {
     // Storage blocked or full: the draft just lives in memory, as before.
   }
@@ -73,23 +83,24 @@ function write(owner: string, scope: string, value: string) {
  * Files are not kept: they are uploaded, not typed.
  */
 export function useChatDraft(owner: string, scope: string) {
-  const [value, setValue] = useState(() => read(owner, scope));
-  const latest = useRef({ owner, scope, value });
+  const [draft, setDraft] = useState(() => read(owner, scope));
+  const latest = useRef({ owner, scope, draft });
   // Written once typing pauses, and when the page goes away or into the background.
   useEffect(() => {
     // This mounted conversation acquired its session id; a different conversation remounts it.
-    if (latest.current.scope !== scope) write(latest.current.owner, latest.current.scope, "");
-    latest.current = { owner, scope, value };
+    if (latest.current.scope !== scope)
+      write(latest.current.owner, latest.current.scope, { value: "", askOnly: false });
+    latest.current = { owner, scope, draft };
     // Sending must clear the old draft before session metadata changes its key.
-    if (!value.trim()) {
-      write(owner, scope, value);
+    if (!draft.value.trim()) {
+      write(owner, scope, draft);
       return;
     }
-    const id = setTimeout(() => write(owner, scope, value), WRITE_DELAY_MS);
+    const id = setTimeout(() => write(owner, scope, draft), WRITE_DELAY_MS);
     return () => clearTimeout(id);
-  }, [owner, scope, value]);
+  }, [owner, scope, draft]);
   useEffect(() => {
-    const flush = () => write(latest.current.owner, latest.current.scope, latest.current.value);
+    const flush = () => write(latest.current.owner, latest.current.scope, latest.current.draft);
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush();
     };
@@ -102,6 +113,14 @@ export function useChatDraft(owner: string, scope: string) {
     };
   }, []);
 
-  const set = useCallback((next: SetStateAction<string>) => setValue(next), []);
-  return [value, set] as const;
+  const set = useCallback((next: SetStateAction<string>) => {
+    setDraft((current) => {
+      const value = typeof next === "function" ? next(current.value) : next;
+      return value === current.value ? current : { value, askOnly: false };
+    });
+  }, []);
+  const restore = useCallback((value: string, askOnly: boolean) => {
+    setDraft((current) => (current.value.trim() ? current : { value, askOnly }));
+  }, []);
+  return [draft.value, set, { askOnly: draft.askOnly, restore }] as const;
 }
