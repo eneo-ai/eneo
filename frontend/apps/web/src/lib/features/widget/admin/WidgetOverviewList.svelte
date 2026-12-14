@@ -101,6 +101,12 @@
     </div>
   {/if}
 
+  {#if items.some((item) => item.status === "draft" || item.status === "paused")}
+    <p id="widget-overview-specialists" class="text-secondary text-sm">
+      {m.widget_admin_visitor_access_specialists()}
+    </p>
+  {/if}
+
   {#if overview.items.length === 0}
     <p class="text-secondary text-sm">{m.widget_admin_overview_empty()}</p>
   {:else}
@@ -265,7 +271,9 @@
                         variant="outline"
                         size="sm"
                         disabled={busyId === item.id || reason !== ""}
-                        aria-describedby={reason ? `widget-overview-blocked-${item.id}` : undefined}
+                        aria-describedby={reason
+                          ? `widget-overview-blocked-${item.id}`
+                          : "widget-overview-specialists"}
                         onclick={() => run(item, "activate")}
                       >
                         <Play aria-hidden="true" data-icon="inline-start" />

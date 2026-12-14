@@ -140,7 +140,7 @@
   );
   const externalToolsNote = $derived(
     isAdmin && blockers.length === 0 && (widget.status === "draft" || widget.status === "paused")
-      ? m.widget_admin_external_tools_note()
+      ? `${m.widget_admin_visitor_access_specialists()} ${m.widget_admin_external_tools_note()}`
       : null
   );
   const activateReasonId = $derived(
