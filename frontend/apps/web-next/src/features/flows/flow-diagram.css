@@ -4,6 +4,9 @@
   --xy-background-color: var(--color-background-muted);
   --xy-attribution-background-color: var(--color-background-surface);
 }
+.flow-map .flow-map-scroll .react-flow__pane {
+  touch-action: pan-y pinch-zoom;
+}
 .flow-map .react-flow__attribution a {
   color: var(--color-text-secondary);
   display: inline-flex;
@@ -76,7 +79,45 @@
 .flow-map-box:not([data-kind="step"]) {
   justify-content: center;
   font-size: 14px;
-  border-radius: var(--radius-full);
+}
+.flow-map-box[data-row] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  font-size: 15px;
+  line-height: 18px;
+  padding-inline: 10px;
+  gap: 8px;
+}
+.flow-map-box[data-row] .flow-map-number {
+  min-width: 28px;
+  height: 28px;
+  font-size: 16px;
+}
+.flow-map-box[data-overview] {
+  flex-direction: column;
+  justify-content: center;
+  font-size: 18px;
+  line-height: 22px;
+  padding-inline: 8px;
+  text-align: center;
+  gap: 8px;
+}
+.flow-map-box[data-overview] strong {
+  -webkit-line-clamp: 3;
+}
+.flow-map-box[data-overview] .flow-map-format {
+  flex-direction: column;
+  font-size: 15px;
+  gap: 2px;
+}
+.flow-map-box[data-overview] .flow-map-format > div {
+  justify-content: space-between;
+}
+.flow-map-box[data-overview] .flow-map-format dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .flow-map-box svg {
   flex: none;
@@ -95,6 +136,7 @@
   border-color: var(--color-text-accent);
 }
 .flow-map-box[data-active="true"] {
+  scroll-margin-block: 0.75rem;
   outline: 3px solid var(--color-text-accent);
   outline-offset: 3px;
 }

@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
 import { DiagramDownload } from "./flow-diagram-download";
-import { diagramLayout } from "./flow-diagram-layout";
 import { proposalDiagram } from "./flow-sketch";
 
 const t = testTranslator("sv");
@@ -35,9 +34,7 @@ it("prints the whole list with an excerpt without copying any free text", async 
     nodes: diagram.nodes.slice(0, 2),
     edges: diagram.edges.slice(0, 1)
   };
-  renderInApp(
-    <DiagramDownload diagram={diagram} image={image} geometry={diagramLayout(image)} proposal />
-  );
+  renderInApp(<DiagramDownload diagram={diagram} image={image} direction="TB" proposal />);
   const open = vi.spyOn(window, "open");
   const print = async () => {
     const doc = document.implementation.createHTMLDocument();

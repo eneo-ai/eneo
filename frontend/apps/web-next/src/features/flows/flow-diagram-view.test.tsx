@@ -15,7 +15,7 @@ const { fitView, zoomIn, zoomOut } = vi.hoisted(() => ({
   zoomIn: vi.fn(),
   zoomOut: vi.fn()
 }));
-vi.mock("./flow-diagram-canvas", async () => {
+vi.mock("./flow-diagram-canvas", async (importOriginal) => {
   const { useLayoutEffect } = await import("react");
   return {
     DiagramCanvas({ camera, start }: { camera: { current: unknown }; start?: string }) {
@@ -24,6 +24,7 @@ vi.mock("./flow-diagram-canvas", async () => {
       }, [camera]);
       return <div data-testid="canvas" data-start={start} />;
     },
+    frameDiagram: (await importOriginal<typeof import("./flow-diagram-canvas")>()).frameDiagram,
     useDiagramFit: () => ({})
   };
 });
@@ -69,6 +70,54 @@ it("follows a direct dependency in either direction and keeps focus in the new d
   follow("Steg 2 · Granska");
   follow("Steg 1 · Läs ansökan");
   follow("Det som skickas in");
+});
+
+it("returns from the overview to the same step without changing the export scope", async () => {
+  setViewport("phone");
+  const t = testTranslator("sv");
+  const { diagram } = flowSketch(
+    "```flow\n1. Läs <- 0\n2. Kontrollera <- 1\n3. Slå upp <- 1\n4. Bearbeta <- 1,2\n5. Bedöm <- 1,2,3,4\n6. Beräkna <- 3\n7. Skriv svar <- 5,6\n8. Avsluta <- 5,7\n```",
+    t
+  )!;
+  renderInApp(<DiagramView diagram={diagram} />);
+  const step = "Steg 5 · Bedöm";
+  const details = () => within(screen.getByRole("region", { name: t("flows_diagram_selected") }));
+  fireEvent.click(details().getByRole("button", { name: step }));
+  expect(details().getAllByRole("button")).toHaveLength(6);
+  fireEvent.click(screen.getByRole("button", { name: t("flows_diagram_all_steps") }));
+  expect(await screen.findByText("Bedöm")).toBeTruthy();
+  fireEvent.click(await screen.findByText(t("flows_diagram_show_all")));
+  expect(screen.getByTestId("canvas").dataset.start).toBeUndefined();
+  const back = screen.getByRole("button", { name: t("flows_diagram_connections") });
+  back.focus();
+  fireEvent.click(back);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: t("flows_diagram_all_steps") })
+  );
+  expect(details().getByText(step)).toBeTruthy();
+  expect(details().getAllByRole("button")).toHaveLength(6);
+  fireEvent.click(screen.getByRole("button", { name: t("flows_diagram_export") }));
+  expect(await screen.findByText(t("flows_diagram_download"))).toBeTruthy();
+});
+
+it("distinguishes steps with the same name and input in the step list", async () => {
+  setViewport("phone");
+  const t = testTranslator("sv");
+  const steps = Array.from({ length: 8 }, (_, i) =>
+    makeStep(i + 1, { input_source: "flow_input" })
+  );
+  const prompts = new Map(steps.map((step) => [step.assistant_id, ""]));
+  const names = new Map([
+    ["s1", "Kontrollera"],
+    ["s2", "Kontrollera"]
+  ]);
+  renderInApp(<DiagramView diagram={flowDiagram(steps, prompts, t, 1)!} names={names} />);
+  fireEvent.click(screen.getByRole("button", { name: t("flows_diagram_all_steps") }));
+  const menu = within(await screen.findByRole("dialog"));
+  expect(menu.getByText("Steg 1 · Kontrollera")).toBeTruthy();
+  fireEvent.click(menu.getByText("Steg 2 · Kontrollera"));
+  const details = within(screen.getByRole("region", { name: t("flows_diagram_selected") }));
+  expect(details.getByText("Steg 2 · Kontrollera")).toBeTruthy();
 });
 
 it("keeps focus on play and stop across the phone breakpoint", () => {

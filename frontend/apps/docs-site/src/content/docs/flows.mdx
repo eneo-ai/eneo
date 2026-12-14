@@ -956,9 +956,10 @@ the run actually started before requesting another one.
 
 **Check the configured flow.** In the new web app, editors can select
 **Show diagram** (**Visa diagram**) beside the steps. Numbers show
-execution order. Arrows show what each step reads. Choose **Follow a step**
-(**Följ ett steg**) or select a box to trace its sources and see which
-steps use its result. The diagram describes the revision shown in the
+execution order. Arrows show what each step reads. Select a box to trace
+its sources and see which steps use its result. In a short flow you can
+also choose **Follow a step** (**Följ ett steg**).
+The diagram describes the revision shown in the
 editor. It does not show what happened in a run. Use the step list for
 details or if a diagram is unavailable.
 
@@ -968,7 +969,7 @@ Step 4 runs after step 3, but it does not read the Word document.
 ![Configured flow in which step 2 supplies both the Word and PDF steps for delivery.](/images/flows/configured-flow.png)
 
 Select a step to see its connections and known input and output formats.
-Choose **Detailed** (**Detaljerad**) to see these on all steps. A sketch
+Choose **Detailed** (**Detaljerad**) to see more information in the boxes. A sketch
 shows proposed connections without confirmed formats. In a configured
 flow, check the selected step for processing, review and connected resources.
 HTTP and MCP labels show which connections are configured. The counts
@@ -979,13 +980,21 @@ On a phone the diagram reads from top to bottom in
 portrait and from left to right in landscape. You can change direction,
 pan, zoom and fit the view to the diagram.
 
-Select a step and choose **Animate** (**Animera**) to follow its incoming
-and outgoing arrows. A long diagram opens at the first step. For a full
-diagram, choose **Simple** (**Enkel**) if available, then **Fit diagram to view**
-(**Visa hela diagrammet**) to clear the selection. Choose **Animate** to follow all the arrows.
-**Stop** (**Stoppa**) ends the animation. These controls are
-hidden when reduced motion is enabled. Playing the animation never
-runs the flow.
+Longer flows open at the first step. Choose **All steps** (**Alla steg**)
+to find a step by name and see what it reads. On a phone in portrait,
+sources sit above the selected step and recipients below it. The picture
+shows up to six connections. The lists below it include every connection
+for that step.
+
+Choose **Show full flow** (**Visa hela flödet**) to see the overview. On a
+phone, look under **All steps**. Zoom in to read names or choose **Back to
+step** (**Tillbaka till steget**) to return to the same step. Selecting a
+different box opens that step and its connections.
+
+Choose **Animate** (**Animera**) to follow the arrows into and out of a step,
+or play all the arrows in the overview. **Stop** (**Stoppa**) ends the
+animation. These controls are hidden when reduced motion is enabled.
+Playing the animation never runs the flow.
 
 For a densely connected flow, the picture shows up to two incoming
 and two outgoing connections for the selected step. The lists below the picture show
