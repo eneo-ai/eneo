@@ -37,6 +37,9 @@ const api = vi.hoisted(() => ({
       path: string,
       init: { params: { path: { assistant_id: string }; query?: { runs?: number } } }
     ) => {
+      if (path === "/api/v1/flows/{id}/") {
+        return { data: makeFlow({ draft_revision: prompts.revision }), response: new Response() };
+      }
       if (path === "/api/v1/flows/{id}/suggestions/") {
         const runs = init.params.query?.runs;
         return {

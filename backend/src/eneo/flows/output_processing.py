@@ -962,10 +962,13 @@ def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
             return False
         branch = cast(dict[str, object], item)
         types = _declared_root_types(branch)
-        if not types or (constraints | {"anyOf", "oneOf"}).intersection(branch):
+        if not types:
             return False
-        if "object" in types:
-            objects.append(branch)
+        if "object" not in types:
+            continue
+        if (constraints | {"anyOf", "oneOf"}).intersection(branch):
+            return False
+        objects.append(branch)
     if "anyOf" in schema or len(objects) < 2:
         return bool(objects)
     if schema.get("$schema", _SCHEMA_DIALECT) != _SCHEMA_DIALECT:

@@ -631,14 +631,13 @@ function ConversationView({
         const { question, fromOpenCard } = pending;
         if (streamStartedRef.current) {
           // Keep the accepted turn and its server-owned files in history.
-          // Return a context rejection to the field that sent it.
-          if (question.cardAnswer && !fromOpenCard) return;
+          // A context rejection needs an editable answer even on a retry from the log.
           if (described.context && question.cardAnswer) {
             setRejectedCard(question);
             setAnswerDraft(question.cardAnswer.draft);
           } else if (described.context) {
             setInput((current) => (current.trim() ? current : question.text));
-          } else if (question.cardAnswer) {
+          } else if (fromOpenCard) {
             // The server accepted this answer. Retry it from the log only.
             setRejectedCard(undefined);
           }
@@ -1116,7 +1115,7 @@ function ConversationView({
     };
     pendingSendRef.current = {
       question,
-      // Retrying an accepted answer from history must not reopen that card.
+      // Ordinary interruptions only affect a card that was open at submission.
       fromOpenCard: fromCard && sameQuestion(draft.card, openQuestion),
       attachments: attachments.detach(new Set(files.map((file) => file.id)))
     };

@@ -242,8 +242,10 @@ export function securityClassificationsQueryOptions() {
   });
 }
 
-export function getFlow(flowId: string): Promise<FlowPublic> {
-  return unwrapFlow(browserApi.GET("/api/v1/flows/{id}/", { params: { path: { id: flowId } } }));
+export function getFlow(flowId: string, signal?: AbortSignal): Promise<FlowPublic> {
+  return unwrapFlow(
+    browserApi.GET("/api/v1/flows/{id}/", { params: { path: { id: flowId } }, signal })
+  );
 }
 
 /** One editor change: sparse step edits, new steps, the order and the step assistants. */

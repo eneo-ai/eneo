@@ -121,8 +121,7 @@ describe("flow diagrams", () => {
     const props = {
       read,
       names: () => new Map([["s1", "Första namnet"]]),
-      loading: false,
-      failed: false
+      loading: false
     };
     const { rerender } = renderInApp(<FlowDiagramButton {...props} />);
     expect(read).not.toHaveBeenCalled();
@@ -154,8 +153,9 @@ describe("flow diagrams", () => {
     expect(dialog.queryByText("Första namnet")).toBeNull();
     expect(dialog.queryByText("Revision 1")).toBeNull();
 
-    rerender(<FlowDiagramButton {...props} failed />);
-    expect(dialog.getByText(t("flows_diagram_error"))).toBeTruthy();
+    const failure = <p>{t("flow_step_editor_reload_failed")}</p>;
+    rerender(<FlowDiagramButton {...props} failure={failure} />);
+    expect(dialog.getByText(t("flow_step_editor_reload_failed"))).toBeTruthy();
     expect(dialog.queryByText("Första namnet")).toBeNull();
 
     read.mockReturnValue(null);
