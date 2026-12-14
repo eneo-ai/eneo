@@ -2,6 +2,22 @@ import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 /**
+ * The heading row of a titled card, on every page: tinted from 768 px, so a
+ * card is easy to find on the white page. A phone's cards keep a plain heading.
+ * `SettingsGroup` has it; a card built by hand adds it to its heading row,
+ * which must be the card's first child (it takes the card's top corners).
+ */
+export const CARD_HEADING_TINT = "wide:bg-ax-muted wide:rounded-t-[inherit]";
+
+/**
+ * For a neutral fill on that row (`bg-secondary`, `bg-muted`, `bg-ax-muted`: a
+ * count pill, an icon tile). Those are the tint's own colour, so on the tint the
+ * fill takes the card's. It keeps its own where the heading is plain: on a
+ * phone, and on a page pushed from Konto below 1024 px.
+ */
+export const CARD_HEADING_FILL = "wide:bg-ax-card max-lg:[[data-pushed-section]_&]:bg-ax-muted";
+
+/**
  * The card's frame and inset give way to the page's gutter in an editor's
  * section on a phone (SectionedSettings' phone index, `phone:`), whose title is
  * the page's own: its bar holds only the back link and the save state. A page
@@ -10,13 +26,13 @@ import { cn } from "@/lib/utils";
  * technology and as where focus lands. A description or header actions stay,
  * above the rows.
  *
- * From 768 px a card's heading row is tinted in an editor
- * (`data-sectioned-settings`), so a section is easy to find on the white page.
+ * A pushed page's bare heading drops the tint as well. `in-[…]` adds no
+ * specificity and would lose to `wide:`, hence the descendant selector.
  */
 const IN_PHONE_SECTION = {
   card: "phone:in-[[data-editor-section]]:rounded-none phone:in-[[data-editor-section]]:border-0 phone:in-[[data-editor-section]]:bg-transparent max-lg:in-[[data-pushed-section]]:rounded-none max-lg:in-[[data-pushed-section]]:border-0 max-lg:in-[[data-pushed-section]]:bg-transparent",
   header:
-    "wide:in-[[data-sectioned-settings]]:bg-ax-muted wide:in-[[data-sectioned-settings]]:rounded-t-[inherit] phone:in-[[data-editor-section]]:border-b-0 phone:in-[[data-editor-section]]:p-0 phone:in-[[data-editor-section]]:pb-4 max-lg:in-[[data-pushed-section]]:border-b-0 max-lg:in-[[data-pushed-section]]:p-0 max-lg:in-[[data-pushed-section]]:has-[p,[data-settings-group-end]]:pb-4",
+    "phone:in-[[data-editor-section]]:border-b-0 phone:in-[[data-editor-section]]:p-0 phone:in-[[data-editor-section]]:pb-4 max-lg:[[data-pushed-section]_&]:bg-transparent max-lg:in-[[data-pushed-section]]:border-b-0 max-lg:in-[[data-pushed-section]]:p-0 max-lg:in-[[data-pushed-section]]:has-[p,[data-settings-group-end]]:pb-4",
   title:
     "phone:in-[[data-editor-section]]:text-2xl phone:in-[[data-editor-section]]:leading-tight max-lg:in-[[data-pushed-section]]:sr-only",
   body: "phone:in-[[data-editor-section]]:p-0 max-lg:in-[[data-pushed-section]]:p-0"
@@ -49,7 +65,7 @@ export function SettingsGroup({
       data-tour={tour}
       className={cn("bg-card scroll-mt-32 rounded-xl border", IN_PHONE_SECTION.card)}
     >
-      <div className={cn("border-b px-5 py-4", IN_PHONE_SECTION.header)}>
+      <div className={cn("border-b px-5 py-4", CARD_HEADING_TINT, IN_PHONE_SECTION.header)}>
         {/* A lone title sits on its action's centre line (a 44 px touch button would leave
             it 10 px high); beside a title and a description the action stays at the top. */}
         <div

@@ -511,7 +511,9 @@ extraction-limit error; the backend and the workers keep running.
 - **"exceeded the document resource limit"**: the extracted text is larger than
   `FILE_EXTRACTION_MAX_OUTPUT_BYTES` (default 10 MB), or the parser ran out of
   `FILE_EXTRACTION_CPU_SECONDS` or `FILE_EXTRACTION_MEMORY_BYTES`. Large
-  spreadsheets usually hit the output limit first.
+  spreadsheets usually hit the output limit first. A PDF that runs out of CPU
+  or memory is read once more from its text layer, without table detection,
+  and is rejected only if that reading fails too.
 - **"exceeded the extraction deadline"**: parsing took longer than
   `FILE_EXTRACTION_TIMEOUT_SECONDS`.
 
@@ -520,6 +522,12 @@ detection, which is slow (tens of milliseconds of CPU per page). Longer PDFs
 are read from their text layer instead: a 700-page report takes one to two
 seconds and well under 200 MB of memory, but tables come out as plain lines
 of text.
+
+Table detection costs CPU and memory per object on a page, not per page. A
+drawing or a plan can hold tens of thousands of lines and take ten seconds on
+its own. A page with more than `FILE_EXTRACTION_PDF_LAYOUT_MAX_PAGE_OBJECTS`
+objects (default 5,000) is therefore read from its text layer, while the other
+pages of the same PDF keep their table detection.
 
 To accept very long PDFs, for example 10,000 pages:
 

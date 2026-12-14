@@ -58,7 +58,8 @@
               "minimum": 0.0,
               "maximum": 2.0,
               "step": 0.01,
-              "options": null
+              "options": null,
+              "manual": false
             },
             "top_p": {
               "supported": false,
@@ -66,7 +67,8 @@
               "minimum": null,
               "maximum": null,
               "step": null,
-              "options": null
+              "options": null,
+              "manual": false
             },
             "reasoning_effort": {
               "supported": false,
@@ -74,7 +76,8 @@
               "minimum": null,
               "maximum": null,
               "step": null,
-              "options": null
+              "options": null,
+              "manual": false
             },
             "verbosity": {
               "supported": false,
@@ -82,7 +85,8 @@
               "minimum": null,
               "maximum": null,
               "step": null,
-              "options": null
+              "options": null,
+              "manual": false
             },
             "presence_penalty": {
               "supported": false,
@@ -90,7 +94,8 @@
               "minimum": null,
               "maximum": null,
               "step": null,
-              "options": null
+              "options": null,
+              "manual": false
             },
             "frequency_penalty": {
               "supported": false,
@@ -98,7 +103,8 @@
               "minimum": null,
               "maximum": null,
               "step": null,
-              "options": null
+              "options": null,
+              "manual": false
             },
             "top_k": {
               "supported": false,
@@ -106,7 +112,8 @@
               "minimum": null,
               "maximum": null,
               "step": null,
-              "options": null
+              "options": null,
+              "manual": false
             }
           }
         },
@@ -217,7 +224,8 @@
                   "minimum": 0.0,
                   "maximum": 2.0,
                   "step": 0.01,
-                  "options": null
+                  "options": null,
+                  "manual": false
                 },
                 "top_p": {
                   "supported": false,
@@ -225,7 +233,8 @@
                   "minimum": null,
                   "maximum": null,
                   "step": null,
-                  "options": null
+                  "options": null,
+                  "manual": false
                 },
                 "reasoning_effort": {
                   "supported": false,
@@ -233,7 +242,8 @@
                   "minimum": null,
                   "maximum": null,
                   "step": null,
-                  "options": null
+                  "options": null,
+                  "manual": false
                 },
                 "verbosity": {
                   "supported": false,
@@ -241,7 +251,8 @@
                   "minimum": null,
                   "maximum": null,
                   "step": null,
-                  "options": null
+                  "options": null,
+                  "manual": false
                 },
                 "presence_penalty": {
                   "supported": false,
@@ -249,7 +260,8 @@
                   "minimum": null,
                   "maximum": null,
                   "step": null,
-                  "options": null
+                  "options": null,
+                  "manual": false
                 },
                 "frequency_penalty": {
                   "supported": false,
@@ -257,7 +269,8 @@
                   "minimum": null,
                   "maximum": null,
                   "step": null,
-                  "options": null
+                  "options": null,
+                  "manual": false
                 },
                 "top_k": {
                   "supported": false,
@@ -265,7 +278,8 @@
                   "minimum": null,
                   "maximum": null,
                   "step": null,
-                  "options": null
+                  "options": null,
+                  "manual": false
                 }
               }
             },

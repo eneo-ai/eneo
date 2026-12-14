@@ -3,7 +3,7 @@ import type { EneoClient } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 
-export type TenantIntegration = Schema<"TenantIntegration">;
+type TenantIntegration = Schema<"TenantIntegration">;
 export type SharePointApp = Schema<"TenantSharePointAppPublic">;
 export type SharePointSubscription = Schema<"SharePointSubscriptionPublic">;
 

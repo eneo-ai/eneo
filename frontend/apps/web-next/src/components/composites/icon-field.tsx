@@ -1,5 +1,5 @@
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Button as ActionButton } from "@astryxdesign/core/Button";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { saveUrl } from "@/features/files/signed-file-url";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { ImagePlus, Trash2 } from "lucide-react";

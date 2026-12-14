@@ -114,6 +114,13 @@ export type SkillPreviewTarget = {
   revisionId: string;
 };
 
+/** The reviewed catalogue entry was replaced before its instructions could be read. */
+export class SkillPublicationChanged extends Error {
+  constructor(readonly latest: Schema<"PublishedSkillRevisionPublic">) {
+    super("The published Skill version changed.");
+  }
+}
+
 export async function getSkillPreviewForRevision(spaceId: string, target: SkillPreviewTarget) {
   if (target.source === "organization") {
     const published = await unwrap(
@@ -121,10 +128,14 @@ export async function getSkillPreviewForRevision(spaceId: string, target: SkillP
         params: { path: { skill_id: target.id } }
       })
     );
+    if (
+      published.id !== target.id ||
+      published.revision.skill_id !== target.id ||
+      published.execution_blocked
+    )
+      throw new Error("The requested Skill is unavailable.");
     if (published.revision.id !== target.revisionId)
-      throw new Error(
-        "The published Skill version changed. Refresh the catalogue before adding it."
-      );
+      throw new SkillPublicationChanged(published.revision);
     return {
       id: published.id,
       revisionId: published.revision.id,
@@ -139,6 +150,8 @@ export async function getSkillPreviewForRevision(spaceId: string, target: SkillP
       params: { path: { space_id: spaceId, skill_id: target.id, revision_id: target.revisionId } }
     })
   );
+  if (revision.id !== target.revisionId || revision.skill_id !== target.id)
+    throw new Error("The requested Skill version is unavailable.");
   return {
     id: target.id,
     revisionId: revision.id,
@@ -147,12 +160,4 @@ export async function getSkillPreviewForRevision(spaceId: string, target: SkillP
     description: revision.description,
     instructions: revision.instructions
   };
-}
-
-export async function getSkillPreview(spaceId: string, skill: SkillCandidate) {
-  return getSkillPreviewForRevision(spaceId, {
-    id: skill.id,
-    source: skill.source,
-    revisionId: candidateRevisionId(skill)
-  });
 }

@@ -1,11 +1,11 @@
 "use client";
 
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Pause, Play } from "lucide-react";
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import Link from "@/lib/link";
 import { browserApi } from "@/lib/api/browser";
 import { useLocale, useTranslations } from "use-intl";

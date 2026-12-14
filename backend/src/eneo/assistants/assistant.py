@@ -65,6 +65,7 @@ class AssistantSpecialist:
     name: str
     default_description: str | None
     user_description: str | None
+    available_in_chat: bool = False
 
     @property
     def description(self) -> str:

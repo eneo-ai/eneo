@@ -655,10 +655,10 @@ class Container(containers.DeclarativeContainer):
 
     # MCP assemblers
     mcp_server_assembler = providers.Factory(
-        MCPServerAssembler, encryption_service=encryption_service
+        MCPServerAssembler, encryption_service=encryption_service, user=user
     )
     mcp_server_settings_assembler = providers.Factory(
-        MCPServerSettingsAssembler, encryption_service=encryption_service
+        MCPServerSettingsAssembler, encryption_service=encryption_service, user=user
     )
     mcp_server_tool_assembler = providers.Factory(MCPServerToolAssembler)
 
@@ -1279,7 +1279,12 @@ class Container(containers.DeclarativeContainer):
         object_content=object_content_service,
     )
     prompt_service = providers.Factory(
-        PromptService, user=user, repo=prompt_repo, factory=prompt_factory
+        PromptService,
+        user=user,
+        repo=prompt_repo,
+        factory=prompt_factory,
+        space_repo=space_repo,
+        actor_manager=actor_manager,
     )
     prompt_library_service = providers.Factory(
         PromptLibraryService,
@@ -1336,6 +1341,8 @@ class Container(containers.DeclarativeContainer):
     session_service = providers.Factory(
         SessionService,
         user=user,
+        space_repo=space_repo,
+        actor_manager=actor_manager,
         question_repo=question_repo,
         session_repo=session_repo,
         file_service=file_service,

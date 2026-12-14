@@ -6,7 +6,9 @@ vi.mock("@/lib/api/browser", () => ({ browserApi: { GET: get } }));
 const ok = (data: unknown) =>
   Promise.resolve({ data, response: new Response("{}", { status: 200 }) });
 
-beforeEach(() => get.mockReset());
+beforeEach(() => {
+  get.mockReset();
+});
 
 describe("Skill binding catalogue", () => {
   it("finishes the approved catalogue before local Skills and keeps the search term", async () => {
@@ -78,8 +80,19 @@ describe("Skill binding catalogue", () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects instructions for another skill even if the request has completed", async () => {
+    get.mockResolvedValue(ok({ id: "requested", skill_id: "other" }));
+    await expect(
+      getSkillPreviewForRevision("space", {
+        id: "skill",
+        source: "space",
+        revisionId: "requested"
+      })
+    ).rejects.toThrow("unavailable");
+  });
+
   it("rejects a published version that changed after catalogue selection", async () => {
-    get.mockImplementation(() => ok({ id: "skill", revision: { id: "newer" } }));
+    get.mockImplementation(() => ok({ id: "skill", revision: { id: "newer", skill_id: "skill" } }));
     await expect(
       getSkillPreviewForRevision("space", {
         id: "skill",

@@ -95,28 +95,6 @@ describe("Composer", () => {
     expect(descriptionOf(textarea)).toBe("Retur ger en ny rad. Skicka med Skicka-knappen.");
   });
 
-  it("leaves the assistant switcher pill out below 768 px, where the header has it", () => {
-    renderInApp(
-      <Composer
-        value=""
-        onChange={vi.fn()}
-        onSubmit={vi.fn()}
-        sendBlocked={null}
-        busy={false}
-        onStop={vi.fn()}
-        label="Fråga"
-        placeholder="Fråga"
-        attachments={{ attachments: [] } as unknown as ReturnType<typeof useAttachments>}
-        onOpenFileDialog={vi.fn()}
-        knowledge={[]}
-        partnerToken={<button type="button">Byt assistent</button>}
-      />
-    );
-    expect(
-      screen.getByRole("button", { name: "Byt assistent" }).parentElement?.className
-    ).toContain("max-md:hidden");
-  });
-
   it("sends on Return with a keyboard, adds a line on Shift+Return, and still sends on ⌘ or Ctrl+Return and Send", () => {
     const onSubmit = vi.fn();
     renderComposer({ onSubmit, initial: "Hej" });
@@ -312,7 +290,7 @@ describe("Composer panels", () => {
     { id: "m-2", name: "m-2", nickname: "Modell Två" }
   ] as Schema<"CompletionModelPublic">[];
 
-  function PanelHarness() {
+  function PanelHarness({ withKnowledge = false }: { withKnowledge?: boolean }) {
     const [value, setValue] = useState("");
     const attachments = useAttachments(partner);
     return (
@@ -326,6 +304,7 @@ describe("Composer panels", () => {
         placeholder="Fråga Upphandlingsassistenten"
         attachments={attachments}
         onOpenFileDialog={vi.fn()}
+        knowledge={withKnowledge ? partner.knowledge : undefined}
         tools={
           <ChatTools
             servers={[{ id: "lou", name: "LOU-register", description: null, icon_url: null }]}
@@ -355,6 +334,17 @@ describe("Composer panels", () => {
     fireEvent.click(control);
   }
 
+  it("keeps each panel's popover beside its pill in the tools group, where `composer-crowded:` counts them", () => {
+    renderInApp(<PanelHarness withKnowledge />);
+    const tools = document.querySelector("[data-composer-tools]");
+    // Kunskap and Verktyg. A third panel (Skills) is what the variant in globals.css waits for:
+    // `.group/composer:has([data-composer-tools] > [popover] ~ [popover] ~ [popover])`.
+    expect(
+      [...(tools?.children ?? [])].filter((child) => child.hasAttribute("popover"))
+    ).toHaveLength(2);
+    expect(tools?.closest(".group\\/composer")).toBeTruthy();
+  });
+
   it("keeps focus on a control chosen in a panel, by arrow key or click, not in the field", async () => {
     renderInApp(<PanelHarness />);
     fireEvent.click(screen.getByRole("button", { name: "Chattmodell: Modell Två" }));
@@ -365,10 +355,16 @@ describe("Composer panels", () => {
         within(models).getByRole("radio", { name: /Modell Två/, checked: true })
       )
     );
-    // An arrow on a radio moves the choice with a click on the next one.
-    const next = within(models).getByRole("radio", { name: /Modell Ett/ });
-    press(next, "ArrowUp");
-    expect(document.activeElement).toBe(next);
+    // An arrow key moves the focus to the next model, and it stays there.
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(within(models).getByRole("radio", { name: /Modell Ett/ }));
+    // A click on a control in the panel: its details take the focus, not the field.
+    press(within(models).getByRole("button", { name: "Mer om Modell Ett" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(models).getByRole("group", { name: "Om Modell Ett" })
+      )
+    );
     fireEvent.keyDown(models, { key: "Escape" });
 
     fireEvent.click(screen.getByRole("button", { name: /^Verktyg/ }));

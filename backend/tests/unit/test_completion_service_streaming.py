@@ -436,6 +436,15 @@ class _FakeProxy:
     def set_document_template(self, reference) -> None:
         pass
 
+    def keep_document_text(self) -> None:
+        pass
+
+    def note_conversation_documents(self, file_ids) -> None:
+        pass
+
+    def note_assistant_attachments(self, file_ids) -> None:
+        pass
+
     async def prepare_tools_for_context(self) -> None:
         pass
 

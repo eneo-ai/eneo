@@ -41,7 +41,7 @@ export function autoAcceptToolsPreference(): boolean {
  * approval. Governance defaults apply first; the personal assistant remembers
  * the user's choices per tenant, user and assistant (mcp-preferences.ts).
  */
-export function useToolChoices(partner: ChatPartner) {
+export function useToolChoices(partner: ChatPartner, testDraftSpecialists = false) {
   const { tenant, user, can } = useAppContext();
   // A model without tool calling never receives any tool: the backend drops
   // MCP servers, capabilities and loopback tools alike. Every tool row then
@@ -164,7 +164,9 @@ export function useToolChoices(partner: ChatPartner) {
   return {
     /** False when the partner's model cannot call tools: every tool is unavailable. */
     modelSupportsTools,
-    hasSpecialists: modelSupportsTools && !!partner.hasSpecialists,
+    hasSpecialists:
+      modelSupportsTools &&
+      (testDraftSpecialists ? !!partner.hasConfiguredSpecialists : !!partner.specialists?.length),
     /** Capabilities offered in the composer. */
     capabilities,
     disabledCapabilities,

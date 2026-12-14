@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@a34d7861700e
+translationSource: guides/upgrade-notes.mdx@4add9874416c
 ---
 
 import { Callout } from "nextra/components";
@@ -10,6 +10,8 @@ import { Callout } from "nextra/components";
 Den här sidan är till för driftansvariga, administratörer och API-konsumenter som uppgraderar från 2.3 till nästa version. Gå igenom checklistan först och läs sedan tabellen för ditt område: "Inget" i kolumnen Gör kräver inget av dig, och en länkad ändring har ett detaljavsnitt längre ned.
 
 Den allmänna uppdateringsrutinen finns i [Uppgradera och återställ](/guides/deployment#uppgradera-och-återställ). Ändringarna i 2.3.0–2.3.2 finns i deras [versionsanteckningar](https://github.com/eneo-ai/eneo/releases); ändringar fram till 2.2 finns i [Uppgradera till 2.2.0](/guides/upgrade-2-2-0) och [Uppgradera till 1.7.0](/guides/upgrade-1-7-0).
+
+Stoppa applikationen och dess workers före återställning från en version med utkasttester för specialister. En äldre backend kan visa sparade tester som vanliga samtal. Sessionsmigreringen stoppar en nedgradering om utkasttester finns kvar. Återställ den matchande säkerhetskopian från före uppgraderingen, eller kontrollera att databasen saknar utkasttester, innan den äldre backenden startas.
 
 ## Gör detta före uppgraderingen [#before-you-upgrade]
 

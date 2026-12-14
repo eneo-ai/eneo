@@ -1,9 +1,9 @@
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { pixel, proportional, type TableColumn } from "@astryxdesign/core/Table";
 import { Check, Copy } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useMemo, useState } from "react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { Table } from "@/components/astryx/table";
 import { ClientTime } from "@/components/composites/client-time";
 import { StatusLabel } from "@/components/composites/status-label";

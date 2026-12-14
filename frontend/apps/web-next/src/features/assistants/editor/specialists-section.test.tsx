@@ -15,7 +15,7 @@ vi.mock("@/features/spaces/use-space", () => ({
     space: makeSpace({
       assistants: [
         { id: "parent", name: "Samordnaren" },
-        { id: "legal", name: "Juridik" }
+        { id: "legal", name: "Juridik", published: false }
       ]
     })
   })
@@ -28,15 +28,33 @@ const existing = [
   { id: "it", handle: "IT", default_description: "IT-policy", user_description: "Gamla rollen" }
 ];
 
+// The picker with nothing chosen: its name is its label and its placeholder.
+const emptyPicker = () =>
+  screen.getByRole("button", { name: "Specialister Välj en assistent att rådfråga" });
+
 async function choose(name: string) {
-  const picker = screen.getByRole("button", { name: "Specialister" });
+  const picker = emptyPicker();
   fireEvent.click(picker);
   const search = await screen.findByRole("combobox");
   await waitFor(() => expect(document.activeElement).toBe(search));
   expect(screen.queryByRole("option", { name: "Samordnaren" })).toBeNull();
   fireEvent.click(await screen.findByRole("option", { name }));
   await waitFor(() => expect(picker.getAttribute("aria-expanded")).toBe("false"));
+  expect(screen.getByRole("button", { name: `Specialister ${name}` })).toBe(picker);
 }
+
+it("warns before adding a draft as the only specialist", async () => {
+  renderInApp(
+    <SpecialistsSection
+      assistant={{ id: "parent", permissions: ["edit"], specialists: [] }}
+      supportsTools
+    />
+  );
+  expect(screen.queryByText(/Om alla kopplade specialister/)).toBeNull();
+  await choose("Juridik");
+  expect(screen.getByText(/Om alla kopplade specialister/)).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
 
 it("keeps existing assignments when adding a specialist and editing its routing description", async () => {
   const { container } = renderInApp(
@@ -107,7 +125,7 @@ it.each([
     fireEvent.click(other);
     expect(save).toHaveBeenCalledTimes(1);
     await act(async () => request.resolve({}));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Specialister" }));
+    expect(document.activeElement).toBe(emptyPicker());
   }
 );
 
@@ -119,5 +137,5 @@ it("shows a reader the configured specialists without editing controls", () => {
     />
   );
   expect(screen.getByText("Gamla rollen")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Specialister" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Specialister/ })).toBeNull();
 });

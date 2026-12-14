@@ -570,7 +570,7 @@ test(
     await expect(items.first()).toBeFocused();
     // The spaces arrive after the menu opens.
     await expect(page.getByRole("menuitem", { name: second })).toBeVisible();
-    // Each row in turn: Astryx's two list handlers would land on every second one.
+    // Each row in turn: one arrow key moves one row.
     for (const row of [1, 2]) {
       await page.keyboard.press("ArrowDown");
       await expect(items.nth(row)).toBeFocused();

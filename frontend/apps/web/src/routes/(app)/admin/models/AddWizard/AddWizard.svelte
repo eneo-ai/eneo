@@ -392,6 +392,9 @@
         max_output_tokens: model.maxOutputTokens,
         vision: model.vision ?? false,
         reasoning: model.reasoning ?? false,
+        ...(model.reasoningEffortOptions !== undefined
+          ? { reasoning_effort_options: model.reasoningEffortOptions }
+          : {}),
         supports_tool_calling: model.supportsToolCalling ?? false,
         hosting: model.hosting ?? "swe",
         is_active: true,

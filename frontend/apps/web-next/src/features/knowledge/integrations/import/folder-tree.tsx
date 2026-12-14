@@ -21,7 +21,8 @@ import { QueryStateBoundary } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { formatBytes } from "@/lib/format";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
-import { formatSourceMetadataValue } from "../../source-metadata";
+import type { ImportScenario } from "@/features/integrations/sharepoint-demo";
+import { HighlightedText, SourceMetadataList } from "../../source-metadata";
 import {
   sharepointSearchQueryOptions,
   sharepointTreeQueryOptions,
@@ -67,6 +68,7 @@ type Crumb = { folderId: string | null; path: string; name: string };
 /** Folder browsing stays local; search and property filters cover the whole library. */
 export function SharePointFolderTree({
   userIntegrationId,
+  scenario,
   spaceId,
   site,
   selectedKeys,
@@ -76,6 +78,7 @@ export function SharePointFolderTree({
   onDeselectMany
 }: {
   userIntegrationId: string;
+  scenario?: ImportScenario;
   spaceId: string;
   site: { key: string; name: string; type: string };
   selectedKeys: ReadonlySet<string>;
@@ -101,6 +104,7 @@ export function SharePointFolderTree({
   const debouncing = q !== debouncedQ;
   const current = stack.at(-1)!;
   const scope = {
+    scenario,
     userIntegrationId,
     spaceId,
     siteId: isOneDrive ? undefined : site.key,
@@ -269,10 +273,11 @@ export function SharePointFolderTree({
                   </p>
                 )}
                 <ul aria-label={searching ? t("sharepoint_search_results_label") : site.name}>
-                  {data.items.map((item) => {
+                  {data.items.map((item, index) => {
                     const selectable = toSelectable(item);
                     if (!selectable) return null;
                     const key = buildSelectionKey(selectable);
+                    const checkboxId = `${searchHelpId}-item-${index}`;
                     const byParent = covered(selectable);
                     return (
                       <li
@@ -298,37 +303,45 @@ export function SharePointFolderTree({
                             <span aria-hidden className="size-6 shrink-0 pointer-coarse:size-11" />
                           ))}
                         <div className="min-w-0 flex-1 break-words">
-                          <CheckboxInput
-                            label={item.name}
-                            labelIcon={
-                              item.type === "folder" ? (
-                                <Folder aria-hidden />
-                              ) : (
-                                <FileIcon name={item.name} />
-                              )
-                            }
-                            value={selectedKeys.has(key) || byParent}
-                            isDisabled={byParent}
-                            disabledMessage={
-                              byParent ? t("sharepoint_selected_by_parent") : undefined
-                            }
-                            onChange={() => onToggleSelect(selectable)}
-                            description={searching ? item.path : undefined}
-                          />
-                          {searching &&
-                            (item.source_metadata ?? []).map((entry) => (
-                              <p
-                                key={entry.name}
-                                className="text-ax-text-secondary mt-1 text-xs break-words"
+                          <div className="flex items-center gap-2">
+                            <CheckboxInput
+                              id={checkboxId}
+                              isLabelHidden={!!q}
+                              label={item.name}
+                              labelIcon={
+                                item.type === "folder" ? (
+                                  <Folder aria-hidden />
+                                ) : (
+                                  <FileIcon name={item.name} />
+                                )
+                              }
+                              value={selectedKeys.has(key) || byParent}
+                              isDisabled={byParent}
+                              disabledMessage={
+                                byParent ? t("sharepoint_selected_by_parent") : undefined
+                              }
+                              onChange={() => onToggleSelect(selectable)}
+                            />
+                            {q && (
+                              <label
+                                aria-hidden="true"
+                                htmlFor={checkboxId}
+                                className="min-w-0 cursor-pointer text-sm wrap-anywhere"
                               >
-                                {entry.label}:{" "}
-                                {formatSourceMetadataValue(entry, {
-                                  locale,
-                                  yes: t("yes"),
-                                  no: t("no")
-                                })}
-                              </p>
-                            ))}
+                                <HighlightedText text={item.name} query={q} />
+                              </label>
+                            )}
+                          </div>
+                          {searching && (
+                            <p className="text-ax-text-secondary text-xs wrap-anywhere">
+                              {item.path}
+                            </p>
+                          )}
+                          <SourceMetadataList
+                            entries={item.source_metadata ?? []}
+                            inline
+                            highlight={q}
+                          />
                         </div>
                         {item.type === "file" && item.size != null && (
                           <span className="text-ax-text-secondary shrink-0 text-xs tabular-nums">

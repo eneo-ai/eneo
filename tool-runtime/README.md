@@ -158,12 +158,18 @@ reads fails the build.
 The MCP Apps client/core peers are pinned together as development dependencies
 so view builds use the fixed MCP client. When a parent's range already admits
 a security-fixed release, `bun.lock` holds it; an exact `package.json`
-resolution would also hold back the releases after it. The one resolution is
-UUID: ExcelJS asks for `uuid ^8.3.0`, and the first release that fixes the
-buffer checks in other UUID methods is 11.1.1. ExcelJS uses only UUID's
-CommonJS `v4()` API, which 11.1.1 retains. `tests/resolutions.test.ts` fails
-once every range in `bun.lock` admits a resolution's version; remove the
-resolution then.
+resolution would also hold back the releases after it. Two resolutions lift
+versions ExcelJS's ranges exclude. UUID: ExcelJS asks for `uuid ^8.3.0`, and
+the first release that fixes the buffer checks in other UUID methods is 11.1.1.
+ExcelJS uses only UUID's CommonJS `v4()` API, which 11.1.1 retains. unzipper:
+ExcelJS asks for `unzipper ^0.10.11`, and GHSA-2756-j7rr-9464 (an archive entry
+extracted into a sibling of the target directory) covers every release up to
+0.12.3. The advisory names 0.12.4 as fixed, but the corrected path check is in
+0.12.5, so that is the version held. ExcelJS calls unzipper only as
+`Parse({ forceStream: true })` in its streaming workbook reader, which 0.12.5
+retains and the runtime does not use; nothing here calls `Extract`.
+`tests/resolutions.test.ts` fails once every range in `bun.lock` admits a
+resolution's version; remove the resolution then.
 
 `bun audit` still reports GHSA-vfj7-8cjw-p6xm for `braces` 3.0.3, which has no
 published fixed release. Here it is a development-only dependency of

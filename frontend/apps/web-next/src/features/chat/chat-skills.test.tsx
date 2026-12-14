@@ -8,6 +8,8 @@ import sv from "@/lib/i18n/messages/sv.json";
 import { expectNameToHoldVisibleText, expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
 import { reportResize, setViewport } from "@/test/setup-dom";
+import { markCreatedChatSkill } from "@/features/spaces/just-created";
+import { setRoute } from "@/test/navigation";
 import { ChatSkills } from "./chat-skills";
 import { awaitPartnerUpdates, hasPendingPartnerUpdates } from "./partner-updates";
 
@@ -15,6 +17,7 @@ type Configuration = Schema<"AssistantSkillConfigurationPublic">;
 type Summary = Schema<"AssistantSkillBindingSummary">;
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({
@@ -218,7 +221,7 @@ describe("ChatSkills", () => {
       "/spaces/personal/skills"
     );
     expect(within(popover).getByRole("link", { name: "Skapa skill" }).getAttribute("href")).toBe(
-      "/spaces/personal/skills/new"
+      "/spaces/personal/skills/new?from=chat"
     );
     await expectNoAxeViolations(popover);
   });
@@ -402,6 +405,34 @@ describe("ChatSkills", () => {
       within(popover).getByRole("radiogroup", { name: "Läge för Mina svarspreferenser" })
     ).toBeTruthy();
     await expectNoAxeViolations(popover);
+  });
+
+  it("returns to the same personal conversation with the created skill ready to choose", async () => {
+    setRoute("/spaces/personal/chat?session_id=conversation-1&tab=chat");
+    renderSkills();
+    const panel = await openSkills();
+    expect(within(panel).getByRole("link", { name: "Skapa skill" }).getAttribute("href")).toBe(
+      "/spaces/personal/skills/new?from=chat&session_id=conversation-1"
+    );
+    fireEvent.click(within(panel).getByRole("link", { name: "Skapa skill" }));
+    expect(window.history.state.skillCreationFromChat).toBe(true);
+    cleanup();
+    setRoute("/spaces/personal/chat?session_id=conversation-1");
+    markCreatedChatSkill({
+      spaceId: "personal-space",
+      sessionId: "conversation-1",
+      name: "Mötesanteckningar"
+    });
+    renderSkills();
+    const chooser = within(await screen.findByRole("dialog", { name: "Skills" }));
+    const group = await chooser.findByRole("radiogroup", { name: "Läge för Mötesanteckningar" });
+    expect(within(group).getByRole("radio", { name: "Av", checked: true })).toBeTruthy();
+    expect(chooser.queryByText("Mina svarspreferenser")).toBeNull();
+    expect(api.POST).not.toHaveBeenCalled();
+    cleanup();
+    renderSkills();
+    await screen.findByRole("button", { name: /Skills/ });
+    expect(screen.queryByRole("dialog", { name: "Skills" })).toBeNull();
   });
 
   it("offers to create a skill when the person has none", async () => {
@@ -645,6 +676,12 @@ describe("ChatSkills", () => {
     fireEvent.click(trigger);
     let popover = await screen.findByRole("dialog", { name: "Verktyg och Skills" });
     fireEvent.click(within(popover).getByRole("tab", { name: "Skills" }));
+    // Focus lands on the tabs a moment after the panel opens, and Astryx shows
+    // its arrow-key hint with it. The hint is a layer of its own: the first
+    // Escape closes the hint, the next one the panel.
+    await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("tab"));
+    fireEvent.keyDown(popover, { key: "Escape" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     fireEvent.keyDown(popover, { key: "Escape" });
     await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
 

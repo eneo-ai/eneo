@@ -1,10 +1,10 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { pixel, proportional, type TableColumn } from "@astryxdesign/core/Table";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { Table } from "@/components/astryx/table";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +16,6 @@ import { ClientTime } from "@/components/composites/client-time";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { EmptyState } from "@/components/composites/empty-state";
 import { QueryStateBoundary } from "@/components/composites/query-state";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
@@ -211,10 +210,6 @@ export function VersionHistoryDialog({
   const queryClient = useQueryClient();
   const announce = useAnnounce();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  // Opened from a row menu, whose item is gone by the time the dialog is up:
-  // focus goes back to the menu button.
-  const noTrigger = useRef<HTMLElement | null>(null);
-  useReturnFocus(open, noTrigger);
   const [step, setStep] = useState<Step>(LIST);
   const [restoreTarget, setRestoreTarget] = useState<Version | null>(null);
   const versions = useQuery({

@@ -44,3 +44,12 @@ it("names nothing when the list went with the row, or for a control outside any 
   button.remove();
   expect(loose()).toBeNull();
 });
+
+it("skips a button Astryx disabled, which keeps its Tab stop but does nothing", () => {
+  const ul = list(["a", "b"]);
+  ul.children[1]!.querySelector("a")!.remove();
+  menu("b").setAttribute("aria-disabled", "true");
+  const first = focusAfterRemoval(menu("a"));
+  ul.children[0]!.remove();
+  expect(first()).toBeNull();
+});

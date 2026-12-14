@@ -65,7 +65,8 @@ function SpaceHeaderFallback({ route }: { route: Extract<SpaceRoute, { kind: "pa
  */
 export function SpaceFrame({ children }: { children: React.ReactNode }) {
   const segments = useSpaceSegments();
-  const route = spaceRoute(segments);
+  const { space } = useSpace();
+  const route = spaceRoute(segments, space.organization);
   const phone = usePhoneScreen();
   const tablet = useTouchTablet();
 

@@ -19,8 +19,13 @@ class FileExtractionLimits(BaseSettings):
     max_pdf_pages: int = Field(default=1_000, gt=0)
     # Table detection and visual-content scanning parse each page's layout in
     # pure Python (tens of milliseconds per page). Longer PDFs take their text
-    # from the PDF text layer instead, without table reconstruction.
-    pdf_layout_max_pages: int = Field(default=200, gt=0)
+    # from the PDF text layer instead, without table reconstruction. 0 reads
+    # every PDF from its text layer.
+    pdf_layout_max_pages: int = Field(default=200, ge=0)
+    # Layout parsing costs CPU and memory per object on a page, and a drawing
+    # holds tens of thousands of them. A page with more objects than this takes
+    # its text from the text layer, while the other pages keep their tables.
+    pdf_layout_max_page_objects: int = Field(default=5_000, gt=0)
 
 
 @lru_cache(maxsize=1)

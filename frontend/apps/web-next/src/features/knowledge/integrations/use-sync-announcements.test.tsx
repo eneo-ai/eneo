@@ -105,7 +105,17 @@ describe("useSourceAnnouncements", () => {
   });
 
   it("says a sync is no longer running when its rows do not tell how it went in time", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    // The region takes a text on the next animation frame, so the frames
+    // follow the test's clock too.
+    vi.useFakeTimers({
+      toFake: [
+        "Date",
+        "setTimeout",
+        "clearTimeout",
+        "requestAnimationFrame",
+        "cancelAnimationFrame"
+      ]
+    });
     const said = recordAnnouncements();
     let summary = idle();
     const { rerender } = renderHookInApp(() => useSourceAnnouncements("Avtal", summary, null));
@@ -116,13 +126,16 @@ describe("useSourceAnnouncements", () => {
     };
     await show(syncing(1));
     await show(idle());
-    expect(said).toEqual([]);
 
-    await act(() => vi.advanceTimersByTimeAsync(OUTCOME_WAIT_MS));
-    vi.useRealTimers();
-    await frame();
-    // Astryx says every text given in one frame (the start, then the end).
-    expect(said).toEqual(["Synk av Avtal har startat Synk av Avtal pågår inte längre"]);
+    // The rows may still tell how the sync went: only its start is said.
+    await act(() => vi.advanceTimersByTimeAsync(OUTCOME_WAIT_MS - 1));
+    expect(said).toEqual(["Synk av Avtal har startat"]);
+
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await act(async () => {
+      vi.advanceTimersToNextFrame();
+    });
+    expect(said).toEqual(["Synk av Avtal har startat", "Synk av Avtal pågår inte längre"]);
   });
 
   it("keeps a change notification's sync quiet", async () => {

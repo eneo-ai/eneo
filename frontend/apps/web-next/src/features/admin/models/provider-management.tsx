@@ -1,15 +1,14 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Switch } from "@astryxdesign/core/Switch";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { browserApi } from "@/lib/api/browser";
 import { toastApiError } from "@/lib/api/toast";
 import { useSecretMutation } from "@/lib/api/use-secret-mutation";
@@ -347,9 +346,6 @@ export function ProviderEditDialog({
   const t = useTranslations();
   const queryClient = useQueryClient();
   const formId = useId();
-  // The menu item that opened the dialog is gone once it is open.
-  const noTrigger = useRef<HTMLElement>(null);
-  useReturnFocus(open, noTrigger);
   const [takenName, setTakenName] = useState<TakenName | null>(null);
   const [keyRefusal, setKeyRefusal] = useState<KeyRefusal | null>(null);
   const [formRefusal, setFormRefusal] = useState<{ message: string } | null>(null);

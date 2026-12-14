@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
@@ -17,10 +17,14 @@ import { ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
-import { ORGANIZATION_SKILLS_KEY } from "./organization-skills";
+import {
+  ORGANIZATION_SKILLS_KEY,
+  organizationSkillAdoptionSummaryQuery
+} from "./organization-skills";
 import { SkillRolloutReceipt } from "./skill-rollout-receipt";
 import {
   advancePublishedBindings,
+  bindingsToAdvance,
   initialRollout,
   type RolloutProgress,
   type RolloutScope
@@ -28,6 +32,11 @@ import {
 
 type Skill = Schema<"OrganizationSkillPublic">;
 type Adoption = Schema<"SkillAdoptionProjectionPagePublic">;
+
+const publishOnly: RolloutScope = { assistants: false, apps: false, personalChat: false };
+type PublicationAction =
+  | { kind: "publish"; revisionId: string; version: number; reviewed?: Adoption | null }
+  | { kind: "unpublish" };
 
 export function OrganizationSkillPublication({
   skill,
@@ -39,11 +48,11 @@ export function OrganizationSkillPublication({
   onRolloutRunningChange?: (running: boolean) => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const queryClient = useQueryClient();
   const stop = useRef(false);
-  const [action, setAction] = useState<"publish" | "unpublish" | null>(null);
-  const [includeAssistants, setIncludeAssistants] = useState(true);
-  const [includeApps, setIncludeApps] = useState(true);
+  const [action, setAction] = useState<PublicationAction | null>(null);
+  const [selected, setSelected] = useState(publishOnly);
   // What is running: the publication change, or a rollout started from the
   // restart or the recovery button. Busy, a button stays enabled so it keeps
   // focus; a second press is ignored.
@@ -62,16 +71,7 @@ export function OrganizationSkillPublication({
       ),
     retry: false
   });
-  const adoption = useQuery({
-    queryKey: [...ORGANIZATION_SKILLS_KEY, skill.id, "adoption-summary"],
-    queryFn: () =>
-      unwrap(
-        browserApi.GET("/api/v1/skills/organization/{skill_id}/adoption/", {
-          params: { path: { skill_id: skill.id }, query: { limit: 1 } }
-        })
-      ),
-    retry: false
-  });
+  const adoption = useQuery(organizationSkillAdoptionSummaryQuery(skill.id));
 
   useEffect(
     () => () => {
@@ -116,24 +116,75 @@ export function OrganizationSkillPublication({
     await refresh();
   }
 
+  const reviewed = action?.kind === "publish" ? action.reviewed : null;
+  const targets =
+    action?.kind === "publish" && reviewed?.summary
+      ? bindingsToAdvance(reviewed.summary, action.revisionId)
+      : null;
+  const choices: { key: keyof RolloutScope; typeLabel: string; label: string }[] = [];
+  if (targets?.assistants)
+    choices.push({
+      key: "assistants",
+      typeLabel: t("skills_publish_assistant_type"),
+      label: t(
+        targets.assistants === 1
+          ? "organization_skills_usage_assistants"
+          : "organization_skills_usage_assistants_plural",
+        { count: String(targets.assistants) }
+      )
+    });
+  if (targets?.apps)
+    choices.push({
+      key: "apps",
+      typeLabel: t("skills_publish_app_type"),
+      label: t(
+        targets.apps === 1
+          ? "organization_skills_usage_apps"
+          : "organization_skills_usage_apps_plural",
+        { count: String(targets.apps) }
+      )
+    });
+  if (targets?.personalChat)
+    choices.push({
+      key: "personalChat",
+      typeLabel: t("organization_skills_adoption_personal_chat_heading"),
+      label: t("organization_skills_adoption_personal_chat_heading")
+    });
+  const updates = choices.filter(({ key }) => selected[key]);
+
+  function openPublication() {
+    const review: PublicationAction = {
+      kind: "publish",
+      revisionId: skill.current_revision_id,
+      version: skill.current_revision_number
+    };
+    setError(null);
+    setSelected(publishOnly);
+    setAction(review);
+    // Keep this dialog's reviewed counts and Personal Chat pin stable. A late
+    // response must not populate a different dialog after cancel and reopen.
+    void adoption.refetch().then((result) => {
+      setAction((current) =>
+        current === review
+          ? { ...review, reviewed: result.isSuccess ? result.data : null }
+          : current
+      );
+    });
+  }
+
   async function changePublication() {
     if (!action || busy || unsaved || rollout?.status === "running") return;
     setRunning("publication");
     setError(null);
-    const selectedAction = action;
-    const scope = { assistants: includeAssistants, apps: includeApps };
-    let reviewed: Adoption | null = null;
-    if (selectedAction === "publish" && (scope.assistants || scope.apps)) {
-      const current = await adoption.refetch();
-      reviewed = current.data ?? null;
-    }
+    const scope: RolloutScope = { assistants: false, apps: false, personalChat: false };
+    for (const { key } of updates) scope[key] = true;
     try {
       const next =
-        selectedAction === "publish"
+        action.kind === "publish"
           ? await unwrap(
               browserApi.POST("/api/v1/skills/organization/{skill_id}/publish/", {
                 params: { path: { skill_id: skill.id } },
-                body: { expected_revision_id: skill.current_revision_id }
+                body: { expected_revision_id: action.revisionId }
               })
             )
           : await unwrap(
@@ -144,8 +195,8 @@ export function OrganizationSkillPublication({
       queryClient.setQueryData([...ORGANIZATION_SKILLS_KEY, skill.id], next);
       setAction(null);
       setRunning(null);
-      if (selectedAction === "publish" && (scope.assistants || scope.apps))
-        await beginRollout(next.current_revision_id, scope, reviewed);
+      if (action.kind === "publish" && updates.length > 0)
+        await beginRollout(action.revisionId, scope, reviewed ?? null);
       else {
         setRollout(null);
         await refresh();
@@ -156,15 +207,33 @@ export function OrganizationSkillPublication({
     }
   }
 
-  async function retryRollout(control: "restart" | "recover") {
-    const currentPublishedRevisionId =
-      skill.published_revision_number === skill.current_revision_number
+  // The catalogue can still be refreshing after another version was published.
+  const publishedRevisionId =
+    skill.published_revision_number === null
+      ? null
+      : skill.published_revision_number === skill.current_revision_number
         ? skill.current_revision_id
-        : published.data?.revision_id;
-    const revisionId = currentPublishedRevisionId ?? rollout?.revisionId;
-    const scope = rollout
-      ? { assistants: rollout.assistants !== null, apps: rollout.apps !== null }
-      : { assistants: true, apps: true };
+        : published.data?.revision_number === skill.published_revision_number
+          ? published.data.revision_id
+          : undefined;
+  const publicationChanged =
+    rollout && publishedRevisionId !== undefined && publishedRevisionId !== rollout.revisionId;
+
+  const interrupted = rollout?.status === "failed" || rollout?.status === "stopped";
+  const canRestart =
+    interrupted && publishedRevisionId === rollout.revisionId && !skill.execution_blocked;
+
+  async function retryRollout(control: "restart" | "recover") {
+    if (control === "restart" && !canRestart) return;
+    const revisionId = control === "restart" ? rollout?.revisionId : publishedRevisionId;
+    const scope =
+      control === "restart" && rollout
+        ? {
+            assistants: rollout.assistants !== null,
+            apps: rollout.apps !== null,
+            personalChat: rollout.personalChat !== "not_applicable"
+          }
+        : { assistants: true, apps: true, personalChat: true };
     if (!revisionId || rollout?.status === "running" || busy) return;
     setRunning(control);
     try {
@@ -172,7 +241,7 @@ export function OrganizationSkillPublication({
       await beginRollout(
         revisionId,
         scope,
-        reviewed.data ?? null,
+        reviewed.isSuccess ? reviewed.data : null,
         control === "restart" ? rollout : null
       );
     } finally {
@@ -187,14 +256,9 @@ export function OrganizationSkillPublication({
 
   return (
     <section className="space-y-4" aria-labelledby="organization-skill-publication-heading">
-      <div>
-        <h2 id="organization-skill-publication-heading" className="font-semibold">
-          {t("organization_skills_publication_heading")}
-        </h2>
-        <p className="text-muted-foreground mt-1 text-sm">
-          {t("organization_skills_publication_description")}
-        </p>
-      </div>
+      <h2 id="organization-skill-publication-heading" className="font-semibold">
+        {t("organization_skills_publication_heading")}
+      </h2>
       <Badge variant={status === "published" ? "secondary" : "outline"}>
         {t(`organization_skills_status_${status}`)}
       </Badge>
@@ -220,21 +284,9 @@ export function OrganizationSkillPublication({
           </dd>
         </div>
       </dl>
-      {status === "update_pending" && (
-        <Alert role="note">
-          <AlertTitle>{t("organization_skills_update_pending_title")}</AlertTitle>
-          <AlertDescription>{t("organization_skills_update_pending_description")}</AlertDescription>
-        </Alert>
-      )}
       <div className="flex flex-wrap gap-2">
         {canPublish && (
-          <Button
-            disabled={unavailable}
-            onClick={() => {
-              setError(null);
-              setAction("publish");
-            }}
-          >
+          <Button disabled={unavailable} onClick={openPublication}>
             {t(
               status === "update_pending"
                 ? "organization_skills_publish_update_action"
@@ -248,7 +300,7 @@ export function OrganizationSkillPublication({
             disabled={unavailable}
             onClick={() => {
               setError(null);
-              setAction("unpublish");
+              setAction({ kind: "unpublish" });
             }}
           >
             {t("organization_skills_unpublish_action")}
@@ -256,25 +308,25 @@ export function OrganizationSkillPublication({
         )}
       </div>
       {unsaved && (
-        <p className="text-muted-foreground text-xs">
-          {t("organization_skills_save_before_publication")}
+        <p className="text-muted-foreground text-sm">
+          {t("skills_unsaved_content")}{" "}
+          <a className="text-primary underline" href="#content">
+            {t("skills_go_to_content")}
+          </a>
         </p>
       )}
       {skill.published_revision_number !== null &&
         skill.published_revision_number !== skill.current_revision_number &&
         published.data && (
-          <div className="space-y-2 rounded-lg border p-4">
-            <h3 className="text-sm font-semibold">
+          <details className="space-y-2 rounded-lg border p-4">
+            <summary className="cursor-pointer text-sm font-medium">
               {t("organization_skills_approved_snapshot_heading")}
-            </h3>
-            <p className="text-muted-foreground text-sm">
-              {t("organization_skills_approved_snapshot_description")}
-            </p>
+            </summary>
             <p className="text-sm font-medium">{published.data.revision.display_name}</p>
-            <pre className="bg-muted/40 max-h-56 overflow-y-auto rounded-md p-3 font-mono text-xs whitespace-pre-wrap">
+            <pre className="bg-muted/40 rounded-md p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
               {published.data.revision.instructions}
             </pre>
-          </div>
+          </details>
         )}
       {rollout && (
         <div className="space-y-3 rounded-lg border p-4">
@@ -294,7 +346,7 @@ export function OrganizationSkillPublication({
             >
               {t("organization_skills_rollout_stop")}
             </Button>
-          ) : rollout.status === "failed" || rollout.status === "stopped" ? (
+          ) : canRestart ? (
             <Button
               variant="outline"
               aria-busy={running === "restart" || undefined}
@@ -302,11 +354,16 @@ export function OrganizationSkillPublication({
             >
               {t("organization_skills_rollout_restart")}
             </Button>
+          ) : interrupted && publicationChanged ? (
+            <p className="text-muted-foreground text-sm">
+              {t("skills_rollout_publication_changed")}
+            </p>
           ) : null}
         </div>
       )}
       {skill.published_revision_number !== null &&
         !skill.execution_blocked &&
+        (!canRestart || rollout?.personalChat === "changed") &&
         adoption.data?.summary &&
         adoption.data.summary.behind_published_count > 0 &&
         rollout?.status !== "running" && (
@@ -317,6 +374,7 @@ export function OrganizationSkillPublication({
               <Button
                 className="mt-3"
                 variant="outline"
+                disabled={!publishedRevisionId}
                 aria-busy={running === "recover" || undefined}
                 onClick={() => void retryRollout("recover")}
               >
@@ -335,56 +393,47 @@ export function OrganizationSkillPublication({
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t(
-                action === "unpublish"
+                action?.kind === "unpublish"
                   ? "organization_skills_unpublish_title"
                   : "organization_skills_publish_title"
               )}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {action === "unpublish"
+              {action?.kind === "unpublish"
                 ? t("organization_skills_unpublish_description")
                 : t("organization_skills_publish_description", {
-                    revision: String(skill.current_revision_number)
+                    revision: String(
+                      action?.kind === "publish" ? action.version : skill.current_revision_number
+                    )
                   })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {action === "publish" && (
-            <div className="space-y-4">
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="accent-primary mt-1 size-4"
-                  checked={includeAssistants}
-                  disabled={busy}
-                  onChange={(event) => setIncludeAssistants(event.target.checked)}
-                />
-                <span>
-                  <span className="block text-sm font-medium">
-                    {t("organization_skills_publish_update_bindings_label")}
-                  </span>
-                  <span className="text-muted-foreground text-xs">
-                    {t("organization_skills_publish_update_bindings_description")}
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="accent-primary mt-1 size-4"
-                  checked={includeApps}
-                  disabled={busy}
-                  onChange={(event) => setIncludeApps(event.target.checked)}
-                />
-                <span>
-                  <span className="block text-sm font-medium">
-                    {t("organization_skills_publish_update_apps_label")}
-                  </span>
-                  <span className="text-muted-foreground text-xs">
-                    {t("organization_skills_publish_update_apps_description")}
-                  </span>
-                </span>
-              </label>
-            </div>
+          {action?.kind === "publish" && choices.length > 0 && (
+            <fieldset className="min-w-0">
+              <legend className="mb-1 text-sm font-medium">
+                {t("skills_publish_update_also")}
+              </legend>
+              {choices.map(({ key, label }) => (
+                <label
+                  key={key}
+                  className="flex min-h-8 items-center gap-2 text-sm pointer-coarse:min-h-11"
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-primary size-4"
+                    checked={selected[key]}
+                    disabled={busy}
+                    onChange={(event) => setSelected({ ...selected, [key]: event.target.checked })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {action?.kind === "publish" && !targets && (
+            <p className="text-muted-foreground text-sm">
+              {t(action.reviewed === undefined ? "loading" : "skills_publish_usage_unavailable")}
+            </p>
           )}
           {error != null && (
             <ListError error={error} title={t("organization_skills_publication_error_title")} />
@@ -392,17 +441,22 @@ export function OrganizationSkillPublication({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>{t("cancel")}</AlertDialogCancel>
             <Button
-              variant={action === "unpublish" ? "destructive" : "default"}
+              variant={action?.kind === "unpublish" ? "destructive" : "default"}
+              className="h-auto min-h-9 whitespace-normal"
               aria-busy={running === "publication" || undefined}
               onClick={() => void changePublication()}
             >
               {running === "publication"
                 ? t("saving")
-                : t(
-                    action === "unpublish"
-                      ? "organization_skills_unpublish_action"
-                      : "organization_skills_publish_action"
-                  )}
+                : action?.kind === "unpublish"
+                  ? t("organization_skills_unpublish_action")
+                  : updates.length
+                    ? t("skills_publish_with_updates", {
+                        resources: new Intl.ListFormat(locale).format(
+                          updates.map(({ typeLabel }) => typeLabel)
+                        )
+                      })
+                    : t("organization_skills_publish_action")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
