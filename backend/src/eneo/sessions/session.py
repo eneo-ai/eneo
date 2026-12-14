@@ -32,6 +32,7 @@ class SessionBase(BaseModel):
 
 
 class SessionAdd(SessionBase):
+    test_draft_specialists: bool = False
     # A session belongs to one principal: a person (user_id), a service
     # principal (service_principal_id) or a widget visitor. api_key_id is the
     # key that started a service principal's session, not its owner.
@@ -50,6 +51,7 @@ class SessionUpdate(SessionBase):
 
 
 class SessionInDB(SessionBase, InDB):
+    test_draft_specialists: bool = False
     user_id: Optional[UUID] = None
     service_principal_id: Optional[UUID] = None
     api_key_id: Optional[UUID] = None
@@ -74,6 +76,7 @@ class SessionMetadataPublic(SessionUpdateRequest, DateTimeModelMixin):
 
 
 class SessionPublic(SessionMetadataPublic):
+    test_draft_specialists: bool = False
     messages: list[Message]
     feedback: Optional[SessionFeedback] = None
 

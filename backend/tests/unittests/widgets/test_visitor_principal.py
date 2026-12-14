@@ -38,6 +38,8 @@ def _session_service(user) -> SessionService:
         session_repo=SimpleNamespace(session=session, add=AsyncMock()),
         question_repo=AsyncMock(),
         user=user,
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
         include_user_uploads=True,
     )
 
@@ -111,6 +113,8 @@ async def test_ownership_projection_requires_both_widget_and_visitor():
         session_repo=repo,
         question_repo=AsyncMock(),
         user=user,
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
         include_user_uploads=True,
     )
     owned = SessionOwnership(

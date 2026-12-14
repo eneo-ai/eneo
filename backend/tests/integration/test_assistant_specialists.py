@@ -196,6 +196,13 @@ async def lead_with_a_specialist(
         assert configured.status_code == 200, configured.text
         assistants.append(created.json()["id"])
     lead, specialist = assistants
+    # An ordinary conversation in a shared space consults published specialists.
+    published = await client.post(
+        f"/api/v1/assistants/{specialist}/publish/",
+        params={"published": "true"},
+        headers=headers,
+    )
+    assert published.status_code == 200, published.text
     async with db_container() as container:
         await container.assistant_repo().apply_update(
             UUID(lead),

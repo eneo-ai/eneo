@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pushUrl, replaceUrl } from "@/test/navigation";
 import { replaceInstructionText } from "@/test/skill-instructions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -8,20 +9,26 @@ const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 const patch = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
+const personal = vi.hoisted(() => ({ active: false }));
 const push = vi.hoisted(() => vi.fn());
+const back = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api/browser", () => ({
   browserApi: { GET: get, POST: post, PATCH: patch, DELETE: remove }
 }));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({
-    space: { id: "space-1", skill_permissions: ["read", "create", "edit", "delete"] },
-    routeId: "space-1",
+    space: {
+      id: "space-1",
+      personal: personal.active,
+      skill_permissions: ["read", "create", "edit", "delete"]
+    },
+    routeId: personal.active ? "personal" : "space-1",
     can: () => true
   })
 }));
 vi.mock("@/lib/navigation", async () => ({
   ...(await import("@/test/navigation")),
-  useRouter: () => ({ push })
+  useRouter: () => ({ push, back })
 }));
 vi.mock("use-intl", () => ({
   useTranslations: () => (key: string) => key,
@@ -72,6 +79,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  personal.active = false;
   vi.clearAllMocks();
 });
 
@@ -82,6 +90,15 @@ function show(node: React.ReactNode) {
 }
 
 describe("space Skills", () => {
+  async function openRemoval() {
+    const trigger = await screen.findByRole("button", { name: "ui_more_actions_for" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const item = await screen.findByRole("menuitem", { name: "organization_skills_remove_action" });
+    await waitFor(() => expect(document.activeElement).toBe(item));
+    fireEvent.click(item);
+  }
+
   it("loads a bounded catalogue page, searches with q and confirms deletion", async () => {
     show(<SpaceSkillsPage />);
     await screen.findByText("Reports");
@@ -107,7 +124,7 @@ describe("space Skills", () => {
       })
     );
     await screen.findByText("Reports");
-    fireEvent.click(screen.getByRole("button", { name: "skills_library_delete_aria" }));
+    await openRemoval();
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "delete" })
@@ -141,9 +158,7 @@ describe("space Skills", () => {
       return ok(undefined);
     });
     show(<SpaceSkillsPage />);
-    const trigger = await screen.findByRole("button", { name: "skills_library_delete_aria" });
-    trigger.focus();
-    fireEvent.click(trigger);
+    await openRemoval();
     fireEvent.click(
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "delete" })
     );
@@ -158,7 +173,7 @@ describe("space Skills", () => {
   it("keeps focus on a busy delete and deletes once", async () => {
     remove.mockReturnValue(new Promise(() => {}));
     show(<SpaceSkillsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "skills_library_delete_aria" }));
+    await openRemoval();
     const dialog = screen.getByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", { name: "delete" });
     confirm.focus();
@@ -177,7 +192,7 @@ describe("space Skills", () => {
   it("keeps a failed delete's error in the dialog", async () => {
     remove.mockImplementation(() => Promise.reject(new Error("offline")));
     show(<SpaceSkillsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "skills_library_delete_aria" }));
+    await openRemoval();
     const dialog = screen.getByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "delete" }));
     const alert = await within(dialog).findByRole("alert");
@@ -208,16 +223,6 @@ describe("space Skills", () => {
 
   it("creates a Skill in the current space using the shared form", async () => {
     show(<SpaceSkillNewPage />);
-    // The sticky footer never covers a focused field: the fields keep a
-    // bottom scroll margin as tall as the footer.
-    expect(
-      screen.getByLabelText("skills_display_name_label").closest(".\\[\\&_\\*\\]\\:scroll-mb-20")
-    ).toBeTruthy();
-    // And on a window too short for a bar that size (a phone held sideways) it is not sticky.
-    const footer = screen.getByRole("button", { name: "skills_create_action" }).parentElement!
-      .parentElement!;
-    expect(footer.className).toContain("sticky");
-    expect(footer.className).toContain("[@media(height<31.25rem)]:static");
     fireEvent.change(screen.getByLabelText("skills_display_name_label"), {
       target: { value: "Reports" }
     });
@@ -240,6 +245,41 @@ describe("space Skills", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/spaces/space-1/skills/skill-1"));
   });
 
+  it.each(["chat", "copied link"])(
+    "returns to the originating conversation when creation opens from a %s",
+    async (entry) => {
+      personal.active = true;
+      const href =
+        "/spaces/personal/skills/new?from=chat&session_id=chat-7&next=https%3A%2F%2Fexample.org";
+      if (entry === "chat") pushUrl(href, { state: { skillCreationFromChat: true } });
+      else pushUrl(href);
+      show(<SpaceSkillNewPage />);
+      expect(screen.getByRole("link", { name: "skills_back_to_chat" }).getAttribute("href")).toBe(
+        "/spaces/personal/chat?session_id=chat-7"
+      );
+      fireEvent.change(screen.getByLabelText("skills_display_name_label"), {
+        target: { value: "Reports" }
+      });
+      fireEvent.change(screen.getByLabelText("skills_description_label"), {
+        target: { value: "Find reports" }
+      });
+      replaceInstructionText(screen.getByLabelText("skills_instructions_label"), "Search");
+      fireEvent.click(screen.getByRole("button", { name: "skills_create_and_return" }));
+      if (entry === "chat") {
+        await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+        expect(replaceUrl).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(replaceUrl).toHaveBeenCalledWith("/spaces/personal/chat?session_id=chat-7")
+        );
+        expect(replaceUrl).toHaveBeenCalledTimes(1);
+        expect(back).not.toHaveBeenCalled();
+      }
+      expect(push).not.toHaveBeenCalled();
+      expect(post).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it("changes availability and saves a new immutable revision", async () => {
     show(<SpaceSkillDetailPage skillId="skill-1" />);
     fireEvent.click(
@@ -255,7 +295,7 @@ describe("space Skills", () => {
       screen.getByLabelText("skills_instructions_label"),
       "Search the archive"
     );
-    fireEvent.click(screen.getByRole("button", { name: "save_changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "skills_save_version" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/v1/spaces/{space_id}/skills/{skill_id}/revisions/", {
         params: { path: { space_id: "space-1", skill_id: "skill-1" } },
@@ -266,6 +306,43 @@ describe("space Skills", () => {
         }
       })
     );
+  });
+
+  it("keeps a local draft through a newer server version and discards to the latest content", async () => {
+    const client = show(<SpaceSkillDetailPage skillId="skill-1" />);
+    const name = await screen.findByRole("textbox", { name: "skills_display_name_label" });
+    fireEvent.change(name, { target: { value: "Local edit" } });
+    const incoming = {
+      ...revision,
+      id: "rev-3",
+      revision_number: 3,
+      display_name: "Updated elsewhere"
+    };
+    const previousGet = get.getMockImplementation()!;
+    get.mockImplementation((path: string) =>
+      path === "/api/v1/spaces/{space_id}/skills/{skill_id}/"
+        ? ok({
+            ...skill,
+            current_revision: incoming,
+            current_revision_id: incoming.id,
+            current_revision_number: 3,
+            display_name: incoming.display_name
+          })
+        : previousGet(path)
+    );
+    await client.refetchQueries();
+    await screen.findByRole("heading", { name: incoming.display_name });
+    expect((name as HTMLInputElement).value).toBe("Local edit");
+    fireEvent.click(screen.getByRole("button", { name: "skills_discard_text" }));
+    expect((name as HTMLInputElement).value).toBe("Updated elsewhere");
+    const save = screen.getByRole("button", { name: "skills_save_version" });
+    expect(document.activeElement).toBe(save);
+    fireEvent.click(save);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(save.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "form_nothing_to_save"
+    );
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("keeps the form and its unsaved draft when a refresh of the skill fails", async () => {

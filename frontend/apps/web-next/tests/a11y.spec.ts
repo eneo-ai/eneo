@@ -545,7 +545,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("organization Skills: create, saved detail and catalogue", async ({ page }) => {
       const name = uniqueName(`Organization Skill ${colorScheme}`);
       await page.goto("/spaces/organization/skills");
-      await page.getByRole("link", { name: /^(Skapa skill|Create skill)$/i }).click();
+      await page
+        .getByRole("link", { name: /^(Skapa (din första )?skill|Create (your first )?skill)$/i })
+        .click();
       await expect(page).toHaveURL(/\/spaces\/organization\/skills\/new$/);
       await expect(
         page.getByRole("textbox", { name: /^(Instruktioner|Instructions)$/ })

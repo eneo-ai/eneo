@@ -187,7 +187,8 @@ key:
   scope would. A key scoped to one assistant asks that assistant as it is set
   up, its specialists included; it still cannot ask a specialist directly
   (`403` with `code: "insufficient_scope"`).
-- **Each specialist is authorized as the caller.** One the key may not use is
+- **A key consults the specialists a person asking would.** In a shared Space
+  those are the assistant's published specialists. One that is not available is
   left out and its name is not shown. When none is left the question is refused
   with `400` and `code: "no_available_specialists"`.
 - **The key is asked again before every consultation.** A key that has been

@@ -4,11 +4,9 @@ conversation / insights / analytics path.
 Pins PRD §4 ("one rule, one place"): helper conversations live in the
 regular ``sessions`` / ``questions`` tables so streaming, RAG, model
 selection, and tool calling all work — but they must never appear in normal
-session / conversation / insights / export endpoints. The filter is defined
-twice (mirrored, intentionally): ``SessionRepository._exclude_helper_run_sessions``
-for queries that issue from ``sessions_repo``, and the module-level
-``_exclude_helper_run_sessions`` in ``analysis_repo.py`` for queries that
-issue from analysis.
+session / conversation / insights / export endpoints. Personal history excludes helper runs through
+``SessionRepository._exclude_helper_run_sessions``. Insights and exports use
+``reportable_session`` to exclude both helper runs and editor tests.
 
 The tests are parametrised over the public methods of both repos and over a
 small set of HTTP endpoints. If a future engineer adds a list/aggregate

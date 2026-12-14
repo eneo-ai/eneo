@@ -13,8 +13,8 @@ beforeEach(() => {
 });
 
 describe("published Skill binding rollout", () => {
-  it("uses a fresh personal-chat pin when resuming after an uncertain request", () => {
-    const scope = { assistants: true, apps: true };
+  it("accepts a pin already on the reviewed publication after an uncertain request", () => {
+    const scope = { assistants: true, apps: true, personalChat: true };
     const previous = {
       ...initialRollout(scope, null, "published"),
       personalChat: "failed" as const
@@ -36,6 +36,87 @@ describe("published Skill binding rollout", () => {
     );
   });
 
+  it("preserves a concurrent Personal Chat pin on retry and uses it only for a newly requested update", async () => {
+    const adoption = (revision_id: string): Schema<"SkillAdoptionProjectionPagePublic"> => ({
+      summary: {
+        assistant_count: 0,
+        app_count: 0,
+        distinct_space_count: 0,
+        behind_published_count: 1,
+        personal_chat: { revision_id, revision_number: 1, drift: "behind" },
+        revision_counts: []
+      },
+      items: [],
+      limit: 1
+    });
+    const options = {
+      skillId: "skill",
+      revisionId: "published",
+      scope: { assistants: false, apps: false, personalChat: true },
+      stopped: () => false,
+      onProgress: vi.fn()
+    };
+    post.mockRejectedValueOnce(new Error("Uncertain response")).mockImplementation(() => ok({}));
+    const original = adoption("reviewed");
+    const resume = initialRollout(options.scope, original, options.revisionId);
+    expect(await advancePublishedBindings({ ...options, adoption: original, resume })).toBe(
+      "failed"
+    );
+    const fresh = adoption("other-editor");
+    await advancePublishedBindings({
+      ...options,
+      adoption: fresh,
+      resume: { ...resume, personalChat: "failed" }
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(initialRollout(options.scope, fresh, options.revisionId, resume).personalChat).toBe(
+      "changed"
+    );
+    await advancePublishedBindings({ ...options, adoption: fresh });
+    expect(post).toHaveBeenLastCalledWith(
+      "/api/v1/skills/organization/{skill_id}/personal-chat/advance/",
+      {
+        params: { path: { skill_id: "skill" } },
+        body: {
+          expected_pinned_revision_id: "other-editor",
+          expected_published_revision_id: "published"
+        }
+      }
+    );
+  });
+
+  it("sends the originally reviewed pin and target when usage is unavailable on retry", async () => {
+    const scope = { assistants: false, apps: false, personalChat: true };
+    const previous = {
+      ...initialRollout(scope, null, "published"),
+      reviewedPersonalChatPin: "original-pin",
+      personalChat: "failed" as const
+    };
+    post.mockImplementation(() => ok({}));
+    expect(
+      await advancePublishedBindings({
+        skillId: "skill",
+        scope,
+        revisionId: "published",
+        adoption: null,
+        resume: previous,
+        onProgress: vi.fn(),
+        stopped: () => false
+      })
+    ).toBe("completed");
+    expect(post).toHaveBeenCalledWith(
+      "/api/v1/skills/organization/{skill_id}/personal-chat/advance/",
+      {
+        params: { path: { skill_id: "skill" } },
+        body: {
+          expected_pinned_revision_id: "original-pin",
+          expected_published_revision_id: "published"
+        }
+      }
+    );
+    expect(() => initialRollout(scope, null, "someone-elses-publication", previous)).toThrow();
+  });
+
   it("resumes a failed app phase without walking completed assistants again", async () => {
     let failApps = true;
     post.mockImplementation((path: string) => {
@@ -47,7 +128,7 @@ describe("published Skill binding rollout", () => {
         outcomes: []
       });
     });
-    const scope = { assistants: true, apps: true };
+    const scope = { assistants: true, apps: true, personalChat: false };
     let receipt = initialRollout(scope, null, "published");
     const options = {
       skillId: "skill",
@@ -86,7 +167,7 @@ describe("published Skill binding rollout", () => {
         next_cursor: options.body.cursor ? null : "next"
       })
     );
-    const scope = { assistants: true, apps: false };
+    const scope = { assistants: true, apps: false, personalChat: false };
     let receipt = initialRollout(scope, null, "published");
     await advancePublishedBindings({
       skillId: "skill",
@@ -139,7 +220,7 @@ describe("published Skill binding rollout", () => {
       skillId: "skill",
       revisionId: "published",
       adoption,
-      scope: { assistants: true, apps: true },
+      scope: { assistants: true, apps: true, personalChat: true },
       stopped: () => false,
       onProgress: (update) => updates.push(update)
     });
@@ -172,7 +253,7 @@ describe("published Skill binding rollout", () => {
       skillId: "skill",
       revisionId: "published",
       adoption: null,
-      scope: { assistants: true, apps: true },
+      scope: { assistants: true, apps: true, personalChat: true },
       stopped: () => stopped,
       onProgress: () => {}
     });
@@ -187,14 +268,15 @@ describe("published Skill binding rollout", () => {
       skillId: "skill",
       revisionId: "published",
       adoption: null,
-      scope: { assistants: true, apps: true },
+      scope: { assistants: true, apps: true, personalChat: true },
       stopped: () => false,
       onProgress: (update) => updates.push(update)
     });
     expect(outcome).toBe("failed");
     expect(updates).toContainEqual({ status: "failed", stage: "done" });
-    expect(initialRollout({ assistants: true, apps: true }, null, "published").personalChat).toBe(
-      "failed"
-    );
+    expect(
+      initialRollout({ assistants: true, apps: true, personalChat: true }, null, "published")
+        .personalChat
+    ).toBe("failed");
   });
 });
