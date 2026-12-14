@@ -1,5 +1,7 @@
 import { Check, Equal, Loader2, TriangleAlert } from "lucide-react";
 import { useTranslations } from "use-intl";
+import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
+import { cn } from "@/lib/utils";
 import { describeSkipReason } from "../skip-reasons";
 import type { IntegrationSyncProgress, SyncProgressFile } from "../sync-progress";
 
@@ -38,7 +40,10 @@ export function LiveSyncFeed({ progress }: { progress: IntegrationSyncProgress }
     >
       <h3
         id={headingId}
-        className="text-ax-text-secondary border-ax-border border-b px-4 py-2 text-xs font-semibold tracking-wide uppercase"
+        className={cn(
+          "text-ax-text-secondary border-ax-border border-b px-4 py-2 text-xs font-semibold tracking-wide uppercase",
+          CARD_HEADING_TINT
+        )}
       >
         {t("integration_live_heading")}
       </h3>

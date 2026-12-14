@@ -8,9 +8,13 @@ import { MoreHorizontal, Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
 import { QueryStateBoundary } from "@/components/composites/query-state";
+import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
+import { useAppContext } from "@/components/providers/app-context";
+import { SharePointSetupDemoLauncher } from "./sharepoint-setup-demo";
 import { VendorIcon } from "@/features/knowledge/integrations/vendor";
 import { browserApi } from "@/lib/api/browser";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { cn } from "@/lib/utils";
 import { sharepointAppQueryOptions } from "./integrations";
 import { SharePointAppConfigDialog } from "./sharepoint-app-config-dialog";
 import { SharePointAppDeleteDialog } from "./sharepoint-app-delete-dialog";
@@ -24,6 +28,7 @@ import { SharePointAuthBadge, SharePointConnectionHealth } from "./sharepoint-co
  */
 export function SharePointCard() {
   const t = useTranslations();
+  const { settings } = useAppContext();
   const headingId = useId();
   const configQuery = useQuery(sharepointAppQueryOptions(browserApi));
   const config = configQuery.data;
@@ -40,7 +45,13 @@ export function SharePointCard() {
       // the card's clipping, so a 320 px screen does not scroll sideways.
       className="bg-ax-card border-ax-border rounded-ax-container shadow-ax-low relative overflow-hidden border"
     >
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-3 p-4">
+      <div
+        className={cn(
+          "flex flex-wrap items-start gap-x-4 gap-y-3 p-4",
+          // Until SharePoint is configured this is all the card holds: tinted, the whole card would be grey.
+          config ? CARD_HEADING_TINT : undefined
+        )}
+      >
         <span className="bg-ax-surface border-ax-border rounded-ax-element shadow-ax-low flex size-14 shrink-0 items-center justify-center border">
           <VendorIcon type="sharepoint" size={36} />
         </span>
@@ -75,6 +86,7 @@ export function SharePointCard() {
             </QueryStateBoundary>
           </div>
         </div>
+        {settings.sharepoint_fixture_mode_available && <SharePointSetupDemoLauncher />}
         {/* Only once the config is known: a failed first read is not "not configured". */}
         {config !== undefined ? (
           <div className="flex items-center gap-1">

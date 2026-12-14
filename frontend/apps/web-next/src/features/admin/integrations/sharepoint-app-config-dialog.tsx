@@ -1,3 +1,13 @@
+import {
+  createSharePointSetupFixtureConfig,
+  maskSharePointFixtureSecret,
+  SHAREPOINT_SETUP_FIXTURE_TEST_ERROR
+} from "@eneo/eneo-js/integrations/sharepoint-fixture";
+import {
+  DemoScenarioPicker,
+  setupScenarios,
+  type SetupScenario
+} from "@/features/integrations/sharepoint-demo";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -116,14 +126,22 @@ function CautionNote({ children }: { children: ReactNode }) {
 }
 
 /** The saved app: what it is, a test of the stored sign-in and, for a service account, a new sign-in. */
-function CurrentConfiguration({ config }: { config: SharePointApp }) {
+function CurrentConfiguration({
+  config,
+  simulate
+}: {
+  config: SharePointApp;
+  simulate?: (action: "test" | "reauthenticate") => TestResult;
+}) {
   const t = useTranslations();
   const headingId = useId();
   const testHintId = useId();
   const reauthHintId = useId();
+  const [simulatedResult, setSimulatedResult] = useState<TestResult | null>(null);
   const storedTest = useStoredSharePointConnectionTest();
   const reauth = useServiceAccountReauthentication();
   // Stays busy after success: the browser is on its way to Microsoft.
+  const result = simulate ? simulatedResult : storedTest.result;
   const redirecting = reauth.isPending || reauth.isSuccess;
 
   return (
@@ -171,16 +189,17 @@ function CurrentConfiguration({ config }: { config: SharePointApp }) {
             isInterruptible
             aria-describedby={testHintId}
             onClick={() => {
-              if (!storedTest.runTest.isPending) storedTest.runTest.mutate();
+              if (simulate) setSimulatedResult(simulate("test"));
+              else if (!storedTest.runTest.isPending) storedTest.runTest.mutate();
             }}
           />
           <Text type="supporting" id={testHintId} className="min-w-0 flex-[1_1_14rem]">
             {t("sharepoint_stored_connection_description")}
           </Text>
         </div>
-        {storedTest.result ? (
+        {result ? (
           <ConnectionTestResult
-            result={storedTest.result}
+            result={result}
             successTitle={t("sharepoint_stored_connection_ok")}
           />
         ) : null}
@@ -194,7 +213,8 @@ function CurrentConfiguration({ config }: { config: SharePointApp }) {
             isInterruptible
             aria-describedby={reauthHintId}
             onClick={() => {
-              if (!redirecting) reauth.mutate();
+              if (simulate) setSimulatedResult(simulate("reauthenticate"));
+              else if (!redirecting) reauth.mutate();
             }}
           />
           <Text type="supporting" id={reauthHintId} className="min-w-0 flex-[1_1_14rem]">
@@ -216,11 +236,18 @@ function CurrentConfiguration({ config }: { config: SharePointApp }) {
 export function SharePointAppConfigDialog({
   open,
   onOpenChange,
-  onRequestDelete
+  onRequestDelete,
+  demo
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRequestDelete: () => void;
+  demo?: {
+    scenario: SetupScenario;
+    setScenario: (scenario: SetupScenario) => void;
+    onConnected: () => void;
+    sourceHref: string;
+  };
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -228,9 +255,16 @@ export function SharePointAppConfigDialog({
   const queryClient = useQueryClient();
   const configQuery = useQuery({
     ...sharepointAppQueryOptions(browserApi),
-    enabled: open
+    enabled: open && !demo
   });
-  const { data: config, isPending } = configQuery;
+  const [demoConfig, setDemoConfig] = useState<SharePointApp | null>(() =>
+    demo?.scenario === "configured"
+      ? createSharePointSetupFixtureConfig({ authMethod: "service_account" })
+      : null
+  );
+  const config = demo ? demoConfig : configQuery.data;
+  const isPending = !demo && configQuery.isPending;
+  const loadFailed = !demo && blockingError(configQuery);
 
   const [authMethod, setAuthMethod] = useState<AuthMethod>("service_account");
   const [clientId, setClientId] = useState("");
@@ -381,22 +415,66 @@ export function SharePointAppConfigDialog({
   // Stays busy after success: the browser is on its way to Microsoft.
   const signingIn = startOAuth.isPending || startOAuth.isSuccess;
 
-  function saveDraft() {
-    if (save.isPending || !checkFields()) return;
-    save.mutate({
-      client_id: clientId.trim(),
-      client_secret: clientSecret,
-      tenant_domain: tenantDomain.trim()
-    });
+  function testDemoConnection(action: "test" | "reauthenticate" = "test"): TestResult {
+    const outcome =
+      demo?.scenario === "connection_error"
+        ? { success: false, error_message: SHAREPOINT_SETUP_FIXTURE_TEST_ERROR }
+        : { success: true, details: t("sharepoint_setup_fixture_test_success_details") };
+    if (action === "reauthenticate" && outcome.success) demo?.onConnected();
+    setDemoConfig((current) =>
+      current
+        ? {
+            ...current,
+            auth_status: outcome.success ? "ok" : "error",
+            last_auth_error: outcome.error_message ?? null
+          }
+        : current
+    );
+    announce(
+      outcome.success
+        ? t("connection_successful")
+        : microsoftErrorText(t, outcome.error_message, t("connection_failed"))
+    );
+    return outcome;
   }
 
-  const loaded = !isPending && !blockingError(configQuery);
+  function saveCredentials() {
+    if (save.isPending || signingIn || !checkFields()) return;
+    if (demo) {
+      if (demo.scenario === "connection_error") {
+        setTestResult(testDemoConnection());
+        return;
+      }
+      setDemoConfig(
+        config
+          ? { ...config, client_secret_masked: maskSharePointFixtureSecret(clientSecret) }
+          : createSharePointSetupFixtureConfig({ authMethod, clientId, tenantDomain, clientSecret })
+      );
+      demo.onConnected();
+      clearClientSecret();
+      setUpdatingSecret(false);
+      setTestResult(null);
+      toast.success(t("sharepoint_fixture_simulated_saved"));
+    } else if (!config && authMethod === "service_account") {
+      startOAuth.mutate();
+    } else {
+      save.mutate({
+        client_id: config?.client_id ?? clientId.trim(),
+        client_secret: clientSecret,
+        tenant_domain: config?.tenant_domain ?? tenantDomain.trim()
+      });
+    }
+  }
+
+  const loaded = !isPending && !loadFailed;
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent className="overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t("configure_sharepoint_app_title")}</DialogTitle>
+          <DialogTitle>
+            {t(demo ? "sharepoint_setup_fixture_dialog_title" : "configure_sharepoint_app_title")}
+          </DialogTitle>
           {loaded && !config ? (
             <>
               <DialogDescription>{t("sharepoint_app_config_description")}</DialogDescription>
@@ -417,8 +495,16 @@ export function SharePointAppConfigDialog({
           ) : null}
         </DialogHeader>
 
-        <RefreshError queries={[configQuery]} />
-        {blockingError(configQuery) ? (
+        {demo ? (
+          <DemoScenarioPicker
+            value={demo.scenario}
+            scenarios={setupScenarios}
+            onChange={demo.setScenario}
+          />
+        ) : (
+          <RefreshError queries={[configQuery]} />
+        )}
+        {loadFailed ? (
           <ListError
             error={configQuery.error}
             title={t("sharepoint_app_load_failed")}
@@ -429,7 +515,15 @@ export function SharePointAppConfigDialog({
           <LoadingState rows={1} height={160} label={t("loading_configuration")} />
         ) : config ? (
           <div className="flex flex-col gap-4">
-            <CurrentConfiguration config={config} />
+            <CurrentConfiguration
+              config={config}
+              simulate={demo ? testDemoConnection : undefined}
+            />
+            {demo && !updatingSecret && (
+              <div>
+                <Button label={t("sharepoint_demo_open_source")} href={demo.sourceHref} />
+              </div>
+            )}
             {updatingSecret ? (
               <ConfirmedSecretInput
                 label={t("new_client_secret")}
@@ -557,18 +651,11 @@ export function SharePointAppConfigDialog({
               <>
                 <Button label={t("back")} onClick={stopUpdatingSecret} />
                 <Button
-                  label={t("save")}
+                  label={t(demo ? "sharepoint_fixture_simulate_save" : "save")}
                   variant="primary"
                   isLoading={save.isPending}
                   isInterruptible
-                  onClick={() => {
-                    if (save.isPending || !checkFields()) return;
-                    save.mutate({
-                      client_id: config.client_id,
-                      client_secret: clientSecret,
-                      tenant_domain: config.tenant_domain
-                    });
-                  }}
+                  onClick={saveCredentials}
                 />
               </>
             ) : (
@@ -592,26 +679,32 @@ export function SharePointAppConfigDialog({
                 isLoading={draftTest.isPending}
                 isInterruptible
                 onClick={() => {
-                  if (!draftTest.isPending && checkFields()) draftTest.mutate(draftRun.current);
+                  if (!checkFields()) return;
+                  if (demo) setTestResult(testDemoConnection());
+                  else if (!draftTest.isPending) draftTest.mutate(draftRun.current);
                 }}
               />
               <Button
-                label={t("save")}
+                label={t(demo ? "sharepoint_fixture_simulate_save" : "save")}
                 variant="primary"
                 isLoading={save.isPending}
                 isInterruptible
-                onClick={saveDraft}
+                onClick={saveCredentials}
               />
             </>
           ) : (
             <Button
-              label={signingIn ? t("redirecting") : t("sign_in_with_microsoft")}
+              label={t(
+                demo
+                  ? "sharepoint_fixture_simulate_sign_in"
+                  : signingIn
+                    ? "redirecting"
+                    : "sign_in_with_microsoft"
+              )}
               variant="primary"
               isLoading={signingIn}
               isInterruptible
-              onClick={() => {
-                if (!signingIn && checkFields()) startOAuth.mutate();
-              }}
+              onClick={saveCredentials}
             />
           )}
         </DialogFooter>

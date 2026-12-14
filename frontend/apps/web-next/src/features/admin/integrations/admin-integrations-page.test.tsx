@@ -69,6 +69,7 @@ it("presents SharePoint with its logo and translated description, and never link
   // The backend's English description and the other providers stay out.
   expect(screen.queryByText(/seamless import/)).toBeNull();
   expect(screen.queryByText("Confluence")).toBeNull();
+  expect(screen.queryByRole("button", { name: "SharePoint-uppsättningsdemo" })).toBeNull();
   // Unlinking the tenant integration cascades to every imported source.
   expect(screen.queryByRole("button", { name: /^(Aktivera|Inaktivera)$/ })).toBeNull();
   expect(
@@ -133,6 +134,21 @@ it.each([
     expect(within(card).queryByRole("button", { name: "Konfigurera" })).toBeNull();
   }
 );
+
+it("tints the card's own heading only once the health section is under it", async () => {
+  let configured = false;
+  const { queryClient, card } = show(() => ok(configured ? { ...app, auth_status: "ok" } : null));
+  await within(card).findByRole("button", { name: "Konfigurera" });
+  const heading = card.firstElementChild!;
+  // Alone in the card, a tinted heading would turn the whole card grey.
+  expect(heading.className).not.toContain("bg-ax-muted");
+  configured = true;
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: SHAREPOINT_APP_KEY });
+  });
+  await within(card).findByRole("region", { name: "Anslutningens hälsa" });
+  expect(heading.classList).toContain("wide:bg-ax-muted");
+});
 
 it("deletes the app from the card's menu, and focus lands on Konfigurera", async () => {
   let configured = true;

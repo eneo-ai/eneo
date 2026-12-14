@@ -84,7 +84,8 @@ describe("ProblemsView", () => {
   it("shows a loading state until the skipped lists arrive", () => {
     renderInApp(
       <ProblemsView
-        problems={null}
+        problems={buildSourceProblems([], {}, t)}
+        loadingSkipped
         isAdmin={false}
         adminIntegrationsUrl={ADMIN_URL}
         folderLink={() => inPlaceLink("/", () => {})}
@@ -92,7 +93,34 @@ describe("ProblemsView", () => {
         onRetry={() => {}}
       />
     );
-    expect(screen.getByRole("status").textContent).toContain("Laddar...");
+    expect(screen.getByRole("status", { busy: true }).textContent).toContain("Laddar...");
+  });
+
+  it("explains a missing app before file details load and gives the admin a setup link", () => {
+    const metadata = {
+      last_sync_status: "error",
+      last_sync_error:
+        "SharePoint OAuth not configured. Please configure a SharePoint app in the admin panel."
+    } as const;
+    renderView(
+      [item("a", "Avtal", metadata), item("b", "Policy", metadata)],
+      {},
+      { isAdmin: true, loadingSkipped: true }
+    );
+    expect(screen.getByRole("status", { busy: true }).textContent).toContain("Laddar...");
+    expect(
+      screen.getAllByRole("heading", { name: sv.integration_problem_setup_missing_title })
+    ).toHaveLength(1);
+    expect(screen.getByText(sv.integration_problem_setup_missing_description)).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: sv.integration_problem_open_admin }).getAttribute("href")
+    ).toBe(ADMIN_URL);
+    expect(screen.queryByText(sv.integration_problem_credentials_title)).toBeNull();
+  });
+
+  it("says when no reason was recorded for the failed attempt", () => {
+    renderView([item("a", "Avtal", { last_sync_status: "error" })], {});
+    expect(screen.getByText(sv.integration_problem_no_sync_reason)).toBeTruthy();
   });
 
   it("says so when nothing is wrong", () => {
@@ -135,6 +163,13 @@ describe("ProblemsView", () => {
     expect(
       screen.getByRole("link", { name: "Öppna Delade dokument/Avtal" }).getAttribute("href")
     ).toBe("/source?folder=a");
+
+    expect(
+      screen
+        .getByRole("button", { name: sv.integration_problem_technical_details })
+        .getAttribute("aria-expanded")
+    ).toBe("true");
+    expect(screen.getByText("Graph timeout")).toBeTruthy();
 
     // The first fixable cause starts open; the rest wait for a click.
     expect(groupTrigger("Skannade dokument utan text").getAttribute("aria-expanded")).toBe("true");

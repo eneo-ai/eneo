@@ -65,6 +65,33 @@ function renderMessages(ui: React.ReactNode) {
 }
 
 describe("ChatMessage", () => {
+  it("shows imported document properties in the inline citation preview", async () => {
+    const message = {
+      ...answer,
+      parts: answer.parts.map((part) =>
+        part.type === "source-document"
+          ? {
+              ...part,
+              providerMetadata: {
+                eneo: {
+                  source_metadata: [
+                    { name: "Department", label: "Avdelning", kind: "text", value: "Äldreomsorg" }
+                  ]
+                }
+              }
+            }
+          : part
+      )
+    };
+    renderMessages(
+      <ChatMessage message={message} assistant={assistant} onActivityToggle={() => {}} />
+    );
+    const paragraph = screen.getByText(/Gränsen stämmer/).closest("p")!;
+    const citation = within(paragraph).getByRole("button", { name: "Källa 1: LOU 19 kap." });
+    fireEvent.focus(citation);
+    expect(await screen.findByText("Äldreomsorg")).toBeTruthy();
+  });
+
   it("opens each recorded consultation, including a follow-up to the same specialist, with its own sources", async () => {
     const step = {
       id: "first",

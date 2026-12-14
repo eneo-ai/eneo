@@ -3,21 +3,16 @@ import type { IntegrationKnowledge } from "../knowledge";
 type IntegrationType = IntegrationKnowledge["integration_type"];
 
 /** Per-vendor display metadata; all label values are i18n keys. */
-export const VENDOR: Record<
-  IntegrationType,
-  { logo: string; name: string; linkLabel: string; importHint: string }
-> = {
+export const VENDOR: Record<IntegrationType, { logo: string; name: string; linkLabel: string }> = {
   sharepoint: {
     logo: "/integration-logos/sharepoint.png",
     name: "integration_vendor_sharepoint",
-    linkLabel: "open_in_sharepoint",
-    importHint: "sharepoint_import_hint"
+    linkLabel: "open_in_sharepoint"
   },
   confluence: {
     logo: "/integration-logos/confluence.png",
     name: "integration_vendor_confluence",
-    linkLabel: "open_in_confluence",
-    importHint: "confluence_import_hint"
+    linkLabel: "open_in_confluence"
   }
 };
 

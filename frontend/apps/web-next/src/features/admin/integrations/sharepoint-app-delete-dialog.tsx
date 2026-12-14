@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle
@@ -36,10 +37,12 @@ const CONFIRM_WORD = "DELETE";
 export function SharePointAppDeleteDialog({
   open,
   onOpenChange,
-  onDeleted
+  onDeleted,
+  simulate = false
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  simulate?: boolean;
   /** After the app is gone, before the dialog closes. */
   onDeleted?: () => void;
 }) {
@@ -72,6 +75,12 @@ export function SharePointAppDeleteDialog({
       revealProblems(() => setSubmitted(true), confirmRef.current);
       return;
     }
+    if (simulate) {
+      toast.success(t("sharepoint_fixture_simulated_deleted"));
+      onDeleted?.();
+      onOpenChange(false);
+      return;
+    }
     remove.mutate();
   }
 
@@ -81,6 +90,12 @@ export function SharePointAppDeleteDialog({
         <DialogHeader>
           <DialogTitle>{t("delete_sharepoint_app")}</DialogTitle>
         </DialogHeader>
+        {simulate && (
+          <DialogDescription className="bg-ax-warning-muted rounded-ax-element p-3">
+            <strong>{t("sharepoint_fixture_compact_title")}</strong> ·{" "}
+            {t("sharepoint_fixture_compact_status")}
+          </DialogDescription>
+        )}
         <div className="flex flex-col gap-3">
           <div className="border-destructive/30 bg-destructive/10 text-destructive flex flex-col gap-2 rounded-lg border px-3 py-2 text-sm">
             <span className="flex items-center gap-2 font-medium">

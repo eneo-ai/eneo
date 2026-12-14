@@ -20,6 +20,7 @@ from eneo.integration.presentation.models import IntegrationKnowledgePublic
 from eneo.main.models import PaginatedPermissions, ResourcePermission
 from eneo.mcp_servers.presentation.assemblers.mcp_server_assembler import (
     MCPServerAssembler,
+    sees_connection_details,
 )
 from eneo.roles.permissions import Permission
 from eneo.security_classifications.presentation.security_classification_models import (
@@ -792,7 +793,12 @@ class SpaceAssembler:
             security_classification = self._get_security_classification_model(space)
 
         mcp_servers: list[MCPServerPublicDict] = [
-            cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(server))
+            cast(
+                MCPServerPublicDict,
+                MCPServerAssembler.to_dict_with_tools(
+                    server, with_address=sees_connection_details(self.user)
+                ),
+            )
             for server in space.mcp_servers
         ]
 
@@ -965,7 +971,12 @@ class SpaceAssembler:
                 for tm in result.affected_transcription_models
             ],
             mcp_servers=[
-                cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(s))
+                cast(
+                    MCPServerPublicDict,
+                    MCPServerAssembler.to_dict_with_tools(
+                        s, with_address=sees_connection_details(self.user)
+                    ),
+                )
                 for s in result.affected_mcp_servers
             ],
         )

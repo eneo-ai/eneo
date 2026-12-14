@@ -682,6 +682,9 @@
  "phone-light|/spaces/$/overview": {
   "bgOverlap": 4
  },
+ "reflow at 320 px (1.4.10)|SharePoint recovery demo #1": {
+  "bgOverlap": 4
+ },
  "WCAG 2.2 AA, dark mode › iPad landscape (1180 × 820)|a space, and the organisation space #1": {
   "bgOverlap": 7,
   "shortTextContent": 4
