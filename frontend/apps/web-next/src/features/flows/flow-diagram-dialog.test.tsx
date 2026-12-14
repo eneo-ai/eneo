@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
 import type { FlowDiagram } from "./flow-diagram";
@@ -8,7 +8,7 @@ import { FlowDiagramButton, SketchOutline } from "./flow-diagram-dialog";
 import { flowSketch } from "./flow-sketch";
 
 // Exercise the real dialog and lazy boundary without measuring a canvas in jsdom.
-vi.mock("./flow-diagram-view", () => ({
+const diagramView = () => ({
   default: ({
     diagram,
     names,
@@ -18,9 +18,15 @@ vi.mock("./flow-diagram-view", () => ({
     names?: Map<string, string>;
     refreshing?: boolean;
   }) => <button aria-disabled={refreshing}>{names?.get("s1") ?? diagram.description}</button>
-}));
+});
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.doMock("./flow-diagram-view", diagramView);
+});
+afterEach(() => {
+  cleanup();
+  vi.doUnmock("./flow-diagram-view");
+});
 const t = testTranslator("sv");
 const sketch = flowSketch(
   "```flow\n1. Läs ansökan <- 0\n2. Kontrollera <- 1\n3. Skriv utkast <- 1,2\n```",
@@ -28,6 +34,23 @@ const sketch = flowSketch(
 )!.diagram;
 
 describe("flow diagrams", () => {
+  it("retries a failed download in the same dialog without losing keyboard focus", async () => {
+    vi.doMock("./flow-diagram-view", () => {
+      throw new Error("Offline");
+    });
+    renderInApp(<FlowDiagramButton sketch={sketch} />);
+    fireEvent.click(screen.getByRole("button", { name: t("flows_sketch_open") }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const retry = await dialog.findByRole("button", { name: t("retry") });
+    expect(dialog.getByText(t("flows_diagram_load_failed"))).toBeTruthy();
+    vi.doMock("./flow-diagram-view", diagramView);
+    retry.focus();
+    fireEvent.click(retry);
+    expect(await dialog.findByText(sketch.description)).toBeTruthy();
+    expect(document.activeElement).toBe(dialog.getByRole("heading"));
+    expect(dialog.queryByText(t("flows_diagram_load_failed"))).toBeNull();
+  });
+
   it("explains a proposal and prepares a question about its own step, never a saved step link", async () => {
     const diagram = flowSketch(
       "```flow\n1. Läs ansökan <- 0\n2. Granska <- 1 | Hitta uppgifter som saknas.\n```",

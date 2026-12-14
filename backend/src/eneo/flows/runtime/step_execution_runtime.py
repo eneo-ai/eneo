@@ -80,7 +80,10 @@ from eneo.flows.flow_run_provenance import (
     MappedProviderCallProvenance,
     merge_resolved_input_edges,
 )
-from eneo.flows.output_processing import schema_yields_top_level_object
+from eneo.flows.output_processing import (
+    schema_declares_object_alternative,
+    schema_yields_top_level_object,
+)
 from eneo.flows.runtime.execution_heartbeat import (
     FlowExecutionOwnershipLost,
     execution_ownership_is_lost,
@@ -500,6 +503,8 @@ def resolve_json_response_format_plan(
         if detected_support is not None:
             state.json_mode_supported[cache_key] = detected_support
             cached_support = detected_support
+    stored_format = assistant.completion_model_kwargs.response_format
+    stored_mode = stored_format.get("type") if stored_format is not None else None
     response_format: dict[str, object] | None = None
     if cached_support is not False:
         model_route = _resolve_litellm_model_name(assistant)
@@ -516,19 +521,22 @@ def resolve_json_response_format_plan(
                 schema=step.output_contract,
                 name="flow_step_output",
             )
+        # A mixed root permits a saved object preference but cannot imply one.
         if response_format is None and (
             step.output_contract is None
             or schema_yields_top_level_object(step.output_contract)
+            or (
+                stored_mode == "json_object"
+                and schema_declares_object_alternative(step.output_contract)
+            )
         ):
             response_format = {"type": "json_object"}
-    stored_format = assistant.completion_model_kwargs.response_format
     strip_stored = False
     if stored_format is not None and response_format is None:
         # A saved JSON mode must not turn a list into an object. Keep an
         # explicitly configured schema only if it matches the step exactly.
-        mode = stored_format.get("type")
-        strip_stored = cached_support is False or mode == "json_object"
-        if not strip_stored and mode == "json_schema":
+        strip_stored = cached_support is False or stored_mode == "json_object"
+        if not strip_stored and stored_mode == "json_schema":
             saved = stored_format.get("json_schema")
             strip_stored = (
                 schema_rejected

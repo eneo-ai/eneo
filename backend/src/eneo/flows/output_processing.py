@@ -890,20 +890,48 @@ def schema_expects_structured(schema: dict[str, Any]) -> bool:
     return isinstance(schema.get("properties"), dict) or "items" in schema
 
 
+def _declared_root_types(schema: Mapping[str, object]) -> set[str]:
+    value = schema.get("type")
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, list):
+        return {item for item in cast(list[object], value) if isinstance(item, str)}
+    return set()
+
+
 def schema_yields_top_level_object(schema: dict[str, Any]) -> bool:
-    raw_type = schema.get("type")
-    if isinstance(raw_type, str):
-        return raw_type == "object"
-    if isinstance(raw_type, list):
-        declared = {
-            item for item in cast(list[object], raw_type) if isinstance(item, str)
-        }
-        return "object" in declared and "array" not in declared
-    if isinstance(schema.get("properties"), dict):
-        return True
-    if "items" in schema:
+    if "type" not in schema:
+        return isinstance(schema.get("properties"), dict)
+    declared = _declared_root_types(schema)
+    return "object" in declared and "array" not in declared
+
+
+def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
+    """Recognize explicit choices without inferring the result of a composed schema."""
+    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf", "const", "enum"}
+    if constraints.intersection(schema):
         return False
-    return False
+    declared = _declared_root_types(schema)
+    unions = {"oneOf", "anyOf"}.intersection(schema)
+    if not unions:
+        return "object" in declared
+    if len(unions) != 1 or (declared and "object" not in declared):
+        return False
+
+    alternatives = schema[unions.pop()]
+    if not isinstance(alternatives, list):
+        return False
+    matches = 0
+    for item in cast(list[object], alternatives):
+        if not isinstance(item, dict):
+            return False
+        branch = cast(dict[str, object], item)
+        types = _declared_root_types(branch)
+        if not types or (constraints | {"anyOf", "oneOf"}).intersection(branch):
+            return False
+        if "object" in types:
+            matches += 1
+    return matches == 1 if "oneOf" in schema else matches > 0
 
 
 def compile_validators(

@@ -19,15 +19,46 @@ function DiagramNotice({ message }: { message: string }) {
   return <Text as="p">{message}</Text>;
 }
 
-function DiagramError() {
+type DiagramProps = React.ComponentProps<typeof import("./flow-diagram-view").default>;
+type RetryProps = { onRetry: () => void };
+
+function DiagramLoadError({ onRetry }: RetryProps) {
   const t = useTranslations();
-  return <DiagramNotice message={t("flows_diagram_error")} />;
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <DiagramNotice message={t("flows_diagram_load_failed")} />
+      <Button label={t("retry")} onClick={onRetry} />
+    </div>
+  );
 }
 
-// No layout, canvas or image code while reading a conversation or the step list.
-const DiagramView = lazy(() =>
-  import("./flow-diagram-view").catch(() => ({ default: DiagramError }))
-);
+// React caches a rejected import on the lazy component. Give each attempt
+// its own instance, mounted only while a diagram is open.
+const lazyDiagramView = () =>
+  lazy<React.ComponentType<DiagramProps & RetryProps>>(() =>
+    import("./flow-diagram-view").catch(() => ({ default: DiagramLoadError }))
+  );
+
+function DeferredDiagram({
+  returnFocus,
+  viewKey,
+  ...props
+}: DiagramProps & { returnFocus: () => void; viewKey: string }) {
+  const t = useTranslations();
+  const [View, setView] = useState(lazyDiagramView);
+  return (
+    <Suspense fallback={<DiagramNotice message={t("flows_diagram_loading")} />}>
+      <View
+        key={viewKey}
+        {...props}
+        onRetry={() => {
+          returnFocus();
+          setView(lazyDiagramView);
+        }}
+      />
+    </Suspense>
+  );
+}
 
 type Props =
   | { sketch: FlowDiagram }
@@ -48,28 +79,25 @@ export function FlowDiagramButton(props: Props) {
   const loading = !proposal && props.loading;
   const failed = !proposal && props.failed;
   const diagram = open && !loading && !failed ? (proposal ? props.sketch : props.read()) : null;
-  const pending = <DiagramNotice message={t("flows_diagram_loading")} />;
   const viewKey = JSON.stringify(diagram);
   const layout = useRef<HTMLDivElement>(null);
   // A new revision may renumber steps. Return to the focusable DialogHeader
   // title instead of treating the old step number as the same selection.
-  const handoff = useFocusHandoff(open ? viewKey : false, () =>
-    layout.current?.querySelector("h2")
-  );
+  const heading = () => layout.current?.querySelector("h2");
+  const handoff = useFocusHandoff(open ? viewKey : false, heading);
 
   function renderView() {
-    if (failed) return <DiagramError />;
-    if (loading) return pending;
+    if (failed) return <DiagramNotice message={t("flows_diagram_error")} />;
+    if (loading) return <DiagramNotice message={t("flows_diagram_loading")} />;
     if (!diagram) return <DiagramNotice message={t("flows_diagram_unavailable")} />;
     return (
-      <Suspense fallback={pending}>
-        <DiagramView
-          key={viewKey}
-          diagram={diagram}
-          refreshing={!proposal && props.refreshing}
-          names={proposal ? undefined : props.names()}
-        />
-      </Suspense>
+      <DeferredDiagram
+        viewKey={viewKey}
+        diagram={diagram}
+        refreshing={!proposal && props.refreshing}
+        names={proposal ? undefined : props.names()}
+        returnFocus={() => heading()?.focus()}
+      />
     );
   }
 

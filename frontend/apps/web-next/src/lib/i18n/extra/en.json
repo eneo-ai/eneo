@@ -4579,6 +4579,7 @@
   "flows_diagram_show": "Show diagram",
   "flows_diagram_unavailable": "The diagram is unavailable. Check connections in the step list. Flows with more than 50 steps are shown as a list only.",
   "flows_diagram_loading": "Loading steps for the diagram…",
+  "flows_diagram_load_failed": "Couldn’t load the diagram. If the problem persists, copy any unsaved text before reloading the page.",
   "flows_diagram_error": "Couldn’t load the diagram. Reload the page and try again.",
   "flows_chat_retry_ask": "Retrying leaves the flow unchanged. Send a new message to change the draft.",
   "flows_chat_sketch_info": "About sketch",

@@ -440,6 +440,95 @@ async def test_preview_reuses_measured_fallback_after_capability_rejection(
     assert json.dumps(sent["messages"]) == json.dumps(fallback.messages)
 
 
+_OBJECT = {"type": "json_object"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "contract, saved, supported, expected",
+    [
+        ({"type": ["object", "array"]}, _OBJECT, True, _OBJECT),
+        ({"type": ["object", "array"]}, None, True, None),
+        ({"type": ["object", "array"]}, _OBJECT, False, None),
+        ({"type": ["null", "array", "object"]}, _OBJECT, True, _OBJECT),
+        ({"type": ["object", "null"]}, None, True, _OBJECT),
+        ({"type": ["array", "null"]}, _OBJECT, True, None),
+        (
+            {"type": ["object", "array"], "allOf": [{"type": "array"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"properties": {"a": {}}, "anyOf": [{"required": ["a"]}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"anyOf": [{"type": ["object", "null"]}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        ({"type": "array", "items": {"type": "object"}}, _OBJECT, True, None),
+        ({"anyOf": [{"type": "array"}, {"type": "null"}]}, _OBJECT, True, None),
+        ({"anyOf": [{"type": "object"}, {"type": "array"}]}, _OBJECT, True, _OBJECT),
+        ({"oneOf": [{"type": "array"}, {"type": "object"}]}, _OBJECT, True, _OBJECT),
+        ({"oneOf": [{"type": "array"}, {"type": "object"}]}, None, True, None),
+        ({"oneOf": [{"type": "object"}, {"type": "object"}]}, _OBJECT, True, None),
+        (
+            {
+                "title": "Decisions",
+                "anyOf": [
+                    {"type": "object", "properties": {"decision": {"type": "string"}}},
+                    {"type": "array", "items": {"type": "object"}},
+                ],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"anyOf": [{"type": "array", "items": {"type": "object"}}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"not": {"type": "object"}, "oneOf": [{"type": "object"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+    ],
+)
+async def test_dispatch_respects_saved_object_mode_for_compatible_roots(
+    preflight_dispatch, contract, saved, supported, expected
+):
+    h = preflight_dispatch
+    h.state.json_mode_supported[json_mode_cache_key(h.assistant)] = supported
+    h.step = _step(output_type="json", output_contract=contract)
+    h.prepared.effective_prompt = _prompt_for_output_format(
+        output_type="json", output_contract=contract, prompt="Explain."
+    )
+    h.assistant.completion_model_kwargs = ModelKwargs(response_format=saved)
+
+    await preview_step_execution_context(
+        step=h.step, state=h.state, prepared=h.prepared, deps=h.deps
+    )
+    await complete_step_execution(
+        step=h.step, run=_run(), state=h.state, prepared=h.prepared, deps=h.deps
+    )
+
+    h.transport.assert_awaited_once()
+    sent = h.transport.await_args.kwargs
+    assert sent.get("response_format") == expected
+    assert "Follow this JSON Schema" in json.dumps(sent["messages"])
+    fallback = h.prepared.completion_call.capability_fallback_model_kwargs
+    assert (fallback is None) == (expected is None)
+
+
 @pytest.mark.asyncio
 async def test_rejected_saved_list_schema_falls_back_once_per_run(preflight_dispatch):
     h = preflight_dispatch
@@ -1238,7 +1327,6 @@ _REF_CONTRACT: dict[str, Any] = {
 }
 
 _SCHEMA = "json_schema"
-_OBJECT = {"type": "json_object"}
 
 # What the request carries today for each contract family, and for none of them is it
 # `strict: true`: the schema goes out as authored with strict False, or the plain JSON

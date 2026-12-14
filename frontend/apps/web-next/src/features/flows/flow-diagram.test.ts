@@ -312,6 +312,46 @@ describe("flowDiagram", () => {
     expect(diagram(steps, { 3: "{{step_1_deleted . output.text}}" })).toBeNull();
   });
 
+  it("matches a saved step name in full even when it starts like an alias or deletion marker", () => {
+    const reader = makeStep(2, { input_source: "flow_input" });
+    for (const name of [
+      "step_2_check",
+      "step_2_deleted_check",
+      "step_02",
+      "step_0",
+      "step_9",
+      "step_1_deleted"
+    ]) {
+      const steps = [makeStep(1, { user_description: name }), reader];
+      const graph = diagram(steps, { 2: "{{ " + name + " }}" });
+      expect(
+        graph?.edges.filter((edge) => edge.target === "s2"),
+        name
+      ).toEqual([
+        { source: "s1", target: "s2" },
+        { source: "material", target: "s2" }
+      ]);
+    }
+    expect(diagram([makeStep(1), reader], { 2: "{{step_2_check}}" })).toBeNull();
+  });
+
+  it("uses the first saved name in run order and keeps real aliases and deletion markers distinct", () => {
+    const first = makeStep(1, { user_description: "step_2_check" });
+    const second = makeStep(2, { user_description: "step_2_check" });
+    const reader = makeStep(3, { input_bindings: { question: "Fast text" } });
+    const steps = [second, first, reader];
+    const incoming = (name: string) =>
+      diagram(steps, { 3: "{{" + name + "}}" })?.edges.filter((edge) => edge.target === "s3");
+    expect(incoming("step_2_check")).toEqual([{ source: "s1", target: "s3" }]);
+    expect(incoming("step_2 . output.text")).toEqual([{ source: "s2", target: "s3" }]);
+    const collision = makeStep(1, { user_description: "step_2" });
+    const graph = diagram([collision, second, reader], { 3: "{{step_2}}" });
+    expect(graph?.edges.filter((edge) => edge.target === "s3")).toEqual([
+      { source: "s2", target: "s3" }
+    ]);
+    expect(incoming("step_1_deleted")).toBeUndefined();
+  });
+
   it("trims upload path segments without dropping empty or invalid indexes", () => {
     const steps = [
       makeStep(1),
