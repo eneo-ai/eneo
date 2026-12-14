@@ -124,6 +124,7 @@ async def test_draft_test_visibility_follows_current_edit_rights(
             user=member,
             name="Ordinary",
             created=timedelta(days=2),
+            asked=[timedelta(days=1)],
             assistant_id=assistant,
         )
 
@@ -172,6 +173,15 @@ async def test_draft_test_visibility_follows_current_edit_rights(
         return [
             [item["id"] for item in page.json()["items"]] for page in [history, recent]
         ]
+
+    # Export visibility is independent of the editor's personal history.
+    async with db_container() as container:
+        exported = await container.session_repo().get_by_tenant(member.tenant_id)
+        questions = await container.question_repo().get_by_tenant(
+            member.tenant_id, NOW - timedelta(days=3), NOW + timedelta(days=1)
+        )
+        assert {s.id for s in exported}.intersection(ids) == {ordinary}
+        assert {q.session_id for q in questions}.intersection(ids) == {ordinary}
 
     expected = [str(ids[1]), str(ids[0])]
     assert await visible() == [expected, expected]

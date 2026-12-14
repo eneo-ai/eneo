@@ -109,7 +109,10 @@ consult their own specialists without publishing them.
 
 If a specialist is unavailable, the orchestrator is told that expertise is
 missing and should explain any resulting gap. If all linked specialists are
-unavailable, Eneo refuses the question before saving a turn.
+unavailable, Eneo refuses the question before saving a turn. In a shared
+Space, saving only draft specialists on an assistant that supports tools
+therefore stops ordinary chats. Publish at least one available specialist
+or remove all specialist links to let the assistant answer on its own.
 
 One question shares a bounded execution budget across the orchestrating
 assistant and its specialists. The limits cover work Eneo dispatches, including

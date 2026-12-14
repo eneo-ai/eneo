@@ -43,6 +43,23 @@ const removeButton = (name: string) =>
   page.getByRole("button", { name: `${m.remove_specialist()} ${name}` });
 
 describe("SpecialistList", () => {
+  it("warns before saving only drafts with a tool model", async () => {
+    render(SpecialistList, { specialists: specialists(), supportsTools: true });
+    await removeButton("Gardener").click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_all_drafts_warning());
+    await removeButton("Barista").click();
+    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("does not warn about blocked chats when the assistant answers on its own", async () => {
+    render(SpecialistList, { specialists: specialists().slice(0, 1), supportsTools: false });
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_drafts_notice({ count: 1, total: 1 }));
+  });
+
   it("marks the linked draft and clears the notice when it is removed", async () => {
     render(SpecialistList, { specialists: specialists() });
     await expect

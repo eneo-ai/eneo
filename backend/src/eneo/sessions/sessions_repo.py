@@ -7,7 +7,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import QueryableAttribute, aliased, selectinload
+from sqlalchemy.orm import (
+    InstrumentedAttribute,
+    QueryableAttribute,
+    aliased,
+    selectinload,
+)
 
 from eneo.actors.actors.space_actor import SpaceAccessFacts, SpaceRoleFact
 from eneo.data_retention.derivations import (
@@ -67,6 +72,32 @@ class SessionOwnership(NamedTuple):
     assistant_id: UUID | None
     group_chat_id: UUID | None
     test_draft_specialists: bool = False
+
+
+def reportable_session(
+    session_id: InstrumentedAttribute[UUID] | InstrumentedAttribute[UUID | None],
+) -> sa.ColumnElement[bool]:
+    """Exclude editor tests and helper runs from Insights and exports.
+
+    Question reports can include sessionless questions, so avoid an inner join.
+    """
+    ordinary = (
+        Sessions.test_draft_specialists.is_(False)
+        if session_id is Sessions.id
+        else ~sa.exists(
+            sa.select(Sessions.id)
+            .where(Sessions.id == session_id, Sessions.test_draft_specialists.is_(True))
+            .correlate_except(Sessions)
+        )
+    )
+    return sa.and_(
+        ordinary,
+        ~sa.exists(
+            sa.select(HelpAssistantRuns.id).where(
+                HelpAssistantRuns.session_id == session_id
+            )
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -911,7 +942,7 @@ class SessionRepository:
     ) -> list[SessionInDB]:
         query = self._filter_by_tenant(sa.select(Sessions), tenant_id)
         query = self._exclude_unreadable_copies(
-            self._exclude_helper_run_sessions(query)
+            query.where(reportable_session(Sessions.id))
         )
 
         if start_date is not None:

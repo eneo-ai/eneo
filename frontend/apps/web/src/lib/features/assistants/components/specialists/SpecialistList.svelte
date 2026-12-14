@@ -21,10 +21,16 @@
     specialists: NonNullable<Assistant["specialists"]>;
     /** Assistants that can never be specialists here, such as the assistant itself. */
     excludeIds?: string[];
+    supportsTools?: boolean;
     publishing?: PublishableResourceEndpoints;
   };
 
-  let { specialists = $bindable([]), excludeIds = [], publishing }: Props = $props();
+  let {
+    specialists = $bindable([]),
+    excludeIds = [],
+    supportsTools = false,
+    publishing
+  }: Props = $props();
 
   const {
     state: { currentSpace }
@@ -79,7 +85,11 @@
 
 {#if draftSpecialists.length}
   <p role="status" class="text-warning-stronger mb-2 text-sm">
-    {m.specialists_drafts_notice({ count: draftSpecialists.length, total: specialists.length })}
+    {#if supportsTools && draftSpecialists.length === specialists.length}
+      {m.specialists_all_drafts_warning()}
+    {:else}
+      {m.specialists_drafts_notice({ count: draftSpecialists.length, total: specialists.length })}
+    {/if}
   </p>
 {/if}
 

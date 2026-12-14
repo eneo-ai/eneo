@@ -552,6 +552,7 @@
           {/if}
           <SpecialistList
             bind:specialists={$update.specialists}
+            supportsTools={toolModel?.supports_tool_calling === true}
             excludeIds={[$resource.id]}
             publishing={data.eneo.assistants}
           />
