@@ -37,6 +37,7 @@ import {
   LeaveConfirmation,
   type LeaveConfirmationHandle
 } from "@/components/composites/leave-confirmation";
+import { useFileUploads } from "@/features/files/use-file-uploads";
 import { conversationFiles, deriveActivity } from "./activity";
 import { ActivityPanelBody, type ActivityTab } from "./activity-panel";
 import { ActivityTimings } from "./activity-timings";
@@ -85,7 +86,7 @@ import {
   toolLabel,
   useToolApprovalState
 } from "./tool-approvals";
-import { ContextUsageBar } from "./context-usage-bar";
+import { ContextUsageBar, contextLimitMessage } from "./context-usage-bar";
 import { ChatSkills } from "./chat-skills";
 import { ChatTools, mcpConversationOptions } from "./mcp-controls";
 import { QuestionPrompt, type AnswerDraft } from "./question-prompt";
@@ -123,6 +124,7 @@ function sameQuestion(
 type SentQuestion = {
   text: string;
   files: SentFiles;
+  tools?: ChatSendOptions["tools"];
   cardAnswer?: CardAnswer;
   flowDraftEditingAllowed?: boolean;
 };
@@ -357,7 +359,9 @@ export function ChatView(props: ChatViewProps) {
     onWorkChange(true);
     return () => onWorkChange(false);
   }, [active, onWorkChange]);
-  useBeforeUnloadWarning(draft.hasInput);
+  // While mounted, LeaveConfirmation handles both router navigation and
+  // beforeunload for the draft, pending sends and follow-up answers.
+  useBeforeUnloadWarning(Boolean(props.conversation?.fallback) && draft.hasInput);
   if (props.conversation?.fallback) return props.conversation.fallback;
   return (
     <SidePanelProvider key={props.conversation?.key}>
@@ -450,8 +454,10 @@ function ConversationView({
   const [streamError, setStreamError] = useState<EneoDataParts["error"] | null>(null);
   const streamErrorRef = useRef<EneoDataParts["error"] | null>(null);
   const streamStartedRef = useRef(false);
-  // The question on its way: its text and the attachments it took from the
-  // composer, put back if it fails before the answer starts.
+  // A retry can own temporary uploads that do not belong in the current draft.
+  // The same upload owner as the composer cleans them up on discard or unmount.
+  const retryUploads = useFileUploads();
+  const hasRetryUploads = retryUploads.files.length > 0;
   const pendingSendRef = useRef<{
     question: SentQuestion;
     fromOpenCard: boolean;
@@ -496,12 +502,17 @@ function ConversationView({
     () =>
       unanswered && {
         text: unanswered.parts.find((part) => part.type === "text")?.text ?? "",
-        files: unanswered.metadata?.files ?? []
+        files: unanswered.metadata?.files ?? [],
+        tools: partner.type === "group-chat" ? unanswered.metadata?.retryTools : null
       }
   );
   // Only an automatic restoration belongs to Retry. Typing the same
   // words again starts a separate draft, even in the same mode.
   const [restoredQuestion, setRestoredQuestion] = useState<SentQuestion>();
+  function rememberRestoredQuestion(question: SentQuestion | undefined) {
+    setRestoredQuestion(question);
+    if (question) setMentionId(question.tools?.assistants[0]?.id ?? NO_MENTION);
+  }
   const changeInput = useCallback(
     (value: string) => {
       setRestoredQuestion(undefined);
@@ -642,11 +653,14 @@ function ConversationView({
         announce(described.message);
         if (!pending) return;
         const { question, fromOpenCard } = pending;
-        if (
-          !question.cardAnswer &&
-          (described.context || (!streamStartedRef.current && pending.restoreText))
-        ) {
-          if (!input.trim()) setRestoredQuestion(question);
+        const restoreDraft =
+          pending.restoreText &&
+          !retryInAsk(question) &&
+          !hasInput &&
+          !panel.quote &&
+          mentionId === NO_MENTION;
+        if (restoreDraft && (!streamStartedRef.current || described.context)) {
+          rememberRestoredQuestion(question);
           setInput((current) => (current.trim() ? current : question.text));
         }
         if (streamStartedRef.current) {
@@ -661,10 +675,12 @@ function ConversationView({
           }
           return;
         }
-        // Only files taken from this composer can be put back here.
         // Keep focus in the composer when a failed first send reopens the start view.
         if (fromOpenCard) setRejectedCard(question);
-        attachments.restore(pending.attachments);
+        if (pending.attachments.length) {
+          const owner = restoreDraft ? attachments : retryUploads;
+          owner.restore(pending.attachments);
+        }
         setMessages((current) => {
           const last = current.at(-1);
           if (
@@ -744,8 +760,8 @@ function ConversationView({
   }, [announce, openQuestionId, openQuestionText, t]);
 
   const answering = Boolean(currentAnswer?.picked.length || currentAnswer?.other.trim());
-  const unsent = hasInput || waitingToSend || answering;
-  const hasWork = sending || panel.dirty || Boolean(panel.quote) || answering;
+  const unsent = hasInput || hasRetryUploads || waitingToSend || answering;
+  const hasWork = sending || panel.dirty || Boolean(panel.quote) || answering || hasRetryUploads;
   useLayoutEffect(() => {
     if (!hasWork || !onWorkChange) return;
     onWorkChange(true);
@@ -993,6 +1009,7 @@ function ConversationView({
       partner.type === "group-chat" && mentionId !== NO_MENTION
         ? partner.mentionableAssistants?.find((assistant) => assistant.id === mentionId)
         : undefined;
+    const tools = mention ? { assistants: [{ id: mention.id, handle: mention.handle }] } : null;
     const mcpOptions = mcpConversationOptions({
       servers: toolChoices.mcpServers,
       hasSpecialists: toolChoices.hasSpecialists,
@@ -1002,7 +1019,8 @@ function ConversationView({
       supportsToolApproval: partner.type !== "group-chat"
     });
     return {
-      tools: mention ? { assistants: [{ id: mention.id, handle: mention.handle }] } : null,
+      // A retry belongs to its original recipient, even when the new draft mentions someone else.
+      tools: retry ? (retry.tools ?? null) : tools,
       // The assistant may end a turn with a question; the dock shows it.
       allow_questions: partner.type !== "group-chat" ? true : undefined,
       flow_draft_editing_allowed: retry && retryInAsk(retry) ? false : flowDraftEditingAllowed,
@@ -1092,7 +1110,8 @@ function ConversationView({
         retry.files.length > 0 ||
         batch.length > 0 ||
         panel.quote !== null ||
-        (input.trim() !== "" && (retry !== restoredQuestion || input.trim() !== question)));
+        ((input.trim() !== "" || mentionId !== NO_MENTION) &&
+          (retry !== restoredQuestion || input.trim() !== question)));
     if (!keepInLog) setInput("");
 
     if (!resendFiles && batch.some((attachment) => attachment.uploading)) {
@@ -1153,24 +1172,30 @@ function ConversationView({
     const question: SentQuestion = {
       text,
       files,
+      tools: request.tools,
       cardAnswer: fromCard ? draft : undefined,
       flowDraftEditingAllowed: request.flow_draft_editing_allowed
     };
     const fromOpenCard = fromCard && sameQuestion(draft.card, openQuestion);
     const fileIds = new Set(files.map((file) => file.id));
-    const restoreText =
-      !fromCard &&
-      (draft !== null ||
-        (restoredQuestion === lastQuestion &&
-          input.trim() === text &&
-          !panel.quote &&
-          attachments.attachments.every((file) => file.fileId && fileIds.has(file.fileId))));
-    pendingSendRef.current = {
+    // A retry can consume its own recovered text, even after switching to Edit.
+    // It may put that text back only if the composer can repeat the same request.
+    const consumesRestoredText =
+      draft === null &&
+      restoredQuestion !== undefined &&
+      restoredQuestion === lastQuestion &&
+      input.trim() === text &&
+      !panel.quote &&
+      attachments.attachments.every((file) => file.fileId && fileIds.has(file.fileId));
+    const composerFiles = attachments.detach(fileIds);
+    const pending = {
       question,
       fromOpenCard,
-      restoreText,
-      attachments: attachments.detach(fileIds)
+      restoreText:
+        draft !== null ? !fromCard : consumesRestoredText && composerFiles.length === fileIds.size,
+      attachments: composerFiles
     };
+    pendingSendRef.current = pending;
 
     // The backend wants exactly ONE of session_id/assistant_id/group_chat_id:
     // continuing a session identifies the partner through the session.
@@ -1184,11 +1209,16 @@ function ConversationView({
     };
 
     const send = () => {
-      // A cancelled wait must not consume the selected group recipient.
-      if (!fromCard && mentionId !== NO_MENTION) {
+      if (mentionId !== NO_MENTION && (consumesRestoredText || (draft !== null && !fromCard))) {
         setMentionId((current) => (current === mentionId ? NO_MENTION : current));
       }
-      if (draft === null && restoreText) setInput("");
+      // A stopped wait still offers the old retry. Transfer its files only
+      // when the request actually goes out, or discard them on a new message.
+      if (retryUploads.current().length) {
+        pending.attachments.push(...retryUploads.detach(fileIds));
+        retryUploads.discard();
+      }
+      if (consumesRestoredText) setInput("");
       setRestoredQuestion(undefined);
       clearError();
       setUnanswered(null);
@@ -1217,7 +1247,7 @@ function ConversationView({
         // Once the view has gone, this deletes the files instead.
         if (taken) attachments.restore(taken.attachments);
         if (draft && !fromCard) {
-          setRestoredQuestion(draft.retry);
+          rememberRestoredQuestion(draft.retry);
           withdrawQuestion(draft, first);
         }
       });
@@ -1273,22 +1303,25 @@ function ConversationView({
   const queuedUploads: PendingUpload[] = (queuedQuestion?.files ?? []).map(
     ({ id, name, size, mimetype }) => ({ key: id, name, size, mimetype, uploading: false })
   );
-  const composerAttachments = pendingQuestion
-    ? {
-        ...attachments,
-        attachments: attachments.attachments.filter(
-          (attachment) => !pendingKeys.has(attachment.key)
-        )
-      }
-    : attachments;
+  const composerAttachments = {
+    ...attachments,
+    attachments: pendingQuestion
+      ? attachments.attachments.filter((file) => !pendingKeys.has(file.key))
+      : attachments.attachments,
+    removeAttachment(key: string) {
+      const fileId = attachments.attachments.find((file) => file.key === key)?.fileId;
+      attachments.removeAttachment(key);
+      // Removing a restored upload deletes it. The original request can no longer be sent.
+      if (fileId && lastQuestion?.files.some((file) => file.id === fileId)) discardRetry();
+    }
+  };
 
   // Attachments still uploading do not block: the question waits for them in
   // the conversation. An empty draft is the composer's to explain.
   const unavailable =
     sendUnavailable ?? (partnerCannotAnswer(partner) ? t("no_completion_model_description") : null);
   const offline = online ? null : t("chat_send_offline");
-  const sendBlocked =
-    offline ?? (usage.willExceedContext ? t("context_usage_will_exceed_estimate") : null);
+  const sendBlocked = offline ?? (usage.willExceedContext ? t(contextLimitMessage(usage)) : null);
   // Preflight only measures the composer. Use the same rule for a direct
   // send and a send that needs confirmation because it retires another card.
   const blockedFor = (card?: CardAnswer) => (card ? offline : sendBlocked);
@@ -1399,7 +1432,10 @@ function ConversationView({
         variant="ghost"
         size="sm"
         value={mentionId}
-        onChange={setMentionId}
+        onChange={(id) => {
+          setRestoredQuestion(undefined);
+          setMentionId(id);
+        }}
         options={[
           { value: NO_MENTION, label: t("mentions") },
           ...partner.mentionableAssistants!.map((assistant) => ({
@@ -1483,11 +1519,32 @@ function ConversationView({
       />
     ) : null;
 
-  const logRetry = lastQuestion !== retryInCard ? lastQuestion : null;
+  const logRetry = failure && lastQuestion !== retryInCard ? lastQuestion : null;
+  const separateFiles = logRetry?.files.some((file) => !attachments.fileIds.includes(file.id));
   const preservedDraft = lastQuestion?.cardAnswer
     ? currentAnswer === lastQuestion.cardAnswer.draft
-    : lastQuestion && input.trim() === lastQuestion.text;
+    : lastQuestion && !separateFiles && restoredQuestion === lastQuestion;
   const answerTooLong = failure?.context && retryInCard && retryInCard === lastQuestion;
+  function retryHint(previous: SentQuestion) {
+    const ask = retryInAsk(previous);
+    if (separateFiles) {
+      const count = previous.files.length;
+      const resend = t(ask ? "flows_chat_retry_ask_files" : "chat_retry_files", { count });
+      const newMessage = t(
+        hasRetryUploads ? "chat_retry_temporary_files" : "chat_retry_saved_files",
+        { count }
+      );
+      return `${resend} ${newMessage}`;
+    }
+    return ask ? t("flows_chat_retry_ask") : undefined;
+  }
+  function discardRetry() {
+    retryUploads.discard();
+    setRestoredQuestion(undefined);
+    setLastQuestion(null);
+    clearError();
+    (started ? dockInputRef.current : startInput())?.focus();
+  }
   const errorNotice = failure ? (
     <ChatFailureNotice
       failure={failure}
@@ -1502,7 +1559,10 @@ function ConversationView({
       retry={
         logRetry
           ? {
-              hint: retryInAsk(logRetry) ? t("flows_chat_retry_ask") : undefined,
+              hint: retryHint(logRetry),
+              uploads: hasRetryUploads
+                ? { files: retryUploads.files, discard: discardRetry }
+                : undefined,
               send: () => sendQuestion(logRetry.text, logRetry)
             }
           : undefined
@@ -1512,7 +1572,8 @@ function ConversationView({
   ) : null;
 
   // A closed tab loses the draft; a reload also loses unsent attachments.
-  const unsentQuestionOnly = !panel.dirty && attachments.attachments.length === 0;
+  const unsentQuestionOnly =
+    !panel.dirty && !hasRetryUploads && attachments.attachments.length === 0;
   const leaveConfirmation = (
     <LeaveConfirmation
       ref={leaveConfirmationRef}

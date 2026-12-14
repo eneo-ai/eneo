@@ -3,7 +3,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { PencilLine } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { IconTile } from "@/components/composites/icon-tile";
 import type { ToolCallRecord } from "@/features/chat/side-panel/message-tool-calls";
 import { anchorForPath } from "../editor/field-problems";
@@ -17,6 +17,7 @@ import {
 import { httpAuthSummary, httpBodyModeLabel, reviewChoiceLabel } from "../editor/step-labels";
 import type { ReviewPolicy } from "../editor/step-types";
 import { runtimeInputLabel, stepLabel } from "../flow-labels";
+import { useFocusHandoff } from "../use-focus-handoff";
 import { isFlowsToolCall } from "./flows-tool-call";
 import { ReferenceText } from "./reference-text";
 import { useFlowReferences } from "./reference-pill";
@@ -468,12 +469,24 @@ function changeSummary(item: Record<string, unknown>, t: Translate): string | nu
 }
 
 /** A historical order or name may now belong to a different step. */
-function StepAction({ step, title }: { step: ChangedStep; title: string }) {
+function StepAction({
+  step,
+  title,
+  ahead,
+  getTrigger
+}: {
+  step: ChangedStep;
+  title: string;
+  ahead: boolean;
+  getTrigger: () => HTMLButtonElement | null | undefined;
+}) {
   const t = useTranslations();
   const descriptionId = useId();
   const references = useFlowReferences();
-  if (!references) return null;
-  const saved = references.flow.steps.find((item) => item.id === step.stepId);
+  const saved = references?.flow.steps.find((item) => item.id === step.stepId);
+  // A step can disappear several revisions after its receipt became historical.
+  const handoff = useFocusHandoff(ahead || !saved, getTrigger);
+  if (ahead || !references) return null;
   if (!saved) {
     return (
       <Text type="supporting" size="sm" as="p" className="m-0">
@@ -491,7 +504,7 @@ function StepAction({ step, title }: { step: ChangedStep; title: string }) {
     else references.onShowStep(step.stepId);
   };
   return (
-    <div>
+    <div {...handoff}>
       {currentTitle !== title ? (
         <Text type="supporting" size="sm" as="p" id={descriptionId} className="m-0 wrap-anywhere">
           {t("flows_change_card_current_step", { step: currentTitle })}
@@ -505,6 +518,43 @@ function StepAction({ step, title }: { step: ChangedStep; title: string }) {
         onClick={showStep}
       />
     </div>
+  );
+}
+
+function StepComparison({
+  step,
+  current,
+  ahead,
+  defaultIsOpen
+}: {
+  step: ChangedStep;
+  current: boolean;
+  ahead: boolean;
+  defaultIsOpen: boolean;
+}) {
+  const t = useTranslations();
+  const title = stepLabel({ user_description: step.name, step_order: step.stepOrder }, t);
+  const disclosure = useRef<HTMLDivElement>(null);
+  const getTrigger = () =>
+    disclosure.current?.querySelector<HTMLButtonElement>(".astryx-collapsible-trigger");
+  // A refresh can turn a focused reference into plain historical text.
+  const referenceHandoff = useFocusHandoff(!current, getTrigger);
+  return (
+    <Collapsible
+      ref={disclosure}
+      trigger={`${title} · ${t("flows_change_card_fields", { count: step.fields.length })}`}
+      chevronPosition="start"
+      defaultIsOpen={defaultIsOpen}
+    >
+      <div className="flex flex-col gap-2.5 pb-2">
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0" {...referenceHandoff}>
+          {step.fields.map((field) => (
+            <FieldChange key={field.field} field={field} current={current} />
+          ))}
+        </ul>
+        <StepAction step={step} title={title} ahead={ahead} getTrigger={getTrigger} />
+      </div>
+    </Collapsible>
   );
 }
 
@@ -575,26 +625,15 @@ export function FlowChangeCard({
         </div>
       ) : null}
       <div className={CARD_COLLAPSIBLE_CLASS}>
-        {steps.map((step) => {
-          const title = stepLabel({ user_description: step.name, step_order: step.stepOrder }, t);
-          return (
-            <Collapsible
-              key={step.stepId}
-              trigger={`${title} · ${t("flows_change_card_fields", { count: step.fields.length })}`}
-              chevronPosition="start"
-              defaultIsOpen={steps.length === 1}
-            >
-              <div className="flex flex-col gap-2.5 pb-2">
-                <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
-                  {step.fields.map((field) => (
-                    <FieldChange key={field.field} field={field} current={current} />
-                  ))}
-                </ul>
-                {ahead ? null : <StepAction step={step} title={title} />}
-              </div>
-            </Collapsible>
-          );
-        })}
+        {steps.map((step) => (
+          <StepComparison
+            key={step.stepId}
+            step={step}
+            current={current}
+            ahead={ahead}
+            defaultIsOpen={steps.length === 1}
+          />
+        ))}
       </div>
     </section>
   );

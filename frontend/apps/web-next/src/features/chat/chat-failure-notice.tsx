@@ -9,7 +9,11 @@ import type { ChatFailure } from "@/lib/chat/chat-error";
 type Props = {
   failure: ChatFailure;
   preserved?: "answer" | "question";
-  retry?: { send: () => void; hint?: string };
+  retry?: {
+    send: () => void;
+    hint?: string;
+    uploads?: { files: readonly { key: string; name: string }[]; discard: () => void };
+  };
   retryRef: Ref<HTMLButtonElement>;
   onNewConversation?: () => void;
 };
@@ -30,7 +34,8 @@ export function ChatFailureNotice({
   const detailsId = useId();
   const { isOpen, toggle } = useCollapsible({ isCollapsible: { defaultIsOpen: false } });
   const { used, limit } = failure.context ?? {};
-  const hasDetails = failure.details.length > 0;
+  const uploads = retry?.uploads;
+  const hasDetails = failure.details.length > 0 || Boolean(uploads);
   const startNew = failure.context && onNewConversation;
 
   return (
@@ -102,16 +107,36 @@ export function ChatFailureNotice({
           </HStack>
         )}
         {hasDetails && (
-          <ul
-            hidden={!isOpen}
-            id={detailsId}
-            aria-label={t("chat_error_details_label")}
-            className="text-ax-text-secondary m-0 list-none space-y-1 p-0 font-mono text-xs"
-          >
-            {failure.details.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
+          <div hidden={!isOpen} id={detailsId} className="space-y-2">
+            {uploads && (
+              <VStack gap={1} hAlign="start">
+                <p className="m-0 font-medium">{t("chat_retry_uploads")}</p>
+                <ul className="m-0 list-none space-y-1 p-0">
+                  {uploads.files.map((file) => (
+                    <li key={file.key}>
+                      <bdi>{file.name}</bdi>
+                    </li>
+                  ))}
+                </ul>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  label={t("chat_retry_discard")}
+                  onClick={uploads.discard}
+                />
+              </VStack>
+            )}
+            {failure.details.length > 0 && (
+              <ul
+                aria-label={t("chat_error_details_label")}
+                className="text-ax-text-secondary m-0 list-none space-y-1 p-0 font-mono text-xs"
+              >
+                {failure.details.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </VStack>
     </HStack>

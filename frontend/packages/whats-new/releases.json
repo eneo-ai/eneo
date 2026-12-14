@@ -341,8 +341,8 @@
             "sv": "Ta tillbaka ett meddelande innan det skickas"
           },
           "body": {
-            "en": "In the new web app, choose Stop and edit while a file uploads or a model setting is saved. Your message returns to the message box. You can start typing the next message once the first one has been sent.",
-            "sv": "Välj Stoppa och ändra i den nya webbappen medan en fil laddas upp eller en modellinställning sparas. Då får du tillbaka meddelandet i skrivrutan. Du kan börja på nästa meddelande när det första har skickats."
+            "en": "In the new web app, choose Stop and edit while a file uploads or a model setting is saved. A message returns to the message box. A follow-up answer returns to its question.",
+            "sv": "Välj Stoppa och ändra i den nya webbappen medan en fil laddas upp eller en modellinställning sparas. Meddelandet kommer tillbaka till skrivrutan. Ett svar på en följdfråga finns kvar vid frågan."
           }
         },
         {
@@ -354,8 +354,8 @@
             "sv": "Skicka den fil du just har valt"
           },
           "body": {
-            "en": "When you select a file again in the new web app, the chat uploads it again. An earlier attachment with the same name, type and size could previously take its place.",
-            "sv": "När du väljer en fil på nytt i den nya webbappen laddar chatten upp den igen. Tidigare kunde en äldre bilaga med samma namn, typ och storlek följa med i stället."
+            "en": "When you select a file again in the new web app, the chat uploads it again. If you remove an attachment that returned to the message box after an error, you can edit and send the remaining draft. Try again disappears for that question.",
+            "sv": "När du väljer en fil på nytt i den nya webbappen laddar chatten upp den igen. Om du tar bort en bilaga som kom tillbaka till skrivrutan efter ett fel försvinner Försök igen för den frågan. Du kan ändra och skicka resten av utkastet."
           }
         },
         {

@@ -55,7 +55,7 @@ from eneo.flows.domain.schema_engine import (
     ContractFinding,
     ContractNotEvaluable,
     ContractViolation,
-    enum_allows_object,
+    allows_object_literal,
     evaluate_contract,
     evaluate_property,
     property_schema,
@@ -193,7 +193,7 @@ def serve_tool_argument_checks(connection: Connection, alarm_seconds: float) -> 
             elif request.operation is _Operation.FIXED_PROPERTIES:
                 answer = _fixed_properties(json.loads(request.value_text), schema)
             else:
-                answer = enum_allows_object(schema)
+                answer = allows_object_literal(schema)
         except Exception as exc:  # the child's boundary: the parent logs the type
             answer = _CheckRaised(type(exc).__name__)
         finally:
@@ -618,7 +618,7 @@ async def check_contract_value(
 
 
 async def check_object_alternative(schema: Mapping[str, object]) -> bool:
-    """Whether an enumerated object can satisfy this step's contract."""
+    """Whether an object literal can satisfy this step's contract."""
     return await _CONTRACT_CHECKER.check_object_alternative(schema)
 
 

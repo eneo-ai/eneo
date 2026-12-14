@@ -20,6 +20,7 @@ from referencing.jsonschema import DRAFT202012, Schema
 from eneo.flows.domain.schema_engine import (
     CONTRACT_FAILURES,
     LOCAL_SCHEMA_REGISTRY,
+    ROOT_COMBINATORS,
     ContractFinding,
     ContractNotEvaluable,
     SchemaValidator,
@@ -28,6 +29,7 @@ from eneo.flows.domain.schema_engine import (
     dialect_of,
     enumerated_objects,
     evaluate_contract,
+    object_literals,
 )
 from eneo.flows.domain.strict_schema_limits import (
     COMMON_STRICT_SCHEMA_LIMITS,
@@ -942,50 +944,43 @@ def _have_distinct_required_tags(branches: list[Mapping[str, object]]) -> bool:
     return any(len(values) == len(branches) for values in tags.values())
 
 
-def _root_alternatives(schema: Mapping[str, object]) -> Iterator[Mapping[str, object]]:
-    """Only alternatives for the whole result, excluding properties and items."""
+def _root_schemas(schema: Mapping[str, object]) -> Iterator[Mapping[str, object]]:
+    """Schemas applied to the whole result, excluding properties and items."""
     yield schema
-    for keyword in ("anyOf", "oneOf"):
+    for keyword in ROOT_COMBINATORS:
         branches = schema.get(keyword)
         if isinstance(branches, list):
             for branch in cast(list[object], branches):
                 if isinstance(branch, dict):
-                    yield from _root_alternatives(cast(dict[str, object], branch))
-
-
-def _has_object_enum(schema: Mapping[str, object]) -> bool:
-    values = schema.get("enum")
-    return isinstance(values, list) and any(
-        isinstance(value, dict) for value in cast(list[object], values)
-    )
+                    yield from _root_schemas(cast(dict[str, object], branch))
 
 
 def declared_object_alternative(schema: dict[str, object]) -> bool | None:
-    """Return None only when an enumerated object needs a separate contract check."""
-    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf", "const"}
-    if constraints.intersection(schema):
-        return False
+    """Return None only when an object literal needs a separate contract check."""
     declared = _declared_root_types(schema)
-    unions = {"oneOf", "anyOf"}.intersection(schema)
-    if "enum" in schema:
-        return (
-            None
-            if {"object", "array"} <= declared and _has_object_enum(schema)
-            else False
-        )
-    if not unions:
-        return "object" in declared
-    if len(unions) != 1 or (declared and "object" not in declared):
+    if declared and "object" not in declared:
         return False
+    if "enum" in schema or "const" in schema:
+        return None if next(object_literals(schema), None) is not None else False
 
-    alternatives = schema[unions.pop()]
-    if not isinstance(alternatives, list):
-        return False
-    if _explicit_object_branch(schema, cast(list[object], alternatives), constraints):
-        return True
+    # A branch alone cannot establish compatibility across an intersection.
+    # Let the isolated check test concrete candidates against the whole contract.
+    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf"}
+    unions = {"oneOf", "anyOf"}.intersection(schema)
+    if not constraints.intersection(schema) and len(unions) <= 1:
+        if not unions:
+            return "object" in declared
+        alternatives = schema[unions.pop()]
+        if not isinstance(alternatives, list):
+            return False
+        if _explicit_object_branch(
+            schema, cast(list[object], alternatives), constraints
+        ):
+            return True
+
     try:
-        for branch in _root_alternatives(schema):
-            if _has_object_enum(branch):
+        for branch in _root_schemas(schema):
+            if next(object_literals(branch), None) is not None:
                 return None
             if {"$ref", "$dynamicRef"}.intersection(branch):
                 # A reference may reach a definition. Only use a child if
@@ -1013,7 +1008,7 @@ def _explicit_object_branch(
             return False
         if "object" not in types:
             continue
-        if (constraints | {"anyOf", "oneOf", "enum"}).intersection(branch):
+        if (constraints | {"anyOf", "oneOf", "enum", "const"}).intersection(branch):
             return False
         objects.append(branch)
     if "anyOf" in schema or len(objects) < 2:
