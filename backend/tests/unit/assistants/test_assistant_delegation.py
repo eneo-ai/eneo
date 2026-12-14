@@ -829,7 +829,7 @@ async def test_widget_checks_actual_inline_content_per_owner_before_history(
     # The administrative projection must distinguish an unreadable file from
     # a file known to exceed the budget.
     with pytest.raises(failure):
-        await turn.service.widget_prompt_fits(damaged)
+        await turn.service.widget_prompt_tokens(damaged)
 
     prepared = await turn.service._prepare_turn(
         question="", assistant_id=turn.assistant.id
@@ -863,9 +863,9 @@ async def test_widget_checks_actual_inline_content_per_owner_before_history(
     storage.side_effect = None
     content = File(**metadata.model_dump(), text="Policy", size=6, checksum="checksum")
     storage.return_value = [content]
-    assert await turn.service.widget_prompt_fits(damaged)
+    assert await turn.service.widget_prompt_tokens(damaged) is not None
     content.text = " Policy" * 12000
-    assert not await turn.service.widget_prompt_fits(damaged)
+    assert await turn.service.widget_prompt_tokens(damaged) is None
 
 
 async def test_hydrating_existing_bindings_preserves_their_modes_after_upload_limits_change(
@@ -945,11 +945,11 @@ async def test_widget_counts_inline_document_and_rendered_pages_against_one_wind
     turn.service.file_service.with_derived_images = AsyncMock(return_value=[text, page])
     model = turn.assistant.completion_model
     model.max_input_tokens = 2300  # 300 tokens after the normal question reserve
-    assert await turn.service.widget_prompt_fits(turn.assistant)
+    assert await turn.service.widget_prompt_tokens(turn.assistant) is not None
     model.vision = True
-    assert not await turn.service.widget_prompt_fits(turn.assistant)
+    assert await turn.service.widget_prompt_tokens(turn.assistant) is None
     model.max_input_tokens = 128000
-    assert await turn.service.widget_prompt_fits(turn.assistant)
+    assert await turn.service.widget_prompt_tokens(turn.assistant) is not None
 
 
 async def test_widget_uses_the_visitors_active_skill_budget_without_attachments(
@@ -983,7 +983,7 @@ async def test_widget_uses_the_visitors_active_skill_budget_without_attachments(
     )
     bindings = turn.service.skill_service.resolve_assistant_bindings_for_runtime
     bindings.return_value = SkillRuntimeResolution(eligible=(skill,), blocked=())
-    assert not await turn.service.widget_prompt_fits(turn.assistant)
+    assert await turn.service.widget_prompt_tokens(turn.assistant) is None
     async with turn.service.repo.session.begin():
         with pytest.raises(BadRequestException, match="context window"):
             await turn.service.ask(question="Policy?", assistant_id=turn.assistant.id)
@@ -993,7 +993,7 @@ async def test_widget_uses_the_visitors_active_skill_budget_without_attachments(
         eligible=(dataclasses.replace(skill, instructions="Follow the policy."),),
         blocked=(),
     )
-    assert await turn.service.widget_prompt_fits(turn.assistant)
+    assert await turn.service.widget_prompt_tokens(turn.assistant) is not None
     await turn.service._prepare_turn(question="Policy?", assistant_id=turn.assistant.id)
 
 

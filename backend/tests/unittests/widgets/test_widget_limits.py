@@ -376,3 +376,16 @@ def test_model_admission_reserves_the_final_answer_and_charges_an_interrupted_re
     final.finish(100, 50)
     assert tokens.charge((295, 165), completed=True) == (395, 365)
     assert tokens.charge((0, 0), completed=False) == (395, 365)
+
+
+@pytest.mark.parametrize(
+    ("parent", "specialist", "fits"),
+    [(99, 649, True), (99, 650, False), (399, 199, True), (399, 200, False)],
+)
+def test_fixed_widget_prompts_leave_room_for_each_reply(parent, specialist, fits):
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    tokens = WidgetQuestionTokens(1000)
+    assert (
+        tokens.can_consult(parent_prompt=parent, specialist_prompt=specialist) == fits
+    )

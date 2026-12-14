@@ -187,6 +187,7 @@ from eneo.widgets.application.widget_authentication_service import (
     WidgetAuthenticationService,
 )
 from eneo.widgets.application.widget_question_tokens import (
+    WidgetQuestionTokens,
     current_widget_question_tokens,
 )
 from eneo.widgets.domain.exceptions import WidgetPublicError
@@ -373,6 +374,7 @@ class _PreparedAssistantTurn:
     initial_skill_context_tokens: int
     is_personal_default: bool
     specialist_of_id: UUID | None = None
+    widget_prompt_tokens: int = 0
 
     def provider_policy(self) -> tuple[object, ...]:
         return (
@@ -1806,7 +1808,7 @@ class AssistantService:
         prompt_text: str,
         files: list["File"],
         validate_persistent_baseline: bool = False,
-    ) -> None:
+    ) -> int:
         """Per-message ask-time guard. Persistent attachments are gated on save,
         but a chat message's own uploads are not — and they are now inlined whole
         on the send and on every later replay. Count the persistent baseline plus
@@ -1818,7 +1820,7 @@ class AssistantService:
         change independently of the Assistant. History is budget-evicted
         downstream."""
         if not files and not validate_persistent_baseline:
-            return
+            return 0
         # URL-only files are sent as a signed URL — no inlined text, no derived
         # images — so they cost ~nothing. Count only the files whose content is
         # actually inlined; otherwise a large stored CSV would be rejected here
@@ -1841,7 +1843,7 @@ class AssistantService:
             if model.vision and countable
             else countable
         )
-        assert_prompt_and_files_fit_context(
+        return assert_prompt_and_files_fit_context(
             max_input_tokens=model.max_input_tokens,
             model_name=model.name,
             prompt_text=prompt_text,
@@ -1859,27 +1861,25 @@ class AssistantService:
             return assistant.with_attachment_content(files)
         return assistant
 
-    async def widget_prompt_fits(self, assistant: Assistant) -> bool:
-        """Check persistent files and active Skill instructions as a visitor turn would."""
+    async def widget_prompt_tokens(self, assistant: Assistant) -> int | None:
+        """Fixed visitor prompt cost, or None if the model cannot accept it."""
         assistant = await self._with_attachment_content(assistant)
         model = assistant.completion_model
         if model is None:
-            return False
+            return None
         plan = await self._create_skill_turn_plan(
             assistant=assistant,
             effective_config=None,
             space_is_personal=False,
             model=model,
         )
-        if not assistant.attachments and not plan.available:
-            return True
         runtime = plan.to_activation_runtime(
             selected_model_route=model.get_model_route(),
             max_input_tokens=model.max_input_tokens,
             supports_tool_calling=model.supports_tool_calling,
         )
         try:
-            await self._inline_attachments_for_visitor(
+            return await self._inline_attachments_for_visitor(
                 copy.copy(assistant),
                 model,
                 runtime.prompt,
@@ -1888,8 +1888,7 @@ class AssistantService:
                 ),
             )
         except BadRequestException:
-            return False
-        return True
+            return None
 
     async def _inline_attachments_for_visitor(
         self,
@@ -1899,7 +1898,7 @@ class AssistantService:
         *,
         files: list[File] | None = None,
         validate_persistent_baseline: bool = False,
-    ) -> None:
+    ) -> int:
         """A visitor never gets the files tool, so an "open with tool"
         attachment would reach the model as a link nothing can open: every
         attachment inlines for the visitor instead. The baseline is then
@@ -1911,11 +1910,11 @@ class AssistantService:
         step (fit guard, derived pages, completion input)."""
         files = files or []
         if not assistant.attachments and not validate_persistent_baseline and not files:
-            return
+            return count_tokens(prompt_text, model.name)
         assistant.withhold_file_reader()
         require_model_supports_files(model, assistant.attachments + files)
         try:
-            await self._assert_message_attachments_fit(
+            return await self._assert_message_attachments_fit(
                 assistant=assistant,
                 model=model,
                 prompt_text=prompt_text,
@@ -3955,12 +3954,13 @@ class AssistantService:
             effective_config is not None
             and (effective_config.models_enforced or effective_config.prompt_enforced)
         )
+        widget_prompt_tokens = 0
         if self.user.active_widget is not None:
             # Use the assistant’s current tools within the organisation’s widget policy.
             mcp_servers_override = self.user.active_widget.reachable_servers(
                 mcp_servers_override
             )
-            await self._inline_attachments_for_visitor(
+            widget_prompt_tokens = await self._inline_attachments_for_visitor(
                 assistant_to_ask,
                 effective_completion_model,
                 skill_composition.prompt,
@@ -3995,6 +3995,7 @@ class AssistantService:
             model_route=model_route,
             initial_skill_context_tokens=initial_skill_snapshot.measurement.tokens,
             specialist_of_id=specialist_of.orchestrator_id if specialist_of else None,
+            widget_prompt_tokens=widget_prompt_tokens,
             is_personal_default=is_personal_default,
         )
 
@@ -4254,6 +4255,11 @@ class AssistantService:
         policies = {plan.orchestrator_id: prepared.provider_policy()}
         candidates: list[AssistantCandidate] = []
         unavailable = 0
+        question_tokens = current_widget_question_tokens()
+        if self.user.active_widget is not None and question_tokens is None:
+            question_tokens = WidgetQuestionTokens(
+                get_settings().widget_question_token_limit
+            )
         for candidate in plan.candidates:
             try:
                 child = await self._prepare_turn(
@@ -4264,6 +4270,12 @@ class AssistantService:
                     disabled_mcp_server_ids=disabled_mcp_server_ids,
                     disabled_capabilities=disabled_capabilities,
                 )
+                if question_tokens is not None and not question_tokens.can_consult(
+                    parent_prompt=prepared.widget_prompt_tokens,
+                    specialist_prompt=child.widget_prompt_tokens,
+                ):
+                    unavailable += 1
+                    continue
                 await self._require_delegation_reranker(child)
             except _UNAVAILABLE_CANDIDATE as exc:
                 # A member the caller may not use, or one whose own model,

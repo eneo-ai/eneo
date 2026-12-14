@@ -31,12 +31,27 @@ class WidgetQuestionTokens:
     orchestrated: bool = False
     calls: list[WidgetModelCall] = field(default_factory=list[WidgetModelCall])
 
+    def _available(self, *, child: bool, spent: int) -> int:
+        # Keep a quarter of the question for the parent's final provider request.
+        return self.limit - spent - (self.limit // 4 if child else 0)
+
+    def can_consult(self, *, parent_prompt: int, specialist_prompt: int) -> bool:
+        """Can the fixed prompts fit even before history, tools and the question?
+
+        At least one output token is needed on each of the initial, specialist
+        and final requests. Actual provider payloads still go through admit().
+        """
+        first = parent_prompt + 1
+        child = specialist_prompt + 1
+        return child <= self._available(
+            child=True, spent=first
+        ) and first <= self._available(child=False, spent=first + child)
+
     def admit(
         self, prompt: int, maximum: int, *, budget: ExecutionBudget, input_bytes: int
     ) -> WidgetModelCall:
         spent = sum(call.input_tokens + call.output_tokens for call in self.calls)
-        # Keep a quarter of the question for the parent's final provider request.
-        available = self.limit - spent - (self.limit // 4 if budget.child_active else 0)
+        available = self._available(child=budget.child_active, spent=spent)
         if prompt >= available or maximum < 1:
             raise ExecutionLimitReached("widget_question_tokens")
         budget.reserve_model_request(input_bytes)

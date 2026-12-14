@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from eneo.files.file_content_loader import FileContentMissingError
 from eneo.icons.icon_repo import IconRepository
+from eneo.main.config import get_settings
 from eneo.main.exceptions import (
     BadRequestException,
     KnowledgeModelUnavailableException,
@@ -27,6 +28,7 @@ from eneo.object_content.content import ObjectContentError
 from eneo.roles.permissions import Permission, validate_permission
 from eneo.users.user import UserInDB
 from eneo.widgets.application.visitor_token_service import VisitorTokenService
+from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
 from eneo.widgets.domain.exceptions import (
     WidgetAdminRequiredError,
     WidgetFieldLockedError,
@@ -266,16 +268,16 @@ class WidgetService:
             if assistant.id in linked and assistant.published
         ]
 
-    async def _answerable(
+    async def _prompt_cost(
         self,
         space: "Space",
         assistant: "Assistant",
         *,
         check_reranker: bool,
         rerankers: dict[UUID, bool],
-    ) -> bool:
+    ) -> int | None:
         if not self._can_answer(space, assistant):
-            return False
+            return None
         model_id = assistant.rerank_model_id if check_reranker else None
         if model_id is not None:
             if model_id not in rerankers:
@@ -283,27 +285,22 @@ class WidgetService:
                     model_id, space.security_classification
                 )
             if not rerankers[model_id]:
-                return False
-        return await self.assistant_service.widget_prompt_fits(assistant)
+                return None
+        return await self.assistant_service.widget_prompt_tokens(assistant)
 
-    async def _reachable_assistants(
+    async def _can_consult(
         self,
         space: "Space",
-        target: Optional["Assistant"],
-        *,
-        include_specialists: bool,
-    ) -> list["Assistant"]:
-        if target is None:
-            return []
-        assistants = [target]
-        if include_specialists and target.orchestrates:
-            rerankers: dict[UUID, bool] = {}
-            for child in self._published_specialists(space, target):
-                if await self._answerable(
-                    space, child, check_reranker=True, rerankers=rerankers
-                ):
-                    assistants.append(child)
-        return assistants
+        child: "Assistant",
+        parent_prompt: int,
+        rerankers: dict[UUID, bool],
+    ) -> bool:
+        cost = await self._prompt_cost(
+            space, child, check_reranker=True, rerankers=rerankers
+        )
+        return cost is not None and WidgetQuestionTokens(
+            get_settings().widget_question_token_limit
+        ).can_consult(parent_prompt=parent_prompt, specialist_prompt=cost)
 
     async def assistant_exposure(self, assistant_id: UUID) -> WidgetExposureAssessment:
         paths = await self.repo.assistant_exposure_paths(
@@ -380,13 +377,12 @@ class WidgetService:
             return WidgetExposure.UNAVAILABLE
         orchestrates = enabled and root.orchestrates
         rerankers: dict[UUID, bool] = {}
-        if (
-            not space.is_shared()
-            or not root.published
-            or not await self._answerable(
-                space, root, check_reranker=orchestrates, rerankers=rerankers
-            )
-        ):
+        if not space.is_shared() or not root.published:
+            return WidgetExposure.UNAVAILABLE
+        parent_prompt = await self._prompt_cost(
+            space, root, check_reranker=orchestrates, rerankers=rerankers
+        )
+        if parent_prompt is None:
             return WidgetExposure.UNAVAILABLE
         if not orchestrates:
             return (
@@ -402,9 +398,7 @@ class WidgetService:
             if root_id not in members and child.id not in members:
                 continue
             try:
-                if await self._answerable(
-                    space, child, check_reranker=True, rerankers=rerankers
-                ):
+                if await self._can_consult(space, child, parent_prompt, rerankers):
                     return WidgetExposure.ACTIVE
             except PACKAGE_CONTENT_ERRORS:
                 result = WidgetExposure.UNKNOWN
@@ -443,12 +437,13 @@ class WidgetService:
             for id in sorted(selections, key=lambda id: names[id].casefold())
         ]
 
-    async def _activation_blockers(
+    def _activation_blockers(
         self,
         space: "Space",
         widget: Widget,
         *,
         assistants: Sequence["Assistant"],
+        target_ready: bool,
         include_specialists: bool,
         external: Sequence[ExternalToolServer],
     ) -> list[str]:
@@ -458,11 +453,9 @@ class WidgetService:
         )
         if target is not None:
             orchestrates = include_specialists and target.orchestrates
-            if not await self._answerable(
-                space, target, check_reranker=orchestrates, rerankers={}
-            ):
+            if not target_ready:
                 blockers.append("target_cannot_answer")
-            if orchestrates and len(assistants) == 1:
+            elif orchestrates and len(assistants) == 1:
                 blockers.append("no_available_specialists")
         if external and not self.get_policy().allow_external_tools:
             blockers.append("external_tools_not_allowed")
@@ -490,14 +483,26 @@ class WidgetService:
         include_specialists = (
             widget.specialists_enabled or widget.status != WidgetStatus.ACTIVE
         )
-        assistants = await self._reachable_assistants(
-            space, self._target(space, widget), include_specialists=include_specialists
-        )
+        target = self._target(space, widget)
+        assistants: list[Assistant] = []
+        parent_prompt = None
+        if target is not None:
+            assistants.append(target)
+            orchestrates = include_specialists and target.orchestrates
+            rerankers: dict[UUID, bool] = {}
+            parent_prompt = await self._prompt_cost(
+                space, target, check_reranker=orchestrates, rerankers=rerankers
+            )
+            if orchestrates and parent_prompt is not None:
+                for child in self._published_specialists(space, target):
+                    if await self._can_consult(space, child, parent_prompt, rerankers):
+                        assistants.append(child)
         external = self._external_tools(space, assistants)
-        blockers = await self._activation_blockers(
+        blockers = self._activation_blockers(
             space,
             widget,
             assistants=assistants,
+            target_ready=parent_prompt is not None,
             include_specialists=include_specialists,
             external=external,
         )

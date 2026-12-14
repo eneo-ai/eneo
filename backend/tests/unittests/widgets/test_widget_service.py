@@ -192,7 +192,7 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
     return WidgetService(
         rerank_service=AsyncMock(),
         assistant_service=SimpleNamespace(
-            widget_prompt_fits=AsyncMock(return_value=True)
+            widget_prompt_tokens=AsyncMock(return_value=20)
         ),
         user=user,
         repo=repo,
