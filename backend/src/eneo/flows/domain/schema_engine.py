@@ -355,6 +355,18 @@ def _enum_probe(
     return probe
 
 
+def object_literals(node: Mapping[str, object]) -> Iterator[dict[str, object]]:
+    """Object candidates at this node. When both keywords occur, a matching
+    constant must already be in the enum, whose membership we index below."""
+    values = node.get("enum")
+    if isinstance(values, list):
+        for value in cast(list[object], values):
+            if isinstance(value, dict):
+                yield cast(dict[str, object], value)
+    elif isinstance(constant := node.get("const"), dict):
+        yield cast(dict[str, object], constant)
+
+
 def enumerated_objects(schema: Schema) -> Iterator[tuple[int, dict[str, object]]]:
     """Object literals paired with their declaring node, including definitions."""
     pending: list[Resource[Schema]] = [
@@ -365,15 +377,12 @@ def enumerated_objects(schema: Schema) -> Iterator[tuple[int, dict[str, object]]
         node = resource.contents
         if not isinstance(node, dict):
             continue
-        values = node.get("enum")
-        if isinstance(values, list):
-            for value in cast(list[object], values):
-                if isinstance(value, dict):
-                    yield id(node), cast(dict[str, object], value)
+        for value in object_literals(node):
+            yield id(node), value
         pending.extend(resource.subresources())
 
 
-def enum_allows_object(schema: dict[str, object]) -> bool:
+def allows_object_literal(schema: dict[str, object]) -> bool:
     """Check object literals against the whole contract, including local references."""
     # A full enum scan for every candidate in overlapping branches is quadratic.
     # Index membership once, but retain each actual value. Draft 4 accepts 1

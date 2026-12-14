@@ -3,7 +3,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { PencilLine } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { IconTile } from "@/components/composites/icon-tile";
 import type { ToolCallRecord } from "@/features/chat/side-panel/message-tool-calls";
 import { anchorForPath } from "../editor/field-problems";
@@ -17,6 +17,7 @@ import {
 import { httpAuthSummary, httpBodyModeLabel, reviewChoiceLabel } from "../editor/step-labels";
 import type { ReviewPolicy } from "../editor/step-types";
 import { runtimeInputLabel, stepLabel } from "../flow-labels";
+import { useFocusHandoff } from "../use-focus-handoff";
 import { isFlowsToolCall } from "./flows-tool-call";
 import { ReferenceText } from "./reference-text";
 import { useFlowReferences } from "./reference-pill";
@@ -508,6 +509,43 @@ function StepAction({ step, title }: { step: ChangedStep; title: string }) {
   );
 }
 
+function StepComparison({
+  step,
+  current,
+  ahead,
+  defaultIsOpen
+}: {
+  step: ChangedStep;
+  current: boolean;
+  ahead: boolean;
+  defaultIsOpen: boolean;
+}) {
+  const t = useTranslations();
+  const title = stepLabel({ user_description: step.name, step_order: step.stepOrder }, t);
+  const disclosure = useRef<HTMLDivElement>(null);
+  // A refresh can turn a focused reference into plain historical text.
+  const handoff = useFocusHandoff(!current, () =>
+    disclosure.current?.querySelector<HTMLButtonElement>(".astryx-collapsible-trigger")
+  );
+  return (
+    <Collapsible
+      ref={disclosure}
+      trigger={`${title} · ${t("flows_change_card_fields", { count: step.fields.length })}`}
+      chevronPosition="start"
+      defaultIsOpen={defaultIsOpen}
+    >
+      <div className="flex flex-col gap-2.5 pb-2" {...handoff}>
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+          {step.fields.map((field) => (
+            <FieldChange key={field.field} field={field} current={current} />
+          ))}
+        </ul>
+        {ahead ? null : <StepAction step={step} title={title} />}
+      </div>
+    </Collapsible>
+  );
+}
+
 // Compact trigger rows, as the chat's activity disclosures have.
 const CARD_COLLAPSIBLE_CLASS =
   "empty:hidden [&_.astryx-collapsible-trigger]:min-h-8 pointer-coarse:[&_.astryx-collapsible-trigger]:min-h-11 [&_.astryx-collapsible-trigger]:text-[13px] [&_.astryx-collapsible-trigger]:font-medium";
@@ -575,26 +613,15 @@ export function FlowChangeCard({
         </div>
       ) : null}
       <div className={CARD_COLLAPSIBLE_CLASS}>
-        {steps.map((step) => {
-          const title = stepLabel({ user_description: step.name, step_order: step.stepOrder }, t);
-          return (
-            <Collapsible
-              key={step.stepId}
-              trigger={`${title} · ${t("flows_change_card_fields", { count: step.fields.length })}`}
-              chevronPosition="start"
-              defaultIsOpen={steps.length === 1}
-            >
-              <div className="flex flex-col gap-2.5 pb-2">
-                <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
-                  {step.fields.map((field) => (
-                    <FieldChange key={field.field} field={field} current={current} />
-                  ))}
-                </ul>
-                {ahead ? null : <StepAction step={step} title={title} />}
-              </div>
-            </Collapsible>
-          );
-        })}
+        {steps.map((step) => (
+          <StepComparison
+            key={step.stepId}
+            step={step}
+            current={current}
+            ahead={ahead}
+            defaultIsOpen={steps.length === 1}
+          />
+        ))}
       </div>
     </section>
   );

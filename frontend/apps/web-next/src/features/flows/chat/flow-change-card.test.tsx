@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
@@ -480,6 +480,44 @@ describe("FlowChangeCard's values", () => {
           revision === 5 ? messages.flows_change_card_newer : messages.flows_change_card_historical
         )
       ).toBeTruthy();
+    }
+  );
+
+  it.each(["reference", "another step"])(
+    "keeps focus on the right step when a receipt becomes historical with focus on %s",
+    (focused) => {
+      const after = "{{step_1.output.text}}";
+      const steps = [
+        ...changedSteps(call()),
+        {
+          stepId: "step-3",
+          stepOrder: 3,
+          name: null,
+          fields: [{ field: "assistant.prompt", before: null, after }]
+        }
+      ];
+      const flowSteps = [makeStep(1), makeStep(2), makeStep(3)];
+      const receipt = (revision: number) => (
+        <FlowReferences
+          flow={makeFlow({ draft_revision: revision, steps: flowSteps })}
+          onShowStep={vi.fn()}
+        >
+          <FlowChangeCard revision={4} steps={steps} />
+        </FlowReferences>
+      );
+      const { rerender } = renderInApp(receipt(4));
+      const second = screen.getByRole("button", { name: /Steg 2: Skriv svaret/ });
+      const third = screen.getByRole("button", { name: /Steg 3 · 1 fält/ });
+      fireEvent.click(third);
+      const reference = screen.getByRole("button", { name: /Steg 1:/ });
+      act(() => reference.focus());
+      if (focused === "another step") act(() => second.focus());
+
+      rerender(receipt(5));
+      expect(screen.getByText(messages.flows_change_card_historical)).toBeTruthy();
+      expect(screen.getByText(after)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Steg 1:/ })).toBeNull();
+      expect(document.activeElement).toBe(focused === "another step" ? second : third);
     }
   );
 

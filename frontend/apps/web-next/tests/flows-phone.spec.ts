@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
+import type { Schema } from "../src/lib/api/models";
 import { expect, test } from "./csp";
-import { apiPost, apiRequest, uniqueName } from "./helpers";
+import { apiPost, apiPostJson, apiRequest, uniqueName } from "./helpers";
 import { audioFlow, silenceWav } from "./flows-fixture";
 import { WCAG_22_AA_TAGS } from "../src/test/wcag";
 
@@ -229,9 +230,22 @@ test.describe("on the smallest phone", () => {
     "an editor can open a draft workspace and reach chat without sending",
     { tag: "@vite" },
     async ({ page }) => {
-      // An empty draft needs neither the audio fixture nor a configured chat model.
       await page.goto("/spaces/list");
-      const spaceId = await apiPost(page, "/spaces/", { name: uniqueName("E2E phone") });
+      const space = await apiPostJson<Schema<"SpacePublic">>(page, "/spaces/", {
+        name: uniqueName("E2E phone")
+      });
+      // Other tests can add models. Keep this space on the seeded model with tools.
+      const spaceId = space.id;
+      const model = space.completion_models.find((item) => item.name === "e2e-mock");
+      if (!model?.supports_tool_calling || !model.can_access) {
+        throw new Error("The E2E space needs an accessible e2e-mock model with tool calling");
+      }
+      await apiRequest(page, `/spaces/${spaceId}/`, {
+        method: "PATCH",
+        body: {
+          completion_models: [{ id: model.id }]
+        } satisfies Schema<"PartialUpdateSpaceRequest">
+      });
       const flowId = await apiPost(page, "/flows/", {
         space_id: spaceId,
         name: uniqueName("E2E phone draft")
@@ -257,9 +271,13 @@ test.describe("on the smallest phone", () => {
       await page.getByRole("tab", { name: "Chatten" }).tap();
       const chat = page.getByRole("tabpanel", { name: "Chatten" });
       await expect(chat.getByRole("heading", { name: "Chatt om flödet" })).toBeVisible();
+      const composer = chat.getByLabel("Beskriv ändringen i flödet", { exact: true });
+      await expect(composer).toBeVisible();
+      await expect(composer).toBeEditable();
       await fitsTheWidth(page);
       await page.setViewportSize({ width: 844, height: 390 });
-      await expect(chat).toBeVisible();
+      await expect(composer).toBeVisible();
+      await expect(composer).toBeEditable();
       await expect(page).toHaveURL(originalUrl);
       await page.reload();
       await expect(open).toBeVisible();

@@ -2156,23 +2156,39 @@ describe("flow message editing across mode changes", () => {
 });
 
 describe("ChatView with a saved question that got no answer", () => {
+  const unanswered: EneoUIMessage[] = [
+    {
+      id: "m1-q",
+      role: "user",
+      parts: [{ type: "text", text: "Sammanfatta brevet" }],
+      metadata: { files: [], unanswered: true }
+    }
+  ];
+
+  it.each(["fail", "late-context"] as const)(
+    "keeps a failed Ask retry out of the Edit composer (%s)",
+    async (failure) => {
+      spies.mode = failure;
+      renderInApp(<Harness flowDraftEditingAllowed initialMessages={unanswered} />);
+      const log = within(screen.getByRole("log", { name: "Konversation" }));
+      fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+      if (failure === "late-context") await rejectAfterSession();
+      else await screen.findByText("Något gick fel. Försök igen.");
+      const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / });
+      expect(composer.value).toBe("");
+      spies.mode = "answer";
+      fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+      await screen.findByText("Gränsen är 700 000 kr.");
+      const original = { text: "Sammanfatta brevet", body: { flow_draft_editing_allowed: false } };
+      expect(spies.sent).toMatchObject([original, original]);
+    }
+  );
+
   it.each([undefined, true])(
     "retries unanswered messages without assuming edit mode (%s)",
     async (editing) => {
       spies.mode = "answer";
-      renderInApp(
-        <Harness
-          flowDraftEditingAllowed={editing}
-          initialMessages={[
-            {
-              id: "m1-q",
-              role: "user",
-              parts: [{ type: "text", text: "Sammanfatta brevet" }],
-              metadata: { files: [], unanswered: true }
-            }
-          ]}
-        />
-      );
+      renderInApp(<Harness flowDraftEditingAllowed={editing} initialMessages={unanswered} />);
 
       expect(screen.getByText("Det kom inget svar på frågan.")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));

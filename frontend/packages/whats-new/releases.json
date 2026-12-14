@@ -325,8 +325,8 @@
             "sv": "Ta tillbaka ett meddelande innan det skickas"
           },
           "body": {
-            "en": "In the new web app, choose Stop and edit while a file uploads or a model setting is saved. Your message returns to the message box. You can start typing the next message once the first one has been sent.",
-            "sv": "Välj Stoppa och ändra i den nya webbappen medan en fil laddas upp eller en modellinställning sparas. Då får du tillbaka meddelandet i skrivrutan. Du kan börja på nästa meddelande när det första har skickats."
+            "en": "In the new web app, choose Stop and edit while a file uploads or a model setting is saved. A message returns to the message box. A follow-up answer returns to its question.",
+            "sv": "Välj Stoppa och ändra i den nya webbappen medan en fil laddas upp eller en modellinställning sparas. Meddelandet kommer tillbaka till skrivrutan. Ett svar på en följdfråga finns kvar vid frågan."
           }
         },
         {

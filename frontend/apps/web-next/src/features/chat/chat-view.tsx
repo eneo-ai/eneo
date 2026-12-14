@@ -357,7 +357,9 @@ export function ChatView(props: ChatViewProps) {
     onWorkChange(true);
     return () => onWorkChange(false);
   }, [active, onWorkChange]);
-  useBeforeUnloadWarning(draft.hasInput);
+  // While mounted, LeaveConfirmation handles both router navigation and
+  // beforeunload for the draft, pending sends and follow-up answers.
+  useBeforeUnloadWarning(Boolean(props.conversation?.fallback) && draft.hasInput);
   if (props.conversation?.fallback) return props.conversation.fallback;
   return (
     <SidePanelProvider key={props.conversation?.key}>
@@ -456,6 +458,7 @@ function ConversationView({
   const pendingSendRef = useRef<{
     question: SentQuestion;
     fromOpenCard: boolean;
+    restoreText: boolean;
     attachments: Attachment[];
   } | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestionState | null>(null);
@@ -629,26 +632,24 @@ function ConversationView({
         announce(described.message);
         if (!pending) return;
         const { question, fromOpenCard } = pending;
+        // A log-only retry must not become an editable submission on failure.
+        if (pending.restoreText && (!streamStartedRef.current || described.context)) {
+          setInput((current) => (current.trim() ? current : question.text));
+        }
         if (streamStartedRef.current) {
           // Keep the accepted turn and its server-owned files in history.
           // A context rejection needs an editable answer even on a retry from the log.
           if (described.context && question.cardAnswer) {
             setRejectedCard(question);
             setAnswerDraft(question.cardAnswer.draft);
-          } else if (described.context) {
-            setInput((current) => (current.trim() ? current : question.text));
           } else if (fromOpenCard) {
             // The server accepted this answer. Retry it from the log only.
             setRejectedCard(undefined);
           }
           return;
         }
-        // Failed before the answer started: the question goes back to the
-        // composer, attachments included. A first question takes the view back
-        // to the start state; keep focus in the composer across that swap.
+        // Keep focus in the composer when a failed first send reopens the start view.
         if (fromOpenCard) setRejectedCard(question);
-        else if (!question.cardAnswer)
-          setInput((current) => (current.trim() ? current : question.text));
         attachments.restore(pending.attachments);
         setMessages((current) => {
           const last = current.at(-1);
@@ -1084,8 +1085,7 @@ function ConversationView({
     }
     // Keep an Ask retry in history if copying it into the empty composer
     // would let Enter submit it as a new message in Edit.
-    const draft =
-      retry && retryInAsk(retry) && input.trim() !== question ? null : { question, quote };
+    const draft = retry && retryInAsk(retry) ? null : { question, quote };
     issue(text, resendFiles ?? sentFiles(batch), request, draft, first);
   }
 
@@ -1116,6 +1116,7 @@ function ConversationView({
       question,
       // Ordinary interruptions only affect a card that was open at submission.
       fromOpenCard: fromCard && sameQuestion(draft.card, openQuestion),
+      restoreText: draft !== null && !fromCard,
       attachments: attachments.detach(new Set(files.map((file) => file.id)))
     };
 

@@ -463,6 +463,11 @@ _TAGGED_CHOICE = {
     ]
 }
 _READY_OBJECT = {"type": "object", "enum": [{"status": "ready"}]}
+_READY_CONSTANT = {"type": "object", "const": {"status": "ready"}}
+_CONST_CHOICE = {
+    "type": ["object", "array"],
+    "anyOf": [_READY_CONSTANT, {"type": "array"}],
+}
 _ENUM_CHOICE = {
     "type": ["object", "array"],
     "anyOf": [_READY_OBJECT, {"type": "array"}],
@@ -523,6 +528,28 @@ _ENUM_CHOICE = {
         ({"type": "array", "items": {"type": "object"}}, _OBJECT, True, None),
         ({"anyOf": [{"type": "array"}, {"type": "null"}]}, _OBJECT, True, None),
         ({"anyOf": [{"type": "object"}, {"type": "array"}]}, _OBJECT, True, _OBJECT),
+        (_CONST_CHOICE, _OBJECT, True, _OBJECT),
+        (_CONST_CHOICE, None, True, None),
+        (_CONST_CHOICE, _OBJECT, False, None),
+        ({**_CONST_CHOICE, "required": ["id"]}, _OBJECT, True, None),
+        (
+            {
+                "$defs": {"ready": _READY_CONSTANT},
+                "anyOf": [{"$ref": "#/$defs/ready"}, {"type": "array"}],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        ({"oneOf": [_CONST_CHOICE, _READY_OBJECT]}, _OBJECT, True, None),
+        (
+            {"anyOf": [{**_READY_CONSTANT, "enum": [{}]}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        ({"type": ["object", "array"], "const": {}}, _OBJECT, True, _OBJECT),
+        ({"type": ["object", "array"], "const": []}, _OBJECT, True, None),
         (_ENUM_CHOICE, _OBJECT, True, _OBJECT),
         (_ENUM_CHOICE, None, True, None),
         (_ENUM_CHOICE, _OBJECT, False, None),

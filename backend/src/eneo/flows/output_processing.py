@@ -28,6 +28,7 @@ from eneo.flows.domain.schema_engine import (
     dialect_of,
     enumerated_objects,
     evaluate_contract,
+    object_literals,
 )
 from eneo.flows.domain.strict_schema_limits import (
     COMMON_STRICT_SCHEMA_LIMITS,
@@ -953,26 +954,17 @@ def _root_alternatives(schema: Mapping[str, object]) -> Iterator[Mapping[str, ob
                     yield from _root_alternatives(cast(dict[str, object], branch))
 
 
-def _has_object_enum(schema: Mapping[str, object]) -> bool:
-    values = schema.get("enum")
-    return isinstance(values, list) and any(
-        isinstance(value, dict) for value in cast(list[object], values)
-    )
-
-
 def declared_object_alternative(schema: dict[str, object]) -> bool | None:
-    """Return None only when an enumerated object needs a separate contract check."""
-    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf", "const"}
+    """Return None only when an object literal needs a separate contract check."""
+    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf"}
     if constraints.intersection(schema):
         return False
     declared = _declared_root_types(schema)
     unions = {"oneOf", "anyOf"}.intersection(schema)
-    if "enum" in schema:
-        return (
-            None
-            if {"object", "array"} <= declared and _has_object_enum(schema)
-            else False
-        )
+    if "enum" in schema or "const" in schema:
+        if not {"object", "array"} <= declared:
+            return False
+        return None if next(object_literals(schema), None) is not None else False
     if not unions:
         return "object" in declared
     if len(unions) != 1 or (declared and "object" not in declared):
@@ -985,7 +977,7 @@ def declared_object_alternative(schema: dict[str, object]) -> bool | None:
         return True
     try:
         for branch in _root_alternatives(schema):
-            if _has_object_enum(branch):
+            if next(object_literals(branch), None) is not None:
                 return None
             if {"$ref", "$dynamicRef"}.intersection(branch):
                 # A reference may reach a definition. Only use a child if
@@ -1013,7 +1005,7 @@ def _explicit_object_branch(
             return False
         if "object" not in types:
             continue
-        if (constraints | {"anyOf", "oneOf", "enum"}).intersection(branch):
+        if (constraints | {"anyOf", "oneOf", "enum", "const"}).intersection(branch):
             return False
         objects.append(branch)
     if "anyOf" in schema or len(objects) < 2:
