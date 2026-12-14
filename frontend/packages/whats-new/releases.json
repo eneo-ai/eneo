@@ -216,8 +216,8 @@
             "sv": "Se vad tokenmätaren räknar med"
           },
           "body": {
-            "en": "In the new web app, the meter shows how many files have contents missing from the estimate. Open it to see token usage for the conversation. You can pin the meter for all chats from the flow assistant’s settings.",
-            "sv": "I den nya webbappen visar mätaren hur många filers innehåll som saknas i uppskattningen. Öppna den för att se chattens tokenåtgång. I flödesassistentens inställningar kan du fästa mätaren i alla chattar."
+            "en": "In the new web app, the meter shows how many files have contents missing from the estimate. Open it to see token usage for the conversation. If you can edit flows, you can pin the meter for all chats in the flow assistant’s settings.",
+            "sv": "I den nya webbappen visar mätaren hur många filers innehåll som saknas i uppskattningen. Öppna den för att se chattens tokenåtgång. Om du får redigera flöden kan du fästa mätaren i alla chattar via flödesassistentens inställningar."
           }
         },
         {
@@ -312,8 +312,8 @@
             "sv": "Granska dubbla hänvisningar innan du ändrar flödet"
           },
           "body": {
-            "en": "In the new web app, choose “Insert a question about improvements” to add it below your text in the flow chat. Review duplicate references before saving. If you have access to run traces, you can also see which runs the token estimate is based on. Choose Fix now to save a single change to the flow draft.",
-            "sv": "Välj ”Infoga fråga om förbättringar” i den nya webbappen så hamnar frågan under din text i flödeschatten. Granska dubbla hänvisningar innan du sparar. Om du har tillgång till körningsspår kan du också se vilka körningar uppskattningen av tokenåtgång bygger på. Välj Åtgärda direkt för att spara ett enskilt förslag i flödets utkast."
+            "en": "In the new web app, choose “Insert a question about improvements” to add it below your text in the flow chat. Review duplicate references before saving. If you have access to run traces, you can see how many runs the token estimate uses and, when available, the latest version in that sample. Choose Fix now to save a single change to the flow draft.",
+            "sv": "Välj ”Infoga fråga om förbättringar” i den nya webbappen så hamnar frågan under din text i flödeschatten. Granska dubbla hänvisningar innan du sparar. Om du har tillgång till körningsspår kan du se hur många körningar uppskattningen av tokenåtgång bygger på och, när uppgiften finns, den senaste versionen i urvalet. Välj Åtgärda direkt för att spara ett enskilt förslag i flödets utkast."
           }
         },
         {

@@ -815,7 +815,7 @@ def _split_withheld_calls(
     mcp_proxy: "MCPProxySession",
     calls: Sequence[_Call],
     *,
-    name: Callable[[_Call], str],
+    tool_call: Callable[[_Call], tuple[str, dict[str, Any] | None]],
     call_id: Callable[[_Call], str | None],
     needs_decision: Callable[[_Call], bool],
 ) -> tuple[list[_Call], list[tuple[_Call, str | None]]]:
@@ -835,7 +835,7 @@ def _split_withheld_calls(
     Keep both groups in round order, pairing each withheld call with any
     refusal from the proxy.
     """
-    refusals = mcp_proxy.round_refusals(name(call) for call in calls)
+    refusals = mcp_proxy.round_refusals(tool_call(call) for call in calls)
     uses = Counter(call_id(call) for call in calls)
     withheld_ids = {
         call_id(call)
@@ -1492,6 +1492,14 @@ class TenantModelAdapter(CompletionModelAdapter):
                 code="invalid_tool_arguments",
             )
         return cast(dict[str, Any], parsed)
+
+    @classmethod
+    def _try_parse_tool_arguments(cls, arguments: str | None) -> dict[str, Any] | None:
+        """Inspect even calls that may be withheld. Dispatch still parses strictly."""
+        try:
+            return cls._parse_tool_arguments(arguments)
+        except OpenAIException:
+            return None
 
     @staticmethod
     def _apply_skill_activation_tool_calls(
@@ -2837,7 +2845,10 @@ class TenantModelAdapter(CompletionModelAdapter):
                         kept_calls, unasked_calls = _split_withheld_calls(
                             proxy,
                             external_calls,
-                            name=lambda call: call.name,
+                            tool_call=lambda call: (
+                                call.name,
+                                self._try_parse_tool_arguments(call.arguments),
+                            ),
                             call_id=lambda call: call.call_id,
                             needs_decision=lambda call: proxy.requires_confirmation(
                                 call.name
@@ -2936,10 +2947,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         )
                     for call, reason in unasked_calls:
                         assert mcp_proxy is not None
-                        try:
-                            unasked_args = self._parse_tool_arguments(call.arguments)
-                        except OpenAIException:
-                            unasked_args = None
+                        unasked_args = self._try_parse_tool_arguments(call.arguments)
                         unasked_result = _withheld_result(
                             mcp_proxy, call.name, reason, can_ask=False
                         )
@@ -2955,10 +2963,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         )
                     for call in over_limit_calls:
                         assert mcp_proxy is not None
-                        try:
-                            over_limit_args = self._parse_tool_arguments(call.arguments)
-                        except OpenAIException:
-                            over_limit_args = None
+                        over_limit_args = self._try_parse_tool_arguments(call.arguments)
                         replies[id(call)] = {
                             "role": "tool",
                             "tool_call_id": call.call_id,
@@ -3913,12 +3918,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                     tool_metadata: list[ToolCallMetadata] = []
                     for tc in tool_calls:
                         name = tc["function"]["name"]
-                        try:
-                            args = self._parse_tool_arguments(
-                                tc["function"]["arguments"]
-                            )
-                        except OpenAIException:
-                            args = None
+                        args = self._try_parse_tool_arguments(
+                            tc["function"]["arguments"]
+                        )
                         sname, tname, title = _tool_names(mcp_proxy, name)
                         tool_metadata.append(
                             ToolCallMetadata(
@@ -3960,7 +3962,10 @@ class TenantModelAdapter(CompletionModelAdapter):
                     round_calls, withheld_calls = _split_withheld_calls(
                         mcp_proxy,
                         round_calls,
-                        name=lambda call: call[0]["function"]["name"],
+                        tool_call=lambda call: (
+                            call[0]["function"]["name"],
+                            _tool_metadata_arguments(call[1]),
+                        ),
                         call_id=lambda call: call[0]["id"],
                         needs_decision=lambda call: _needs_decision(
                             mcp_proxy, call[1], require_tool_approval=asks_approval

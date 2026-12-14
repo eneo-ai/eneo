@@ -36,8 +36,14 @@ const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
 const STEP_ALIAS = /^step_(\d+)(?:$|_|\s*\.)/;
 /** A read of a step a change removed, as the reference editor marks it (`step_2_deleted`). */
 const DELETED_STEP_ALIAS = /^step_(\d+)_deleted/;
-/** The reference editor's word for "the step before this one". */
-const PREVIOUS_STEP_TOKEN = "föregående_steg";
+
+/** FlowVariableResolver sets these before adding step names. Other aliases depend on the payload. */
+export function runtimeRead(token: string, place?: TextPlace) {
+  if (token === "datum" || (token === "section_index" && place?.sectionIndex)) return "generated";
+  if (token === "flow" || token === "flow_input") return "flow_input";
+  if (token === "föregående_steg") return "previous";
+  return null;
+}
 
 /** The references a template reads (`{{step_2.output.text}}` reads `step_2.output.text`). */
 export function tokensOf(template: string): string[] {
@@ -104,9 +110,11 @@ export type ReadTarget =
 export function readTarget(
   token: string,
   step: Pick<FlowStep, "step_order">,
-  steps: readonly FlowStep[]
+  steps: readonly FlowStep[],
+  place?: TextPlace
 ): ReadTarget {
-  if (token === "datum") return { kind: "generated" };
+  const runtime = runtimeRead(token, place);
+  if (runtime === "generated" || runtime === "flow_input") return { kind: runtime };
   const removed = DELETED_STEP_ALIAS.exec(token);
   if (removed) return { kind: "deleted", order: Number(removed[1]) };
   const alias = STEP_ALIAS.exec(token);
@@ -119,7 +127,7 @@ export function readTarget(
   const earlier = steps
     .filter((candidate) => candidate.step_order < step.step_order)
     .sort((a, b) => a.step_order - b.step_order);
-  if (token === PREVIOUS_STEP_TOKEN) {
+  if (runtime === "previous") {
     const previous = earlier.at(-1);
     return previous
       ? { kind: "step", order: previous.step_order, via: "previous" }
@@ -233,27 +241,17 @@ export function senderReads(sender: FlowStep, steps: readonly FlowStep[]): StepR
 }
 
 // Cards can show partial reads. A diagram needs every reference resolved.
-export type ClassifyRead = (
-  token: string,
-  order: number,
-  place?: TextPlace
-) => "dependency" | "generated" | "unresolved";
+export type CanRead = (token: string, order: number, place?: TextPlace) => boolean;
 
-export function senderReadSummary(
-  sender: FlowStep,
-  steps: readonly FlowStep[],
-  classify?: ClassifyRead
-) {
+export function senderReadSummary(sender: FlowStep, steps: readonly FlowStep[], canRead?: CanRead) {
   let unresolved = false;
   const config = isRecord(sender.output_config) ? sender.output_config : {};
   const reads = new Map<number, FlowStep | null>();
   let readsFlowInput = false;
   for (const token of headerTokens(config)) {
-    const kind = classify?.(token, sender.step_order + 1);
-    if (kind === "generated") continue;
+    if (canRead && !canRead(token, sender.step_order + 1)) unresolved = true;
     const target = webhookTarget(token, sender, steps);
-    if (target?.kind === "not_earlier" || target?.kind === "deleted" || kind === "unresolved")
-      unresolved = true;
+    if (target?.kind === "not_earlier" || target?.kind === "deleted") unresolved = true;
     if (target?.kind === "step") {
       reads.set(target.order, steps.find((step) => step.step_order === target.order) ?? null);
     } else if (target?.kind === "deleted" && !reads.has(target.order)) {
@@ -292,7 +290,7 @@ function readFacts(
   step: FlowStep,
   steps: readonly FlowStep[],
   prompt = "",
-  classify?: ClassifyRead
+  canRead?: CanRead
 ): ReadFacts {
   const earlier = steps
     .filter((candidate) => candidate.step_order < step.step_order)
@@ -329,9 +327,8 @@ function readFacts(
     }
   };
   const readReference = (token: string, place?: TextPlace) => {
-    const kind = classify?.(token, step.step_order, place);
-    if (kind === "unresolved") facts.unresolved = true;
-    if (kind !== "generated") read(readTarget(token, step, steps));
+    if (canRead && !canRead(token, step.step_order, place)) facts.unresolved = true;
+    read(readTarget(token, step, steps, place));
   };
   const readToken = (token: string) => readReference(token);
 
@@ -353,9 +350,8 @@ function readFacts(
   if (step.input_source === "http_get") callTokens(step.input_config).forEach(readToken);
   if (step.output_mode === "http_post") {
     callTokens(step.output_config).forEach((token) => {
-      const kind = classify?.(token, step.step_order + 1);
-      if (kind === "unresolved") facts.unresolved = true;
-      if (kind !== "generated") read(webhookTarget(token, step, steps));
+      if (canRead && !canRead(token, step.step_order + 1)) facts.unresolved = true;
+      read(webhookTarget(token, step, steps));
     });
   }
   const { question, refs } = bindingsOf(step);
@@ -408,9 +404,9 @@ export function stepReadSummary(
   step: FlowStep,
   steps: readonly FlowStep[],
   prompt = "",
-  classify?: ClassifyRead
+  canRead?: CanRead
 ) {
-  const facts = readFacts(step, steps, prompt, classify);
+  const facts = readFacts(step, steps, prompt, canRead);
   const orders = new Set([...facts.named, ...facts.implicit]);
   // Resolve all reads in one pass, keeping the first match for each order.
   const byOrder = new Map<number, FlowStep>();

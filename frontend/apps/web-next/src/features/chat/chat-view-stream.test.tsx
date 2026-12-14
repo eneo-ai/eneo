@@ -323,6 +323,16 @@ function ask(question: string) {
   fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
 }
 
+async function rejectAfterSession() {
+  await waitFor(() => expect(spies.contextStream).not.toBeNull());
+  await act(async () => {
+    spies.contextStream!.enqueue({ type: "data-error", data: { code: 9003 } });
+    spies.contextStream!.enqueue({ type: "error", errorText: "Context window exceeded" });
+    spies.contextStream!.close();
+  });
+  await screen.findByText(/Din input är för stor för denna modell/);
+}
+
 /** A saved conversation whose last answer ends with a question to the person. */
 const recipientMetadata = {
   eneo: {
@@ -557,6 +567,68 @@ describe("ChatView with a question to answer", () => {
     expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Svara" })).toBeTruthy();
     expect(spies.sent.map((item) => item.text)).toEqual(["Vi byter ämne."]);
+  });
+
+  it("keeps the recovered answer when a separate message also exceeds the limit", async () => {
+    spies.mode = "late-context";
+    renderInApp(<Harness initialMessages={askedForRecipient} />);
+    const answer = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
+    fireEvent.change(answer, { target: { value: "Eget svar till nämnden" } });
+    fireEvent.keyDown(answer, { key: "Enter" });
+    await rejectAfterSession();
+    spies.contextStream = null;
+    ask("En annan fråga");
+    await rejectAfterSession();
+    expect(screen.getByDisplayValue("En annan fråga")).toBeTruthy();
+    expect(screen.getByDisplayValue("Eget svar till nämnden")).toBeTruthy();
+  });
+
+  it("reopens a late-rejected answer in its own card and sends only the revision", async () => {
+    spies.mode = "late-context";
+    const view = renderInApp(
+      <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
+    );
+    const answer = () =>
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Eget svar eller tillägg" });
+    const note = "  Ett långt tillägg\nmed två rader  ";
+    fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
+      target: { value: "Eget utkast" }
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.change(answer(), { target: { value: note } });
+    fireEvent.keyDown(answer(), { key: "Enter" });
+    await rejectAfterSession();
+
+    const log = within(screen.getByRole("log", { name: "Konversation" }));
+    expect(log.getByText("Vem ska läsa PM:et?")).toBeTruthy();
+    expect(await log.findByText(/Ett långt tillägg/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+    expect(answer().value).toBe(note);
+    expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+
+    // An unchanged retry still belongs to Ask. An edited answer is a new send.
+    view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
+    spies.mode = "fail";
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await screen.findByRole("radio", { name: /Nämnden/, checked: true });
+    expect(answer().value).toBe(note);
+    spies.mode = "answer";
+    fireEvent.click(screen.getByRole("radio", { name: /Ledningen/ }));
+    fireEvent.change(answer(), { target: { value: "Kort" } });
+    fireEvent.keyDown(answer(), { key: "Enter" });
+    await screen.findByText("Gränsen är 700 000 kr.");
+    const original = {
+      text: `Nämnden\n\n${note.trim()}`,
+      body: { files: [], flow_draft_editing_allowed: false }
+    };
+    expect(spies.sent).toMatchObject([
+      original,
+      original,
+      { text: "Ledningen\n\nKort", body: { files: [], flow_draft_editing_allowed: true } }
+    ]);
+    expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
   });
 
   it.each(["answer", "fail"] as const)(
@@ -1390,13 +1462,7 @@ describe("ChatView when generation fails", () => {
     });
     await waitFor(() => expect(screen.queryByText("Laddar upp…")).toBeNull());
     ask("Sammanfatta policyn");
-    await waitFor(() => expect(spies.contextStream).not.toBeNull());
-    await act(async () => {
-      spies.contextStream!.enqueue({ type: "data-error", data: { code: 9003 } });
-      spies.contextStream!.enqueue({ type: "error", errorText: "Context window exceeded" });
-      spies.contextStream!.close();
-    });
-    await screen.findByText(/Din input är för stor för denna modell/);
+    await rejectAfterSession();
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe(
       "Sammanfatta policyn"
     );

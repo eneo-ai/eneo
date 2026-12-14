@@ -37,6 +37,7 @@ class FlowTurn:
         self._revisions: dict[str, int | None] = {}
         self._next_offsets: dict[str, int] = {}
         self._missing_step = False
+        self._unidentified_read = False
         self._removed: set[str] = set()
         self._intent: Literal["open", "acting", "proposing", "sketch_requested"] = (
             "open"
@@ -76,9 +77,10 @@ class FlowTurn:
             self._intent = "acting"
         return None
 
-    def begin_read(self, arguments: dict[str, Any]) -> None:
-        run = _uuid(arguments.get("run_id"))
-        if run is None:
+    def begin_read(self, arguments: dict[str, Any] | None) -> None:
+        if arguments is None or (run := _uuid(arguments.get("run_id"))) is None:
+            # No later summary can prove it belongs to an unidentified request.
+            self._unidentified_read = True
             return
         if arguments.get("section") == "all":
             self._revisions.setdefault(run, None)
@@ -142,6 +144,11 @@ class FlowTurn:
         # Dismissing a suggestion uses its own fingerprint, not a draft revision.
         if tool == "dismiss_flow_suggestion":
             return None
+        if self._unidentified_read:
+            return (
+                "Draft edit refused. A requested run could not be identified. "
+                "Do not retry this turn. Ask the person which run or current step they mean."
+            )
         if any(
             revision is None or revision != arguments.get("expected_revision")
             for revision in self._revisions.values()

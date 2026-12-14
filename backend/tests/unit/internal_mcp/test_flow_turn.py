@@ -69,6 +69,18 @@ async def test_missing_step_blocks_draft_tools_but_not_reviews_or_the_next_turn(
     next_call.assert_awaited_once()
 
 
+async def test_another_summary_cannot_identify_an_invalid_run(monkeypatch):
+    proxy, call = await _proxy(monkeypatch)
+    run = str(uuid4())
+    call.return_value = {"content": []}
+    await proxy.call_tool("flows__read_run", {"run_id": "invalid"})
+    call.return_value = _result(run)
+    await proxy.call_tool("flows__read_run", {"run_id": run})
+    result = await proxy.call_tool("flows__update_step", {"expected_revision": 5})
+    assert result["is_error"]
+    assert "could not be identified" in result["content"][0]["text"]
+
+
 @pytest.mark.parametrize("section", ["summary", "all"])
 async def test_only_a_summary_for_the_same_run_and_revision_allows_a_draft_edit(
     monkeypatch, section
@@ -77,7 +89,6 @@ async def test_only_a_summary_for_the_same_run_and_revision_allows_a_draft_edit(
     run, other = str(uuid4()), str(uuid4())
     edit = "flows__update_step"
     call.return_value = {"content": []}
-    await proxy.call_tool("flows__read_run", {"run_id": "invalid"})
     await proxy.call_tool(
         "flows__read_run", {"run_id": run.upper(), "section": section}
     )
