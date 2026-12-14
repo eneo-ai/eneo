@@ -141,6 +141,41 @@ describe("ActivityPill", () => {
     expect(document.getElementById("chat-activity-panel")).not.toBeNull();
   });
 
+  it("shows a pending approval ahead of earlier text until the tool result arrives", () => {
+    const run = {
+      type: "dynamic-tool",
+      toolName: "run_flow",
+      toolCallId: "run",
+      input: {}
+    } as const;
+    const pill = (call: Part) => {
+      const parts: Part[] = [
+        { type: "text", text: "Jag kan köra flödet.", state: "done" },
+        call,
+        {
+          type: "data-tool-approval",
+          data: {
+            approval_id: "ap-1",
+            status: "pending",
+            tools: [{ server_name: "flows", tool_name: "run_flow", tool_call_id: "run" }]
+          }
+        }
+      ];
+      return (
+        <ActivityPill
+          activity={deriveActivity({ ...message, parts }, { streaming: true })}
+          durations={null}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      );
+    };
+    const { rerender } = renderInApp(pill({ ...run, state: "input-available" }));
+    const button = screen.getByRole("button", { name: "Aktivitet: Väntar på godkännande" });
+    rerender(pill({ ...run, state: "output-available", output: { status: "succeeded" } }));
+    expect(screen.getByRole("button", { name: "Aktivitet: Skriver svar…" })).toBe(button);
+  });
+
   it("names the running step while an answer streams", () => {
     const live = deriveActivity(
       {

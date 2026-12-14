@@ -6,7 +6,7 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, Lightbulb } from "lucide-react";
 import { useFormatter, useTranslations } from "use-intl";
-import { useEffect, useId, useRef, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import {
@@ -40,7 +40,7 @@ import type {
   ToolOptions
 } from "./editor/step-types";
 import type { MaterialOption } from "./editor/step-variables";
-import type { FlowPublic, FlowStep } from "./flows-api";
+import { flowKeys, type FlowPublic, type FlowStep } from "./flows-api";
 import { stepLabel } from "./flow-labels";
 import {
   checkDraft,
@@ -187,23 +187,34 @@ function cachedFacts(
   queryClient: QueryClient,
   flow: FlowPublic,
   transcription: TranscriptionResources
-): DraftFacts {
+): DraftFacts | null {
   const assistants = new Map<string, FlowAssistant>();
   for (const step of flow.steps) {
-    const data = queryClient.getQueryData(
+    if (!stepUsesModel(step)) continue;
+    const query = queryClient.getQueryState(
       flowAssistantQueryOptions(flow.id, step.assistant_id, flow.draft_revision).queryKey
     );
-    if (data?.readForRevision === flow.draft_revision) assistants.set(data.id, data);
+    const data = query?.data;
+    if (
+      query?.status !== "success" ||
+      data?.readForRevision !== flow.draft_revision ||
+      data.id !== step.assistant_id
+    )
+      return null;
+    assistants.set(data.id, data);
   }
+  // An unsuccessful background read can leave an older value in the cache.
+  const tools = queryClient.getQueryState<ToolOptions>(toolOptionsQueryOptions(flow.id).queryKey);
+  const preview = queryClient.getQueryState<ClassificationPreview>(
+    classificationPreviewQueryOptions(flow.id, savedFlowPreviewRequest(flow)).queryKey
+  );
+  if (flow.steps.some((step) => step.input_source === "tool") && tools?.status !== "success")
+    return null;
+  if (flow.steps.length && preview?.status !== "success") return null;
   return {
     assistants,
-    toolOptions:
-      queryClient.getQueryData<ToolOptions>(toolOptionsQueryOptions(flow.id).queryKey)?.items ??
-      null,
-    classification:
-      queryClient.getQueryData<ClassificationPreview>(
-        classificationPreviewQueryOptions(flow.id, savedFlowPreviewRequest(flow)).queryKey
-      )?.steps ?? null,
+    toolOptions: tools?.data?.items ?? null,
+    classification: preview?.data?.steps ?? null,
     transcription
   };
 }
@@ -376,7 +387,10 @@ export function FlowDraftCheck({
     (flow.steps.length > 0 && preview.isPending);
   const unchecked =
     assistants.some(
-      (query) => query.isError || query.data?.readForRevision !== flow.draft_revision
+      (query, index) =>
+        query.isError ||
+        query.data?.readForRevision !== flow.draft_revision ||
+        query.data.id !== modelSteps[index]?.assistant_id
     ) ||
     (hasTools && toolOptions.isError) ||
     preview.isError;
@@ -400,20 +414,42 @@ export function FlowDraftCheck({
     return () => onProblemCount?.(null);
   }, [reported, onProblemCount]);
 
+  // A chat edit can replace the draft while another part of the check is still loading.
+  const latestCheck = useRef<{
+    transcription: TranscriptionResources;
+    refused: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    // Publishing can be refused, or available resources change, without a new draft.
+    if (latestCheck.current) {
+      latestCheck.current.refused = refused;
+      latestCheck.current.transcription = transcription;
+    }
+  }, [refused, transcription]);
+  useLayoutEffect(() => {
+    return () => {
+      latestCheck.current = null;
+    };
+  }, [flow.id, flow.draft_revision]);
+
   async function recheck() {
+    const request = { transcription, refused };
+    latestCheck.current = request;
     const results = await Promise.all([
       ...assistants.map((query) => query.refetch()),
       ...(hasTools ? [toolOptions.refetch()] : []),
       ...(flow.steps.length > 0 ? [preview.refetch()] : [])
     ]);
+    if (request !== latestCheck.current) return;
+    // The page query can already hold the next revision before React commits it.
+    const current = queryClient.getQueryData<FlowPublic>(flowKeys.flow(flow.id));
+    if (current && current.draft_revision !== flow.draft_revision) return;
+    latestCheck.current = null;
+    const facts = cachedFacts(queryClient, flow, request.transcription);
     announce(
-      results.some((result) => result.isError)
+      !facts || results.some((result) => result.isError)
         ? t("flow_editor_tools_check_incomplete")
-        : resultSentence(
-            checkDraft(flow, cachedFacts(queryClient, flow, transcription)),
-            t,
-            refused
-          )
+        : resultSentence(checkDraft(flow, facts), t, request.refused)
     );
   }
 

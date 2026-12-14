@@ -1,7 +1,7 @@
 import { ChevronRight, CircleAlert, CircleCheck, Clock, LoaderCircle } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { cn } from "@/lib/utils";
-import { currentStep, type Activity } from "./activity";
+import { awaitsApproval, currentStep, type Activity } from "./activity";
 import { ACTIVITY_PANEL_ID } from "./activity-panel";
 import { stepTitle } from "./activity-steps";
 import type { TurnDurations } from "./activity-timings";
@@ -26,8 +26,7 @@ export function ActivityPill({
   const t = useTranslations();
   const locale = useLocale();
   const live = currentStep(activity);
-  const needsApproval =
-    live?.kind === "tool" && live.calls.some((call) => call.approval === "pending");
+  const needsApproval = live && awaitsApproval(live);
   const stepCount = activity.steps.length;
   const label = live
     ? needsApproval
