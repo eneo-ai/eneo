@@ -125,7 +125,7 @@ export function WidgetStatusBar({
           : null;
   const externalToolsNote =
     isAdmin && blockers.length === 0 && (widget.status === "draft" || widget.status === "paused")
-      ? t("widget_admin_external_tools_note")
+      ? `${t("widget_admin_visitor_access_specialists")} ${t("widget_admin_external_tools_note")}`
       : null;
   const externalToolsNoteId = `${ids}-external-tools-note`;
   const activateLabel =

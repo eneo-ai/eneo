@@ -17,6 +17,7 @@ from eneo.questions.question import (
     ToolCallInfo,
     UseTools,
 )
+from eneo.widgets.domain.specialist_answer import WidgetSpecialistAnswer
 
 if TYPE_CHECKING:
     from eneo.assistants.api.assistant_models import AssistantSparse
@@ -112,6 +113,9 @@ class AskChatResponse(BaseModel):
     consultations: list[ConsultationInfo] = Field(
         default_factory=list[ConsultationInfo]
     )
+    widget_specialist_answers: list[WidgetSpecialistAnswer] = Field(
+        default_factory=list[WidgetSpecialistAnswer]
+    )
     mcp_tool_references: list[McpToolReferencePublic] = []
 
 
@@ -154,6 +158,11 @@ class SSEFiles(SSEBase):
     # The tool call that produced the file, when one did; history carries the
     # same link as `generated_file_ids` on the tool call.
     tool_call_id: Optional[str] = None
+
+
+class SSEWidgetSpecialistAnswer(SSEBase):
+    eneo_event_type: Literal["widget_specialist_answer"] = "widget_specialist_answer"
+    widget_specialist_answers: list[WidgetSpecialistAnswer]
 
 
 class SSEConsultation(SSEBase):
@@ -317,6 +326,7 @@ class ToolApprovalResponse(BaseModel):
 # Add the SSE models here in order to include them in the openapi schema
 SSE_MODELS = [
     SSEConsultation,
+    SSEWidgetSpecialistAnswer,
     SSEText,
     SSEReasoning,
     SSEToolCall,
