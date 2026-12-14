@@ -560,6 +560,27 @@ _ALL_OF_CHOICE = {
         ({"type": "array", "items": {"type": "object"}}, _OBJECT, True, None),
         ({"anyOf": [{"type": "array"}, {"type": "null"}]}, _OBJECT, True, None),
         ({"anyOf": [{"type": "object"}, {"type": "array"}]}, _OBJECT, True, _OBJECT),
+        (
+            {
+                "type": ["object", "array"],
+                "anyOf": [{"type": "object"}, {"type": "array"}, False],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"type": ["object", "array"], "anyOf": [{"type": "array"}, False]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"type": ["object", "array"], "oneOf": [{"type": "object"}, True]},
+            _OBJECT,
+            True,
+            None,
+        ),
         (_REFERENCED_CHOICE, _OBJECT, True, _OBJECT),
         (_REFERENCED_CHOICE, None, True, None),
         (_REFERENCED_CHOICE, _OBJECT, False, None),

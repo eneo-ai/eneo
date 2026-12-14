@@ -203,8 +203,8 @@
             "sv": "Följ ett flöde från underlag till resultat"
           },
           "body": {
-            "en": "In the new web app, ask the flow assistant for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps. If the diagram is too large for an overview, use All steps and the selected step’s connection lists. Export an image or JSON description, or print an explanation. If a diagram fails to load, retry in the same window. Check the version and input before approving a run in chat.",
-            "sv": "Be flödesassistenten om en skiss i den nya webbappen eller stäng av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen. Om diagrammet är för stort för en översikt kan du välja Alla steg och följa kopplingarna i listorna under bilden. Hämta en bild eller en beskrivning i JSON eller skriv ut en förklaring. Om diagrammet inte laddas kan du försöka igen i samma fönster. Kontrollera version och indata innan du godkänner en körning i chatten."
+            "en": "In the new web app, ask for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps to export or print the diagram, and use All steps to follow connections in large flows. If Try again fails, copy any unsaved text before choosing Reload page.",
+            "sv": "I den nya webbappen kan du be om en skiss eller stänga av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen för att exportera eller skriva ut diagrammet och Alla steg för att följa kopplingar i stora flöden. Om Försök igen inte hjälper, kopiera osparad text innan du väljer Ladda om sidan."
           }
         },
         {
@@ -264,8 +264,8 @@
             "sv": "Se vilket läge flödesassistenten använder"
           },
           "body": {
-            "en": "When you switch between Ask and Edit in the new web app, sending pauses until the mode is confirmed. If the check fails, copy any text you want to keep before choosing Check mode again. A different conversation may open.",
-            "sv": "När du växlar mellan Fråga och Redigera i den nya webbappen kan du skicka först när läget är bekräftat. Om kontrollen misslyckas kan en annan konversation öppnas vid nästa försök. Kopiera det du vill behålla innan du väljer Kontrollera läget igen."
+            "en": "In the new web app, sending pauses until the flow assistant confirms Ask or Edit. If checking again opens another conversation, you can choose whether to bring your unsent message and attachments. Copy any answers on follow-up cards before checking again.",
+            "sv": "I den nya webbappen kan du skicka först när flödesassistenten bekräftat läget Fråga eller Redigera. Om en ny kontroll öppnar en annan konversation får du välja om du vill ta med ditt oskickade meddelande och bilagor. Kopiera eventuella svar på följdfrågor före kontrollen."
           }
         },
         {

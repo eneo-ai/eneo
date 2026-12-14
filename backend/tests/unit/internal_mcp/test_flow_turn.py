@@ -255,3 +255,43 @@ async def test_a_paged_summary_must_be_read_without_gaps(
     else:
         call.assert_not_awaited()
         assert updated["is_error"]
+
+
+@pytest.mark.parametrize(
+    ("offset", "continuation", "revision", "error", "allowed"),
+    [
+        (4000, "token", 5, False, True),
+        (8000, "token", 5, False, False),
+        (4000, "other", 5, False, False),
+        (4000, "token", 6, False, False),
+        (4000, "token", 5, True, False),
+    ],
+)
+async def test_only_a_successful_repeat_of_the_final_page_reverifies_the_run(
+    monkeypatch, offset, continuation, revision, error, allowed
+):
+    proxy, call = await _proxy(monkeypatch)
+    run = str(uuid4())
+    call.return_value = _result(run, next_offset=4000)
+    await proxy.call_tool("flows__read_run", {"run_id": run})
+    call.return_value = _result(run, offset=4000)
+    await proxy.call_tool(
+        "flows__read_run", {"run_id": run, "offset": 4000, "continuation": "token"}
+    )
+
+    call.return_value = {
+        **_result(run, offset=offset, revision=revision),
+        "is_error": error,
+    }
+    await proxy.call_tool(
+        "flows__read_run",
+        {"run_id": run, "offset": offset, "continuation": continuation},
+    )
+    call.reset_mock()
+    edit = {"expected_revision": revision}
+    updated = await proxy.call_tool("flows__update_step", edit)
+    if allowed:
+        call.assert_awaited_once_with("update_step", edit)
+    else:
+        call.assert_not_awaited()
+        assert updated["is_error"]

@@ -153,7 +153,9 @@ type PendingQuestionState = {
 };
 
 /** What a question taken back before it was sent returns to the composer. */
-type QuestionDraft = Pick<PendingQuestionState, "question" | "quote"> & { retry?: SentQuestion };
+type QuestionDraft = Pick<PendingQuestionState, "question" | "quote" | "request"> & {
+  retry?: SentQuestion;
+};
 type ReturnTarget = "composer" | "answer" | "retry";
 
 /**
@@ -289,6 +291,8 @@ type ChatViewProps = {
   onStartedChange?: (started: boolean) => void;
   /** A responsive host must keep this view mounted while a turn or draft belongs to it. */
   onWorkChange?: (active: boolean) => void;
+  /** Only the message box and its uploads can follow a mode change into a new session. */
+  onDraftChange?: (hasInput: boolean) => void;
   /** Interactive model picker shown in the composer (default-assistant only). */
   modelSelector?: ReactNode;
   /** The personal chat: its Skills share the composer's Verktyg control. */
@@ -353,7 +357,12 @@ function useComposerDraft({ partner, initialSessionId }: ChatViewProps) {
 export function ChatView(props: ChatViewProps) {
   const draft = useComposerDraft(props);
   const [sessionWork, setSessionWork] = useState(false);
-  const { onWorkChange } = props;
+  const { onWorkChange, onDraftChange } = props;
+  useLayoutEffect(() => {
+    if (!draft.hasInput || !onDraftChange) return;
+    onDraftChange(true);
+    return () => onDraftChange(false);
+  }, [draft.hasInput, onDraftChange]);
   // A loading conversation has no mounted view. Its draft still needs the
   // workspace, even if a keyboard or a split screen changes the layout.
   const active = draft.hasInput || sessionWork;
@@ -379,7 +388,7 @@ export function ChatView(props: ChatViewProps) {
 
 function ConversationView({
   draft: {
-    text: [input, setInput],
+    text: [input, setInput, { askOnly, restore }],
     hasInput,
     attachments
   },
@@ -527,10 +536,13 @@ function ConversationView({
   const isNewSession = useRef(initialSessionId === null);
   // False once the view unmounted: its stream may still be running.
   const mounted = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // The composer may survive a change of conversation. Return a
+      // question still waiting for its files before the view goes away.
+      pendingAbort.current?.abort();
     };
   }, []);
   // What the context window holds after the last turn: the final provider
@@ -665,7 +677,7 @@ function ConversationView({
           mentionId === NO_MENTION;
         if (restoreDraft && (!streamStartedRef.current || described.context)) {
           rememberRestoredQuestion(question);
-          setInput((current) => (current.trim() ? current : question.text));
+          restore(question.text, question.flowDraftEditingAllowed === false);
         }
         if (streamStartedRef.current) {
           // Keep the accepted turn and its server-owned files in history.
@@ -1009,7 +1021,7 @@ function ConversationView({
     ) as SentFiles;
 
   /** The request options as they stand now, for the question leaving the composer. */
-  function requestOptions(retry?: SentQuestion): SendRequest {
+  function requestOptions(retry: SentQuestion | undefined, keepReadOnly: boolean): SendRequest {
     const mention =
       partner.type === "group-chat" && mentionId !== NO_MENTION
         ? partner.mentionableAssistants?.find((assistant) => assistant.id === mentionId)
@@ -1028,7 +1040,8 @@ function ConversationView({
       tools: retry ? (retry.tools ?? null) : tools,
       // The assistant may end a turn with a question; the dock shows it.
       allow_questions: partner.type !== "group-chat" ? true : undefined,
-      flow_draft_editing_allowed: retry && retryInAsk(retry) ? false : flowDraftEditingAllowed,
+      flow_draft_editing_allowed:
+        keepReadOnly || (retry && retryInAsk(retry)) ? false : flowDraftEditingAllowed,
       flow_sketch_enabled: flowSketch?.enabled,
       disabled_capabilities: disabledCapabilitiesForRequest(toolChoices.disabledCapabilities),
       ...mcpOptions
@@ -1061,7 +1074,8 @@ function ConversationView({
     // A partial stream can already show a different card when a retry starts.
     const retry = source !== "composer" && "files" in source ? source : undefined;
     const cardAnswer = source !== "composer" && "card" in source ? source : retry?.cardAnswer;
-    if (!question || sending || blockedFor(cardAnswer)) return;
+    const fromComposer = source === "composer";
+    if (!question || sending || blockedFor(fromComposer)) return;
     if (!canDispatch(question)) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
@@ -1074,7 +1088,7 @@ function ConversationView({
     // would retire this card, including a selection with no typed answer.
     if (answerContext && answering && currentAnswer && currentAnswer !== confirmed) {
       const draft = { draft: currentAnswer, editing: flowDraftEditingAllowed };
-      if (source === "composer") {
+      if (fromComposer) {
         const keys = attachments.attachments.map((file) => file.key);
         setReplacement({ ...draft, message: { source, text: question, quote: panel.quote, keys } });
         return;
@@ -1084,7 +1098,7 @@ function ConversationView({
         return;
       }
     }
-    const request = requestOptions(retry);
+    const request = requestOptions(retry, source === "composer" && askOnly);
     if (cardAnswer) {
       // The card owns only its answer. Leave the draft, files and quote
       // where the person put them, even if an upload is still pending.
@@ -1092,7 +1106,6 @@ function ConversationView({
       issue(question, [], request, cardAnswer, false);
       return;
     }
-    const fromComposer = source === "composer";
     const resendFiles = retry?.files;
     // A quote from a file or a view opens the question; it is sent once.
     const quote = resendFiles ? null : panel.quote;
@@ -1107,8 +1120,7 @@ function ConversationView({
       }
     }
     const batch = attachments.attachments;
-    // The composer cannot restore server-owned files or the original Ask
-    // permission in Edit. In either case only Retry can repeat the request.
+    // A retry can own files or an Ask restriction independently of a new draft.
     const keepInLog =
       retry &&
       (retryInAsk(retry) ||
@@ -1133,27 +1145,26 @@ function ConversationView({
       // The request is issued once every attachment of the batch is on the
       // server; an upload that fails (which the upload has reported) or a
       // stop takes the question back out instead.
+      controller.signal.addEventListener("abort", () => {
+        pendingAbort.current = null;
+        withdrawQuestion(pending, first);
+      });
       attachments.awaitUploads(pending.keys, controller.signal).then(
         (ready) => {
-          if (!mounted.current) return;
-          pendingAbort.current = null;
-          // The upload may have resolved just before the wait was stopped.
-          if (controller.signal.aborted || !canDispatch(pending.question)) {
-            withdrawQuestion(pending, first);
+          if (controller.signal.aborted) return;
+          if (!canDispatch(pending.question)) {
+            controller.abort();
             return;
           }
+          pendingAbort.current = null;
           setPendingQuestion(null);
           issue(pending.text, sentFiles(ready), pending.request, pending, first);
         },
-        () => {
-          if (!mounted.current) return;
-          pendingAbort.current = null;
-          withdrawQuestion(pending, first);
-        }
+        () => controller.abort()
       );
       return;
     }
-    const draft = keepInLog ? null : { question, quote, retry };
+    const draft = keepInLog ? null : { question, quote, retry, request };
     issue(text, resendFiles ?? sentFiles(batch), request, draft, first);
   }
 
@@ -1285,7 +1296,7 @@ function ConversationView({
   function withdrawQuestion(draft: QuestionDraft, first: boolean) {
     setPendingQuestion(null);
     // The draft comes back unless the user has already started a new one.
-    setInput((current) => (current.trim() ? current : draft.question));
+    restore(draft.question, draft.request.flow_draft_editing_allowed === false);
     panel.restoreQuote(draft.quote);
     // A first question takes the view back to the start state; keep focus in
     // the composer across that swap.
@@ -1333,7 +1344,7 @@ function ConversationView({
   const sendBlocked = offline ?? (usage.willExceedContext ? t(contextLimitMessage(usage)) : null);
   // Preflight only measures the composer. Use the same rule for a direct
   // send and a send that needs confirmation because it retires another card.
-  const blockedFor = (card?: CardAnswer) => (card ? offline : sendBlocked);
+  const blockedFor = (fromComposer: boolean) => (fromComposer ? sendBlocked : offline);
   const quote = panel.quote;
   const composerQuote = quote
     ? { text: quote.text, source: quote.fileName, onRemove: () => panel.clearQuote() }
@@ -1469,11 +1480,13 @@ function ConversationView({
   };
   const tools = withSkills ? <ChatSkills tools={toolsProps} /> : <ChatTools {...toolsProps} />;
 
-  const composerLabel = label ?? t("chat_composer_label", { name: partnerName });
+  const composerLabel = label && !askOnly ? label : t("chat_composer_label", { name: partnerName });
   const composerProps = {
     value: input,
     onChange: changeInput,
     onSubmit: () => sendQuestion(input.trim(), "composer"),
+    submissionHint:
+      askOnly && flowDraftEditingAllowed && !failure ? t("flows_chat_restored_ask") : undefined,
     sendBlocked,
     unavailable,
     busy: sending,
@@ -1545,7 +1558,10 @@ function ConversationView({
       );
       return `${resend} ${newMessage}`;
     }
-    return ask ? t("flows_chat_retry_ask") : undefined;
+    if (!ask) return undefined;
+    return t(
+      askOnly && previous === restoredQuestion ? "flows_chat_restored_ask" : "flows_chat_retry_ask"
+    );
   }
   function discardRetry() {
     retryUploads.discard();
@@ -1602,6 +1618,7 @@ function ConversationView({
           {groupChatNotice}
           <StartState
             partner={partner}
+            showDescription={flowDraftEditingAllowed === undefined || (!errorNotice && !askOnly)}
             headingLevel={startHeadingLevel}
             composer={
               !startDocked && (
@@ -1685,7 +1702,7 @@ function ConversationView({
     sameMessage &&
     !sending &&
     !unavailable &&
-    !blockedFor(pending?.source === "retry" ? pending.previous.cardAnswer : undefined) &&
+    !blockedFor(pending?.source === "composer") &&
     !answerContext?.readOnly;
 
   return (

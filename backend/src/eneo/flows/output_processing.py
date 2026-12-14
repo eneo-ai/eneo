@@ -1012,6 +1012,8 @@ def _explicit_object_branch(
     resolver = None
     objects: list[Mapping[str, object]] = []
     for item in alternatives:
+        if item is False:
+            continue
         if not isinstance(item, dict):
             return False
         branch = cast(dict[str, object], item)

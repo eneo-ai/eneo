@@ -15,7 +15,7 @@ import {
 } from "@tanstack/react-query";
 import { MessageSquare, Pencil } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useAppContext } from "@/components/providers/app-context";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -27,6 +27,7 @@ import { EneoApiError, getErrorMessageForCode, unwrap } from "@/lib/api/errors";
 import { retryTransientFailure } from "@/lib/api/query";
 import { mapSessionMessages } from "@/lib/chat/map-session";
 import type { ChatPartner } from "@/lib/chat/types";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { ChatView, type ActivityState } from "@/features/chat/chat-view";
@@ -77,6 +78,8 @@ type ChatPanelProps = {
 
 type ChatMode = {
   draftKey?: string;
+  onDraftChange: (hasInput: boolean) => void;
+  recovery?: { from: string; choose: (keep: boolean) => void };
   changing: boolean;
   hold?: string;
   change: (editing: boolean) => void;
@@ -215,6 +218,35 @@ function ModePicker({
         }}
       />
     </>
+  );
+}
+
+function RecoverDraft({ choose }: { choose: (keep: boolean) => void }) {
+  const t = useTranslations();
+  const keep = useRef<HTMLButtonElement>(null);
+  const rescue = useFocusRescue();
+  useEffect(() => {
+    rescue(() => keep.current);
+  }, [rescue]);
+
+  return (
+    <div className="min-h-0 overflow-y-auto p-4">
+      <Banner
+        role="alert"
+        status="warning"
+        title={t("flows_chat_recover_title")}
+        description={t("flows_chat_recover_description")}
+        collapsible={false}
+      />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button ref={keep} label={t("flows_chat_recover_keep")} onClick={() => choose(true)} />
+        <Button
+          variant="ghost"
+          label={t("flows_chat_recover_discard")}
+          onClick={() => choose(false)}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -384,11 +416,16 @@ function AuthoringConversation({
         key: chat.session_id,
         // Steps and runs have their own addresses on the same flow page.
         preserveOnSearchChange: true,
-        fallback: !conversation.data || conversation.isError ? fallback : undefined
+        fallback: mode.recovery ? (
+          <RecoverDraft choose={mode.recovery.choose} />
+        ) : !conversation.data || conversation.isError ? (
+          fallback
+        ) : undefined
       }}
       focusComposerIfLost={chat.session_id !== firstSession}
       partner={partner}
-      initialSessionId={chat.session_id}
+      initialSessionId={mode.recovery?.from ?? chat.session_id}
+      onDraftChange={mode.onDraftChange}
       initialMessages={initialMessages}
       activity={activity}
       onActivityChange={setActivity}
@@ -458,10 +495,15 @@ function useChatSession(flowId: string, published: boolean, sessionId?: string) 
   const t = useTranslations();
   const announce = useAnnounce();
   const queryClient = useQueryClient();
+  const hasDraft = useRef(false);
+  const onDraftChange = useCallback((active: boolean) => {
+    hasDraft.current = active;
+  }, []);
   const [continuation, setContinuation] = useState<{
     from: string;
     session: string;
     draft: string;
+    pendingFrom?: string;
   }>();
   useEffect(() => {
     const key = flowKeys.authoringChat(flowId);
@@ -488,31 +530,52 @@ function useChatSession(flowId: string, published: boolean, sessionId?: string) 
         return;
       }
 
-      // Only a direct mode write can carry a draft. A read might reflect
-      // another tab's session. A deliberate reset starts with an empty box.
-      if (!event.action.manual) {
-        toast.warning(t("flows_chat_conversation_changed"));
-      } else if (
+      // A recovery read might reflect another tab's session. Keep the
+      // upload owner and the old text scope until the author chooses.
+      const confirmedSwitch =
+        event.action.manual &&
         switching &&
         shown.editing &&
-        !queryClient.isMutating({ mutationKey: flowKeys.chatSettings(flowId) })
-      ) {
-        const session = shown.session_id;
-        const from = previous.session_id;
+        !queryClient.isMutating({ mutationKey: flowKeys.chatSettings(flowId) });
+      const session = shown.session_id;
+      const from = previous.session_id;
+      // A confirmed "New conversation" also writes the cache directly.
+      // Only a read can discover a new session the author did not choose.
+      const pending = !event.action.manual && hasDraft.current;
+      if (previous.assistant_id === shown.assistant_id && (pending || confirmedSwitch)) {
         // Update the draft identity before the new conversation is rendered.
         flushSync(() =>
           setContinuation((last) => ({
             from,
             session,
-            draft: last?.session === from ? last.draft : from
+            draft: last?.session === from ? last.draft : from,
+            pendingFrom: pending ? (last?.pendingFrom ?? from) : undefined
           }))
         );
+      } else if (!event.action.manual) {
+        toast.warning(t("flows_chat_conversation_changed"));
       }
     });
   }, [announce, flowId, published, queryClient, t]);
-  return continuation && (continuation.session === sessionId || continuation.from === sessionId)
-    ? continuation.draft
-    : sessionId;
+  const active =
+    continuation && (continuation.session === sessionId || continuation.from === sessionId)
+      ? continuation
+      : undefined;
+  return {
+    onDraftChange,
+    draftKey: active?.draft ?? sessionId,
+    recovery: active?.pendingFrom
+      ? {
+          from: active.pendingFrom,
+          choose: (keep: boolean) => {
+            // A second read may already have replaced the offered session.
+            setContinuation((last) =>
+              last !== active ? last : keep ? { ...active, pendingFrom: undefined } : undefined
+            );
+          }
+        }
+      : undefined
+  };
 }
 
 function useChatMode(
@@ -528,7 +591,7 @@ function useChatMode(
   const key = flowKeys.authoringChat(flow.id);
   const changing = useIsMutating({ mutationKey: key }) > 0;
   const savingSettings = useIsMutating({ mutationKey: flowKeys.chatSettings(flow.id) }) > 0;
-  const draftKey = useChatSession(flow.id, flow.published_version != null, current?.session_id);
+  const session = useChatSession(flow.id, flow.published_version != null, current?.session_id);
   const mode = useMutation({
     mutationKey: key,
     scope: chatWriteScope(flow.id),
@@ -567,7 +630,7 @@ function useChatMode(
         ? t("flows_chat_settings_wait")
         : undefined;
   return {
-    draftKey,
+    ...session,
     changing,
     hold,
     change: (editing) => {
@@ -645,7 +708,7 @@ export function FlowChatPanel({
   const denied = !mayEdit || chatForbidden(chat.error);
   const current = denied ? undefined : chat.data;
   const mode = useChatMode(flow, current, chat.isRefetchError, onRefused);
-  const lockSettings = Boolean(mode.hold || flowRetry);
+  const lockSettings = Boolean(mode.hold || mode.recovery || flowRetry);
   const unavailable: Unavailable | null = denied
     ? { status: "info", text: t("flows_chat_no_access") }
     : chat.isError

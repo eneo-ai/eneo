@@ -1899,13 +1899,28 @@ describe("ChatView when generation fails", () => {
     expect(screen.queryByText(/Laddar upp bilagor/)).toBeNull();
   });
 
+  async function resendWithdrawnAskInEdit(rerender: ReturnType<typeof renderInApp>["rerender"]) {
+    rerender(<Harness flowDraftEditingAllowed />);
+    spies.mode = "answer";
+    fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+    await waitFor(() =>
+      expect(spies.sent[0]).toMatchObject({
+        text: "Sammanfatta policyn",
+        body: { flow_draft_editing_allowed: false, files: [{ id: "file-1" }] }
+      })
+    );
+  }
+
   it.each(["stop", "hold", "changed"])("restores a pending upload (%s)", async (reason) => {
     spies.holdUpload = () => {};
     const { appContext } = setupPdfUpload();
     let hold: string | undefined;
-    const { container, rerender } = renderInApp(<Harness recheckSend={() => hold} />, {
-      appContext
-    });
+    const { container, rerender } = renderInApp(
+      <Harness flowDraftEditingAllowed={false} recheckSend={() => hold} />,
+      {
+        appContext
+      }
+    );
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     fireEvent.change(input, {
       target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
@@ -1942,6 +1957,7 @@ describe("ChatView when generation fails", () => {
       spies.holdUpload!({ id: "file-1", name: "Policy.pdf" });
     });
     expect(spies.sent).toHaveLength(0);
+    if (reason === "stop") await resendWithdrawnAskInEdit(rerender);
   });
 
   it.each(["stop", "hold"])("undoes a queued send (%s)", async (reason) => {
@@ -1955,7 +1971,9 @@ describe("ChatView when generation fails", () => {
     );
     try {
       const { appContext, revoke } = setupPdfUpload();
-      const { container, rerender } = renderInApp(<Harness />, { appContext });
+      const { container, rerender } = renderInApp(<Harness flowDraftEditingAllowed={false} />, {
+        appContext
+      });
       const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
       fireEvent.change(input, {
         target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
@@ -1983,6 +2001,7 @@ describe("ChatView when generation fails", () => {
         await save;
       });
       expect(spies.sent).toHaveLength(0);
+      if (reason === "stop") await resendWithdrawnAskInEdit(rerender);
     } finally {
       // The save queue is module state: never leave it waiting for the next test.
       release();
@@ -2057,16 +2076,15 @@ describe("ChatView when generation fails", () => {
       ask("Sammanfatta policyn");
       const deletes = vi.mocked(browserApi.DELETE).mock.calls.length;
       view.unmount();
-      expect(revoke).not.toHaveBeenCalled();
+      expect(revoke).toHaveBeenCalledWith("blob:policy");
 
-      // The save lands after the view has gone: the question is not sent, as one
-      // waiting for its uploads, and its file goes with it.
+      // Finishing the save cannot send the question or release the file twice.
       await act(async () => {
         release();
         await save;
       });
       expect(spies.sent).toHaveLength(0);
-      expect(revoke).toHaveBeenCalledWith("blob:policy");
+      expect(revoke).toHaveBeenCalledTimes(1);
       expect(vi.mocked(browserApi.DELETE).mock.calls.slice(deletes)).toEqual([
         ["/api/v1/files/{id}/", { params: { path: { id: "file-1" } } }]
       ]);
@@ -2200,38 +2218,47 @@ describe("flow message editing across mode changes", () => {
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
-  it("can confirm a previous card retry even when the separate draft is too large", async () => {
-    spies.mode = "broken-after-card";
-    renderInApp(
-      <Harness
-        initialMessages={askedForRecipient}
-        answerContext={{ hint: "Fråga", readOnly: false }}
-        flowDraftEditingAllowed={false}
-      />
-    );
-    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
-    await screen.findByRole("radio", { name: /Nämnden/, checked: false });
-    fireEvent.click(screen.getByRole("radio", { name: /Ledningen/ }));
-    spies.overLimit = true;
-    fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
-      target: { value: "Ett för stort utkast" }
-    });
-    await screen.findByText(/beräknas ta mer plats än modellen har kvar/);
-    expect(screen.getByRole("radio", { name: /Ledningen/, checked: true })).toBeTruthy();
-    spies.mode = "answer";
-    const log = within(screen.getByRole("log", { name: "Konversation" }));
-    fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
-    expect(spies.sent).toHaveLength(1);
-    const dialog = within(await screen.findByRole("alertdialog"));
-    fireEvent.click(dialog.getByRole("button", { name: "Skicka bara meddelandet" }));
-    await waitFor(() => expect(spies.sent).toHaveLength(2));
-    expect(spies.sent[1]).toMatchObject({
-      text: "Nämnden",
-      body: { flow_draft_editing_allowed: false, files: [] }
-    });
-    expect(screen.getByDisplayValue("Ett för stort utkast")).toBeTruthy();
-  });
+  it.each(["card", "message"])(
+    "can confirm a previous %s retry when the separate draft is too large",
+    async (source) => {
+      spies.mode = "broken-after-card";
+      renderInApp(
+        <Harness
+          initialMessages={source === "card" ? askedForRecipient : undefined}
+          answerContext={{ hint: "Fråga", readOnly: false }}
+          flowDraftEditingAllowed={false}
+        />
+      );
+      if (source === "card") {
+        fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+      } else {
+        ask("Beskriv flödet");
+      }
+      await screen.findByRole("radio", { name: /Nämnden/, checked: false });
+      fireEvent.click(screen.getByRole("radio", { name: /Ledningen/ }));
+      spies.overLimit = true;
+      fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
+        target: { value: "Ett för stort utkast" }
+      });
+      const estimate = /beräknas ta mer plats än modellen har kvar/;
+      if (source === "card") await screen.findByText(estimate);
+      expect(screen.getByRole("radio", { name: /Ledningen/, checked: true })).toBeTruthy();
+      spies.mode = "answer";
+      const log = within(screen.getByRole("log", { name: "Konversation" }));
+      fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+      expect(spies.sent).toHaveLength(1);
+      const dialog = within(await screen.findByRole("alertdialog"));
+      if (source === "message") await screen.findByText(estimate);
+      fireEvent.click(dialog.getByRole("button", { name: "Skicka bara meddelandet" }));
+      await waitFor(() => expect(spies.sent).toHaveLength(2));
+      expect(spies.sent[1]).toMatchObject({
+        text: source === "card" ? "Nämnden" : "Beskriv flödet",
+        body: { flow_draft_editing_allowed: false, files: [] }
+      });
+      expect(screen.getByDisplayValue("Ett för stort utkast")).toBeTruthy();
+    }
+  );
 
   it("uses the current mode for an identical answer on a new card", async () => {
     spies.mode = "new-card";
@@ -2699,6 +2726,61 @@ describe("flow message editing across mode changes", () => {
     }
   );
 
+  it.each([
+    { newSession: false, retyped: false },
+    { newSession: true, retyped: false },
+    { newSession: true, retyped: true }
+  ])(
+    "protects only untouched Ask text (new session $newSession, typed again $retyped)",
+    async ({ newSession, retyped }) => {
+      const view = renderInApp(<Harness flowDraftEditingAllowed={false} />);
+      ask("Beskriv flödet");
+      await screen.findByRole("button", { name: "Försök igen" });
+      view.rerender(
+        <Harness
+          flowDraftEditingAllowed
+          composerLabel="Beskriv ändringen i flödet"
+          conversation={newSession ? { key: "new-session" } : undefined}
+        />
+      );
+      const field = screen.getByRole("textbox", { name: /^Fråga / });
+      expect(screen.getByText(/Om du ändrar texten används Redigera/)).toBeTruthy();
+      expect(screen.getByDisplayValue("Beskriv flödet")).toBe(field);
+      if (retyped) {
+        fireEvent.change(field, { target: { value: "" } });
+        fireEvent.change(field, { target: { value: "Beskriv flödet" } });
+        expect(screen.getByRole("textbox", { name: "Beskriv ändringen i flödet" })).toBe(field);
+        expect(screen.queryByText(/Om du ändrar texten används Redigera/)).toBeNull();
+      }
+      spies.mode = "answer";
+      fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+      await screen.findByText("Gränsen är 700 000 kr.");
+      expect(spies.sent[1]).toMatchObject({
+        text: "Beskriv flödet",
+        body: { flow_draft_editing_allowed: retyped }
+      });
+    }
+  );
+
+  it("retries the original Ask request independently of an over-limit Edit draft", async () => {
+    const view = renderInApp(<Harness flowDraftEditingAllowed={false} />);
+    ask("Beskriv flödet");
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    view.rerender(<Harness flowDraftEditingAllowed />);
+    spies.overLimit = true;
+    const field = screen.getByDisplayValue("Beskriv flödet");
+    fireEvent.change(field, { target: { value: "Ett större utkast" } });
+    await screen.findByText(/beräknas ta mer plats än modellen har kvar/);
+    spies.mode = "answer";
+    fireEvent.click(retry);
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent[1]).toMatchObject({
+      text: "Beskriv flödet",
+      body: { flow_draft_editing_allowed: false }
+    });
+    expect(screen.getByDisplayValue("Ett större utkast")).toBeTruthy();
+  });
+
   it.each(["message", "card"])("keeps an Ask %s in Ask when retried in Edit", async (source) => {
     const initialMessages = source === "card" ? askedForRecipient : undefined;
     const view = renderInApp(
@@ -2714,7 +2796,10 @@ describe("flow message editing across mode changes", () => {
     view.rerender(<Harness initialMessages={initialMessages} flowDraftEditingAllowed />);
     const retry = screen.getByRole("button", {
       name: "Försök igen",
-      description: /läget Fråga ändrar inte flödet/
+      description:
+        source === "message"
+          ? /Om du ändrar texten används Redigera/
+          : /läget Fråga ändrar inte flödet/
     });
     spies.mode = "answer";
     fireEvent.click(retry);
