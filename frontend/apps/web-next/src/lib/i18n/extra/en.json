@@ -4872,5 +4872,15 @@
   "flows_chat_sketch_unavailable": "This sketch couldn’t be displayed. Ask the assistant to simplify the proposal.",
   "tool_flows_sketch_flow": "Sketching a flow",
   "tool_flows_sketch_flow_done": "Showed a flow sketch",
-  "flows_change_card_automatic": "Automatic changes (new step numbers)"
+  "flows_change_card_automatic": "Automatic changes (new step numbers)",
+  "flow_runs_review_conflict_title": "A newer version has been saved",
+  "flow_runs_review_conflict_description": "Your unsaved edit is shown below. Copy it if you want to keep it. Then load the saved version to continue reviewing.",
+  "flow_runs_review_copy_draft": "Copy my edit",
+  "flow_runs_review_load_saved": "Load saved version",
+  "flow_runs_review_approval_unconfirmed": "Your edit was saved. We couldn’t confirm approval. Try again.",
+  "flow_runs_review_check_again": "Check the current version before approving.",
+  "flow_runs_review_copy_only": "Your unsaved text for step {order}",
+  "flow_runs_review_copy_only_hint": "To keep this text, copy it before leaving the page.",
+  "flow_runs_review_local_copy": "Your edit",
+  "flow_runs_review_version_changed": "The previous version is shown below. Load and check the new version before you decide."
 }

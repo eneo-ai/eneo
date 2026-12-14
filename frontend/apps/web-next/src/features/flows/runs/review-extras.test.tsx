@@ -105,6 +105,14 @@ describe("ReviewPanel extras", () => {
       expect(state.announce).toHaveBeenCalledWith(messages.flow_run_extras_review_approved_only)
     );
 
+    expect(
+      await screen.findByRole("button", { name: messages.flow_runs_review_resume })
+    ).toBeTruthy();
+    expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+  });
+
+  it("only offers separate approval for a saved revision", async () => {
+    renderPanel(makeCheckpoint());
     fireEvent.change(screen.getByLabelText(/^Stegets text/), { target: { value: "Ändrad" } });
     expect(
       screen.queryByRole("button", { name: messages.flow_run_extras_review_approve_only })

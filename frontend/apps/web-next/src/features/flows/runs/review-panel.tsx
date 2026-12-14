@@ -9,15 +9,18 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Volume2 } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { TextInput } from "@/components/astryx/text-input";
 import { ClientTime } from "@/components/composites/client-time";
 import { DockedActions } from "@/components/shell/docked-actions";
-import { EneoApiError } from "@/lib/api/errors";
+import { EneoApiError, isFinalError } from "@/lib/api/errors";
+import { isFocusLost } from "@/lib/focus-rescue";
+import { useCopy } from "@/lib/hooks/use-copy";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { CitationSummary } from "./run-citations";
 import { focusFirstControl } from "./run-form-fields";
+import { copyText } from "./run-copy";
 import { JsonValue } from "./run-json";
 import { ReviewTranscript } from "./run-transcript";
 import type { TranscriptTarget } from "./transcript";
@@ -31,7 +34,6 @@ import {
   editedValueOf,
   REJECT_REASON_MAX_LENGTH,
   rejectReasonProblem,
-  reviewDraftOf,
   reviewOptions,
   type DraftField,
   type DraftProblem,
@@ -39,18 +41,32 @@ import {
   type EditedValue,
   type ReviewDraft
 } from "./review-draft";
-import { ReviewApproveOnly } from "./review-approve-only";
+import {
+  type ReviewAction,
+  type WorkingReview,
+  reconcileReview,
+  reviewNotice,
+  submitReview,
+  UnconfirmedApproval,
+  workingReview
+} from "./review-action";
+import { recordRunRefusal } from "./use-shown-read";
 import { ReviewHistory } from "./review-history";
 import { ChangedMarker, StructuredReviewEditor } from "./review-structured-editor";
 import { isReviewObject, isReviewValue } from "./review-structured";
-import {
-  approveAndContinue,
-  editReview,
-  rejectReview,
-  resumeReview,
-  runKeys,
-  type ReviewCheckpoint
-} from "./runs-api";
+import { rememberReview, runKeys, type ReviewCheckpoint } from "./runs-api";
+
+/** Keep incomplete JSON and even invalid numbers available to copy. */
+function draftText(draft: ReviewDraft): string {
+  if (draft.kind === "text" || draft.kind === "json") return draft.text;
+  if (draft.kind === "structured" && draft.jsonText !== undefined) return draft.jsonText;
+  const edited = editedValueOf(draft);
+  if (edited.ok) return copyText(edited.value);
+  if (draft.kind === "fields") {
+    return copyText(Object.fromEntries(draft.fields.map(({ name, value }) => [name, value])));
+  }
+  return "";
+}
 
 type Problem = { field: string | null; message: string };
 
@@ -248,27 +264,131 @@ function DecisionBar({ children }: { children: React.ReactNode }) {
  * A run paused for review at one step: what the step produced, a deadline,
  * and the reviewer's choices. In edit mode the output can be corrected (a
  * text as text, a flat JSON object field by field, other JSON as JSON
- * text); approving saves the correction first and then lets the run go on in
- * one request. Rejecting needs a reason and cancels the run. After the
+ * text). A correction is saved separately before approval and continuation.
+ * Rejecting needs a reason and cancels the run. After the
  * deadline nothing can be decided; an approval made in time can still be
  * resumed. Refusals show where they belong, and a checkpoint someone else
  * changed is read again.
  */
+type ReviewProps = {
+  mayReview: boolean;
+  transcript?: TranscriptTarget | null;
+  now: number;
+  onStale: (message: string) => void;
+};
+
+type PanelState = {
+  working: WorkingReview | null;
+  recovery?: { id: string; order: number; text: string };
+  refusedId?: string;
+};
+
 export function ReviewPanel({
   checkpoint,
+  ...props
+}: ReviewProps & { checkpoint: ReviewCheckpoint | null | undefined }) {
+  const t = useTranslations();
+  const { copy } = useCopy();
+  const [state, setState] = useState<PanelState>({ working: null });
+  const { working, recovery, refusedId } = state;
+  const refused = refusedId !== undefined && refusedId === checkpoint?.id;
+  const mayReview = props.mayReview && !refused;
+
+  function localCopy(review: WorkingReview) {
+    const text = draftChanged(review.draft, review.base) ? draftText(review.draft) : "";
+    const reason = review.reason.trim() ? review.reason : "";
+    if (!text && !reason) return;
+    return {
+      id: review.base.id,
+      order: review.base.step_order,
+      text:
+        text && reason
+          ? text + "\n\n" + t("flow_runs_review_reject_reason") + "\n" + reason
+          : text || reason
+    };
+  }
+
+  const { working: next, recover } = reconcileReview(working, checkpoint, mayReview, props.now);
+  const moved = refusedId && checkpoint !== undefined && !refused;
+  if (next !== working || moved || (recovery && !props.mayReview)) {
+    setState({
+      working: next,
+      recovery: !props.mayReview || moved ? undefined : recover ? localCopy(recover) : recovery,
+      refusedId: moved ? undefined : refusedId
+    });
+  }
+
+  function setWorking(update: React.SetStateAction<WorkingReview>) {
+    setState((prior) => {
+      const current = prior.working;
+      if (!current || current.base.id !== working?.base.id) return prior;
+      return { ...prior, working: typeof update === "function" ? update(current) : update };
+    });
+  }
+
+  function onRefused() {
+    // By the time the write fails its editor may already be a local copy.
+    // A read of the next checkpoint cannot confirm access to that copy.
+    const id = working?.base.id;
+    setState((prior) => {
+      if (prior.working && prior.working.base.id === id) {
+        return { working: null, refusedId: id, recovery: localCopy(prior.working) };
+      }
+      return prior.recovery?.id === id ? { ...prior, recovery: undefined } : prior;
+    });
+  }
+
+  return (
+    <>
+      {recovery && props.mayReview && (!refusedId || refused) && (
+        <Banner
+          status="warning"
+          role="alert"
+          title={t("flow_runs_review_copy_only", { order: recovery.order })}
+          description={t("flow_runs_review_copy_only_hint")}
+          collapsible={false}
+        >
+          <div className="mb-3">
+            <TextArea
+              label={t("flow_runs_review_local_copy")}
+              value={recovery.text}
+              rows={4}
+              isReadOnly
+              width="100%"
+            />
+          </div>
+          <Button
+            label={t("flow_runs_review_copy_draft")}
+            onClick={() => void copy(recovery.text)}
+          />
+        </Banner>
+      )}
+      {working && checkpoint && (
+        <ReviewEditor
+          key={working.base.id}
+          {...props}
+          mayReview={mayReview}
+          onRefused={onRefused}
+          working={working}
+          setWorking={setWorking}
+        />
+      )}
+    </>
+  );
+}
+
+function ReviewEditor({
+  working,
+  setWorking,
+  onRefused,
   mayReview,
   now,
   onStale,
   transcript = null
-}: {
-  checkpoint: ReviewCheckpoint;
-  mayReview: boolean;
-  /** The transcript the review is about, corrected in the review before approving. */
-  transcript?: TranscriptTarget | null;
-  /** The time the run's status was last read, for the deadline. */
-  now: number;
-  /** Someone else changed the checkpoint first; the page says so while it reads it again. */
-  onStale: (message: string) => void;
+}: ReviewProps & {
+  working: WorkingReview;
+  setWorking: React.Dispatch<React.SetStateAction<WorkingReview>>;
+  onRefused: () => void;
 }) {
   const t = useTranslations();
   const announce = useAnnounce();
@@ -276,11 +396,17 @@ export function ReviewPanel({
   const baseId = useId();
   const headingId = `${baseId}-heading`;
   const summaryRef = useRef<HTMLDivElement>(null);
-  const [draft, setDraft] = useState<ReviewDraft>(() => reviewDraftOf(checkpoint));
+  const { copy } = useCopy();
+  const { base: checkpoint, draft, conflict, reason } = working;
+  function setDraft(next: ReviewDraft) {
+    setWorking((current) => ({ ...current, draft: next }));
+    setProblem(null);
+    setUnconfirmedRevision(null);
+  }
+  const [unconfirmedRevision, setUnconfirmedRevision] = useState<number | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [rejecting, setRejecting] = useState(false);
   const rejectButton = useRef<HTMLButtonElement>(null);
-  const [reason, setReason] = useState("");
   const [reasonProblem, setReasonProblem] = useState<string | null>(null);
   // The transcript holds approval while one of its edits is not saved.
   const [transcriptUnsaved, setTranscriptUnsaved] = useState(false);
@@ -303,14 +429,6 @@ export function ReviewPanel({
         : undefined,
     [draft]
   );
-  const [savingTranscript, setSavingTranscript] = useState(false);
-
-  /** True, and says why at the edit, when the transcript has an edit not saved yet. */
-  function holdForTranscript(): boolean {
-    if (!transcriptUnsaved) return false;
-    holdApproval();
-    return true;
-  }
 
   function holdApproval() {
     // To the draft's "save again", else to the edit not saved yet.
@@ -324,23 +442,30 @@ export function ReviewPanel({
     (retry ?? transcriptBox?.querySelector<HTMLElement>("textarea"))?.focus();
   }
 
-  /** Whether approval may go ahead: no transcript edit is open and its draft is saved. */
-  async function transcriptReady(): Promise<boolean> {
-    if (holdForTranscript()) return false;
-    const draft = transcriptDraft.current;
-    if (!draft) return true;
-    setSavingTranscript(true);
-    try {
-      if (await draft.flush()) return true;
-    } finally {
-      setSavingTranscript(false);
-    }
-    holdApproval();
-    return false;
+  const latest = conflict ?? checkpoint;
+  const options = reviewOptions(latest, mayReview, now);
+  const changed = draftChanged(draft, checkpoint);
+  const canDecide = options.canDecide && !conflict;
+  const [seen, setSeen] = useState(checkpoint.revision);
+  if (seen !== checkpoint.revision || (!options.canDecide && rejecting)) {
+    setSeen(checkpoint.revision);
+    setProblem(null);
+    setRejecting(false);
+    setReasonProblem(null);
   }
-
-  const options = reviewOptions(checkpoint, mayReview, now);
-  const changed = options.canEdit && draftChanged(draft, checkpoint);
+  // Only the revision and edits actually seen at the click may be approved.
+  const reviewable = useRef<WorkingReview | null>(null);
+  useLayoutEffect(() => {
+    reviewable.current = canDecide && !transcriptUnsaved ? working : null;
+    return () => {
+      reviewable.current = null;
+    };
+  }, [canDecide, transcriptUnsaved, working]);
+  const couldDecide = useRef(canDecide);
+  useEffect(() => {
+    if (couldDecide.current && !canDecide && isFocusLost()) summaryRef.current?.focus();
+    couldDecide.current = canDecide;
+  }, [canDecide]);
   const runKey = runKeys.run(checkpoint.flow_id, checkpoint.flow_run_id);
   const title = checkpoint.step_label?.trim()
     ? t("flow_runs_review_heading", { order: checkpoint.step_order, label: checkpoint.step_label })
@@ -354,6 +479,21 @@ export function ReviewPanel({
   }
 
   function refused(error: unknown) {
+    if (error instanceof EneoApiError && isFinalError(error)) {
+      const reviews = runKeys.reviews(checkpoint.flow_id, checkpoint.flow_run_id);
+      if (error.status === 401) {
+        recordRunRefusal(queryClient, reviews, error);
+      } else {
+        // A denied write is not evidence of read access. Withdraw every
+        // cached version and wait for a fresh read before offering a copy.
+        onRefused();
+      }
+      void queryClient.resetQueries({ queryKey: reviews });
+      void queryClient.invalidateQueries({
+        queryKey: runKeys.progress(checkpoint.flow_id, checkpoint.flow_run_id)
+      });
+      return;
+    }
     if (isStaleRefusal(error)) {
       // Read again; the panel then shows the checkpoint as it is now.
       onStale(refusalText(error, t));
@@ -384,51 +524,64 @@ export function ReviewPanel({
     return false;
   }
 
-  const save = useMutation({
-    mutationFn: (value: EditedValue) => editReview(checkpoint, value),
-    onSuccess: () => {
-      setProblem(null);
-      // The saved revision is read back; the panel then starts from it.
-      void queryClient.invalidateQueries({ queryKey: runKey });
-      announce(t("flow_runs_review_saved"));
-    },
-    onError: refused
-  });
+  function saved(previous: WorkingReview, next: ReviewCheckpoint) {
+    rememberReview(queryClient, next);
+    setWorking((current) => {
+      if (current.base.revision > next.revision) return current;
+      const updated = workingReview(next, next.state === "edited" ? current.reason : "");
+      // Only the correction submitted at the click was saved.
+      if (current.draft !== previous.draft) {
+        updated.draft = current.draft;
+      }
+      if (current.conflict && current.conflict.revision > next.revision) {
+        updated.conflict = current.conflict;
+      }
+      return updated;
+    });
+    setProblem(null);
+    setUnconfirmedRevision(null);
+  }
 
-  const approve = useMutation({
-    mutationFn: async (value: EditedValue | null) => {
-      const current = value === null ? checkpoint : await editReview(checkpoint, value);
-      // The key is bound to the revision approved: a retry after a lost
-      // response replays it, a new edit makes a new one.
-      return approveAndContinue(current, `review-approve:${current.id}:${current.revision}`);
+  const decision = useMutation({
+    mutationFn: async ({
+      action,
+      displayed
+    }: {
+      action: ReviewAction;
+      displayed: WorkingReview;
+    }) => {
+      const current = () => reviewable.current === displayed;
+      if (action.kind === "approve" || action.kind === "approveOnly") {
+        if (!current()) return null;
+        const transcript = transcriptDraft.current;
+        if (transcript && !(await transcript.flush())) {
+          holdApproval();
+          return;
+        }
+        if (!current()) return null;
+      }
+      return submitReview(displayed.base, action, (next) => saved(displayed, next), current);
     },
-    onSuccess: () => {
-      setProblem(null);
+    onSuccess: (next, { action, displayed }) => {
+      if (next === undefined) return;
+      if (next === null) {
+        // The displayed revision changed while the decision was being prepared.
+        onStale(t("flow_runs_review_check_again"));
+      } else {
+        saved(displayed, next);
+        if (action.kind === "reject") {
+          void queryClient.invalidateQueries({ queryKey: runKeys.list(checkpoint.flow_id) });
+        }
+        announce(t(reviewNotice[action.kind]));
+      }
       void queryClient.invalidateQueries({ queryKey: runKey });
-      announce(t("flow_runs_review_approved"));
-    },
-    onError: refused
-  });
-
-  const resume = useMutation({
-    mutationFn: () =>
-      resumeReview(checkpoint, `review-resume:${checkpoint.id}:${checkpoint.revision}`),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: runKey });
-      announce(t("flow_runs_review_resumed"));
-    },
-    onError: refused
-  });
-
-  const reject = useMutation({
-    mutationFn: () => rejectReview(checkpoint, reason.trim()),
-    onSuccess: () => {
-      setRejecting(false);
-      void queryClient.invalidateQueries({ queryKey: runKey });
-      void queryClient.invalidateQueries({ queryKey: runKeys.list(checkpoint.flow_id) });
-      announce(t("flow_runs_review_rejected"));
     },
     onError: (error) => {
+      if (error instanceof UnconfirmedApproval) {
+        setUnconfirmedRevision(error.revision);
+        void queryClient.invalidateQueries({ queryKey: runKey });
+        return;
+      }
       const code = error instanceof EneoApiError ? error.reason : null;
       if (
         code === "flow_review_reject_reason_required" ||
@@ -442,8 +595,17 @@ export function ReviewPanel({
     }
   });
 
-  const busy =
-    save.isPending || approve.isPending || reject.isPending || resume.isPending || savingTranscript;
+  const closed = checkpoint.state === "resumed" || checkpoint.state === "rejected";
+  const pending = decision.isPending ? decision.variables.action.kind : null;
+  function submit(action: ReviewAction) {
+    if (pending) return;
+    // The click sees the latest editor state, even before mutation options have refreshed.
+    if ((action.kind === "approve" || action.kind === "approveOnly") && transcriptUnsaved) {
+      holdApproval();
+      return;
+    }
+    decision.mutate({ action, displayed: working });
+  }
   const editorStatus =
     problem && !problem.field ? ({ type: "error", message: problem.message } as const) : undefined;
 
@@ -457,7 +619,7 @@ export function ReviewPanel({
         <h2 id={headingId} className="text-ax-text text-lg font-semibold break-words">
           {title}
         </h2>
-        {checkpoint.expires_at ? (
+        {checkpoint.expires_at && !closed && !options.canResume ? (
           <p className="text-ax-text-secondary text-sm">
             {options.expired
               ? t("flow_runs_review_deadline_passed")
@@ -472,7 +634,43 @@ export function ReviewPanel({
         tabIndex={-1}
         className="focus-visible:outline-ring rounded-ax-inner focus-visible:outline-2 focus-visible:outline-offset-2"
       >
-        {options.expired && !options.canResume ? (
+        {conflict ? (
+          <Banner
+            role="alert"
+            status="warning"
+            title={t("flow_runs_review_conflict_title")}
+            description={t(
+              changed ? "flow_runs_review_conflict_description" : "flow_runs_review_version_changed"
+            )}
+            collapsible={false}
+          >
+            <div className="flex flex-wrap gap-2">
+              {changed && (
+                <Button
+                  label={t("flow_runs_review_copy_draft")}
+                  onClick={() => void copy(draftText(draft))}
+                />
+              )}
+              <Button
+                label={t("flow_runs_review_load_saved")}
+                onClick={() => {
+                  flushSync(() => setWorking(workingReview(latest, reason)));
+                  if (!focusFirstControl(`${baseId}-editor`)) summaryRef.current?.focus();
+                }}
+              />
+            </div>
+          </Banner>
+        ) : closed ? (
+          <Banner
+            status="info"
+            title={t(
+              checkpoint.state === "resumed"
+                ? "flow_runs_review_approved"
+                : "flow_runs_review_rejected"
+            )}
+            collapsible={false}
+          />
+        ) : options.expired && !options.canResume ? (
           <Banner
             status="warning"
             title={t("flow_runs_review_expired_title")}
@@ -484,6 +682,14 @@ export function ReviewPanel({
             status="info"
             title={t("flow_runs_review_waiting_title")}
             description={t("flow_runs_review_not_allowed")}
+            collapsible={false}
+          />
+        ) : null}
+        {unconfirmedRevision === checkpoint.revision && canDecide ? (
+          <Banner
+            role="alert"
+            status="warning"
+            title={t("flow_runs_review_approval_unconfirmed")}
             collapsible={false}
           />
         ) : null}
@@ -503,7 +709,9 @@ export function ReviewPanel({
         heading={t("flow_run_extras_review_citations")}
       />
 
-      {draft.kind === "file" ? (
+      {conflict ? (
+        <p className="text-ax-text text-sm break-words whitespace-pre-wrap">{draftText(draft)}</p>
+      ) : draft.kind === "file" ? (
         <p className="text-ax-text text-sm">{t("flow_runs_review_file")}</p>
       ) : !options.canEdit ? (
         draft.kind === "text" ? (
@@ -541,11 +749,10 @@ export function ReviewPanel({
       ) : draft.kind === "structured" ? (
         <StructuredReviewEditor
           id={`${baseId}-editor`}
-          schema={draft.schema}
-          value={draft.value}
+          draft={draft}
           original={checkpoint.original_payload_json?.structured}
           problem={problem?.field === null ? problem.message : null}
-          onChange={(value) => setDraft({ ...draft, value })}
+          onChange={setDraft}
         />
       ) : (
         <div id={`${baseId}-editor`}>
@@ -587,14 +794,14 @@ export function ReviewPanel({
         </div>
       ) : null}
 
-      {rejecting ? (
+      {canDecide && rejecting ? (
         <div id={`${baseId}-reason`} className="flex flex-col gap-2">
           <TextArea
             label={t("flow_runs_review_reject_reason")}
             description={t("flow_runs_review_reject_reason_hint")}
             value={reason}
             onChange={(next) => {
-              setReason(next);
+              setWorking((current) => ({ ...current, reason: next }));
               setReasonProblem(null);
             }}
             rows={3}
@@ -607,10 +814,10 @@ export function ReviewPanel({
             <Button
               label={t("flow_runs_review_reject_confirm")}
               variant="destructive"
-              isLoading={reject.isPending}
+              isLoading={pending === "reject"}
               isInterruptible
               onClick={() => {
-                if (reject.isPending) return;
+                if (pending) return;
                 const reasonRefusal = rejectReasonProblem(reason);
                 if (reasonRefusal) {
                   flushSync(() =>
@@ -625,13 +832,13 @@ export function ReviewPanel({
                   focusFirstControl(`${baseId}-reason`);
                   return;
                 }
-                reject.mutate();
+                submit({ kind: "reject", reason: reason.trim() });
               }}
             />
             <Button
               label={t("flow_runs_review_reject_back")}
               onClick={() => {
-                if (reject.isPending) return;
+                if (pending) return;
                 flushSync(() => {
                   setRejecting(false);
                   setReasonProblem(null);
@@ -644,42 +851,39 @@ export function ReviewPanel({
         </div>
       ) : null}
 
-      {options.canDecide && !rejecting && approvalHeld && transcriptUnsaved ? (
+      {canDecide && !rejecting && approvalHeld && transcriptUnsaved ? (
         <p className="text-ax-error m-0 text-sm">{approvalHeld}</p>
       ) : null}
-      {options.canDecide && !rejecting ? (
+      {canDecide && !rejecting ? (
         <DecisionBar>
           <Button
             label={changed ? t("flow_runs_review_approve_changed") : t("flow_runs_review_approve")}
             variant="primary"
-            isLoading={approve.isPending || savingTranscript}
+            isLoading={pending === "approve"}
             isInterruptible
             onClick={() => {
-              if (busy) return;
-              void transcriptReady().then((ready) => {
-                if (!ready) return;
-                const value = correction();
-                if (value !== false) approve.mutate(value);
-              });
+              if (pending) return;
+              const value = correction();
+              if (value !== false) submit({ kind: "approve", value });
             }}
           />
           {changed ? null : (
-            <ReviewApproveOnly
-              checkpoint={checkpoint}
-              isBlocked={busy}
-              onRefused={refused}
-              mayApprove={transcriptReady}
+            <Button
+              label={t("flow_run_extras_review_approve_only")}
+              isLoading={pending === "approveOnly"}
+              isInterruptible
+              onClick={() => submit({ kind: "approveOnly" })}
             />
           )}
           {changed ? (
             <Button
               label={t("flow_runs_review_save")}
-              isLoading={save.isPending}
+              isLoading={pending === "save"}
               isInterruptible
               onClick={() => {
-                if (busy) return;
+                if (pending) return;
                 const value = correction();
-                if (value !== false && value !== null) save.mutate(value);
+                if (value !== false && value !== null) submit({ kind: "save", value });
               }}
             />
           ) : null}
@@ -692,7 +896,7 @@ export function ReviewPanel({
               variant="destructive"
               width="100%"
               onClick={() => {
-                if (busy) return;
+                if (pending) return;
                 flushSync(() => setRejecting(true));
                 focusFirstControl(`${baseId}-reason`);
               }}
@@ -707,11 +911,9 @@ export function ReviewPanel({
             <Button
               label={t("flow_runs_review_resume")}
               variant="primary"
-              isLoading={resume.isPending}
+              isLoading={pending === "resume"}
               isInterruptible
-              onClick={() => {
-                if (!resume.isPending) resume.mutate();
-              }}
+              onClick={() => submit({ kind: "resume" })}
             />
           </div>
         </div>

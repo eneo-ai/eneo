@@ -125,9 +125,10 @@ function calls(route: string) {
 async function renderReview() {
   const queryClient = testQueryClient();
   queryClient.setQueryData(["spaces", "space-1"], makeSpace({}));
-  const view = renderInApp(
+  const review = (revision: number) => (
     <ReviewPanel
       checkpoint={makeCheckpoint({
+        revision,
         step_id: "step-1",
         step_order: 1,
         step_label: "Transkribera",
@@ -138,14 +139,14 @@ async function renderReview() {
       now={Date.parse("2026-10-22T09:00:00Z")}
       onStale={() => undefined}
       transcript={target}
-    />,
-    { queryClient }
+    />
   );
+  const view = renderInApp(review(1), { queryClient });
   const panel = await screen.findByRole("region", { name: "Granska steg 1: Transkribera" });
   const lines = await within(panel).findByRole("list", {
     name: messages.flow_runs_transcript_lines
   });
-  return { panel, lines, ...view };
+  return { panel, lines, review, ...view };
 }
 
 /** Corrects the second line through its editor. */
@@ -192,6 +193,30 @@ describe("The review's transcript draft", () => {
     expect(state.stub.calls.indexOf(calls(EDIT)[0]!)).toBeLessThan(
       state.stub.calls.indexOf(calls(APPROVE)[0]!)
     );
+  });
+
+  it("keeps an unsaved transcript correction available through a separate review conflict", async () => {
+    answer({ failSaves: 1 });
+    const { panel, lines, rerender, review } = await renderReview();
+    fireEvent.change(within(panel).getByLabelText(/^Stegets text/), {
+      target: { value: "Min sammanfattning" }
+    });
+    correctLine(lines, "Tackar.");
+    await within(panel).findByText(
+      messages.flow_transcript_draft_failed_title,
+      {},
+      { timeout: 3000 }
+    );
+    rerender(review(2));
+    expect(within(panel).getByText(messages.flow_runs_review_conflict_title)).toBeTruthy();
+    const retry = within(panel).getByRole("button", { name: messages.flow_transcript_draft_retry });
+    fireEvent.click(
+      within(panel).getByRole("button", { name: messages.flow_runs_review_load_saved })
+    );
+    expect(retry.isConnected).toBe(true);
+    fireEvent.click(retry);
+    await waitFor(() => expect(calls(EDIT)).toHaveLength(2));
+    expect(calls(APPROVE)).toHaveLength(0);
   });
 
   it("keeps the draft when a save fails, holds approval, and saves it again or as a file", async () => {

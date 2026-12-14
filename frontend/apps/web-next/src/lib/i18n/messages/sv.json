@@ -10948,5 +10948,15 @@
   "flows_chat_sketch_unavailable": "Det gick inte att visa skissen. Be assistenten förenkla förslaget.",
   "tool_flows_sketch_flow": "Skissar ett flöde",
   "tool_flows_sketch_flow_done": "Visade en flödesskiss",
-  "flows_change_card_automatic": "Automatiska ändringar (nya stegnummer)"
+  "flows_change_card_automatic": "Automatiska ändringar (nya stegnummer)",
+  "flow_runs_review_conflict_title": "En ny version har sparats",
+  "flow_runs_review_conflict_description": "Din osparade ändring visas nedan. Kopiera den om du vill behålla den. Läs sedan in den sparade versionen för att fortsätta granska.",
+  "flow_runs_review_copy_draft": "Kopiera min ändring",
+  "flow_runs_review_load_saved": "Läs in sparad version",
+  "flow_runs_review_approval_unconfirmed": "Din ändring är sparad. Det gick inte att bekräfta godkännandet. Försök igen.",
+  "flow_runs_review_check_again": "Kontrollera den aktuella versionen innan du godkänner.",
+  "flow_runs_review_copy_only": "Din osparade text för steg {order}",
+  "flow_runs_review_copy_only_hint": "Kopiera texten innan du lämnar sidan om du vill behålla den.",
+  "flow_runs_review_local_copy": "Din ändring",
+  "flow_runs_review_version_changed": "Texten du granskade visas nedan. Läs in den nya versionen och kontrollera den innan du bestämmer dig."
 }

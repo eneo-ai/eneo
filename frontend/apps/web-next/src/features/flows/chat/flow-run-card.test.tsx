@@ -171,6 +171,51 @@ describe("FlowRunCard", () => {
     expect(calls(STATUS)).toHaveLength(reads);
   });
 
+  it.each([STATUS, DETAIL])(
+    "hides the whole card after a 403 then a 503 from %s until that read succeeds",
+    async (route) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const summary = makeRunSummary();
+      const steps = [{ order: 1, label: "Sammanfatta", status: "completed" }];
+      answerRun(summary, steps);
+      const { queryClient } = renderCard();
+      const card = await screen.findByRole("region", { name: "Körning av Förslagstest A" });
+      expect(await within(card).findByText("Beslutet är fattat.")).toBeTruthy();
+
+      within(card).getByRole("button", { name: messages.copy }).focus();
+      // The revision stays the same, so the failed refetches still have cached data.
+      async function refresh() {
+        await act(async () => {
+          await queryClient.invalidateQueries({ queryKey: runKeys.run("flow-1", "run-1") });
+          await vi.advanceTimersByTimeAsync(10);
+        });
+      }
+      for (const status of [403, 503]) {
+        state.routes[route] = () => ({ status, body: { message: "Unavailable" } });
+        await refresh();
+        expect(document.activeElement).toBe(card);
+        expect(within(card).getByRole("alert")).toBeTruthy();
+        expect(within(card).getByText(messages.permission_denied)).toBeTruthy();
+        expect(within(card).queryByText("Beslutet är fattat.")).toBeNull();
+        expect(within(card).queryByText(messages.flow_runs_status_completed)).toBeNull();
+        expect(within(card).queryByText(/Version 3/)).toBeNull();
+        expect(within(card).queryByRole("button", { name: messages.copy })).toBeNull();
+        expect(within(card).queryByRole("link")).toBeNull();
+      }
+      expect(calls(route)).toHaveLength(3);
+
+      answerRun(
+        summary,
+        steps,
+        makeRunDetail({ ...summary, result: { kind: "inline_text", text: "Ett nytt svar." } })
+      );
+      await refresh();
+      expect(within(card).getByText("Ett nytt svar.")).toBeTruthy();
+      expect(within(card).queryByRole("alert")).toBeNull();
+      expect(within(card).getByRole("button", { name: messages.copy })).toBeTruthy();
+    }
+  );
+
   it("stops at a finished run whose result is still being sent: its page follows that", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     answerRun(

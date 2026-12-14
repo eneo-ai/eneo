@@ -1,7 +1,7 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { API_BASE } from "@/lib/api/base";
 import { browserApi, type EneoClient } from "@/lib/api/browser";
-import { EneoApiError, unwrap } from "@/lib/api/errors";
+import { EneoApiError, isFinalError, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { proxiedDownloadPath } from "@/features/files/signed-file-url";
 import { OMISSION_REASON, type TranscriptSourceSegment } from "./transcript";
@@ -81,8 +81,9 @@ export const runKeys = {
     ["flows", flowId, "runs", runId, "detail", version] as const,
   steps: (flowId: string, runId: string, version: string) =>
     ["flows", flowId, "runs", runId, "steps", version] as const,
+  reviews: (flowId: string, runId: string) => ["flows", flowId, "runs", runId, "review"] as const,
   review: (flowId: string, runId: string, version: string) =>
-    ["flows", flowId, "runs", runId, "review", version] as const,
+    [...runKeys.reviews(flowId, runId), version] as const,
   /** `settled`: whether the run had settled (`isTerminal`) when this was read. */
   evidence: (flowId: string, runId: string, settled: boolean) =>
     ["flows", flowId, "runs", runId, "evidence", settled ? "settled" : "live"] as const,
@@ -366,16 +367,36 @@ export async function inputFileDownloadPath(
   return proxiedDownloadPath(signed.url, fileId);
 }
 
+/** A review can change without advancing the run. Keep confirmed writes
+ * across a remount or a failed refresh, only for this same checkpoint. */
+export function rememberReview(client: QueryClient, saved: ReviewCheckpoint) {
+  client.setQueriesData<ReviewCheckpoint | null>(
+    {
+      queryKey: runKeys.reviews(saved.flow_id, saved.flow_run_id),
+      predicate: (query) => !isFinalError(query.state.error)
+    },
+    (previous) =>
+      previous?.id === saved.id && previous.revision < saved.revision ? saved : undefined
+  );
+}
+
 export function activeReviewQueryOptions(flowId: string, runId: string, version: string) {
+  const queryKey = runKeys.review(flowId, runId, version);
   return queryOptions({
-    queryKey: runKeys.review(flowId, runId, version),
-    queryFn: ({ signal }): Promise<ReviewCheckpoint | null> =>
-      unwrap(
+    queryKey,
+    queryFn: async ({ signal, client }): Promise<ReviewCheckpoint | null> => {
+      const checkpoint = await unwrap(
         browserApi.GET("/api/v1/flows/{id}/runs/{run_id}/review-checkpoints/active/", {
           params: { path: { id: flowId, run_id: runId } },
           signal
         })
-      ).then((checkpoint) => checkpoint ?? null)
+      );
+      // A read already in flight when an edit completed can arrive last.
+      const known = client.getQueryData<ReviewCheckpoint | null>(queryKey);
+      return checkpoint && known?.id === checkpoint.id && known.revision > checkpoint.revision
+        ? known
+        : (checkpoint ?? null);
+    }
   });
 }
 

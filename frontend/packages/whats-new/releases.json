@@ -301,6 +301,22 @@
           }
         },
         {
+          "id": "flow-review-retry",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Keep your corrections during a flow review",
+            "sv": "Behåll dina rättelser när du granskar ett flöde"
+          },
+          "body": {
+            "en": "In the new web app, you can retry an interrupted approval without saving the same edit twice. If someone else saves a new version while you edit, you can copy your changes before loading it.",
+            "sv": "I den nya webbappen kan du försöka godkänna ett steg igen efter ett avbrott utan att spara samma ändring två gånger. Om någon annan sparar en ny version medan du skriver kan du kopiera dina ändringar innan du läser in den."
+          }
+        },
+        {
           "id": "flow-duplicate-read-preview",
           "permissions": {
             "allOf": ["flows_manage"]
