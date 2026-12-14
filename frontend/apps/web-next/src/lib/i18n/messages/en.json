@@ -7849,5 +7849,7 @@
   "skills_review_update_description": "Check the instructions before changing the version in the draft.",
   "skills_apply_revision_to_draft": "Change version in draft",
   "skills_back_to_chat": "Back to chat",
-  "skills_create_and_return": "Create and return to chat"
+  "skills_create_and_return": "Create and return to chat",
+  "api_keys_resource_administration": "Administration",
+  "api_keys_resource_administration_desc": "The organization's administration: users, roles and settings. Read views, Write creates and changes, Admin also removes."
 }

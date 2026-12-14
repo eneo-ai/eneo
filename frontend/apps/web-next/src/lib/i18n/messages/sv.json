@@ -7849,5 +7849,7 @@
   "skills_review_update_description": "Kontrollera instruktionerna innan du byter version i utkastet.",
   "skills_apply_revision_to_draft": "Byt version i utkastet",
   "skills_back_to_chat": "Tillbaka till chatten",
-  "skills_create_and_return": "Skapa och återgå till chatten"
+  "skills_create_and_return": "Skapa och återgå till chatten",
+  "api_keys_resource_administration": "Administration",
+  "api_keys_resource_administration_desc": "Organisationens administration: användare, roller och inställningar. Läs visar, Skriv skapar och ändrar, Admin tar också bort."
 }
