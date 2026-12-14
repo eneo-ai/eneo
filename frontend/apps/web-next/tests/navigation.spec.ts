@@ -64,7 +64,7 @@ test("one page link stays current across a saved chat and administration", async
   await expect(conversationLog(page).getByText(MOCK_REPLY)).toBeVisible();
   await expect(page).toHaveURL(/\/spaces\/personal\/chat\?session_id=/);
   const sessionId = new URL(page.url()).searchParams.get("session_id");
-  // A saved conversation is current on its own row under "Mina senaste chattar" while that
+  // A saved conversation is current on its own row under "Senaste chattar" while that
   // list shows it, and Chatt is then not marked too: one current link.
   const chat = `/spaces/personal/chat?session_id=${sessionId}`;
   const current = page.locator('a[aria-current="page"]');
@@ -570,7 +570,7 @@ test(
     await expect(items.first()).toBeFocused();
     // The spaces arrive after the menu opens.
     await expect(page.getByRole("menuitem", { name: second })).toBeVisible();
-    // Each row in turn: Astryx's two list handlers would land on every second one.
+    // Each row in turn: one arrow key moves one row.
     for (const row of [1, 2]) {
       await page.keyboard.press("ArrowDown");
       await expect(items.nth(row)).toBeFocused();

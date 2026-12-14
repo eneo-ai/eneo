@@ -49,11 +49,16 @@ test("organisation search and login reference copy remain usable with a federati
   await page.goto("/login/failed?detailCode=no_code_received&correlation=browser-reference");
   await expect(page.getByText("browser-reference", { exact: true })).toBeVisible();
   const copy = page.getByRole("button", { name: "Kopiera korrelations-ID till urklipp" });
+  await page.clock.install();
   await copy.focus();
   await page.keyboard.press("Enter");
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe("browser-reference");
+  await page.clock.fastForward(10_000);
+  const copied = page.getByRole("button", { name: "Kopierad!" });
+  await expect(copied).toBeFocused();
+  await expect(copied.locator("[data-success-mark]")).toBeVisible();
 });
 
 test("switch organisation clears remembered choices and keeps the sole choice explicit", async ({

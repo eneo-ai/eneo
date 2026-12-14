@@ -1040,6 +1040,11 @@ class MCPClient:
             base_url = file_reference_base_url(settings)
             if base_url:
                 headers["X-Eneo-File-Origin"] = _origin(base_url)
+            # The deployment's time zone. The runtime knows nothing about the
+            # deployment, so a date it writes on its own (the date in a
+            # document template) would otherwise be the UTC date, a day early
+            # in the first hour or two after local midnight.
+            headers["X-Eneo-Time-Zone"] = settings.default_timezone
             # Whether the reader is shown tool views (MCP Apps), so a tool can
             # tell the model what the reader already sees beside the answer.
             if settings.mcp_apps_enabled and settings.mcp_app_content_base_url:

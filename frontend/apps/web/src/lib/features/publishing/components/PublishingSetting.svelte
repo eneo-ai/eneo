@@ -10,10 +10,10 @@
   export let resource: PublishableResource;
   export let endpoints: PublishableResourceEndpoints;
   export let hasUnsavedChanges: boolean;
-  export let resourceKind: "assistant" | "app" | "resource" = "resource";
 
   let isLoading = false;
 
+  export let resourceKind: "assistant" | "app" | "resource" = "resource";
   const wrappedPublisher = {
     publish: async () => {
       isLoading = true;
@@ -50,7 +50,7 @@
   {#snippet publishingDialog()}
     <PublishingDialog
       {resource}
-      endpoints={wrappedPublisher}
+      endpoints={{ ...wrappedPublisher, getWidgetStatus: endpoints.getWidgetStatus }}
       {resourceKind}
       includeTrigger
       isDisabled={hasUnsavedChanges}

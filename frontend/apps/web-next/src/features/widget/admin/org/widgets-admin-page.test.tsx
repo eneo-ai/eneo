@@ -122,9 +122,10 @@ describe("WidgetsAdminPage", () => {
       ]
     });
     const ready = await screen.findByRole("group", { name: "Åtgärder för Klar" });
-    expect(within(ready).getByRole("button", { name: "Aktivera" }).hasAttribute("disabled")).toBe(
-      false
-    );
+    const activate = within(ready).getByRole("button", { name: "Aktivera" });
+    expect(activate.hasAttribute("disabled")).toBe(false);
+    const notice = screen.getByText(/utan ny aktivering/);
+    expect(activate.getAttribute("aria-describedby")?.split(" ")).toContain(notice.id);
     const blocked = screen.getByRole("group", { name: "Åtgärder för Blockerad" });
     const button = within(blocked).getByRole("button", { name: "Aktivera" });
     expect(button.getAttribute("aria-disabled") ?? String(button.hasAttribute("disabled"))).toBe(

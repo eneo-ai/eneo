@@ -3,12 +3,11 @@
   import { IconEdit } from "@eneo/icons/edit";
   import { IconTrash } from "@eneo/icons/trash";
   import { IconEllipsis } from "@eneo/icons/ellipsis";
-  import { IconMove } from "@eneo/icons/move";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { specialistNotices } from "$lib/features/assistants/specialists/specialistNotices";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
-  import MoveToSpaceDialog from "$lib/features/spaces/components/MoveToSpaceDialog.svelte";
   import { getEneo } from "$lib/core/Eneo";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
   import { writable } from "svelte/store";
@@ -17,10 +16,6 @@
   import { IconArrowDownToLine } from "@eneo/icons/arrow-down-to-line";
   import { m } from "$lib/paraglide/messages";
   import { localizeHref } from "$lib/paraglide/runtime";
-  import {
-    deletionNotices,
-    moveNotices
-  } from "$lib/features/assistants/specialists/specialistNotices";
 
   export let assistant: AssistantSparse;
 
@@ -36,23 +31,13 @@
     refreshCurrentSpace("applications");
   }
 
-  async function moveAssistant(targetSpace: { id: string }) {
-    await eneo.assistants.transfer({ assistant, targetSpace });
-    refreshCurrentSpace();
-  }
-
   let showDeleteDialog = false;
-  let showMoveDialog = false;
+  $: deleteNotices = showDeleteDialog ? specialistNotices(assistant, "delete", $currentSpace) : [];
   const showPublishDialog = writable(false);
 
   let showActions = (["edit", "publish", "delete"] as const).some((permission) =>
     assistant.permissions?.includes(permission)
   );
-
-  $: deleteNotices = showDeleteDialog ? deletionNotices(assistant, $currentSpace) : [];
-  $: moveHint = showMoveDialog
-    ? [m.move_assistant_knowledge_hint(), ...moveNotices(assistant, $currentSpace)].join(" ")
-    : undefined;
 </script>
 
 {#if showActions}
@@ -104,14 +89,8 @@
         </DropdownMenu.Item>
       {/if}
       {#if assistant.permissions?.includes("delete")}
-        <DropdownMenu.Item
-          onSelect={() => {
-            showMoveDialog = true;
-          }}
-        >
-          <IconMove size="sm" />
-          {m.move()}
-        </DropdownMenu.Item>
+        <!-- Moving an assistant to another space is not offered until the move is
+             reworked; MoveToSpaceDialog and the transfer endpoint remain. -->
         <DropdownMenu.Item
           variant="destructive"
           onSelect={() => {
@@ -142,14 +121,6 @@
     {/each}
   </AlertDialog.Description>
 </ConfirmDialog>
-
-<MoveToSpaceDialog
-  bind:open={showMoveDialog}
-  title={m.move_assistant()}
-  submitLabel={m.move_assistant()}
-  hint={moveHint}
-  onMove={moveAssistant}
-/>
 
 <PublishingDialog
   resource={assistant}

@@ -30,7 +30,6 @@ import base64
 import logging
 from typing import Any, Awaitable, Callable, cast
 
-import httpx
 from litellm.exceptions import BadRequestError
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ImageContent, TextContent
@@ -48,6 +47,11 @@ from eneo.internal_mcp.foundation import (
     bearer_from_ctx,
     internal_tool_context,
     mcp_server_id_from_token,
+)
+from eneo.internal_mcp.image_download import (
+    ImageDownloadError,
+    download_image,
+    image_mime_type,
 )
 from eneo.main.config import get_settings
 from eneo.mcp_servers.domain.entities.mcp_server import is_builtin_provider
@@ -74,6 +78,9 @@ NOT_CONFIGURED_MESSAGE = (
     "administrator to check the built-in provider's image model."
 )
 NO_IMAGE_MESSAGE = "The image model returned no image."
+UNSUPPORTED_IMAGE_MESSAGE = (
+    "The image model returned something that is not a PNG, JPEG or WebP image."
+)
 NOT_AN_IMAGE_MESSAGE = (
     "'{name}' is not an image. reference_images accepts only the url of "
     'entries with "kind": "image".'
@@ -125,8 +132,10 @@ async def image_bytes_from_response(
     """The first generated image as bytes plus its revised prompt, if any.
 
     Providers return base64 (``b64_json``) or a short-lived URL; both are
-    accepted so the tool works across LiteLLM image backends. ``timeout``
-    bounds the URL fetch.
+    accepted so the tool works across LiteLLM image backends. A URL is fetched
+    under the rules of :mod:`eneo.internal_mcp.image_download`, within
+    ``timeout`` seconds and the size a tool result image may have. Either way
+    the bytes must be a PNG, JPEG or WebP image.
     """
     data = list(getattr(response, "data", None) or [])
     if not data:
@@ -134,15 +143,20 @@ async def image_bytes_from_response(
     first = data[0]
     revised = getattr(first, "revised_prompt", None)
     encoded = getattr(first, "b64_json", None)
-    if encoded:
-        return base64.b64decode(encoded), revised
     url = getattr(first, "url", None)
-    if url:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            fetched = await client.get(url)
-            fetched.raise_for_status()
-            return fetched.content, revised
-    raise ValueError(NO_IMAGE_MESSAGE)
+    if encoded:
+        image = base64.b64decode(encoded)
+    elif url:
+        image = await download_image(
+            url,
+            timeout=timeout,
+            max_bytes=get_settings().mcp_tool_image_max_bytes,
+        )
+    else:
+        raise ValueError(NO_IMAGE_MESSAGE)
+    if image_mime_type(image) is None:
+        raise ValueError(UNSUPPORTED_IMAGE_MESSAGE)
+    return image, revised
 
 
 def usage_meta_from_response(
@@ -247,6 +261,9 @@ async def generate_with_litellm(
     try:
         response = await _call_dropping_unsupported_params(call, call_kwargs)
         image, revised = await image_bytes_from_response(response, timeout=timeout)
+    except ImageDownloadError as exc:
+        logger.warning("[ImageGeneration] %s: %s", route, exc)
+        raise
     except ValueError as exc:
         if reference_images and _edit_unsupported(exc):
             logger.info("[ImageGeneration] %s: image edit unsupported", route)
@@ -284,7 +301,7 @@ async def generate_with_litellm(
             ImageContent(
                 type="image",
                 data=base64.b64encode(image).decode("ascii"),
-                mimeType=DEFAULT_MIME_TYPE,
+                mimeType=image_mime_type(image) or DEFAULT_MIME_TYPE,
             ),
         ],
         _meta=usage_meta_from_response(

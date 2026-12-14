@@ -24,7 +24,7 @@ function spaceWithLeads(...names: string[]) {
       ...specialist,
       id: `lead-${index}`,
       name,
-      specialist_ids: [specialist.id]
+      configured_specialist_ids: [specialist.id]
     }))
   ];
   return {
@@ -49,7 +49,7 @@ vi.mock("$lib/features/api-keys/expiringKeysStore", () => ({
   getExpiringKeysStore: () => ({ forceRefresh: vi.fn() })
 }));
 
-it("names the personal assistant in the move dialog when it is the only one using IT", async () => {
+it("names the personal assistant in the delete dialog when it is the only one using IT", async () => {
   const personal = {
     ...spaceWithLeads(),
     personal: true,
@@ -58,21 +58,17 @@ it("names the personal assistant in the move dialog when it is the only one usin
   currentSpace.set(personal);
   render(AssistantActions, { assistant: specialist });
   await page.getByRole("button", { name: m.actions() }).click();
-  await page.getByRole("menuitem", { name: m.move() }).click();
+  await page.getByRole("menuitem", { name: m.delete() }).click();
   await expect
-    .element(page.getByRole("dialog"))
+    .element(page.getByRole("alertdialog"))
     .toHaveAccessibleDescription(
-      expect.stringContaining(m.assistant_move_consulters({ names: m.personal_assistant() }))
+      expect.stringContaining(m.assistant_delete_consulters({ names: m.personal_assistant() }))
     );
 });
 
-it.each([
-  { action: m.move(), notice: (name: string) => m.assistant_move_consulters({ names: name }) },
-  {
-    action: m.unpublish(),
-    notice: (name: string) => m.specialist_unpublish_stranded({ names: name })
-  }
-])("reads specialist relations only when the $action dialog opens", async ({ action, notice }) => {
+it("reads specialist relations only when the unpublish dialog opens", async () => {
+  const action = m.unpublish();
+  const notice = (name: string) => m.specialist_removal_blocks_chat({ names: name });
   const space = spaceWithLeads("Desk");
   const reads = vi.spyOn(space.applications, "assistants", "get");
   currentSpace.set(space);

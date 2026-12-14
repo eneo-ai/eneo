@@ -162,21 +162,18 @@ it("SharePoint: shows what is missing where it is chosen, one step at a time", a
     />
   );
   const dialog = await screen.findByRole("dialog", {
-    name: "Importera kunskap från SharePoint / OneDrive"
+    name: "Välj webbplats eller OneDrive"
   });
-  const importButton = within(dialog).getByRole("button", { name: "Importera" });
   const sites = within(dialog).getByRole("group", {
     name: "Tillgängliga SharePoint- och OneDrive-källor"
   });
   await within(sites).findByRole("button", { name: "Ekonomi" });
 
-  // No site chosen: at the list, focus on its first site.
-  fireEvent.click(importButton);
-  expect(document.activeElement).toBe(within(sites).getByRole("button", { name: "Ekonomi" }));
-  expect(described(sites)).toEqual(["Välj en SharePoint-webbplats eller OneDrive."]);
+  expect(within(dialog).queryByRole("button", { name: "Importera" })).toBeNull();
 
   // A site but no content: at the tree, focus on its first checkbox.
   fireEvent.click(within(sites).getByRole("button", { name: "Intranätet" }));
+  const importButton = within(dialog).getByRole("button", { name: "Importera" });
   const tree = within(dialog).getByRole("group", { name: "Innehåll" });
   const policies = await within(tree).findByRole("checkbox", { name: "Policyer" });
   expect(tree.getAttribute("aria-invalid")).toBeNull();

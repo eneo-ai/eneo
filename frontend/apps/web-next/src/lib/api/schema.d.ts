@@ -3932,7 +3932,7 @@ export interface paths {
     put?: never;
     /**
      * Ask Widget
-     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search; specialists, image generation, images returned by tools and uploads are not available to visitors. The stream never carries the model, reasoning or tool results; references and tool calls follow the widget's `show_sources` and `show_tool_activity`.
+     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search. An activated specialist package may consult published specialists. One visitor message covers the whole question. Specialist details, references and tool activity follow the widget's `show_specialist_answers`, `show_sources` and `show_tool_activity`. Images, uploads, private handoffs, reasoning and tool results are excluded.
      */
     post: operations["ask_widget_api_v1_widgets__public_id__ask__post"];
     delete?: never;
@@ -11785,6 +11785,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Consultations */
       consultations?: components["schemas"]["ConsultationInfo"][];
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       /**
        * Mcp Tool References
        * @default []
@@ -11818,6 +11820,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Consultations */
       consultations?: components["schemas"]["ConsultationInfo"][];
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       /**
        * Mcp Tool References
        * @default []
@@ -12328,6 +12332,11 @@ export interface components {
        * @description IDs of the assistants in the same space this one consults before answering, limited to those in the same list. Filled in a space's application list; empty where an assistant is embedded elsewhere. Consulting needs a model that supports tool calling.
        */
       specialist_ids?: string[];
+      /**
+       * Configured Specialist Ids
+       * @description Saved links, including readable drafts, for interactive editors in the space applications list. Null when configuration is not exposed. Use specialist_ids for ordinary chat.
+       */
+      configured_specialist_ids?: string[] | null;
     };
     /**
      * AssistantSpecialistInput
@@ -12354,6 +12363,12 @@ export interface components {
       id: string;
       /** Handle */
       handle: string;
+      /**
+       * Available In Chat
+       * @description Available through this link in ordinary chat under its publication policy.
+       * @default false
+       */
+      available_in_chat?: boolean;
       /** Default Description */
       default_description?: string | null;
       /** User Description */
@@ -12565,10 +12580,14 @@ export interface components {
     /** AssistantWidgetStatus */
     AssistantWidgetStatus: {
       /**
-       * Serves Active Widget
-       * @description Whether an active web widget publishes this assistant to visitors. Visitors get the assistant as configured, so changes to its MCP servers and capabilities reach them immediately.
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
        */
-      serves_active_widget: boolean;
+      widget_exposure?: components["schemas"]["WidgetExposure"];
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
     };
     /** AttachmentLimits */
     AttachmentLimits: {
@@ -13112,6 +13131,41 @@ export interface components {
         | components["schemas"]["SkillActivationEvidenceV2"]
         | components["schemas"]["SkillActivationEvidenceV3"]
         | null;
+    };
+    /** CollectionDetailsPublic */
+    CollectionDetailsPublic: {
+      /**
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
+       */
+      widget_exposure?: components["schemas"]["WidgetExposure"];
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /** Created At */
+      created_at?: string | null;
+      /** Updated At */
+      updated_at?: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Permissions
+       * @default []
+       */
+      permissions?: components["schemas"]["ResourcePermission"][];
+      /** Name */
+      name: string;
+      embedding_model: components["schemas"]["EmbeddingModelPublic"];
+      metadata: components["schemas"]["CollectionMetadata"];
+      /**
+       * Space Id
+       * Format: uuid
+       */
+      space_id: string;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
     };
     /** CollectionMetadata */
     CollectionMetadata: {
@@ -13873,6 +13927,12 @@ export interface components {
        */
       stream?: boolean;
       tools?: components["schemas"]["UseTools"] | null;
+      /**
+       * Test Draft Specialists
+       * @description Start a separate assistant editor conversation including readable drafts.
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       /**
        * Require Tool Approval
        * @default false
@@ -18046,6 +18106,8 @@ export interface components {
       question: string;
       /** Answer */
       answer: string;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       completion_model?: components["schemas"]["CompletionModel"] | null;
       /** References */
       references: components["schemas"]["InfoBlobPublicNoText"][];
@@ -18146,6 +18208,8 @@ export interface components {
       question: string;
       /** Answer */
       answer: string;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       completion_model?: components["schemas"]["CompletionModel"] | null;
       /** References */
       references: components["schemas"]["InfoBlobPublicNoText"][];
@@ -18313,6 +18377,11 @@ export interface components {
       step?: number | null;
       /** Options */
       options?: string[] | null;
+      /**
+       * Manual
+       * @default false
+       */
+      manual?: boolean;
     };
     /** ModelKwargs */
     ModelKwargs: {
@@ -22128,6 +22197,11 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /**
+       * Test Draft Specialists
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       /** Messages */
       messages: components["schemas"]["Message"][];
       feedback?: components["schemas"]["SessionFeedback"] | null;
@@ -24216,6 +24290,12 @@ export interface components {
       /** Output Cost Per Token */
       output_cost_per_token?: number | string | null;
       model_kwargs_capabilities?: components["schemas"]["SupportedModelKwargs"] | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand for a model whose levels cannot be discovered (a self-hosted one, say). Needs `reasoning`. An empty list means the model reasons but takes no level. Left out, the levels are discovered. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       security_classification?: components["schemas"]["ModelId"] | null;
     };
     /** TenantCompletionModelUpdate */
@@ -24247,6 +24327,12 @@ export interface components {
       /** Output Cost Per Token */
       output_cost_per_token?: number | string | null;
       model_kwargs_capabilities?: components["schemas"]["SupportedModelKwargs"] | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand. Needs a model marked as reasoning. An empty list means the model reasons but takes no level; `null` goes back to the discovered levels. Left out, levels set by hand are kept for as long as the model stays marked as reasoning. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       /** Is Default */
       is_default?: boolean | null;
       security_classification?: components["schemas"]["ModelId"] | null;
@@ -26721,6 +26807,11 @@ export interface components {
       /** Revision */
       revision: number;
     };
+    /**
+     * WidgetExposure
+     * @enum {string}
+     */
+    WidgetExposure: "none" | "on_publication" | "active" | "unavailable" | "unknown";
     /** WidgetExternalToolPublic */
     WidgetExternalToolPublic: {
       /**
@@ -27046,12 +27137,29 @@ export interface components {
       /** Show Tool Activity */
       show_tool_activity: boolean;
       /**
+       * Show Specialist Answers
+       * @default false
+       */
+      show_specialist_answers?: boolean;
+      /**
+       * Specialists Enabled
+       * @default false
+       */
+      specialists_enabled?: boolean;
+      /**
        * Activation Blockers
        * @description Empty when the widget can be activated as configured.
        */
       activation_blockers: string[];
       /** @description Set when the widget follows a template. */
       template?: components["schemas"]["WidgetTemplateLinkPublic"] | null;
+      /**
+       * Visitor Capabilities
+       * @description Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.
+       */
+      visitor_capabilities?: (
+        "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
+      )[];
       /**
        * External Tools
        * @description The assistant’s enabled tools on external MCP servers.
@@ -27107,6 +27215,11 @@ export interface components {
        */
       show_tool_activity: boolean;
       /**
+       * Show Specialist Answers
+       * @default false
+       */
+      show_specialist_answers?: boolean;
+      /**
        * Collects Feedback Text
        * @description True when the widget stores what a visitor writes with a vote; the embed page only offers a comment box then.
        */
@@ -27121,6 +27234,26 @@ export interface components {
        * @description CSP host sources the embed page may be framed by. Mirrors the frame-ancestors response header, which is public anyway.
        */
       frame_ancestors: string[];
+    };
+    /** WidgetSpecialistAnswer */
+    WidgetSpecialistAnswer: {
+      /** Ordinal */
+      ordinal: number;
+      /** Name */
+      name: string;
+      /** Answer */
+      answer: string;
+      /** Sources */
+      sources?: components["schemas"]["WidgetSpecialistSource"][];
+      /** Activity */
+      activity?: string[];
+    };
+    /** WidgetSpecialistSource */
+    WidgetSpecialistSource: {
+      /** Title */
+      title: string;
+      /** Url */
+      url?: string | null;
     };
     /**
      * WidgetStatus
@@ -27370,6 +27503,8 @@ export interface components {
       show_sources?: boolean;
       /** Show Tool Activity */
       show_tool_activity?: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers?: boolean;
     };
     /** WidgetUsageDayPublic */
     WidgetUsageDayPublic: {
@@ -27693,6 +27828,22 @@ export interface components {
       /** Consultations */
       consultations: components["schemas"]["ConsultationInfo"][];
     };
+    /** SSEWidgetSpecialistAnswer */
+    SSEWidgetSpecialistAnswer: {
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /**
+       * Eneo Event Type
+       * @default widget_specialist_answer
+       * @constant
+       */
+      eneo_event_type?: "widget_specialist_answer";
+      /** Widget Specialist Answers */
+      widget_specialist_answers: components["schemas"]["WidgetSpecialistAnswer"][];
+    };
     /** SSEText */
     SSEText: {
       /**
@@ -27887,6 +28038,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Consultations */
       consultations?: components["schemas"]["ConsultationInfo"][];
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       /**
        * Mcp Tool References
        * @default []
@@ -31033,7 +31186,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["CollectionPublic"];
+          "application/json": components["schemas"]["CollectionDetailsPublic"];
         };
       };
       /** @description Not Found */
@@ -32454,6 +32607,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Consultations */
             consultations?: components["schemas"]["ConsultationInfo"][];
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             /**
              * Mcp Tool References
              * @default []
@@ -32791,6 +32946,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -32880,6 +33040,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Ordinal */
+                ordinal: number;
+                /** Name */
+                name: string;
+                /** Answer */
+                answer: string;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+                /** Activity */
+                activity?: string[];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -33042,6 +33222,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Consultations */
             consultations?: components["schemas"]["ConsultationInfo"][];
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             /**
              * Mcp Tool References
              * @default []
@@ -33379,6 +33561,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -33468,6 +33655,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Ordinal */
+                ordinal: number;
+                /** Name */
+                name: string;
+                /** Answer */
+                answer: string;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+                /** Activity */
+                activity?: string[];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -34722,6 +34929,8 @@ export interface operations {
                 tools: components["schemas"]["UseTools"];
                 /** Consultations */
                 consultations?: components["schemas"]["ConsultationInfo"][];
+                /** Widget Specialist Answers */
+                widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
                 /**
                  * Mcp Tool References
                  * @default []
@@ -35059,6 +35268,11 @@ export interface operations {
                     step?: number | null;
                     /** Options */
                     options?: string[] | null;
+                    /**
+                     * Manual
+                     * @default false
+                     */
+                    manual?: boolean;
                   };
                   /**
                    * SecurityClassificationPublic
@@ -35148,6 +35362,26 @@ export interface operations {
                   UseTools: {
                     /** Assistants */
                     assistants: components["schemas"]["ToolAssistant"][];
+                  };
+                  /** WidgetSpecialistAnswer */
+                  WidgetSpecialistAnswer: {
+                    /** Ordinal */
+                    ordinal: number;
+                    /** Name */
+                    name: string;
+                    /** Answer */
+                    answer: string;
+                    /** Sources */
+                    sources?: components["schemas"]["WidgetSpecialistSource"][];
+                    /** Activity */
+                    activity?: string[];
+                  };
+                  /** WidgetSpecialistSource */
+                  WidgetSpecialistSource: {
+                    /** Title */
+                    title: string;
+                    /** Url */
+                    url?: string | null;
                   };
                 };
               }
@@ -43399,6 +43633,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Consultations */
             consultations?: components["schemas"]["ConsultationInfo"][];
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             /**
              * Mcp Tool References
              * @default []
@@ -43735,6 +43971,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -43824,6 +44065,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Ordinal */
+                ordinal: number;
+                /** Name */
+                name: string;
+                /** Answer */
+                answer: string;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+                /** Activity */
+                activity?: string[];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };

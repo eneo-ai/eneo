@@ -4,7 +4,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from eneo.actors.actors.space_actor import SpaceAccessFacts
+from eneo.actors import ActorFactory, ActorManager
+from eneo.actors.actors.space_actor import SpaceAccessFacts, SpaceRoleFact
 from eneo.ai_models.completion_models.completion_model import ModelKwargs
 from eneo.assistants.api.assistant_models import AssistantType, DefaultAssistant
 from eneo.files.file_models import FileRestrictions, Limit
@@ -425,11 +426,32 @@ def test_from_applications_projection_maps_authorized_sparse_items(
     )
 
 
-@pytest.mark.parametrize("reads_drafts", [False, True], ids=["viewer", "editor"])
-def test_an_assistant_lists_only_the_specialists_the_reader_is_shown(
+@pytest.mark.parametrize("reader", ["viewer", "editor", "admin", "api_key", "widget"])
+def test_specialist_configuration_is_only_visible_to_interactive_editors(
     space_assembler: SpaceAssembler,
-    reads_drafts: bool,
+    reader: str,
 ):
+    user_id, tenant_id, space_id = uuid4(), uuid4(), uuid4()
+    role = reader if reader in {"viewer", "admin"} else "editor"
+    user = MagicMock(
+        id=user_id,
+        tenant_id=tenant_id,
+        permissions=set(Permission),
+        user_groups_ids=set(),
+        active_widget=MagicMock(space_id=space_id) if reader == "widget" else None,
+        active_api_key=None,
+    )
+    if reader == "api_key":
+        user.active_api_key = MagicMock(
+            tenant_id=tenant_id,
+            scope_type="space",
+            scope_id=space_id,
+            permission="write",
+            ownership="user",
+            resource_permissions=None,
+        )
+    space_assembler.user = user
+    space_assembler.actor_manager = ActorManager(user, ActorFactory())
     lead_id, shown_id, draft_id, withheld_id = uuid4(), uuid4(), uuid4(), uuid4()
     now = datetime.now(UTC)
 
@@ -455,40 +477,37 @@ def test_an_assistant_lists_only_the_specialists_the_reader_is_shown(
 
     projection = SpaceApplicationsProjection(
         access=SpaceAccessFacts(
-            id=uuid4(),
-            tenant_id=uuid4(),
+            id=space_id,
+            tenant_id=tenant_id,
             user_id=None,
             tenant_space_id=uuid4(),
-            members={},
+            members={user_id: SpaceRoleFact(id=user_id, role=role)},
             group_members={},
             default_assistant_id=None,
             assistant_ids=frozenset({lead_id, shown_id, draft_id, withheld_id}),
             app_ids=frozenset(),
         ),
         assistants=(
+            # A link whose target is absent from the listing must be omitted too.
             assistant(lead_id, (shown_id, draft_id, withheld_id)),
             assistant(shown_id),
             assistant(draft_id, (shown_id,), published=False),
-            assistant(withheld_id),
         ),
         group_chats=(),
         apps=(),
         services=(),
     )
-    actor = space_assembler.actor_manager.get_space_actor.return_value
-    actor.can_read_assistant.side_effect = (
-        lambda assistant: assistant.id != withheld_id
-        and (reads_drafts or assistant.published)
-    )
-    actor.get_assistant_permissions.return_value = [ResourcePermission.READ]
-
-    applications = space_assembler.from_applications_projection(projection)
-
-    expected = {lead_id: [shown_id], shown_id: []}
-    if reads_drafts:
-        expected = {lead_id: [shown_id, draft_id], shown_id: [], draft_id: [shown_id]}
-
-    assert {
-        assistant.id: assistant.specialist_ids
-        for assistant in applications.assistants.items
-    } == expected
+    items = space_assembler.from_applications_projection(projection).assistants.items
+    by_id = {assistant.id: assistant for assistant in items}
+    assert by_id[lead_id].specialist_ids == [shown_id]
+    assert by_id[shown_id].specialist_ids == []
+    if reader in {"editor", "admin"}:
+        assert by_id[lead_id].configured_specialist_ids == [shown_id, draft_id]
+        assert by_id[shown_id].configured_specialist_ids == []
+        assert by_id[draft_id].configured_specialist_ids == [shown_id]
+    else:
+        assert all(item.configured_specialist_ids is None for item in items)
+    if reader in {"viewer", "widget"}:
+        assert draft_id not in by_id
+    else:
+        assert draft_id in by_id

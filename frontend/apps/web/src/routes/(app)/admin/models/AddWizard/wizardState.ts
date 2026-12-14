@@ -5,6 +5,7 @@
  * Lives outside the Svelte component so step children can type their props
  * against the same source of truth without triggering a Svelte recompile.
  */
+import type { ReasoningEffortLevel } from "$lib/features/ai-models/ModelKwargCapabilities";
 import type { SecurityClassification } from "@eneo/eneo-js";
 import type { ImageQuality, ImageSize } from "$lib/features/ai-models/imageModelOptions";
 
@@ -17,6 +18,8 @@ export interface WizardModelDraft {
   maxOutputTokens?: number;
   vision?: boolean;
   reasoning?: boolean;
+  /** Levels set by hand; left out, Eneo discovers the model's levels. */
+  reasoningEffortOptions?: ReasoningEffortLevel[];
   supportsToolCalling?: boolean;
   family?: string;
   dimensions?: number;

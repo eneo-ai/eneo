@@ -8,7 +8,8 @@
   import { getExpiringKeysStore } from "$lib/features/api-keys/expiringKeysStore";
   import { m } from "$lib/paraglide/messages";
   import { toastError } from "$lib/core/errors";
-  import { publicationNotices } from "$lib/features/assistants/specialists/specialistNotices";
+
+  import { specialistNotices } from "$lib/features/assistants/specialists/specialistNotices";
 
   const {
     refreshCurrentSpace,
@@ -67,6 +68,27 @@
     }
   }
 
+  $: notices =
+    $openController && resourceKind === "assistant"
+      ? specialistNotices(resource, resource.published ? "unpublish" : "publish", $currentSpace)
+      : [];
+
+  $: exposure =
+    $openController && resourceKind === "assistant"
+      ? (endpoints
+          .getWidgetStatus?.({ id: resource.id })
+          .then((result) =>
+            result.widget_exposure === "unknown" || result.widget_exposure === "unavailable"
+              ? null
+              : result.serves_active_widget || !!result.exposed_on_publication
+          )
+          .catch(() => null) ?? Promise.resolve(null))
+      : null;
+
+  $: widgetWarning = resource.published
+    ? m.widget_assistant_unpublish_warning()
+    : m.widget_specialist_publish_conditional();
+
   $: strings = updateStrings(resource);
   $: autoFollowHint =
     !resource.published && resourceKind === "assistant"
@@ -74,10 +96,6 @@
       : !resource.published && resourceKind === "app"
         ? m.api_keys_notifications_publish_app_hint()
         : null;
-  $: specialistNotices =
-    $openController && resourceKind === "assistant"
-      ? publicationNotices({ ...resource, published: resource.published ?? false }, $currentSpace)
-      : [];
 </script>
 
 <Dialog.Root bind:open={$openController}>
@@ -104,14 +122,30 @@
     <div class={dialogLayout.body}>
       <Dialog.Description>
         {strings.description}
-        {#each specialistNotices as notice (notice)}
+        {#each notices as notice (notice)}
           <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
             >{notice}</span
           >
         {/each}
       </Dialog.Description>
+      {#if exposure}
+        <div class="mt-3" aria-live="polite">
+          {#await exposure}
+            <p class="text-muted text-sm">{widgetWarning}</p>
+          {:then exposed}
+            {#if exposed || exposed === null}
+              <p class="text-warning-stronger text-sm">
+                {exposed && !resource.published
+                  ? m.widget_specialist_publish_notice()
+                  : widgetWarning}
+              </p>
+            {/if}
+          {/await}
+        </div>
+      {/if}
+
       {#if autoFollowHint}
-        <p class="text-muted text-xs">{autoFollowHint}</p>
+        <p class="text-muted mt-3 text-xs">{autoFollowHint}</p>
       {/if}
     </div>
 

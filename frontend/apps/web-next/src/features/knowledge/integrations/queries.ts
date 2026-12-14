@@ -56,14 +56,41 @@ export function availableIntegrationsQueryOptions(api: EneoClient, spaceId: stri
   });
 }
 
+type FixtureScenario = Schema<"SharePointFixtureScenario">;
+
+function fixturePage<T extends { fixture?: true; scenario: FixtureScenario }>(
+  page: T,
+  scenario: FixtureScenario
+) {
+  if (page.fixture !== true || page.scenario !== scenario)
+    throw new Error("Unexpected SharePoint fixture response");
+  return page;
+}
+
 /** Importable top-level resources (SharePoint sites / Confluence spaces). */
-export function integrationPreviewQueryOptions(api: EneoClient, userIntegrationId: string) {
+export function integrationPreviewQueryOptions(
+  api: EneoClient,
+  userIntegrationId: string,
+  scenario?: FixtureScenario
+) {
   return queryOptions({
-    queryKey: ["integrations", "preview", userIntegrationId],
-    queryFn: async (): Promise<IntegrationPreview[]> => {
+    queryKey: scenario
+      ? ["sharepoint-fixture", "preview", scenario]
+      : ["integrations", "preview", userIntegrationId],
+    queryFn: async ({ signal }): Promise<IntegrationPreview[]> => {
+      if (scenario) {
+        const page = await unwrap(
+          api.GET("/api/v1/integrations/sharepoint/fixtures/{scenario}/preview/", {
+            params: { path: { scenario } },
+            signal
+          })
+        );
+        return fixturePage(page, scenario).items;
+      }
       const page = await unwrap(
         api.GET("/api/v1/integrations/{user_integration_id}/preview/", {
-          params: { path: { user_integration_id: userIntegrationId } }
+          params: { path: { user_integration_id: userIntegrationId } },
+          signal
         })
       );
       return page.items;
@@ -71,67 +98,81 @@ export function integrationPreviewQueryOptions(api: EneoClient, userIntegrationI
   });
 }
 
+type SharePointLibrary = {
+  userIntegrationId: string;
+  spaceId: string;
+  siteId?: string;
+  driveId?: string;
+  scenario?: FixtureScenario;
+};
+
 export function sharepointTreeQueryOptions(
   api: EneoClient,
-  args: {
-    userIntegrationId: string;
-    spaceId: string;
-    siteId?: string;
-    driveId?: string;
-    folderId?: string;
-    folderPath?: string;
-  }
+  args: SharePointLibrary & { folderId?: string; folderPath?: string }
 ) {
   return queryOptions({
     queryKey: ["integrations", "sharepoint-tree", args],
-    queryFn: ({ signal }): Promise<SharePointTree> =>
-      unwrap(
+    queryFn: async ({ signal }): Promise<SharePointTree> => {
+      const query = {
+        site_id: args.siteId,
+        drive_id: args.driveId,
+        folder_id: args.folderId,
+        folder_path: args.folderPath
+      };
+      if (args.scenario) {
+        const page = await unwrap(
+          api.GET("/api/v1/integrations/sharepoint/fixtures/{scenario}/tree/", {
+            signal,
+            params: { path: { scenario: args.scenario }, query }
+          })
+        );
+        return fixturePage(page, args.scenario);
+      }
+      return unwrap(
         api.GET("/api/v1/integrations/{user_integration_id}/sharepoint/tree/", {
           signal,
           params: {
             path: { user_integration_id: args.userIntegrationId },
-            query: {
-              space_id: args.spaceId,
-              site_id: args.siteId,
-              drive_id: args.driveId,
-              folder_id: args.folderId,
-              folder_path: args.folderPath
-            }
+            query: { ...query, space_id: args.spaceId }
           }
         })
-      )
+      );
+    }
   });
 }
 
 export function sharepointSearchQueryOptions(
   api: EneoClient,
-  args: {
-    userIntegrationId: string;
-    spaceId: string;
-    siteId?: string;
-    driveId?: string;
-    q: string;
-    filters: string[];
-  }
+  args: SharePointLibrary & { q: string; filters: string[] }
 ) {
   return queryOptions({
     queryKey: ["integrations", "sharepoint-search", args],
-    queryFn: ({ signal }) =>
-      unwrap(
+    queryFn: async ({ signal }): Promise<Schema<"SharePointSearchResponse">> => {
+      const query = {
+        site_id: args.siteId,
+        drive_id: args.driveId,
+        q: args.q,
+        filter: args.filters
+      };
+      if (args.scenario) {
+        const page = await unwrap(
+          api.GET("/api/v1/integrations/sharepoint/fixtures/{scenario}/search/", {
+            signal,
+            params: { path: { scenario: args.scenario }, query }
+          })
+        );
+        return fixturePage(page, args.scenario);
+      }
+      return unwrap(
         api.GET("/api/v1/integrations/{user_integration_id}/sharepoint/search/", {
           signal,
           params: {
             path: { user_integration_id: args.userIntegrationId },
-            query: {
-              space_id: args.spaceId,
-              site_id: args.siteId,
-              drive_id: args.driveId,
-              q: args.q,
-              filter: args.filters
-            }
+            query: { ...query, space_id: args.spaceId }
           }
         })
-      )
+      );
+    }
   });
 }
 

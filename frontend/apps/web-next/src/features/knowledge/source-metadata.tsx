@@ -36,8 +36,31 @@ export function formatSourceMetadataValue(
     .join(", ");
 }
 
+/** Mark literal, case-insensitive matches in file names, column labels and values. */
+export function HighlightedText({ text, query }: { text: string; query: string }) {
+  if (!query) return text;
+  const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.split(new RegExp(`(${pattern})`, "gi")).map((part, i) =>
+    i % 2 ? (
+      <mark key={i} className="bg-ax-warning-muted text-ax-text rounded-sm font-semibold">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
+
 /** A document's source properties as a description list; nothing when it has none. */
-export function SourceMetadataList({ entries }: { entries: readonly SourceMetadataEntry[] }) {
+export function SourceMetadataList({
+  entries,
+  inline = false,
+  highlight = ""
+}: {
+  entries: readonly SourceMetadataEntry[];
+  inline?: boolean;
+  highlight?: string;
+}) {
   const t = useTranslations();
   const locale = useLocale();
   if (entries.length === 0) return null;
@@ -45,12 +68,21 @@ export function SourceMetadataList({ entries }: { entries: readonly SourceMetada
   return (
     <dl
       aria-label={t("source_metadata_label")}
-      className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm"
+      className={
+        inline
+          ? "mt-1 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs"
+          : "grid grid-cols-[fit-content(45%)_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm"
+      }
     >
       {entries.map((entry) => (
-        <div key={entry.name} className="contents">
-          <dt className="text-ax-text-secondary">{entry.label}</dt>
-          <dd className="break-words">{formatSourceMetadataValue(entry, options)}</dd>
+        <div key={entry.name} className={inline ? "flex max-w-full flex-wrap gap-x-1" : "contents"}>
+          <dt className="text-ax-text-secondary wrap-anywhere">
+            <HighlightedText text={entry.label} query={highlight} />
+            {inline && ":"}
+          </dt>
+          <dd className="min-w-0 wrap-anywhere">
+            <HighlightedText text={formatSourceMetadataValue(entry, options)} query={highlight} />
+          </dd>
         </div>
       ))}
     </dl>

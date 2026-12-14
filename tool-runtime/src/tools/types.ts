@@ -2,8 +2,9 @@ import type { z } from "zod";
 
 /**
  * What Eneo said about a call: who it is for (forwarded identity, for endpoints that require
- * it), where its signed file links point, and whether tool views are shown. All come from
- * headers on a request that already carries the deployment bearer, never from tool arguments.
+ * it), where its signed file links point, whether tool views are shown, and the deployment's
+ * time zone. All come from headers on a request that already carries the deployment bearer,
+ * never from tool arguments.
  */
 export type CallContext = {
   tenantId: string;
@@ -11,6 +12,8 @@ export type CallContext = {
   fileOrigin?: string;
   /** Eneo shows tool views to the reader, so a tool can say what the reader already sees. */
   showsViews?: boolean;
+  /** The deployment's IANA time zone; a date a tool writes on its own is the date there. */
+  timeZone?: string;
 };
 
 /** A file a tool produced, returned as a standard MCP embedded resource (base64 blob). */

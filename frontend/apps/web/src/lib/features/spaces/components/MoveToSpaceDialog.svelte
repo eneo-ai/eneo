@@ -99,9 +99,7 @@
             </Select.Root>
           </Field.Field>
           {#if hint}
-            <Dialog.Description class="mx-4 mt-1.5 mb-4">
-              <Hint>{hint}</Hint>
-            </Dialog.Description>
+            <Hint class="mx-4 mt-1.5 mb-4">{hint}</Hint>
           {/if}
         </div>
       </div>

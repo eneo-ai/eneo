@@ -1,60 +1,64 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { SpecialistsSection } from "./specialists-section";
 
 const save = vi.hoisted(() => vi.fn().mockResolvedValue({}));
-const announce = vi.hoisted(() => vi.fn());
-const spaceAssistants = vi.hoisted(() => ({
-  current: [] as { id: string; name: string; published?: boolean; completion_model_id?: string }[]
-}));
-const BASE_ASSISTANTS = [
-  { id: "parent", name: "Samordnaren" },
-  { id: "legal", name: "Juridik" }
-];
 vi.mock("./use-assistant", () => ({
   useUpdateAssistant: () => ({ mutateAsync: save })
-}));
-vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useAnnounce: () => announce
 }));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({
     space: makeSpace({
-      assistants: spaceAssistants.current,
+      assistants: [
+        { id: "parent", name: "Samordnaren" },
+        { id: "legal", name: "Juridik", published: false },
+        { id: "finance", name: "Ekonomi", published: true, completion_model_id: "tools" }
+      ],
       overrides: {
-        completion_models: [
-          { id: "tools", name: "tools", can_access: true, supports_tool_calling: true }
-        ]
+        completion_models: [{ id: "tools", can_access: true, supports_tool_calling: true }]
       }
     })
   })
 }));
-beforeEach(() => {
-  spaceAssistants.current = BASE_ASSISTANTS;
-});
 afterEach(() => {
   cleanup();
   save.mockClear();
-  announce.mockClear();
 });
 const existing = [
   { id: "it", handle: "IT", default_description: "IT-policy", user_description: "Gamla rollen" }
 ];
 
+// The picker with nothing chosen: its name is its label and its placeholder.
+const emptyPicker = () =>
+  screen.getByRole("button", { name: "Specialister Välj en assistent att rådfråga" });
+
 async function choose(name: string) {
-  const picker = screen.getByRole("button", { name: "Specialister" });
+  const picker = emptyPicker();
   fireEvent.click(picker);
   const search = await screen.findByRole("combobox");
   await waitFor(() => expect(document.activeElement).toBe(search));
   expect(screen.queryByRole("option", { name: "Samordnaren" })).toBeNull();
   fireEvent.click(await screen.findByRole("option", { name }));
   await waitFor(() => expect(picker.getAttribute("aria-expanded")).toBe("false"));
+  expect(screen.getByRole("button", { name: `Specialister ${name}` })).toBe(picker);
 }
+
+it("warns before adding a draft as the only specialist", async () => {
+  renderInApp(
+    <SpecialistsSection
+      assistant={{ id: "parent", name: "Samordnaren", permissions: ["edit"], specialists: [] }}
+      supportsTools
+    />
+  );
+  expect(screen.queryByText(/Om alla kopplade specialister/)).toBeNull();
+  await choose("Juridik (utkast)");
+  expect(screen.getByText(/Om alla kopplade specialister/)).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
 
 it("keeps existing assignments when adding a specialist and editing its routing description", async () => {
   const { container } = renderInApp(
@@ -69,7 +73,7 @@ it("keeps existing assignments when adding a specialist and editing its routing 
     />
   );
   expect(screen.getByText("Gamla rollen")).toBeTruthy();
-  await choose("Juridik");
+  await choose("Juridik (utkast)");
   fireEvent.click(screen.getByRole("button", { name: "Lägg till specialist" }));
   expect(save).not.toHaveBeenCalled();
   const field = screen.getByRole("textbox", { name: /Vad den ska rådfrågas om/ });
@@ -135,7 +139,7 @@ it.each([
     fireEvent.click(other);
     expect(save).toHaveBeenCalledTimes(1);
     await act(async () => request.resolve({}));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Specialister" }));
+    expect(document.activeElement).toBe(emptyPicker());
   }
 );
 
@@ -152,89 +156,23 @@ it("shows a reader the configured specialists without editing controls", () => {
     />
   );
   expect(screen.getByText("Gamla rollen")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Specialister" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Specialister/ })).toBeNull();
 });
 
-it("marks draft specialists and says what viewers miss once the assistant is published", async () => {
-  spaceAssistants.current = [
-    { id: "parent", name: "Samordnaren", published: true, completion_model_id: "tools" },
-    { id: "it", name: "IT", published: false },
-    { id: "legal", name: "Juridik", published: true, completion_model_id: "tools" },
-    { id: "hr", name: "HR", published: false }
-  ];
-  const specialists = [
-    ...existing,
-    { id: "legal", handle: "Juridik", default_description: "Avtal", user_description: null }
-  ];
+it("marks drafts and distinguishes mixed links from an assistant with no usable specialist", async () => {
+  const lead = { id: "parent", name: "Samordnaren", permissions: ["edit" as const] };
+  const draft = { id: "legal", handle: "Juridik", default_description: "Avtal" };
+  const published = { id: "finance", handle: "Ekonomi", default_description: "Budget" };
   const { container, rerender } = renderInApp(
-    <SpecialistsSection
-      assistant={{ id: "parent", name: "Samordnaren", permissions: ["edit"], specialists }}
-      supportsTools
-    />
-  );
-
-  expect(screen.getAllByText("Utkast")).toHaveLength(1);
-  const notice = "Specialister som är utkast rådfrågas inte när visare frågar: IT.";
-  expect(screen.getByText(notice)).toBeTruthy();
-  // Shown on arrival, so not announced: it is the page's lasting state.
-  expect(announce).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Specialister" }));
-  expect(await screen.findByRole("option", { name: "HR (utkast)" })).toBeTruthy();
-  await expectNoAxeViolations(container);
-
-  rerender(
-    <SpecialistsSection
-      assistant={{
-        id: "parent",
-        name: "Samordnaren",
-        permissions: ["edit"],
-        specialists: existing
-      }}
-      supportsTools
-    />
-  );
-  const refused =
-    "Visare kan inte ställa frågor till Samordnaren förrän minst en specialist är publicerad och har en modell som är tillgänglig i ytan.";
-  expect(screen.getByText(refused)).toBeTruthy();
-  expect(announce).toHaveBeenCalledWith(refused);
-});
-
-it("keeps quiet about drafts while the assistant does not consult or is a draft itself", async () => {
-  spaceAssistants.current = [
-    { id: "parent", name: "Samordnaren", published: false, completion_model_id: "tools" },
-    { id: "it", name: "IT", published: false }
-  ];
-  const { rerender } = renderInApp(
-    <SpecialistsSection
-      assistant={{
-        id: "parent",
-        name: "Samordnaren",
-        permissions: ["edit"],
-        specialists: existing
-      }}
-      supportsTools
-    />
+    <SpecialistsSection assistant={{ ...lead, specialists: [draft, published] }} supportsTools />
   );
   expect(screen.getByText("Utkast")).toBeTruthy();
-  expect(screen.queryByText(/Visare/)).toBeNull();
-
-  spaceAssistants.current = [
-    { id: "parent", name: "Samordnaren", published: true, completion_model_id: "tools" },
-    { id: "it", name: "IT", published: false }
-  ];
+  expect(screen.getByText(/Juridik är utkast och används inte i vanliga chattar/)).toBeTruthy();
+  await expectNoAxeViolations(container);
+  rerender(<SpecialistsSection assistant={{ ...lead, specialists: [draft] }} supportsTools />);
+  expect(screen.getByText(/Samordnaren kan inte svara i vanliga chattar/)).toBeTruthy();
   rerender(
-    <SpecialistsSection
-      assistant={{
-        id: "parent",
-        name: "Samordnaren",
-        permissions: ["edit"],
-        specialists: existing
-      }}
-      supportsTools={false}
-    />
+    <SpecialistsSection assistant={{ ...lead, specialists: [draft] }} supportsTools={false} />
   );
-  expect(screen.queryByText(/Visare/)).toBeNull();
-  expect(screen.queryByText("Utkast")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Specialister" }));
-  expect(await screen.findByRole("option", { name: "IT" })).toBeTruthy();
+  expect(screen.queryByText(/kan inte svara/)).toBeNull();
 });

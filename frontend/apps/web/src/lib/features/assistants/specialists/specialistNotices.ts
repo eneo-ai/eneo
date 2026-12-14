@@ -1,15 +1,12 @@
 import { m } from "$lib/paraglide/messages";
 import { getLocale } from "$lib/paraglide/runtime";
 import {
-  listConsulterNames,
-  consultsSpecialists,
-  specialistAvailability,
   listNames,
-  unpublishImpact,
-  type SpecialistSpace
+  publicationAvailability,
+  removalImpact,
+  type SpecialistSpace,
+  type specialistAvailability
 } from "@eneo/eneo-js/assistants/specialist-publication";
-
-type Named = { id: string; name: string };
 
 export function availabilityNotice(
   impact: ReturnType<typeof specialistAvailability>,
@@ -25,55 +22,27 @@ export function availabilityNotice(
   const names = listNames(impact.drafts, getLocale());
   return preview
     ? m.specialists_drafts_after_save({ names })
-    : m.specialists_drafts_notice({ names });
+    : m.specialists_drafts_named({ names });
 }
 
-/**
- * What viewers lose when `assistant` changes publication: its unavailable specialists
- * when it is published, or its orchestrators' expertise when it is unpublished.
- * The space list is the source because it is refreshed after every save.
- */
-export function publicationNotices(
-  assistant: Named & { published: boolean },
+export function specialistNotices(
+  assistant: { id: string; name: string },
+  action: "publish" | "unpublish" | "delete",
   space: SpecialistSpace
 ): string[] {
-  const locale = getLocale();
-  if (!assistant.published) {
-    const listed = space.applications.assistants.find(({ id }) => id === assistant.id);
-    if (!listed) return [];
-    const impact = specialistAvailability(
-      listed.specialist_ids ?? [],
-      space,
-      consultsSpecialists(listed, space)
-    );
-    const notice = availabilityNotice(impact, assistant.name);
+  if (action === "publish") {
+    const notice = availabilityNotice(publicationAvailability(assistant.id, space), assistant.name);
     return notice ? [notice] : [];
   }
-  const impact = unpublishImpact(assistant.id, space);
+  const impact = removalImpact(assistant.id, action, space, getLocale(), () =>
+    m.personal_assistant()
+  );
   if (!impact) return [];
+  const { names, stranded } = impact;
   return [
-    m.specialist_unpublish_consulters({
-      name: assistant.name,
-      names: listNames(impact.consulters, locale)
-    }),
-    ...(impact.stranded.length > 0
-      ? [m.specialist_unpublish_stranded({ names: listNames(impact.stranded, locale) })]
-      : [])
-  ];
-}
-
-/** Deleting an assistant also removes it from every assistant that consults it. */
-export function deletionNotices(assistant: Named, space: SpecialistSpace): string[] {
-  const names = listConsulterNames(assistant.id, space, getLocale(), () => m.personal_assistant());
-  return names ? [m.assistant_delete_consulters({ names })] : [];
-}
-
-/** Moving an assistant to another space drops its specialist links in both directions. */
-export function moveNotices(assistant: Named, space: SpecialistSpace): string[] {
-  const names = listConsulterNames(assistant.id, space, getLocale(), () => m.personal_assistant());
-  const listed = space.applications.assistants.find(({ id }) => id === assistant.id);
-  return [
-    ...(names ? [m.assistant_move_consulters({ names })] : []),
-    ...((listed?.specialist_ids ?? []).length > 0 ? [m.assistant_move_own_specialists()] : [])
+    action === "delete"
+      ? m.assistant_delete_consulters({ names })
+      : m.specialist_unpublish_consulters({ name: assistant.name, names }),
+    ...(stranded ? [m.specialist_removal_blocks_chat({ names: stranded })] : [])
   ];
 }

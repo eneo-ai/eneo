@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  listConsulterNames,
-  isDraftSpecialist,
+  publicationAvailability,
   listNames,
   specialistAvailability,
-  unpublishImpact
+  removalImpact
 } from "./specialist-publication.js";
 
 const TOOLS = "model-with-tools";
 const NO_TOOLS = "model-without-tools";
 
-function assistant(name, published, specialist_ids = [], completion_model_id = TOOLS) {
-  return { id: name, name, published, specialist_ids, completion_model_id };
+function assistant(name, published, configured_specialist_ids = [], completion_model_id = TOOLS) {
+  return { id: name, name, published, configured_specialist_ids, completion_model_id };
 }
 
 function space(assistants, kind = {}) {
@@ -68,7 +67,7 @@ describe("specialistAvailability", () => {
         drafts: [],
         noneAvailable: true
       });
-      assert.equal(unpublishImpact("HR", shared), undefined);
+      assert.equal(removalImpact("HR", "unpublish", shared, "en"), undefined);
     }
     const available = assistant("HR", true, [], NO_TOOLS);
     assert.deepEqual(specialistAvailability(["IT", "HR"], space([it, available]), true), {
@@ -114,7 +113,10 @@ describe("specialistAvailability", () => {
         specialistAvailability(["IT"], shared, true),
         qualifies ? undefined : { drafts: [], noneAvailable: true }
       );
-      assert.deepEqual(unpublishImpact("HR", shared)?.stranded, qualifies ? [] : [lead]);
+      assert.deepEqual(
+        removalImpact("HR", "unpublish", shared, "en")?.stranded,
+        qualifies ? "" : "Lead"
+      );
     }
   });
 
@@ -122,13 +124,8 @@ describe("specialistAvailability", () => {
     assert.equal(specialistAvailability(["IT"], space([it]), false), undefined);
   });
 
-  test("is silent where no viewers exist", () => {
+  test("personal chat can consult unpublished specialists", () => {
     assert.equal(specialistAvailability(["IT"], space([it], { personal: true }), true), undefined);
-    assert.equal(
-      specialistAvailability(["IT"], space([it], { organization: true }), true),
-      undefined
-    );
-    assert.equal(isDraftSpecialist("IT", space([it], { personal: true })), false);
   });
 
   test("ignores a specialist the space no longer lists", () => {
@@ -139,49 +136,76 @@ describe("specialistAvailability", () => {
   });
 });
 
-describe("unpublishImpact", () => {
-  test("names published orchestrators and those left without a published specialist", () => {
-    const it = assistant("IT", true);
-    const hr = assistant("HR", true);
-    const onlyIt = assistant("Desk", true, ["IT"]);
-    const both = assistant("Guide", true, ["IT", "HR"]);
-    const draftLead = assistant("Draft lead", false, ["IT"]);
-    const noTools = assistant("Plain", true, ["IT"], NO_TOOLS);
-
-    const impact = unpublishImpact("IT", space([it, hr, onlyIt, both, draftLead, noTools]));
-
-    assert.deepEqual(impact?.consulters, [onlyIt, both]);
-    assert.deepEqual(impact?.stranded, [onlyIt]);
+describe("publicationAvailability", () => {
+  const draft = assistant("IT", false);
+  const hr = assistant("HR", true);
+  test("uses editor links even when the ordinary chat list is empty", () => {
+    const lead = { ...assistant("Lead", false, ["IT"]), specialist_ids: [] };
+    assert.deepEqual(publicationAvailability("Lead", space([lead, draft])), {
+      drafts: [draft],
+      noneAvailable: true
+    });
   });
-
-  test("an orchestrator whose other specialists are drafts is stranded too", () => {
-    const it = assistant("IT", true);
-    const draft = assistant("HR", false);
-    const lead = assistant("Lead", true, ["HR", "IT"]);
-    assert.deepEqual(unpublishImpact("IT", space([it, draft, lead]))?.stranded, [lead]);
+  test("does not infer configuration from chat links or other drafts in the space", () => {
+    const lead = {
+      ...assistant("Lead", false),
+      configured_specialist_ids: null,
+      specialist_ids: ["IT"]
+    };
+    assert.equal(publicationAvailability("Lead", space([lead, draft, hr])), undefined);
+    assert.equal(removalImpact("IT", "delete", space([lead, draft]), "en"), undefined);
   });
-
-  test("is silent when nobody consults the assistant or no viewers exist", () => {
-    const it = assistant("IT", true);
-    const lead = assistant("Lead", true, ["IT"]);
-    assert.equal(unpublishImpact("IT", space([it])), undefined);
-    assert.equal(unpublishImpact("IT", space([it, lead], { organization: true })), undefined);
+  test("a non-tool model answers on its own", () => {
+    assert.equal(
+      publicationAvailability("Lead", space([assistant("Lead", false, ["IT"], NO_TOOLS), draft])),
+      undefined
+    );
   });
 });
 
-describe("listConsulterNames", () => {
-  test("lists every assistant that consults it, drafts included", () => {
-    const it = assistant("IT", true, ["IT"]);
-    const lead = assistant("Lead", false, ["IT"]);
-    const other = assistant("Other", true, ["HR"]);
+describe("removalImpact", () => {
+  const it = assistant("IT", true);
+  const hr = assistant("HR", true);
+  const draft = assistant("Draft", false);
+  const desk = assistant("Desk", true, ["IT"]);
+  const guide = assistant("Guide", true, ["IT", "HR"]);
+  const mixed = assistant("Mixed", true, ["IT", "Draft"]);
+  const team = space([it, hr, draft, desk, guide, mixed]);
+
+  test("unpublishing keeps the last link and prevents ordinary chat", () => {
+    assert.deepEqual(removalImpact("IT", "unpublish", team, "en"), {
+      names: "Desk, Guide, and Mixed",
+      stranded: "Desk and Mixed"
+    });
+  });
+  test("deleting the last link restores standalone answers, leaving only drafts does not", () => {
+    assert.deepEqual(removalImpact("IT", "delete", team, "en"), {
+      names: "Desk, Guide, and Mixed",
+      stranded: "Mixed"
+    });
+  });
+  test("deleting a draft removes saved links even if that draft was absent from chat", () => {
+    assert.deepEqual(removalImpact("Draft", "delete", team, "en"), {
+      names: "Mixed",
+      stranded: ""
+    });
+  });
+  test("deletion also affects unpublished and non-tool assistants", () => {
+    const shared = space([
+      it,
+      assistant("Draft lead", false, ["IT"]),
+      assistant("Plain", true, ["IT"], NO_TOOLS)
+    ]);
+    assert.equal(removalImpact("IT", "unpublish", shared, "en"), undefined);
+    assert.deepEqual(removalImpact("IT", "delete", shared, "en"), {
+      names: "Draft lead and Plain",
+      stranded: ""
+    });
+  });
+  test("personal chat still uses drafts", () => {
     assert.equal(
-      listConsulterNames(
-        "IT",
-        space([it, lead, other], { personal: true }),
-        "en",
-        () => "Personal assistant"
-      ),
-      "Lead"
+      removalImpact("IT", "unpublish", space([it, desk], { personal: true }), "sv"),
+      undefined
     );
   });
 });

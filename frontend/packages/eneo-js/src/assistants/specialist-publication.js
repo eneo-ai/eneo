@@ -1,34 +1,14 @@
-/** @typedef {Pick<import("../types/resources").AssistantSparse, "id" | "name" | "published" | "completion_model_id" | "specialist_ids">} SpaceAssistant */
+/** @typedef {Pick<import("../types/resources").AssistantSparse, "id" | "name" | "published" | "completion_model_id" | "configured_specialist_ids">} SpaceAssistant */
 /** @typedef {Pick<import("../types/schema").components["schemas"]["CompletionModelPublic"], "id" | "can_access" | "supports_tool_calling" | "security_classification">} SpaceModel */
 /**
  * @typedef {object} SpecialistSpace
  * @property {string} name
  * @property {boolean} personal
- * @property {boolean} organization
  * @property {import("../types/resources").Space["security_classification"]} security_classification
  * @property {Pick<import("../types/resources").Assistant, "id" | "name" | "specialists"> | null} [default_assistant]
  * @property {SpaceModel[]} completion_models
  * @property {{ assistants: SpaceAssistant[] }} applications
  */
-
-/**
- * Only shared spaces have viewers who are limited to published assistants.
- * @param {SpecialistSpace} space
- */
-function hasViewers(space) {
-  return !space.personal && !space.organization;
-}
-
-/**
- * @param {string} id
- * @param {SpecialistSpace} space
- */
-export function isDraftSpecialist(id, space) {
-  return (
-    hasViewers(space) &&
-    space.applications.assistants.find((item) => item.id === id)?.published === false
-  );
-}
 
 /**
  * @param {SpaceModel} model
@@ -48,7 +28,7 @@ function modelAvailableInSpace(model, space) {
  * @param {SpaceAssistant} assistant
  * @param {SpecialistSpace} space
  */
-export function consultsSpecialists(assistant, space) {
+function consultsSpecialists(assistant, space) {
   return space.completion_models.some(
     (model) =>
       model.id === assistant.completion_model_id &&
@@ -78,14 +58,14 @@ function publishedSpecialistsWithModel(space) {
 }
 
 /**
- * What the configured specialists' publication and models mean for viewers.
+ * What the configured specialists' publication and models mean for ordinary chat.
  * Only the backend can evaluate all access and knowledge checks at ask time.
  * @param {readonly string[]} specialistIds
  * @param {SpecialistSpace} space
  * @param {boolean} consults
  */
 export function specialistAvailability(specialistIds, space, consults) {
-  if (!consults || !hasViewers(space) || !specialistIds.length) return undefined;
+  if (!consults || space.personal || !specialistIds.length) return undefined;
   const byId = new Map(space.applications.assistants.map((assistant) => [assistant.id, assistant]));
   const known = specialistIds.flatMap((id) => byId.get(id) ?? []);
   if (!known.length) return undefined;
@@ -96,47 +76,56 @@ export function specialistAvailability(specialistIds, space, consults) {
 }
 
 /**
+ * A space list's specialist_ids describes ordinary chat and omits drafts.
+ * Never infer the saved configuration from it, even for an editor.
  * @param {string} assistantId
  * @param {SpecialistSpace} space
  */
-function listedConsultersOf(assistantId, space) {
-  return space.applications.assistants.filter(
-    (item) => item.id !== assistantId && item.specialist_ids?.includes(assistantId)
+export function publicationAvailability(assistantId, space) {
+  const assistant = space.applications.assistants.find(({ id }) => id === assistantId);
+  if (!assistant?.configured_specialist_ids?.length) return undefined;
+  return specialistAvailability(
+    assistant.configured_specialist_ids,
+    space,
+    consultsSpecialists(assistant, space)
   );
 }
 
 /**
- * Deletion and transfer also remove links on the separately listed default assistant.
+ * Unpublishing preserves a link. Deleting the last link lets the assistant
+ * answer on its own. Deleting the last usable specialist can leave only drafts.
  * @param {string} assistantId
+ * @param {"delete" | "unpublish"} action
  * @param {SpecialistSpace} space
  * @param {string} locale
- * @param {(storedName: string) => string} defaultName The name shown in this app's chat.
+ * @param {(storedName: string) => string} [defaultName] Display name of the personal chat.
  */
-export function listConsulterNames(assistantId, space, locale, defaultName) {
-  const listed = listedConsultersOf(assistantId, space);
-  const defaultAssistant = space.default_assistant;
-  if (defaultAssistant?.specialists?.some(({ id }) => id === assistantId)) {
-    return listNames([...listed, { name: defaultName(defaultAssistant.name) }], locale);
-  }
-  return listNames(listed, locale);
-}
-
-/**
- * @param {string} assistantId
- * @param {SpecialistSpace} space
- */
-export function unpublishImpact(assistantId, space) {
-  if (!hasViewers(space)) return undefined;
+export function removalImpact(assistantId, action, space, locale, defaultName) {
+  const deleting = action === "delete";
+  if (!deleting && space.personal) return undefined;
+  const linked = space.applications.assistants.filter(
+    (lead) => lead.id !== assistantId && lead.configured_specialist_ids?.includes(assistantId)
+  );
+  const names = [];
+  const stranded = [];
   const available = publishedSpecialistsWithModel(space);
-  if (!available.delete(assistantId)) return undefined;
-  const consulters = listedConsultersOf(assistantId, space).filter(
-    (lead) => lead.published && consultsSpecialists(lead, space)
-  );
-  if (!consulters.length) return undefined;
-  const stranded = consulters.filter(
-    (lead) => !lead.specialist_ids?.some((id) => available.has(id))
-  );
-  return { consulters, stranded };
+  const wasAvailable = available.delete(assistantId);
+  for (const lead of linked) {
+    const losesAccess =
+      !space.personal && wasAvailable && lead.published && consultsSpecialists(lead, space);
+    if (deleting || losesAccess) names.push(lead);
+    if (!losesAccess) continue;
+    const remaining = lead.configured_specialist_ids?.filter((id) => id !== assistantId) ?? [];
+    if ((!deleting || remaining.length > 0) && !remaining.some((id) => available.has(id))) {
+      stranded.push(lead);
+    }
+  }
+  const personal = space.default_assistant;
+  if (deleting && defaultName && personal?.specialists?.some(({ id }) => id === assistantId)) {
+    names.push({ name: defaultName(personal.name) });
+  }
+  if (!names.length) return undefined;
+  return { names: listNames(names, locale), stranded: listNames(stranded, locale) };
 }
 
 /**

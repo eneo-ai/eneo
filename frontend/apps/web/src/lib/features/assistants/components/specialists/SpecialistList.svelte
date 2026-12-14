@@ -3,41 +3,39 @@
 -->
 
 <script lang="ts">
+  import { specialistAvailability } from "@eneo/eneo-js/assistants/specialist-publication";
+  import { availabilityNotice } from "$lib/features/assistants/specialists/specialistNotices";
   import { tick } from "svelte";
   import { IconAssistant } from "@eneo/icons/assistant";
   import { IconTrash } from "@eneo/icons/trash";
   import type { Assistant } from "@eneo/eneo-js";
-  import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { m } from "$lib/paraglide/messages";
-  import { availabilityNotice } from "$lib/features/assistants/specialists/specialistNotices";
   import SpecialistAddDialog from "./SpecialistAddDialog.svelte";
   import SpecialistEditDialog from "./SpecialistEditDialog.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
-  import {
-    specialistAvailability,
-    isDraftSpecialist
-  } from "@eneo/eneo-js/assistants/specialist-publication";
+
+  import PublishingDialog from "$lib/features/publishing/components/PublishingDialog.svelte";
+  import type { PublishableResourceEndpoints } from "$lib/features/publishing/Publisher";
 
   type Specialist = NonNullable<Assistant["specialists"]>[number];
   type Props = {
     specialists: NonNullable<Assistant["specialists"]>;
     /** Assistants that can never be specialists here, such as the assistant itself. */
     excludeIds?: string[];
-    /** The orchestrator; once it is published, viewers miss its draft specialists. */
-    assistant?: { id: string; name: string };
-    /** Whether the orchestrator's model consults specialists at all. */
-    consults?: boolean;
-    /** The specialist or model settings shown in the editor still need to be saved. */
+    supportsTools?: boolean;
+    assistantName?: string;
     preview?: boolean;
+    publishing?: PublishableResourceEndpoints;
   };
 
   let {
     specialists = $bindable([]),
     excludeIds = [],
-    assistant,
-    consults = false,
-    preview = false
+    supportsTools = false,
+    assistantName,
+    preview = false,
+    publishing
   }: Props = $props();
 
   const {
@@ -45,10 +43,9 @@
   } = getSpacesManager();
 
   const availableSpecialists: Specialist[] = $derived.by(() => {
+    const excluded = new Set([...excludeIds, ...specialists.map(({ id }) => id)]);
     return $currentSpace.applications.assistants
-      .filter(
-        ({ id }) => !excludeIds.includes(id) && !specialists.some(({ id: _id }) => id === _id)
-      )
+      .filter(({ id }) => !excluded.has(id))
       .map(({ name, id, description }) => {
         return {
           id,
@@ -59,26 +56,29 @@
       });
   });
 
-  const isDraft = (id: string) => consults && isDraftSpecialist(id, $currentSpace);
+  const draftsById = $derived(
+    new Map(
+      $currentSpace.applications.assistants
+        .filter((item) => !$currentSpace.personal && item.published === false)
+        .map((item) => [item.id, item])
+    )
+  );
 
-  // The space list is refreshed after every publish, so it is also the source
-  // for the orchestrator's own status.
-  const orchestratorPublished = $derived(
-    $currentSpace.applications.assistants.find(({ id }) => id === assistant?.id)?.published === true
-  );
-  const notice = $derived(
-    orchestratorPublished && assistant
-      ? availabilityNotice(
-          specialistAvailability(
-            specialists.map(({ id }) => id),
-            $currentSpace,
-            consults
-          ),
-          assistant.name,
-          preview
-        )
-      : undefined
-  );
+  const notice = $derived.by(() => {
+    const ids = specialists.map(({ id }) => id);
+    const count = ids.filter((id) => draftsById.has(id)).length;
+    if (supportsTools && count > 0 && count === ids.length && !preview) {
+      return m.specialists_all_drafts_warning();
+    }
+    if (assistantName && supportsTools) {
+      return availabilityNotice(
+        specialistAvailability(ids, $currentSpace, supportsTools),
+        assistantName,
+        preview
+      );
+    }
+    return count ? m.specialists_drafts_notice({ count, total: ids.length }) : undefined;
+  });
 
   function updateSpecialist(updated: Specialist) {
     specialists = specialists.map((current) => (current.id === updated.id ? updated : current));
@@ -103,15 +103,29 @@
   }
 </script>
 
+{#if notice}
+  <p role="status" class="text-warning-stronger mb-2 text-sm">{notice}</p>
+{/if}
+
 <ul bind:this={list} class="flex flex-col" aria-label={m.specialists()}>
   {#each specialists as specialist, index (specialist.id)}
+    {@const draft = draftsById.get(specialist.id)}
     <li class="item">
       <IconAssistant></IconAssistant>
       <span class="truncate px-2">
         {specialist.handle}
       </span>
-      {#if isDraft(specialist.id)}
-        <Badge variant="outline">{m.draft()}</Badge>
+      {#if draft}
+        <span class="text-muted text-sm">{m.draft()}</span>
+        {#if publishing && draft.permissions?.includes("publish")}
+          <PublishingDialog
+            resource={draft}
+            endpoints={publishing}
+            resourceKind="assistant"
+            includeTrigger
+            awaitUpdate
+          />
+        {/if}
       {/if}
       <div class="flex-grow"></div>
       <SpecialistEditDialog {specialist} {updateSpecialist}></SpecialistEditDialog>
@@ -126,18 +140,10 @@
   {/each}
 </ul>
 
-<!-- Kept mounted so a screen reader announces a notice that appears after adding a draft. -->
-<div role="status">
-  {#if notice}
-    <p class="bg-warning-dimmer text-warning-stronger mt-2 rounded-lg px-3 py-2 text-sm">
-      {notice}
-    </p>
-  {/if}
-</div>
-
 <div class="h-2"></div>
 
-<SpecialistAddDialog {addSpecialist} {availableSpecialists} {isDraft}></SpecialistAddDialog>
+<SpecialistAddDialog {addSpecialist} {availableSpecialists} isDraft={(id) => draftsById.has(id)}
+></SpecialistAddDialog>
 
 <style lang="postcss">
   @reference "@eneo/ui/styles";

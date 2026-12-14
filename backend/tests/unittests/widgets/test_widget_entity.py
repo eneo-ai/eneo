@@ -310,3 +310,20 @@ def test_a_wildcard_over_a_top_level_domain_is_refused_when_saved_but_read_back(
     fixed.apply_update({"allowed_origins": ["https://www.kommun.se"]})
     assert fixed.blockers_introduced_since(widget) == []
     assert widget.blockers_introduced_since(fixed) == ["allowed_origin_too_broad"]
+
+
+def test_package_scope_follows_preview_and_ordinary_activation():
+    widget = _widget()
+    assert widget.can_consult_specialists(preview=True)
+    assert not widget.can_consult_specialists(preview=False)
+    assert not widget.show_specialist_answers
+    widget.activate(by=uuid4())
+    assert widget.can_consult_specialists(preview=False)
+    widget.specialists_enabled = (
+        False  # The migration default for an existing active row.
+    )
+    assert not widget.can_consult_specialists(preview=True)
+    widget.pause()
+    assert not widget.can_consult_specialists(preview=True)
+    widget.activate(by=uuid4())
+    assert widget.can_consult_specialists(preview=False)

@@ -14,7 +14,7 @@ export function ImportPreviewError({
   /** The failed preview request; without one (no connection) only `message` shows. */
   error?: unknown;
   message: string;
-  onBack: () => void;
+  onBack?: () => void;
   onRetry?: () => void;
   /** The retry is in flight (the preview query is fetching). */
   isRetrying?: boolean;
@@ -24,16 +24,20 @@ export function ImportPreviewError({
   return (
     <div className="flex flex-col gap-3">
       <ListError error={error} title={message} isRetrying={isRetrying} onRetry={onRetry} />
-      <div className="flex flex-wrap gap-2">
-        {settingsHref ? (
-          <Button type="button" size="sm" variant="outline" asChild>
-            <Link href={settingsHref}>{t("account_settings")}</Link>
-          </Button>
-        ) : null}
-        <Button type="button" size="sm" variant="outline" onClick={onBack}>
-          {t("back")}
-        </Button>
-      </div>
+      {(settingsHref || onBack) && (
+        <div className="flex flex-wrap gap-2">
+          {settingsHref ? (
+            <Button type="button" size="sm" variant="outline" asChild>
+              <Link href={settingsHref}>{t("account_settings")}</Link>
+            </Button>
+          ) : null}
+          {onBack && (
+            <Button type="button" size="sm" variant="outline" onClick={onBack}>
+              {t("back")}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

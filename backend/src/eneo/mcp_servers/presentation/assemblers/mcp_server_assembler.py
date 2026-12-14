@@ -12,15 +12,24 @@ from eneo.mcp_servers.presentation.models import (
     MCPServerSettingsPublic,
     MCPServerToolPublic,
 )
+from eneo.roles.permissions import Permission
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
 
 if TYPE_CHECKING:
     from eneo.settings.encryption_service import EncryptionService
+    from eneo.users.user import UserInDB
 
 # Keys in http_auth_config_schema that contain secrets
 _SECRET_KEYS = ("token",)
+
+
+def sees_connection_details(user: "UserInDB | None") -> bool:
+    """Whether a response may say where a server is reached and what its
+    credential ends with: only to the administrators who manage the server.
+    Everyone else picks servers and tools by name."""
+    return user is not None and Permission.ADMIN in user.permissions
 
 
 def _compute_credential_preview(
@@ -71,13 +80,18 @@ class MCPServerAssembler:
     def __init__(
         self,
         encryption_service: "EncryptionService | None" = None,
+        user: "UserInDB | None" = None,
     ):
         super().__init__()
         self.encryption_service = encryption_service
+        self.with_connection_details = sees_connection_details(user)
 
     @staticmethod
-    def to_dict_with_tools(mcp_server: MCPServer) -> dict[str, Any]:
-        """Convert MCPServer with tools to dict format (for assistant/space responses)."""
+    def to_dict_with_tools(
+        mcp_server: MCPServer, *, with_address: bool = False
+    ) -> dict[str, Any]:
+        """Convert MCPServer with tools to dict format (for assistant/space
+        responses). The address is left out unless ``with_address``."""
         # Sort tools by name for consistent ordering
         sorted_tools = sorted(mcp_server.tools, key=lambda t: t.name)
 
@@ -92,7 +106,7 @@ class MCPServerAssembler:
             "id": str(mcp_server.id),
             "name": mcp_server.name,
             "description": mcp_server.description,
-            "http_url": mcp_server.http_url,
+            "http_url": mcp_server.http_url if with_address else None,
             "http_auth_type": mcp_server.http_auth_type,
             "purpose": mcp_server.purpose,
             # Org-level availability: a deactivated server stays attached to
@@ -122,7 +136,7 @@ class MCPServerAssembler:
             id=mcp_server.id,
             name=mcp_server.name,
             description=mcp_server.description,
-            http_url=mcp_server.http_url,
+            http_url=mcp_server.http_url if self.with_connection_details else "",
             http_auth_type=mcp_server.http_auth_type,
             purpose=cast(MCPServerPurpose, mcp_server.purpose),
             is_enabled=mcp_server.is_enabled,
@@ -136,8 +150,12 @@ class MCPServerAssembler:
                 for group in mcp_server.user_groups
             ],
             has_credentials=bool(mcp_server.http_auth_config_schema),
-            credential_preview=_compute_credential_preview(
-                mcp_server.http_auth_config_schema, self.encryption_service
+            credential_preview=(
+                _compute_credential_preview(
+                    mcp_server.http_auth_config_schema, self.encryption_service
+                )
+                if self.with_connection_details
+                else None
             ),
             forward_identity=mcp_server.forward_identity,
             tool_catalog_max_count=mcp_server.tool_catalog_max_count,
@@ -163,9 +181,11 @@ class MCPServerSettingsAssembler:
     def __init__(
         self,
         encryption_service: "EncryptionService | None" = None,
+        user: "UserInDB | None" = None,
     ):
         super().__init__()
         self.encryption_service = encryption_service
+        self.with_connection_details = sees_connection_details(user)
 
     def from_domain_to_model(self, mcp_server: MCPServer) -> MCPServerSettingsPublic:
         """Convert MCPServer domain entity to settings DTO."""
@@ -198,7 +218,7 @@ class MCPServerSettingsAssembler:
             mcp_server_id=mcp_server.id,
             name=mcp_server.name,
             description=mcp_server.description,
-            http_url=mcp_server.http_url,
+            http_url=mcp_server.http_url if self.with_connection_details else "",
             http_auth_type=mcp_server.http_auth_type,
             purpose=cast(MCPServerPurpose, mcp_server.purpose),
             is_enabled=mcp_server.is_enabled,
@@ -212,8 +232,12 @@ class MCPServerSettingsAssembler:
                 for group in mcp_server.user_groups
             ],
             has_credentials=bool(mcp_server.http_auth_config_schema),
-            credential_preview=_compute_credential_preview(
-                mcp_server.http_auth_config_schema, self.encryption_service
+            credential_preview=(
+                _compute_credential_preview(
+                    mcp_server.http_auth_config_schema, self.encryption_service
+                )
+                if self.with_connection_details
+                else None
             ),
             forward_identity=mcp_server.forward_identity,
             tool_catalog_max_count=mcp_server.tool_catalog_max_count,

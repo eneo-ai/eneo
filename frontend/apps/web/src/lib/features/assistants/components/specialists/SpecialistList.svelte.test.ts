@@ -1,166 +1,180 @@
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import { writable } from "svelte/store";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readable } from "svelte/store";
+import { describe, expect, it, vi } from "vitest";
 import { m } from "$lib/paraglide/messages";
-import { expectNoAxeViolations } from "$lib/test/axe";
-
-const TOOLS = "model-with-tools";
-
-function assistant(name: string, published: boolean, specialist_ids: string[] = []) {
-  return {
-    id: name,
-    name,
-    published,
-    specialist_ids,
-    completion_model_id: TOOLS,
-    description: name
-  };
-}
-
-const space = writable({
-  personal: false,
-  organization: false,
-  completion_models: [{ id: TOOLS, can_access: true, supports_tool_calling: true }],
-  applications: { assistants: [] as ReturnType<typeof assistant>[] }
-});
 
 vi.mock("$lib/features/spaces/SpacesManager", () => ({
-  getSpacesManager: () => ({ state: { currentSpace: space } })
+  getSpacesManager: () => ({
+    refreshCurrentSpace: vi.fn(),
+    state: {
+      currentSpace: readable({
+        personal: false,
+        completion_models: [{ id: "tools", can_access: true, supports_tool_calling: true }],
+        applications: {
+          assistants: [
+            {
+              id: "barista",
+              name: "Barista",
+              description: "Coffee questions",
+              published: false,
+              permissions: ["publish"]
+            },
+            {
+              id: "gardener",
+              name: "Gardener",
+              description: null,
+              published: true,
+              completion_model_id: "tools"
+            },
+            { id: "cook", name: "Cook", description: "Weeknight dinners" }
+          ]
+        }
+      })
+    }
+  })
 }));
 
+vi.mock("$lib/features/api-keys/expiringKeysStore", () => ({
+  getExpiringKeysStore: () => ({ forceRefresh: vi.fn() })
+}));
+
+import PublishingDialog from "$lib/features/publishing/components/PublishingDialog.svelte";
 import SpecialistList from "./SpecialistList.svelte";
 
-const specialist = (id: string) => ({
-  id,
-  handle: id,
-  default_description: `${id} help`,
-  user_description: null
-});
-
-function showSpace(assistants: ReturnType<typeof assistant>[], personal = false) {
-  space.update((current) => ({ ...current, personal, applications: { assistants } }));
+function specialists() {
+  return [
+    {
+      id: "barista",
+      handle: "Barista",
+      default_description: "Coffee questions",
+      user_description: null
+    },
+    {
+      id: "gardener",
+      handle: "Gardener",
+      default_description: null,
+      user_description: "Frost and sowing"
+    }
+  ];
 }
 
 const removeButton = (name: string) =>
   page.getByRole("button", { name: `${m.remove_specialist()} ${name}` });
 
 describe("SpecialistList", () => {
-  beforeEach(() => showSpace([]));
-
-  it("marks draft specialists and tells what viewers miss once the orchestrator is published", async () => {
-    showSpace([
-      assistant("Lead", true, ["IT", "HR"]),
-      assistant("IT", false),
-      assistant("HR", true)
-    ]);
+  it("previews the effect on ordinary chats before saving", async () => {
     render(SpecialistList, {
-      specialists: [specialist("IT"), specialist("HR")],
-      assistant: { id: "Lead", name: "Lead" },
-      consults: true
+      specialists: specialists(),
+      assistantName: "Lead",
+      preview: true,
+      supportsTools: true
     });
-
-    const rows = page.getByRole("listitem");
-    await expect.element(rows.nth(0)).toHaveTextContent(m.draft());
-    await expect.element(rows.nth(1)).not.toHaveTextContent(m.draft());
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent(m.specialists_drafts_notice({ names: "IT" }));
-    await expectNoAxeViolations();
-  });
-
-  it("warns that viewers are refused when no specialist is published", async () => {
-    showSpace([assistant("Lead", true, ["IT"]), assistant("IT", false)]);
-    render(SpecialistList, {
-      specialists: [specialist("IT")],
-      assistant: { id: "Lead", name: "Lead" },
-      consults: true
-    });
-
+      .toHaveTextContent(m.specialists_drafts_after_save({ names: "Barista" }));
+    await removeButton("Gardener").click();
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent(m.specialists_none_available_notice({ name: "Lead" }));
+      .toHaveTextContent(m.specialists_none_available_after_save({ name: "Lead" }));
   });
 
-  it("distinguishes unsaved specialist changes from the configuration viewers use", async () => {
-    const saved = [specialist("IT"), specialist("HR")];
-    showSpace([
-      assistant("Lead", true, ["IT", "HR"]),
-      assistant("IT", false),
-      assistant("HR", true)
-    ]);
-    const { rerender } = render(SpecialistList, {
-      specialists: saved,
-      assistant: { id: "Lead", name: "Lead" },
-      consults: true
-    });
-    const status = page.getByRole("status");
-    await expect.element(status).toHaveTextContent(m.specialists_drafts_notice({ names: "IT" }));
-
-    await removeButton("HR").click();
-    await rerender({ preview: true });
-    const afterSave = m.specialists_none_available_after_save({ name: "Lead" });
-    await expect.element(status).toHaveTextContent(afterSave);
-
-    // Discard restores the saved selection.
-    await rerender({ specialists: saved, preview: false });
-    await expect.element(status).toHaveTextContent(m.specialists_drafts_notice({ names: "IT" }));
-
-    // A changed model can also enable consulting before the editor saves.
-    await rerender({ consults: false });
-    await expect.element(status).toBeEmptyDOMElement();
-    await rerender({ consults: true, preview: true });
-    await expect
-      .element(status)
-      .toHaveTextContent(m.specialists_drafts_after_save({ names: "IT" }));
-
-    await removeButton("HR").click();
-    await expect.element(status).toHaveTextContent(afterSave);
-    await rerender({ preview: false });
-    await expect
-      .element(status)
-      .toHaveTextContent(m.specialists_none_available_notice({ name: "Lead" }));
-  });
-
-  it("keeps quiet while the orchestrator is a draft or does not consult", async () => {
-    showSpace([assistant("Lead", false, ["IT"]), assistant("IT", false)]);
-    const { rerender } = render(SpecialistList, {
-      specialists: [specialist("IT")],
-      assistant: { id: "Lead", name: "Lead" },
-      consults: true
-    });
-    await expect.element(page.getByRole("listitem")).toHaveTextContent(m.draft());
-    await expect.element(page.getByRole("status")).toHaveTextContent("");
-
-    showSpace([assistant("Lead", true, ["IT"]), assistant("IT", false), assistant("HR", false)]);
-    await rerender({ consults: false });
-    await expect.element(page.getByRole("status")).toBeEmptyDOMElement();
-    await expect.element(page.getByRole("listitem")).not.toHaveTextContent(m.draft());
+  it("labels a draft before it is added", async () => {
+    render(SpecialistList, { specialists: [], supportsTools: true });
     await page.getByRole("button", { name: m.add_specialist() }).click();
-    await page.getByRole("button", { name: m.choose_a_specialist_to_add() }).click();
-    await expect.element(page.getByRole("option", { name: "HR", exact: true })).toBeVisible();
-
-    await rerender({ consults: true });
+    await userEvent.keyboard("{Enter}");
     await expect
-      .element(
-        page.getByRole("option", { name: m.specialist_option_draft({ name: "HR" }), exact: true })
-      )
+      .element(page.getByRole("option", { name: m.specialist_option_draft({ name: "Barista" }) }))
       .toBeVisible();
   });
 
-  it("shows no draft status where nobody is limited to published assistants", async () => {
-    showSpace([assistant("Lead", false, ["IT"]), assistant("IT", false)], true);
-    render(SpecialistList, {
-      specialists: [specialist("IT")],
-      assistant: { id: "Lead", name: "Lead" },
-      consults: true
-    });
+  it("warns before saving only drafts with a tool model", async () => {
+    render(SpecialistList, { specialists: specialists(), supportsTools: true });
+    await removeButton("Gardener").click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_all_drafts_warning());
+    await removeButton("Barista").click();
+    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
+  });
 
-    await expect.element(page.getByRole("listitem")).not.toHaveTextContent(m.draft());
+  it("does not warn about blocked chats when the assistant answers on its own", async () => {
+    render(SpecialistList, { specialists: specialists().slice(0, 1), supportsTools: false });
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_drafts_notice({ count: 1, total: 1 }));
+  });
+
+  it("marks the linked draft and clears the notice when it is removed", async () => {
+    render(SpecialistList, { specialists: specialists() });
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_drafts_notice({ count: 1, total: 2 }));
+    await expect.element(page.getByText(m.draft(), { exact: true })).toBeVisible();
+    await removeButton("Barista").click();
+    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
+  });
+
+  it.each([true, null, false])(
+    "checks widget exposure when quick-publishing a linked draft (%s)",
+    async (exposure) => {
+      const getWidgetStatus = vi.fn(async () => {
+        if (exposure === null) throw new Error("Status unavailable");
+        return { serves_active_widget: false, exposed_on_publication: exposure };
+      });
+      render(SpecialistList, {
+        specialists: specialists(),
+        publishing: {
+          getWidgetStatus,
+          publish: vi.fn(),
+          unpublish: vi.fn()
+        }
+      });
+      expect(getWidgetStatus).not.toHaveBeenCalled();
+      await page.getByRole("button", { name: m.publish(), exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await expect.element(dialog).toBeVisible();
+      expect(getWidgetStatus).toHaveBeenCalledWith({ id: "barista" });
+      if (exposure === false) {
+        await expect
+          .element(dialog.getByText(m.widget_specialist_publish_conditional()))
+          .not.toBeInTheDocument();
+        await expect
+          .element(dialog.getByText(m.widget_specialist_publish_notice()))
+          .not.toBeInTheDocument();
+      } else {
+        await expect
+          .element(
+            dialog.getByText(
+              exposure
+                ? m.widget_specialist_publish_notice()
+                : m.widget_specialist_publish_conditional()
+            )
+          )
+          .toBeVisible();
+      }
+    }
+  );
+
+  it("warns before unpublishing an assistant that serves a widget", async () => {
+    render(PublishingDialog, {
+      resource: { id: "gardener", name: "Gardener", published: true },
+      resourceKind: "assistant",
+      includeTrigger: true,
+      endpoints: {
+        getWidgetStatus: async () => ({ serves_active_widget: true, widget_exposure: "active" }),
+        publish: vi.fn(),
+        unpublish: vi.fn()
+      }
+    });
+    await page.getByRole("button", { name: m.unpublish(), exact: true }).click();
+    await expect
+      .element(page.getByRole("dialog").getByText(m.widget_assistant_unpublish_warning()))
+      .toBeVisible();
   });
 
   it("keeps keyboard focus in the list when a specialist is removed", async () => {
-    render(SpecialistList, { specialists: [specialist("Barista"), specialist("Gardener")] });
+    render(SpecialistList, { specialists: specialists() });
     await expect
       .element(page.getByRole("button", { name: `${m.edit_specialist()} Barista` }))
       .toBeVisible();
@@ -174,8 +188,7 @@ describe("SpecialistList", () => {
   });
 
   it("adds an assistant chosen with the keyboard", async () => {
-    showSpace([assistant("Cook", true)]);
-    render(SpecialistList, { specialists: [specialist("Barista"), specialist("Gardener")] });
+    render(SpecialistList, { specialists: specialists() });
 
     await page.getByRole("button", { name: m.add_specialist() }).click();
     const dialog = page.getByRole("dialog");

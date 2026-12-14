@@ -1,6 +1,43 @@
 import { useTranslations } from "use-intl";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 
+import { useQuery } from "@tanstack/react-query";
+import { browserApi } from "@/lib/api/browser";
+import { assistantWidgetStatusQueryOptions } from "@/features/widget/admin/queries";
+
+function WidgetPublicationNotice({
+  assistantId,
+  published
+}: {
+  assistantId: string;
+  published: boolean;
+}) {
+  const t = useTranslations();
+  const status = useQuery({
+    ...assistantWidgetStatusQueryOptions(browserApi, assistantId),
+    refetchOnMount: "always"
+  });
+  if (
+    status.isFetching ||
+    status.isError ||
+    status.data?.widget_exposure === "unknown" ||
+    status.data?.widget_exposure === "unavailable"
+  ) {
+    return (
+      <p>
+        {t(
+          published ? "widget_assistant_unpublish_warning" : "widget_specialist_publish_conditional"
+        )}
+      </p>
+    );
+  }
+  return status.data?.serves_active_widget || status.data?.exposed_on_publication ? (
+    <p>
+      {t(published ? "widget_assistant_unpublish_warning" : "widget_specialist_publish_notice")}
+    </p>
+  ) : null;
+}
+
 /**
  * Publish/unpublish confirmation shared by assistants, group chats and apps.
  * Ported from the Svelte PublishingDialog.
@@ -12,6 +49,7 @@ export function PublishDialog({
   published,
   pending,
   publishHint,
+  assistantId,
   notices,
   onConfirm
 }: {
@@ -22,7 +60,7 @@ export function PublishDialog({
   pending: boolean;
   /** Extra hint shown below the description when publishing (not unpublishing). */
   publishHint?: string;
-  /** What viewers lose through this change, such as specialists left out. */
+  assistantId?: string;
   notices?: readonly string[];
   onConfirm: () => void;
 }) {
@@ -44,6 +82,9 @@ export function PublishDialog({
       notices={notices}
       onConfirm={onConfirm}
     >
+      {open && assistantId && (
+        <WidgetPublicationNotice assistantId={assistantId} published={published} />
+      )}
       {!published && publishHint && <p className="text-muted-foreground text-xs">{publishHint}</p>}
     </ConfirmDialogControlled>
   );

@@ -62,14 +62,14 @@ it.each([
     name: "Desk",
     published: false,
     action: "Publicera",
-    warning: /Visare kan inte ställa frågor till Desk/
+    warning: /Desk kan inte svara i vanliga chattar/
   },
   {
     id: "it",
     name: "IT",
     published: true,
     action: "Avpublicera",
-    warning: /Visare kan då inte ställa frågor till Desk/
+    warning: /Desk kan då inte svara i vanliga chattar/
   }
 ])(
   "warns before $action when the alternative specialist has lost its model",
@@ -81,7 +81,8 @@ it.each([
           name: "Desk",
           published: id !== "lead",
           completion_model_id: "tools",
-          specialist_ids: ["it", "retired"]
+          configured_specialist_ids: ["it", "retired"],
+          specialist_ids: id === "lead" ? ["retired"] : ["it", "retired"]
         },
         { id: "it", name: "IT", published: id === "it", completion_model_id: "tools" },
         { id: "retired", name: "Arkiv", published: true, completion_model_id: "removed" }

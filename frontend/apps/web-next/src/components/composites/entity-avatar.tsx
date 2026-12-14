@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { entityAccent, ENTITY_TONE_CLASSES, type EntityTone } from "@/lib/entity-accent";
 import { cn } from "@/lib/utils";
 
@@ -17,7 +18,11 @@ export type EntityAvatarProps = {
   id?: string;
   /** Force a tone instead of deriving it from `id`. */
   tone?: EntityTone;
-  /** Image URL (e.g. an uploaded assistant icon); covers the tile. */
+  /**
+   * Image URL (e.g. an uploaded assistant icon); covers the tile. An image on
+   * another origin, which production's CSP blocks, is never requested, and one
+   * that fails to load gives way to the fallback content.
+   */
   src?: string | null;
   /** Fallback glyph instead of initials, e.g. `<Bot />`. */
   icon?: React.ReactNode;
@@ -29,6 +34,26 @@ export type EntityAvatarProps = {
   label?: string;
   className?: string;
 };
+
+// Production's CSP loads images only from this origin, data: and blob: (img-src in
+// backend/src/eneo/server/web_app.py). Anything else would be blocked and reported, and
+// a relative value resolves against the page, so a broken one is a request to the app.
+// The same policy upgrades insecure requests, so an http URL of another origin is judged,
+// and rendered, as the https URL the browser would fetch: on an https page that can be
+// this origin (the page's own host, stored with http).
+function loadableImage(src: string | null | undefined): string | null {
+  if (!src) return null;
+  try {
+    const url = new URL(src, window.location.href);
+    if (url.protocol === "data:" || url.protocol === "blob:") return src;
+    if (url.origin === window.location.origin) return src;
+    if (url.protocol !== "http:") return null;
+    url.protocol = "https:";
+    return url.origin === window.location.origin ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Up to two initials: first letters of the first two words. */
 export function entityInitials(name: string): string {
@@ -57,8 +82,14 @@ export function EntityAvatar({
   label,
   className
 }: EntityAvatarProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const loadable = loadableImage(src);
+  // A failure covers one stay at a source: leaving it forgets the failure, so the same
+  // URL is tried again when it comes back (an icon field cleared and typed again).
+  if (failedSrc !== null && failedSrc !== loadable) setFailedSrc(null);
+  const image = loadable && loadable !== failedSrc ? loadable : null;
   const toneClasses = tone ? ENTITY_TONE_CLASSES[tone] : entityAccent(id ?? name);
-  const content = src ? null : (icon ?? entityInitials(name));
+  const content = image ? null : (icon ?? entityInitials(name));
   // Initials are drawn by CSS, not written as text: axe reads hidden text as part of the visible
   // label of a control around the tile, which its name then has to repeat (WCAG 2.5.3).
   const initials = typeof content === "string" ? content : undefined;
@@ -75,8 +106,13 @@ export function EntityAvatar({
         className
       )}
     >
-      {src ? (
-        <img src={src} alt="" className="size-full object-cover" />
+      {image ? (
+        <img
+          src={image}
+          alt=""
+          className="size-full object-cover"
+          onError={() => setFailedSrc(image)}
+        />
       ) : initials ? null : (
         content
       )}

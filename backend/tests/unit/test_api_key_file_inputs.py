@@ -292,6 +292,8 @@ def test_session_service_write_repositories_follow_the_grant(granted):
         question_repo=AsyncMock(),
         user=TEST_USER.model_copy(),
         file_content_loader_factory=lambda session: loader,
+        actor_manager=Mock(),
+        space_repo=AsyncMock(),
         include_user_uploads=granted,
     )
 
@@ -401,6 +403,8 @@ def _history(user: UserInDB, session: SessionInDB) -> SessionService:
         session_repo=repo,
         question_repo=AsyncMock(),
         user=user,
+        actor_manager=Mock(),
+        space_repo=AsyncMock(),
         include_user_uploads=may_read_user_uploads(user),
     )
 

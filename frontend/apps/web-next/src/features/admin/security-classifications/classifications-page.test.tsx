@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openMenuOnRelease } from "@/test/menus";
+import { openMenuByTouch } from "@/test/menus";
 import { renderInApp } from "@/test/render";
 
 const post = vi.hoisted(() => vi.fn());
@@ -39,9 +39,9 @@ describe("SecurityClassificationsPage", () => {
     expect(screen.getByRole("button", { name: "Fler åtgärder för Klass 1 · Öppen" })).toBeTruthy();
   });
 
-  it("opens a classification's menu on release, not on press (2.5.2)", async () => {
+  it("opens a classification's menu under a finger and asks before deleting", async () => {
     renderInApp(<SecurityClassificationsPage />);
-    const menu = await openMenuOnRelease(
+    const menu = await openMenuByTouch(
       await screen.findByRole("button", { name: "Fler åtgärder för Klass 2 · Intern" })
     );
 

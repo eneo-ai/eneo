@@ -31,7 +31,7 @@ vi.mock("./security-section", () => ({ SecuritySection: () => null }));
 vi.mock("./publishing-section", () => ({ PublishingSection: () => null }));
 afterEach(cleanup);
 
-it("keeps the viewer warning after a failed model change until a retry saves it", async () => {
+it("keeps the ordinary chat warning after a failed model change until a retry saves it", async () => {
   const tools = {
     id: "tools",
     name: "Verktygsmodell",
@@ -66,7 +66,7 @@ it("keeps the viewer warning after a failed model change until a retry saves it"
     queryClient,
     route: "/spaces/space-1/assistants/lead/edit"
   });
-  const warning = /Visare kan inte ställa frågor till Samordnaren/;
+  const warning = /Samordnaren kan inte svara i vanliga chattar/;
   expect(screen.getByText(warning)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Verktygsmodell/ }));
   fireEvent.click(await screen.findByRole("option", { name: /Textmodell/ }));

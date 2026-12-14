@@ -50,8 +50,10 @@ it("preserves the responsive document metadata and fixed server placeholders", (
     "/src/assets/fonts/figtree-latin-wght-normal.woff2"
   );
   expect(
-    template.querySelector("[data-astryx-chat-following-style]")?.textContent?.replace(/\s/g, "")
-  ).toBe("[data-astryx-chat-following]{overflow-anchor:none!important;}");
+    template
+      .querySelector('style[data-astryx-scroll-anchoring="rule"]')
+      ?.textContent?.replace(/\s/g, "")
+  ).toBe('[data-astryx-scroll-anchoring="off"]{overflow-anchor:none!important;}');
   const inline = template.querySelectorAll<HTMLScriptElement | HTMLStyleElement>(
     "script:not([src]), style"
   );
