@@ -34,6 +34,7 @@ from eneo.ai_models.completion_models.completion_model import (
     McpToolReference,
     ModelKwargs,
     ResponseType,
+    StreamFinishReason,
     TokenUsage,
     ToolCallMetadata,
     function_definition_to_tool,
@@ -2122,6 +2123,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             class _StreamResult:
                 def __init__(self) -> None:
                     super().__init__()
+                    self.finish_reason: StreamFinishReason = "unknown"
                     self.has_tool_calls: bool = False
                     self.tool_calls_acc: dict[int, _AccumulatedToolCall] = {}
                     self.assistant_content: list[str] = []
@@ -2146,6 +2148,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         response_type=None if stop else ResponseType.TOKEN_USAGE,
                         text="",
                         stop=stop,
+                        finish_reason=self.finish_reason if stop else None,
                         usage=usage,
                         input_token_estimate=(
                             self.cumulative_input_tokens
@@ -2189,6 +2192,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                 provider_reported_prompt_tokens = False
                 request_completion_tokens = 0
                 provider_reported_completion_tokens = False
+                res.finish_reason = "unknown"
                 res.has_tool_calls = False
                 res.tool_calls_acc = {}
                 res.assistant_content = []
@@ -2359,6 +2363,8 @@ class TenantModelAdapter(CompletionModelAdapter):
 
                     # Handle final chunk (flush buffer but don't yield stop yet)
                     if finish_reason:
+                        if finish_reason in ("stop", "length", "content_filter"):
+                            res.finish_reason = finish_reason
                         if buffer and not inside_thinking:
                             cleaned = self._strip_thinking_content(buffer)
                             if cleaned:

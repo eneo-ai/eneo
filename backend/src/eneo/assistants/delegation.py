@@ -274,6 +274,12 @@ class AssistantDelegation:
             consultation.awaiting_tool_call_ids = []
         if chunk.response_type == ResponseType.ERROR:
             consultation.status = "failed"
+        elif (
+            chunk.stop
+            and chunk.finish_reason not in (None, "stop")
+            and consultation.status == "running"
+        ):
+            consultation.status = "incomplete"
         # Publish observed steps immediately, then the complete reply at the
         # end. Re-sending the growing reply and source snapshots per token
         # would make traffic quadratic. Reasoning never enters history.

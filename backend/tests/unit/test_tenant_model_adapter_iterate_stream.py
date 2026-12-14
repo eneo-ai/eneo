@@ -500,6 +500,22 @@ async def _collect(adapter: TenantModelAdapter, stream, **kwargs):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["stop", "length", "content_filter", None])
+async def test_last_provider_finish_reason_survives_a_usage_only_chunk(reason):
+    final_usage = SimpleNamespace(
+        choices=[],
+        usage=SimpleNamespace(prompt_tokens=30, completion_tokens=7, total_tokens=37),
+    )
+    stream = _AsyncChunkStream(
+        [_text_chunk("Only if", finish_reason=reason), final_usage]
+    )
+    chunks = await _collect(_make_completion_adapter(), stream)
+    assert chunks[-1].stop
+    assert chunks[-1].finish_reason == (reason or "unknown")
+    assert chunks[-1].usage.completion_tokens == 7
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("method_name", "phase"),
     [

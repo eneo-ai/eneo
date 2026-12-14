@@ -277,6 +277,9 @@ class AssistantConsultation:
     output_tokens: int | None = None
 
 
+StreamFinishReason = Literal["stop", "length", "content_filter", "unknown"]
+
+
 @dataclass
 class Completion:
     reasoning_token_count: Optional[int] = 0
@@ -301,6 +304,8 @@ class Completion:
     # same turn. Never persisted.
     reference_url: Optional[str] = None
     stop: bool = False
+    # The stream ending does not imply the provider finished its answer.
+    finish_reason: StreamFinishReason | None = None
     error: Optional[str] = None
     error_code: Optional[int] = None
     # Public reason for an ERROR event, e.g. ``provider_unreachable``.
