@@ -1418,13 +1418,21 @@ describe("FlowPage", () => {
     expect(state.announce).toHaveBeenCalledWith(messages.flows_chat_flow_reloaded);
   });
 
-  it("checks the revision after the prompt reads before showing a new dependency", async () => {
+  it.each(["prompt edit", "reorder"])("checks diagram revision on %s", async (change) => {
     state.preview = ok({ steps: [] });
-    const saved = [steps[0]!, makeStep(2, { input_source: "flow_input" })];
-    state.prompts = { "assistant-2": "Läs {{step_1.output.text}}." };
+    const first = steps[0]!;
+    const second = makeStep(2, { input_source: "flow_input" });
+    const current =
+      change === "reorder"
+        ? [
+            { ...second, step_order: 1 },
+            { ...first, step_order: 2 }
+          ]
+        : [first, second];
+    state.prompts = { [current[1]!.assistant_id]: "Läs {{step_1.output.text}}." };
     const check = Promise.withResolvers<Reply>();
     state.flow = check.promise;
-    renderPage(makeFlow({ steps: saved }));
+    renderPage(makeFlow({ steps: [first, second] }));
     await waitFor(() => expect(assistantReads()).toBe(2));
     fireEvent.click(screen.getByRole("button", { name: messages.flows_diagram_show }));
     const dialog = within(await screen.findByRole("dialog"));
@@ -1434,7 +1442,8 @@ describe("FlowPage", () => {
     expect(dialog.queryByText(messages.flows_diagram_description)).toBeNull();
     expect(dialog.queryByRole("heading", { name: /revision 4/ })).toBeNull();
 
-    await act(async () => check.resolve(ok(makeFlow({ steps: saved, draft_revision: 5 }))));
+    expect(dialog.queryByText(messages.flows_diagram_unavailable)).toBeNull();
+    await act(async () => check.resolve(ok(makeFlow({ steps: current, draft_revision: 5 }))));
     const diagram = await dialog.findByText(messages.flows_diagram_description);
     expect(diagram.getAttribute("data-links")).toContain("s1-s2");
     expect(dialog.getByRole("heading", { name: /revision 5/ })).toBeTruthy();

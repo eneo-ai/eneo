@@ -131,8 +131,9 @@ export function FlowDiagramButton(props: Props) {
   const failure = !proposal && props.failure;
   const ready = open && !loading && !failure;
   const candidate = ready ? (proposal ? props.sketch : props.read()) : null;
-  const key = candidate ? JSON.stringify(candidate) : null;
-  const saved = !proposal && candidate ? props.verify : undefined;
+  // A reorder can also make a newer prompt invalid against the old step order.
+  const key = ready ? JSON.stringify(candidate) : null;
+  const saved = !proposal && ready ? props.verify : undefined;
   const check = useDiagramCheck(key, saved);
   const revision = check.data?.draft_revision;
   const failed =
