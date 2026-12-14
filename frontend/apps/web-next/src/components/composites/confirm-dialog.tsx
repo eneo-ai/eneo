@@ -61,8 +61,8 @@ export function ConfirmDialogControlled({
         if (next || !pending) onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
-        <AlertDialogHeader>
+      <AlertDialogContent className="scroll-py-6">
+        <AlertDialogHeader className="wrap-anywhere">
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
             {description}

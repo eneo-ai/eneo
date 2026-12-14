@@ -126,7 +126,7 @@ export function SpecialistsSection({
       ))}
       {notice && (
         <SettingsRow>
-          <Banner status="warning" title={notice} />
+          <Banner className="wrap-anywhere" status="warning" title={notice} />
         </SettingsRow>
       )}
       {editable && (

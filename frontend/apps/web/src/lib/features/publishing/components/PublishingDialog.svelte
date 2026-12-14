@@ -117,10 +117,10 @@
 
   <Dialog.Content class={dialogLayout.content()} closeLabel={m.close()}>
     <Dialog.Header class={dialogLayout.header}>
-      <Dialog.Title>{strings.action} {resource.name}</Dialog.Title>
+      <Dialog.Title class="wrap-anywhere">{strings.action} {resource.name}</Dialog.Title>
     </Dialog.Header>
     <div class={dialogLayout.body}>
-      <Dialog.Description>
+      <Dialog.Description class="wrap-anywhere">
         {strings.description}
         {#each notices as notice (notice)}
           <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"

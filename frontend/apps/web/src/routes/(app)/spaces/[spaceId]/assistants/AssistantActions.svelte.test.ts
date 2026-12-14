@@ -98,6 +98,8 @@ it.each([
   { action: m.delete(), role: "alertdialog" as const }
 ])("keeps $action reachable with a long list on a phone", async ({ action, role }) => {
   const names = Array.from({ length: 15 }, (_, i) => `Samordnare för verksamhetsområde ${i + 1}`);
+  const longName = "Informationssäkerhetskoordinatorn_för_kommunens_fastighetsbolag";
+  names.push(longName);
   const before = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(320, 568);
   try {
@@ -106,7 +108,9 @@ it.each([
     await page.getByRole("button", { name: m.actions() }).click();
     await page.getByRole("menuitem", { name: action }).click();
     const dialog = page.getByRole(role);
-    await expect.element(dialog).toHaveAccessibleDescription(expect.stringContaining(names[14]));
+    await expect.element(dialog).toHaveAccessibleDescription(expect.stringContaining(longName));
+    const warning = dialog.getByText(longName, { exact: false }).first().element();
+    expect(warning.scrollWidth).toBeLessThanOrEqual(warning.clientWidth);
     const confirm = dialog.getByRole("button", { name: action, exact: true }).element();
     await expect
       .poll(() => {

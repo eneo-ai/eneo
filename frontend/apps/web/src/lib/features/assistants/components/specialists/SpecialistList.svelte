@@ -104,7 +104,7 @@
 </script>
 
 {#if notice}
-  <p role="status" class="text-warning-stronger mb-2 text-sm">{notice}</p>
+  <p role="status" class="text-warning-stronger mb-2 text-sm wrap-anywhere">{notice}</p>
 {/if}
 
 <ul bind:this={list} class="flex flex-col" aria-label={m.specialists()}>

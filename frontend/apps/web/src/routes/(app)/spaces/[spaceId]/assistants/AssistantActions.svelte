@@ -112,7 +112,7 @@
   errorContext={m.could_not_delete_assistant()}
   onConfirm={deleteAssistant}
 >
-  <AlertDialog.Description>
+  <AlertDialog.Description class="wrap-anywhere">
     {m.confirm_delete_assistant({ name: assistant.name })}
     {#each deleteNotices as notice (notice)}
       <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
