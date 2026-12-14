@@ -2933,7 +2933,7 @@
   "flows_step_reads": "Reads",
   "flows_step_takes": "Takes",
   "flows_step_takes_required": "{type}, required",
-  "flows_step_takes_uploads": "{type} and uploaded {format, select, audio {audio files} document {documents} other {files}}{required, select, yes {, required} other {}}",
+  "flows_step_takes_uploads": "{type} and {format, select, audio {audio} document {documents} other {files}} ({required, select, yes {at least one file required} other {optional upload}})",
   "flows_step_produces": "Produces",
   "flows_step_deliverable": "Deliverable",
   "flows_step_sends": "Sends",
@@ -4871,5 +4871,6 @@
   "flows_sketch_review": "Human review",
   "flows_chat_sketch_unavailable": "This sketch couldn’t be displayed. Ask the assistant to simplify the proposal.",
   "tool_flows_sketch_flow": "Sketching a flow",
-  "tool_flows_sketch_flow_done": "Showed a flow sketch"
+  "tool_flows_sketch_flow_done": "Showed a flow sketch",
+  "flows_change_card_automatic": "Automatic changes (new step numbers)"
 }

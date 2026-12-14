@@ -2933,7 +2933,7 @@
   "flows_step_reads": "Läser",
   "flows_step_takes": "Tar emot",
   "flows_step_takes_required": "{type}, krävs",
-  "flows_step_takes_uploads": "{type} och uppladdade {format, select, audio {ljudfiler} document {dokument} other {filer}}{required, select, yes {, krävs} other {}}",
+  "flows_step_takes_uploads": "{type} och {format, select, audio {ljud} document {dokument} other {filer}} ({required, select, yes {minst en fil krävs} other {valfri uppladdning}})",
   "flows_step_produces": "Ger",
   "flows_step_deliverable": "Leverans",
   "flows_step_sends": "Skickar",
@@ -4871,5 +4871,6 @@
   "flows_sketch_review": "Granskas av en person",
   "flows_chat_sketch_unavailable": "Det gick inte att visa skissen. Be assistenten förenkla förslaget.",
   "tool_flows_sketch_flow": "Skissar ett flöde",
-  "tool_flows_sketch_flow_done": "Visade en flödesskiss"
+  "tool_flows_sketch_flow_done": "Visade en flödesskiss",
+  "flows_change_card_automatic": "Automatiska ändringar (nya stegnummer)"
 }

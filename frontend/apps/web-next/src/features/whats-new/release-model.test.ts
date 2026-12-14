@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Release } from "@eneo/whats-new";
+import { releases, visibleEntries, type Release } from "@eneo/whats-new";
+import { hasPermission, type Permission } from "@/lib/auth/permissions";
 import {
   areasPresent,
   filterEntries,
@@ -33,6 +34,28 @@ const release: Release = {
 };
 
 describe("What's new release behavior", () => {
+  it("offers the flow editor news to current and legacy managers only", () => {
+    const editorNews = [
+      "flow-chat-structured-results",
+      "flow-chat-diagrams",
+      "flow-chat-saved-changes",
+      "flow-chat-step-models",
+      "flow-chat-confirmed-mode",
+      "flow-chat-phone-workspace",
+      "flow-chat-tablet-answer",
+      "flow-duplicate-read-preview"
+    ];
+    const visible = (...permissions: Permission[]) => {
+      const can = hasPermission({ roles: [{ permissions }] });
+      return releases.flatMap((item) => visibleEntries(item, can).map((entry) => entry.id));
+    };
+    const reader = visible("flows_view", "flows_run", "flows_trace", "admin");
+    expect(reader.filter((id) => editorNews.includes(id))).toEqual([]);
+    expect(reader).toContain("chat-token-estimate-files");
+    expect(visible("flows_manage")).toEqual(expect.arrayContaining(editorNews));
+    expect(visible("flows")).toEqual(expect.arrayContaining(editorNews));
+  });
+
   it("keeps announcement and read markers separate", () => {
     expect(pendingAnnouncement(true, release, null)).toBe(release);
     expect(pendingAnnouncement(true, release, "2.2.0")).toBeNull();

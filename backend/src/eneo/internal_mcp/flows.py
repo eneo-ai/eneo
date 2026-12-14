@@ -291,7 +291,7 @@ class _DraftReceipt:
     revision: int
     value: dict[str, Any]
     reported: dict[UUID, set[str]] = field(default_factory=dict)
-    order_reported: bool = False
+    order_change: tuple[int | None, int | None] | None = None
     comparison_incomplete: bool = False
     cards: list[dict[str, Any]] = field(default_factory=list)
 
@@ -659,7 +659,7 @@ def _draft_result(
             after.prompts,
             sorted(_step_fields()),
             receipt.reported,
-            order_reported=receipt.order_reported,
+            order_reported=receipt.order_change is not None,
         )
         if additional:
             preview["also_changed"] = additional[:MAX_CHANGED_FIELDS]
@@ -670,6 +670,10 @@ def _draft_result(
     serialized = _serialized(receipt.value | preview)
     if "also_changed" in preview and len(serialized) > _page_size():
         serialized = _serialized(receipt.value | {"changes_complete": False})
+    if receipt.order_change is not None:
+        previous, current = receipt.order_change
+        if previous != current:
+            preview["order_change"] = {"before": previous, "after": current}
     if receipt.cards:
         preview["changes"] = receipt.cards
     if len(serialized) > _page_size():
@@ -2030,7 +2034,7 @@ async def add_step(
                     for step_id, changes in change.step_edits
                 ],
             ),
-            order_reported=True,
+            order_change=(None, added.step_order),
         )
 
     return await _call(ctx, operation, changes_draft=True)
@@ -2224,13 +2228,17 @@ async def move_step(
         from eneo.flows.application.flow_authoring_operations import get_flow
 
         flow = await get_flow(chat.flow_id, request, container)
-        ids = [step.id for step in flow.steps]
-        if step_id not in ids:
-            raise NotFoundException("Step not found.")
-        ids.remove(step_id)
+        previous = _saved_step(flow, step_id).step_order
+        ids = [step.id for step in flow.steps if step.id != step_id]
         ids.insert(_index_at(position, len(ids) + 1), step_id)
         return await _save_order(
-            container, chat, request, expected_revision, ids, target=step_id
+            container,
+            chat,
+            request,
+            expected_revision,
+            ids,
+            target=step_id,
+            previous=previous,
         )
 
     return await _call(ctx, operation, changes_draft=True)
@@ -2248,12 +2256,16 @@ async def remove_step(
         from eneo.flows.application.flow_authoring_operations import get_flow
 
         flow = await get_flow(chat.flow_id, request, container)
-        ids = [step.id for step in flow.steps]
-        if step_id not in ids:
-            raise NotFoundException("Step not found.")
-        ids.remove(step_id)
+        previous = _saved_step(flow, step_id).step_order
+        ids = [step.id for step in flow.steps if step.id != step_id]
         return await _save_order(
-            container, chat, request, expected_revision, ids, target=step_id
+            container,
+            chat,
+            request,
+            expected_revision,
+            ids,
+            target=step_id,
+            previous=previous,
         )
 
     return await _call(ctx, operation, changes_draft=True)
@@ -2266,7 +2278,7 @@ def _index_at(position: int, places: int) -> int:
 
 
 async def _save_order(
-    container, chat, request, expected_revision, ids, *, target: UUID
+    container, chat, request, expected_revision, ids, *, target: UUID, previous: int
 ) -> _DraftReceipt:
     from eneo.flows.api.flow_models import FlowEditorUpdateRequest
     from eneo.flows.application.flow_authoring_operations import apply_editor_update
@@ -2291,6 +2303,7 @@ async def _save_order(
             for step in updated.steps
         ],
     }
+    current = _saved_step(updated, target).step_order if target in ids else None
     if _receipt_size(receipt) > _page_size():
         receipt = {
             "saved": True,
@@ -2299,12 +2312,15 @@ async def _save_order(
             "changes_complete": False,
             "in_full": "read_flow gives the saved order.",
         }
-        if target in ids:
-            receipt["step_order"] = _saved_step(updated, target).step_order
+        if current is not None:
+            receipt["step_order"] = current
         else:
             receipt["removed"] = True
     return _DraftReceipt(
-        expected_revision, updated.draft_revision, receipt, order_reported=True
+        expected_revision,
+        updated.draft_revision,
+        receipt,
+        order_change=(previous, current),
     )
 
 

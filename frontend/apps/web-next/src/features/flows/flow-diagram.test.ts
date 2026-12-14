@@ -137,6 +137,21 @@ describe("flowDiagram", () => {
     ]);
   });
 
+  it("uses the bound upload and named step instead of also adding the implicit predecessor", () => {
+    const graph = completeDiagram([
+      makeStep(1),
+      makeStep(2),
+      makeStep(3, {
+        input_config: { runtime_input: { enabled: true, required: true } },
+        input_bindings: { question: "{{step_input.text}} {{step_1.output.text}}" }
+      })
+    ]);
+    expect(graph.edges.filter((edge) => edge.target === "s3")).toEqual([
+      { source: "s1", target: "s3" },
+      { source: "material", target: "s3" }
+    ]);
+  });
+
   it("shows only positive resource counts for the model step's own assistant", () => {
     const shared = "private-shared-assistant";
     const empty = "private-empty-assistant";
@@ -274,12 +289,15 @@ describe("flowDiagram", () => {
     expect(diagram([first, second], prompts)).toBeNull();
   });
 
-  it("keeps a step named like the system date as a dependency", () => {
+  it("reads the system date even when a step is named datum, preserving explicit step reads", () => {
     const steps = [makeStep(1, { user_description: "datum" }), makeStep(2), makeStep(3)];
-    expect(diagram(steps, { 3: "{{datum}}" })?.edges).toContainEqual({
-      source: "s1",
-      target: "s3"
-    });
+    const incoming = (prompt: string) =>
+      diagram(steps, { 3: prompt })?.edges.filter((edge) => edge.target === "s3");
+    expect(incoming("{{datum}}")).toEqual([{ source: "s2", target: "s3" }]);
+    expect(incoming("{{step_1.output.text}}")).toEqual([
+      { source: "s1", target: "s3" },
+      { source: "s2", target: "s3" }
+    ]);
   });
 
   it("only attributes declared prompt fields to the submitted material", () => {

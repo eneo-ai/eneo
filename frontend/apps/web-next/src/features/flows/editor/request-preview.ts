@@ -64,8 +64,8 @@ const STEP_INPUT_KEYS: Record<string, "scalar" | "sequence"> = {
 };
 
 /**
- * What one reference of the step at `stepOrder` reads, judged as publish
- * judges it: the core's `_analyze_expression` (a step by name, a runtime
+ * What one reference of the step at `stepOrder` reads. Except for the system
+ * date, follow the core's `_analyze_expression` (a step by name, a runtime
  * variable, a step by `step_<n>`, a form field by its bare name, in that
  * order) and `_template_read_problem` (a path the value does not have, a step
  * without a result yet). `stepOrder` is where the text is read: the steps
@@ -81,6 +81,9 @@ export function readMeaning(
   const head = (dot < 0 ? token : token.slice(0, dot)).trim();
   const tail = dot < 0 ? "" : token.slice(dot + 1).trim();
   const other: ReadMeaning = { kind: "other", token };
+  // FlowVariableResolver sets the date before adding step names and never overwrites it.
+  if (head === "datum") return tail ? other : { kind: "date" };
+
   const steps = [...flow.steps].sort((a, b) => a.step_order - b.step_order);
   const fieldLabel = (name: string) =>
     formFieldsOf(flow).find((field) => field.name === name)?.label;
@@ -99,8 +102,6 @@ export function readMeaning(
     );
 
   switch (head) {
-    case "datum":
-      return tail ? other : { kind: "date" };
     case "transkribering":
       return tail ? other : { kind: "transcription" };
     case "indata_text":
