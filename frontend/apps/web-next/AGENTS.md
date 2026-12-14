@@ -495,8 +495,9 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
 - Unsaved changes and their Save on a page: `PageSaveBar`
   (`src/components/composites/page-save-bar.tsx`). It sticks to the bottom of
   `main#main-content` across the panel's whole width, with its content in the
-  shared column; don't build a sticky footer or a floating card in the page's
-  own column. A submit button in it names its form (`form`), because the bar
+  shared column (a page capped narrower passes its cap as `className`, so
+  Save ends where its content does); don't build a sticky footer or a
+  floating card in the page's own column. A submit button in it names its form (`form`), because the bar
   renders outside the form.
 
 ## Tables

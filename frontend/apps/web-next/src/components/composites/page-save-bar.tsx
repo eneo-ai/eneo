@@ -18,8 +18,9 @@ const ROW = "flex flex-wrap items-center justify-between gap-3";
  * panel's whole width, as the panel's last child (a portal), so it reads as
  * the page's own edge and not as a strip as wide as the form. Its content
  * keeps to the pages' shared column (the frames' inset and `PAGE_COLUMN`),
- * on the same left edge as the page. It sits above the home indicator and
- * the panel scrolls clear of it.
+ * on the same left edge as the page; a page that caps itself narrower passes
+ * its cap, so the buttons end where its content does. It sits above the home
+ * indicator and the panel scrolls clear of it.
  *
  * It leaves the place it is rendered in: a submit button in it names its
  * form (`form`), and a page keeps its focused controls clear of it with a
@@ -32,10 +33,13 @@ const ROW = "flex flex-wrap items-center justify-between gap-3";
  */
 export function PageSaveBar({
   label,
+  className,
   children
 }: {
   /** Names the bar as a region, for a bar that comes and goes with the changes. */
   label?: string;
+  /** The page's own cap (`max-w-4xl`), where it is narrower than the shared column. */
+  className?: string;
   children: ReactNode;
 }) {
   const panel = usePagePanel();
@@ -58,7 +62,9 @@ export function PageSaveBar({
       {...region}
       className="bg-background wide:px-6 sticky bottom-0 z-20 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] shadow-lg [@media(height<31.25rem)]:static"
     >
-      <div className={cn(PAGE_COLUMN, ROW)}>{children}</div>
+      <div className={PAGE_COLUMN}>
+        <div className={cn(ROW, className)}>{children}</div>
+      </div>
     </div>,
     panel
   );
