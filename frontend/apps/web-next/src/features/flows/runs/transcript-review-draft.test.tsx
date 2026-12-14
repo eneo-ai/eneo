@@ -196,6 +196,51 @@ describe("The review's transcript draft", () => {
     );
   });
 
+  it("asks again when a transcript correction arrives during the checkpoint save", async () => {
+    answer();
+    const edit = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+    const text = "Välkomna! Tack.";
+    state.routes[edit] = () => ({
+      body: makeCheckpoint({
+        step_id: target.stepId,
+        step_order: target.stepOrder,
+        revision: 2,
+        state: "edited",
+        current_payload_json: { text }
+      })
+    });
+    const gate = Promise.withResolvers<void>();
+    const patch = state.stub.client.PATCH;
+    vi.spyOn(state.stub.client, "PATCH").mockImplementation((path, init) => {
+      const response = patch(path, init);
+      return `PATCH ${path}` === edit ? gate.promise.then(() => response) : response;
+    });
+    const { panel, lines } = await renderReview();
+    fireEvent.change(within(panel).getByLabelText(/^Stegets text/), { target: { value: text } });
+    fireEvent.click(
+      within(panel).getByRole("button", { name: messages.flow_runs_review_approve_changed })
+    );
+    await waitFor(() => expect(calls(edit)).toHaveLength(1));
+
+    correctLine(lines, "Tackar.");
+    await within(panel).findByText(messages.flow_transcript_draft_saving);
+    await act(async () => gate.resolve());
+    expect(calls(APPROVE)).toHaveLength(0);
+
+    // The checkpoint save stands. A fresh approval flushes the new line first.
+    const approve = await within(panel).findByRole("button", {
+      name: messages.flow_runs_review_approve
+    });
+    fireEvent.click(approve);
+    await waitFor(() => expect(calls(APPROVE)).toHaveLength(1));
+    expect(calls(edit)).toHaveLength(1);
+    expect(calls(EDIT)).toHaveLength(1);
+    expect(calls(APPROVE)[0]!.init.body).toEqual({ expected_checkpoint_revision: 2 });
+    expect(state.stub.calls.indexOf(calls(EDIT)[0]!)).toBeLessThan(
+      state.stub.calls.indexOf(calls(APPROVE)[0]!)
+    );
+  });
+
   it("keeps an unsaved transcript correction available through a separate review conflict", async () => {
     answer({ failSaves: 1 });
     const { panel, lines, rerender, review } = await renderReview();

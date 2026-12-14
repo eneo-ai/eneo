@@ -1452,6 +1452,7 @@ function ConversationView({
   const preservedDraft = lastQuestion?.cardAnswer
     ? currentAnswer === lastQuestion.cardAnswer.draft
     : lastQuestion && input.trim() === lastQuestion.text;
+  const answerTooLong = failure?.context && retryInCard && retryInCard === lastQuestion;
   const errorNotice =
     failure && !waitingToSend ? (
       <ChatSystemMessage icon={<CircleAlert aria-hidden="true" className="text-ax-error size-4" />}>
@@ -1490,7 +1491,11 @@ function ConversationView({
           )}
           {failure.context && preservedDraft && (
             <span className="text-ax-text-secondary text-sm">
-              {t("chat_context_draft_preserved")}
+              {t(
+                lastQuestion?.cardAnswer
+                  ? "chat_context_answer_preserved"
+                  : "chat_context_draft_preserved"
+              )}
             </span>
           )}
           {failure.details.length > 0 && (
@@ -1709,7 +1714,15 @@ function ConversationView({
                     retryInCard
                       ? {
                           text: retryInCard.text,
-                          hint: retryInAsk(retryInCard) ? t("flows_chat_retry_ask") : undefined,
+                          hint: answerTooLong
+                            ? t(
+                                retryInAsk(retryInCard)
+                                  ? "flows_chat_retry_shorten_ask"
+                                  : "chat_context_shorten_answer"
+                              )
+                            : retryInAsk(retryInCard)
+                              ? t("flows_chat_retry_ask")
+                              : undefined,
                           send: () => sendQuestion(retryInCard.text, retryInCard)
                         }
                       : undefined

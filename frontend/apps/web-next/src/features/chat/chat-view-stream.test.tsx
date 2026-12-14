@@ -724,7 +724,8 @@ describe("ChatView with a question to answer", () => {
     fireEvent.change(answer(), { target: { value: note } });
     fireEvent.keyDown(answer(), { key: "Enter" });
     await rejectAfterSession();
-    expect(screen.getByText(/Ditt utkast har bevarats/)).toBeTruthy();
+    expect(screen.getByText(/Ditt svar finns kvar/)).toBeTruthy();
+    expect(screen.getByText(/Prova att korta det/)).toBeTruthy();
 
     const log = within(screen.getByRole("log", { name: "Konversation" }));
     expect(log.getByText("Vem ska läsa PM:et?")).toBeTruthy();
@@ -735,7 +736,7 @@ describe("ChatView with a question to answer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Rensa val" }));
     fireEvent.change(answer(), { target: { value: "" } });
-    expect(screen.queryByText(/Ditt utkast har bevarats/)).toBeNull();
+    expect(screen.queryByText(/Ditt svar finns kvar/)).toBeNull();
 
     // Restoring the original answer still retries in Ask. An edit is a new send.
     fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
@@ -2157,7 +2158,9 @@ describe("flow message editing across mode changes", () => {
     fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
     await rejectAfterSession();
     expect(screen.queryByText(/Ditt utkast har bevarats/)).toBeNull();
-    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByText(/Ditt svar finns kvar/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+    expect(log.queryByRole("button", { name: "Försök igen" })).toBeNull();
     expect(spies.sent[3]?.body).toMatchObject({ flow_draft_editing_allowed: false });
   });
 
@@ -2191,9 +2194,11 @@ describe("flow message editing across mode changes", () => {
     expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
     expect(screen.getByDisplayValue(note)).toBe(answer());
     expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+    expect(screen.getByText(/Ett ändrat svar skickas i läget Redigera/)).toBeTruthy();
 
     spies.mode = "answer";
     fireEvent.change(answer(), { target: { value: "Kort" } });
+    expect(screen.queryByText(/Ett ändrat svar skickas i läget Redigera/)).toBeNull();
     fireEvent.keyDown(answer(), { key: "Enter" });
     await screen.findByText("Gränsen är 700 000 kr.");
     const original = {

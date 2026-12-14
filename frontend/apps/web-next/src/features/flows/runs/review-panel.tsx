@@ -555,15 +555,23 @@ function ReviewEditor({
   const decision = useMutation({
     mutationFn: async ({
       action,
-      displayed
+      displayed,
+      transcript
     }: {
       action: ReviewAction;
       displayed: WorkingReview;
+      transcript: TranscriptDraftHandle | null;
     }) => {
-      const current = () => reviewable.current;
+      // Recheck the transcript after both the flush and the checkpoint save.
+      // A new correction can already be queued or even saved by then.
+      const current = () => {
+        if (transcriptDraft.current !== transcript || (transcript && !transcript.isSaved())) {
+          return null;
+        }
+        return reviewable.current;
+      };
       if (action.kind === "approve" || action.kind === "approveOnly") {
-        if (current() !== displayed) return null;
-        const transcript = transcriptDraft.current;
+        if (reviewable.current !== displayed || transcriptDraft.current !== transcript) return null;
         if (transcript && !(await transcript.flush())) {
           holdApproval();
           return;
@@ -616,7 +624,7 @@ function ReviewEditor({
       holdApproval();
       return;
     }
-    decision.mutate({ action, displayed: working });
+    decision.mutate({ action, displayed: working, transcript: transcriptDraft.current });
   }
   const editorStatus =
     problem && !problem.field ? ({ type: "error", message: problem.message } as const) : undefined;
