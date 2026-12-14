@@ -496,8 +496,8 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
   (`src/components/composites/page-save-bar.tsx`). It sticks to the bottom of
   `main#main-content` across the panel's whole width, with its content in the
   shared column; don't build a sticky footer or a floating card in the page's
-  own column. In a dialog pass `inPlace`. A submit button in it names its
-  form (`form`), because the bar renders outside the form.
+  own column. A submit button in it names its form (`form`), because the bar
+  renders outside the form.
 
 ## Tables
 

@@ -27,22 +27,20 @@ const ROW = "flex flex-wrap items-center justify-between gap-3";
  * phone held sideways leaves about 300 px) it does not stick: it would cover
  * the field that has the focus, and a fifth of the screen is its own.
  *
- * `inPlace` keeps it where it is rendered, as wide as what is around it: in
- * a dialog, which scrolls on its own. So does a render without the app shell.
+ * Without the app shell (a unit test) it stays where it is rendered, as wide
+ * as what is around it.
  */
 export function PageSaveBar({
   label,
-  inPlace = false,
   children
 }: {
   /** Names the bar as a region, for a bar that comes and goes with the changes. */
   label?: string;
-  inPlace?: boolean;
   children: ReactNode;
 }) {
   const panel = usePagePanel();
   const region = label ? { role: "region", "aria-label": label } : {};
-  if (inPlace || !panel) {
+  if (!panel) {
     return (
       <div
         {...region}
