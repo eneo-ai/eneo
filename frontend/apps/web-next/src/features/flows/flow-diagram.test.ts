@@ -137,6 +137,40 @@ describe("flowDiagram", () => {
     ]);
   });
 
+  it("reads a saved source ref as a decimal step number or an exact name, never a prompt", () => {
+    const first = makeStep(1, { user_description: "datum" });
+    const second = makeStep(2, { user_description: "step_1" });
+    const compose = (stepRef: string) =>
+      makeStep(3, {
+        output_mode: "compose_text",
+        input_bindings: { source_refs: [{ step_ref: stepRef, output: "text" }] }
+      });
+    for (const ref of ["step_01", "step_1", " step_０١ ", "step_𝟙", "datum"]) {
+      const graph = diagram([first, second, compose(ref)]);
+      expect(
+        graph?.edges.filter((edge) => edge.target === "s3"),
+        ref
+      ).toEqual([{ source: "s1", target: "s3" }]);
+    }
+    for (const ref of [
+      "step_0",
+      "step_03",
+      "step_04",
+      "step_1_deleted",
+      "step_1.output.text",
+      "step_¹",
+      "step_ 1",
+      "step_1x",
+      "step_" + "0".repeat(4300) + "1",
+      "flow_input",
+      "föregående_steg",
+      "unknown"
+    ]) {
+      expect(diagram([first, second, compose(ref)]), ref).toBeNull();
+    }
+    expect(diagram([makeStep(1), makeStep(2)], { 2: "{{step_01.output.text}}" })).toBeNull();
+  });
+
   it("uses the bound upload and named step instead of also adding the implicit predecessor", () => {
     const graph = completeDiagram([
       makeStep(1),

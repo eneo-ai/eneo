@@ -7,7 +7,12 @@
  * The prompt lives on the step assistant, so the caller passes it in.
  */
 import type { TextPlace } from "./editor/request-preview";
-import { readRuntimeInput, readTextProcessingMode, sendsRunResult } from "./editor/step-configs";
+import {
+  readRuntimeInput,
+  readTextProcessingMode,
+  sendsRunResult,
+  sourceRefStepOrder
+} from "./editor/step-configs";
 import type { FlowPublic, FlowStep, FlowStepSlot } from "./flows-api";
 
 /** One source a step reads. */
@@ -149,7 +154,7 @@ function bindingsOf(step: FlowStep): { question: string; refs: string[] } {
   const question = typeof bindings.question === "string" ? bindings.question : "";
   const refs = Array.isArray(bindings.source_refs)
     ? bindings.source_refs.flatMap((ref) =>
-        isRecord(ref) && typeof ref.step_ref === "string" ? [ref.step_ref] : []
+        isRecord(ref) && typeof ref.step_ref === "string" ? [ref.step_ref.trim()] : []
       )
     : [];
   return { question, refs };
@@ -357,7 +362,16 @@ function readFacts(
   const { question, refs } = bindingsOf(step);
   if (question.trim() || refs.length > 0) {
     tokensOf(question).forEach(readToken);
-    refs.forEach(readToken);
+    // Source refs select a result directly. Only the question interpolates a template.
+    for (const stepRef of refs) {
+      const order = sourceRefStepOrder({ stepRef }, earlier);
+      if (order !== null && order > 0 && order < step.step_order) facts.named.add(order);
+      else {
+        facts.unresolved = true;
+        const removed = DELETED_STEP_ALIAS.exec(stepRef);
+        if (removed) facts.deleted.add(Number(removed[1]));
+      }
+    }
     return facts;
   }
   // Without a binding the runner combines uploads with the configured source.

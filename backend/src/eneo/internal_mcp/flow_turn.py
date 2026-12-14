@@ -48,8 +48,10 @@ class FlowTurn:
         if self._intent == "open":
             self._intent = "proposing"
 
-    def round_refusal(self, tool: str, *, reading_run: bool) -> str | None:
-        """Check conflicts before the round is narrowed by approval or limits."""
+    def refusal(
+        self, tool: str, arguments: dict[str, Any], *, reading_run: bool = False
+    ) -> str | None:
+        """Check round conflicts and earlier reads before approval and at dispatch."""
         if reading_run and tool in EDIT_MODE_TOOLS:
             return "Read the run before editing the draft in a separate round."
         if tool == "sketch_flow":
@@ -63,12 +65,10 @@ class FlowTurn:
             "read_"
         ):
             return "This message is for a sketch only. Wait for a new request to act."
-        return None
+        return self._draft_refusal(tool, arguments)
 
     def begin_call(self, tool: str, arguments: dict[str, Any]) -> str | None:
-        refusal = self.round_refusal(tool, reading_run=False) or self.refusal(
-            tool, arguments
-        )
+        refusal = self.refusal(tool, arguments)
         if refusal:
             return refusal
         if tool == "sketch_flow":
@@ -132,7 +132,7 @@ class FlowTurn:
         elif next_offset is None and "next_offset" in facts:
             self._revisions[run] = revision
 
-    def refusal(self, tool: str, arguments: dict[str, Any]) -> str | None:
+    def _draft_refusal(self, tool: str, arguments: dict[str, Any]) -> str | None:
         if tool not in EDIT_MODE_TOOLS:
             return None
         if self._missing_step:
