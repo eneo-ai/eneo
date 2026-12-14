@@ -309,6 +309,28 @@ async def prepare_text_processing_call(
     return PreparedAssistantStep(prepared=prepared, deps=base.deps), estimate
 
 
+def _preferred_section_end(text: str, start: int, end: int, last_content: int) -> int:
+    """Prefer a line or word boundary without leaving a blank final request."""
+    if end == len(text):
+        return end
+    # Keep one visible character with the trailing whitespace. The manifest
+    # must reproduce the input exactly, so trimming that suffix is not safe.
+    limit = end
+    if start < last_content < end and text[start:last_content].strip():
+        limit = last_content
+    # Keep the original midpoint. Moving it left can introduce an extra call
+    # when a later word boundary already leaves a readable final section.
+    newline = text.rfind("\n", start + (end - start) // 2, limit)
+    if newline >= 0:
+        split = newline + 1
+    else:
+        split = next(
+            (i + 1 for i in range(limit - 1, start - 1, -1) if text[i].isspace()),
+            limit,
+        )
+    return split if split == limit or text[start:split].strip() else limit
+
+
 async def prepare_text_sections(
     *,
     step: RuntimeStep,
@@ -446,6 +468,9 @@ async def prepare_text_sections(
     estimates: list[int] = []
     start = 0
     chars_per_token: float | None = None
+    last_content = next(
+        (i for i in range(len(text) - 1, -1, -1) if not text[i].isspace()), -1
+    )
     while start < len(text):
         section_index = len(sections) + 1
         if bound_output and sections:
@@ -467,24 +492,16 @@ async def prepare_text_sections(
             await measure(start, start + 1, raise_window=True)
             raise RuntimeError("Section preflight did not produce a fitting package.")
         end, best, chars_per_token = found
-        if end < len(text):
-            newline_index = text.rfind("\n", start + (end - start) // 2, end)
-            whitespace_end = (
-                newline_index + 1
-                if newline_index >= 0
-                else next(
-                    (
-                        index + 1
-                        for index in range(end - 1, start - 1, -1)
-                        if text[index].isspace()
-                    ),
-                    end,
-                )
-            )
-            if whitespace_end != end and text[start:whitespace_end].strip():
-                snapped = await measure(start, whitespace_end)
-                if snapped is not None:
-                    end, best = whitespace_end, snapped
+        preferred = _preferred_section_end(text, start, end, last_content)
+        if preferred != end:
+            snapped = await measure(start, preferred)
+            if snapped is None and preferred < last_content < end:
+                # The raw fit strands only whitespace and a shorter line
+                # need not fit. Try the latest cut that leaves readable text.
+                preferred = last_content
+                snapped = await measure(start, preferred)
+            if snapped is not None:
+                end, best = preferred, snapped
         call, estimate = best.call, best.estimate
         prepared_completion = call.prepared.completion_call
         assert prepared_completion is not None
