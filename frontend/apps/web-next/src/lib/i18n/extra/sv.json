@@ -4884,8 +4884,15 @@
   "flow_runs_review_approval_unconfirmed": "Din ändring är sparad. Det gick inte att bekräfta godkännandet. Försök igen.",
   "flows_sketch_material_source": "det du skickar in",
   "flow_runs_review_check_again": "Kontrollera den aktuella versionen innan du godkänner.",
-  "flow_runs_review_copy_only": "Din osparade text för steg {order}",
+  "flow_runs_review_copy_only": "Din kopia av texten för steg {order}",
   "flow_runs_review_copy_only_hint": "Kopiera texten innan du lämnar sidan om du vill behålla den.",
-  "flow_runs_review_local_copy": "Din ändring",
-  "flow_runs_review_version_changed": "Texten du granskade visas nedan. Läs in den nya versionen och kontrollera den innan du bestämmer dig."
+  "flow_runs_review_local_copy": "Din ändring för steg {order}",
+  "flow_runs_review_version_changed": "Texten du granskade visas nedan. Läs in den nya versionen och kontrollera den innan du bestämmer dig.",
+  "flow_runs_review_copies": "Dina kopior ({count})",
+  "flow_runs_review_copy_select": "Välj steg att kopiera från",
+  "flow_runs_review_copy_step": "Kopiera texten för steg {order}",
+  "flow_runs_review_reject_unsaved": "Körningen avbryts. Bara skälet sparas i loggen. Du kan kopiera din rättning här tills du lämnar sidan.",
+  "flow_runs_review_approve_step": "Godkänn steg {order} och fortsätt",
+  "flow_runs_review_save_approve_step": "Spara, godkänn steg {order} och fortsätt",
+  "flow_runs_review_copy_version": "{step}, kopia {version}"
 }

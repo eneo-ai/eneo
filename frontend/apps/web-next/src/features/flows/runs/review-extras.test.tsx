@@ -33,7 +33,13 @@ const NOW = Date.parse("2026-10-22T08:00:00Z");
 
 function renderPanel(checkpoint: ReviewCheckpoint) {
   return renderInApp(
-    <ReviewPanel checkpoint={checkpoint} mayReview now={NOW} onStale={() => undefined} />
+    <ReviewPanel
+      checkpoint={checkpoint}
+      mayReview
+      now={NOW}
+      onExpired={() => undefined}
+      onStale={() => undefined}
+    />
   );
 }
 

@@ -6,6 +6,7 @@ import {
   reviewDraftOf,
   draftChanged,
   editedValueOf,
+  reviewExpired,
   reviewOptions
 } from "./review-draft";
 import { approveOnly } from "./review-extras-api";
@@ -102,7 +103,9 @@ export async function submitReview(
   action: ReviewAction,
   saved: (checkpoint: ReviewCheckpoint) => void,
   stillCurrent: () => boolean
-): Promise<ReviewCheckpoint | null> {
+): Promise<ReviewCheckpoint | "expired" | null> {
+  // A background tab can resume after the deadline before its timer fires.
+  if (action.kind !== "resume" && reviewExpired(checkpoint, Date.now())) return "expired";
   switch (action.kind) {
     case "resume":
       return (
@@ -125,6 +128,7 @@ export async function submitReview(
           containsValue(current, action.value);
         const proceed = matches && stillCurrent();
         if (current.id === checkpoint.id) saved(current);
+        if (matches && reviewExpired(current, Date.now())) return "expired";
         if (!proceed) return null;
       }
       try {

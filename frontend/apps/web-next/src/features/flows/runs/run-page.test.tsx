@@ -117,7 +117,8 @@ function calls(route: string) {
 /** Holds the answers to `route` (asked as usual) until the returned function is called. */
 function holdAnswers(route: string) {
   const [method] = route.split(" ");
-  if (method !== "GET" && method !== "PATCH") throw new Error(`Unsupported route: ${route}`);
+  if (method !== "GET" && method !== "PATCH" && method !== "POST")
+    throw new Error(`Unsupported route: ${route}`);
   const gate = Promise.withResolvers<void>();
   const request = state.stub.client[method];
   const spy = vi.spyOn(state.stub.client, method).mockImplementation((path, init) => {
@@ -2548,6 +2549,91 @@ describe("FlowRunPage", () => {
       ).toBeTruthy();
     });
 
+    it("keeps each closed review's exact text without switching the selected copy", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const step = (order: number) =>
+        makeCheckpoint({
+          id: `checkpoint-${order}`,
+          step_order: order,
+          step_label: `Underlag ${order}`,
+          current_payload_json: { text: `Svar ${order}` }
+        });
+      answerReview(step(1));
+      const { queryClient, container } = renderRun(["flows_view", "flows_manage"]);
+      const close = async (order: number, value: string) => {
+        fireEvent.change(await screen.findByDisplayValue(`Svar ${order}`), { target: { value } });
+        answerReview(step(order + 1));
+        await act(() =>
+          queryClient.invalidateQueries({ queryKey: runKeys.reviews("flow-1", "run-1") })
+        );
+        await screen.findByDisplayValue(`Svar ${order + 1}`);
+      };
+      const first = "  Första raden\nBehåll mellanrum  ";
+      const second = "Andra raden\n  Behåll också denna";
+      (await screen.findByDisplayValue("Svar 1")).focus();
+      await close(1, first);
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Granska steg 2: Underlag 2" })
+      );
+      const copy = screen.getByRole("button", { name: messages.flow_runs_review_copy_draft });
+      copy.focus();
+      await close(2, second);
+      expect(document.activeElement).toBe(copy);
+      expect(screen.getByRole("button", { name: "Kopiera texten för steg 1" })).toBe(copy);
+      expect(screen.getByRole("button", { name: "Godkänn steg 3 och fortsätt" })).toBeTruthy();
+      await expectNoAxeViolations(container);
+      fireEvent.click(copy);
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(first));
+      const select = screen.getByRole("combobox", { name: messages.flow_runs_review_copy_select });
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: "Steg 2: Underlag 2" }));
+      await close(3, "Tredje rättningen");
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Din ändring för steg 2").value).toBe(
+        second
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Kopiera texten för steg 2" }));
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(second));
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: "Steg 3: Underlag 3" }));
+      expect(screen.getByDisplayValue("Tredje rättningen")).toBeTruthy();
+    });
+
+    it("keeps distinct corrections if the same checkpoint returns after a missing read", async () => {
+      const checkpoint = makeCheckpoint({ attempt_no: 2 });
+      answerReview(checkpoint);
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      const read = async (value: typeof checkpoint | null) => {
+        state.routes[REVIEW] = () => ({ body: value });
+        await act(() =>
+          queryClient.invalidateQueries({ queryKey: runKeys.reviews("flow-1", "run-1") })
+        );
+      };
+      for (const text of ["Uppgift A", "Uppgift B"]) {
+        await read(checkpoint);
+        fireEvent.change(await screen.findByLabelText(/^Stegets text/), {
+          target: { value: text }
+        });
+        await read(null);
+        await screen.findByDisplayValue("Uppgift A");
+      }
+      const select = await screen.findByRole("combobox", {
+        name: messages.flow_runs_review_copy_select
+      });
+      expect(select.closest('[role="alert"]')).toBeNull();
+      fireEvent.click(select);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "Steg 2: Skriv svar, försök 2, kopia 2" })
+      );
+      expect(
+        screen.getByLabelText<HTMLTextAreaElement>("Din ändring för steg 2, försök 2, kopia 2")
+          .value
+      ).toBe("Uppgift B");
+      expect(
+        screen.getByRole("button", { name: "Kopiera texten för steg 2, försök 2, kopia 2" })
+      ).toBeTruthy();
+    });
+
     it("keeps the previous review's local copy when the next review fails to load", async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -2671,6 +2757,82 @@ describe("FlowRunPage", () => {
       ).toBeTruthy();
     });
 
+    it("checks the deadline at submit even when the background timer has not fired", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const due = Date.now() + 60_000;
+      answerReview(makeCheckpoint({ expires_at: new Date(due).toISOString() }));
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Egen text före tidsgränsen" } });
+      const approve = screen.getByRole("button", {
+        name: messages.flow_runs_review_approve_changed
+      });
+      vi.setSystemTime(due + 1);
+      fireEvent.click(approve);
+      await screen.findByText(messages.flow_runs_review_expired_title);
+      expect(approve.isConnected).toBe(false);
+      expect(
+        screen.getByDisplayValue<HTMLTextAreaElement>("Egen text före tidsgränsen").readOnly
+      ).toBe(true);
+      expect(
+        calls("PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/")
+      ).toHaveLength(0);
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+    });
+
+    it("keeps an edit saved at the deadline without sending a late approval", async () => {
+      answerReview();
+      const saved = makeCheckpoint({
+        state: "edited",
+        revision: 2,
+        expires_at: "2020-01-01T00:00:00Z",
+        current_payload_json: { text: "Rättat" }
+      });
+      state.routes["PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/"] =
+        () => {
+          answerReview(saved);
+          return { body: saved };
+        };
+      renderRun(["flows_view", "flows_manage"]);
+      fireEvent.change(await screen.findByLabelText(/^Stegets text/), {
+        target: { value: "Rättat" }
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      await screen.findByText(messages.flow_runs_review_expired_title);
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+      expect(
+        screen.queryByRole("button", { name: messages.flow_runs_review_copy_draft })
+      ).toBeNull();
+    });
+
+    it("withholds an expired edit until the pending checkpoint read succeeds", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      answerReview(makeCheckpoint({ expires_at: new Date(Date.now() + 3000).toISOString() }));
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Tidsbegränsad rättning" } });
+      const release = holdAnswers(REVIEW);
+      const pending = queryClient.resetQueries({ queryKey: runKeys.reviews("flow-1", "run-1") });
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(2));
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      expect(screen.queryByDisplayValue("Tidsbegränsad rättning")).toBeNull();
+      release();
+      await act(() => pending);
+      const local = await screen.findByDisplayValue<HTMLTextAreaElement>("Tidsbegränsad rättning");
+      expect(local.readOnly).toBe(true);
+      expect(screen.queryByRole("group", { name: messages.flow_runs_review_actions })).toBeNull();
+    });
+
     it("preserves a draft while a new progress key confirms the same checkpoint", async () => {
       answerReview();
       const { queryClient } = renderRun(["flows_view", "flows_manage"]);
@@ -2725,9 +2887,17 @@ describe("FlowRunPage", () => {
       }
     );
 
-    it("keeps the next review's correction when an earlier write is denied late", async () => {
-      answerReview();
+    it("withdraws only the affected copy when an earlier write is denied late", async () => {
+      answerReview(makeCheckpoint({ id: "previous", step_order: 1 }));
       const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      fireEvent.change(await screen.findByLabelText(/^Stegets text/), {
+        target: { value: "En tidigare rättning" }
+      });
+      answerReview();
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: runKeys.reviews("flow-1", "run-1") })
+      );
+      await screen.findByDisplayValue("En tidigare rättning");
       const first = await screen.findByLabelText(/^Stegets text/);
       fireEvent.change(first, { target: { value: "Första ändringen" } });
       const patch = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
@@ -2744,13 +2914,18 @@ describe("FlowRunPage", () => {
       );
       const second = await screen.findByDisplayValue("Nästa svar");
       fireEvent.change(second, { target: { value: "Andra ändringen" } });
-      expect(calls(REVIEW)).toHaveLength(2);
-      expect(screen.getByDisplayValue("Första ändringen")).toBeTruthy();
+      expect(calls(REVIEW)).toHaveLength(3);
+      const select = screen.getByRole("combobox", { name: messages.flow_runs_review_copy_select });
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: "Steg 2: Skriv svar" }));
+      screen.getByDisplayValue("Första ändringen").focus();
       const finish = holdAnswers(REVIEW);
       release();
-      await waitFor(() => expect(calls(REVIEW)).toHaveLength(3));
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(4));
       await waitFor(() => expect(screen.queryByDisplayValue("Andra ändringen")).toBeNull());
       expect(screen.queryByDisplayValue("Första ändringen")).toBeNull();
+      expect(select.isConnected).toBe(false);
+      expect(document.activeElement).toBe(screen.getByDisplayValue("En tidigare rättning"));
       finish();
       await waitFor(() => expect(queryClient.isFetching()).toBe(0));
       expect(await screen.findByDisplayValue("Andra ändringen")).toBeTruthy();
@@ -3044,6 +3219,38 @@ describe("FlowRunPage", () => {
       expect(document.activeElement).toBe(
         within(panel).getByRole("button", { name: messages.flow_runs_review_reject })
       );
+    });
+
+    it("retains a correction and a later change to the reason when rejecting", async () => {
+      answerReview();
+      const reject =
+        "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/reject/";
+      const closed = makeCheckpoint({ state: "rejected", revision: 2 });
+      state.routes[reject] = () => ({ body: closed });
+      const release = holdAnswers(reject);
+      renderRun(["flows_view", "flows_manage"]);
+      const text = "  Ändrad mottagare\nBekräfta först  ";
+      fireEvent.change(await screen.findByLabelText(/^Stegets text/), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_reject }));
+      const reason = screen.getByLabelText(/^Varför avvisar du/);
+      expect(screen.getByText(messages.flow_runs_review_reject_unsaved)).toBeTruthy();
+      fireEvent.change(reason, { target: { value: "Fel adress" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_reject_confirm })
+      );
+      await waitFor(() => expect(calls(reject)).toHaveLength(1));
+      expect(calls(reject)[0]?.init.body).toEqual({
+        expected_checkpoint_revision: 1,
+        reason: "Fel adress"
+      });
+      fireEvent.change(reason, { target: { value: "Kontrollera adressen" } });
+      answerReview(closed);
+      release();
+      const local = await screen.findByLabelText<HTMLTextAreaElement>("Din ändring för steg 2");
+      expect(local.value).toBe(
+        text + "\n\n" + messages.flow_runs_review_reject_reason + "\nKontrollera adressen"
+      );
+      expect(local.readOnly).toBe(true);
     });
 
     it("asks for a reason before rejecting", async () => {

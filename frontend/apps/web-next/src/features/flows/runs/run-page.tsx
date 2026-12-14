@@ -502,7 +502,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
     showRunStep(order);
   }
   // "Send again" and a review's decision turn at their deadline, not at the next poll.
-  const now = useNowAt([
+  const { now, refresh: refreshClock } = useNowAt([
     summary?.dispatch_next_attempt_at,
     awaitingReview ? review.data?.expires_at : null
   ]);
@@ -953,10 +953,12 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
             ) : null}
             <ReviewPanel
               key={runId}
+              headingRef={headingRef}
               checkpoint={awaitingReview ? review.data : null}
               transcript={reviewTranscript}
               mayReview={can("flows_manage")}
               now={now}
+              onExpired={refreshClock}
               onStale={(message) =>
                 setNotice({
                   status: "warning",

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useLayoutEffect } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useNowAt } from "./use-now-at";
@@ -12,7 +13,7 @@ function at(ms: number): string {
 }
 
 function renderNow(deadlines: (string | null | undefined)[]) {
-  return renderHook(({ list }) => useNowAt(list), { initialProps: { list: deadlines } });
+  return renderHook(({ list }) => useNowAt(list).now, { initialProps: { list: deadlines } });
 }
 
 beforeEach(() => {
@@ -67,6 +68,23 @@ describe("useNowAt", () => {
     // The old deadline's timer went with it.
     act(() => vi.advanceTimersByTime(10_000));
     expect(result.current).toBe(START + 3_000);
+  });
+
+  it("never commits controls using the previous schedule's clock", () => {
+    const committed: number[] = [];
+    const { rerender } = renderHook(
+      (deadline: string | null) => {
+        const { now } = useNowAt([deadline]);
+        useLayoutEffect(() => {
+          committed.push(now);
+        });
+      },
+      { initialProps: null as string | null }
+    );
+    act(() => vi.advanceTimersByTime(2_000));
+    committed.length = 0;
+    rerender(at(1_000));
+    expect(committed[0]).toBe(START + 2_000);
   });
 
   it("keeps the same deadlines' timer when only the list is new", () => {

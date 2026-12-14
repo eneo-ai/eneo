@@ -4884,8 +4884,15 @@
   "flow_runs_review_approval_unconfirmed": "Your edit was saved. We couldn’t confirm approval. Try again.",
   "flows_sketch_material_source": "what you provide",
   "flow_runs_review_check_again": "Check the current version before approving.",
-  "flow_runs_review_copy_only": "Your unsaved text for step {order}",
+  "flow_runs_review_copy_only": "Your copy of the text for step {order}",
   "flow_runs_review_copy_only_hint": "To keep this text, copy it before leaving the page.",
-  "flow_runs_review_local_copy": "Your edit",
-  "flow_runs_review_version_changed": "The previous version is shown below. Load and check the new version before you decide."
+  "flow_runs_review_local_copy": "Your edit for step {order}",
+  "flow_runs_review_version_changed": "The previous version is shown below. Load and check the new version before you decide.",
+  "flow_runs_review_copies": "Your copies ({count})",
+  "flow_runs_review_copy_select": "Choose a step to copy from",
+  "flow_runs_review_copy_step": "Copy text for step {order}",
+  "flow_runs_review_reject_unsaved": "The run will stop. Only the reason is logged. You can copy your correction here until you leave the page.",
+  "flow_runs_review_approve_step": "Approve step {order} and continue",
+  "flow_runs_review_save_approve_step": "Save, approve step {order} and continue",
+  "flow_runs_review_copy_version": "{step}, copy {version}"
 }

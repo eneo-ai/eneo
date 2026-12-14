@@ -137,6 +137,7 @@ async function renderReview() {
       })}
       mayReview
       now={Date.parse("2026-10-22T09:00:00Z")}
+      onExpired={() => undefined}
       onStale={() => undefined}
       transcript={target}
     />

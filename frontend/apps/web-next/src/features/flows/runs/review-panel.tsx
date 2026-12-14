@@ -18,6 +18,7 @@ import { EneoApiError, isFinalError } from "@/lib/api/errors";
 import { isFocusLost } from "@/lib/focus-rescue";
 import { useCopy } from "@/lib/hooks/use-copy";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
+import { useFocusHandoff } from "../use-focus-handoff";
 import { CitationSummary } from "./run-citations";
 import { focusFirstControl } from "./run-form-fields";
 import { copyText } from "./run-copy";
@@ -52,6 +53,7 @@ import {
 } from "./review-action";
 import { recordRunRefusal } from "./use-shown-read";
 import { ReviewHistory } from "./review-history";
+import { ReviewCopies, type ReviewCopy } from "./review-copies";
 import { ChangedMarker, StructuredReviewEditor } from "./review-structured-editor";
 import { isReviewObject, isReviewValue } from "./review-structured";
 import { rememberReview, runKeys, type ReviewCheckpoint } from "./runs-api";
@@ -274,46 +276,61 @@ type ReviewProps = {
   mayReview: boolean;
   transcript?: TranscriptTarget | null;
   now: number;
+  onExpired: () => void;
   onStale: (message: string) => void;
 };
 
 type PanelState = {
   working: WorkingReview | null;
-  recovery?: { id: string; order: number; text: string };
+  copies: readonly ReviewCopy[];
   refusedId?: string;
 };
 
 export function ReviewPanel({
   checkpoint,
+  headingRef,
   ...props
-}: ReviewProps & { checkpoint: ReviewCheckpoint | null | undefined }) {
+}: ReviewProps & {
+  checkpoint: ReviewCheckpoint | null | undefined;
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
+}) {
   const t = useTranslations();
-  const { copy } = useCopy();
-  const [state, setState] = useState<PanelState>({ working: null });
-  const { working, recovery, refusedId } = state;
+  const [state, setState] = useState<PanelState>({ working: null, copies: [] });
+  const { working, copies, refusedId } = state;
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const handoff = useFocusHandoff(
+    checkpoint?.id ?? "",
+    () => titleRef.current ?? headingRef?.current
+  );
   const refused = refusedId !== undefined && refusedId === checkpoint?.id;
   const mayReview = props.mayReview && !refused;
 
-  function localCopy(review: WorkingReview) {
+  function remember(previous: readonly ReviewCopy[], review: WorkingReview): readonly ReviewCopy[] {
     const text = draftChanged(review.draft, review.base) ? draftText(review.draft) : "";
     const reason = review.reason.trim() ? review.reason : "";
-    if (!text && !reason) return;
-    return {
+    if (!text && !reason) return previous;
+    const same = previous.filter((copy) => copy.id === review.base.id);
+    const entry: ReviewCopy = {
       id: review.base.id,
+      version: same.length + 1,
       order: review.base.step_order,
+      attempt: review.base.attempt_no,
+      label: review.base.step_label?.trim(),
       text:
         text && reason
           ? text + "\n\n" + t("flow_runs_review_reject_reason") + "\n" + reason
           : text || reason
     };
+    return same.some((copy) => copy.text === entry.text) ? previous : [...previous, entry];
   }
 
   const { working: next, recover } = reconcileReview(working, checkpoint, mayReview, props.now);
   const moved = refusedId && checkpoint !== undefined && !refused;
-  if (next !== working || moved || (recovery && !props.mayReview)) {
+  if (next !== working || moved || (copies.length && !props.mayReview)) {
+    const retained = moved ? copies.filter((copy) => copy.id !== refusedId) : copies;
     setState({
       working: next,
-      recovery: !props.mayReview || moved ? undefined : recover ? localCopy(recover) : recovery,
+      copies: !props.mayReview ? [] : recover ? remember(retained, recover) : retained,
       refusedId: moved ? undefined : refusedId
     });
   }
@@ -332,42 +349,24 @@ export function ReviewPanel({
     const id = working?.base.id;
     setState((prior) => {
       if (prior.working && prior.working.base.id === id) {
-        return { working: null, refusedId: id, recovery: localCopy(prior.working) };
+        return { working: null, refusedId: id, copies: remember(prior.copies, prior.working) };
       }
-      return prior.recovery?.id === id ? { ...prior, recovery: undefined } : prior;
+      return { ...prior, copies: prior.copies.filter((copy) => copy.id !== id) };
     });
   }
 
+  const visible = refusedId && !refused ? copies.filter((copy) => copy.id !== refusedId) : copies;
   return (
     <>
-      {recovery && props.mayReview && (!refusedId || refused) && (
-        <Banner
-          status="warning"
-          role="alert"
-          title={t("flow_runs_review_copy_only", { order: recovery.order })}
-          description={t("flow_runs_review_copy_only_hint")}
-          collapsible={false}
-        >
-          <div className="mb-3">
-            <TextArea
-              label={t("flow_runs_review_local_copy")}
-              value={recovery.text}
-              rows={4}
-              isReadOnly
-              width="100%"
-            />
-          </div>
-          <Button
-            label={t("flow_runs_review_copy_draft")}
-            onClick={() => void copy(recovery.text)}
-          />
-        </Banner>
-      )}
+      <ReviewCopies copies={visible} headingRef={headingRef} />
       {working && checkpoint && (
         <ReviewEditor
           key={working.base.id}
+          titleRef={titleRef}
+          handoff={handoff}
           {...props}
           mayReview={mayReview}
+          hasCopies={visible.length > 0}
           onRefused={onRefused}
           working={working}
           setWorking={setWorking}
@@ -378,14 +377,21 @@ export function ReviewPanel({
 }
 
 function ReviewEditor({
+  titleRef,
+  handoff,
+  hasCopies,
   working,
   setWorking,
   onRefused,
   mayReview,
   now,
+  onExpired,
   onStale,
   transcript = null
 }: ReviewProps & {
+  titleRef: React.RefObject<HTMLHeadingElement | null>;
+  handoff: ReturnType<typeof useFocusHandoff>;
+  hasCopies: boolean;
   working: WorkingReview;
   setWorking: React.Dispatch<React.SetStateAction<WorkingReview>>;
   onRefused: () => void;
@@ -528,9 +534,13 @@ function ReviewEditor({
     rememberReview(queryClient, next);
     setWorking((current) => {
       if (current.base.revision > next.revision) return current;
-      const updated = workingReview(next, next.state === "edited" ? current.reason : "");
-      // Only the correction submitted at the click was saved.
-      if (current.draft !== previous.draft) {
+      // Rejection submits the reason alone. A correction, or a later edit to
+      // the reason, still needs to be recovered when this checkpoint closes.
+      const rejected = next.state === "rejected";
+      const keepReason =
+        next.state === "edited" || (rejected && current.reason !== previous.reason);
+      const updated = workingReview(next, keepReason ? current.reason : "");
+      if (rejected || current.draft !== previous.draft) {
         updated.draft = current.draft;
       }
       if (current.conflict && current.conflict.revision > next.revision) {
@@ -564,7 +574,9 @@ function ReviewEditor({
     },
     onSuccess: (next, { action, displayed }) => {
       if (next === undefined) return;
-      if (next === null) {
+      if (next === "expired") {
+        onExpired();
+      } else if (next === null) {
         // The displayed revision changed while the decision was being prepared.
         onStale(t("flow_runs_review_check_again"));
       } else {
@@ -611,12 +623,18 @@ function ReviewEditor({
 
   return (
     <section
+      {...handoff}
       aria-labelledby={headingId}
       // Whatever scrolls into view (a focused field, a played line) stops above the decision bar.
       className="border-ax-border bg-ax-card rounded-ax-element flex flex-col gap-4 border p-4 [&_*]:scroll-mb-24"
     >
       <div className="flex flex-col gap-1">
-        <h2 id={headingId} className="text-ax-text text-lg font-semibold break-words">
+        <h2
+          id={headingId}
+          ref={titleRef}
+          tabIndex={-1}
+          className="text-ax-text focus-visible:outline-ring rounded-ax-inner text-lg font-semibold break-words focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
           {title}
         </h2>
         {checkpoint.expires_at && !closed && !options.canResume ? (
@@ -798,7 +816,9 @@ function ReviewEditor({
         <div id={`${baseId}-reason`} className="flex flex-col gap-2">
           <TextArea
             label={t("flow_runs_review_reject_reason")}
-            description={t("flow_runs_review_reject_reason_hint")}
+            description={t(
+              changed ? "flow_runs_review_reject_unsaved" : "flow_runs_review_reject_reason_hint"
+            )}
             value={reason}
             onChange={(next) => {
               setWorking((current) => ({ ...current, reason: next }));
@@ -857,7 +877,16 @@ function ReviewEditor({
       {canDecide && !rejecting ? (
         <DecisionBar>
           <Button
-            label={changed ? t("flow_runs_review_approve_changed") : t("flow_runs_review_approve")}
+            label={
+              hasCopies
+                ? t(
+                    changed
+                      ? "flow_runs_review_save_approve_step"
+                      : "flow_runs_review_approve_step",
+                    { order: checkpoint.step_order }
+                  )
+                : t(changed ? "flow_runs_review_approve_changed" : "flow_runs_review_approve")
+            }
             variant="primary"
             isLoading={pending === "approve"}
             isInterruptible

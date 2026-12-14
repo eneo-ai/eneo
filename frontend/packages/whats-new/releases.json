@@ -312,8 +312,8 @@
             "sv": "Behåll dina rättelser när du granskar ett flöde"
           },
           "body": {
-            "en": "In the new web app, you can retry an interrupted approval without saving the same edit twice. If someone else saves a new version while you edit, you can copy your changes before loading it.",
-            "sv": "I den nya webbappen kan du försöka godkänna ett steg igen efter ett avbrott utan att spara samma ändring två gånger. Om någon annan sparar en ny version medan du skriver kan du kopiera dina ändringar innan du läser in den."
+            "en": "In the new web app, you can retry an interrupted approval without saving the same edit twice. If another reviewer changes the result, copy your edits before loading the new version. You can also copy unsaved text from each closed step before leaving the page.",
+            "sv": "I den nya webbappen kan du försöka godkänna ett steg igen efter ett avbrott utan att spara samma ändring två gånger. Om någon annan ändrar resultatet kan du kopiera din text innan du läser in den nya versionen. Du kan också kopiera osparad text från varje avslutat steg innan du lämnar sidan."
           }
         },
         {
