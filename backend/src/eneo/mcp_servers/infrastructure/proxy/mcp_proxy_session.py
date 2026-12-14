@@ -39,7 +39,7 @@ from eneo.internal_mcp.constants import (
     FLOWS_SERVER_NAME,
     IMAGE_GENERATION_SERVER_NAME,
 )
-from eneo.internal_mcp.flow_turn import EDIT_MODE_TOOLS, FlowTurn
+from eneo.internal_mcp.flow_turn import FlowTurn
 from eneo.libs.json_text import contains_null_character
 from eneo.main.config import get_settings
 from eneo.main.logging import get_logger
@@ -1528,6 +1528,31 @@ class MCPProxySession:
             await self._record_failure(server.id)
             raise
 
+    def round_refusals(self, tool_names: Iterable[str]) -> dict[str, str]:
+        """Reserve intent and reject conflicts in the full model response."""
+        if not self._flow_turns:
+            return {}
+        flows: dict[str, tuple[FlowTurn, str]] = {}
+        reading_runs: set[FlowTurn] = set()
+        for name in tool_names:
+            entry = self._tool_registry.get(name)
+            if not entry or entry[0].id not in self._flow_turns:
+                continue
+            server, tool, _ = entry
+            turn = self._flow_turns[server.id]
+            flows[name] = turn, tool
+            if tool == "read_run":
+                reading_runs.add(turn)
+            elif tool == "sketch_flow":
+                turn.prefer_sketch()
+
+        refusals: dict[str, str] = {}
+        for name, (turn, tool) in flows.items():
+            reason = turn.round_refusal(tool, reading_run=turn in reading_runs)
+            if reason:
+                refusals[name] = reason
+        return refusals
+
     async def call_tools_parallel(
         self,
         tool_calls: list[tuple[str, dict[str, Any]]],
@@ -1560,35 +1585,19 @@ class MCPProxySession:
         logger.debug(f"[MCPProxy] Executing {len(tool_calls)} tool(s): {tool_names}")
         total_start = time.perf_counter()
 
-        # A speculative write in the same round cannot have seen the read.
-        # Refuse it regardless of call order, without serializing other tools.
-        reading_runs: set[UUID] = set()
-        for name, _ in tool_calls:
-            entry = self._tool_registry.get(name)
-            if not entry or entry[0].id not in self._flow_turns:
-                continue
-            server, tool, _ = entry
-            if tool == "read_run":
-                reading_runs.add(server.id)
-            elif tool == "sketch_flow":
-                self._flow_turns[server.id].prefer_sketch()
+        # Direct callers may not have checked the round before dispatch.
+        refusals = self.round_refusals(tool_names)
 
         # Each call connects to its server on first use (under the server's
         # lock, so parallel calls to one server share one connect attempt).
         async def execute_single(
             tool_name: str, arguments: dict[str, Any]
         ) -> dict[str, Any]:
-            if reading_runs and (entry := self._tool_registry.get(tool_name)):
-                if entry[0].id in reading_runs and entry[1] in EDIT_MODE_TOOLS:
-                    return {
-                        "is_error": True,
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "Read the run before editing the draft in a separate round.",
-                            }
-                        ],
-                    }
+            if tool_name in refusals:
+                return {
+                    "is_error": True,
+                    "content": [{"type": "text", "text": refusals[tool_name]}],
+                }
             try:
                 return await self.call_tool(tool_name, arguments)
             except ExecutionLimitReached:
