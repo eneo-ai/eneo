@@ -1581,8 +1581,11 @@ describe("ChatView when generation fails", () => {
     expect(region.contains(screen.getByText("Tjänsten svarar inte"))).toBe(true);
     fireEvent.click(details);
     expect(details.getAttribute("aria-expanded")).toBe("true");
-    const list = within(region).getByRole("list", { name: "Tekniska detaljer" });
-    expect(within(list).getByText("Tjänsten svarar inte")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Tekniska detaljer" })).toBe(region);
+    expect(screen.getByRole("button", { name: "Dölj detaljer" })).toBe(details);
+    fireEvent.click(details);
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("list", { name: "Tekniska detaljer" })).toBeNull();
     // The failed first question returns to the composer instead of vanishing.
     await waitFor(() =>
       expect((screen.getByRole("textbox", { name: /^Fråga / }) as HTMLTextAreaElement).value).toBe(
@@ -2333,10 +2336,10 @@ describe("flow message editing across mode changes", () => {
     try {
       fireEvent.click(retry);
       expect(log.queryByText("Något gick fel. Försök igen.")).toBeNull();
-      expect(log.queryByText(/Ett nytt försök ändrar inte flödet/)).toBeNull();
+      expect(log.queryByText(/läget Fråga ändrar inte flödet/)).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Avbryt nytt försök" }));
       expect(log.getByText("Något gick fel. Försök igen.")).toBeTruthy();
-      expect(log.getByText(/Ett nytt försök ändrar inte flödet/)).toBeTruthy();
+      expect(log.getByText(/läget Fråga ändrar inte flödet/)).toBeTruthy();
       expect(screen.queryByRole("radio")).toBeNull();
       expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
       expect(document.activeElement).toBe(log.getByRole("button", { name: "Försök igen" }));
@@ -2460,9 +2463,12 @@ describe("flow message editing across mode changes", () => {
     }
     await screen.findByRole("button", { name: "Försök igen" });
     view.rerender(<Harness initialMessages={initialMessages} flowDraftEditingAllowed />);
-    expect(screen.getByText(/Ett nytt försök ändrar inte flödet/)).toBeTruthy();
+    const retry = screen.getByRole("button", {
+      name: "Försök igen",
+      description: /läget Fråga ändrar inte flödet/
+    });
     spies.mode = "answer";
-    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    fireEvent.click(retry);
     await screen.findByText("Gränsen är 700 000 kr.");
     expect(spies.sent.map(({ body }) => body)).toMatchObject([
       { flow_draft_editing_allowed: false },

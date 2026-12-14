@@ -1,12 +1,9 @@
 import { useChat } from "@ai-sdk/react";
-import { Button } from "@astryxdesign/core/Button";
-import { ChatMessageList, ChatSystemMessage } from "@astryxdesign/core/Chat";
-import { Collapsible } from "@/components/astryx/collapsible";
+import { ChatMessageList } from "@astryxdesign/core/Chat";
 import { useAnnounce, useMediaQuery, useScrollableArea } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert } from "lucide-react";
-import { useLocale, useTranslations } from "use-intl";
+import { useTranslations } from "use-intl";
 import {
   memo,
   useCallback,
@@ -100,6 +97,7 @@ import { historyQueryKey } from "./session-actions";
 import { StartState, type StartHeadingLevel } from "./start-state";
 import { releasePreviews, useAttachments, type Attachment } from "./use-attachments";
 import { useToolChoices } from "./use-tool-choices";
+import { ChatFailureNotice } from "./chat-failure-notice";
 import { chatDraftOwner, useChatDraft } from "./use-chat-draft";
 
 const NO_MENTION = "__none__";
@@ -412,7 +410,6 @@ function ConversationView({
   composerLabel: label
 }: ChatViewProps & { draft: ReturnType<typeof useComposerDraft> }) {
   const t = useTranslations();
-  const locale = useLocale();
   const { can } = useAppContext();
   const queryClient = useQueryClient();
   const panel = useSidePanel()!;
@@ -1486,78 +1483,32 @@ function ConversationView({
       />
     ) : null;
 
-  // Generation failed: one sentence (also announced), a retry of the same
-  // question and, for support, the technical facts behind "Visa detaljer".
-  // Shown in both layouts: a first question that fails before streaming
-  // starts puts the view back in the start state.
   const logRetry = lastQuestion !== retryInCard ? lastQuestion : null;
-  const { used, limit } = failure?.context ?? {};
   const preservedDraft = lastQuestion?.cardAnswer
     ? currentAnswer === lastQuestion.cardAnswer.draft
     : lastQuestion && input.trim() === lastQuestion.text;
   const answerTooLong = failure?.context && retryInCard && retryInCard === lastQuestion;
   const errorNotice = failure ? (
-    <ChatSystemMessage icon={<CircleAlert aria-hidden="true" className="text-ax-error size-4" />}>
-      <span className="flex flex-col items-center gap-2">
-        <span className="flex flex-wrap items-center justify-center gap-2">
-          <span className="text-ax-error">{failure.message}</span>
-          {failure.context && onNewConversation && (
-            <Button
-              label={t("new_conversation")}
-              size="sm"
-              variant="secondary"
-              onClick={onNewConversation}
-            />
-          )}
-          {logRetry && (
-            <Button
-              ref={retryButton}
-              label={t("chat_retry")}
-              size="sm"
-              variant="secondary"
-              onClick={() => sendQuestion(logRetry.text, logRetry)}
-            />
-          )}
-        </span>
-        {logRetry && retryInAsk(logRetry) && (
-          <span className="text-ax-text-secondary text-sm">{t("flows_chat_retry_ask")}</span>
-        )}
-        {used !== undefined && limit !== undefined && (
-          <span className="text-ax-text-secondary text-sm">
-            {t("chat_context_rejection_counts", {
-              used: new Intl.NumberFormat(locale).format(used),
-              limit: new Intl.NumberFormat(locale).format(limit),
-              excess: new Intl.NumberFormat(locale).format(used - limit)
-            })}
-          </span>
-        )}
-        {failure.context && preservedDraft && (
-          <span className="text-ax-text-secondary text-sm">
-            {t(
-              lastQuestion?.cardAnswer
-                ? "chat_context_answer_preserved"
-                : "chat_context_draft_preserved"
-            )}
-          </span>
-        )}
-        {failure.details.length > 0 && (
-          <Collapsible
-            trigger={t("chat_error_show_details")}
-            defaultIsOpen={false}
-            className="w-full max-w-prose"
-          >
-            <ul
-              aria-label={t("chat_error_details_label")}
-              className="text-ax-text-secondary flex flex-col gap-0.5 text-start font-mono text-xs break-words"
-            >
-              {failure.details.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </Collapsible>
-        )}
-      </span>
-    </ChatSystemMessage>
+    <ChatFailureNotice
+      failure={failure}
+      preserved={
+        failure.context && preservedDraft
+          ? lastQuestion?.cardAnswer
+            ? "answer"
+            : "question"
+          : undefined
+      }
+      retryRef={retryButton}
+      retry={
+        logRetry
+          ? {
+              hint: retryInAsk(logRetry) ? t("flows_chat_retry_ask") : undefined,
+              send: () => sendQuestion(logRetry.text, logRetry)
+            }
+          : undefined
+      }
+      onNewConversation={onNewConversation}
+    />
   ) : null;
 
   // A closed tab loses the draft; a reload also loses unsent attachments.
