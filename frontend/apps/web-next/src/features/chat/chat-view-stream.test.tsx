@@ -1418,6 +1418,27 @@ describe("ChatView tool approval on a phone (decision 26)", () => {
 describe("ChatView offline", () => {
   afterEach(() => onlineManager.setOnline(true));
 
+  it("explains an offline retry and waits for an explicit retry after reconnecting", async () => {
+    spies.mode = "provider";
+    renderInApp(<Harness flowDraftEditingAllowed={false} />);
+    ask("Beskriv steg ett");
+    await screen.findByRole("button", { name: "Försök igen" });
+
+    act(() => void window.dispatchEvent(new Event("offline")));
+    const retry = screen.getByRole("button", { name: "Försök igen", description: /offline/ });
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(retry);
+    expect(spies.sent).toHaveLength(1);
+
+    spies.mode = "answer";
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(spies.sent).toHaveLength(1);
+    expect(retry.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(retry);
+    await waitFor(() => expect(spies.sent).toHaveLength(2));
+    expect(spies.sent[1]?.text).toBe("Beskriv steg ett");
+  });
+
   it("keeps a card answer editable offline and waits for Enter after reconnecting", async () => {
     renderInApp(<Harness initialMessages={askedForRecipient} />);
     act(() => void window.dispatchEvent(new Event("offline")));

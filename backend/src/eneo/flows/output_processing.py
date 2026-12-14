@@ -973,10 +973,19 @@ def declared_object_alternative(schema: dict[str, object]) -> bool | None:
                 return "object" in declared
             choice = choices.pop()
             alternatives = [schema] if choice == "$ref" else schema[choice]
-            if isinstance(alternatives, list) and _explicit_object_branch(
-                schema, cast(list[object], alternatives), constraints
-            ):
-                return True
+            if isinstance(alternatives, list):
+                branches = cast(list[object], alternatives)
+                # An unconditional anyOf leaves the declared type in force.
+                # Other root constraints still need proof, as does exclusivity.
+                if (
+                    choice == "anyOf"
+                    and "object" in declared
+                    and not schema.keys() - _REFERENCE_KEYS - {"anyOf"}
+                    and any(item is True or item == {} for item in branches)
+                ):
+                    return True
+                if _explicit_object_branch(schema, branches, constraints):
+                    return True
 
         for branch in _root_schemas(schema):
             if next(object_literals(branch), None) is not None:

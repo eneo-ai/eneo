@@ -486,6 +486,10 @@ _ALL_OF_CHOICE = {
     "type": ["object", "array"],
     "allOf": [{"enum": [{"status": "ready"}, []]}],
 }
+_OPEN_CHOICE = {
+    "type": ["object", "array"],
+    "anyOf": [{"type": "array"}, True],
+}
 
 
 @pytest.mark.asyncio
@@ -560,6 +564,23 @@ _ALL_OF_CHOICE = {
         ({"type": "array", "items": {"type": "object"}}, _OBJECT, True, None),
         ({"anyOf": [{"type": "array"}, {"type": "null"}]}, _OBJECT, True, None),
         ({"anyOf": [{"type": "object"}, {"type": "array"}]}, _OBJECT, True, _OBJECT),
+        (_OPEN_CHOICE, _OBJECT, True, _OBJECT),
+        (_OPEN_CHOICE, None, True, None),
+        (_OPEN_CHOICE, _OBJECT, False, None),
+        ({**_OPEN_CHOICE, "type": "array"}, _OBJECT, True, None),
+        ({**_OPEN_CHOICE, "not": {"type": "object"}}, _OBJECT, True, None),
+        (
+            {**_OPEN_CHOICE, "required": ["id"], "maxProperties": 0},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_OPEN_CHOICE, "anyOf": [{}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
         (
             {
                 "type": ["object", "array"],

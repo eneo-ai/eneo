@@ -30,6 +30,7 @@ import {
 } from "./flows-api";
 
 type CompletionModel = Schema<"CompletionModelPublic">;
+type SaveChat = () => Promise<FlowAuthoringChat>;
 type Refused = (error: unknown, title: string) => void;
 
 /**
@@ -51,23 +52,40 @@ export function flowChatModelId(
   return chat.default_completion_model_id ?? null;
 }
 
+// A reset shares the settings lock, but only its reply confirms a fresh start.
+export function chatResetKey(flowId: string) {
+  return [...flowKeys.chatSettings(flowId), "reset"] as const;
+}
+
 /**
  * Saves a change to the chat and puts the answer in the cache, so the panel
  * shows it (and a new conversation, should the core have started one). The
  * chat's assistant follows the change, so the composer reads it again.
  */
-function useSaveChat(chat: FlowAuthoringChat) {
+function useSaveChat(chat: FlowAuthoringChat, action: "settings" | "reset") {
   const queryClient = useQueryClient();
   const mutation = useMutation({
-    mutationKey: flowKeys.chatSettings(chat.flow_id),
+    mutationKey:
+      action === "reset" ? chatResetKey(chat.flow_id) : flowKeys.chatSettings(chat.flow_id),
     scope: chatWriteScope(chat.flow_id),
-    mutationFn: (save: () => Promise<FlowAuthoringChat>) => save(),
-    onSuccess: async (updated) => {
-      await storeAuthoringChat(queryClient, updated);
+    mutationFn: ({ save }: { chat: FlowAuthoringChat; save: SaveChat }) => save(),
+    onSuccess: async (updated, { chat }) => {
+      // A newer session discovered while the reply was in flight owns its own recovery.
+      const current = queryClient.getQueryData<FlowAuthoringChat>(
+        flowKeys.authoringChat(chat.flow_id)
+      );
+      if (
+        !current ||
+        current.session_id === chat.session_id ||
+        current.session_id === updated.session_id
+      ) {
+        await storeAuthoringChat(queryClient, updated);
+      }
+      // The assistant is shared across sessions even when the reply is stale.
       void queryClient.invalidateQueries({ queryKey: ["assistants", chat.assistant_id] });
     }
   });
-  return mutation.mutateAsync;
+  return (save: SaveChat) => mutation.mutateAsync({ chat, save });
 }
 
 /**
@@ -125,7 +143,7 @@ function FlowChatSettingsFields({
   const { space } = useSpace();
   const { tenant } = useAppContext();
   const contextUsagePinned = useContextUsagePinned();
-  const saveChat = useSaveChat(chat);
+  const saveChat = useSaveChat(chat, "settings");
   const models = flowChatModels(space.completion_models);
   const effectiveId = flowChatModelId(chat, models);
   const effective = models.find((model) => model.id === effectiveId);
@@ -225,7 +243,7 @@ export function NewConversationButton({
 }) {
   const t = useTranslations();
   const announce = useAnnounce();
-  const saveChat = useSaveChat(chat);
+  const saveChat = useSaveChat(chat, "reset");
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
 

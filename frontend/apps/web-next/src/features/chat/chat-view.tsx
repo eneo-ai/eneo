@@ -1557,6 +1557,7 @@ function ConversationView({
         logRetry
           ? {
               hint: retryHint(logRetry),
+              unavailable: offline,
               uploads: hasRetryUploads
                 ? { files: retryUploads.files, discard: discardRetry }
                 : undefined,

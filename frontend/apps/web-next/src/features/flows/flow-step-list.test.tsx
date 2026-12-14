@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { focusManager, type QueryClient } from "@tanstack/react-query";
+import { focusManager, onlineManager, type QueryClient } from "@tanstack/react-query";
 import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -9,7 +9,7 @@ import { setViewport } from "@/test/setup-dom";
 import { FlowReferences } from "./chat/reference-pill";
 import messages from "@/lib/i18n/messages/sv.json";
 import { makeFlow, makeStep } from "./flow-fixtures";
-import { flowEditorKeys } from "./editor/editor-api";
+import * as editorApi from "./editor/editor-api";
 import type { SuggestionDismissal, SuggestionFix } from "./flow-suggestion-item";
 
 const state = vi.hoisted(() => ({ announce: vi.fn() }));
@@ -68,6 +68,8 @@ import { FlowStepList, type SpeakerStepOffer } from "./flow-step-list";
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   prompts.byAssistant = {};
   prompts.revision = 4;
@@ -283,6 +285,37 @@ function renderDismissable(fix?: SuggestionFix) {
 }
 
 describe("FlowStepList", () => {
+  it("checks the revision after an offline prompt resumes before showing the diagram and export", async () => {
+    setViewport("phone");
+    const flow = makeFlow({ steps: [makeStep(1)] });
+    const check = Promise.withResolvers<typeof flow>();
+    const getFlow = vi.spyOn(editorApi, "getFlow").mockReturnValue(check.promise);
+    onlineManager.setOnline(false);
+    renderList(false, null, {}, true, flow.steps);
+    fireEvent.click(screen.getByRole("button", { name: messages.flows_diagram_show }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const selected = { name: messages.flows_diagram_selected };
+    const download = { name: messages.flows_diagram_export };
+    expect(await dialog.findByText(messages.offline_banner_title)).toBeTruthy();
+    expect(state.announce).toHaveBeenCalledWith(messages.offline_banner_title);
+    expect(dialog.queryByText(messages.flows_diagram_loading)).toBeNull();
+    expect(dialog.queryByRole("region", selected)).toBeNull();
+    expect(dialog.queryByRole("button", download)).toBeNull();
+    expect(promptReads()).toBe(0);
+    expect(getFlow).not.toHaveBeenCalled();
+
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(getFlow).toHaveBeenCalledOnce());
+    expect(promptReads()).toBe(1);
+    expect(dialog.getByText(messages.flows_diagram_loading)).toBeTruthy();
+    expect(dialog.queryByRole("region", selected)).toBeNull();
+    expect(dialog.queryByRole("button", download)).toBeNull();
+
+    await act(async () => check.resolve(flow));
+    expect(await dialog.findByRole("region", selected)).toBeTruthy();
+    expect(dialog.getByRole("button", download).getAttribute("aria-disabled")).not.toBe("true");
+  });
+
   it.each([
     { prompt: "{{datum}}", config: null },
     { prompt: "{{section_index}}", config: { text_processing: { mode: "process_each_section" } } }
@@ -1168,7 +1201,7 @@ describe("FlowStepList", () => {
     ]);
     await waitFor(() => expect(promptReads()).toBe(1));
     const query = queryClient.getQueryCache().find({
-      queryKey: flowEditorKeys.assistant("flow-1", "assistant-1")
+      queryKey: editorApi.flowEditorKeys.assistant("flow-1", "assistant-1")
     });
     expect(query?.getObserversCount()).toBe(1);
   });
