@@ -1,4 +1,10 @@
-import { runtimeRead, stepName, templateParts } from "../flow-steps";
+import {
+  DELETED_STEP_ALIAS,
+  runtimeRead,
+  STEP_ALIAS,
+  stepName,
+  templateParts
+} from "../flow-steps";
 import { sourceRefStepOrder } from "./step-configs";
 import { isJsonObject, objectOf, type FlowPublic, type StepConfig } from "./step-types";
 import { formFieldsOf } from "./step-variables";
@@ -40,9 +46,6 @@ export type ReadMeaning =
 /** A section prompt can read the section number. A source ref names only a step. */
 export type TextPlace = { sectionIndex?: boolean; sourceRef?: boolean };
 
-/** `runtime_step_alias_order` in the core: `step_<n>`, no leading zero, ASCII digits. */
-const STEP_ALIAS = /^step_(0|[1-9][0-9]*)$/;
-const REMOVED_ALIAS = /^step_\d+_deleted$/;
 /** A step result's own keys (`_STEP_RESULT_TAILS`) beside its text and fixed-format answer. */
 const RESULT_VALUES = new Set(["output", "status", "error_message"]);
 /** The run input's own keys (`PRIMARY_FLOW_INPUT_KEYS`). */
@@ -92,7 +95,7 @@ export function readMeaning(
 
   if (place.sourceRef) {
     const order = sourceRefStepOrder({ stepRef: token }, steps);
-    if (order === null) return REMOVED_ALIAS.test(token) ? { kind: "removed" } : other;
+    if (order === null) return DELETED_STEP_ALIAS.test(token) ? { kind: "removed" } : other;
     return stepAt(order) ?? { kind: "step_answer", order };
   }
 
@@ -100,7 +103,11 @@ export function readMeaning(
   const [head = "", ...selectors] = token.split(".").map((segment) => segment.trim());
   if (!head || selectors.includes("")) return other;
   const tail = selectors.join(".");
-  const named = !runtimeRead(head, place) && steps.find((step) => stepName(step) === head);
+  const alias = STEP_ALIAS.exec(head);
+  const named =
+    (!alias || alias[1] === "0" || Number(alias[1]) > stepOrder) &&
+    !runtimeRead(head, place) &&
+    steps.find((step) => stepName(step) === head);
   if (named)
     return (
       stepAt(named.step_order) ?? (tail ? other : { kind: "step_answer", order: named.step_order })
@@ -147,8 +154,7 @@ export function readMeaning(
     }
   }
 
-  if (REMOVED_ALIAS.test(head)) return { kind: "removed" };
-  const alias = STEP_ALIAS.exec(head);
+  if (DELETED_STEP_ALIAS.test(head)) return { kind: "removed" };
   if (alias) {
     const order = Number(alias[1]);
     const unread = stepAt(order);

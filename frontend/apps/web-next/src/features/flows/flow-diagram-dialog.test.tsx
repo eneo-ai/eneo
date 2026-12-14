@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as chunkRecovery from "@/lib/chunk-recovery";
 import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
 import type { FlowDiagram } from "./flow-diagram";
@@ -8,7 +10,7 @@ import { FlowDiagramButton, SketchOutline } from "./flow-diagram-dialog";
 import { flowSketch, proposalDiagram } from "./flow-sketch";
 
 // Exercise the real dialog and lazy boundary without measuring a canvas in jsdom.
-vi.mock("./flow-diagram-view", () => ({
+const diagramView = () => ({
   default: ({
     diagram,
     names,
@@ -18,9 +20,17 @@ vi.mock("./flow-diagram-view", () => ({
     names?: Map<string, string>;
     refreshing?: boolean;
   }) => <button aria-disabled={refreshing}>{names?.get("s1") ?? diagram.description}</button>
-}));
+});
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.doMock("./flow-diagram-view", diagramView);
+});
+afterEach(() => {
+  cleanup();
+  onlineManager.setOnline(true);
+  vi.restoreAllMocks();
+  vi.doUnmock("./flow-diagram-view");
+});
 const t = testTranslator("sv");
 const sketch = flowSketch(
   "```flow\n1. Läs ansökan <- 0\n2. Kontrollera <- 1\n3. Skriv utkast <- 1,2\n```",
@@ -28,6 +38,40 @@ const sketch = flowSketch(
 )!.diagram;
 
 describe("flow diagrams", () => {
+  it("retries a failed download in the same dialog without losing keyboard focus", async () => {
+    const claim = vi.spyOn(chunkRecovery, "handleChunkFailure");
+    vi.doMock("./flow-diagram-view", () => {
+      throw new Error("Module unavailable");
+    });
+    renderInApp(<FlowDiagramButton sketch={sketch} />);
+    fireEvent.click(screen.getByRole("button", { name: t("flows_sketch_open") }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const retry = await dialog.findByRole("button", { name: t("retry") });
+    expect(dialog.getByText(t("flows_diagram_load_failed"))).toBeTruthy();
+    expect(claim).toHaveBeenCalledOnce();
+    const reload = { name: t("session_reload") };
+    expect(dialog.queryByRole("button", reload)).toBeNull();
+    retry.focus();
+    fireEvent.click(retry);
+    const reloadPage = await dialog.findByRole("button", reload);
+    expect(document.activeElement).toBe(dialog.getByRole("heading"));
+    reloadPage.focus();
+    act(() => onlineManager.setOnline(false));
+    expect(await dialog.findByText(t("offline_banner_title"))).toBeTruthy();
+    expect(reloadPage.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(reloadPage);
+    act(() => onlineManager.setOnline(true));
+    expect(reloadPage.getAttribute("aria-disabled")).not.toBe("true");
+
+    vi.doMock("./flow-diagram-view", diagramView);
+    const tryAgain = dialog.getByRole("button", { name: t("retry") });
+    tryAgain.focus();
+    fireEvent.click(tryAgain);
+    expect(await dialog.findByText(sketch.description)).toBeTruthy();
+    expect(document.activeElement).toBe(dialog.getByRole("heading"));
+    expect(dialog.queryByText(t("flows_diagram_load_failed"))).toBeNull();
+  });
+
   it("explains a proposal and prepares a question about its own step, never a saved step link", async () => {
     const diagram = flowSketch(
       "```flow\n1. Läs ansökan <- 0\n2. Granska <- 1 | Hitta uppgifter som saknas.\n```",

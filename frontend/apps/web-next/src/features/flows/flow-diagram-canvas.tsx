@@ -23,8 +23,6 @@ import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObj
 import { useTranslations } from "use-intl";
 import type { FlowDiagram } from "./flow-diagram";
 import { diagramFocus, type diagramTrace, type diagramLayout } from "./flow-diagram-layout";
-import "@xyflow/react/dist/base.css";
-import "./flow-diagram.css";
 
 type Geometry = ReturnType<typeof diagramLayout>;
 type Playback = ReturnType<typeof diagramTrace>;

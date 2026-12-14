@@ -37,10 +37,10 @@ export function stepName(step: Pick<FlowStep, "user_description">): string | nul
 }
 
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
-// The core trims each path segment, so "step_1 .output.text" still reads step 1.
-const STEP_ALIAS = /^step_(\d+)(?:$|_|\s*\.)/;
+/** A complete template path head, as in runtime_step_alias_order. A name can start with step_2_. */
+export const STEP_ALIAS = /^step_(0|[1-9][0-9]*)$/;
 /** A read of a step a change removed, as the reference editor marks it (`step_2_deleted`). */
-const DELETED_STEP_ALIAS = /^step_(\d+)_deleted/;
+export const DELETED_STEP_ALIAS = /^step_(\d+)_deleted$/;
 
 /** FlowVariableResolver sets these before adding step names. Other aliases depend on the payload. */
 export function runtimeRead(token: string, place?: TextPlace) {
@@ -120,15 +120,11 @@ export function readTarget(
 ): ReadTarget {
   const runtime = runtimeRead(token, place);
   if (runtime === "generated" || runtime === "flow_input") return { kind: runtime };
-  const removed = DELETED_STEP_ALIAS.exec(token);
-  if (removed) return { kind: "deleted", order: Number(removed[1]) };
-  const alias = STEP_ALIAS.exec(token);
-  if (alias) {
-    const order = Number(alias[1]);
-    return order < step.step_order
-      ? { kind: "step", order, via: "alias" }
-      : { kind: "not_earlier", order };
-  }
+  const head = token.split(".", 1)[0]!.trim();
+  const alias = STEP_ALIAS.exec(head);
+  const order = alias ? Number(alias[1]) : null;
+  if (order !== null && order > 0 && order < step.step_order)
+    return { kind: "step", order, via: "alias" };
   const earlier = steps
     .filter((candidate) => candidate.step_order < step.step_order)
     .sort((a, b) => a.step_order - b.step_order);
@@ -138,10 +134,15 @@ export function readTarget(
       ? { kind: "step", order: previous.step_order, via: "previous" }
       : { kind: "flow_input" };
   }
-  // A step can be read by its name; any other token is a run input or a
-  // system value.
+  // Earlier results occupy their aliases before names are registered. Legacy
+  // names can otherwise resemble a removed reference or a future alias.
   const named = earlier.find((candidate) => stepName(candidate) === token);
-  return named ? { kind: "step", order: named.step_order, via: "name" } : { kind: "flow_input" };
+  if (named && order !== step.step_order && !place?.sourceRef) {
+    return { kind: "step", order: named.step_order, via: "name" };
+  }
+  const removed = DELETED_STEP_ALIAS.exec(head);
+  if (removed) return { kind: "deleted", order: Number(removed[1]) };
+  return order === null ? { kind: "flow_input" } : { kind: "not_earlier", order };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

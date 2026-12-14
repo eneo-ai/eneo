@@ -59,9 +59,70 @@ describe("useToolChoices", () => {
     expect([...first.result.current.disabledCapabilities]).toEqual(["image_generation"]);
     first.unmount();
 
+    // A conversation without those tools may still update its own switches.
+    const limited = renderChoices({ ...personal, mcpServers: [] }, ["web_search"]);
+    expect(limited.result.current.disabledCapabilities.size).toBe(0);
+    expect(limited.result.current.disabledMcpServerIds.size).toBe(0);
+    act(() =>
+      limited.result.current.setDisabledTools({
+        capabilities: new Set(["web_search"]),
+        serverIds: new Set()
+      })
+    );
+    limited.unmount();
+
     const next = renderChoices(personal);
-    expect([...next.result.current.disabledCapabilities]).toEqual(["image_generation"]);
+    expect([...next.result.current.disabledCapabilities]).toEqual([
+      "web_search",
+      "image_generation"
+    ]);
     expect([...next.result.current.disabledMcpServerIds]).toEqual(["kalender"]);
+  });
+
+  it("does not overwrite a newer choice in another conversation when toggling a different tool", () => {
+    const first = renderChoices(personal);
+    const second = renderChoices(personal);
+    const change = (view: typeof first, serverOff: boolean, searchOff = false) =>
+      act(() =>
+        view.result.current.setDisabledTools({
+          capabilities: new Set(searchOff ? ["web_search"] : []),
+          serverIds: new Set(serverOff ? ["diarium"] : [])
+        })
+      );
+
+    change(first, true);
+    change(first, false);
+    change(second, true);
+    expect(first.result.current.disabledMcpServerIds.size).toBe(0);
+    change(first, false, true);
+
+    const next = renderChoices(personal);
+    expect([...next.result.current.disabledMcpServerIds]).toEqual(["diarium"]);
+    expect([...next.result.current.disabledCapabilities]).toEqual(["web_search"]);
+  });
+
+  it("keeps a previously disabled server off in an edited conversation when another enables it", () => {
+    const initial = renderChoices(personal);
+    const off = new Set(["diarium"]);
+    act(() => initial.result.current.setDisabledTools({ serverIds: off, capabilities: new Set() }));
+    initial.unmount();
+
+    const edited = renderChoices(personal);
+    const other = renderChoices(personal);
+    act(() =>
+      edited.result.current.setDisabledTools({
+        serverIds: off,
+        capabilities: new Set(["web_search"])
+      })
+    );
+    act(() =>
+      other.result.current.setDisabledTools({
+        serverIds: new Set(),
+        capabilities: new Set(["web_search"])
+      })
+    );
+    expect([...edited.result.current.disabledMcpServerIds]).toEqual(["diarium"]);
+    expect(renderChoices(personal).result.current.disabledMcpServerIds.size).toBe(0);
   });
 
   it("does not remember choices made with a space assistant", () => {

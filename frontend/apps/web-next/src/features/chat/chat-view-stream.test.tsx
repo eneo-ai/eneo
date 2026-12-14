@@ -1974,28 +1974,70 @@ describe("flow message editing across mode changes", () => {
     ]);
   });
 
-  it("turns off sketches, capabilities and servers together in the outgoing request", async () => {
-    const tools: ChatPartner = {
-      ...partner,
-      enabledCapabilities: ["charts"],
-      availableCapabilities: [{ purpose: "charts", available: true, reason: null }],
-      mcpServers: [
-        {
-          id: "diarium",
-          name: "Diarium",
-          purpose: "general",
-          is_enabled: true,
-          description: null,
-          http_url: null,
-          http_auth_type: null,
-          tags: null,
-          readiness_reason: null,
-          icon_url: null,
-          security_classification: null,
-          tools: []
-        }
-      ]
+  const tools: ChatPartner = {
+    ...partner,
+    enabledCapabilities: ["charts"],
+    availableCapabilities: [{ purpose: "charts", available: true, reason: null }],
+    mcpServers: [
+      {
+        id: "diarium",
+        name: "Diarium",
+        purpose: "general",
+        is_enabled: true,
+        description: null,
+        http_url: null,
+        http_auth_type: null,
+        tags: null,
+        readiness_reason: null,
+        icon_url: null,
+        security_classification: null,
+        tools: []
+      }
+    ]
+  };
+
+  it("keeps a disabled server when another tool changes during its absence", async () => {
+    spies.mode = "answer";
+    const chat = (chatPartner: ChatPartner, key = "session-1") => (
+      <Harness chatPartner={chatPartner} conversation={{ key }} flowDraftEditingAllowed={false} />
+    );
+    const view = renderInApp(chat(tools), {
+      appContext: testAppContext({ permissions: ["charts"] })
+    });
+    const toggle = async (name: string) => {
+      const button = screen.getByRole("button", { name: /Verktyg:/ });
+      fireEvent.click(button);
+      fireEvent.click(await screen.findByRole("switch", { name }));
+      fireEvent.click(button);
     };
+
+    await toggle("Diarium");
+    view.rerender(chat({ ...tools, mcpServers: [] }));
+    await toggle("Diagram");
+    view.rerender(chat(tools));
+    ask("Beskriv flödet");
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent[0]?.body).toMatchObject({
+      disabled_capabilities: ["charts"],
+      disabled_mcp_server_ids: ["diarium"]
+    });
+
+    // Re-enable the server while the capability is hidden.
+    view.rerender(chat({ ...tools, enabledCapabilities: [] }));
+    await toggle("Diarium");
+    view.rerender(chat(tools));
+    ask("Förklara mer");
+    await waitFor(() => expect(spies.sent).toHaveLength(2));
+    expect(spies.sent[1]?.body).toMatchObject({
+      disabled_capabilities: ["charts"],
+      disabled_mcp_server_ids: undefined
+    });
+
+    view.rerender(chat(tools, "session-2"));
+    expect(screen.getByRole("button", { name: /Verktyg: 3 av 3/ })).toBeTruthy();
+  });
+
+  it("turns off sketches, capabilities and servers together in the outgoing request", async () => {
     spies.mode = "answer";
     renderInApp(<Harness chatPartner={tools} flowDraftEditingAllowed={false} />, {
       appContext: testAppContext({ permissions: ["charts"] })

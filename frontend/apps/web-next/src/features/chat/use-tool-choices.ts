@@ -18,7 +18,9 @@ import {
   parseMcpPreferences,
   readMcpPreferencesRaw,
   saveMcpServerPreferences,
-  subscribeMcpPreferences
+  subscribeMcpPreferences,
+  updateMcpPreferences,
+  type McpServerPreferences
 } from "./mcp-preferences";
 
 const AUTO_ACCEPT_TOOLS_STORAGE_KEY = "autoAcceptToolsEnabled";
@@ -55,7 +57,7 @@ export function useToolChoices(partner: ChatPartner) {
     modelSupportsTools ? capability : withoutToolCalling(capability)
   );
   const mcpServers = useMemo(() => chatPartnerMcpServers(partner), [partner]);
-  const preferenceIds = useMemo(
+  const offeredIds = useMemo(
     () => [
       ...mcpServers.map((server) => server.id),
       ...allCapabilities.map((capability) => `capability:${capability.purpose}`)
@@ -82,48 +84,47 @@ export function useToolChoices(partner: ChatPartner) {
     ],
     [partner]
   );
-  const resolvedDisabledIds = useMemo(
-    () =>
-      initialDisabledMcpServerIds({
-        availableServerIds: preferenceIds,
-        defaultDisabledServerIds: defaultDisabledPreferenceIds,
-        preferences: savedPreferences
-      }),
-    [preferenceIds, defaultDisabledPreferenceIds, savedPreferences]
-  );
-
   const [autoAcceptTools, setAutoAcceptTools] = useState(autoAcceptToolsPreference);
-  const [selection, setSelection] = useState<DisabledTools | null>(null);
-  const { serverIds: disabledMcpServerIds, capabilities: disabledCapabilities } = useMemo(
+  const [selection, setSelection] = useState<McpServerPreferences | null>(null);
+  const disabledIds = useMemo(
     () =>
-      selection ?? {
-        serverIds: new Set(resolvedDisabledIds.filter((id) => !id.startsWith("capability:"))),
-        capabilities: new Set(
-          allCapabilities
-            .filter(({ purpose }) => resolvedDisabledIds.includes(`capability:${purpose}`))
-            .map(({ purpose }) => purpose)
-        )
-      },
-    [selection, allCapabilities, resolvedDisabledIds]
+      new Set(
+        initialDisabledMcpServerIds({
+          availableServerIds: offeredIds,
+          defaultDisabledServerIds: defaultDisabledPreferenceIds,
+          preferences: selection ?? savedPreferences
+        })
+      ),
+    [selection, offeredIds, defaultDisabledPreferenceIds, savedPreferences]
+  );
+  const activeDisabledMcpServerIds = useMemo(
+    () => pruneDisabledMcpServerIds(disabledIds, mcpServers),
+    [disabledIds, mcpServers]
+  );
+  const disabledCapabilities = useMemo(
+    () =>
+      new Set(
+        allCapabilities
+          .filter(({ purpose }) => disabledIds.has(`capability:${purpose}`))
+          .map(({ purpose }) => purpose)
+      ),
+    [allCapabilities, disabledIds]
   );
 
   function setDisabledTools(next: DisabledTools) {
-    setSelection(next);
-    if (!preferenceContext) return;
-    saveMcpServerPreferences(
-      preferenceContext,
-      preferenceIds,
-      new Set([
-        ...next.serverIds,
-        ...[...next.capabilities].map((purpose) => `capability:${purpose}`)
-      ])
-    );
+    const disabled = new Set([
+      ...next.serverIds,
+      ...[...next.capabilities].map((purpose) => `capability:${purpose}`)
+    ]);
+    // A snapshot from this conversation must not override unrelated choices
+    // made in another tab or turn a default into a permanent preference.
+    const changed = offeredIds.filter((id) => disabled.has(id) !== disabledIds.has(id));
+    if (!changed.length) return;
+    // Once edited, keep this conversation's choices stable across other tabs.
+    setSelection((current) => updateMcpPreferences(current ?? savedPreferences, changed, disabled));
+    if (preferenceContext) saveMcpServerPreferences(preferenceContext, changed, disabled);
   }
 
-  const activeDisabledMcpServerIds = useMemo(
-    () => pruneDisabledMcpServerIds(disabledMcpServerIds, mcpServers),
-    [disabledMcpServerIds, mcpServers]
-  );
   useEffect(() => {
     try {
       window.localStorage.setItem(
