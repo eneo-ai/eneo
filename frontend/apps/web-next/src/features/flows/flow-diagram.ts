@@ -182,11 +182,11 @@ export function flowDiagram(
         ? undefined
         : stepInputLabels(step, t);
     const output = outputFormat(step, t);
-    if (sends) {
-      lines.push(t("flows_diagram_sender"));
-    } else {
-      lines.push((inputs ? inputs.input + " → " : "") + producesLabel(step, t));
-    }
+    const operation = sends ? t("flows_diagram_sender") : outputModeLabel(step.output_mode, t);
+    // The picture describes the outgoing body, which can differ from the step result.
+    const result =
+      step.output_mode === "http_post" ? (output ?? operation) : producesLabel(step, t);
+    lines.push((inputs ? inputs.input + " → " : "") + result);
     const mode = step.review_policy?.mode;
     const review = mode && t(mode === "edit" ? "flows_review_edit" : "flows_review_view");
     if (review) lines.push(review);
@@ -200,7 +200,7 @@ export function flowDiagram(
       details: {
         ...inputs,
         ...(output && { output }),
-        operation: sends ? t("flows_diagram_sender") : outputModeLabel(step.output_mode, t),
+        operation,
         ...(review && { review }),
         ...(resources.length > 0 && { resources }),
         ...(step.output_mode === "http_post" && { external: t("flows_diagram_post") })

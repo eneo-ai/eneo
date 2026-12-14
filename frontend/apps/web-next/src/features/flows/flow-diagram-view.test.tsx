@@ -67,6 +67,21 @@ it("follows a direct dependency in either direction and keeps focus in the new d
   follow("Det som skickas in");
 });
 
+it("keeps focus on play and stop across the phone breakpoint", () => {
+  setViewport("desktop");
+  const t = testTranslator("sv");
+  const { diagram } = flowSketch("```flow\n1. Läs <- 0\n2. Granska <- 1\n```", t)!;
+  renderInApp(<DiagramView diagram={diagram} />);
+  const button = screen.getByRole("button", { name: t("flows_diagram_play") });
+  button.focus();
+  act(() => setViewport("phone"));
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  act(() => setViewport("desktop"));
+  expect(screen.getByRole("button", { name: t("flows_diagram_stop") })).toBe(button);
+  expect(document.activeElement).toBe(button);
+});
+
 it("keeps a chosen step framed on a rotated phone and frames playback without a pan", () => {
   setViewport("phone");
   const t = testTranslator("sv");

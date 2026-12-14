@@ -19,8 +19,10 @@ const POSSIBLE_REFERENCE = /[\/\\@*_#\x60]|\.(?=[\p{L}\p{N}])|:(?=\p{L})/u;
 const ABBREVIATION = /\b(?:t\.ex|bl\.a|m\.m|e\.g|i\.e)\.(?= |$)/giu;
 // Treat the colon in familiar Swedish inflections like a hyphen for validation only.
 const SWEDISH_INFLECTION = /(^| )(pdf|api|ai|pm):(s|(?:en|et|n|t|er|erna)s?)(?=[ ,.?]|$)/giu;
+// Assistant aliases may be all letters. Other prefixed IDs contain a digit,
+// unlike ordinary hyphenated words. Keep in sync with _SKETCH_ID in flows.py.
 const RAW_ID =
-  /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{16,}|\b(?:s\d+|(?:step|flow|assistant|tool|model)-[a-z0-9-]+)\b/i;
+  /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{16,}|\b(?:s\d+|assistant-[a-z0-9-]+|(?:step|flow|tool|model)-[a-z-]*\d[a-z0-9-]*)\b/i;
 
 function plain(value: string, pattern: RegExp, limit: number): boolean {
   return (
