@@ -32,6 +32,10 @@ describe("readMeaning", () => {
       order: 2,
       field: "beslut"
     });
+    expect(readMeaning(" step_2 . output . structured . beslut ", 3, flow)).toEqual(
+      readMeaning("step_2.output.structured.beslut", 3, flow)
+    );
+    expect(readMeaning("step_2.output.structured. .beslut", 3, flow).kind).toBe("other");
     expect(readMeaning("Sammanfatta", 3, flow)).toEqual({ kind: "step_answer", order: 1 });
     expect(readMeaning("föregående_steg", 3, flow)).toEqual({ kind: "step_answer", order: 2 });
     expect(readMeaning("section_index", 3, flow, { sectionIndex: true })).toEqual({

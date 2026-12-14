@@ -1,4 +1,4 @@
-import { stepName, templateParts } from "../flow-steps";
+import { runtimeRead, stepName, templateParts } from "../flow-steps";
 import { isJsonObject, objectOf, type FlowPublic, type StepConfig } from "./step-types";
 import { formFieldsOf } from "./step-variables";
 
@@ -64,8 +64,8 @@ const STEP_INPUT_KEYS: Record<string, "scalar" | "sequence"> = {
 };
 
 /**
- * What one reference of the step at `stepOrder` reads. Except for the system
- * date, follow the core's `_analyze_expression` (a step by name, a runtime
+ * What one reference of the step at `stepOrder` reads. After the run's fixed
+ * values, follow the core's `_analyze_expression` (a step by name, a runtime
  * variable, a step by `step_<n>`, a form field by its bare name, in that
  * order) and `_template_read_problem` (a path the value does not have, a step
  * without a result yet). `stepOrder` is where the text is read: the steps
@@ -77,12 +77,11 @@ export function readMeaning(
   flow: Pick<FlowPublic, "steps" | "metadata_json">,
   place: TextPlace = {}
 ): ReadMeaning {
-  const dot = token.indexOf(".");
-  const head = (dot < 0 ? token : token.slice(0, dot)).trim();
-  const tail = dot < 0 ? "" : token.slice(dot + 1).trim();
+  // The resolver trims every path segment. An empty segment is still an error.
+  const [head = "", ...selectors] = token.split(".").map((segment) => segment.trim());
   const other: ReadMeaning = { kind: "other", token };
-  // FlowVariableResolver sets the date before adding step names and never overwrites it.
-  if (head === "datum") return tail ? other : { kind: "date" };
+  if (!head || selectors.includes("")) return other;
+  const tail = selectors.join(".");
 
   const steps = [...flow.steps].sort((a, b) => a.step_order - b.step_order);
   const fieldLabel = (name: string) =>
@@ -95,13 +94,15 @@ export function readMeaning(
     return null;
   };
 
-  const named = steps.find((step) => stepName(step) === head);
+  const named = !runtimeRead(head, place) && steps.find((step) => stepName(step) === head);
   if (named)
     return (
       stepAt(named.step_order) ?? (tail ? other : { kind: "step_answer", order: named.step_order })
     );
 
   switch (head) {
+    case "datum":
+      return tail ? other : { kind: "date" };
     case "transkribering":
       return tail ? other : { kind: "transcription" };
     case "indata_text":
@@ -119,7 +120,7 @@ export function readMeaning(
       if (tail) return other;
       return place.sectionIndex ? { kind: "section_index" } : { kind: "section_index_unavailable" };
     case "step_input": {
-      const [key = "", ...rest] = tail ? tail.split(".") : [];
+      const [key = "", ...rest] = selectors;
       const shape = STEP_INPUT_KEYS[key];
       if (!shape) return other;
       if (rest.length === 0) return key === "text" ? { kind: "upload" } : { kind: "run_value" };
@@ -132,7 +133,7 @@ export function readMeaning(
       const input = head === "flow_input" ? tail : tail.startsWith("input.") ? tail.slice(6) : null;
       if (input === null) return tail === "input" ? { kind: "flow_input" } : { kind: "run_value" };
       if (!input) return { kind: "flow_input" };
-      const key = input.split(".")[0]!.trim();
+      const key = input.split(".")[0]!;
       const label = fieldLabel(key);
       if (label !== undefined) return { kind: "form_field", label };
       if (!FLOW_INPUT_KEYS.has(key)) return other;
@@ -150,7 +151,6 @@ export function readMeaning(
     if (RESULT_VALUES.has(tail)) return { kind: "run_value" };
     if (tail !== "output.structured" && !tail.startsWith("output.structured.")) return other;
     const path = tail === "output.structured" ? null : tail.slice("output.structured.".length);
-    if (path !== null && path.split(".").some((segment) => !segment)) return other;
     const read = steps.find((candidate) => candidate.step_order === order);
     if (read && read.output_type !== "json") return { kind: "fields_of_text", order };
     return path ? { kind: "step_field", order, field: path } : { kind: "step_structured", order };

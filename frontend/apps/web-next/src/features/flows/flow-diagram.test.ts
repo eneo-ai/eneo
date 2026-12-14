@@ -278,6 +278,60 @@ describe("flowDiagram", () => {
     expect(diagram(steps, { 3: "{{step_1_deleted . output.text}}" })).toBeNull();
   });
 
+  it("trims upload path segments without dropping empty or invalid indexes", () => {
+    const steps = [
+      makeStep(1),
+      makeStep(2, { input_config: { runtime_input: { enabled: true, required: true } } })
+    ];
+    for (const prompt of ["{{step_input.file_ids. 0}}", "{{step_input . file_ids . 0}}"]) {
+      const graph = diagram(steps, { 2: prompt });
+      expect(graph?.edges.filter((edge) => edge.target === "s2")).toEqual([
+        { source: "s1", target: "s2" },
+        { source: "material", target: "s2" }
+      ]);
+    }
+    for (const index of [" ", " . 0", "-1", "0.1"]) {
+      expect(diagram(steps, { 2: "{{step_input.file_ids." + index + "}}" })).toBeNull();
+    }
+  });
+
+  it("gives the section number precedence over a step name only in a per-section prompt", () => {
+    const first = makeStep(1, { user_description: "section_index" });
+    const section = makeStep(3, {
+      output_type: "json",
+      input_config: { text_processing: { mode: "process_each_section" } }
+    });
+    const incoming = (reader: FlowStep) => {
+      const graph = diagram([first, makeStep(2), reader], { 3: "{{section_index}}" });
+      return graph?.edges.filter((edge) => edge.target === "s3");
+    };
+    expect(incoming(section)).toEqual([{ source: "s2", target: "s3" }]);
+    expect(incoming(makeStep(3))).toEqual([
+      { source: "s1", target: "s3" },
+      { source: "s2", target: "s3" }
+    ]);
+    expect(incoming({ ...section, input_bindings: { question: "{{section_index}}" } })).toEqual([
+      { source: "s1", target: "s3" }
+    ]);
+    expect(diagram([first, makeStep(2), section], { 3: "{{section_index.value}}" })).toBeNull();
+  });
+
+  it("keeps the run input and previous result ahead of step names", () => {
+    for (const name of ["flow", "flow_input"]) {
+      const steps = [makeStep(1, { user_description: name }), makeStep(2), makeStep(3)];
+      const graph = diagram(steps, { 3: "{{" + name + "}}" });
+      expect(graph?.edges.filter((edge) => edge.target === "s3")).toEqual([
+        { source: "s2", target: "s3" },
+        { source: "material", target: "s3" }
+      ]);
+    }
+    const steps = [makeStep(1), makeStep(2, { user_description: "föregående_steg" })];
+    expect(diagram(steps, { 2: "{{föregående_steg}}" })?.edges).toContainEqual({
+      source: "s1",
+      target: "s2"
+    });
+  });
+
   it("allows the section number only in a per-section prompt, never in bindings", () => {
     const first = makeStep(1);
     const prompts = { 2: "{{section_index}}" };

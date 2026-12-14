@@ -91,7 +91,7 @@ import { ContextUsageBar } from "./context-usage-bar";
 import { ChatSkills } from "./chat-skills";
 import { ChatTools, mcpConversationOptions } from "./mcp-controls";
 import { QuestionPrompt, type AnswerDraft } from "./question-prompt";
-import { questionToAnswer } from "./questions";
+import { questionToAnswer, type OpenQuestion } from "./questions";
 import type { PendingUpload } from "./message-files";
 import { partnerCannotAnswer } from "./partner-model";
 import { awaitPartnerUpdates, hasPendingPartnerUpdates } from "./partner-updates";
@@ -108,7 +108,8 @@ function isoNow(): string {
 }
 
 type SentFiles = NonNullable<NonNullable<EneoUIMessage["metadata"]>["files"]>;
-type CardIdentity = Pick<AnswerDraft, "messageId" | "toolCallId">;
+// The sent text cannot reconstruct which labels were picked or the exact free text.
+type CardAnswer = { card: OpenQuestion; draft: AnswerDraft };
 
 /** The request options of a question as they stood when it left the composer. */
 type SendRequest = Omit<ChatSendOptions, "files" | "session_id" | "assistant_id" | "group_chat_id">;
@@ -438,7 +439,7 @@ function ConversationView({
   const pendingSendRef = useRef<{
     text: string;
     attachments: Attachment[];
-    fromCard: boolean;
+    cardAnswer?: CardAnswer;
   } | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestionState | null>(null);
   // A question whose files are on the server, waiting in the conversation for a
@@ -471,9 +472,10 @@ function ConversationView({
     return last?.role === "user" && last.metadata?.unanswered === true ? last : null;
   });
   const [answerDraft, setAnswerDraft] = useState<AnswerDraft>();
+  const [rejectedCard, setRejectedCard] = useState<OpenQuestion>();
   const [lastQuestion, setLastQuestion] = useState<{
     text: string;
-    retry: SentFiles | CardIdentity;
+    retry: SentFiles | CardAnswer;
     flowDraftEditingAllowed?: boolean;
   } | null>(
     () =>
@@ -614,16 +616,20 @@ function ConversationView({
         announce(described.message);
         if (!pending) return;
         if (streamStartedRef.current) {
-          // The accepted turn keeps its server-owned files and history. Only
-          // the rejected question text returns, without replacing a newer draft.
-          if (described.context && !pending.fromCard)
+          // Keep the accepted turn and its server-owned files in history.
+          // Return a context rejection to the field that sent it.
+          if (described.context && pending.cardAnswer) {
+            setRejectedCard(pending.cardAnswer.card);
+            setAnswerDraft(pending.cardAnswer.draft);
+          } else if (described.context) {
             setInput((current) => (current.trim() ? current : pending.text));
+          }
           return;
         }
         // Failed before the answer started: the question goes back to the
         // composer, attachments included. A first question takes the view back
         // to the start state; keep focus in the composer across that swap.
-        if (!pending.fromCard) setInput((current) => (current.trim() ? current : pending.text));
+        if (!pending.cardAnswer) setInput((current) => (current.trim() ? current : pending.text));
         attachments.restore(pending.attachments);
         setMessages((current) => {
           const last = current.at(-1);
@@ -645,6 +651,7 @@ function ConversationView({
         pendingSendRef.current = null;
         if (pending) releasePreviews(pending.attachments);
         if (mounted.current) {
+          if (!isError) setRejectedCard(undefined);
           if (isAbort) announce(t("chat_announce_stopped"));
           else if (!isError) announce(t("chat_announce_answer_ready"));
           onAnswerFinished?.();
@@ -668,9 +675,11 @@ function ConversationView({
 
   const busy = status === "submitted" || status === "streaming";
   const sending = busy || waitingToSend;
+  // A late rejection leaves the submitted answer in history, so its original
+  // question is no longer the last turn. A newer question takes precedence.
+  const openQuestion = questionToAnswer(messages, busy) ?? (busy ? null : rejectedCard);
   // Set a card aside while a message waits. A stop restores the same
   // question and answer without announcing it as a new question.
-  const openQuestion = questionToAnswer(messages, busy);
   const visibleQuestion = waitingToSend ? null : openQuestion;
   const openQuestionId = openQuestion?.toolCallId ?? null;
   const currentAnswer =
@@ -685,8 +694,8 @@ function ConversationView({
     currentAnswer &&
     lastQuestion &&
     !Array.isArray(lastQuestion.retry) &&
-    lastQuestion.retry.messageId === currentAnswer.messageId &&
-    lastQuestion.retry.toolCallId === currentAnswer.toolCallId;
+    lastQuestion.retry.card.messageId === currentAnswer.messageId &&
+    lastQuestion.retry.card.toolCallId === currentAnswer.toolCallId;
   // A retry can only narrow the original mode. Reopened unanswered
   // messages have no recorded mode, so retry those in Ask too.
   const retryInAsk = flowDraftEditingAllowed && lastQuestion?.flowDraftEditingAllowed !== true;
@@ -987,7 +996,7 @@ function ConversationView({
    * composer at once and waits in the conversation until all of them are on
    * the server (`awaitUploads`), or is withdrawn if they never are.
    */
-  function sendQuestion(question: string, source: "composer" | CardIdentity | "retry") {
+  function sendQuestion(question: string, source: "composer" | CardAnswer | "retry") {
     // A partial stream can already show a different card when a retry starts.
     const origin = source === "retry" ? lastQuestion?.retry : source;
     if (!origin) return;
@@ -1007,8 +1016,7 @@ function ConversationView({
       // The card owns only its answer. Leave the draft, files and quote
       // where the person put them, even if an upload is still pending.
       dockInputRef.current?.focus();
-      const { messageId, toolCallId } = origin;
-      issue(question, [], request, { messageId, toolCallId }, false);
+      issue(question, [], request, origin, false);
       return;
     }
     const fromComposer = origin === "composer";
@@ -1076,7 +1084,7 @@ function ConversationView({
     text: string,
     files: SentFiles,
     request: SendRequest,
-    draft: QuestionDraft | CardIdentity,
+    draft: QuestionDraft | CardAnswer,
     first: boolean
   ) {
     clearError();
@@ -1088,10 +1096,10 @@ function ConversationView({
     if (pendingSendRef.current) releasePreviews(pendingSendRef.current.attachments);
     // Uploaded attachments travel as file ids; the metadata renders them as
     // file chips under the question.
-    const fromCard = "messageId" in draft;
+    const fromCard = "card" in draft;
     pendingSendRef.current = {
       text,
-      fromCard,
+      cardAnswer: fromCard ? draft : undefined,
       attachments: attachments.detach(new Set(files.map((file) => file.id)))
     };
 
@@ -1340,7 +1348,7 @@ function ConversationView({
       if (!pendingAbort.current) return void stop();
       // "Stop and edit" should reveal the returned message even when a
       // touch browser never focused the button and a card reappears above it.
-      returnFocus.current = pendingSendRef.current?.fromCard ? "answer" : "composer";
+      returnFocus.current = pendingSendRef.current?.cardAnswer ? "answer" : "composer";
       pendingAbort.current.abort();
     },
     label: composerLabel,
@@ -1602,7 +1610,10 @@ function ConversationView({
                       ? { text: lastQuestion.text, hint: retryHint, send: retryLast }
                       : undefined
                   }
-                  onAnswer={(text) => sendQuestion(text, visibleQuestion)}
+                  onAnswer={(text) => {
+                    if (currentAnswer)
+                      sendQuestion(text, { card: visibleQuestion, draft: currentAnswer });
+                  }}
                   onDismiss={() => dockInputRef.current?.focus()}
                 />
               )

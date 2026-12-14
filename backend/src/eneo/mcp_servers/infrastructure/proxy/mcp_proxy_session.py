@@ -1528,13 +1528,15 @@ class MCPProxySession:
             await self._record_failure(server.id)
             raise
 
-    def round_refusals(self, tool_names: Iterable[str]) -> dict[int, str]:
+    def round_refusals(
+        self, tool_calls: Iterable[tuple[str, dict[str, Any] | None]]
+    ) -> dict[int, str]:
         """Reserve intent and return refusals by position in the full response."""
         if not self._flow_turns:
             return {}
         flows: list[tuple[int, FlowTurn, str]] = []
         reading_runs: set[FlowTurn] = set()
-        for index, name in enumerate(tool_names):
+        for index, (name, arguments) in enumerate(tool_calls):
             entry = self._tool_registry.get(name)
             if not entry or entry[0].id not in self._flow_turns:
                 continue
@@ -1543,6 +1545,8 @@ class MCPProxySession:
             flows.append((index, turn, tool))
             if tool == "read_run":
                 reading_runs.add(turn)
+                # A read cut by the call limit or approval still needs verification.
+                turn.begin_read(arguments)
             elif tool == "sketch_flow":
                 turn.prefer_sketch()
 
@@ -1592,7 +1596,7 @@ class MCPProxySession:
         total_start = time.perf_counter()
 
         # Direct callers may not have checked the round before dispatch.
-        refusals = self.round_refusals(tool_names)
+        refusals = self.round_refusals(tool_calls)
 
         # Each call connects to its server on first use (under the server's
         # lock, so parallel calls to one server share one connect attempt).

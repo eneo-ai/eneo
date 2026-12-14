@@ -4291,6 +4291,88 @@ async def test_streamed_flow_conflicts_are_checked_before_approval_and_call_limi
 
 @pytest.mark.usefixtures("declared_capabilities")
 @pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_run_read_over_the_call_limit_still_blocks_a_later_edit(
+    monkeypatch, streaming, malformed
+):
+    _cap_tool_calls(monkeypatch, per_round=1, per_turn=3)
+    proxy, call = await _flow_proxy(monkeypatch)
+    edit = json.dumps(
+        {
+            "expected_revision": 5,
+            "step_id": str(uuid4()),
+            "changes": {"user_description": "Summary"},
+        }
+    )
+    run = str(uuid4())
+    call.return_value = {
+        "content": [{"type": "text", "text": "summary"}],
+        "structured_content": {
+            "run_id": run,
+            "missing_step_ids": [],
+            "offset": 0,
+            "next_offset": None,
+            "draft_revision": 5,
+        },
+    }
+    admitted = json.dumps({"run_id": run})
+    withheld = "{bad" if malformed else json.dumps({"run_id": str(uuid4())})
+    calls = [
+        ("start", "flows__read_run", admitted),
+        ("run", "flows__read_run", withheld),
+        ("edit", "flows__update_step", edit),
+    ]
+    retry = ("retry", "flows__update_step", edit)
+    if streaming:
+        messages = []
+        await _confirming_round(
+            [
+                _tool_call_delta_chunk(
+                    index=index,
+                    tool_call_id=call_id,
+                    tool_name=tool,
+                    arguments=args,
+                    finish_reason="tool_calls" if call_id == "edit" else None,
+                )
+                for index, (call_id, tool, args) in enumerate(calls)
+            ],
+            messages,
+            next_round=[
+                _tool_call_chunk(
+                    tool_call_id=retry[0], tool_name=retry[1], arguments=retry[2]
+                )
+            ],
+            proxy=proxy,
+        )
+    else:
+        responses = [
+            _response(
+                tool_calls=[
+                    _response_tool_call(call_id, args, tool)
+                    for call_id, tool, args in batch
+                ],
+                finish_reason="tool_calls",
+            )
+            for batch in (calls, [retry])
+        ]
+        with patch.object(
+            tenant_model_adapter,
+            "_acompletion_call",
+            AsyncMock(side_effect=[*responses, _response(content="done")]),
+        ) as complete:
+            await _make_completion_adapter().get_response(
+                context=SimpleNamespace(), model_kwargs={}, mcp_proxy=proxy
+            )
+        messages = complete.await_args.kwargs["messages"]
+
+    call.assert_awaited_once_with("read_run", {"run_id": run})
+    assert _tool_result(messages, "run") == {"error": TOOL_CALL_LIMIT_MESSAGE}
+    assert "separate round" in _tool_result(messages, "edit")["error"]
+    assert "Draft edit refused" in _tool_result(messages, "retry")["error"]
+
+
+@pytest.mark.usefixtures("declared_capabilities")
+@pytest.mark.parametrize("streaming", [False, True])
 async def test_duplicate_sketch_leaves_room_for_a_read(monkeypatch, streaming):
     _cap_tool_calls(monkeypatch, per_round=2, per_turn=2)
     proxy, call = await _flow_proxy(monkeypatch)
