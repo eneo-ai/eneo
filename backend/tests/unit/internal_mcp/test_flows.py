@@ -15,6 +15,7 @@ from eneo.main.exceptions import (
     ConflictException,
     NotFoundException,
 )
+from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 
 
 def _compact_page(text: str):
@@ -2407,6 +2408,23 @@ def _runtime_chat(monkeypatch):
     return container, flow
 
 
+async def test_run_preserves_the_confirmed_version_if_publication_changes(monkeypatch):
+    from eneo.flows.api import flow_run_lifecycle_router
+
+    _, flow = _runtime_chat(monkeypatch)
+    flow.published_version = 2
+    create = AsyncMock(side_effect=BadRequestException("The publication changed."))
+    monkeypatch.setattr(flow_run_lifecycle_router, "create_flow_run", create)
+
+    result = await flows.run_flow(
+        MagicMock(), expected_flow_version=1, idempotency_key="k-1", inputs={}
+    )
+
+    assert result.isError
+    create.assert_awaited_once()
+    assert create.await_args.kwargs["run_in"].expected_flow_version == 1
+
+
 async def test_retry_run_starts_the_failed_run_again_and_names_the_new_run(monkeypatch):
     from eneo.flows.api import flow_run_retry_router
 
@@ -2479,6 +2497,16 @@ def test_every_tool_that_needs_edit_mode_is_withheld_while_the_chat_asks():
     assert needs_edit == flows.EDIT_MODE_TOOLS
 
 
+async def _flow_server(*, editing: bool, published_version: int | None):
+    return await flows.build_flows_mcp_server(
+        token="t",
+        tenant_id=uuid4(),
+        binding=flow_authoring_chat.AuthoringChatBinding(
+            flow_id=uuid4(), editing=editing, published_version=published_version
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     "purpose",
     [
@@ -2507,7 +2535,7 @@ async def test_sketch_is_an_opt_in_read_with_a_compact_receipt(monkeypatch, purp
     assert not result.isError
     assert result.structuredContent == {"steps": steps}
     assert "ansökan" not in result.content[0].text
-    off = await flows.build_flows_mcp_server(token="t", tenant_id=uuid4())
+    off = await _flow_server(editing=True, published_version=None)
     assert "sketch_flow" not in {tool.name for tool in off.tools}
 
 
@@ -2548,12 +2576,8 @@ async def test_invalid_sketch_is_refused_without_echoing_arguments(monkeypatch, 
 
 
 async def test_a_turn_in_ask_mode_gets_no_tool_that_changes_the_flow():
-    asking = await flows.build_flows_mcp_server(
-        token="t", tenant_id=uuid4(), editing=False
-    )
-    editing = await flows.build_flows_mcp_server(
-        token="t", tenant_id=uuid4(), editing=True
-    )
+    asking = await _flow_server(editing=False, published_version=2)
+    editing = await _flow_server(editing=True, published_version=None)
     offered = {tool.name for tool in asking.tools}
     assert offered.isdisjoint(flows.EDIT_MODE_TOOLS)
     assert {"read_flow", "read_flow_suggestions"} <= offered
@@ -2561,14 +2585,39 @@ async def test_a_turn_in_ask_mode_gets_no_tool_that_changes_the_flow():
     assert {tool.name for tool in editing.tools} - offered == flows.EDIT_MODE_TOOLS
 
 
+async def test_run_version_in_the_model_offer_is_local_to_the_bound_turn():
+    first = await _flow_server(editing=False, published_version=1)
+    second = await _flow_server(editing=False, published_version=2)
+    draft = await _flow_server(editing=True, published_version=None)
+    asking = await _flow_server(editing=False, published_version=None)
+
+    def descriptions(server):
+        return {
+            tool["function"]["name"]: tool["function"]["description"]
+            for tool in MCPProxySession([server]).get_tools_for_llm()
+        }
+
+    for version, server in ((1, first), (2, second)):
+        run = descriptions(server)["flows__run_flow"]
+        assert re.findall(r"expected_flow_version=(\d+)", run) == [str(version)]
+        assert "Ignore versions from earlier messages or runs" in run
+        assert MCPProxySession([server]).requires_confirmation("flows__run_flow")
+
+    run = descriptions(draft)["flows__run_flow"]
+    assert "expected_flow_version=" not in run
+    assert "separate round after publish_flow succeeds this turn" in run
+    assert "published_version" in run
+    assert "flows__run_flow" not in descriptions(asking)
+    assert {tool.name for tool in asking.tools} == {
+        tool.name for tool in second.tools
+    } - {"run_flow"}
+
+
 @pytest.mark.parametrize("editing", [True, False])
 async def test_flow_tools_never_advertise_temporary_file_references(editing):
     from eneo.files.model_file_references import FILE_HANDLE_INSTRUCTION
-    from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 
-    server = await flows.build_flows_mcp_server(
-        token="t", tenant_id=uuid4(), editing=editing
-    )
+    server = await _flow_server(editing=editing, published_version=None)
     proxy = MCPProxySession([server])
     offers = proxy.get_tools_for_llm()
     assert len(offers) == len(server.tools) > 0
@@ -2584,9 +2633,7 @@ async def test_flow_tools_never_advertise_temporary_file_references(editing):
 async def test_the_chat_has_no_tool_to_unpublish_a_flow():
     """Taking a published flow out of service is the person's action in the
     editor; the chat can only say so and wait."""
-    editing = await flows.build_flows_mcp_server(
-        token="t", tenant_id=uuid4(), editing=True
-    )
+    editing = await _flow_server(editing=True, published_version=None)
     assert "unpublish_flow" not in {tool.name for tool in editing.tools}
     assert "publish_flow" in {tool.name for tool in editing.tools}
 

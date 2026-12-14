@@ -1528,29 +1528,35 @@ class MCPProxySession:
             await self._record_failure(server.id)
             raise
 
-    def round_refusals(self, tool_names: Iterable[str]) -> dict[str, str]:
-        """Reserve intent and reject conflicts in the full model response."""
+    def round_refusals(self, tool_names: Iterable[str]) -> dict[int, str]:
+        """Reserve intent and return refusals by position in the full response."""
         if not self._flow_turns:
             return {}
-        flows: dict[str, tuple[FlowTurn, str]] = {}
+        flows: list[tuple[int, FlowTurn, str]] = []
         reading_runs: set[FlowTurn] = set()
-        for name in tool_names:
+        for index, name in enumerate(tool_names):
             entry = self._tool_registry.get(name)
             if not entry or entry[0].id not in self._flow_turns:
                 continue
             server, tool, _ = entry
             turn = self._flow_turns[server.id]
-            flows[name] = turn, tool
+            flows.append((index, turn, tool))
             if tool == "read_run":
                 reading_runs.add(turn)
             elif tool == "sketch_flow":
                 turn.prefer_sketch()
 
-        refusals: dict[str, str] = {}
-        for name, (turn, tool) in flows.items():
+        refusals: dict[int, str] = {}
+        # An invalid proposal may be corrected in a later response only.
+        sketches: set[FlowTurn] = set()
+        for index, turn, tool in flows:
             reason = turn.round_refusal(tool, reading_run=turn in reading_runs)
             if reason:
-                refusals[name] = reason
+                refusals[index] = reason
+            elif tool == "sketch_flow":
+                if turn in sketches:
+                    refusals[index] = "Only one proposal per round."
+                sketches.add(turn)
         return refusals
 
     async def call_tools_parallel(
@@ -1591,12 +1597,12 @@ class MCPProxySession:
         # Each call connects to its server on first use (under the server's
         # lock, so parallel calls to one server share one connect attempt).
         async def execute_single(
-            tool_name: str, arguments: dict[str, Any]
+            index: int, tool_name: str, arguments: dict[str, Any]
         ) -> dict[str, Any]:
-            if tool_name in refusals:
+            if index in refusals:
                 return {
                     "is_error": True,
-                    "content": [{"type": "text", "text": refusals[tool_name]}],
+                    "content": [{"type": "text", "text": refusals[index]}],
                 }
             try:
                 return await self.call_tool(tool_name, arguments)
@@ -1614,10 +1620,16 @@ class MCPProxySession:
             # Each dispatch, nested rounds included, spends the shared
             # allowance and authorizes on the request's database session,
             # which concurrent calls cannot share.
-            results = [await execute_single(name, args) for name, args in tool_calls]
+            results = [
+                await execute_single(index, name, args)
+                for index, (name, args) in enumerate(tool_calls)
+            ]
         else:
             results = await asyncio.gather(
-                *[execute_single(name, args) for name, args in tool_calls]
+                *(
+                    execute_single(index, name, args)
+                    for index, (name, args) in enumerate(tool_calls)
+                )
             )
 
         total_elapsed_ms = (time.perf_counter() - total_start) * 1000

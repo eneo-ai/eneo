@@ -818,7 +818,7 @@ def _split_withheld_calls(
     name: Callable[[_Call], str],
     call_id: Callable[[_Call], str | None],
     needs_decision: Callable[[_Call], bool],
-) -> tuple[list[_Call], list[_Call], dict[str, str]]:
+) -> tuple[list[_Call], list[tuple[_Call, str | None]]]:
     """Check the complete round for conflicts before approvals or budget cuts.
 
     Also withhold the MCP calls of a round under a call id the provider reused,
@@ -832,7 +832,8 @@ def _split_withheld_calls(
     (_withheld_result). Calls that share an id only with calls that need no
     decision stay, and the budget applies to each of them on its own.
 
-    Return both groups in round order and the proxy's reasons by tool name.
+    Keep both groups in round order, pairing each withheld call with any
+    refusal from the proxy.
     """
     refusals = mcp_proxy.round_refusals(name(call) for call in calls)
     uses = Counter(call_id(call) for call in calls)
@@ -842,21 +843,22 @@ def _split_withheld_calls(
         if uses[call_id(call)] > 1 and needs_decision(call)
     }
     stay: list[_Call] = []
-    withheld: list[_Call] = []
-    for call in calls:
-        if call_id(call) in withheld_ids or name(call) in refusals:
-            withheld.append(call)
+    withheld: list[tuple[_Call, str | None]] = []
+    for index, call in enumerate(calls):
+        reason = refusals.get(index)
+        if call_id(call) in withheld_ids or reason is not None:
+            withheld.append((call, reason))
         else:
             stay.append(call)
-    return stay, withheld, refusals
+    return stay, withheld
 
 
 def _withheld_result(
-    mcp_proxy: "MCPProxySession", name: str, refusals: dict[str, str], *, can_ask: bool
+    mcp_proxy: "MCPProxySession", name: str, reason: str | None, *, can_ask: bool
 ) -> dict[str, Any]:
     """Tell the model why a call was refused before approval."""
-    if name in refusals:
-        return {"error": refusals[name]}
+    if reason is not None:
+        return {"error": reason}
     if not can_ask and mcp_proxy.requires_confirmation(name):
         return dict(CONFIRMATION_UNAVAILABLE_RESULT)
     return dict(SHARED_CALL_ID_RESULT)
@@ -925,8 +927,7 @@ def _unasked_call_metadata(
 
 def _answer_withheld_calls(
     mcp_proxy: "MCPProxySession",
-    calls: list[_RoundCall],
-    refusals: dict[str, str],
+    calls: list[tuple[_RoundCall, str | None]],
     *,
     can_ask: bool,
     replies: _Replies,
@@ -938,11 +939,9 @@ def _answer_withheld_calls(
     records returned show the reader that it was denied, with the same text.
     """
     records: list[ToolCallMetadata] = []
-    for tc, tool_metadata in calls:
+    for (tc, tool_metadata), reason in calls:
         payload = json.dumps(
-            _withheld_result(
-                mcp_proxy, tc["function"]["name"], refusals, can_ask=can_ask
-            )
+            _withheld_result(mcp_proxy, tc["function"]["name"], reason, can_ask=can_ask)
         )
         replies[id(tc)] = {"role": "tool", "tool_call_id": tc["id"], "content": payload}
         records.append(
@@ -2823,8 +2822,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     # call that needs their confirmation is refused, never run,
                     # with every call under its id (_split_withheld_calls).
                     run_calls: list[ProviderToolCall] = []
-                    unasked_calls: list[ProviderToolCall] = []
-                    refusals: dict[str, str] = {}
+                    unasked_calls: list[tuple[ProviderToolCall, str | None]] = []
                     over_limit_calls: list[ProviderToolCall] = []
                     if external_calls:
                         assert mcp_proxy is not None
@@ -2836,7 +2834,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                                     "The model requested an unauthorized tool.",
                                     code="unauthorized_tool",
                                 )
-                        kept_calls, unasked_calls, refusals = _split_withheld_calls(
+                        kept_calls, unasked_calls = _split_withheld_calls(
                             proxy,
                             external_calls,
                             name=lambda call: call.name,
@@ -2847,7 +2845,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         )
                         for call in kept_calls:
                             if proxy.requires_confirmation(call.name):
-                                unasked_calls.append(call)
+                                unasked_calls.append((call, None))
                             else:
                                 run_calls.append(call)
                         run_calls, over_limit_calls = call_budget.split(run_calls)
@@ -2936,14 +2934,14 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 ),
                             )
                         )
-                    for call in unasked_calls:
+                    for call, reason in unasked_calls:
                         assert mcp_proxy is not None
                         try:
                             unasked_args = self._parse_tool_arguments(call.arguments)
                         except OpenAIException:
                             unasked_args = None
                         unasked_result = _withheld_result(
-                            mcp_proxy, call.name, refusals, can_ask=False
+                            mcp_proxy, call.name, reason, can_ask=False
                         )
                         replies[id(call)] = {
                             "role": "tool",
@@ -3959,7 +3957,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     asks_approval = require_tool_approval and can_ask
                     # A reused id under which a call needs a decision is
                     # withheld whole, before the window, so it takes no place.
-                    round_calls, withheld_calls, refusals = _split_withheld_calls(
+                    round_calls, withheld_calls = _split_withheld_calls(
                         mcp_proxy,
                         round_calls,
                         name=lambda call: call[0]["function"]["name"],
@@ -3976,7 +3974,6 @@ class TenantModelAdapter(CompletionModelAdapter):
                     withheld_metadata = _answer_withheld_calls(
                         mcp_proxy,
                         withheld_calls,
-                        refusals,
                         can_ask=can_ask,
                         replies=replies,
                     )

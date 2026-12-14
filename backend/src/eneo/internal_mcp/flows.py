@@ -52,6 +52,7 @@ from eneo.main.exceptions import (
 if TYPE_CHECKING:
     from eneo.assistants.api.assistant_models import AssistantPublic
     from eneo.flows.api.flow_models import FlowPublic, FlowStepPublic
+    from eneo.flows.application.flow_authoring_chat import AuthoringChatBinding
     from eneo.flows.domain.flow import Flow
     from eneo.flows.domain.flow_suggestion_model import FlowSuggestion
     from eneo.flows.infrastructure.flow_repo import StoredAssistantPrompt
@@ -2936,12 +2937,31 @@ async def sketch_flow(
 
 
 async def build_flows_mcp_server(
-    *, token: str, tenant_id: UUID, editing: bool = True, sketch_enabled: bool = False
+    *,
+    token: str,
+    tenant_id: UUID,
+    binding: AuthoringChatBinding,
+    sketch_enabled: bool = False,
 ):
-    """Offer the proposal tool only to a client that can display it."""
-    excluded = set() if editing else set(EDIT_MODE_TOOLS)
+    """Offer tools for this turn's flow state. Each call still checks live access."""
+    excluded = set() if binding.editing else set(EDIT_MODE_TOOLS)
     if not sketch_enabled:
         excluded.add("sketch_flow")
+    # The model can request read_flow and run_flow together, before it sees
+    # the read result. Give it the authorized version in the initial offer.
+    suffixes = {}
+    if binding.published_version is not None:
+        suffixes["run_flow"] = (
+            f"\nCurrent publication: use expected_flow_version={binding.published_version}. "
+            "Ignore versions from earlier messages or runs."
+        )
+    elif binding.editing:
+        suffixes["run_flow"] = (
+            "\nUnpublished. Only run in a separate round after publish_flow succeeds "
+            "this turn. Use its returned published_version for expected_flow_version."
+        )
+    else:
+        excluded.add("run_flow")
     return await build_ephemeral_server(
         mcp,
         name=FLOWS_SERVER_NAME,
@@ -2949,6 +2969,7 @@ async def build_flows_mcp_server(
         token=token,
         tenant_id=tenant_id,
         exclude_tools=excluded,
+        tool_description_suffixes=suffixes,
         # Saved endpoints must outlive the chat. Runs take file IDs via the
         # run contract, never a temporary conversation download link.
         accepts_conversation_files=False,

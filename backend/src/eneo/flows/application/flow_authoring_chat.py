@@ -756,9 +756,18 @@ async def load_authoring_chat(
     return chat
 
 
+@dataclass(frozen=True)
+class AuthoringChatBinding:
+    """The authorized flow and its state at the start of this turn."""
+
+    flow_id: UUID
+    editing: bool
+    published_version: int | None
+
+
 async def authoring_chat_binding(
     container: Container, *, session_id: UUID, assistant_id: UUID
-) -> tuple[UUID, bool]:
+) -> AuthoringChatBinding:
     """Offer edit tools only where the editor can currently use them.
 
     Keep the saved preference intact. Every action checks access again under lock.
@@ -776,7 +785,11 @@ async def authoring_chat_binding(
             scope_filter=access.scope_filter,
         ).can_edit
     )
-    return chat.flow_id, editing
+    return AuthoringChatBinding(
+        flow_id=chat.flow_id,
+        editing=editing,
+        published_version=access.flow.published_version,
+    )
 
 
 async def load_authoring_chat_with_access(

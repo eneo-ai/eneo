@@ -19,6 +19,7 @@ from eneo.flows.application import flow_authoring_chat
 from eneo.flows.application.flow_authoring_chat import (
     AUTHORING_INSTRUCTIONS,
     CONFIGURATION_EXAMPLES,
+    AuthoringChatBinding,
     starts_in_edit_mode,
     tool_runtime_capabilities,
 )
@@ -622,6 +623,7 @@ async def test_a_change_to_a_published_flow_is_refused_before_anything_happens(
     [
         (True, None, True, True),
         (True, 1, True, False),
+        (False, 2, False, False),
         (True, None, False, False),
         (False, None, True, False),
     ],
@@ -648,7 +650,9 @@ async def test_offered_edit_tools_follow_the_editor_without_changing_the_prefere
 
     assert await flow_authoring_chat.authoring_chat_binding(
         MagicMock(), session_id=uuid4(), assistant_id=uuid4()
-    ) == (chat.flow_id, offered)
+    ) == AuthoringChatBinding(
+        flow_id=chat.flow_id, editing=offered, published_version=published
+    )
     assert chat.editing is saved
 
 

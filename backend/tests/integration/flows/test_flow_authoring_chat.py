@@ -1774,7 +1774,9 @@ async def test_a_flow_message_can_only_narrow_the_saved_mode(
         )
         assert response.status_code == 200, response.text
         tools = offered[-1]
-        assert {"read_flow", "run_flow"} <= tools
+        assert "read_flow" in tools
+        # This flow is a draft. Only an editing turn can publish and then run.
+        assert ("run_flow" in tools) == ("publish_flow" in tools)
         return tools & flows.EDIT_MODE_TOOLS
 
     # A second tab enables editing before the first tab's Ask reaches us.
@@ -2584,15 +2586,15 @@ async def test_editor_publication_masks_edit_tools_and_refuses_pending_actions(
     chat = (await client.post(base + "/authoring-chat/", headers=headers)).json()
     ctx = _loopback_ctx(await _chat_token(db_container, admin_user, chat))
 
-    async def bound_for_edit():
+    async def binding():
         async with db_container() as container:
-            flow_id, editing = await authoring_chat_binding(
+            bound = await authoring_chat_binding(
                 container,
                 session_id=UUID(chat["session_id"]),
                 assistant_id=UUID(chat["assistant_id"]),
             )
-            assert str(flow_id) == flow["id"]
-            return editing
+            assert str(bound.flow_id) == flow["id"]
+            return bound.editing, bound.published_version
 
     saved = await client.patch(
         base + "/editor/",
@@ -2605,11 +2607,11 @@ async def test_editor_publication_masks_edit_tools_and_refuses_pending_actions(
     )
     assert saved.status_code == 200, saved.text
     revision = saved.json()["draft_revision"]
-    assert await bound_for_edit()
+    assert await binding() == (True, None)
 
     published = await client.post(base + "/publish/", headers=headers)
     assert published.status_code == 200, published.text
-    assert not await bound_for_edit()
+    assert await binding() == (False, 1)
     assert not (await flows.read_flow(ctx)).isError
 
     # Approved runtime actions still get as far as their own permission
@@ -2643,7 +2645,7 @@ async def test_editor_publication_masks_edit_tools_and_refuses_pending_actions(
 
     unpublished = await client.post(base + "/unpublish/", headers=headers)
     assert unpublished.status_code == 200, unpublished.text
-    assert await bound_for_edit()
+    assert await binding() == (True, None)
 
 
 @pytest.mark.parametrize("changes", [1, 2])

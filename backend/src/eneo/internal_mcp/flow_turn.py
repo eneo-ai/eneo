@@ -51,15 +51,6 @@ class FlowTurn:
         """Check conflicts before the round is narrowed by approval or limits."""
         if reading_run and tool in EDIT_MODE_TOOLS:
             return "Read the run before editing the draft in a separate round."
-        if (
-            self._intent in ("proposing", "sketch_requested")
-            and tool != "sketch_flow"
-            and not tool.startswith("read_")
-        ):
-            return "This message is for a sketch only. Wait for a new request to act."
-        return None
-
-    def begin_call(self, tool: str, arguments: dict[str, Any]) -> str | None:
         if tool == "sketch_flow":
             if self._intent == "acting":
                 return (
@@ -67,13 +58,21 @@ class FlowTurn:
                 )
             if self._intent == "sketch_requested":
                 return "Only one proposal per message. Do not retry."
+        elif self._intent in ("proposing", "sketch_requested") and not tool.startswith(
+            "read_"
+        ):
+            return "This message is for a sketch only. Wait for a new request to act."
+        return None
+
+    def begin_call(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        refusal = self.round_refusal(tool, reading_run=False) or self.refusal(
+            tool, arguments
+        )
+        if refusal:
+            return refusal
+        if tool == "sketch_flow":
             self._intent = "sketch_requested"
         elif not tool.startswith("read_"):
-            refusal = self.round_refusal(tool, reading_run=False) or self.refusal(
-                tool, arguments
-            )
-            if refusal:
-                return refusal
             self._intent = "acting"
         return None
 

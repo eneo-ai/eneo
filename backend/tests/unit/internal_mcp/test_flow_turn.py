@@ -5,13 +5,19 @@ from uuid import uuid4
 
 import pytest
 
+from eneo.flows.application.flow_authoring_chat import AuthoringChatBinding
 from eneo.internal_mcp.flows import EDIT_MODE_TOOLS, build_flows_mcp_server
 from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 
 
 async def _proxy(monkeypatch, *, sketch=False):
     server = await build_flows_mcp_server(
-        token="test", tenant_id=uuid4(), sketch_enabled=sketch
+        token="test",
+        tenant_id=uuid4(),
+        binding=AuthoringChatBinding(
+            flow_id=uuid4(), editing=True, published_version=None
+        ),
+        sketch_enabled=sketch,
     )
     proxy = MCPProxySession([server])
     client = AsyncMock()

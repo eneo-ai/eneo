@@ -27,6 +27,7 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.completion_models.infrastructure.context_builder import ContextBuilder
 from eneo.embedding_models.domain.embedding_model import EmbeddingModel
+from eneo.flows.application.flow_authoring_chat import AuthoringChatBinding
 from eneo.governance_policy.domain.policy_resolver import EffectiveConfig
 from eneo.main.exceptions import (
     NotFoundException,
@@ -282,8 +283,10 @@ async def test_a_hidden_assistant_answers_only_in_its_authoring_chat(
     turn: TurnFixture,
 ):
     turn.assistant.hidden = True
-    flow_id = uuid4()
-    bound = AsyncMock(return_value=(flow_id, True))
+    binding = AuthoringChatBinding(
+        flow_id=uuid4(), editing=True, published_version=None
+    )
+    bound = AsyncMock(return_value=binding)
     turn.service._authoring_chat_binding = bound
 
     with pytest.raises(NotFoundException):
@@ -301,8 +304,30 @@ async def test_a_hidden_assistant_answers_only_in_its_authoring_chat(
     bound.assert_awaited_once_with(
         session_id=turn.session.id, assistant_id=turn.assistant.id
     )
-    assert prepared.authoring_flow_id == flow_id
-    assert prepared.authoring_editing is True
+    assert prepared.authoring_chat == binding
+
+
+async def test_ask_keeps_the_bound_publication_in_the_run_tool(turn: TurnFixture):
+    turn.assistant.hidden = True
+    turn.service._authoring_chat_binding = AsyncMock(
+        return_value=AuthoringChatBinding(
+            flow_id=uuid4(), editing=False, published_version=2
+        )
+    )
+    turn.service.auth_service.create_scoped_mcp_token.return_value = "test"
+    prepared = await turn.service._prepare_turn(
+        question="Run the flow",
+        assistant_id=turn.assistant.id,
+        session_id=turn.session.id,
+        flow_draft_editing_allowed=False,
+    )
+
+    resources = await turn.service._prepare_execution_resources(prepared, turn.session)
+    assert resources.flows is not None
+    tools = {tool.name: tool.description for tool in resources.flows.tools}
+    assert "expected_flow_version=2" in tools["run_flow"]
+    assert "publish_flow" not in tools
+    assert not turn.requests
 
 
 async def test_an_ordinary_assistant_turn_has_no_authoring_flow(turn: TurnFixture):
@@ -312,7 +337,7 @@ async def test_an_ordinary_assistant_turn_has_no_authoring_flow(turn: TurnFixtur
         session_id=turn.session.id,
     )
 
-    assert prepared.authoring_flow_id is None
+    assert prepared.authoring_chat is None
 
 
 async def test_prepare_does_not_start_inference_or_create_conversation(

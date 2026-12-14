@@ -188,7 +188,7 @@ class _FakeMCPProxy:
         del prefixed_tool_name
         return False
 
-    def round_refusals(self, tool_names) -> dict[str, str]:
+    def round_refusals(self, tool_names) -> dict[int, str]:
         return {}
 
     def requires_confirmation(self, prefixed_tool_name: str) -> bool:
@@ -4205,10 +4205,16 @@ async def test_without_required_approval_an_external_tool_runs_unasked():
 
 
 async def _flow_proxy(monkeypatch):
+    from eneo.flows.application.flow_authoring_chat import AuthoringChatBinding
     from eneo.internal_mcp.flows import build_flows_mcp_server
 
     server = await build_flows_mcp_server(
-        token="test", tenant_id=uuid4(), sketch_enabled=True
+        token="test",
+        tenant_id=uuid4(),
+        binding=AuthoringChatBinding(
+            flow_id=uuid4(), editing=True, published_version=None
+        ),
+        sketch_enabled=True,
     )
     proxy = mcp_proxy_session.MCPProxySession([server])
     client = AsyncMock()
@@ -4281,6 +4287,108 @@ async def test_streamed_flow_conflicts_are_checked_before_approval_and_call_limi
     manager.request_approval.assert_not_awaited()
     call.assert_awaited_once_with(second, {})
     assert _tool_result(messages, "act")["error"]
+
+
+@pytest.mark.usefixtures("declared_capabilities")
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_duplicate_sketch_leaves_room_for_a_read(monkeypatch, streaming):
+    _cap_tool_calls(monkeypatch, per_round=2, per_turn=2)
+    proxy, call = await _flow_proxy(monkeypatch)
+    calls = [
+        ("first", "flows__sketch_flow"),
+        ("duplicate", "flows__sketch_flow"),
+        ("read", "flows__read_flow"),
+    ]
+    if streaming:
+        messages = []
+        await _confirming_round(
+            [
+                _tool_call_delta_chunk(
+                    index=index,
+                    tool_call_id=call_id,
+                    tool_name=tool,
+                    arguments="{}",
+                    finish_reason="tool_calls" if call_id == "read" else None,
+                )
+                for index, (call_id, tool) in enumerate(calls)
+            ],
+            messages,
+            proxy=proxy,
+            approval_manager=_deciding(approved=True),
+            approval_context=_approval_context(),
+        )
+    else:
+        response = _response(
+            tool_calls=[_response_tool_call(i, "{}", tool) for i, tool in calls],
+            finish_reason="tool_calls",
+        )
+        with patch.object(
+            tenant_model_adapter,
+            "_acompletion_call",
+            AsyncMock(side_effect=[response, _response(content="done")]),
+        ) as complete:
+            await _make_completion_adapter().get_response(
+                context=SimpleNamespace(), model_kwargs={}, mcp_proxy=proxy
+            )
+        messages = complete.await_args.kwargs["messages"]
+    assert [entry.args for entry in call.await_args_list] == [
+        ("sketch_flow", {}),
+        ("read_flow", {}),
+    ]
+    assert "Only one proposal" in _tool_result(messages, "duplicate")["error"]
+
+
+async def test_duplicate_sketch_after_an_error_can_retry_only_next_round(monkeypatch):
+    proxy, call = await _flow_proxy(monkeypatch)
+    call.return_value = {"is_error": True, "content": []}
+    first, duplicate = await proxy.call_tools_parallel(
+        [("flows__sketch_flow", {}), ("flows__sketch_flow", {})]
+    )
+    assert first["is_error"]
+    assert duplicate["is_error"]
+    call.assert_awaited_once_with("sketch_flow", {})
+    call.return_value = {"content": [{"type": "text", "text": "ok"}]}
+    assert (await proxy.call_tool("flows__update_step", {}))["is_error"]
+    (retry,) = await proxy.call_tools_parallel([("flows__sketch_flow", {})])
+    assert not retry.get("is_error")
+    assert call.await_count == 2
+
+
+async def test_an_edit_leaves_the_last_call_for_another_edit_not_a_sketch(monkeypatch):
+    _cap_tool_calls(monkeypatch, per_round=2, per_turn=2)
+    proxy, call = await _flow_proxy(monkeypatch)
+    messages = []
+    await _confirming_round(
+        [
+            _tool_call_chunk(
+                tool_name="flows__update_step", arguments='{"expected_revision":1}'
+            )
+        ],
+        messages,
+        next_round=[
+            _tool_call_delta_chunk(
+                index=0,
+                tool_call_id="sketch",
+                tool_name="flows__sketch_flow",
+                arguments="{}",
+            ),
+            _tool_call_delta_chunk(
+                index=1,
+                tool_call_id="edit",
+                tool_name="flows__update_step",
+                arguments='{"expected_revision":2}',
+                finish_reason="tool_calls",
+            ),
+        ],
+        proxy=proxy,
+        approval_manager=_deciding(approved=True),
+        approval_context=_approval_context(),
+    )
+    assert [entry.args for entry in call.await_args_list] == [
+        ("update_step", {"expected_revision": 1}),
+        ("update_step", {"expected_revision": 2}),
+    ]
+    assert "already attempted" in _tool_result(messages, "sketch")["error"]
 
 
 async def test_a_call_outside_the_budget_never_asks_for_approval(monkeypatch):

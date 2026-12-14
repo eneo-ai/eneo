@@ -326,6 +326,7 @@ if TYPE_CHECKING:
     )
     from eneo.document_templates.domain import DocumentTemplateReference
     from eneo.files.file_models import File
+    from eneo.flows.application.flow_authoring_chat import AuthoringChatBinding
     from eneo.governance_policy.application.effective_config_service import (
         EffectiveConfigService,
     )
@@ -380,8 +381,7 @@ class _PreparedAssistantTurn:
     is_personal_default: bool
     # The flow a hidden assistant's chat edits; its turns get the flows tools,
     # the changing ones only while the chat is in edit mode.
-    authoring_flow_id: UUID | None = None
-    authoring_editing: bool = False
+    authoring_chat: "AuthoringChatBinding | None" = None
     flow_sketch_enabled: bool = False
 
 
@@ -3882,20 +3882,19 @@ class AssistantService:
             tool_assistant_id=tool_assistant_id,
         )
         active_assistant = space.get_assistant(assistant_id=assistant_id)
-        authoring_flow_id: UUID | None = None
-        authoring_editing = False
+        authoring_chat = None
         if active_assistant.hidden:
             # A hidden assistant answers only in the flow authoring chat it was
             # made for, continued by the person the chat belongs to.
             if session_id is None or tool_assistant_id is not None:
                 raise NotFoundException("Assistant not found.")
-            authoring_flow_id, authoring_editing = await self._authoring_chat_binding(
+            authoring_chat = await self._authoring_chat_binding(
                 session_id=session_id, assistant_id=assistant_id
             )
             # A question sent in Ask stays in Ask if another tab switched to
             # Edit. Only the server binding can grant access to editing tools.
             if flow_draft_editing_allowed is False:
-                authoring_editing = False
+                authoring_chat = replace(authoring_chat, editing=False)
         if tool_assistant_id is not None and any(
             assistant.id == tool_assistant_id and assistant.hidden
             for assistant in space.assistants
@@ -4164,16 +4163,14 @@ class AssistantService:
             model_route=model_route,
             initial_skill_context_tokens=initial_skill_snapshot.measurement.tokens,
             is_personal_default=is_personal_default,
-            authoring_flow_id=authoring_flow_id,
-            authoring_editing=authoring_editing,
+            authoring_chat=authoring_chat,
             flow_sketch_enabled=flow_sketch_enabled,
         )
 
     async def _authoring_chat_binding(
         self, *, session_id: UUID, assistant_id: UUID
-    ) -> tuple[UUID, bool]:
-        """The flow the chat edits and whether it is in edit mode, after the
-        binding's own access checks."""
+    ) -> "AuthoringChatBinding":
+        """Resolve this turn's flow state after the binding's access checks."""
         from dependency_injector import providers
 
         from eneo.flows.application.flow_authoring_chat import authoring_chat_binding
@@ -4218,9 +4215,7 @@ class AssistantService:
                     self.user,
                     assistant_id=assistant_to_ask.id,
                     # The flows tools find their flow through the chat.
-                    session_id=(
-                        session.id if prepared.authoring_flow_id is not None else None
-                    ),
+                    session_id=session.id if prepared.authoring_chat else None,
                     table_tools=table_tools_attached,
                     derived_from=self.user.credential,
                 )
@@ -4265,7 +4260,7 @@ class AssistantService:
         # tools; a model without tool calling only talks about it.
         flows_mcp_server = None
         if (
-            prepared.authoring_flow_id is not None
+            prepared.authoring_chat is not None
             and prepared.effective_completion_model.supports_tool_calling
         ):
             from eneo.internal_mcp.flows import build_flows_mcp_server
@@ -4273,7 +4268,7 @@ class AssistantService:
             flows_mcp_server = await build_flows_mcp_server(
                 token=mint_scoped_token(),
                 tenant_id=self.user.tenant_id,
-                editing=prepared.authoring_editing,
+                binding=prepared.authoring_chat,
                 sketch_enabled=prepared.flow_sketch_enabled,
             )
 
