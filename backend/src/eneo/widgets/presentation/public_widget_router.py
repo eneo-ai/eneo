@@ -95,6 +95,7 @@ async def get_widget_config(request: Request, response: Response, widget: Active
         token_generation=widget.token_generation,
         show_sources=widget.show_sources,
         show_tool_activity=widget.show_tool_activity,
+        show_specialist_answers=widget.show_specialist_answers,
         collects_feedback_text=widget.privacy.store_feedback_text,
         single_turn=widget.privacy.never_persists,
         frame_ancestors=frame_ancestor_sources(widget.allowed_origins),
@@ -209,11 +210,11 @@ def _principal(request: Request) -> WidgetPrincipal:
         "Ask the widget's assistant as a visitor. Always streams Server-Sent"
         " Events. Pass `session_id` to continue one of the visitor's own"
         " sessions. The assistant answers as configured, with its knowledge,"
-        " MCP servers and web search; specialists, image generation, images"
-        " returned by tools and uploads are not available to visitors. The"
-        " stream never carries the model, reasoning or tool results; references"
-        " and tool calls follow the widget's `show_sources` and"
-        " `show_tool_activity`."
+        " MCP servers and web search. An activated specialist package may consult"
+        " published specialists. One visitor message covers the whole question."
+        " Specialist details, references and tool activity follow the widget's"
+        " `show_specialist_answers`, `show_sources` and `show_tool_activity`."
+        " Images, uploads, private handoffs, reasoning and tool results are excluded."
     ),
     responses=responses.streaming_response(AskChatResponse, [400, 401, 404, 429, 503]),
 )

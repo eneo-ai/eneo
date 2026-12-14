@@ -12,9 +12,13 @@ function event(permissions: string[]) {
       data: { release: null },
       parent: vi.fn().mockResolvedValue({
         user: { roles: [{ permissions }], predefined_roles: [] },
-        currentSpace: { id: "space-1" },
+        currentSpace: {
+          id: "space-1",
+          applications: {
+            assistants: { items: [{ id: "assistant-1", name: "Orchestrator", published: true }] }
+          }
+        },
         eneo: {
-          assistants: { get: vi.fn().mockResolvedValue({ id: "assistant-1" }) },
           widgets: {
             list: vi.fn().mockResolvedValue([]),
             policy: { get },
@@ -31,7 +35,17 @@ describe("assistant widget loader", () => {
     const { event: loadEvent, get, policy } = event(["widgets"]);
     const result = await load(loadEvent as never);
     expect(get).toHaveBeenCalledTimes(1);
-    expect(result).toMatchObject({ isAdmin: false, policy });
+    expect(result).toMatchObject({
+      isAdmin: false,
+      policy,
+      assistant: { id: "assistant-1", name: "Orchestrator" }
+    });
+  });
+
+  test("a target outside the reader's space is unavailable", async () => {
+    const { event: loadEvent } = event(["widgets"]);
+    loadEvent.params.assistantId = "other-assistant";
+    await expect(load(loadEvent as never)).rejects.toMatchObject({ status: 404 });
   });
 
   test("an unreadable policy leaves the server to enforce it", async () => {

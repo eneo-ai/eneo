@@ -595,6 +595,7 @@ export function WidgetChat({
                         isLoading={asking}
                         showSources={config.show_sources ?? true}
                         showActivity={config.show_tool_activity ?? true}
+                        showSpecialists={config.show_specialist_answers ?? false}
                         persona={persona}
                       />
                     ))}
