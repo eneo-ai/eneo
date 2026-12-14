@@ -4,7 +4,11 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 from eneo.jobs.job_manager import CRAWLER_QUEUE_NAME
-from eneo.worker.redis.client import get_worker_health, parse_arq_health_string
+from eneo.worker.redis.client import (
+    WORKER_HEALTH_UNREADABLE,
+    get_worker_health,
+    parse_arq_health_string,
+)
 
 
 async def test_worker_health_can_target_the_crawler_queue(monkeypatch) -> None:
@@ -16,6 +20,26 @@ async def test_worker_health_can_target_the_crawler_queue(monkeypatch) -> None:
 
     redis.get.assert_awaited_once_with(f"{CRAWLER_QUEUE_NAME}:health-check")
     assert health.status == "HEALTHY"
+
+
+async def test_worker_health_keeps_a_redis_error_out_of_its_answer(
+    monkeypatch, caplog
+) -> None:
+    """The health endpoint is public, so what Redis says when it cannot be
+    reached goes to the server log and not into the answer."""
+    redis = AsyncMock()
+    redis.get.side_effect = ConnectionError(
+        "Error 111 connecting to redis.internal:6379. Connection refused."
+    )
+    monkeypatch.setattr("eneo.worker.redis.client.r", redis)
+
+    with caplog.at_level("WARNING", logger="eneo.worker.redis.client"):
+        health = await get_worker_health()
+
+    assert health.status == "UNKNOWN"
+    assert health.last_heartbeat is None
+    assert health.details == WORKER_HEALTH_UNREADABLE
+    assert "redis.internal" in caplog.text
 
 
 class TestParseArqHealthString:

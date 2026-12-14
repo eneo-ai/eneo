@@ -85,6 +85,52 @@ export function initAudit(client) {
     },
 
     /**
+     * Start a background export of audit logs. Requires an active audit access
+     * session (created via createAccessSession).
+     * @param {import('../types/schema').components["schemas"]["ExportJobRequest"]} request
+     * @returns {Promise<import('../types/schema').components["schemas"]["ExportJobResponse"]>}
+     * @throws {EneoError}
+     * */
+    requestExport: async (request) => {
+      const res = await client.fetch("/api/v1/audit/logs/export/async", {
+        method: "post",
+        requestBody: { "application/json": request }
+      });
+      return res;
+    },
+
+    /**
+     * Get the progress of a background export. Once it has completed, the answer
+     * carries a short-lived `signed_download_url` for the file. Requires an active
+     * audit access session.
+     * @param {{job_id: string}} options
+     * @returns {Promise<import('../types/schema').components["schemas"]["ExportJobStatusResponse"]>}
+     * @throws {EneoError}
+     * */
+    exportStatus: async ({ job_id }) => {
+      const res = await client.fetch("/api/v1/audit/logs/export/{job_id}/status", {
+        method: "get",
+        params: { path: { job_id } }
+      });
+      return res;
+    },
+
+    /**
+     * Cancel a background export that has not finished. Requires an active audit
+     * access session.
+     * @param {{job_id: string}} options
+     * @returns {Promise<any>}
+     * @throws {EneoError}
+     * */
+    cancelExport: async ({ job_id }) => {
+      const res = await client.fetch("/api/v1/audit/logs/export/{job_id}/cancel", {
+        method: "post",
+        params: { path: { job_id } }
+      });
+      return res;
+    },
+
+    /**
      * Get retention policy for the current tenant.
      * @returns {Promise<{retention_days: number}>}
      * @throws {EneoError}
