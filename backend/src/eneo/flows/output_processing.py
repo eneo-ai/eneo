@@ -941,13 +941,36 @@ def _have_distinct_required_tags(branches: list[Mapping[str, object]]) -> bool:
     return any(len(values) == len(branches) for values in tags.values())
 
 
+def _enum_allows_object(schema: Mapping[str, object]) -> bool:
+    values = schema["enum"]
+    if not isinstance(values, list):
+        return False
+    # Each candidate already belongs to the enum. Check only its siblings
+    # while keeping references rooted in the original contract.
+    siblings = {key: value for key, value in schema.items() if key != "enum"}
+    try:
+        validator = build_schema_validator(schema).evolve(schema=siblings)
+        return any(
+            isinstance(value, dict) and next(validator.iter_errors(value), None) is None
+            for value in cast(list[object], values)
+        )
+    except CONTRACT_FAILURES:
+        return False
+
+
 def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
     """Recognize explicit choices without inferring the result of a composed schema."""
-    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf", "const", "enum"}
+    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf", "const"}
     if constraints.intersection(schema):
         return False
     declared = _declared_root_types(schema)
     unions = {"oneOf", "anyOf"}.intersection(schema)
+    if "enum" in schema:
+        return (
+            not unions
+            and {"object", "array"} <= declared
+            and _enum_allows_object(schema)
+        )
     if not unions:
         return "object" in declared
     if len(unions) != 1 or (declared and "object" not in declared):
@@ -966,7 +989,7 @@ def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
             return False
         if "object" not in types:
             continue
-        if (constraints | {"anyOf", "oneOf"}).intersection(branch):
+        if (constraints | {"anyOf", "oneOf", "enum"}).intersection(branch):
             return False
         objects.append(branch)
     if "anyOf" in schema or len(objects) < 2:

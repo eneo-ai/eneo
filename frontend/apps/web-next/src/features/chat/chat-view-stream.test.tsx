@@ -324,6 +324,10 @@ function ask(question: string) {
   fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
 }
 
+function wouldWarn() {
+  return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+}
+
 async function rejectAfterSession() {
   await waitFor(() => expect(spies.contextStream).not.toBeNull());
   await act(async () => {
@@ -516,7 +520,6 @@ describe("ChatView with a question to answer", () => {
 
   it("holds the view for a choice without focus and releases it only after the last edit", () => {
     const work = vi.fn();
-    const wouldWarn = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
     renderInApp(<Harness initialMessages={askedForRecipient} onWorkChange={work} />);
     expect(work).not.toHaveBeenCalled();
     expect(wouldWarn()).toBe(false);
@@ -546,6 +549,7 @@ describe("ChatView with a question to answer", () => {
 
     await waitFor(() => expect(spies.sent[0]?.text).toBe("Nämnden"));
     expect(spies.sent[0]?.body).toMatchObject({ allow_questions: true });
+    expect(wouldWarn()).toBe(false);
     // The prompt is gone. The question stays in the conversation.
     await waitFor(() =>
       expect(screen.queryByRole("heading", { name: "Vem ska läsa PM:et?" })).toBeNull()
@@ -809,7 +813,7 @@ describe("ChatView with a question to answer", () => {
 
 describe("ChatView streaming an answer", () => {
   it("says that an answer is coming when the request goes, not while it waits for a model save", async () => {
-    spies.mode = "answer";
+    spies.mode = "hold";
     let release!: () => void;
     const save = queuePartnerUpdate(
       () =>
@@ -827,6 +831,7 @@ describe("ChatView streaming an answer", () => {
       });
       expect(spies.sent).toHaveLength(0);
       expect(spies.announce).not.toHaveBeenCalledWith("Assistenten skriver ett svar");
+      expect(wouldWarn()).toBe(true);
 
       await act(async () => {
         release();
@@ -836,6 +841,11 @@ describe("ChatView streaming an answer", () => {
       expect(
         spies.announce.mock.calls.filter(([text]) => text === "Assistenten skriver ett svar")
       ).toHaveLength(1);
+      // The question has left even though the answer is still streaming.
+      const stop = await screen.findByRole("button", { name: "Stoppa generering" });
+      expect(wouldWarn()).toBe(false);
+      fireEvent.click(stop);
+      await screen.findByRole("button", { name: "Skicka meddelande" });
     } finally {
       // The save queue is module state: never leave it waiting for the next test.
       release();
@@ -1118,9 +1128,7 @@ describe("ChatView streaming an answer", () => {
     // A new assistant-first send sends the assistant id, not a session.
     expect(spies.sent[0]?.body).toMatchObject({ assistant_id: "assistant-1", session_id: null });
     // Sent and answered: nothing unsent is left for a reload to end.
-    const unload = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(unload);
-    expect(unload.defaultPrevented).toBe(false);
+    expect(wouldWarn()).toBe(false);
   });
 
   it("tells the page about each tool call that finished and about the finished answer", async () => {
