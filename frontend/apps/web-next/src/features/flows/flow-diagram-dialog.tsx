@@ -111,6 +111,7 @@ type Props =
       read: () => FlowDiagram | null;
       names: () => Map<string, string>;
       loading: boolean;
+      paused?: boolean;
       refreshing?: boolean;
       verify?: SavedRevision;
       failure?: React.ReactElement | null;
@@ -144,7 +145,8 @@ export function FlowDiagramButton(props: Props) {
 
   function renderView() {
     if (failure) return failure;
-    if (!verified && check.isPaused) return <DiagramNotice message={t("offline_banner_title")} />;
+    if ((loading && props.paused) || (!verified && check.isPaused))
+      return <DiagramNotice message={t("offline_banner_title")} />;
     if (failed)
       return (
         <ListError

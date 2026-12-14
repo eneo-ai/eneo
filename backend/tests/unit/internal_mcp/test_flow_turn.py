@@ -1,11 +1,13 @@
 """A historical read may invalidate the targets of later draft edits."""
 
+import json
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from eneo.flows.application.flow_authoring_chat import AuthoringChatBinding
+from eneo.internal_mcp import flows
 from eneo.internal_mcp.flows import EDIT_MODE_TOOLS, build_flows_mcp_server
 from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 
@@ -255,6 +257,54 @@ async def test_a_paged_summary_must_be_read_without_gaps(
     else:
         call.assert_not_awaited()
         assert updated["is_error"]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_replaying_the_last_two_pages_only_reverifies_a_completed_summary(
+    monkeypatch, restart
+):
+    proxy, call = await _proxy(monkeypatch)
+    flow, run = uuid4(), str(uuid4())
+    monkeypatch.setattr(flows, "_page_size", lambda: 100)
+
+    async def read(previous=None):
+        paging = {}
+        if previous:
+            paging = {
+                "offset": previous["next_offset"],
+                "continuation": previous["continuation"],
+            }
+        page = flows.page_result(
+            {"summary": "x" * 250},
+            flow_id=flow,
+            revision=5,
+            bind_pages=True,
+            page_metadata={"run_id": run, "missing_step_ids": []},
+            **paging,
+        )
+        call.return_value = {
+            "content": [{"type": "text", "text": page.content[0].text}],
+            "structured_content": page.structuredContent,
+        }
+        result = await proxy.call_tool("flows__read_run", {"run_id": run, **paging})
+        return json.loads(result["content"][0]["text"])
+
+    first = await read()
+    middle = await read(first)
+    assert (await read(middle))["next_offset"] is None
+
+    # Restarting at zero requires the middle page again, even with the same token.
+    await read(None if restart else first)
+    edit = "flows__update_step", {"expected_revision": 5}
+    assert (await proxy.call_tool(*edit))["is_error"]
+    await read(middle)
+    call.reset_mock()
+    result = await proxy.call_tool(*edit)
+    if restart:
+        assert result["is_error"]
+        call.assert_not_awaited()
+    else:
+        call.assert_awaited_once_with("update_step", edit[1])
 
 
 @pytest.mark.parametrize(

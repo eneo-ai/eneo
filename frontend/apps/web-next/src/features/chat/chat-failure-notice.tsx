@@ -12,6 +12,7 @@ type Props = {
   retry?: {
     send: () => void;
     hint?: string;
+    unavailable?: string | null;
     uploads?: { files: readonly { key: string; name: string }[]; discard: () => void };
   };
   retryRef: Ref<HTMLButtonElement>;
@@ -35,6 +36,7 @@ export function ChatFailureNotice({
   const { isOpen, toggle } = useCollapsible({ isCollapsible: { defaultIsOpen: false } });
   const { used, limit } = failure.context ?? {};
   const uploads = retry?.uploads;
+  const hint = retry?.unavailable ?? retry?.hint;
   const hasDetails = failure.details.length > 0 || Boolean(uploads);
   const startNew = failure.context && onNewConversation;
 
@@ -63,9 +65,9 @@ export function ChatFailureNotice({
             )}
           </p>
         )}
-        {retry?.hint && (
+        {hint && (
           <p id={hintId} className="text-ax-text-secondary m-0">
-            {retry.hint}
+            {hint}
           </p>
         )}
         {(retry || startNew || hasDetails) && (
@@ -84,7 +86,8 @@ export function ChatFailureNotice({
                 label={t("chat_retry")}
                 size="sm"
                 variant="secondary"
-                aria-describedby={retry.hint ? `${messageId} ${hintId}` : messageId}
+                isDisabled={Boolean(retry.unavailable)}
+                aria-describedby={hint ? `${messageId} ${hintId}` : messageId}
                 onClick={retry.send}
               />
             )}

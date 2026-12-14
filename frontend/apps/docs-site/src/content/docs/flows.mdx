@@ -230,7 +230,9 @@ A run can pause at `awaiting_review`. The runtime then exposes an active review 
 
 In the new web app, saving a correction and approving it are separate operations.
 If the correction was saved but approval could not be confirmed, check the
-run status. If it is still waiting, choose **Approve and continue** again.
+run status. Choose **Approve and continue** again only if the same step is
+still waiting for your approval. If another step is waiting, review its
+output separately before deciding.
 If another reviewer changes the result, choose **Load saved version** and
 check the new content before deciding. To keep your own correction, choose
 **Copy my edit** first. If the review closes while you are typing, copy any
@@ -919,7 +921,8 @@ proposed flows. You can still open previous sketches. To view or export the
 actual steps in your flow, choose **Show diagram** (**Visa diagram**) next to
 **Steps** (**Steg**). This works with flow sketches on or off.
 If a sketch or diagram fails to load, choose **Retry** (**Försök igen**)
-to try again without leaving the editor.
+to try again without leaving the editor. If it still fails to load, copy
+any unsaved text before choosing **Reload page** (**Ladda om sidan**).
 
 Choose **View sketch** (**Visa skissen**) to explore a proposal. Check the
 steps, their sources, where a person reviews the result and who receives it.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
@@ -118,6 +118,21 @@ it("distinguishes steps with the same name and input in the step list", async ()
   fireEvent.click(menu.getByText("Steg 2 · Kontrollera"));
   const details = within(screen.getByRole("region", { name: t("flows_diagram_selected") }));
   expect(details.getByText("Steg 2 · Kontrollera")).toBeTruthy();
+});
+
+it("follows the overview action into All steps when the toolbar narrows", async () => {
+  setViewport("desktop");
+  const t = testTranslator("sv");
+  const steps = Array.from({ length: 8 }, (_, i) => makeStep(i + 1));
+  const prompts = new Map(steps.map((step) => [step.assistant_id, ""]));
+  renderInApp(<DiagramView diagram={flowDiagram(steps, prompts, t, 1)!} />);
+  screen.getByRole("button", { name: t("flows_diagram_show_all") }).focus();
+  act(() => setViewport("phone"));
+  const menu = screen.getByRole("button", { name: t("flows_diagram_all_steps") });
+  await waitFor(() => expect(document.activeElement).toBe(menu));
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByText(t("flows_diagram_show_all")));
+  expect(screen.getByRole("button", { name: t("flows_diagram_connections") })).toBeTruthy();
 });
 
 it("keeps focus on play and stop across the phone breakpoint", () => {

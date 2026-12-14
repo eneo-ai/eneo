@@ -13,9 +13,10 @@ import {
   ZoomIn,
   ZoomOut
 } from "lucide-react";
-import { type CSSProperties, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { PAGE_COLUMN } from "@/components/composites/page-frame";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { cn } from "@/lib/utils";
 import { DiagramNavigation } from "./flow-diagram-navigation";
 import { DiagramDownload } from "./flow-diagram-download";
@@ -51,6 +52,18 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const camera = useRef<DiagramCamera | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const stepMenu = useRef<HTMLButtonElement>(null);
+  const overviewButton = useRef<HTMLButtonElement | null>(null);
+  const rescue = useFocusRescue();
+  // The adaptive menu can replace its trigger in the same render.
+  const setOverviewButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (!button && overviewButton.current === document.activeElement) {
+        rescue(() => stepMenu.current);
+      }
+      overviewButton.current = button;
+    },
+    [rescue]
+  );
   const frameRef = useRef<DiagramFrame>(undefined);
   const zoom = (action: "zoomOut" | "zoomIn") => {
     frameRef.current = "manual";
@@ -328,6 +341,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           </Text>
           {(!compact || overview) && (
             <Button
+              ref={setOverviewButton}
               size="sm"
               className="shrink-0"
               label={around ? t("flows_diagram_show_all") : t("flows_diagram_connections")}

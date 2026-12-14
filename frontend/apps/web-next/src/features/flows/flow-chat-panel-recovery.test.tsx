@@ -34,7 +34,12 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function composeDraft({ retry = false, waiting = false, saving = false } = {}) {
+async function composeDraft({
+  retry = false,
+  waiting = false,
+  saving = false,
+  reset = "immediate"
+} = {}) {
   let finish!: () => void;
   const pending = new Promise<void>((resolve) => {
     finish = resolve;
@@ -74,8 +79,11 @@ async function composeDraft({ retry = false, waiting = false, saving = false } =
       return ok({ id: "file-1", name: "Policy.pdf", mimetype: "application/pdf", size: 4 });
     }
     if (path === "/api/v1/flows/{id}/authoring-chat/{session_id}/conversations/") {
-      chat = { ...chat, session_id: "new" };
-      return ok(chat);
+      const updated = { ...chat, session_id: "new" };
+      chat = updated;
+      if (reset !== "immediate") await pending;
+      if (reset === "lost") throw new Error("Lost response");
+      return ok(updated);
     }
     if (path !== "/api/v1/flows/{id}/authoring-chat/") return ok({});
     if (chat.session_id !== "old" && failRead) {
@@ -119,7 +127,32 @@ async function composeDraft({ retry = false, waiting = false, saving = false } =
     field,
     mode,
     current: () => chat,
-    async refetch(sessionId: string) {
+    async finishReset() {
+      await waitFor(() => expect(chat.session_id).toBe("new"));
+      // The server has committed the reset. A focus read observes it before the POST returns.
+      act(() => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      const key = flowKeys.authoringChat(flow.id);
+      await waitFor(() =>
+        expect(queryClient.getQueryData(key)).toMatchObject({ session_id: "new" })
+      );
+      window.dispatchEvent(new Event("pagehide"));
+      const scope = "eneo:chat-draft:tenant-1.user-1|assistant:assistant-chat:";
+      expect(sessionStorage.getItem(scope + "old")).toBe("Läs underlaget");
+      expect(sessionStorage.getItem(scope + "new")).toBeNull();
+      expect(screen.queryByText(messages.flows_chat_recover_title)).toBeNull();
+      expect(api.DELETE).not.toHaveBeenCalled();
+      expect(sendMessages).not.toHaveBeenCalled();
+      if (reset === "superseded") {
+        chat = { ...chat, session_id: "later" };
+        await act(() => queryClient.refetchQueries({ queryKey: key }));
+      }
+      finish();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(queryClient.getQueryData(key)).toMatchObject({ session_id: chat.session_id });
+    },
+    async refetch(sessionId: string, settingsReply = false) {
       if (saving) {
         const save = queryClient.getMutationCache().build(queryClient, {
           mutationKey: flowKeys.chatSettings(flow.id),
@@ -128,23 +161,47 @@ async function composeDraft({ retry = false, waiting = false, saving = false } =
         void save.execute(undefined);
       }
       chat = { ...chat, session_id: sessionId, editing: true };
-      await act(() => queryClient.refetchQueries({ queryKey: flowKeys.authoringChat(flow.id) }));
+      const key = flowKeys.authoringChat(flow.id);
+      if (settingsReply) {
+        act(() => {
+          queryClient.setQueryData(key, chat);
+        });
+      } else {
+        await act(() => queryClient.refetchQueries({ queryKey: key }));
+      }
       finish();
     }
   };
 }
 
-it("starts empty after a deliberate reset without asking a second time", async () => {
-  const { field } = await composeDraft();
+it.each(["immediate", "delayed"])(
+  "starts empty after a deliberate reset (%s reply)",
+  async (reset) => {
+    const { field, finishReset } = await composeDraft({ reset });
+    fireEvent.click(screen.getByRole("button", { name: "Ny konversation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Starta ny konversation" }));
+    if (reset === "delayed") await finishReset();
+    await waitFor(() => expect(field.isConnected).toBe(false));
+    const next = await screen.findByRole("combobox", { name: "Fråga Flödesassistenten" });
+    expect(next.textContent).toBe("");
+    expect(screen.queryByRole("button", { name: messages.flows_chat_recover_keep })).toBeNull();
+    expect(api.DELETE).toHaveBeenCalledExactlyOnceWith("/api/v1/files/{id}/", {
+      params: { path: { id: "file-1" } }
+    });
+    expect(sendMessages).not.toHaveBeenCalled();
+  }
+);
+
+it.each(["lost", "superseded"])("offers recovery after a %s reset reply", async (reset) => {
+  const { finishReset } = await composeDraft({ reset });
   fireEvent.click(screen.getByRole("button", { name: "Ny konversation" }));
   fireEvent.click(await screen.findByRole("button", { name: "Starta ny konversation" }));
-  await waitFor(() => expect(field.isConnected).toBe(false));
+  await finishReset();
+  fireEvent.click(await screen.findByRole("button", { name: messages.flows_chat_recover_keep }));
   const next = await screen.findByRole("combobox", { name: "Fråga Flödesassistenten" });
-  expect(next.textContent).toBe("");
-  expect(screen.queryByRole("button", { name: messages.flows_chat_recover_keep })).toBeNull();
-  expect(api.DELETE).toHaveBeenCalledExactlyOnceWith("/api/v1/files/{id}/", {
-    params: { path: { id: "file-1" } }
-  });
+  expect(next.textContent).toBe("Läs underlaget");
+  expect(screen.getByRole("button", { name: "Ta bort Policy.pdf" })).toBeTruthy();
+  expect(api.DELETE).not.toHaveBeenCalled();
   expect(sendMessages).not.toHaveBeenCalled();
 });
 
@@ -154,12 +211,13 @@ it.each([
   "discard",
   "another session",
   "saving settings",
+  "settings reply",
   "waiting for upload"
 ])("recovers a draft when the conversation changes (%s)", async (scenario) => {
   const retry = scenario === "retry";
   const keep = scenario !== "discard";
   const waiting = scenario === "waiting for upload";
-  const saving = scenario === "saving settings";
+  const saving = scenario === "saving settings" || scenario === "settings reply";
   const draft = await composeDraft({ retry, waiting, saving });
   const { field, mode } = draft;
   if (waiting || saving) {
@@ -167,7 +225,7 @@ it.each([
       fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
       await screen.findByRole("button", { name: messages.chat_cancel_send });
     }
-    await draft.refetch("session-2");
+    await draft.refetch("session-2", scenario === "settings reply");
   } else {
     fireEvent.click(mode);
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /Redigera/ }));

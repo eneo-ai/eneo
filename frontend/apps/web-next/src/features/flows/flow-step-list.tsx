@@ -385,7 +385,7 @@ function useStepPrompts(
     resourcesByAssistant,
     // A cached read that failed to refresh can also leave the diagram incomplete.
     failed: assistants.filter((query) => query.isError || blockingError(query)),
-    loading: assistants.some(
+    pending: assistants.filter(
       (query) => query.isPending || query.data?.readForRevision !== revision
     ),
     refreshing: assistants.some((query) => query.fetchStatus !== "idle")
@@ -453,7 +453,7 @@ export function FlowStepList({
   const headingId = useId();
   const [removing, setRemoving] = useState<FlowStep | null>(null);
   const [removePending, setRemovePending] = useState(false);
-  const { prompts, resourcesByAssistant, failed, loading, refreshing } = useStepPrompts(
+  const { prompts, resourcesByAssistant, failed, pending, refreshing } = useStepPrompts(
     flowId,
     steps,
     mayEdit,
@@ -526,7 +526,8 @@ export function FlowStepList({
               names={() =>
                 new Map(steps.map((step) => [`s${step.step_order}`, stepName(step) ?? ""]))
               }
-              loading={loading}
+              loading={pending.length > 0}
+              paused={pending.some((query) => query.isPaused)}
               verify={prompts.size ? { flowId, revision: draftRevision } : undefined}
               failure={
                 definitionFailure ? (

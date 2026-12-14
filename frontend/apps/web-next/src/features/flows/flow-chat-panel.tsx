@@ -45,6 +45,7 @@ import {
   FlowChatSettings,
   NewConversationButton,
   OptimizeFlowButton,
+  chatResetKey,
   flowChatModelId,
   flowChatModels
 } from "./flow-chat-controls";
@@ -81,6 +82,7 @@ type ChatMode = {
   onDraftChange: (hasInput: boolean) => void;
   recovery?: { from: string; choose: (keep: boolean) => void };
   changing: boolean;
+  savingSettings: boolean;
   hold?: string;
   change: (editing: boolean) => void;
   retry?: () => void;
@@ -416,11 +418,14 @@ function AuthoringConversation({
         key: chat.session_id,
         // Steps and runs have their own addresses on the same flow page.
         preserveOnSearchChange: true,
-        fallback: mode.recovery ? (
-          <RecoverDraft choose={mode.recovery.choose} />
-        ) : !conversation.data || conversation.isError ? (
-          fallback
-        ) : undefined
+        // A reset may still confirm this session. Avoid announcing a
+        // recovery choice behind the confirmation dialog.
+        fallback:
+          mode.recovery && !mode.savingSettings ? (
+            <RecoverDraft choose={mode.recovery.choose} />
+          ) : mode.recovery || !conversation.data || conversation.isError ? (
+            fallback
+          ) : undefined
       }}
       focusComposerIfLost={chat.session_id !== firstSession}
       partner={partner}
@@ -516,7 +521,20 @@ function useChatSession(flowId: string, published: boolean, sessionId?: string) 
       shown = event.action.data as FlowAuthoringChat | undefined;
       if (!previous || !shown) return;
 
+      const session = shown.session_id;
       const switching = queryClient.isMutating({ mutationKey: key }) > 0;
+      const reset =
+        event.action.manual &&
+        queryClient.isMutating({
+          mutationKey: chatResetKey(flowId),
+          predicate: (mutation) => !mutation.state.isPaused
+        }) > 0;
+      if (reset) {
+        // A focus read can discover the committed reset before its reply.
+        // Only that reply may dismiss the choice for this session.
+        setContinuation((last) => (last?.session === session ? undefined : last));
+        return;
+      }
       if (previous.session_id === shown.session_id) {
         if (
           !published &&
@@ -537,11 +555,9 @@ function useChatSession(flowId: string, published: boolean, sessionId?: string) 
         switching &&
         shown.editing &&
         !queryClient.isMutating({ mutationKey: flowKeys.chatSettings(flowId) });
-      const session = shown.session_id;
       const from = previous.session_id;
-      // A confirmed "New conversation" also writes the cache directly.
-      // Only a read can discover a new session the author did not choose.
-      const pending = !event.action.manual && hasDraft.current;
+      // Even a settings reply can report a session the author did not choose.
+      const pending = !confirmedSwitch && hasDraft.current;
       if (previous.assistant_id === shown.assistant_id && (pending || confirmedSwitch)) {
         // Update the draft identity before the new conversation is rendered.
         flushSync(() =>
@@ -632,6 +648,7 @@ function useChatMode(
   return {
     ...session,
     changing,
+    savingSettings,
     hold,
     change: (editing) => {
       if (!current || hold || editing === current.editing || flow.published_version != null) return;
