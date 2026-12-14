@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@4add9874416c
+translationSource: guides/upgrade-notes.mdx@a98c5d0a671d
 ---
 
 import { Callout } from "nextra/components";
@@ -137,6 +137,7 @@ flowchart TB
 | [Ett felformat](#error-envelope) | API-konsumenter, genererade klienter | Läs `code` och `message` |
 | [Ikoner](#icons) | API-konsumenter för ikoner, administratörer med flera organisationer | Driftsätt backend och båda frontends tillsammans |
 | Granskningshändelsen `user_access_token_issued` registrerar varje token som driftansvarig tar ut för en användare med super-API-nyckeln, alltid och innan tokenet lämnas ut | Klienter med en fast lista över granskningshändelser | Godta det nya värdet |
+| Alla vägar under `/api/v1/audit/logs` kräver en åtkomstsession för granskningsloggen. En användares loggar, båda exportsätten samt en exports status, nedladdning och avbrytande svarar nu `401` med `X-Error-Code: AUDIT_SESSION_REQUIRED` utan session, precis som logglistan redan gjorde | API-klienter som läser en användares granskningsloggar eller exporterar granskningsloggen | Skapa först en session med `POST /api/v1/audit/access-session` och skicka med kakan `audit_session_id` i varje anrop. Se [Access model and justification](/docs/audit-logging#access-model-and-justification) |
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
 | Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
