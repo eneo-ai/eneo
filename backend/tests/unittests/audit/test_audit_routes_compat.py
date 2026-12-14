@@ -97,9 +97,8 @@ def test_export_status_keeps_the_authenticated_download_url(
     )
     base = f"/api/v1/audit/logs/export/{job_id}"
 
-    body = client.get(
-        f"{base}/status", cookies={"audit_session_id": "session-1"}
-    ).json()
+    client.cookies.set("audit_session_id", "session-1")
+    body = client.get(f"{base}/status").json()
 
     # What develop answered: the credential-authenticated route, usable while
     # the export exists.
