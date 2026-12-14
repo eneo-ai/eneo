@@ -14,6 +14,7 @@ import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { makeAssistant, makeKindOption, makeKindPlace } from "./editor/testing/fixtures";
 import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
 import { flowKeys, type FlowPublic } from "./flows-api";
+import { makeContract } from "./runs/run-fixtures";
 import { flowSuggestionKeys } from "./flow-suggestions";
 import messages from "@/lib/i18n/messages/sv.json";
 import { FlowPage } from "./flow-page";
@@ -65,9 +66,7 @@ const state = vi.hoisted(() => ({
     insertToken: (token: { value: string }) => state.inserted.push(token.value)
   },
   /** The step assistants' prompts by assistant id; null leaves the reads unanswered. */
-  prompts: null as Record<string, string> | null,
-  /** The draft's classification preview; null leaves it unanswered. */
-  preview: null as unknown
+  prompts: null as Record<string, string> | null
 }));
 
 const ASSISTANT = "/api/v1/flows/{id}/assistants/{assistant_id}/";
@@ -90,6 +89,7 @@ const api = vi.hoisted(() => ({
         };
       }
       if (path === "/api/v1/flows/{id}/runs/") return state.runs;
+      if (path === "/api/v1/flows/{id}/run-contract/") return ok(makeContract());
       if (path === "/api/v1/flows/{id}/step-kinds/") return state.kinds;
       if (path === "/api/v1/flows/{id}/suggestions/") {
         return init?.params?.query?.runs ? state.measured : state.suggestions;
@@ -109,9 +109,7 @@ const api = vi.hoisted(() => ({
   POST: vi.fn(async (path: string) => {
     if (path === "/api/v1/flows/{id}/authoring-chat/") return state.chat;
     if (path === "/api/v1/flows/{id}/publish/") return state.publish;
-    if (path === "/api/v1/flows/{id}/security-classification/preview" && state.preview) {
-      return state.preview;
-    }
+    if (path === "/api/v1/flows/{id}/security-classification/preview") return ok({ steps: [] });
     if (path === "/api/v1/flows/{id}/unpublish/") return state.unpublish;
     if (path === "/api/v1/flows/{id}/suggestions/apply/") return state.apply;
     if (path === "/api/v1/flows/{id}/suggestions/{fingerprint}/dismissal/") return state.dismiss;
@@ -445,7 +443,6 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   vi.useRealTimers();
   state.prompts = null;
-  state.preview = null;
 });
 
 function assistantReads() {
@@ -765,7 +762,6 @@ describe("FlowPage", () => {
 
   it("names the read publish refused, opens the step at it, and stops calling the draft ready", async () => {
     state.prompts = { "assistant-1": "Sammanfatta brevet.", "assistant-2": "Skriv ett svar." };
-    state.preview = ok({ steps: [] });
     state.publish = refused(400, {
       code: "flow_input_binding_invalid_step_reference",
       message: "Step 2 references unknown step 'datun'.",
@@ -800,7 +796,6 @@ describe("FlowPage", () => {
 
   it("holds publishing while speakers are on and no service is chosen to label them", async () => {
     state.prompts = { "assistant-1": "" };
-    state.preview = ok({ steps: [] });
     const flow = makeFlow({
       steps: [
         makeStep(1, {
