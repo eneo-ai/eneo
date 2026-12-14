@@ -3,11 +3,33 @@ import { testTranslator } from "@/test/i18n";
 import { diagramFits, flowDiagram } from "./flow-diagram";
 import { diagramJson, diagramPicture, withoutSketchNames } from "./flow-diagram-export";
 import { makeStep } from "./flow-fixtures";
-import { flowSketch } from "./flow-sketch";
+import { flowSketch, proposalDiagram } from "./flow-sketch";
 
 const t = testTranslator("sv");
 
 describe("diagramJson", () => {
+  it("keeps a proposed review without exporting the model's text or inferred formats", () => {
+    const diagram = proposalDiagram(
+      [
+        { name: "Privat", sources: [0], purpose: "Privat text", review: true },
+        { name: "Privat fil", sources: [1], purpose: "Privat beskrivning" }
+      ],
+      t
+    )!;
+    const safe = withoutSketchNames(diagram);
+    const review = t("flows_sketch_review");
+    expect(safe.nodes[1]?.lines).toEqual(["Steg 1", review]);
+    expect(safe.nodes[2]?.lines).toEqual(["Steg 2"]);
+    for (const source of [diagram, safe]) {
+      const json = diagramJson(source, "proposal");
+      expect(json).not.toContain("Privat");
+      expect(JSON.parse(json).nodes.slice(1)).toEqual([
+        { ref: "step-1", kind: "step", order: 1, review },
+        { ref: "step-2", kind: "step", order: 2 }
+      ]);
+    }
+  });
+
   it("uses numbered steps and keeps free text outside every file", () => {
     const { diagram } = flowSketch(
       "```flow\n1. Ring Anna <- 0 | Kontrollera privat uppgift.\n```",

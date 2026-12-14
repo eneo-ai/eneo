@@ -45,6 +45,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const duration = reduced ? 0 : 240;
   const camera = useRef<DiagramCamera | null>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const frameRef = useRef<DiagramFrame>(undefined);
   const fitTo = (nodes?: { id: string }[], ms = duration) => {
     frameRef.current = nodes;
@@ -139,7 +140,13 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
             .filter(Boolean)
             .join(". ")
     );
-    if (!partial || (compact && id === focus)) fitTo([{ id }]);
+    if (!partial || (compact && id === focus)) {
+      // Keep neighbouring sources visible when the whole graph fits at reading size.
+      const area = viewport.current;
+      const fits =
+        area && geometry.width <= area.clientWidth && geometry.height <= area.clientHeight;
+      fitTo(!compact && fits ? undefined : [{ id }]);
+    }
   };
   const rotate = direction === "LR" ? t("flows_diagram_down") : t("flows_diagram_right");
   const connectionCount = sources.length + targets.length;
@@ -274,7 +281,10 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           {neighborhoodLine(visible, node.id)}
         </div>
       )}
-      <div className="rounded-ax-container border-ax-border relative min-h-56 flex-1 overflow-hidden border">
+      <div
+        ref={viewport}
+        className="rounded-ax-container border-ax-border relative min-h-56 flex-1 overflow-hidden border"
+      >
         <DiagramCanvas
           key={direction + (compact ? "-compact" : "") + (around ?? "")}
           diagram={diagram}

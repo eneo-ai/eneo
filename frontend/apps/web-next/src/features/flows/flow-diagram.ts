@@ -16,7 +16,7 @@ import {
   templateBindingToken
 } from "./editor/step-rules";
 import { flowDeliverables } from "./flow-deliverables";
-import { inputTypeLabel, producesLabel, readLabel } from "./flow-labels";
+import { producesLabel, readLabel, stepInputLabels } from "./flow-labels";
 import {
   senderReadSummary,
   stepReadSummary,
@@ -46,6 +46,7 @@ export type FlowDiagram = {
     explanation?: string;
     details?: {
       input?: string;
+      compactInput?: string;
       output?: string;
       operation?: string;
       review?: string;
@@ -183,16 +184,16 @@ export function flowDiagram(
     const stepNumber = t("flows_step_label_unnamed", { order });
     const lines = [stepNumber];
     // A Word template reads its bound fields, never the configured step input.
-    const input = sends
-      ? t("flows_step_deliverable")
+    const inputs = sends
+      ? { input: t("flows_step_deliverable") }
       : step.output_mode === "template_fill"
         ? undefined
-        : inputTypeLabel(step.input_type, t);
+        : stepInputLabels(step, t);
     const output = outputFormat(step, t);
     if (sends) {
       lines.push(t("flows_diagram_sender"));
     } else {
-      lines.push((input ? input + " → " : "") + producesLabel(step, t));
+      lines.push((inputs ? inputs.input + " → " : "") + producesLabel(step, t));
     }
     const mode = step.review_policy?.mode;
     const review = mode && t(mode === "edit" ? "flows_review_edit" : "flows_review_view");
@@ -205,7 +206,7 @@ export function flowDiagram(
       lines,
       order,
       details: {
-        ...(input && { input }),
+        ...inputs,
         ...(output && { output }),
         operation: sends ? t("flows_diagram_sender") : outputModeLabel(step.output_mode, t),
         ...(review && { review }),

@@ -82,6 +82,52 @@ describe("changedSteps", () => {
 });
 
 describe("FlowChangeCard", () => {
+  it.each([
+    ["add_step", null, 2, "Steg 2 lades till"],
+    ["remove_step", 2, null, "Steg 2 togs bort"],
+    ["move_step", 2, 1, "Steg 2 flyttades till plats 1"]
+  ] as const)("shows %s without linking to reused positions", (toolName, before, after, text) => {
+    const structuredContent = { draft_revision: 3, order_change: { before, after } };
+    const flow = makeFlow({ draft_revision: 4, steps: [makeStep(1), makeStep(2)] });
+    renderInApp(
+      <FlowReferences flow={flow} onShowStep={vi.fn(() => true)}>
+        {flowChangeCardFor(call({ toolName, structuredContent }))}
+      </FlowReferences>
+    );
+    const card = within(screen.getByRole("region", { name: "Sparade ändringar" }));
+    expect(card.getByText(text)).toBeTruthy();
+    expect(card.getByText(messages.flows_change_card_historical)).toBeTruthy();
+    expect(card.queryByRole("button")).toBeNull();
+    expect(card.queryByRole("link")).toBeNull();
+    expect(card.queryByText(messages.flows_change_card_automatic)).toBeNull();
+  });
+
+  it("distinguishes a removed step from the step that inherits its number", async () => {
+    const structuredContent = {
+      order_change: { before: 2, after: null },
+      also_changed: [{ step_order: 2, fields: ["assistant.prompt"] }]
+    };
+    const receipt = call({ toolName: "remove_step", structuredContent });
+    const { container } = renderInApp(<>{flowChangeCardFor(receipt)}</>);
+    expect(screen.getByText("Steg 2 togs bort")).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Automatiska ändringar (nya stegnummer)" })
+    ).toBeTruthy();
+    expect(screen.getByRole("listitem").textContent).toBe("Steg 2 · Instruktion");
+    await expectNoAxeViolations(container);
+  });
+
+  it.each([
+    ["move_step", { before: 2, after: 2 }],
+    ["move_step", { before: 0, after: 2 }],
+    ["move_step", { before: "1", after: 2 }],
+    ["add_step", { before: 1, after: 2 }],
+    ["remove_step", { before: 1 }],
+    ["update_step", { before: 1, after: 2 }]
+  ] as const)("ignores unchanged or invalid positions for %s", (toolName, order_change) => {
+    expect(flowChangeCardFor(call({ toolName, structuredContent: { order_change } }))).toBeNull();
+  });
+
   it.each(["move_step", "remove_step", "add_step", "update_flow_settings"])(
     "shows a rewritten instruction after %s even without a step preview",
     (toolName) => {

@@ -1428,6 +1428,8 @@ async def test_an_addition_answers_whole_in_one_page(
     content = json.loads(page["content"])
     assert content["saved"] is True
     assert content["step_id"] == str(_ADDED_ID)
+    assert result.structuredContent["order_change"] == {"before": None, "after": 1}
+    assert "order_change" not in content
     # What was handed over is whole; only the name shown with it is cut.
     (handed,) = content["hand_over"]
     assert (handed["step_id"], handed["step_order"]) == (str(first.id), 2)
@@ -2132,6 +2134,42 @@ async def test_long_unusable_names_cannot_crowd_out_the_contract_notes(monkeypat
     assert "not_word" not in receipt
 
 
+@pytest.mark.parametrize("position", [1, 2, None], ids=["move", "no-op", "remove"])
+async def test_order_preview_keeps_only_saved_positions_in_history(
+    monkeypatch, position
+):
+    from eneo.questions.question import ToolCallInfo
+
+    save = _changing_chat(monkeypatch, before="Read.", after="Read.")
+    first, target = _draft("Read.")[0].steps
+    flow_authoring_operations.get_flow.return_value.steps = [first, target]
+    steps = [first]
+    if position is not None:
+        steps.insert(position - 1, target)
+    save.return_value.steps = [
+        step.model_copy(update={"step_order": n}) for n, step in enumerate(steps, 1)
+    ]
+    if position is None:
+        result = await flows.remove_step(MagicMock(), 4, target.id)
+    else:
+        result = await flows.move_step(MagicMock(), 4, target.id, position)
+
+    assert not result.isError
+    page = _compact_page(result.content[0].text)
+    assert "order_change" not in json.loads(page["content"])
+    call = ToolCallInfo(
+        server_name="flows",
+        tool_name="remove_step" if position is None else "move_step",
+        is_internal=True,
+        structured_content=result.structuredContent,
+    )
+    restored = ToolCallInfo.model_validate(call.storage_record())
+    expected = {"flow_id": page["flow_id"], "draft_revision": 5}
+    if position != 2:
+        expected["order_change"] = {"before": 2, "after": position}
+    assert restored.structured_content == expected
+
+
 @pytest.mark.parametrize("remove", [False, True])
 async def test_a_long_order_confirms_the_target_without_another_save(
     monkeypatch, remove
@@ -2140,7 +2178,7 @@ async def test_a_long_order_confirms_the_target_without_another_save(
     ids = [uuid4() for _ in range(256)]
     target = ids.pop()
     flow_authoring_operations.get_flow.return_value.steps = [
-        SimpleNamespace(id=key) for key in [*ids, target]
+        SimpleNamespace(id=key, step_order=n) for n, key in enumerate([*ids, target], 1)
     ]
     if not remove:
         ids.insert(1, target)
@@ -2160,6 +2198,11 @@ async def test_a_long_order_confirms_the_target_without_another_save(
     assert page["draft_revision"] == 5
     receipt = json.loads(page["content"])
     assert receipt["saved"] and receipt["step_id"] == str(target)
+    assert result.structuredContent["order_change"] == {
+        "before": 256,
+        "after": None if remove else 2,
+    }
+    assert "changes_complete" not in result.structuredContent
     assert receipt["step_count"] == len(ids)
     assert receipt["changes_complete"] is False
     if remove:

@@ -362,18 +362,18 @@ describe("FlowStepList", () => {
         />
       );
     show(uploads(true));
-    expect(screen.getByText("Text och uppladdade dokument, krävs")).toBeTruthy();
+    expect(screen.getByText("Text och dokument (minst en fil krävs)")).toBeTruthy();
     cleanup();
     show(uploads(false));
-    expect(screen.getByText("Text och uppladdade dokument")).toBeTruthy();
+    expect(screen.getByText("Text och dokument (valfri uppladdning)")).toBeTruthy();
     cleanup();
     show(makeStep(1, { user_description: "Läs underlaget" }));
-    expect(screen.queryByText(/uppladdade/)).toBeNull();
+    expect(screen.queryByText(/uppladdning/)).toBeNull();
     cleanup();
     // A document step always takes the uploads: the type says it, the card adds only "krävs".
     show({ ...uploads(true), input_type: "document" });
     expect(screen.getByText("Dokument, krävs")).toBeTruthy();
-    expect(screen.queryByText(/uppladdade/)).toBeNull();
+    expect(screen.queryByText(/uppladdning/)).toBeNull();
     cleanup();
     show({ ...uploads(false), input_type: "document" });
     expect(screen.getByText("Dokument")).toBeTruthy();

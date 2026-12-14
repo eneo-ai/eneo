@@ -5,7 +5,7 @@ import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
 import { DiagramDownload } from "./flow-diagram-download";
 import { diagramLayout } from "./flow-diagram-layout";
-import { flowSketch } from "./flow-sketch";
+import { proposalDiagram } from "./flow-sketch";
 
 const t = testTranslator("sv");
 
@@ -15,8 +15,17 @@ afterEach(() => {
 });
 
 it("prints the whole list with an excerpt without copying any free text", async () => {
-  const { diagram } = flowSketch(
-    "```flow\n1. KONTROLL-ABC-9876 <- 0 | Kontrollera privat uppgift.\n2. Granska <- 1\n3. Svara <- 1,2\n```",
+  const diagram = proposalDiagram(
+    [
+      {
+        name: "KONTROLL-ABC-9876",
+        purpose: "Kontrollera privat uppgift.",
+        sources: [0],
+        review: true
+      },
+      { name: "Bedöm", purpose: "Bearbeta privat text.", sources: [1] },
+      { name: "Svara", purpose: "Ge privat svar.", sources: [1, 2] }
+    ],
     t
   )!;
   const image = {
@@ -54,5 +63,7 @@ it("prints the whole list with an excerpt without copying any free text", async 
   const { text, svg } = await print();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(text).toContain(t("flows_diagram_names_omitted"));
-  expect(text + svg).not.toMatch(/KONTROLL|Granska|Svara|privat/);
+  expect(text).toContain(t("flows_sketch_review"));
+  expect(svg).toContain(t("flows_sketch_review"));
+  expect(text + svg).not.toMatch(/KONTROLL|Bedöm|Svara|privat/);
 });

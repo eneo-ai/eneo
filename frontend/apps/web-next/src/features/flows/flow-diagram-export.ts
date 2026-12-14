@@ -25,7 +25,7 @@ export function diagramJson(diagram: FlowDiagram, kind: "proposal" | "configured
       input: details?.input,
       operation: details?.operation,
       output: details?.output,
-      review: details?.review,
+      review: node.kind === "step" ? node.details?.review : undefined,
       connected_resources: details?.resources,
       external: details?.external
     };
@@ -72,12 +72,17 @@ export function withoutSketchNames(diagram: FlowDiagram): FlowDiagram {
   return {
     title: diagram.title,
     description: diagram.description,
-    nodes: diagram.nodes.map(({ id, kind, order, lines }) => ({
-      id,
-      kind,
-      order,
-      lines: [lines[0]!]
-    })),
+    nodes: diagram.nodes.map(({ id, kind, order, lines, details }) => {
+      // The parser converts the boolean review flag to a catalogue label.
+      const review = kind === "step" && details?.review;
+      return {
+        id,
+        kind,
+        order,
+        lines: review ? [lines[0]!, review] : [lines[0]!],
+        ...(review && { details: { review } })
+      };
+    }),
     edges: diagram.edges.map(({ source, target }) => ({ source, target }))
   };
 }

@@ -7,7 +7,7 @@
  * The prompt lives on the step assistant, so the caller passes it in.
  */
 import type { TextPlace } from "./editor/request-preview";
-import { readTextProcessingMode, sendsRunResult } from "./editor/step-configs";
+import { readRuntimeInput, readTextProcessingMode, sendsRunResult } from "./editor/step-configs";
 import type { FlowPublic, FlowStep, FlowStepSlot } from "./flows-api";
 
 /** One source a step reads. */
@@ -92,12 +92,13 @@ export function templateParts(template: string): TemplatePart[] {
 /**
  * What one reference of a step reads: an earlier step (by its alias, by its
  * name, or as the step before), a step a change removed or one that is not
- * earlier, or else what the run is given (a run input or a system value).
+ * earlier, a generated value, or what the run is given.
  */
 export type ReadTarget =
   | { kind: "step"; order: number; via: "alias" | "name" | "previous" }
   | { kind: "deleted"; order: number }
   | { kind: "not_earlier"; order: number }
+  | { kind: "generated" }
   | { kind: "flow_input" };
 
 export function readTarget(
@@ -105,6 +106,7 @@ export function readTarget(
   step: Pick<FlowStep, "step_order">,
   steps: readonly FlowStep[]
 ): ReadTarget {
+  if (token === "datum") return { kind: "generated" };
   const removed = DELETED_STEP_ALIAS.exec(token);
   if (removed) return { kind: "deleted", order: Number(removed[1]) };
   const alias = STEP_ALIAS.exec(token);
@@ -362,6 +364,8 @@ function readFacts(
     refs.forEach(readToken);
     return facts;
   }
+  // Without a binding the runner combines uploads with the configured source.
+  if (readRuntimeInput(step.input_config).enabled) facts.readsFlowInput = true;
   switch (step.input_source) {
     case "previous_step":
       readPrevious();

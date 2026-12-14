@@ -116,19 +116,36 @@ export function changedSteps(
   return changes.map(changedStep).filter((step): step is ChangedStep => step !== null);
 }
 
+type OrderChange = { before: null; after: number } | { before: number; after: number | null };
+
+function savedOrderChange(tool: string, value: unknown): OrderChange | null {
+  if (!isRecord(value)) return null;
+  const { before, after } = value;
+  const position = (n: unknown): n is number =>
+    typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  if (tool === "add_step" && before === null && position(after)) return { before, after };
+  if (tool === "remove_step" && position(before) && after === null) return { before, after };
+  if (tool === "move_step" && position(before) && position(after) && before !== after) {
+    return { before, after };
+  }
+  return null;
+}
+
 /** Missing comparisons are different from verified no-ops. */
 export function flowChangeCardFor(call: ToolCallRecord): ReactNode {
   if (!isFlowsToolCall(call) || !CHANGE_TOOLS.has(call.toolName)) return null;
   if (call.resultStatus !== "succeeded" || call.approved === false) return null;
   const steps = changedSteps(call);
+  const order = savedOrderChange(call.toolName, call.structuredContent?.order_change);
   const also = call.structuredContent?.also_changed;
   const revision = call.structuredContent?.draft_revision;
   const additional = Array.isArray(also) ? also.filter(isRecord) : [];
   const incomplete = call.structuredContent?.changes_complete === false;
-  if (!steps.length && !additional.length && !incomplete) return null;
+  if (!order && !steps.length && !additional.length && !incomplete) return null;
   return (
     <FlowChangeCard
       steps={steps}
+      order={order}
       additional={additional}
       incomplete={incomplete}
       revision={typeof revision === "number" ? revision : undefined}
@@ -418,6 +435,14 @@ function FieldComparison({
   );
 }
 
+/** Saved positions are historical, never links into the current flow. */
+function orderSummary({ before, after }: OrderChange, t: Translate): string {
+  const step = t("flows_step_label_unnamed", { order: before === null ? after : before });
+  if (before === null) return t("flows_change_card_added", { step });
+  if (after === null) return t("flows_step_removed", { step });
+  return t("flows_step_moved", { step, position: after });
+}
+
 /** Automatic changes carry only field names, never the underlying values. */
 function changeSummary(item: Record<string, unknown>, t: Translate): string | null {
   const step = (order: number) => t("flows_step_label_unnamed", { order });
@@ -490,11 +515,13 @@ const CARD_COLLAPSIBLE_CLASS =
 /** Show the saved comparison, even if the flow has since changed. */
 export function FlowChangeCard({
   steps,
+  order,
   additional = [],
   incomplete = false,
   revision
 }: {
   steps: ChangedStep[];
+  order?: OrderChange | null;
   additional?: Record<string, unknown>[];
   incomplete?: boolean;
   revision?: number;
@@ -507,7 +534,7 @@ export function FlowChangeCard({
   const ahead = displayed !== undefined && revision !== undefined && revision > displayed;
   const summary = additional.map((item) => changeSummary(item, t)).filter(Boolean);
   const label =
-    incomplete || additional.length
+    order || incomplete || additional.length
       ? t("flows_change_card_summary")
       : t("flows_change_card_title", { count: steps.length });
 
@@ -528,12 +555,24 @@ export function FlowChangeCard({
           {t(ahead ? "flows_change_card_newer" : "flows_change_card_historical")}
         </Text>
       ) : null}
+      {order ? (
+        <Text as="p" size="sm" className="m-0">
+          {orderSummary(order, t)}
+        </Text>
+      ) : null}
       {summary.length ? (
-        <ul className="text-ax-text-secondary m-0 list-disc pl-5 text-sm break-words">
-          {summary.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
+        <div>
+          {order ? (
+            <h4 className="text-ax-text-secondary m-0 text-xs font-semibold">
+              {t("flows_change_card_automatic")}
+            </h4>
+          ) : null}
+          <ul className="text-ax-text-secondary m-0 list-disc pl-5 text-sm break-words">
+            {summary.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       <div className={CARD_COLLAPSIBLE_CLASS}>
         {steps.map((step) => {

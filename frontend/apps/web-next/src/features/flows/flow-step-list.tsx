@@ -15,12 +15,7 @@ import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog"
 import { EmptyState } from "@/components/composites/empty-state";
 import { ListError } from "@/components/composites/query-state";
 import { flowAssistantQueryOptions } from "./editor/editor-api";
-import {
-  FILE_INPUT_TYPES,
-  readDeliverable,
-  readRuntimeInput,
-  runResultHost
-} from "./editor/step-configs";
+import { readDeliverable, runResultHost } from "./editor/step-configs";
 import { useFocusHandoff } from "./use-focus-handoff";
 import { stepUsesModel } from "./editor/step-rules";
 import { flowDiagram, type DiagramResourceCounts } from "./flow-diagram";
@@ -28,10 +23,10 @@ import { flowDeliverables, type RunDeliverables } from "./flow-deliverables";
 import type { FlowPublic, FlowStep } from "./flows-api";
 import type { StepChange } from "./flow-changes";
 import {
-  inputTypeLabel,
   outputTypeLabel,
   producesLabel,
   readLabel,
+  stepInputLabels,
   stepLabel
 } from "./flow-labels";
 import { useFlowReadLabel } from "./flow-read-layout";
@@ -148,7 +143,6 @@ function StepCard({
   const review = step.review_policy?.mode;
   // Files the run asks for, which "Tar emot" says beside the type (they may be required).
   // A file type already names them, so there it adds only whether they are required.
-  const uploads = readRuntimeInput(step.input_config);
   const delivered = run.deliverables.includes(step);
   const host = sends ? runResultHost(step) : null;
   // Plain text like the rows below it; a read of a step that is gone says so
@@ -311,17 +305,7 @@ function StepCard({
         <MetadataList label={labelColumn}>
           {readsRow}
           <MetadataListItem label={t("flows_step_takes")}>
-            {!uploads.enabled
-              ? inputTypeLabel(step.input_type, t)
-              : FILE_INPUT_TYPES.has(step.input_type)
-                ? uploads.required
-                  ? t("flows_step_takes_required", { type: inputTypeLabel(step.input_type, t) })
-                  : inputTypeLabel(step.input_type, t)
-                : t("flows_step_takes_uploads", {
-                    type: inputTypeLabel(step.input_type, t),
-                    format: uploads.inputFormat,
-                    required: uploads.required ? "yes" : "no"
-                  })}
+            {stepInputLabels(step, t).input}
           </MetadataListItem>
           <MetadataListItem label={t("flows_step_produces")}>
             {producesLabel(step, t)}

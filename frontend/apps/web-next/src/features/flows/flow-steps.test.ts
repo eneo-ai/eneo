@@ -35,6 +35,29 @@ describe("stepReads", () => {
     ]);
   });
 
+  it("does not attribute the system date to a step named datum on a step card", () => {
+    const dated = [makeStep(1, { user_description: "datum" }), steps[1]!, steps[2]!];
+    const prompts = new Map([[dated[2]!.assistant_id, "{{datum}}"]]);
+    expect(stepReads(dated[2]!, dated, prompts)).toEqual([
+      { kind: "step", order: 2, step: dated[1] }
+    ]);
+  });
+
+  it("counts a run input once alongside all previous results, also with a prompt reference", () => {
+    const reader = makeStep(3, {
+      input_source: "all_previous_steps",
+      input_config: { runtime_input: true }
+    });
+    const expected = [
+      { kind: "step", order: 1, step: steps[0] },
+      { kind: "step", order: 2, step: steps[1] },
+      { kind: "flow_input" }
+    ];
+    expect(stepReads(reader, steps)).toEqual(expected);
+    const prompts = new Map([[reader.assistant_id, "{{flow_input.diarienummer}}"]]);
+    expect(stepReads(reader, steps, prompts)).toEqual(expected);
+  });
+
   it("reads what the bindings name instead, by alias, by name and as the previous step", () => {
     const reader = makeStep(3, {
       input_bindings: {

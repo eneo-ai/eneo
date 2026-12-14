@@ -1,4 +1,5 @@
 import type { Schema } from "@/lib/api/models";
+import { FILE_INPUT_TYPES, readRuntimeInput } from "./editor/step-configs";
 import type { FlowSparse, FlowStep } from "./flows-api";
 import { stepName, type StepRead } from "./flow-steps";
 
@@ -54,6 +55,23 @@ export function stepLabel(step: Pick<FlowStep, "user_description" | "step_order"
 
 export function inputTypeLabel(value: string, t: Translate): string {
   return labelOf(INPUT_TYPE_KEYS, value, t);
+}
+
+export function stepInputLabels(step: Pick<FlowStep, "input_type" | "input_config">, t: Translate) {
+  const type = inputTypeLabel(step.input_type, t);
+  const uploads = readRuntimeInput(step.input_config);
+  if (!uploads.enabled) return { input: type };
+  if (FILE_INPUT_TYPES.has(step.input_type)) {
+    return { input: uploads.required ? t("flows_step_takes_required", { type }) : type };
+  }
+  return {
+    compactInput: type + " + " + runtimeInputLabel(uploads.inputFormat, t),
+    input: t("flows_step_takes_uploads", {
+      type,
+      format: uploads.inputFormat,
+      required: uploads.required ? "yes" : "no"
+    })
+  };
 }
 
 /** What a flow's run asks the user to upload ("Ljud", "Dokument", "Fil"). */

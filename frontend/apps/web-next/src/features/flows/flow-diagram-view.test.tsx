@@ -4,7 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
+import { flowDiagram } from "./flow-diagram";
 import DiagramView from "./flow-diagram-view";
+import { makeStep } from "./flow-fixtures";
 import { flowSketch } from "./flow-sketch";
 
 // The canvas may not even contain the destination of a connection in a dense diagram.
@@ -23,6 +25,25 @@ vi.mock("./flow-diagram-canvas", async () => {
 });
 
 afterEach(cleanup);
+
+it("shows both sources when a saved step combines the previous result with an upload", () => {
+  setViewport("phone");
+  const t = testTranslator("sv");
+  const steps = [
+    makeStep(1),
+    makeStep(2, {
+      input_config: { runtime_input: { enabled: true, input_format: "document" } }
+    })
+  ];
+  const prompts = new Map(steps.map((step) => [step.assistant_id, ""]));
+  const diagram = flowDiagram(steps, prompts, t, 1)!;
+  renderInApp(<DiagramView diagram={diagram} names={new Map()} />);
+  const details = () => within(screen.getByRole("region", { name: t("flows_diagram_selected") }));
+  fireEvent.click(details().getByRole("button", { name: "Steg 2" }));
+  expect(details().getByText("Text och dokument (valfri uppladdning)")).toBeTruthy();
+  expect(details().getByRole("button", { name: "Steg 1" })).toBeTruthy();
+  expect(details().getByRole("button", { name: "Det som skickas in" })).toBeTruthy();
+});
 
 it("follows a direct dependency in either direction and keeps focus in the new details", () => {
   setViewport("phone");

@@ -593,6 +593,7 @@ async def test_chat_moves_and_removes_steps_through_the_same_rules(
 
     moved = await flows.move_step(ctx, revision, UUID(draft["id"]), 2)
     assert not moved.isError, moved.content[0].text
+    assert moved.structuredContent["order_change"] == {"before": 3, "after": 2}
     revision += 1
     order = json.loads(_page(moved)["content"])["steps"]
     assert [item["step_id"] for item in order] == [
@@ -609,6 +610,7 @@ async def test_chat_moves_and_removes_steps_through_the_same_rules(
 
     removed = await flows.remove_step(ctx, revision, UUID(draft["id"]))
     assert not removed.isError, removed.content[0].text
+    assert removed.structuredContent["order_change"] == {"before": 2, "after": None}
     revision += 1
     current = (await client.get(base + "/", headers=headers)).json()
     assert [step["id"] for step in current["steps"]] == [
