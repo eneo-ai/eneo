@@ -1951,6 +1951,94 @@ describe("flow message editing across mode changes", () => {
     expect(spies.sent[2]?.body).toMatchObject({ flow_draft_editing_allowed: false });
   });
 
+  it.each(["same mode", "changed mode", "dispatch"])(
+    "keeps a queued retry in Ask (%s)",
+    async (scenario) => {
+      spies.mode = "late-context";
+      const view = renderInApp(<Harness flowDraftEditingAllowed={false} />);
+      ask("Visa stegen");
+      await waitFor(() => expect(spies.contextStream).not.toBeNull());
+      await act(async () => {
+        spies.contextStream!.error(new Error("Anslutningen bröts"));
+      });
+      const retry = await screen.findByRole("button", { name: "Försök igen" });
+      const changed = scenario !== "same mode";
+      view.rerender(<Harness flowDraftEditingAllowed={changed} />);
+      spies.mode = "answer";
+      const gate = Promise.withResolvers<void>();
+      const change = queuePartnerUpdate(() => gate.promise);
+      try {
+        fireEvent.click(retry);
+        expect(spies.sent).toHaveLength(1);
+        if (scenario !== "dispatch") {
+          fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+          const composer = screen.getByRole("textbox", { name: /^Fråga / }) as HTMLTextAreaElement;
+          expect(composer.value).toBe(changed ? "" : "Visa stegen");
+        }
+      } finally {
+        await act(async () => {
+          gate.resolve();
+          await change;
+          await awaitPartnerUpdates();
+        });
+      }
+      if (scenario !== "dispatch") {
+        expect(spies.sent).toHaveLength(1);
+        fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      }
+      await screen.findByText("Gränsen är 700 000 kr.");
+      const original = { text: "Visa stegen", body: { flow_draft_editing_allowed: false } };
+      expect(spies.sent).toMatchObject([original, original]);
+    }
+  );
+
+  it("restores the log retry when a card answer is stopped before the model save lands", async () => {
+    spies.mode = "late-context";
+    const view = renderInApp(
+      <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
+      target: { value: "Eget utkast" }
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    await waitFor(() => expect(spies.contextStream).not.toBeNull());
+    await act(async () => {
+      spies.contextStream!.error(new Error("Anslutningen bröts"));
+    });
+    const log = within(screen.getByRole("log", { name: "Konversation" }));
+    const retry = await log.findByRole("button", { name: "Försök igen" });
+    view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
+
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    const save = queuePartnerUpdate(() => pending);
+    try {
+      fireEvent.click(retry);
+      expect(log.queryByText("Något gick fel. Försök igen.")).toBeNull();
+      expect(log.queryByText(/Ett nytt försök ändrar inte flödet/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+      expect(log.getByText("Något gick fel. Försök igen.")).toBeTruthy();
+      expect(log.getByText(/Ett nytt försök ändrar inte flödet/)).toBeTruthy();
+      expect(screen.queryByRole("radio")).toBeNull();
+      expect(screen.getByDisplayValue("Eget utkast")).toBe(document.activeElement);
+    } finally {
+      await act(async () => {
+        release();
+        await save;
+        await awaitPartnerUpdates();
+      });
+    }
+    expect(spies.sent).toHaveLength(1);
+    spies.mode = "answer";
+    fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+    await log.findByText("Gränsen är 700 000 kr.");
+    const original = { text: "Nämnden", body: { flow_draft_editing_allowed: false } };
+    expect(spies.sent).toMatchObject([original, original]);
+    expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+    expect(log.queryByRole("button", { name: "Försök igen" })).toBeNull();
+  });
+
   it("lets a person shorten a card answer when a retry from the log exceeds context", async () => {
     spies.mode = "late-context";
     const view = renderInApp(

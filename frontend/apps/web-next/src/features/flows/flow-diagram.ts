@@ -15,6 +15,7 @@ import {
   stepUsesModel,
   templateBindingToken
 } from "./editor/step-rules";
+import { formFieldsOf } from "./editor/step-variables";
 import { flowDeliverables } from "./flow-deliverables";
 import { producesLabel, readLabel, stepInputLabels } from "./flow-labels";
 import { senderReadSummary, stepReadSummary, type CanRead, type StepPrompts } from "./flow-steps";
@@ -148,6 +149,7 @@ export function flowDiagram(
   const flow = { steps: ordered, metadata_json: metadataJson };
   const canRead: CanRead = (token, order, place) =>
     readTone(readMeaning(token, order, flow, place)) === "reads";
+  const checks = { canRead, formFields: new Set(formFieldsOf(flow).map((field) => field.name)) };
   const { sender, deliverables } = flowDeliverables(ordered);
   if (sender && (!deliverables.length || !runResultHost(sender))) return null;
 
@@ -209,7 +211,7 @@ export function flowDiagram(
 
     const { reads, unresolved } = sends
       ? senderReadSummary(step, ordered, canRead)
-      : stepReadSummary(step, ordered, prompt, canRead);
+      : stepReadSummary(step, ordered, prompt, checks);
     if (unresolved) return null;
     for (const read of reads) {
       let source: string;

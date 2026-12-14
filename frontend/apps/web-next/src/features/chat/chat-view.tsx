@@ -1082,7 +1082,11 @@ function ConversationView({
       );
       return;
     }
-    issue(text, resendFiles ?? sentFiles(batch), request, { question, quote }, first);
+    // Keep an Ask retry in history if copying it into the empty composer
+    // would let Enter submit it as a new message in Edit.
+    const draft =
+      retry && retryInAsk(retry) && input.trim() !== question ? null : { question, quote };
+    issue(text, resendFiles ?? sentFiles(batch), request, draft, first);
   }
 
   /**
@@ -1094,19 +1098,14 @@ function ConversationView({
     text: string,
     files: SentFiles,
     request: SendRequest,
-    draft: QuestionDraft | CardAnswer,
+    draft: QuestionDraft | CardAnswer | null,
     first: boolean
   ) {
-    clearError();
-    setUnanswered(null);
-    setStreamError(null);
-    streamErrorRef.current = null;
-    streamStartedRef.current = false;
     // Previews of an earlier question that never started are no longer needed.
     if (pendingSendRef.current) releasePreviews(pendingSendRef.current.attachments);
     // Uploaded attachments travel as file ids; the metadata renders them as
     // file chips under the question.
-    const fromCard = "card" in draft;
+    const fromCard = draft !== null && "card" in draft;
     const question: SentQuestion = {
       text,
       files,
@@ -1132,6 +1131,12 @@ function ConversationView({
     };
 
     const send = () => {
+      // Until dispatch, Stop can still return an accepted card's retry to the log.
+      clearError();
+      setUnanswered(null);
+      setStreamError(null);
+      streamErrorRef.current = null;
+      streamStartedRef.current = false;
       setLastQuestion(question);
       timings.markSent();
       // The log is not live (aria-live off), so a screen reader hears nothing between
@@ -1153,13 +1158,13 @@ function ConversationView({
         pendingSendRef.current = null;
         // Once the view has gone, this deletes the files instead.
         if (taken) attachments.restore(taken.attachments);
-        if (!fromCard) withdrawQuestion(draft, first);
+        if (draft && !fromCard) withdrawQuestion(draft, first);
       });
       setQueuedQuestion({ text, files });
       void awaitPartnerUpdates().then(() => {
         if (controller.signal.aborted) return;
         // A view that has gone sends nothing, as for a question waiting for its uploads.
-        if (!mounted.current || !canDispatch(fromCard ? text : draft.question)) {
+        if (!mounted.current || !canDispatch(!draft || fromCard ? text : draft.question)) {
           controller.abort();
           return;
         }
@@ -1304,11 +1309,13 @@ function ConversationView({
     if (deciding && activityOpen) closeActivity();
   }, [deciding, activityOpen, closeActivity]);
 
-  const failure = error
-    ? describeChatFailure(error, streamError, t)
-    : unanswered
-      ? { message: t("chat_answer_missing"), details: [] }
-      : null;
+  const failure = sending
+    ? null
+    : error
+      ? describeChatFailure(error, streamError, t)
+      : unanswered
+        ? { message: t("chat_answer_missing"), details: [] }
+        : null;
 
   const partnerName = displayPartnerName(partner, t);
   const assistantIdentity = useMemo(
@@ -1417,7 +1424,7 @@ function ConversationView({
       <span className="flex flex-col items-center gap-2">
         <span className="flex flex-wrap items-center justify-center gap-2">
           <span className="text-ax-error">{failure.message}</span>
-          {failure.context && onNewConversation && !sending && (
+          {failure.context && onNewConversation && (
             <Button
               label={t("new_conversation")}
               size="sm"
@@ -1425,7 +1432,7 @@ function ConversationView({
               onClick={onNewConversation}
             />
           )}
-          {logRetry && !sending && (
+          {logRetry && (
             <Button
               label={t("chat_retry")}
               size="sm"

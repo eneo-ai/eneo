@@ -8,10 +8,13 @@
  */
 import type { TextPlace } from "./editor/request-preview";
 import {
+  readDeliverable,
   readRuntimeInput,
+  readSpeakerMapping,
   readTextProcessingMode,
   sendsRunResult,
-  sourceRefStepOrder
+  sourceRefStepOrder,
+  stepDeliversArtifact
 } from "./editor/step-configs";
 import type { FlowPublic, FlowStep, FlowStepSlot } from "./flows-api";
 
@@ -136,9 +139,11 @@ export function readTarget(
   }
   // Earlier results occupy their aliases before names are registered. Legacy
   // names can otherwise resemble a removed reference or a future alias.
-  const named = earlier.find((candidate) => stepName(candidate) === token);
-  if (named && order !== step.step_order && !place?.sourceRef) {
-    return { kind: "step", order: named.step_order, via: "name" };
+  // Templates resolve one path segment at a time. Only a direct source
+  // reference (sourceRefStepOrder) can name a step containing a dot.
+  if (head === token && order !== step.step_order && !place?.sourceRef) {
+    const named = earlier.find((candidate) => stepName(candidate) === token);
+    if (named) return { kind: "step", order: named.step_order, via: "name" };
   }
   const removed = DELETED_STEP_ALIAS.exec(head);
   if (removed) return { kind: "deleted", order: Number(removed[1]) };
@@ -403,9 +408,9 @@ function readFacts(
  * then the run's input, the web or a tool. Bindings, when the step has
  * any, decide its material alone; otherwise its input source does. What
  * its prompt (`prompts`, by assistant id), its HTTP calls and its tool's
- * arguments read comes on top. A Word step reads only what its fields name:
- * the core resolves neither its material nor its prompt, even when its
- * assistant is shared with a step whose prompt it is.
+ * arguments read comes on top. Document names and speaker settings can
+ * also read the form. A Word step uses its bound fields for the contents,
+ * never its input source or its assistant's prompt.
  */
 export function stepReads(
   step: FlowStep,
@@ -415,13 +420,42 @@ export function stepReads(
   return stepReadSummary(step, steps, prompts.get(step.assistant_id)).reads;
 }
 
+/** Form reads outside the step's contents (step_lineage). A file name
+ * accepts only flow_input.<field>, even when the document is a template. */
+function configuredFormFields(step: FlowStep): string[] | null {
+  if (step.output_mode === "speaker_mapping") {
+    const { participantsField, speakerCountField } = readSpeakerMapping(step.output_config);
+    return [participantsField, speakerCountField].flatMap((field) => (field ? [field.trim()] : []));
+  }
+  if (!stepDeliversArtifact(step)) return [];
+  const fileName = readDeliverable(step.output_config)?.file_name;
+  if (!fileName) return [];
+  const fields: string[] = [];
+  for (const part of templateParts(fileName)) {
+    if (part.kind === "text") {
+      if (part.text.includes("{{") || part.text.includes("}}")) return null;
+      continue;
+    }
+    const [head, field, extra] = part.token.split(".").map((segment) => segment.trim());
+    if (head !== "flow_input" || !field || extra !== undefined) return null;
+    fields.push(field);
+  }
+  return fields;
+}
+
 export function stepReadSummary(
   step: FlowStep,
   steps: readonly FlowStep[],
   prompt = "",
-  canRead?: CanRead
+  checks?: { canRead: CanRead; formFields: ReadonlySet<string> }
 ) {
-  const facts = readFacts(step, steps, prompt, canRead);
+  const facts = readFacts(step, steps, prompt, checks?.canRead);
+  const fields = configuredFormFields(step);
+  if (!fields || (checks && fields.some((field) => !checks.formFields.has(field)))) {
+    facts.unresolved = true;
+  } else if (fields.length) {
+    facts.readsFlowInput = true;
+  }
   const orders = new Set([...facts.named, ...facts.implicit]);
   // Resolve all reads in one pass, keeping the first match for each order.
   const byOrder = new Map<number, FlowStep>();
