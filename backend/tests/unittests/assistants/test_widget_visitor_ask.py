@@ -68,6 +68,11 @@ def _service(user, *, mcp_servers=(), capabilities=()):
     assistant.mcp_servers = list(mcp_servers)
     assistant.enabled_capabilities = list(capabilities)
     space = service.space_repo.get_space_by_assistant.return_value
+    if user.active_widget is not None:
+        service.space_repo.get_widget_package_space = AsyncMock(return_value=space)
+        assistant.deferred_attachment_metadata = ()
+        assistant.id = user.active_widget.target_id
+        space.id = user.active_widget.space_id
     space.enabled_capabilities = list(capabilities)
     space.security_classification = None
     return service, assistant
@@ -90,6 +95,7 @@ async def test_visitor_gets_the_knowledge_tool_under_its_own_identity():
         visitor,
         assistant_id=assistant.id,
         table_tools=False,
+        widget_orchestrator_id=None,
         derived_from=visitor.credential,
     )
     assert (
@@ -208,3 +214,18 @@ async def test_a_generated_image_is_never_saved_for_a_visitor():
     service.user = TEST_USER
     assert await service._save_generated_image(image) is not None
     service.file_service.save_image_from_bytes.assert_awaited_once()
+
+
+async def test_widget_entrypoint_only_asks_its_target():
+    from eneo.main.exceptions import UnauthorizedException
+
+    visitor = _visitor()
+    service, assistant = _service(visitor)
+    for args in (
+        {"assistant_id": uuid4()},
+        {"assistant_id": assistant.id, "tool_assistant_id": uuid4()},
+        {"assistant_id": assistant.id, "group_chat_id": uuid4()},
+    ):
+        with pytest.raises(UnauthorizedException):
+            await service.ask(question="Hello", **args)
+    assistant.ask.assert_not_awaited()

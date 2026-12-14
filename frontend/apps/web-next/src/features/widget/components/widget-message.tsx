@@ -26,6 +26,7 @@ export function WidgetMessage({
   isLoading,
   showSources = true,
   showActivity = true,
+  showSpecialists = false,
   persona = null
 }: {
   message: Message;
@@ -36,6 +37,7 @@ export function WidgetMessage({
   showSources?: boolean;
   /** Off when the widget keeps the tools behind an answer out of view. */
   showActivity?: boolean;
+  showSpecialists?: boolean;
   /** Who answers; null when the widget has no persona. */
   persona?: PersonaView | null;
 }) {
@@ -125,6 +127,49 @@ export function WidgetMessage({
             <WidgetToolActivity steps={steps} working={stepsWorking} />
           </div>
         )}
+        {showSpecialists &&
+          message.widget_specialist_answers?.map((specialist) => (
+            <details
+              key={specialist.ordinal}
+              className="border-ax-border rounded-md border p-2 text-sm"
+            >
+              <summary className="min-h-6 cursor-pointer">
+                {t("widget_specialist_answer_by", { name: specialist.name })}
+              </summary>
+              <p className="mt-2 whitespace-pre-wrap">{specialist.answer}</p>
+              {showSources && !!specialist.sources?.length && (
+                <ul aria-label={t("widget_references")} className="list-disc ps-5">
+                  {specialist.sources.map((source, i) => {
+                    const href = sanitizeWebHref(source.url);
+                    return (
+                      <li key={i}>
+                        {href ? (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline"
+                          >
+                            {source.title}
+                            <span className="sr-only"> ({t("widget_open_source")})</span>
+                          </a>
+                        ) : (
+                          source.title
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {showActivity && !!specialist.activity?.length && (
+                <ul aria-label={t("widget_activity")} className="list-disc ps-5">
+                  {specialist.activity.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          ))}
         {waiting && steps.length === 0 ? (
           // The chat announces the wait once; the dots stay silent.
           <div>

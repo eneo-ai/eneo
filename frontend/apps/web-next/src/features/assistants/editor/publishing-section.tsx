@@ -56,6 +56,7 @@ function PublishStatusRow({ assistant }: { assistant: Assistant }) {
         open={showDialog}
         onOpenChange={setShowDialog}
         name={assistant.name}
+        assistantId={assistant.id}
         published={published}
         pending={publish.isPending}
         publishHint={t("api_keys_notifications_publish_assistant_hint")}

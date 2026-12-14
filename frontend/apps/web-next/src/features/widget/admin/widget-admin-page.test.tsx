@@ -277,6 +277,30 @@ describe("WidgetAdminPage", () => {
     await screen.findByText("Aktiv");
   });
 
+  it("saves the specialist-answer switch independently from source and activity settings", async () => {
+    api.PATCH.mockImplementation((_path: string, { body }: { body: Partial<Widget> }) =>
+      ok(widget({ ...body, revision: 4 }))
+    );
+    showPage([widget({ show_specialist_answers: false })]);
+    fireEvent.click(await screen.findByRole("switch", { name: /Visa specialistsvar/ }));
+    await waitFor(
+      () => {
+        expect(api.PATCH).toHaveBeenCalledWith(
+          "/api/v1/widgets/{id}/",
+          expect.objectContaining({ body: { revision: 3, show_specialist_answers: true } })
+        );
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it("lists web search supplied by the specialist package", async () => {
+    showPage([widget({ visitor_capabilities: ["web_search"] })]);
+    fireEvent.click(await screen.findByRole("tab", { name: /Publicera/ }));
+    const access = await screen.findByRole("region", { name: "Besökare får tillgång till" });
+    expect(within(access).getByText(/webbsök/i)).toBeTruthy();
+  });
+
   it("visitor access lists each server outside Eneo with the tools switched on there", async () => {
     showPage([
       widget({
