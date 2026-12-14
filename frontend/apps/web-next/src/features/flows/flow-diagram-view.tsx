@@ -329,6 +329,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           {(!compact || overview) && (
             <Button
               size="sm"
+              className="shrink-0"
               label={around ? t("flows_diagram_show_all") : t("flows_diagram_connections")}
               onClick={toggleOverview}
             />
