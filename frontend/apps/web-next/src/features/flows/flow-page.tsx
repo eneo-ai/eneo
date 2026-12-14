@@ -972,10 +972,18 @@ function FlowWorkspace({
       onDirtyChange={setSettingsDirty}
     />
   );
+  const flowRetry =
+    flowQuery.isRefetchError || (flowQuery.fetchStatus !== "idle" && flowQuery.failureCount > 0)
+      ? {
+          run: () => void refreshFlow("reload"),
+          busy: flowQuery.isFetching,
+          error: flowQuery.error ?? flowQuery.failureReason
+        }
+      : undefined;
   const stepList = (
     <FlowStepList
       key="steps"
-      definitionFailed={flowQuery.isRefetchError}
+      definitionFailure={flowQuery.isRefetchError ? flowRetry : undefined}
       definitionRefreshing={flowQuery.fetchStatus !== "idle"}
       metadataJson={flow.metadata_json}
       flowId={flow.id}
@@ -1302,12 +1310,7 @@ function FlowWorkspace({
           >
             <FlowChatPanel
               flow={flow}
-              flowRetry={
-                flowQuery.isRefetchError ||
-                (flowQuery.fetchStatus !== "idle" && flowQuery.failureCount > 0)
-                  ? { run: () => void refreshFlow("reload"), busy: flowQuery.isFetching }
-                  : undefined
-              }
+              flowRetry={flowRetry}
               onFlowMayHaveChanged={() => void refreshFlow("chat")}
               onRefused={(error, title) => refused(error, title, steps)}
               onComposer={setChatComposer}

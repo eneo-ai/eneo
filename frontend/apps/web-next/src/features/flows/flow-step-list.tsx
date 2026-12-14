@@ -410,7 +410,7 @@ function useStepPrompts(
  */
 export function FlowStepList({
   flowId,
-  definitionFailed = false,
+  definitionFailure,
   definitionRefreshing = false,
   metadataJson,
   draftRevision,
@@ -427,7 +427,7 @@ export function FlowStepList({
   ...actions
 }: StepActions & {
   flowId: string;
-  definitionFailed?: boolean;
+  definitionFailure?: { error: unknown; run: () => void; busy: boolean };
   definitionRefreshing?: boolean;
   metadataJson?: FlowPublic["metadata_json"];
   /** The draft revision on screen, which keys the suggestions. */
@@ -527,9 +527,16 @@ export function FlowStepList({
                 new Map(steps.map((step) => [`s${step.step_order}`, stepName(step) ?? ""]))
               }
               loading={loading}
-              failed={definitionFailed}
-              assistantFailure={
-                failed.length > 0 ? (
+              verify={prompts.size ? { flowId, revision: draftRevision } : undefined}
+              failure={
+                definitionFailure ? (
+                  <ListError
+                    title={t("flow_step_editor_reload_failed")}
+                    error={definitionFailure.error}
+                    isRetrying={definitionFailure.busy}
+                    onRetry={definitionFailure.run}
+                  />
+                ) : failed.length > 0 ? (
                   <ListError
                     title={t("flow_step_editor_assistant_failed")}
                     error={failed[0]!.error}

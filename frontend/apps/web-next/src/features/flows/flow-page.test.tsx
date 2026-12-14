@@ -18,6 +18,7 @@ import { makeContract } from "./runs/run-fixtures";
 import { flowSuggestionKeys } from "./flow-suggestions";
 import messages from "@/lib/i18n/messages/sv.json";
 import { FlowPage } from "./flow-page";
+import type { FlowDiagram } from "./flow-diagram";
 import { FlowChangeCard } from "./chat/flow-change-card";
 
 /**
@@ -131,7 +132,11 @@ const api = vi.hoisted(() => ({
 
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("./flow-diagram-view", () => ({
-  default: ({ diagram }: { diagram: { description: string } }) => <p>{diagram.description}</p>
+  default: ({ diagram }: { diagram: FlowDiagram }) => (
+    <p data-links={diagram.edges.map(({ source, target }) => `${source}-${target}`).join(" ")}>
+      {diagram.description}
+    </p>
+  )
 }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/toast", async (importOriginal) => {
@@ -1406,6 +1411,89 @@ describe("FlowPage", () => {
     expect(queryClient.getQueryState(list)?.isInvalidated).toBe(true);
     expect(screen.queryByText("Tillagt")).toBeNull();
     expect(state.announce).toHaveBeenCalledWith(messages.flows_chat_flow_reloaded);
+  });
+
+  it("checks the revision after the prompt reads before showing a new dependency", async () => {
+    state.preview = ok({ steps: [] });
+    const saved = [steps[0]!, makeStep(2, { input_source: "flow_input" })];
+    state.prompts = { "assistant-2": "Läs {{step_1.output.text}}." };
+    const check = Promise.withResolvers<Reply>();
+    state.flow = check.promise;
+    renderPage(makeFlow({ steps: saved }));
+    await waitFor(() => expect(assistantReads()).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: messages.flows_diagram_show }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() =>
+      expect(api.GET.mock.calls.some(([path]) => path === "/api/v1/flows/{id}/")).toBe(true)
+    );
+    expect(dialog.queryByText(messages.flows_diagram_description)).toBeNull();
+    expect(dialog.queryByRole("heading", { name: /revision 4/ })).toBeNull();
+
+    await act(async () => check.resolve(ok(makeFlow({ steps: saved, draft_revision: 5 }))));
+    const diagram = await dialog.findByText(messages.flows_diagram_description);
+    expect(diagram.getAttribute("data-links")).toContain("s1-s2");
+    expect(dialog.getByRole("heading", { name: /revision 5/ })).toBeTruthy();
+    expect(assistantReads()).toBe(4);
+  });
+
+  it("does not accept the cached revision when a concurrent page refresh is canceled", async () => {
+    state.preview = ok({ steps: [] });
+    state.prompts = {};
+    const check = Promise.withResolvers<Reply>();
+    state.flow = check.promise;
+    const { queryClient } = renderPage();
+    const reads = () => api.GET.mock.calls.filter(([path]) => path === "/api/v1/flows/{id}/");
+    fireEvent.click(await screen.findByRole("button", { name: messages.flows_diagram_show }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() => expect(reads()).toHaveLength(1));
+    const key = flowKeys.flow("flow-1");
+    await act(async () => {
+      void queryClient.refetchQueries({ queryKey: key });
+    });
+    await waitFor(() => expect(reads()).toHaveLength(2));
+    await act(async () => queryClient.cancelQueries({ queryKey: key }));
+    expect(dialog.queryByText(messages.flows_diagram_description)).toBeNull();
+    expect(dialog.queryByRole("heading", { name: /revision 4/ })).toBeNull();
+    await act(async () => check.resolve(ok(makeFlow({ steps }))));
+    expect(await dialog.findByText(messages.flows_diagram_description)).toBeTruthy();
+    expect(dialog.getByRole("heading", { name: /revision 4/ })).toBeTruthy();
+    expect(assistantReads()).toBe(2);
+  });
+
+  it("retries the saved definition in the diagram after an answer without exposing stale steps", async () => {
+    state.preview = ok({ steps: [] });
+    state.chat = ok({ ...CHAT, editing: true });
+    state.chatBody = <input aria-label="Påbörjat meddelande" />;
+    state.prompts = { "assistant-2": "Skriv svar." };
+    renderPage();
+    const field = await screen.findByRole("textbox", { name: "Påbörjat meddelande" });
+    fireEvent.change(field, { target: { value: "Fortsätt här" } });
+    state.flow = refused(503, { message: "Unavailable" });
+    fireEvent.click(screen.getByRole("button", { name: "Svar klart" }));
+    await screen.findByRole("button", { name: messages.flows_chat_flow_retry });
+
+    fireEvent.click(screen.getByRole("button", { name: messages.flows_diagram_show }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const retry = await dialog.findByRole("button", { name: /^Försök igen/ });
+    expect(dialog.getByText(messages.flow_step_editor_reload_failed)).toBeTruthy();
+    expect(dialog.queryByText(messages.flows_diagram_description)).toBeNull();
+
+    const pending = Promise.withResolvers<Reply>();
+    state.flow = pending.promise;
+    api.GET.mockClear();
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+    expect(document.activeElement).toBe(retry);
+    expect(dialog.queryByText(messages.flows_diagram_description)).toBeNull();
+    fireEvent.click(retry);
+    expect(api.GET.mock.calls.filter(([path]) => path === "/api/v1/flows/{id}/")).toHaveLength(1);
+
+    await act(async () => pending.resolve(ok(makeFlow({ steps, draft_revision: 5 }))));
+    expect(await dialog.findByText(messages.flows_diagram_description)).toBeTruthy();
+    expect(document.activeElement).toBe(dialog.getByRole("heading", { name: /revision 5/ }));
+    expect(screen.getByDisplayValue("Fortsätt här")).toBe(field);
+    expect(screen.queryByText(messages.flows_chat_flow_failed)).toBeNull();
   });
 
   it("shows Fråga after an answer when the server left edit mode after a pause, and says so", async () => {

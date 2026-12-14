@@ -9,6 +9,10 @@ import { UserRoundCheck, Workflow } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslations } from "use-intl";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { blockingError, ListError } from "@/components/composites/query-state";
+import { getFlow } from "./editor/editor-api";
+import { storeFlow } from "./flows-api";
 import { handleChunkFailure } from "@/lib/chunk-recovery";
 import { useOnline } from "@/lib/hooks/use-online";
 import type { FlowDiagram } from "./flow-diagram";
@@ -84,6 +88,29 @@ function DeferredDiagram({
   );
 }
 
+type SavedRevision = { flowId: string; revision: number };
+
+// An assistant read stamped R can contain a newer prompt. A separate read
+// after those prompts cannot join an earlier page refresh or fall back to
+// its cached revision on cancellation. Only saved, redacted diagrams get a key.
+function useDiagramCheck(key: string | null, saved?: SavedRevision) {
+  const client = useQueryClient();
+  const { flowId, revision } = saved ?? {};
+  const check = useQuery({
+    queryKey: ["flows", "diagram", flowId, revision, saved ? key : null],
+    enabled: !!flowId && !!key,
+    queryFn: ({ signal }) => getFlow(flowId!, signal),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false
+  });
+  const flow = check.data;
+  useEffect(() => {
+    if (flow && revision !== undefined && flow.draft_revision > revision) storeFlow(client, flow);
+  }, [client, flow, revision]);
+  return check;
+}
+
 type Props =
   | { sketch: FlowDiagram }
   | {
@@ -91,8 +118,8 @@ type Props =
       names: () => Map<string, string>;
       loading: boolean;
       refreshing?: boolean;
-      failed: boolean;
-      assistantFailure?: React.ReactElement | null;
+      verify?: SavedRevision;
+      failure?: React.ReactElement | null;
     };
 
 export function FlowDiagramButton(props: Props) {
@@ -102,11 +129,18 @@ export function FlowDiagramButton(props: Props) {
   const proposal = "sketch" in props;
   const label = proposal ? t("flows_sketch_open") : t("flows_diagram_show");
   const loading = !proposal && props.loading;
-  const failed = !proposal && props.failed;
-  const assistantFailure = !proposal && !failed && props.assistantFailure;
-  const ready = open && !loading && !failed && !assistantFailure;
-  const diagram = ready ? (proposal ? props.sketch : props.read()) : null;
-  const viewKey = assistantFailure ? "assistant-error" : JSON.stringify(diagram);
+  const failure = !proposal && props.failure;
+  const ready = open && !loading && !failure;
+  const candidate = ready ? (proposal ? props.sketch : props.read()) : null;
+  const key = candidate ? JSON.stringify(candidate) : null;
+  const saved = !proposal && candidate ? props.verify : undefined;
+  const check = useDiagramCheck(key, saved);
+  const revision = check.data?.draft_revision;
+  const failed =
+    saved && (blockingError(check) || (revision !== undefined && revision < saved.revision));
+  const verified = !saved || revision === saved.revision;
+  const diagram = verified ? candidate : null;
+  const viewKey = failure || failed ? "read-error" : verified && key ? key : "loading";
   const layout = useRef<HTMLDivElement>(null);
   // A new revision may renumber steps. Return to the focusable DialogHeader
   // title instead of treating the old step number as the same selection.
@@ -114,9 +148,17 @@ export function FlowDiagramButton(props: Props) {
   const handoff = useFocusHandoff(open ? viewKey : false, heading);
 
   function renderView() {
-    if (assistantFailure) return assistantFailure;
-    if (failed) return <DiagramNotice message={t("flows_diagram_error")} />;
-    if (loading) return <DiagramNotice message={t("flows_diagram_loading")} />;
+    if (failure) return failure;
+    if (failed)
+      return (
+        <ListError
+          title={t("flow_step_editor_reload_failed")}
+          error={check.error}
+          isRetrying={check.isFetching}
+          onRetry={() => void check.refetch({ cancelRefetch: false })}
+        />
+      );
+    if (loading || !verified) return <DiagramNotice message={t("flows_diagram_loading")} />;
     if (!diagram) return <DiagramNotice message={t("flows_diagram_unavailable")} />;
     return (
       <DeferredDiagram

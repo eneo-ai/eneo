@@ -2153,6 +2153,54 @@ describe("flow message editing across mode changes", () => {
     expect(spies.sent[3]?.body).toMatchObject({ flow_draft_editing_allowed: false });
   });
 
+  it("lets a person shorten a card answer when a retry from the log exceeds context", async () => {
+    spies.mode = "late-context";
+    const view = renderInApp(
+      <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
+    );
+    const answer = () => screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
+    const note = "Ett långt tillägg till nämnden";
+    fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
+      target: { value: "Eget utkast" }
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.change(answer(), { target: { value: note } });
+    fireEvent.keyDown(answer(), { key: "Enter" });
+    await waitFor(() => expect(spies.contextStream).not.toBeNull());
+    await act(async () => {
+      spies.contextStream!.error(new Error("Anslutningen bröts"));
+    });
+    const log = within(screen.getByRole("log", { name: "Konversation" }));
+    await log.findByRole("button", { name: "Försök igen" });
+    expect(screen.queryByRole("radio")).toBeNull();
+
+    view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
+    spies.contextStream = null;
+    fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+    await rejectAfterSession();
+    await waitFor(() => expect(log.getAllByText(/Ett långt tillägg/)).toHaveLength(2));
+    expect(log.queryByRole("button", { name: "Försök igen" })).toBeNull();
+    expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+    expect(screen.getByDisplayValue(note)).toBe(answer());
+    expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+
+    spies.mode = "answer";
+    fireEvent.change(answer(), { target: { value: "Kort" } });
+    fireEvent.keyDown(answer(), { key: "Enter" });
+    await screen.findByText("Gränsen är 700 000 kr.");
+    const original = {
+      text: `Nämnden\n\n${note}`,
+      body: { files: [], flow_draft_editing_allowed: false }
+    };
+    expect(spies.sent).toMatchObject([
+      original,
+      original,
+      { text: "Nämnden\n\nKort", body: { files: [], flow_draft_editing_allowed: true } }
+    ]);
+    expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
   it.each(["unchanged", "edited"])(
     "keeps the card retry separate after two failures before streaming (%s)",
     async (answer) => {

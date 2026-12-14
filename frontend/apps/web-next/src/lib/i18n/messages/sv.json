@@ -10661,7 +10661,6 @@
   "flows_diagram_unavailable": "Diagrammet kan inte visas. Kontrollera kopplingarna i steglistan. Flöden med fler än 50 steg visas bara som lista.",
   "flows_diagram_loading": "Hämtar steg för diagrammet…",
   "flows_diagram_load_failed": "Det gick inte att läsa in diagrammet. Om felet kvarstår, kopiera osparad text innan du laddar om sidan.",
-  "flows_diagram_error": "Det gick inte att läsa in diagrammet. Ladda om sidan och försök igen.",
   "flows_chat_retry_ask": "Ett nytt försök ändrar inte flödet. Skicka ett nytt meddelande om du vill ändra utkastet.",
   "flows_chat_sketch_info": "Om skiss",
   "flows_chat_sketch_label": "Skissa först",
