@@ -30,9 +30,9 @@ function DiagramNotice({ message }: { message: string }) {
 }
 
 type DiagramProps = React.ComponentProps<typeof import("./flow-diagram-view").default>;
-type RetryProps = { onRetry: () => void; retried: boolean };
+type RetryProps = { onRetry: () => void };
 
-function DiagramLoadError({ onRetry, retried }: RetryProps) {
+function DiagramLoadError({ onRetry }: RetryProps) {
   const t = useTranslations();
   const online = useOnline();
   return (
@@ -40,21 +40,19 @@ function DiagramLoadError({ onRetry, retried }: RetryProps) {
       <DiagramNotice message={t(online ? "flows_diagram_load_failed" : "offline_banner_title")} />
       <div className="flex flex-wrap gap-2">
         <Button label={t("retry")} isDisabled={!online} onClick={onRetry} />
-        {retried && (
-          <Button
-            variant="ghost"
-            label={t("session_reload")}
-            isDisabled={!online}
-            onClick={() => window.location.reload()}
-          />
-        )}
+        <Button
+          variant="ghost"
+          label={t("session_reload")}
+          isDisabled={!online}
+          onClick={() => window.location.reload()}
+        />
       </div>
     </div>
   );
 }
 
-// React caches a rejected import on the lazy component. Give each attempt
-// its own instance, mounted only while a diagram is open.
+// A fresh lazy component can retry transient failures. Browsers can cache a
+// failed module import until navigation, so always offer a manual reload too.
 const lazyDiagramView = () =>
   lazy<React.ComponentType<DiagramProps & RetryProps>>(() =>
     import("./flow-diagram-view").catch((error: unknown) => {
@@ -69,19 +67,15 @@ function DeferredDiagram({
   ...props
 }: DiagramProps & { returnFocus: () => void; viewKey: string }) {
   const t = useTranslations();
-  const [{ View, retried }, setAttempt] = useState(() => ({
-    View: lazyDiagramView(),
-    retried: false
-  }));
+  const [View, setView] = useState(lazyDiagramView);
   return (
     <Suspense fallback={<DiagramNotice message={t("flows_diagram_loading")} />}>
       <View
         key={viewKey}
         {...props}
-        retried={retried}
         onRetry={() => {
           returnFocus();
-          setAttempt({ View: lazyDiagramView(), retried: true });
+          setView(lazyDiagramView);
         }}
       />
     </Suspense>

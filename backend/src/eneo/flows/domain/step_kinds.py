@@ -141,9 +141,10 @@ class StepKindValues(BaseModel):
     output_contract: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "JSON Schema instead of example. A list has type array at the root, without a wrapper object. "
-            "For each field, required controls presence, type controls nullability. "
-            "If all fields allow null, include it in every type, even the main value, "
+            "JSON Schema instead of example. Declare the root type as object or array, "
+            "never null. Use an array directly for a list. "
+            "The required list controls field presence. Include null in the type "
+            "of each nullable field, even a required field, "
             'e.g. {"type":["string","null"]}.'
         ),
     )

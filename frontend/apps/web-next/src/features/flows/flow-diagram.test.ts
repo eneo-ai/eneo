@@ -594,10 +594,18 @@ describe("flowDiagram", () => {
     expect(diagram([makeStep(1, { output_type: secret as FlowStep["output_type"] })])).toBeNull();
   });
 
+  it("treats an unclosed tool argument as plain text but rejects composed bindings", () => {
+    const withQuery = (query: string) => diagram([makeStep(1), toolStep(query)]);
+    expect(withQuery("Find the delimiter {{")).toEqual(
+      completeDiagram([makeStep(1), toolStep("plain text")])
+    );
+    expect(withQuery("prefix {{step_1.output.text}}")).toBeNull();
+    expect(withQuery("{{step_1.output.text}}{{step_1.output.text}}")).toBeNull();
+  });
+
   it("withholds the graph when a tool or HTTP template refers to an unavailable step", () => {
     const missing = "{{step_3.output.text}}";
     expect(diagram([makeStep(1), toolStep(missing)])).toBeNull();
-    expect(diagram([makeStep(1), toolStep("prefix {{step_1.output.text}}")])).toBeNull();
     const url = "https://private.example/";
     expect(
       diagram([makeStep(1, { input_source: "http_get", input_config: { url: url + missing } })])

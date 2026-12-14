@@ -224,20 +224,34 @@ async def test_an_inaccessible_run_needs_a_new_target_before_editing(monkeypatch
     assert "current step" in refused["content"][0]["text"]
 
 
-@pytest.mark.parametrize("second_page", [4000, 8000])
-async def test_a_paged_summary_must_be_read_without_gaps(monkeypatch, second_page):
+@pytest.mark.parametrize(
+    ("offsets", "final_revision", "allowed"),
+    [
+        ((0, 4000), 5, True),
+        ((0, 8000), 5, False),
+        ((0, 4000, 4000, 8000), 5, True),
+        ((0, 4000, 4000, 8000), 6, False),
+    ],
+)
+async def test_a_paged_summary_must_be_read_without_gaps(
+    monkeypatch, offsets, final_revision, allowed
+):
     proxy, call = await _proxy(monkeypatch)
     run = str(uuid4())
-    call.return_value = _result(run, next_offset=4000)
-    await proxy.call_tool("flows__read_run", {"run_id": run})
-    edit = "flows__update_step", {"expected_revision": 5}
-    assert (await proxy.call_tool(*edit))["is_error"]
-    call.return_value = _result(run, offset=second_page)
-    await proxy.call_tool("flows__read_run", {"run_id": run, "offset": second_page})
+    edit = "flows__update_step", {"expected_revision": final_revision}
+    for offset in offsets[:-1]:
+        call.return_value = _result(run, offset=offset, next_offset=offset + 4000)
+        await proxy.call_tool("flows__read_run", {"run_id": run, "offset": offset})
+        assert (await proxy.call_tool(*edit))["is_error"]
+
+    call.return_value = _result(run, offset=offsets[-1], revision=final_revision)
+    await proxy.call_tool("flows__read_run", {"run_id": run, "offset": offsets[-1]})
     call.reset_mock()
     updated = await proxy.call_tool(*edit)
-    if second_page == 4000:
-        call.assert_awaited_once()
+    if allowed:
+        call.assert_awaited_once_with(
+            "update_step", {"expected_revision": final_revision}
+        )
     else:
         call.assert_not_awaited()
         assert updated["is_error"]

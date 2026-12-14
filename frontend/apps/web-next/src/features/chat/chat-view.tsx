@@ -129,6 +129,9 @@ type SentQuestion = {
   flowDraftEditingAllowed?: boolean;
 };
 
+// An unsent draft can return to its card without being a submitted answer.
+type RecoverableCard = { card: OpenQuestion; retry?: SentQuestion };
+
 /** The request options of a question as they stood when it left the composer. */
 type SendRequest = Omit<ChatSendOptions, "files" | "session_id" | "assistant_id" | "group_chat_id">;
 
@@ -461,6 +464,7 @@ function ConversationView({
   const pendingSendRef = useRef<{
     question: SentQuestion;
     fromOpenCard: boolean;
+    suspendedCard?: RecoverableCard;
     restoreText: boolean;
     attachments: Attachment[];
   } | null>(null);
@@ -497,7 +501,7 @@ function ConversationView({
     return last?.role === "user" && last.metadata?.unanswered === true ? last : null;
   });
   const [answerDraft, setAnswerDraft] = useState<AnswerDraft>();
-  const [rejectedCard, setRejectedCard] = useState<SentQuestion>();
+  const [recoveredCard, setRecoveredCard] = useState<RecoverableCard>();
   const [lastQuestion, setLastQuestion] = useState<SentQuestion | null>(
     () =>
       unanswered && {
@@ -665,18 +669,21 @@ function ConversationView({
         }
         if (streamStartedRef.current) {
           // Keep the accepted turn and its server-owned files in history.
-          // A context rejection needs an editable answer even on a retry from the log.
-          if (described.context && question.cardAnswer) {
-            setRejectedCard(question);
+          if (described.context && question.cardAnswer && !pending.suspendedCard) {
+            // The answer needs editing, including when retried from history.
+            setRecoveredCard({ card: question.cardAnswer.card, retry: question });
             setAnswerDraft(question.cardAnswer.draft);
-          } else if (fromOpenCard) {
-            // The server accepted this answer. Retry it from the log only.
-            setRejectedCard(undefined);
+          } else {
+            // An unsubmitted answer belongs to its own question. Never revive
+            // an older question after a newer one has taken its place.
+            setRecoveredCard(pending.suspendedCard);
           }
           return;
         }
         // Keep focus in the composer when a failed first send reopens the start view.
-        if (fromOpenCard) setRejectedCard(question);
+        if (fromOpenCard && question.cardAnswer) {
+          setRecoveredCard({ card: question.cardAnswer.card, retry: question });
+        }
         if (pending.attachments.length) {
           const owner = restoreDraft ? attachments : retryUploads;
           owner.restore(pending.attachments);
@@ -701,7 +708,7 @@ function ConversationView({
         pendingSendRef.current = null;
         if (pending) releasePreviews(pending.attachments);
         if (mounted.current) {
-          if (!isError) setRejectedCard(undefined);
+          if (!isError) setRecoveredCard(isAbort ? pending?.suspendedCard : undefined);
           if (isAbort) announce(t("chat_announce_stopped"));
           else if (!isError) announce(t("chat_announce_answer_ready"));
           onAnswerFinished?.();
@@ -725,10 +732,8 @@ function ConversationView({
 
   const busy = status === "submitted" || status === "streaming";
   const sending = busy || waitingToSend;
-  // A late rejection leaves the submitted answer in history, so its original
-  // question is no longer the last turn. A newer question takes precedence.
-  const openQuestion =
-    questionToAnswer(messages, busy) ?? (busy ? null : rejectedCard?.cardAnswer?.card);
+  // A rejected turn can remain in history after the question. A newer question wins.
+  const openQuestion = questionToAnswer(messages, busy) ?? (busy ? null : recoveredCard?.card);
   // Set a card aside while a message waits. A stop restores the same
   // question and answer without announcing it as a new question.
   const visibleQuestion = waitingToSend ? null : openQuestion;
@@ -742,7 +747,7 @@ function ConversationView({
   }>();
   const currentAnswer = sameQuestion(answerDraft, openQuestion) ? answerDraft : undefined;
   // A separate message can fail while a recovered card is still editable.
-  const retryInCard = [lastQuestion, rejectedCard].find((question) =>
+  const retryInCard = [lastQuestion, recoveredCard?.retry].find((question) =>
     sameQuestion(question?.cardAnswer?.card, currentAnswer)
   );
   // A retry can only narrow the original mode. Reopened unanswered
@@ -1191,6 +1196,10 @@ function ConversationView({
     const pending = {
       question,
       fromOpenCard,
+      suspendedCard:
+        !fromOpenCard && openQuestion && answering
+          ? { card: openQuestion, retry: retryInCard ?? undefined }
+          : undefined,
       restoreText:
         draft !== null ? !fromCard : consumesRestoredText && composerFiles.length === fileIds.size,
       attachments: composerFiles

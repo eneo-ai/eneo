@@ -472,6 +472,16 @@ _ENUM_CHOICE = {
     "type": ["object", "array"],
     "anyOf": [_READY_OBJECT, {"type": "array"}],
 }
+_ANSWER_OBJECT = {
+    "type": "object",
+    "properties": {"answer": {"type": "boolean"}},
+    "required": ["answer"],
+}
+_REFERENCED_CHOICE = {
+    "type": ["object", "array"],
+    "$defs": {"answer": _ANSWER_OBJECT},
+    "anyOf": [{"$ref": "#/$defs/answer"}, {"type": "array"}],
+}
 _ALL_OF_CHOICE = {
     "type": ["object", "array"],
     "allOf": [{"enum": [{"status": "ready"}, []]}],
@@ -550,6 +560,65 @@ _ALL_OF_CHOICE = {
         ({"type": "array", "items": {"type": "object"}}, _OBJECT, True, None),
         ({"anyOf": [{"type": "array"}, {"type": "null"}]}, _OBJECT, True, None),
         ({"anyOf": [{"type": "object"}, {"type": "array"}]}, _OBJECT, True, _OBJECT),
+        (_REFERENCED_CHOICE, _OBJECT, True, _OBJECT),
+        (_REFERENCED_CHOICE, None, True, None),
+        (_REFERENCED_CHOICE, _OBJECT, False, None),
+        ({**_REFERENCED_CHOICE, "type": "array"}, _OBJECT, True, None),
+        ({**_REFERENCED_CHOICE, "maxProperties": 0}, _OBJECT, True, None),
+        (
+            {
+                "definitions": {"answer": _ANSWER_OBJECT},
+                "oneOf": [{"$ref": "#/definitions/answer"}, {"type": "array"}],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"$defs": {"answer": _ANSWER_OBJECT}, "$ref": "#/$defs/answer"},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "$defs": {"answer": _ANSWER_OBJECT},
+                "oneOf": [{"$ref": "#/$defs/answer"}, _ANSWER_OBJECT],
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                **_REFERENCED_CHOICE,
+                "anyOf": [
+                    {"$ref": "#/$defs/answer", "maxProperties": 0},
+                    {"type": "array"},
+                ],
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_REFERENCED_CHOICE, "$defs": {"answer": {"$ref": "#/$defs/answer"}}},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_REFERENCED_CHOICE, "$defs": {"answer": {"type": "array"}}},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_REFERENCED_CHOICE, "$defs": {"answer": {"type": ["null", "object"]}}},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
         (_CONST_CHOICE, _OBJECT, True, _OBJECT),
         (_CONST_CHOICE, None, True, None),
         (_CONST_CHOICE, _OBJECT, False, None),
@@ -771,6 +840,8 @@ async def test_dispatch_respects_saved_object_mode_for_compatible_roots(
     assert "Follow this JSON Schema" in json.dumps(sent["messages"])
     fallback = h.prepared.completion_call.capability_fallback_model_kwargs
     assert (fallback is None) == (expected is None)
+    if fallback is not None:
+        assert fallback.response_format is None
 
 
 @pytest.mark.asyncio
@@ -806,7 +877,7 @@ async def test_saved_object_hint_is_shared_by_contract_but_not_across_runs(
         "$defs": {"choice": {"type": "object"}},
         "anyOf": [{"$ref": "#/$defs/choice"}, {"type": "array"}],
     }
-    assert await plan(reference, h.state) is None
+    assert await plan(reference, h.state) == _OBJECT
     probe.assert_not_awaited()
 
     assert await plan(_ENUM_CHOICE, h.state) == _OBJECT

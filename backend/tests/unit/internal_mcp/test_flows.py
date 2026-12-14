@@ -1622,11 +1622,13 @@ async def test_add_step_offers_kinds_and_closed_values_in_its_schema():
     (values, _null) = schema["properties"]["values"]["anyOf"]
     assert values["additionalProperties"] is False
     assert "instruction" in values["properties"]
+    assert "exactly one of example, output_contract" in (tool.description or "")
+    contract = values["properties"]["output_contract"]["description"]
+    assert "root type as object or array, never null" in contract
+    assert "each nullable field, even a required field" in contract
     # Its parts are inline, so the shape reads without references.
     upload = values["properties"]["upload"]["anyOf"][0]
     # An upload is given in the words its saved configuration has.
-    assert "output_contract" in values["properties"]
-    assert "exactly one of example, output_contract" in (tool.description or "")
     assert set(upload["properties"]) == {
         "input_format",
         "required",

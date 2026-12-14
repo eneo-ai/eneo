@@ -668,19 +668,57 @@ describe("ChatView with a question to answer", () => {
     }
   });
 
-  it("keeps an unsent card draft when a separate message is rejected", async () => {
+  it.each(["fail", "late-context", "interrupted", "hold"] as const)(
+    "keeps the unsent card draft when a separate message fails or stops (%s)",
+    async (failure) => {
+      spies.mode = failure === "interrupted" ? "late-context" : failure;
+      renderInApp(<Harness initialMessages={askedForRecipient} />);
+      fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+      const answer = () =>
+        screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Eget svar eller tillägg" });
+      fireEvent.change(answer(), { target: { value: "Ett tillägg" } });
+      ask("Vi byter ämne.");
+      if (failure === "late-context") await rejectAfterSession();
+      if (failure === "interrupted") {
+        await waitFor(() => expect(spies.contextStream).not.toBeNull());
+        await act(async () => spies.contextStream!.error(new Error("Anslutningen bröts")));
+      }
+      if (failure === "hold") {
+        fireEvent.click(await screen.findByRole("button", { name: "Stoppa generering" }));
+      }
+      await screen.findByDisplayValue("Ett tillägg");
+      expect(answer().value).toBe("Ett tillägg");
+      expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+      spies.mode = "answer";
+      fireEvent.change(answer(), { target: { value: "Nytt tillägg" } });
+      fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+      await screen.findByText("Gränsen är 700 000 kr.");
+      expect(spies.sent.map((item) => item.text)).toEqual([
+        "Vi byter ämne.",
+        "Nämnden\n\nNytt tillägg"
+      ]);
+      if (failure === "fail" || failure === "late-context") {
+        expect(screen.getByDisplayValue("Vi byter ämne.")).toBeTruthy();
+      }
+    }
+  );
+
+  it("does not revive a draft superseded by a newer question on an interrupted turn", async () => {
     renderInApp(<Harness initialMessages={askedForRecipient} />);
     fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Eget svar eller tillägg" }), {
-      target: { value: "Ett tillägg" }
-    });
-    ask("Vi byter ämne.");
-    await screen.findByRole("button", { name: "Försök igen" });
-    expect(screen.getByDisplayValue("Vi byter ämne.")).toBeTruthy();
-    expect(screen.getByDisplayValue("Ett tillägg")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Svara" })).toBeTruthy();
-    expect(spies.sent.map((item) => item.text)).toEqual(["Vi byter ämne."]);
+    spies.mode = "late-context";
+    ask("En annan fråga");
+    await rejectAfterSession();
+    spies.mode = "broken-after-card";
+    ask("Be om fler uppgifter");
+    await screen.findByRole("radio", { name: /Nämnden/, checked: false });
+    spies.contextStream = null;
+    spies.mode = "late-context";
+    ask("Nästa fråga");
+    await waitFor(() => expect(spies.contextStream).not.toBeNull());
+    await act(async () => spies.contextStream!.error(new Error("Anslutningen bröts")));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
   });
 
   it("keeps the recovered answer when a separate message also exceeds the limit", async () => {

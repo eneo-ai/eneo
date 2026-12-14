@@ -18,7 +18,13 @@ import {
 import { formFieldsOf } from "./editor/step-variables";
 import { flowDeliverables } from "./flow-deliverables";
 import { producesLabel, readLabel, stepInputLabels } from "./flow-labels";
-import { senderReadSummary, stepReadSummary, type CanRead, type StepPrompts } from "./flow-steps";
+import {
+  senderReadSummary,
+  stepReadSummary,
+  tokensOf,
+  type CanRead,
+  type StepPrompts
+} from "./flow-steps";
 import type { FlowPublic, FlowStep } from "./flows-api";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -119,7 +125,8 @@ function supported(step: FlowStep, sends: boolean): boolean {
   return (
     !!tool &&
     Object.values(tool.arguments).every(
-      (value) => typeof value !== "string" || !value.includes("{{") || !!templateBindingToken(value)
+      (value) =>
+        typeof value !== "string" || tokensOf(value).length === 0 || !!templateBindingToken(value)
     )
   );
 }

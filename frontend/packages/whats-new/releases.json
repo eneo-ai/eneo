@@ -203,8 +203,8 @@
             "sv": "Följ ett flöde från underlag till resultat"
           },
           "body": {
-            "en": "In the new web app, ask the flow assistant for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps. In a long flow, follow one step at a time or open the overview. Export an image or JSON description, or print an explanation. If a diagram fails to load, retry in the same window. Check the version and input before approving a run in chat.",
-            "sv": "Be flödesassistenten om en skiss i den nya webbappen eller stäng av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen. I långa flöden kan du följa ett steg i taget eller öppna översikten. Hämta en bild eller en beskrivning i JSON eller skriv ut en förklaring. Om diagrammet inte laddas kan du försöka igen i samma fönster. Kontrollera version och indata innan du godkänner en körning i chatten."
+            "en": "In the new web app, ask the flow assistant for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps. If the diagram is too large for an overview, use All steps and the selected step’s connection lists. Export an image or JSON description, or print an explanation. If a diagram fails to load, retry in the same window. Check the version and input before approving a run in chat.",
+            "sv": "Be flödesassistenten om en skiss i den nya webbappen eller stäng av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen. Om diagrammet är för stort för en översikt kan du välja Alla steg och följa kopplingarna i listorna under bilden. Hämta en bild eller en beskrivning i JSON eller skriv ut en förklaring. Om diagrammet inte laddas kan du försöka igen i samma fönster. Kontrollera version och indata innan du godkänner en körning i chatten."
           }
         },
         {
