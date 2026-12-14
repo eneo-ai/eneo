@@ -150,6 +150,7 @@ class AuthService:
         assistant_id: UUID,
         mcp_server_id: UUID | None = None,
         table_tools: bool = False,
+        widget_orchestrator_id: UUID | None = None,
         expires_in: int = 15,
         derived_from: CredentialFacts | None = None,
     ) -> str:
@@ -179,7 +180,10 @@ class AuthService:
         """
         visitor = getattr(user, "active_widget", None)
         if visitor is not None:
-            if assistant_id != visitor.target_id:
+            if assistant_id != visitor.target_id and not (
+                visitor.allow_specialists
+                and widget_orchestrator_id == visitor.target_id
+            ):
                 raise ValueError(
                     "Internal tool scope must match the widget's assistant."
                 )

@@ -63,6 +63,22 @@
     }
   }
 
+  $: exposure =
+    $openController && resourceKind === "assistant"
+      ? (endpoints
+          .getWidgetStatus?.({ id: resource.id })
+          .then((result) =>
+            result.widget_exposure === "unknown" || result.widget_exposure === "unavailable"
+              ? null
+              : result.serves_active_widget || !!result.exposed_on_publication
+          )
+          .catch(() => null) ?? Promise.resolve(null))
+      : null;
+
+  $: widgetWarning = resource.published
+    ? m.widget_assistant_unpublish_warning()
+    : m.widget_specialist_publish_conditional();
+
   $: strings = updateStrings(resource);
   $: autoFollowHint =
     !resource.published && resourceKind === "assistant"
@@ -94,6 +110,22 @@
       <Dialog.Title>{strings.action} {resource.name}</Dialog.Title>
       <Dialog.Description>{strings.description}</Dialog.Description>
     </Dialog.Header>
+
+    {#if exposure}
+      <div class={dialogLayout.body} aria-live="polite">
+        {#await exposure}
+          <p class="text-muted text-sm">{widgetWarning}</p>
+        {:then exposed}
+          {#if exposed || exposed === null}
+            <p class="text-warning-stronger text-sm">
+              {exposed && !resource.published
+                ? m.widget_specialist_publish_notice()
+                : widgetWarning}
+            </p>
+          {/if}
+        {/await}
+      </div>
+    {/if}
 
     {#if autoFollowHint}
       <div class={dialogLayout.body}>
