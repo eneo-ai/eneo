@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testQueryClient } from "@/test/render";
@@ -22,6 +22,7 @@ vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
 }));
 
 import { flowEditorKeys, templateInspectionQueryOptions } from "./editor/editor-api";
+import { flowKeys } from "./flows-api";
 import { FlowDraftCheck } from "./flow-draft-check-panel";
 import { SUGGESTIONS_SUMMARY_ID } from "./flow-suggestions-section";
 import { flowSuggestionsQueryOptions } from "./flow-suggestions";
@@ -95,6 +96,76 @@ describe("FlowDraftCheck", () => {
     held.reject(new Error("offline"));
     await screen.findByText("Allt gick inte att kontrollera. Försök igen.");
     expect(screen.queryByText("Välj en AI-modell för steget.")).toBeNull();
+  });
+
+  it.each([
+    "new draft",
+    "new draft in cache",
+    "wrong stamp",
+    "missing assistant",
+    "failed refresh"
+  ])("guards a recheck while tool options are still loading (%s)", async (change) => {
+    route(ASSISTANTS);
+    const original = api.GET.getMockImplementation()!;
+    const held = Promise.withResolvers<ReturnType<typeof reply>>();
+    const tool = { mcp_server_id: "s-1", tool_id: "search" };
+    const options = reply({ items: [{ ...tool, input_schema: {}, refusal: null }] });
+    const blocker = makeAssistant({ completion_model: null });
+    let rechecking = false;
+    api.GET.mockImplementation((path, init) => {
+      if (path === "/api/v1/flows/{id}/tool-options") {
+        return rechecking ? held.promise : Promise.resolve(options);
+      }
+      if (rechecking && init.params.path.assistant_id) return Promise.resolve(reply(blocker));
+      return original(path, init);
+    });
+    const flow = makeFlow({
+      steps: [
+        makeStep(1, {
+          input_source: "tool",
+          input_config: { tool: { ...tool, arguments: {} } }
+        })
+      ]
+    });
+    const panel = (draft = flow) => (
+      <FlowDraftCheck
+        flow={draft}
+        transcription={{ models: [], services: [] }}
+        onOpenStep={vi.fn()}
+      />
+    );
+    const { rerender, queryClient } = renderInApp(panel());
+    await screen.findByText("Redo att publicera");
+    rechecking = true;
+    fireEvent.click(screen.getByRole("button", { name: "Kontrollera igen" }));
+    // The assistant read succeeded. Only the tool options are outstanding.
+    await screen.findByText("Välj en AI-modell för steget.");
+    expect(state.announce).not.toHaveBeenCalled();
+
+    const key = flowEditorKeys.assistant(flow.id, blocker.id);
+    const next = { ...flow, draft_revision: flow.draft_revision + 1 };
+    if (change === "failed refresh") {
+      queryClient.setQueryData(key, {
+        ...ASSISTANTS["assistant-1"],
+        readForRevision: flow.draft_revision
+      });
+      api.GET.mockRejectedValueOnce(new Error("offline"));
+      await queryClient.refetchQueries({ queryKey: key });
+      expect(queryClient.getQueryState(key)?.status).toBe("error");
+    } else if (change === "missing assistant") {
+      queryClient.removeQueries({ queryKey: key });
+    } else {
+      queryClient.setQueryData(key, { ...blocker, readForRevision: next.draft_revision });
+    }
+    if (change === "new draft") rerender(panel(next));
+    if (change === "new draft in cache") queryClient.setQueryData(flowKeys.flow(flow.id), next);
+    await act(async () => held.resolve(options));
+    if (change.startsWith("new draft")) {
+      expect(state.announce).not.toHaveBeenCalled();
+    } else {
+      expect(state.announce).toHaveBeenCalledWith("Allt gick inte att kontrollera. Försök igen.");
+    }
+    expect(state.announce).not.toHaveBeenCalledWith("Redo att publicera");
   });
 
   it("lists what stops publishing per step and opens the step it is about", async () => {
@@ -270,18 +341,24 @@ describe("FlowDraftCheck", () => {
 
   it("does not say the draft is ready while the page shows publishing was refused", async () => {
     route(ASSISTANTS);
-    renderInApp(
+    const flow = makeFlow();
+    const panel = (refused: boolean) => (
       <FlowDraftCheck
-        flow={makeFlow()}
+        flow={flow}
         transcription={{ models: [], services: [] }}
         onOpenStep={vi.fn()}
-        refused
+        refused={refused}
       />
     );
-
+    const { rerender } = renderInApp(panel(false));
+    await screen.findByText("Redo att publicera");
+    const held = Promise.withResolvers<ReturnType<typeof reply>>();
+    api.POST.mockReturnValueOnce(held.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Kontrollera igen" }));
+    rerender(panel(true));
+    await act(async () => held.resolve(reply({ steps: [] })));
     expect(await screen.findByText("Publiceringen nekades. Se meddelandet ovan.")).toBeTruthy();
     expect(screen.queryByText("Redo att publicera")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Kontrollera igen" }));
     await waitFor(() =>
       expect(state.announce).toHaveBeenCalledWith("Publiceringen nekades. Se meddelandet ovan.")
     );

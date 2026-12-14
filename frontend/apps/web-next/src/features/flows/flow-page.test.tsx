@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   flow: null as unknown,
+  failedAssistant: null as string | null,
   chat: null as unknown,
   tool: { toolName: "update_step", structuredContent: null as Record<string, unknown> | null },
   chatBody: null as React.ReactNode,
@@ -80,6 +81,7 @@ const api = vi.hoisted(() => ({
       if (path === "/api/v1/flows/{id}/") return state.flow;
       if (path === "/api/v1/flows/{id}/assistants/{assistant_id}/" && state.prompts) {
         const id = init?.params?.path?.assistant_id ?? "";
+        if (state.failedAssistant === id) return refused(503, { message: "Unavailable" });
         return {
           data: makeAssistant({
             id,
@@ -128,6 +130,9 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
+vi.mock("./flow-diagram-view", () => ({
+  default: ({ diagram }: { diagram: { description: string } }) => <p>{diagram.description}</p>
+}));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/toast", async (importOriginal) => {
   const { toast } = await importOriginal<typeof import("@/lib/toast")>();
@@ -427,6 +432,7 @@ beforeEach(() => {
   state.inserted = [];
   state.tool = { toolName: "update_step", structuredContent: null };
   state.chatBody = null;
+  state.failedAssistant = null;
   state.chatWork = undefined;
   state.dirty = false;
   // Without edit access the chat is not offered; most tests are about the definition.
@@ -1437,6 +1443,39 @@ describe("FlowPage", () => {
       act(() => setViewport({ width: 600, height: 900, pointer: "coarse" }));
       fireEvent.click(chatTab());
       expect(screen.getByDisplayValue("Fortsätt här")).toBe(answer);
+    }
+  );
+
+  it.each([null, 1])(
+    "retries only the failed diagram read and keeps the chat draft (published version %s)",
+    async (published_version) => {
+      state.chat = ok({ ...CHAT, editing: false });
+      state.chatBody = <input aria-label="Påbörjat meddelande" />;
+      state.prompts = { "assistant-2": "Skriv svar." };
+      state.failedAssistant = "assistant-2";
+      const flow = makeFlow({ steps, published_version });
+      state.flow = ok(flow);
+      renderPage(flow);
+      const field = await screen.findByRole("textbox", { name: "Påbörjat meddelande" });
+      fireEvent.change(field, { target: { value: "Fortsätt här" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flows_diagram_show }));
+      const dialog = within(await screen.findByRole("dialog"));
+      const retry = await dialog.findByRole("button", { name: /^Försök igen/ });
+      expect(dialog.getByText(messages.flow_step_editor_assistant_failed)).toBeTruthy();
+      expect(dialog.queryByText(messages.flows_diagram_load_failed)).toBeNull();
+
+      state.failedAssistant = null;
+      api.GET.mockClear();
+      retry.focus();
+      fireEvent.click(retry);
+      expect(await dialog.findByText(messages.flows_diagram_description)).toBeTruthy();
+      expect(document.activeElement).toBe(dialog.getByRole("heading"));
+      expect(
+        api.GET.mock.calls
+          .filter(([path]) => path === ASSISTANT)
+          .map(([, init]) => init?.params?.path?.assistant_id)
+      ).toEqual(["assistant-2"]);
+      expect(screen.getByDisplayValue("Fortsätt här")).toBe(field);
     }
   );
 

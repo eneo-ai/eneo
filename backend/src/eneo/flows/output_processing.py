@@ -906,6 +906,41 @@ def schema_yields_top_level_object(schema: dict[str, Any]) -> bool:
     return "object" in declared and "array" not in declared
 
 
+def _have_distinct_required_tags(branches: list[Mapping[str, object]]) -> bool:
+    """One required property must distinguish every object branch of a oneOf."""
+    tags: dict[str, set[tuple[bool, object]]] = {}
+    for branch in branches:
+        required = branch.get("required")
+        properties = branch.get("properties")
+        if (
+            branch.get("$schema", _SCHEMA_DIALECT) != _SCHEMA_DIALECT
+            or not isinstance(required, list)
+            or not isinstance(properties, dict)
+        ):
+            return False
+        for name in cast(list[object], required):
+            if not isinstance(name, str):
+                return False
+            field = cast(dict[str, object], properties).get(name)
+            if not isinstance(field, dict) or "const" not in field:
+                continue
+            spec = cast(dict[str, object], field)
+            value = spec["const"]
+            if spec.get("$schema", _SCHEMA_DIALECT) != _SCHEMA_DIALECT:
+                continue
+            if value is not None and not _is_scalar(value):
+                continue
+            if "type" in spec and not any(
+                jsonschema.Draft202012Validator.TYPE_CHECKER.is_type(value, kind)
+                for kind in _declared_root_types(spec)
+                if kind in (*PRIMITIVE_FIELD_TYPES, "null")
+            ):
+                continue
+            # JSON Schema equates 1 and 1.0, but distinguishes true from both.
+            tags.setdefault(name, set()).add((isinstance(value, bool), value))
+    return any(len(values) == len(branches) for values in tags.values())
+
+
 def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
     """Recognize explicit choices without inferring the result of a composed schema."""
     constraints = {"$ref", "$dynamicRef", "not", "if", "allOf", "const", "enum"}
@@ -921,7 +956,7 @@ def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
     alternatives = schema[unions.pop()]
     if not isinstance(alternatives, list):
         return False
-    matches = 0
+    objects: list[Mapping[str, object]] = []
     for item in cast(list[object], alternatives):
         if not isinstance(item, dict):
             return False
@@ -930,8 +965,12 @@ def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
         if not types or (constraints | {"anyOf", "oneOf"}).intersection(branch):
             return False
         if "object" in types:
-            matches += 1
-    return matches == 1 if "oneOf" in schema else matches > 0
+            objects.append(branch)
+    if "anyOf" in schema or len(objects) < 2:
+        return bool(objects)
+    if schema.get("$schema", _SCHEMA_DIALECT) != _SCHEMA_DIALECT:
+        return False
+    return _have_distinct_required_tags(objects)
 
 
 def compile_validators(

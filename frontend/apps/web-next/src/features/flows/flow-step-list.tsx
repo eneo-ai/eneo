@@ -13,7 +13,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { FlowDiagramButton } from "./flow-diagram-dialog";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { EmptyState } from "@/components/composites/empty-state";
-import { ListError } from "@/components/composites/query-state";
+import { blockingError, ListError } from "@/components/composites/query-state";
 import { flowAssistantQueryOptions } from "./editor/editor-api";
 import { readDeliverable, runResultHost } from "./editor/step-configs";
 import { useFocusHandoff } from "./use-focus-handoff";
@@ -383,7 +383,8 @@ function useStepPrompts(
   return {
     prompts,
     resourcesByAssistant,
-    failed: assistants.some((query) => query.isError),
+    // A cached read that failed to refresh can also leave the diagram incomplete.
+    failed: assistants.filter((query) => query.isError || blockingError(query)),
     loading: assistants.some(
       (query) => query.isPending || query.data?.readForRevision !== revision
     ),
@@ -526,7 +527,19 @@ export function FlowStepList({
                 new Map(steps.map((step) => [`s${step.step_order}`, stepName(step) ?? ""]))
               }
               loading={loading}
-              failed={definitionFailed || failed}
+              failed={definitionFailed}
+              assistantFailure={
+                failed.length > 0 ? (
+                  <ListError
+                    title={t("flow_step_editor_assistant_failed")}
+                    error={failed[0]!.error}
+                    isRetrying={failed.some((query) => query.isFetching)}
+                    onRetry={() => {
+                      for (const query of failed) void query.refetch({ cancelRefetch: false });
+                    }}
+                  />
+                ) : null
+              }
               refreshing={definitionRefreshing || refreshing}
             />
             {canEdit ? addButton : null}

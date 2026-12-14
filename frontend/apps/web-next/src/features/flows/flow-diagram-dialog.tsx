@@ -92,6 +92,7 @@ type Props =
       loading: boolean;
       refreshing?: boolean;
       failed: boolean;
+      assistantFailure?: React.ReactElement | null;
     };
 
 export function FlowDiagramButton(props: Props) {
@@ -102,8 +103,10 @@ export function FlowDiagramButton(props: Props) {
   const label = proposal ? t("flows_sketch_open") : t("flows_diagram_show");
   const loading = !proposal && props.loading;
   const failed = !proposal && props.failed;
-  const diagram = open && !loading && !failed ? (proposal ? props.sketch : props.read()) : null;
-  const viewKey = JSON.stringify(diagram);
+  const assistantFailure = !proposal && !failed && props.assistantFailure;
+  const ready = open && !loading && !failed && !assistantFailure;
+  const diagram = ready ? (proposal ? props.sketch : props.read()) : null;
+  const viewKey = assistantFailure ? "assistant-error" : JSON.stringify(diagram);
   const layout = useRef<HTMLDivElement>(null);
   // A new revision may renumber steps. Return to the focusable DialogHeader
   // title instead of treating the old step number as the same selection.
@@ -111,6 +114,7 @@ export function FlowDiagramButton(props: Props) {
   const handoff = useFocusHandoff(open ? viewKey : false, heading);
 
   function renderView() {
+    if (assistantFailure) return assistantFailure;
     if (failed) return <DiagramNotice message={t("flows_diagram_error")} />;
     if (loading) return <DiagramNotice message={t("flows_diagram_loading")} />;
     if (!diagram) return <DiagramNotice message={t("flows_diagram_unavailable")} />;

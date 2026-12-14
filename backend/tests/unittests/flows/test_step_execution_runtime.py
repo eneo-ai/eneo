@@ -443,6 +443,25 @@ async def test_preview_reuses_measured_fallback_after_capability_rejection(
 _OBJECT = {"type": "json_object"}
 
 
+def _tagged_object(
+    value: object, *, required: bool = True, **constraints: object
+) -> dict[str, object]:
+    return {
+        "type": "object",
+        "properties": {"kind": {"const": value, **constraints}},
+        "required": ["kind"] if required else [],
+    }
+
+
+_TAGGED_CHOICE = {
+    "oneOf": [
+        {"type": "array"},
+        _tagged_object("yes", type="string"),
+        _tagged_object("no"),
+    ]
+}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "contract, saved, supported, expected",
@@ -477,6 +496,40 @@ _OBJECT = {"type": "json_object"}
         ({"oneOf": [{"type": "array"}, {"type": "object"}]}, _OBJECT, True, _OBJECT),
         ({"oneOf": [{"type": "array"}, {"type": "object"}]}, None, True, None),
         ({"oneOf": [{"type": "object"}, {"type": "object"}]}, _OBJECT, True, None),
+        (_TAGGED_CHOICE, _OBJECT, True, _OBJECT),
+        (_TAGGED_CHOICE, None, True, None),
+        (_TAGGED_CHOICE, _OBJECT, False, None),
+        (
+            {"oneOf": [_tagged_object("a"), _tagged_object("b"), _tagged_object("a")]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"oneOf": [_tagged_object("a"), _tagged_object("b", required=False)]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        ({"oneOf": [_tagged_object(1), _tagged_object(1.0)]}, _OBJECT, True, None),
+        (
+            {"oneOf": [_tagged_object(True, type="integer"), _tagged_object(1)]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                "oneOf": [
+                    _tagged_object(True, type="boolean"),
+                    _tagged_object(1.0, type="integer"),
+                    _tagged_object(None, type=["string", "null"]),
+                ]
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
         (
             {
                 "title": "Decisions",

@@ -459,12 +459,17 @@ export function deriveActivity(
   };
 }
 
-/** The step to name in the live pill while a turn streams: the last unfinished one. */
+export function awaitsApproval(step: ActivityStep): boolean {
+  return step.kind === "tool" && step.calls.some((call) => call.approval === "pending");
+}
+
+/** An approval needs the reader's attention even when earlier text put an answer step last. */
 export function currentStep(activity: Activity): ActivityStep | null {
   if (!activity.running) return null;
-  for (let index = activity.steps.length - 1; index >= 0; index--) {
-    const step = activity.steps[index]!;
-    if (step.status === "running" || step.status === "waiting") return step;
-  }
-  return activity.steps.at(-1) ?? null;
+  return (
+    activity.steps.findLast(awaitsApproval) ??
+    activity.steps.findLast((step) => step.status === "running" || step.status === "waiting") ??
+    activity.steps.at(-1) ??
+    null
+  );
 }
