@@ -67,6 +67,14 @@ const SEGMENT_CLASS: Record<string, string> = {
  */
 export const SHOW_FROM_PERCENT = 60;
 
+/** Shortening a draft only helps if the rest of the context fits. */
+export function contextLimitMessage(usage: ContextUsage) {
+  const draft = usage.pendingTextTokens + usage.pendingFileTokens;
+  return draft > 0 && usage.usedTokens - draft < usage.contextLimit
+    ? "context_usage_will_exceed_estimate"
+    : "context_usage_history_over_limit";
+}
+
 /** The meter's row and its track, shared by the meter and its place held while waiting. */
 const ROW_CLASS =
   "rounded-ax-inner flex min-h-6 w-full items-center gap-3 px-1 text-xs leading-none pointer-coarse:min-h-11";
@@ -357,9 +365,7 @@ export function ContextUsageBar({
           <div className="bg-ax-error-muted text-ax-error rounded-ax-inner flex flex-col gap-2 px-2 py-1.5">
             <div className="flex items-start gap-2">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              <span className="text-xs leading-snug">
-                {t("context_usage_will_exceed_estimate")}
-              </span>
+              <span className="text-xs leading-snug">{t(contextLimitMessage(usage))}</span>
             </div>
             {onNewConversation && (
               <Button

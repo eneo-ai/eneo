@@ -336,6 +336,11 @@ def _enum_key(value: object) -> object:
     return value
 
 
+# These branches apply to the same instance, so candidate discovery and
+# the membership index can follow them without descending into fields or items.
+ROOT_COMBINATORS = ("anyOf", "oneOf", "allOf")
+
+
 def _enum_probe(
     schema: Mapping[str, object], value: dict[str, object], memberships: set[int]
 ) -> dict[str, object]:
@@ -343,7 +348,7 @@ def _enum_probe(
     probe = dict(schema)
     if isinstance(schema.get("enum"), list):
         probe["enum"] = [value if id(schema) in memberships else None]
-    for keyword in ("anyOf", "oneOf"):
+    for keyword in ROOT_COMBINATORS:
         branches = schema.get(keyword)
         if isinstance(branches, list):
             probe[keyword] = [

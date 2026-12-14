@@ -218,6 +218,8 @@ export type EneoMessageMetadata = {
   feedback?: AnswerRating;
   /** A saved question whose turn ended without any answer (failed or stopped at once). */
   unanswered?: boolean;
+  /** A saved group question can name its own recipient. */
+  retryTools?: ConversationBody["tools"];
 };
 
 export type EneoUIMessage = UIMessage<EneoMessageMetadata, EneoDataParts>;

@@ -534,8 +534,8 @@ export type ComposerProps = {
    */
   unavailable?: string | null;
   busy: boolean;
-  /** Before dispatch the message can still return with its files. */
-  waitingToSend?: boolean;
+  /** Present while a send can still be cancelled before dispatch. */
+  cancelSendLabel?: string;
   onStop: () => void;
   /** Persistent accessible name of the text field. */
   label: string;
@@ -640,7 +640,7 @@ export function Composer({
   sendBlocked = null,
   unavailable = null,
   busy,
-  waitingToSend = false,
+  cancelSendLabel,
   onStop,
   label,
   placeholder,
@@ -666,6 +666,7 @@ export function Composer({
   // A touch screen has no Shift, Ctrl or Enter key to point at, and its
   // Return adds a line.
   const coarse = useMediaQuery("(pointer: coarse)");
+  const waitingToSend = cancelSendLabel !== undefined;
   const announce = useAnnounce();
   const hintId = useId();
   const problemId = useId();
@@ -802,9 +803,7 @@ export function Composer({
           sendActions={modelSelector}
           sendButton={
             <Button
-              label={t(
-                waitingToSend ? "chat_cancel_send" : busy ? "stop_generating" : "send_message"
-              )}
+              label={cancelSendLabel ?? t(busy ? "stop_generating" : "send_message")}
               // The keys live on the button they stand for: beside it, with Verktyg,
               // Skills and a reasoning level, they crowded the row into two at 720 px.
               // A touch screen's Return makes a line; the field's description says so.

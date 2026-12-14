@@ -23,7 +23,7 @@ const partner: ChatPartner = {
 
 function Harness({
   busy = false,
-  waitingToSend = false,
+  cancelSendLabel,
   onSubmit = vi.fn(),
   onStop = vi.fn(),
   initial = "",
@@ -35,7 +35,7 @@ function Harness({
   beforeAnswer = false
 }: {
   busy?: boolean;
-  waitingToSend?: boolean;
+  cancelSendLabel?: string;
   onSubmit?: () => void;
   onStop?: () => void;
   initial?: string;
@@ -56,7 +56,7 @@ function Harness({
       sendBlocked={sendBlocked}
       unavailable={unavailable}
       busy={busy}
-      waitingToSend={waitingToSend}
+      cancelSendLabel={cancelSendLabel}
       onStop={onStop}
       label="Fråga Upphandlingsassistenten"
       placeholder="Fråga Upphandlingsassistenten"
@@ -333,7 +333,12 @@ describe("Composer", () => {
 
   it.each([true, false])("reserves the draft only until dispatch (references %s)", (references) => {
     const onStop = vi.fn();
-    const view = renderComposer({ busy: true, waitingToSend: true, references, onStop });
+    const view = renderComposer({
+      busy: true,
+      cancelSendLabel: "Stoppa och ändra",
+      references,
+      onStop
+    });
     const field = screen.getByRole("textbox");
     expect(descriptionOf(field)).toContain("Väntar på att skicka");
     expect(screen.queryByRole("button", { name: "Bifoga filer" })).toBeNull();

@@ -5,6 +5,7 @@ import { useState, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserApi } from "@/lib/api/browser";
 import { recentConversationsQueryOptions } from "@/lib/api/conversations";
+import { mapSessionMessages } from "@/lib/chat/map-session";
 import type { ChatPartner, EneoUIMessage } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
@@ -615,6 +616,8 @@ describe("ChatView with a question to answer", () => {
     fireEvent.change(answer(), { target: { value: note } });
     fireEvent.keyDown(answer(), { key: "Enter" });
     await rejectAfterSession();
+    expect(screen.getByText(/Ditt svar finns kvar/)).toBeTruthy();
+    expect(screen.getByText(/Prova att korta det/)).toBeTruthy();
 
     const log = within(screen.getByRole("log", { name: "Konversation" }));
     expect(log.getByText("Vem ska läsa PM:et?")).toBeTruthy();
@@ -623,7 +626,13 @@ describe("ChatView with a question to answer", () => {
     expect(answer().value).toBe(note);
     expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
 
-    // An unchanged retry still belongs to Ask. An edited answer is a new send.
+    fireEvent.click(screen.getByRole("button", { name: "Rensa val" }));
+    fireEvent.change(answer(), { target: { value: "" } });
+    expect(screen.queryByText(/Ditt svar finns kvar/)).toBeNull();
+
+    // Restoring the original answer still retries in Ask. An edit is a new send.
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.change(answer(), { target: { value: note } });
     view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
     spies.mode = "fail";
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
@@ -709,11 +718,14 @@ describe("ChatView streaming an answer", () => {
       renderInApp(<Harness />);
       ask("Vilken gräns gäller?");
 
-      // Waiting behind the save: nothing has been sent, so nothing is announced.
+      // The settings save precedes dispatch and the assistant response.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       });
       expect(spies.sent).toHaveLength(0);
+      expect(screen.getByText("Sparar chattinställningar…")).toBeTruthy();
+      expect(screen.queryByText("Assistenten tänker…")).toBeNull();
+      expect(spies.announce).toHaveBeenCalledWith("Sparar chattinställningar…");
       expect(spies.announce).not.toHaveBeenCalledWith("Assistenten skriver ett svar");
       expect(wouldWarn()).toBe(true);
 
@@ -1143,6 +1155,109 @@ describe("ChatView sending", () => {
     );
   });
 
+  it.each(["cancel", "send"])(
+    "keeps a separate draft's mention after a queued retry (%s)",
+    async (action) => {
+      renderInApp(
+        <Harness
+          chatPartner={{
+            type: "group-chat",
+            id: "group-1",
+            name: "Upphandlingsgruppen",
+            mentionableAssistants: [{ id: "assistant-9", handle: "juristen" }]
+          }}
+        />
+      );
+      ask("Beskriv avtalet");
+      const retry = await screen.findByRole("button", { name: "Försök igen" });
+      fireEvent.change(screen.getByRole("textbox", { name: /^Fråga / }), {
+        target: { value: "Granska villkoren" }
+      });
+      fireEvent.click(screen.getByRole("combobox", { name: "Nämn" }));
+      fireEvent.click(await screen.findByRole("option", { name: "@juristen" }));
+      const gate = Promise.withResolvers<void>();
+      const change = queuePartnerUpdate(() => gate.promise);
+      try {
+        fireEvent.click(retry);
+        const cancel = await screen.findByRole("button", { name: "Avbryt nytt försök" });
+        if (action === "cancel") fireEvent.click(cancel);
+      } finally {
+        await act(async () => {
+          gate.resolve();
+          await change;
+          await awaitPartnerUpdates();
+        });
+      }
+      if (action === "send") {
+        await waitFor(() => expect(spies.sent).toHaveLength(2));
+        await screen.findByRole("button", { name: "Försök igen" });
+        expect(spies.sent[1]).toMatchObject({ text: "Beskriv avtalet", body: { tools: null } });
+      }
+      spies.mode = "answer";
+      fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+      await screen.findByText("Gränsen är 700 000 kr.");
+      expect(spies.sent).toHaveLength(action === "send" ? 3 : 2);
+      expect(spies.sent.at(-1)).toMatchObject({
+        text: "Granska villkoren",
+        body: { tools: { assistants: [{ id: "assistant-9" }] } }
+      });
+    }
+  );
+
+  it.each(["send", "stop"])("retains a saved group recipient on retry (%s)", async (action) => {
+    const member = { id: "assistant-9", handle: "juristen" };
+    const tools = { assistants: [member] };
+    const initialMessages = mapSessionMessages([
+      {
+        id: "m1",
+        question: "Granska avtalet",
+        answer: "",
+        files: [],
+        generated_files: [],
+        references: [],
+        tools
+      }
+    ]);
+    renderInApp(
+      <Harness
+        initialMessages={initialMessages}
+        chatPartner={{
+          type: "group-chat",
+          id: "group-1",
+          name: "Upphandlingsgruppen",
+          mentionableAssistants: [member, { id: "assistant-8", handle: "handläggaren" }]
+        }}
+      />
+    );
+    spies.mode = "answer";
+    const recipient = () => screen.getByRole("combobox", { name: "Nämn" });
+    if (action === "send") {
+      fireEvent.click(recipient());
+      fireEvent.click(await screen.findByRole("option", { name: "@handläggaren" }));
+      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      await screen.findByText("Gränsen är 700 000 kr.");
+      expect(recipient().textContent).toContain("@handläggaren");
+    } else {
+      const gate = Promise.withResolvers<void>();
+      const change = queuePartnerUpdate(() => gate.promise);
+      try {
+        fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Stoppa och ändra" }));
+        expect(spies.sent).toHaveLength(0);
+        expect(recipient().textContent).toContain("@juristen");
+      } finally {
+        await act(async () => {
+          gate.resolve();
+          await change;
+          await awaitPartnerUpdates();
+        });
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+      await screen.findByText("Gränsen är 700 000 kr.");
+    }
+    expect(spies.sent).toMatchObject([{ text: "Granska avtalet", body: { tools } }]);
+  });
+
   it("stops an answer from the stop button and says so", async () => {
     spies.mode = "hold";
     renderInApp(<Harness footerActions={(sending) => <button disabled={sending}>Läge</button>} />);
@@ -1422,8 +1537,11 @@ describe("ChatView when generation fails", () => {
     expect(region.contains(screen.getByText("Tjänsten svarar inte"))).toBe(true);
     fireEvent.click(details);
     expect(details.getAttribute("aria-expanded")).toBe("true");
-    const list = within(region).getByRole("list", { name: "Tekniska detaljer" });
-    expect(within(list).getByText("Tjänsten svarar inte")).toBeTruthy();
+    expect(region.contains(screen.getByRole("list", { name: "Tekniska detaljer" }))).toBe(true);
+    expect(screen.getByRole("button", { name: "Dölj detaljer" })).toBe(details);
+    fireEvent.click(details);
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("list", { name: "Tekniska detaljer" })).toBeNull();
     // The failed first question returns to the composer instead of vanishing.
     await waitFor(() =>
       expect((screen.getByRole("textbox", { name: /^Fråga / }) as HTMLTextAreaElement).value).toBe(
@@ -1431,8 +1549,10 @@ describe("ChatView when generation fails", () => {
       )
     );
 
+    spies.mode = "answer";
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
-    await waitFor(() => expect(spies.sent).toHaveLength(2));
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe("");
     expect(spies.sent.map((call) => call.text)).toEqual([
       "Vilken gräns gäller?",
       "Vilken gräns gäller?"
@@ -1508,10 +1628,16 @@ describe("ChatView when generation fails", () => {
       "Sammanfatta policyn"
     );
     expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull();
+    spies.mode = "fail";
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await screen.findByText("Något gick fel. Försök igen.");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe("");
     spies.mode = "answer";
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
-    await waitFor(() => expect(spies.sent).toHaveLength(2));
-    expect(spies.sent[1]?.body).toMatchObject({ files: [{ id: "file-1" }] });
+    await waitFor(() => expect(spies.sent).toHaveLength(3));
+    expect(spies.sent.map(({ body }) => body)).toMatchObject(
+      Array(3).fill({ files: [{ id: "file-1" }] })
+    );
     expect(uploadCount()).toBe(uploadsBefore + 1);
     view.unmount();
     expect(vi.mocked(browserApi.DELETE).mock.calls.length).toBe(deleteCount);
@@ -1791,8 +1917,8 @@ describe("flow message editing across mode changes", () => {
     }
   );
 
-  it.each(["retry", "new message"] as const)(
-    "keeps temporary Ask files with the failed retry in Edit until the next %s",
+  it.each(["retry", "new message", "discard"] as const)(
+    "keeps temporary Ask files with the failed retry in Edit (%s)",
     async (action) => {
       spies.mode = "fail";
       const { appContext, revoke } = setupPdfUpload();
@@ -1812,6 +1938,21 @@ describe("flow message editing across mode changes", () => {
       expect(screen.getByText(/1 bilaga i läget Fråga/)).toBeTruthy();
       expect(revoke).not.toHaveBeenCalled();
       const deletes = vi.mocked(browserApi.DELETE).mock.calls.length;
+
+      if (action === "discard") {
+        const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / });
+        fireEvent.change(input, { target: { value: "Eget utkast" } });
+        fireEvent.click(screen.getByRole("button", { name: "Visa detaljer" }));
+        expect(screen.getByText("Policy.pdf")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Ta bort försöket" }));
+        expect(input.value).toBe("Eget utkast");
+        expect(document.activeElement).toBe(input);
+        expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
+        expect(spies.sent).toHaveLength(2);
+        expect(vi.mocked(browserApi.DELETE).mock.calls.length - deletes).toBe(1);
+        expect(revoke).toHaveBeenCalledWith("blob:policy");
+        return;
+      }
 
       spies.mode = "answer";
       if (action === "retry") fireEvent.click(retry());
@@ -2024,6 +2165,20 @@ describe("flow message editing across mode changes", () => {
     expect(screen.queryByRole("radio")).toBeNull();
     expect(spies.sent.map((item) => item.text)).toEqual(["Nämnden", "Nämnden"]);
 
+    // Stopping while a model change is pending returns to the same retry.
+    const gate = Promise.withResolvers<void>();
+    const change = queuePartnerUpdate(() => gate.promise);
+    try {
+      fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+      fireEvent.click(screen.getByRole("button", { name: "Avbryt nytt försök" }));
+      expect(document.activeElement).toBe(log.getByRole("button", { name: "Försök igen" }));
+    } finally {
+      gate.resolve();
+      await change;
+      await awaitPartnerUpdates();
+    }
+    expect(spies.sent).toHaveLength(2);
+
     // A failed retry from history must not reopen an already accepted card.
     spies.mode = "fail";
     fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
@@ -2031,31 +2186,72 @@ describe("flow message editing across mode changes", () => {
     expect(await log.findByRole("button", { name: "Försök igen" })).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(spies.sent[2]?.body).toMatchObject({ flow_draft_editing_allowed: false });
+
+    spies.mode = "late-context";
+    spies.contextStream = null;
+    fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+    await rejectAfterSession();
+    expect(screen.queryByText(/Ditt utkast har bevarats/)).toBeNull();
+    expect(screen.getByText(/Ditt svar finns kvar/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
+    expect(log.queryByRole("button", { name: "Försök igen" })).toBeNull();
+    expect(spies.sent[3]?.body).toMatchObject({ flow_draft_editing_allowed: false });
   });
 
-  it.each(["same mode", "changed mode", "dispatch"])(
-    "keeps a queued retry in Ask (%s)",
-    async (scenario) => {
+  it.each([
+    { name: "same mode", edit: false, draft: "", after: "Visa stegen", action: "edit" },
+    { name: "same text", edit: false, draft: "Visa stegen", after: "Visa stegen", action: "retry" },
+    { name: "changed mode", edit: true, draft: "", after: "", action: "retry" },
+    {
+      name: "same text in Edit",
+      edit: true,
+      draft: "Visa stegen",
+      after: "Visa stegen",
+      action: "retry"
+    },
+    {
+      name: "another draft",
+      edit: false,
+      draft: "Eget utkast",
+      after: "Eget utkast",
+      action: "retry"
+    },
+    { name: "accepted file", edit: false, draft: "", after: "", action: "retry", file: true },
+    { name: "dispatch", edit: true, draft: "", after: "", action: "send" }
+  ])(
+    "keeps a queued retry in Ask ($name)",
+    async ({ edit, draft, after, action, file: withFile }) => {
       spies.mode = "late-context";
-      const view = renderInApp(<Harness flowDraftEditingAllowed={false} />);
+      const { appContext } = setupPdfUpload();
+      const view = renderInApp(<Harness flowDraftEditingAllowed={false} />, { appContext });
+      if (withFile) {
+        fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+          target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
+        });
+        await waitFor(() => expect(screen.queryByText("Laddar upp…")).toBeNull());
+      }
       ask("Visa stegen");
       await waitFor(() => expect(spies.contextStream).not.toBeNull());
       await act(async () => {
         spies.contextStream!.error(new Error("Anslutningen bröts"));
       });
       const retry = await screen.findByRole("button", { name: "Försök igen" });
-      const changed = scenario !== "same mode";
-      view.rerender(<Harness flowDraftEditingAllowed={changed} />);
+      view.rerender(<Harness flowDraftEditingAllowed={edit} />);
+      const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / });
+      if (draft) fireEvent.change(composer(), { target: { value: draft } });
       spies.mode = "answer";
       const gate = Promise.withResolvers<void>();
       const change = queuePartnerUpdate(() => gate.promise);
       try {
         fireEvent.click(retry);
         expect(spies.sent).toHaveLength(1);
-        if (scenario !== "dispatch") {
-          fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
-          const composer = screen.getByRole("textbox", { name: /^Fråga / }) as HTMLTextAreaElement;
-          expect(composer.value).toBe(changed ? "" : "Visa stegen");
+        if (action !== "send") {
+          const label = action === "retry" ? "Avbryt nytt försök" : "Stoppa och ändra";
+          fireEvent.click(screen.getByRole("button", { name: label }));
+          expect(composer().value).toBe(after);
+          expect(document.activeElement).toBe(
+            action === "retry" ? screen.getByRole("button", { name: "Försök igen" }) : composer()
+          );
         }
       } finally {
         await act(async () => {
@@ -2064,15 +2260,44 @@ describe("flow message editing across mode changes", () => {
           await awaitPartnerUpdates();
         });
       }
-      if (scenario !== "dispatch") {
+      if (action !== "send") {
         expect(spies.sent).toHaveLength(1);
         fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
       }
       await screen.findByText("Gränsen är 700 000 kr.");
-      const original = { text: "Visa stegen", body: { flow_draft_editing_allowed: false } };
+      const original = {
+        text: "Visa stegen",
+        body: { flow_draft_editing_allowed: false, files: withFile ? [{ id: "file-1" }] : [] }
+      };
       expect(spies.sent).toMatchObject([original, original]);
+      expect(composer().value).toBe(draft);
     }
   );
+
+  it("keeps a second failure in the log after the server accepted the file in Ask", async () => {
+    spies.mode = "late-context";
+    const { appContext } = setupPdfUpload();
+    const view = renderInApp(<Harness flowDraftEditingAllowed={false} />, { appContext });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
+    });
+    await waitFor(() => expect(screen.queryByText("Laddar upp…")).toBeNull());
+    ask("Sammanfatta policyn");
+    await waitFor(() => expect(spies.contextStream).not.toBeNull());
+    await act(async () => spies.contextStream!.error(new Error("Anslutningen bröts")));
+    view.rerender(<Harness flowDraftEditingAllowed />);
+    const retry = () => screen.findByRole("button", { name: "Försök igen" });
+    spies.mode = "fail";
+    fireEvent.click(await retry());
+    await screen.findByText("Något gick fel. Försök igen.");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe("");
+    spies.mode = "answer";
+    fireEvent.click(await retry());
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent.map(({ body }) => body)).toMatchObject(
+      Array(3).fill({ flow_draft_editing_allowed: false, files: [{ id: "file-1" }] })
+    );
+  });
 
   it("restores the log retry when a card answer is stopped before the model save lands", async () => {
     spies.mode = "late-context";
@@ -2098,12 +2323,13 @@ describe("flow message editing across mode changes", () => {
     try {
       fireEvent.click(retry);
       expect(log.queryByText("Något gick fel. Försök igen.")).toBeNull();
-      expect(log.queryByText(/Ett nytt försök ändrar inte flödet/)).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+      expect(log.queryByText(/läget Fråga ändrar inte flödet/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Avbryt nytt försök" }));
       expect(log.getByText("Något gick fel. Försök igen.")).toBeTruthy();
-      expect(log.getByText(/Ett nytt försök ändrar inte flödet/)).toBeTruthy();
+      expect(log.getByText(/läget Fråga ändrar inte flödet/)).toBeTruthy();
       expect(screen.queryByRole("radio")).toBeNull();
-      expect(screen.getByDisplayValue("Eget utkast")).toBe(document.activeElement);
+      expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+      expect(document.activeElement).toBe(log.getByRole("button", { name: "Försök igen" }));
     } finally {
       await act(async () => {
         release();
@@ -2151,9 +2377,11 @@ describe("flow message editing across mode changes", () => {
     expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
     expect(screen.getByDisplayValue(note)).toBe(answer());
     expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
+    expect(screen.getByText(/Ett ändrat svar skickas i läget Redigera/)).toBeTruthy();
 
     spies.mode = "answer";
     fireEvent.change(answer(), { target: { value: "Kort" } });
+    expect(screen.queryByText(/Ett ändrat svar skickas i läget Redigera/)).toBeNull();
     fireEvent.keyDown(answer(), { key: "Enter" });
     await screen.findByText("Gränsen är 700 000 kr.");
     const original = {
@@ -2222,9 +2450,12 @@ describe("flow message editing across mode changes", () => {
     }
     await screen.findByRole("button", { name: "Försök igen" });
     view.rerender(<Harness initialMessages={initialMessages} flowDraftEditingAllowed />);
-    expect(screen.getByText(/Ett nytt försök ändrar inte flödet/)).toBeTruthy();
+    const retry = screen.getByRole("button", {
+      name: "Försök igen",
+      description: /läget Fråga ändrar inte flödet/
+    });
     spies.mode = "answer";
-    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    fireEvent.click(retry);
     await screen.findByText("Gränsen är 700 000 kr.");
     expect(spies.sent.map(({ body }) => body)).toMatchObject([
       { flow_draft_editing_allowed: false },

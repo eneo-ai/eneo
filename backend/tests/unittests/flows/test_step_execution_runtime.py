@@ -472,6 +472,10 @@ _ENUM_CHOICE = {
     "type": ["object", "array"],
     "anyOf": [_READY_OBJECT, {"type": "array"}],
 }
+_ALL_OF_CHOICE = {
+    "type": ["object", "array"],
+    "allOf": [{"enum": [{"status": "ready"}, []]}],
+}
 
 
 @pytest.mark.asyncio
@@ -507,6 +511,24 @@ _ENUM_CHOICE = {
         ({"type": ["null", "array", "object"]}, _OBJECT, True, _OBJECT),
         ({"type": ["object", "null"]}, None, True, _OBJECT),
         ({"type": ["array", "null"]}, _OBJECT, True, None),
+        (_ALL_OF_CHOICE, _OBJECT, True, _OBJECT),
+        (_ALL_OF_CHOICE, None, True, None),
+        (_ALL_OF_CHOICE, _OBJECT, False, None),
+        (
+            {
+                "type": ["object", "array"],
+                "allOf": [{"enum": [{"status": "ready"}, []]}, {"required": ["id"]}],
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"allOf": [_CONST_CHOICE, {"required": ["status"]}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
         (
             {"type": ["object", "array"], "allOf": [{"type": "array"}]},
             _OBJECT,
@@ -779,6 +801,7 @@ async def test_saved_object_hint_is_shared_by_contract_but_not_across_runs(
     h.state.json_schema_rejected_models.add(key)
     assert await plan({"type": "object"}, h.state) == _OBJECT
     assert await plan({"type": ["array", "object"], "enum": [[]]}, h.state) is None
+    assert await plan({"allOf": [{"enum": [[]]}]}, h.state) is None
     reference = {
         "$defs": {"choice": {"type": "object"}},
         "anyOf": [{"$ref": "#/$defs/choice"}, {"type": "array"}],
@@ -838,6 +861,7 @@ async def test_saved_object_hints_share_one_deadline_and_cancelled_waiters_leave
     assert not h.state.object_format_proofs
     assert (await first).response_format is None
     assert (await plan({**_ENUM_CHOICE, "title": "second"})).response_format is None
+    assert (await plan(_ALL_OF_CHOICE)).response_format is None
     probe.assert_awaited_once()
 
 

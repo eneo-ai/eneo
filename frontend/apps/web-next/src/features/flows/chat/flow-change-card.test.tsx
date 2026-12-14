@@ -521,6 +521,49 @@ describe("FlowChangeCard's values", () => {
     }
   );
 
+  it.each(["before refresh", "after refresh", "then elsewhere"])(
+    "keeps focus on the right step when historical actions disappear (focused %s)",
+    (focused) => {
+      const steps = [
+        ...changedSteps(call()),
+        {
+          stepId: "step-3",
+          stepOrder: 3,
+          name: null,
+          fields: [{ field: "assistant.prompt", before: null, after: "Läs brevet." }]
+        }
+      ];
+      const receipt = (revision: number, flowSteps = [makeStep(1), makeStep(2), makeStep(3)]) => (
+        <FlowReferences
+          flow={makeFlow({ draft_revision: revision, steps: flowSteps })}
+          onShowStep={vi.fn()}
+        >
+          <FlowChangeCard revision={4} steps={steps} />
+        </FlowReferences>
+      );
+      const { rerender } = renderInApp(receipt(4));
+      const second = screen.getByRole("button", { name: /Steg 2: Skriv svaret/ });
+      const third = screen.getByRole("button", { name: /Steg 3 · 1 fält/ });
+      fireEvent.click(second);
+      fireEvent.click(third);
+      const [showSecond, showThird] = screen.getAllByRole("button", {
+        name: messages.flows_change_card_show_step
+      });
+      act(() => showSecond!.focus());
+      if (focused === "before refresh") act(() => showThird!.focus());
+
+      rerender(receipt(5));
+      expect(screen.getByText(messages.flows_change_card_historical)).toBeTruthy();
+      expect(document.activeElement).toBe(focused === "before refresh" ? showThird : showSecond);
+      if (focused !== "before refresh") act(() => showThird!.focus());
+      if (focused === "then elsewhere") act(() => second.focus());
+
+      rerender(receipt(6, [makeStep(1)]));
+      expect(screen.getAllByText(messages.flows_change_card_step_unavailable)).toHaveLength(2);
+      expect(document.activeElement).toBe(focused === "then elsewhere" ? second : third);
+    }
+  );
+
   it("keeps an unclipped reference usable and a clipped one out of the tab order", () => {
     const ref = "{{step_1.output.text}}";
     const after = { runtime_input: { enabled: true, description: "Läs mer. ".repeat(30) + ref } };

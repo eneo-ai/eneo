@@ -469,12 +469,24 @@ function changeSummary(item: Record<string, unknown>, t: Translate): string | nu
 }
 
 /** A historical order or name may now belong to a different step. */
-function StepAction({ step, title }: { step: ChangedStep; title: string }) {
+function StepAction({
+  step,
+  title,
+  ahead,
+  getTrigger
+}: {
+  step: ChangedStep;
+  title: string;
+  ahead: boolean;
+  getTrigger: () => HTMLButtonElement | null | undefined;
+}) {
   const t = useTranslations();
   const descriptionId = useId();
   const references = useFlowReferences();
-  if (!references) return null;
-  const saved = references.flow.steps.find((item) => item.id === step.stepId);
+  const saved = references?.flow.steps.find((item) => item.id === step.stepId);
+  // A step can disappear several revisions after its receipt became historical.
+  const handoff = useFocusHandoff(ahead || !saved, getTrigger);
+  if (ahead || !references) return null;
   if (!saved) {
     return (
       <Text type="supporting" size="sm" as="p" className="m-0">
@@ -492,7 +504,7 @@ function StepAction({ step, title }: { step: ChangedStep; title: string }) {
     else references.onShowStep(step.stepId);
   };
   return (
-    <div>
+    <div {...handoff}>
       {currentTitle !== title ? (
         <Text type="supporting" size="sm" as="p" id={descriptionId} className="m-0 wrap-anywhere">
           {t("flows_change_card_current_step", { step: currentTitle })}
@@ -523,10 +535,10 @@ function StepComparison({
   const t = useTranslations();
   const title = stepLabel({ user_description: step.name, step_order: step.stepOrder }, t);
   const disclosure = useRef<HTMLDivElement>(null);
+  const getTrigger = () =>
+    disclosure.current?.querySelector<HTMLButtonElement>(".astryx-collapsible-trigger");
   // A refresh can turn a focused reference into plain historical text.
-  const handoff = useFocusHandoff(!current, () =>
-    disclosure.current?.querySelector<HTMLButtonElement>(".astryx-collapsible-trigger")
-  );
+  const referenceHandoff = useFocusHandoff(!current, getTrigger);
   return (
     <Collapsible
       ref={disclosure}
@@ -534,13 +546,13 @@ function StepComparison({
       chevronPosition="start"
       defaultIsOpen={defaultIsOpen}
     >
-      <div className="flex flex-col gap-2.5 pb-2" {...handoff}>
-        <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+      <div className="flex flex-col gap-2.5 pb-2">
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0" {...referenceHandoff}>
           {step.fields.map((field) => (
             <FieldChange key={field.field} field={field} current={current} />
           ))}
         </ul>
-        {ahead ? null : <StepAction step={step} title={title} />}
+        <StepAction step={step} title={title} ahead={ahead} getTrigger={getTrigger} />
       </div>
     </Collapsible>
   );

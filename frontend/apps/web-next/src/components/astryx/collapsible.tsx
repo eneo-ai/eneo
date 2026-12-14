@@ -5,7 +5,7 @@ import {
 import { useAnimatedLayout, type AnimatedLayout } from "@astryxdesign/core/hooks";
 import { createContext, use, useState, type ReactNode, type RefObject } from "react";
 
-export { CollapsibleGroup } from "@astryxdesign/core/Collapsible";
+export { CollapsibleGroup, useCollapsible } from "@astryxdesign/core/Collapsible";
 
 const AnimatedLayoutContext = createContext<AnimatedLayout | null>(null);
 
