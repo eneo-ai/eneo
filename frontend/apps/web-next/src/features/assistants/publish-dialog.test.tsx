@@ -66,3 +66,23 @@ it("warns before publishing a linked draft and checks again when reopened", asyn
   renderInApp(dialog);
   expect(await screen.findByText(/Om en aktiv widget/)).toBeTruthy();
 });
+
+it("warns before unpublishing an assistant used by a live widget", async () => {
+  vi.spyOn(browserApi, "GET").mockResolvedValue({
+    data: { serves_active_widget: true, widget_exposure: "active" },
+    response: new Response()
+  });
+  renderInApp(
+    <PublishDialog
+      open
+      onOpenChange={() => {}}
+      name="Biblioteket"
+      assistantId="specialist"
+      published
+      pending={false}
+      onConfirm={() => {}}
+    />
+  );
+  expect(await screen.findByText(/enda tillgängliga specialist/)).toBeTruthy();
+  expect(screen.queryByText(/När du publicerar assistenten/)).toBeNull();
+});

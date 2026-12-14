@@ -5,7 +5,13 @@ import { useQuery } from "@tanstack/react-query";
 import { browserApi } from "@/lib/api/browser";
 import { assistantWidgetStatusQueryOptions } from "@/features/widget/admin/queries";
 
-function WidgetPublicationNotice({ assistantId }: { assistantId: string }) {
+function WidgetPublicationNotice({
+  assistantId,
+  published
+}: {
+  assistantId: string;
+  published: boolean;
+}) {
   const t = useTranslations();
   const status = useQuery({
     ...assistantWidgetStatusQueryOptions(browserApi, assistantId),
@@ -17,10 +23,18 @@ function WidgetPublicationNotice({ assistantId }: { assistantId: string }) {
     status.data?.widget_exposure === "unknown" ||
     status.data?.widget_exposure === "unavailable"
   ) {
-    return <p>{t("widget_specialist_publish_conditional")}</p>;
+    return (
+      <p>
+        {t(
+          published ? "widget_assistant_unpublish_warning" : "widget_specialist_publish_conditional"
+        )}
+      </p>
+    );
   }
   return status.data?.serves_active_widget || status.data?.exposed_on_publication ? (
-    <p>{t("widget_specialist_publish_notice")}</p>
+    <p>
+      {t(published ? "widget_assistant_unpublish_warning" : "widget_specialist_publish_notice")}
+    </p>
   ) : null;
 }
 
@@ -65,7 +79,9 @@ export function PublishDialog({
       pending={pending}
       onConfirm={onConfirm}
     >
-      {open && !published && assistantId && <WidgetPublicationNotice assistantId={assistantId} />}
+      {open && assistantId && (
+        <WidgetPublicationNotice assistantId={assistantId} published={published} />
+      )}
       {!published && publishHint && <p className="text-muted-foreground text-xs">{publishHint}</p>}
     </ConfirmDialogControlled>
   );

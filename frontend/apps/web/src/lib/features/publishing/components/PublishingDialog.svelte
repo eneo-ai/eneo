@@ -64,7 +64,7 @@
   }
 
   $: exposure =
-    $openController && resourceKind === "assistant" && !resource.published
+    $openController && resourceKind === "assistant"
       ? (endpoints
           .getWidgetStatus?.({ id: resource.id })
           .then((result) =>
@@ -74,6 +74,10 @@
           )
           .catch(() => null) ?? Promise.resolve(null))
       : null;
+
+  $: widgetWarning = resource.published
+    ? m.widget_assistant_unpublish_warning()
+    : m.widget_specialist_publish_conditional();
 
   $: strings = updateStrings(resource);
   $: autoFollowHint =
@@ -110,13 +114,13 @@
     {#if exposure}
       <div class={dialogLayout.body} aria-live="polite">
         {#await exposure}
-          <p class="text-muted text-sm">{m.widget_specialist_publish_conditional()}</p>
+          <p class="text-muted text-sm">{widgetWarning}</p>
         {:then exposed}
           {#if exposed || exposed === null}
             <p class="text-warning-stronger text-sm">
-              {exposed
+              {exposed && !resource.published
                 ? m.widget_specialist_publish_notice()
-                : m.widget_specialist_publish_conditional()}
+                : widgetWarning}
             </p>
           {/if}
         {/await}

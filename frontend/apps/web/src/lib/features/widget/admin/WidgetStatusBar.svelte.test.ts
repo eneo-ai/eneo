@@ -49,7 +49,9 @@ describe("WidgetStatusBar", () => {
     await expect.element(page.getByText("widget_admin_external_tools_note")).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: action }))
-      .toHaveAccessibleDescription("widget_admin_external_tools_note");
+      .toHaveAccessibleDescription(
+        "widget_admin_visitor_access_specialists widget_admin_external_tools_note"
+      );
   });
 
   test.each([

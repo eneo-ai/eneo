@@ -31,6 +31,7 @@ vi.mock("$lib/features/api-keys/expiringKeysStore", () => ({
   getExpiringKeysStore: () => ({ forceRefresh: vi.fn() })
 }));
 
+import PublishingDialog from "$lib/features/publishing/components/PublishingDialog.svelte";
 import SpecialistList from "./SpecialistList.svelte";
 
 function specialists() {
@@ -121,6 +122,23 @@ describe("SpecialistList", () => {
       }
     }
   );
+
+  it("warns before unpublishing an assistant that serves a widget", async () => {
+    render(PublishingDialog, {
+      resource: { id: "gardener", name: "Gardener", published: true },
+      resourceKind: "assistant",
+      includeTrigger: true,
+      endpoints: {
+        getWidgetStatus: async () => ({ serves_active_widget: true, widget_exposure: "active" }),
+        publish: vi.fn(),
+        unpublish: vi.fn()
+      }
+    });
+    await page.getByRole("button", { name: m.unpublish(), exact: true }).click();
+    await expect
+      .element(page.getByRole("dialog").getByText(m.widget_assistant_unpublish_warning()))
+      .toBeVisible();
+  });
 
   it("keeps keyboard focus in the list when a specialist is removed", async () => {
     render(SpecialistList, { specialists: specialists() });
