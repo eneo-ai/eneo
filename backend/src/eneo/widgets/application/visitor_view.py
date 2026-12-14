@@ -39,6 +39,7 @@ from eneo.widgets.domain.specialist_answer import (
     WidgetSpecialistSource,
 )
 from eneo.widgets.domain.widget import Widget
+from eneo.widgets.domain.widget_repo import WidgetRepo
 
 # The keys of a resource's `_meta` that clients render: a title, the kind of
 # source and where in it the passage sits. Anything else a server put there
@@ -120,7 +121,8 @@ class VisitorView:
     """
 
     def __init__(self, widget: Widget) -> None:
-        self.widget = widget
+        self.widget = widget.model_copy()
+        self._reference_count = 0
         self._uncited: dict[str, McpToolReference] = {}
         self._tail = ""
         self._citations = InlineReferenceStripper()
@@ -142,6 +144,50 @@ class VisitorView:
                 "description": None,
             }
         )
+
+    def _may_release_details(self, chunk: Completion) -> bool:
+        if chunk.response_type == ResponseType.CONSULTATION:
+            return self.widget.show_specialist_answers and any(
+                item.status == "complete" and item.answer
+                for item in chunk.consultations or []
+            )
+        if chunk.response_type == ResponseType.TOOL_CALL:
+            return self.widget.show_sources or self.widget.show_tool_activity
+        if chunk.response_type == ResponseType.TEXT and self.widget.show_sources:
+            # The assistant repeats the cumulative references on every token.
+            # Only a new citation or a new document can add information.
+            count = len(chunk.reference_chunks or [])
+            added = count > self._reference_count
+            self._reference_count = count
+            return added or ">" in (chunk.text or "")
+        return False
+
+    async def stream_events(
+        self, chunk: Completion, repo: WidgetRepo
+    ) -> list[Completion]:
+        """A running stream may lose detail permissions, never gain them."""
+        if self._may_release_details(chunk):
+            assert self.widget.id is not None
+            current = await repo.get(self.widget.id)
+            if (
+                current is None
+                or current.token_generation != self.widget.token_generation
+            ):
+                self.widget.show_specialist_answers = False
+                self.widget.show_sources = False
+                self.widget.show_tool_activity = False
+            else:
+                self.widget.show_specialist_answers &= current.show_specialist_answers
+                self.widget.show_sources &= current.show_sources
+                self.widget.show_tool_activity &= current.show_tool_activity
+            if not self.widget.show_sources:
+                self._uncited.clear()
+        if chunk.response_type == ResponseType.TEXT and self.widget.show_sources:
+            # Never release half a tag under one setting and its ID under another.
+            text = self._citations.hold_partial(chunk.text or "")
+            if text != chunk.text:
+                chunk = replace(chunk, text=text)
+        return self.events(chunk)
 
     def events(self, chunk: Completion) -> list[Completion]:
         """The stream events a visitor gets for one pipeline event, in order."""

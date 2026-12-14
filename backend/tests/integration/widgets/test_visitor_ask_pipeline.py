@@ -144,6 +144,7 @@ class _Pipeline:
         # Replaces the model's canned stream when a test sets it.
         self.stream: list[Completion] | None = None
         self.specialist_id: str | None = None
+        self.truncate_specialist = False
         self.before_follow_up: Callable[[], Awaitable[None]] | None = None
 
 
@@ -334,7 +335,11 @@ async def visitor_pipeline(
                 else:
                     yield Completion(text="Published specialist answer")
                 yield Completion(
-                    stop=True, usage=TokenUsage(prompt_tokens=30, completion_tokens=7)
+                    stop=True,
+                    finish_reason="length"
+                    if delegation is None and seen.truncate_specialist
+                    else "stop",
+                    usage=TokenUsage(prompt_tokens=30, completion_tokens=7),
                 )
                 return
             if seen.stream is not None:
@@ -1097,7 +1102,10 @@ async def test_package_preflight_and_consultations_load_the_specialists_own_atta
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+@pytest.mark.parametrize("limit", ["model_window", "question_budget"])
 async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fit(
+    limit,
+    monkeypatch,
     client,
     admin_token,
     active_widget,
@@ -1107,6 +1115,10 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
 ):
     headers = _auth(admin_token)
     url = f"/api/v1/widgets/{active_widget['id']}/"
+    from eneo.main.config import get_settings
+
+    if limit == "question_budget":
+        monkeypatch.setattr(get_settings(), "widget_question_token_limit", 4000)
     paused = await client.post(f"{url}pause/", headers=headers)
     assert paused.status_code == 200, paused.text
     upload = await client.post(
@@ -1114,7 +1126,11 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
         files={
             "upload_file": (
                 "taxa.txt",
-                ("Taxa 2026 per ärende. " * 40000).encode(),
+                (
+                    ("Taxa 2026 per ärende. " * 40000)
+                    if limit == "model_window"
+                    else (" Policy" * 3200)
+                ).encode(),
                 "text/plain",
             )
         },
@@ -1155,6 +1171,15 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
     activated = await client.post(f"{url}activate/", headers=headers)
     assert activated.status_code == 200, activated.text
     assert activated.json()["activation_blockers"] == []
+    if limit == "question_budget":
+        status = f"/api/v1/assistants/{package_specialist}/widget-status/"
+        before = await client.get(status, headers=headers)
+        assert before.json()["widget_exposure"] == "unavailable"
+        # The same model and file fit when only the widget limit changes.
+        monkeypatch.setattr(get_settings(), "widget_question_token_limit", 64000)
+        after = await client.get(status, headers=headers)
+        assert after.json()["widget_exposure"] == "active"
+        monkeypatch.setattr(get_settings(), "widget_question_token_limit", 4000)
     visitor_pipeline["seen"].specialist_id = available
     public = active_widget["public_id"]
     await _set_visibility(
@@ -1170,6 +1195,85 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
     assert [answer["name"] for answer in answers] == ["Available specialist"] * 2, (
         events
     )
+
+    # The live candidate list must also reject the oversized specialist when
+    # the only working link disappears after activation.
+    unlinked = await client.post(
+        f"/api/v1/assistants/{active_widget['target_id']}/",
+        json={"specialists": [{"id": package_specialist}]},
+        headers=headers,
+    )
+    assert unlinked.status_code == 200, unlinked.text
+    refused = await client.post(
+        f"/api/v1/widgets/{public}/ask/",
+        json={"question": "Can anyone answer?"},
+        headers=_auth(await _mint(client, public)),
+    )
+    assert refused.status_code == 503 and "no_available_specialists" in refused.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_truncated_specialist_is_charged_but_hidden_live_and_on_reload(
+    client, admin_token, active_widget, package_specialist, visitor_pipeline
+):
+    visitor_pipeline["seen"].truncate_specialist = True
+    public, widget_id = active_widget["public_id"], active_widget["id"]
+    await _set_visibility(client, admin_token, widget_id, show_specialist_answers=True)
+    token = await _mint(client, public)
+    events = await _ask(client, public, token)
+    assert "Combined public answer" in json.dumps(events)
+    assert "Published specialist answer" not in json.dumps(events)
+    session_id = events[0][1]["session_id"]
+    history = await client.get(
+        f"/api/v1/widgets/{public}/sessions/{session_id}/", headers=_auth(token)
+    )
+    assert history.json()["messages"][0]["widget_specialist_answers"] == []
+    usage = (
+        await client.get(
+            f"/api/v1/widgets/{widget_id}/usage/", headers=_auth(admin_token)
+        )
+    ).json()
+    assert usage["budget_used_today"] == 3 * (30 + 7)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initially_shown", [True, False])
+async def test_visibility_change_between_consultations_never_releases_new_details(
+    client,
+    admin_token,
+    active_widget,
+    package_specialist,
+    visitor_pipeline,
+    initially_shown,
+):
+    public, widget_id = active_widget["public_id"], active_widget["id"]
+    await _set_visibility(
+        client, admin_token, widget_id, show_specialist_answers=initially_shown
+    )
+
+    async def change_visibility():
+        await _set_visibility(
+            client, admin_token, widget_id, show_specialist_answers=not initially_shown
+        )
+
+    visitor_pipeline["seen"].before_follow_up = change_visibility
+    token = await _mint(client, public)
+    events = await _ask(client, public, token)
+    assert "Combined public answer" in json.dumps(events)
+    assert [
+        a["ordinal"]
+        for kind, data in events
+        if kind == "widget_specialist_answer"
+        for a in data["widget_specialist_answers"]
+    ] == ([1] if initially_shown else [])
+    session_id = events[0][1]["session_id"]
+    history = await client.get(
+        f"/api/v1/widgets/{public}/sessions/{session_id}/", headers=_auth(token)
+    )
+    answers = history.json()["messages"][0]["widget_specialist_answers"]
+    assert [a["ordinal"] for a in answers] == ([] if initially_shown else [1, 2])
 
 
 @pytest.mark.integration

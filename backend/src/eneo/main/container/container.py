@@ -1443,6 +1443,7 @@ class Container(containers.DeclarativeContainer):
     )
     widget_ask_service = providers.Factory(
         WidgetAskService,
+        widget_repo=widget_repo,
         user=user,
         assistant_service=assistant_service,
         session_service=session_service,

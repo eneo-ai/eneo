@@ -204,6 +204,7 @@ def _service(*, ask_result=None, session_questions=0, tokens=(120, 80)):
         user=SimpleNamespace(id=uuid4()),
         assistant_service=assistant_service,
         session_service=session_service,
+        widget_repo=SimpleNamespace(get=AsyncMock(return_value=_widget())),
         widget_limiter=limiter,
         widget_budget=budget,
         widget_usage_repo=usage,

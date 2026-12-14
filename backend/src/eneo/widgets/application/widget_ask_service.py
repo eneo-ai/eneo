@@ -58,6 +58,7 @@ from eneo.widgets.domain.exceptions import (
 )
 from eneo.widgets.domain.visitor import WidgetPrincipal
 from eneo.widgets.domain.widget import Widget
+from eneo.widgets.domain.widget_repo import WidgetRepo
 from eneo.widgets.infrastructure.widget_usage_repo_impl import WidgetUsageRepoImpl
 
 if TYPE_CHECKING:
@@ -100,12 +101,14 @@ class WidgetAnswer(AsyncIterator[Completion]):
         self,
         answer: AsyncIterator[Completion],
         view: VisitorView,
+        widget_repo: WidgetRepo,
         finish: Callable[[bool], Awaitable[None]],
         observer: Optional[AnswerObserver] = None,
         tokens: WidgetQuestionTokens | None = None,
     ) -> None:
         self._answer = answer
         self._view = view
+        self._widget_repo = widget_repo
         self._finish = finish
         self._observer = observer
         self._tokens = tokens
@@ -134,7 +137,7 @@ class WidgetAnswer(AsyncIterator[Completion]):
                 failed |= chunk.response_type == ResponseType.ERROR
                 if self._observer is not None:
                     await self._observer.observe(chunk)
-                for visible in self._view.events(chunk):
+                for visible in await self._view.stream_events(chunk, self._widget_repo):
                     yield visible
             for visible in self._view.finish():
                 yield visible
@@ -403,6 +406,7 @@ class WidgetAskService:
         user: "UserInDB",
         assistant_service: "AssistantService",
         session_service: "SessionService",
+        widget_repo: WidgetRepo,
         widget_limiter: WidgetLimiter,
         widget_budget: WidgetBudget,
         widget_usage_repo: WidgetUsageRepoImpl,
@@ -412,6 +416,7 @@ class WidgetAskService:
         self.user = user
         self.assistant_service = assistant_service
         self.session_service = session_service
+        self.widget_repo = widget_repo
         self.limiter = widget_limiter
         self.budget = widget_budget
         self.usage_repo = widget_usage_repo
@@ -584,7 +589,8 @@ class WidgetAskService:
             raise
         answer = response.answer
         assert not isinstance(answer, str)
-        visible = VisitorView(widget).response(response)
+        view = VisitorView(widget)
+        visible = view.response(response)
         audit = (
             ExternalToolCallAudit(
                 self.audit_service,
@@ -599,7 +605,8 @@ class WidgetAskService:
         )
         visible.answer = WidgetAnswer(
             answer.__aiter__(),
-            VisitorView(widget),
+            view,
+            self.widget_repo,
             lambda completed: self._finish(
                 widget,
                 response.session.id,
