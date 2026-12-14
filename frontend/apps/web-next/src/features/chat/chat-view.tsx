@@ -39,6 +39,7 @@ import {
   LeaveConfirmation,
   type LeaveConfirmationHandle
 } from "@/components/composites/leave-confirmation";
+import { useFileUploads } from "@/features/files/use-file-uploads";
 import { conversationFiles, deriveActivity } from "./activity";
 import { ActivityPanelBody, type ActivityTab } from "./activity-panel";
 import { ActivityTimings } from "./activity-timings";
@@ -453,8 +454,10 @@ function ConversationView({
   const [streamError, setStreamError] = useState<EneoDataParts["error"] | null>(null);
   const streamErrorRef = useRef<EneoDataParts["error"] | null>(null);
   const streamStartedRef = useRef(false);
-  // The question on its way: its text and the attachments it took from the
-  // composer, put back if it fails before the answer starts.
+  // A retry can own temporary uploads that do not belong in the current draft.
+  // The same upload owner as the composer cleans them up on discard or unmount.
+  const retryUploads = useFileUploads();
+  const hasRetryUploads = retryUploads.files.length > 0;
   const pendingSendRef = useRef<{
     question: SentQuestion;
     fromOpenCard: boolean;
@@ -633,7 +636,9 @@ function ConversationView({
         if (!pending) return;
         const { question, fromOpenCard } = pending;
         // A log-only retry must not become an editable submission on failure.
-        if (pending.restoreText && (!streamStartedRef.current || described.context)) {
+        const restoreDraft =
+          pending.restoreText && !retryInAsk(question) && !hasInput && !panel.quote;
+        if (restoreDraft && (!streamStartedRef.current || described.context)) {
           setInput((current) => (current.trim() ? current : question.text));
         }
         if (streamStartedRef.current) {
@@ -650,7 +655,10 @@ function ConversationView({
         }
         // Keep focus in the composer when a failed first send reopens the start view.
         if (fromOpenCard) setRejectedCard(question);
-        attachments.restore(pending.attachments);
+        if (pending.attachments.length) {
+          const owner = restoreDraft ? attachments : retryUploads;
+          owner.restore(pending.attachments);
+        }
         setMessages((current) => {
           const last = current.at(-1);
           if (
@@ -723,8 +731,8 @@ function ConversationView({
   }, [announce, openQuestionId, openQuestionText, t]);
 
   const answering = Boolean(currentAnswer?.picked.length || currentAnswer?.other);
-  const unsent = hasInput || waitingToSend || answering;
-  const hasWork = sending || panel.dirty || Boolean(panel.quote) || answering;
+  const unsent = hasInput || hasRetryUploads || waitingToSend || answering;
+  const hasWork = sending || panel.dirty || Boolean(panel.quote) || answering || hasRetryUploads;
   useLayoutEffect(() => {
     if (!hasWork || !onWorkChange) return;
     onWorkChange(true);
@@ -1112,13 +1120,15 @@ function ConversationView({
       cardAnswer: fromCard ? draft : undefined,
       flowDraftEditingAllowed: request.flow_draft_editing_allowed
     };
-    pendingSendRef.current = {
+    const fileIds = new Set(files.map((file) => file.id));
+    const pending = {
       question,
       // Ordinary interruptions only affect a card that was open at submission.
       fromOpenCard: fromCard && sameQuestion(draft.card, openQuestion),
       restoreText: draft !== null && !fromCard,
-      attachments: attachments.detach(new Set(files.map((file) => file.id)))
+      attachments: attachments.detach(fileIds)
     };
+    pendingSendRef.current = pending;
 
     // The backend wants exactly ONE of session_id/assistant_id/group_chat_id:
     // continuing a session identifies the partner through the session.
@@ -1132,7 +1142,12 @@ function ConversationView({
     };
 
     const send = () => {
-      // Until dispatch, Stop can still return an accepted card's retry to the log.
+      // A stopped wait still offers the old retry. Transfer its files only
+      // when the request actually goes out, or discard them on a new message.
+      if (retryUploads.current().length) {
+        pending.attachments.push(...retryUploads.detach(fileIds));
+        retryUploads.discard();
+      }
       clearError();
       setUnanswered(null);
       setStreamError(null);
@@ -1420,6 +1435,16 @@ function ConversationView({
   // Shown in both layouts: a first question that fails before streaming
   // starts puts the view back in the start state.
   const logRetry = lastQuestion !== retryInCard ? lastQuestion : null;
+  function retryHint(previous: SentQuestion) {
+    const ask = retryInAsk(previous);
+    if (hasRetryUploads) {
+      return t(ask ? "flows_chat_retry_ask_files" : "chat_retry_files", {
+        count: previous.files.length
+      });
+    }
+    return ask ? t("flows_chat_retry_ask") : undefined;
+  }
+  const hint = logRetry && retryHint(logRetry);
   const errorNotice = failure ? (
     <ChatSystemMessage icon={<CircleAlert aria-hidden="true" className="text-ax-error size-4" />}>
       <span className="flex flex-col items-center gap-2">
@@ -1442,9 +1467,7 @@ function ConversationView({
             />
           )}
         </span>
-        {logRetry && retryInAsk(logRetry) && (
-          <span className="text-ax-text-secondary text-sm">{t("flows_chat_retry_ask")}</span>
-        )}
+        {hint && <span className="text-ax-text-secondary text-sm">{hint}</span>}
         {failure.context && (
           <span className="text-ax-text-secondary text-sm">
             {failure.context.used !== undefined && failure.context.limit !== undefined && (
@@ -1482,7 +1505,8 @@ function ConversationView({
   ) : null;
 
   // A closed tab loses the draft; a reload also loses unsent attachments.
-  const unsentQuestionOnly = !panel.dirty && attachments.attachments.length === 0;
+  const unsentQuestionOnly =
+    !panel.dirty && !hasRetryUploads && attachments.attachments.length === 0;
   const leaveConfirmation = (
     <LeaveConfirmation
       ref={leaveConfirmationRef}

@@ -10661,6 +10661,8 @@
   "flows_diagram_unavailable": "The diagram is unavailable. Check connections in the step list. Flows with more than 50 steps are shown as a list only.",
   "flows_diagram_loading": "Loading steps for the diagram…",
   "flows_diagram_load_failed": "Couldn’t load the diagram. If the problem persists, copy any unsaved text before reloading the page.",
+  "chat_retry_files": "Trying again sends the question with {count, plural, one {# attachment} other {# attachments}}. New messages only include files you add.",
+  "flows_chat_retry_ask_files": "Trying again sends the question with {count, plural, one {# attachment} other {# attachments}} in Ask mode. The flow stays unchanged.",
   "flows_chat_retry_ask": "Retrying leaves the flow unchanged. Send a new message to change the draft.",
   "flows_chat_sketch_info": "About sketch",
   "flows_chat_sketch_label": "Sketch first",

@@ -1468,6 +1468,26 @@ describe("ChatView when generation fails", () => {
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:policy"));
   });
 
+  it("keeps a rejected question separate from an attachment added while waiting", async () => {
+    spies.mode = "late-context";
+    const { appContext } = setupPdfUpload();
+    const view = renderInApp(<Harness />, { appContext });
+    ask("Visa stegen");
+    await waitFor(() => expect(spies.contextStream).not.toBeNull());
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
+    });
+    await waitFor(() => expect(screen.queryByText("Laddar upp…")).toBeNull());
+    await rejectAfterSession();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe("");
+    expect(screen.getByRole("button", { name: "Ta bort Policy.pdf" })).toBeTruthy();
+    spies.mode = "answer";
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent[1]?.body).toMatchObject({ files: [] });
+    expect(screen.getByRole("button", { name: "Ta bort Policy.pdf" })).toBeTruthy();
+  });
+
   it("restores late-rejected text without reclaiming or reuploading accepted files", async () => {
     const deleteCount = vi.mocked(browserApi.DELETE).mock.calls.length;
     const uploadCount = () =>
@@ -1748,6 +1768,68 @@ describe("ChatView when generation fails", () => {
 });
 
 describe("flow message editing across mode changes", () => {
+  it.each(["before", "during"])(
+    "keeps a second rejection in Ask when switching to Edit %s the retry",
+    async (when) => {
+      spies.mode = "late-context";
+      const view = renderInApp(<Harness flowDraftEditingAllowed={false} />);
+      ask("Visa stegen");
+      await rejectAfterSession();
+      const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / });
+      expect(composer().value).toBe("Visa stegen");
+
+      if (when === "before") view.rerender(<Harness flowDraftEditingAllowed />);
+      spies.contextStream = null;
+      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      await waitFor(() => expect(spies.contextStream).not.toBeNull());
+      if (when === "during") view.rerender(<Harness flowDraftEditingAllowed />);
+      await rejectAfterSession();
+      expect(composer().value).toBe("");
+      const request = { text: "Visa stegen", body: { flow_draft_editing_allowed: false } };
+      expect(spies.sent).toMatchObject([request, request]);
+      expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+    }
+  );
+
+  it.each(["retry", "new message"] as const)(
+    "keeps temporary Ask files with the failed retry in Edit until the next %s",
+    async (action) => {
+      spies.mode = "fail";
+      const { appContext, revoke } = setupPdfUpload();
+      const view = renderInApp(<Harness flowDraftEditingAllowed={false} />, { appContext });
+      fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+        target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
+      });
+      await waitFor(() => expect(screen.queryByText("Laddar upp…")).toBeNull());
+      ask("Sammanfatta policyn");
+      const retry = () => screen.getByRole("button", { name: "Försök igen" });
+      await screen.findByRole("button", { name: "Ta bort Policy.pdf" });
+      view.rerender(<Harness flowDraftEditingAllowed />);
+      fireEvent.click(retry());
+      await waitFor(() => expect(spies.sent).toHaveLength(2));
+      await screen.findByText("Något gick fel. Försök igen.");
+      expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull();
+      expect(screen.getByText(/1 bilaga i läget Fråga/)).toBeTruthy();
+      expect(revoke).not.toHaveBeenCalled();
+      const deletes = vi.mocked(browserApi.DELETE).mock.calls.length;
+
+      spies.mode = "answer";
+      if (action === "retry") fireEvent.click(retry());
+      else ask("Lägg till ett steg");
+      await screen.findByText("Gränsen är 700 000 kr.");
+      const original = { flow_draft_editing_allowed: false, files: [{ id: "file-1" }] };
+      expect(spies.sent.map(({ body }) => body)).toMatchObject([
+        original,
+        original,
+        action === "retry" ? original : { flow_draft_editing_allowed: true, files: [] }
+      ]);
+      expect(revoke).toHaveBeenCalledWith("blob:policy");
+      expect(vi.mocked(browserApi.DELETE).mock.calls.length - deletes).toBe(
+        action === "retry" ? 0 : 1
+      );
+    }
+  );
+
   it("uses the current mode for an identical answer on a new card", async () => {
     spies.mode = "new-card";
     const view = renderInApp(
