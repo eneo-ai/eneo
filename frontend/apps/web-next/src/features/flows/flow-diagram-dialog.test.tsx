@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as chunkRecovery from "@/lib/chunk-recovery";
 import { testTranslator } from "@/test/i18n";
 import { renderInApp } from "@/test/render";
 import type { FlowDiagram } from "./flow-diagram";
@@ -25,6 +27,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
+  vi.restoreAllMocks();
   vi.doUnmock("./flow-diagram-view");
 });
 const t = testTranslator("sv");
@@ -35,17 +39,34 @@ const sketch = flowSketch(
 
 describe("flow diagrams", () => {
   it("retries a failed download in the same dialog without losing keyboard focus", async () => {
+    const claim = vi.spyOn(chunkRecovery, "handleChunkFailure");
     vi.doMock("./flow-diagram-view", () => {
-      throw new Error("Offline");
+      throw new Error("Module unavailable");
     });
     renderInApp(<FlowDiagramButton sketch={sketch} />);
     fireEvent.click(screen.getByRole("button", { name: t("flows_sketch_open") }));
     const dialog = within(await screen.findByRole("dialog"));
     const retry = await dialog.findByRole("button", { name: t("retry") });
     expect(dialog.getByText(t("flows_diagram_load_failed"))).toBeTruthy();
-    vi.doMock("./flow-diagram-view", diagramView);
+    expect(claim).toHaveBeenCalledOnce();
+    const reload = { name: t("session_reload") };
+    expect(dialog.queryByRole("button", reload)).toBeNull();
     retry.focus();
     fireEvent.click(retry);
+    const reloadPage = await dialog.findByRole("button", reload);
+    expect(document.activeElement).toBe(dialog.getByRole("heading"));
+    reloadPage.focus();
+    act(() => onlineManager.setOnline(false));
+    expect(await dialog.findByText(t("offline_banner_title"))).toBeTruthy();
+    expect(reloadPage.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(reloadPage);
+    act(() => onlineManager.setOnline(true));
+    expect(reloadPage.getAttribute("aria-disabled")).not.toBe("true");
+
+    vi.doMock("./flow-diagram-view", diagramView);
+    const tryAgain = dialog.getByRole("button", { name: t("retry") });
+    tryAgain.focus();
+    fireEvent.click(tryAgain);
     expect(await dialog.findByText(sketch.description)).toBeTruthy();
     expect(document.activeElement).toBe(dialog.getByRole("heading"));
     expect(dialog.queryByText(t("flows_diagram_load_failed"))).toBeNull();

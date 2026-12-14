@@ -8,8 +8,13 @@ import { Workflow } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslations } from "use-intl";
+import { handleChunkFailure } from "@/lib/chunk-recovery";
+import { useOnline } from "@/lib/hooks/use-online";
 import type { FlowDiagram } from "./flow-diagram";
 import { useFocusHandoff } from "./use-focus-handoff";
+// Load styles with the launcher. Vite can skip a failed CSS preload on retry.
+import "@xyflow/react/dist/base.css";
+import "./flow-diagram.css";
 
 function DiagramNotice({ message }: { message: string }) {
   const announce = useAnnounce();
@@ -20,14 +25,25 @@ function DiagramNotice({ message }: { message: string }) {
 }
 
 type DiagramProps = React.ComponentProps<typeof import("./flow-diagram-view").default>;
-type RetryProps = { onRetry: () => void };
+type RetryProps = { onRetry: () => void; retried: boolean };
 
-function DiagramLoadError({ onRetry }: RetryProps) {
+function DiagramLoadError({ onRetry, retried }: RetryProps) {
   const t = useTranslations();
+  const online = useOnline();
   return (
     <div className="flex flex-col items-start gap-3">
-      <DiagramNotice message={t("flows_diagram_load_failed")} />
-      <Button label={t("retry")} onClick={onRetry} />
+      <DiagramNotice message={t(online ? "flows_diagram_load_failed" : "offline_banner_title")} />
+      <div className="flex flex-wrap gap-2">
+        <Button label={t("retry")} isDisabled={!online} onClick={onRetry} />
+        {retried && (
+          <Button
+            variant="ghost"
+            label={t("session_reload")}
+            isDisabled={!online}
+            onClick={() => window.location.reload()}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -36,7 +52,10 @@ function DiagramLoadError({ onRetry }: RetryProps) {
 // its own instance, mounted only while a diagram is open.
 const lazyDiagramView = () =>
   lazy<React.ComponentType<DiagramProps & RetryProps>>(() =>
-    import("./flow-diagram-view").catch(() => ({ default: DiagramLoadError }))
+    import("./flow-diagram-view").catch((error: unknown) => {
+      handleChunkFailure(error);
+      return { default: DiagramLoadError };
+    })
   );
 
 function DeferredDiagram({
@@ -45,15 +64,19 @@ function DeferredDiagram({
   ...props
 }: DiagramProps & { returnFocus: () => void; viewKey: string }) {
   const t = useTranslations();
-  const [View, setView] = useState(lazyDiagramView);
+  const [{ View, retried }, setAttempt] = useState(() => ({
+    View: lazyDiagramView(),
+    retried: false
+  }));
   return (
     <Suspense fallback={<DiagramNotice message={t("flows_diagram_loading")} />}>
       <View
         key={viewKey}
         {...props}
+        retried={retried}
         onRetry={() => {
           returnFocus();
-          setView(lazyDiagramView);
+          setAttempt({ View: lazyDiagramView(), retried: true });
         }}
       />
     </Suspense>
