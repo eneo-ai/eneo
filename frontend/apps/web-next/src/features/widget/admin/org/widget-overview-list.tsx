@@ -27,6 +27,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
   const locale = useLocale();
   const queryClient = useQueryClient();
   const onlyActiveId = useId();
+  const specialistNoticeId = useId();
   const intlLocale = locale === "sv" ? "sv-SE" : "en-US";
   const number = new Intl.NumberFormat(intlLocale);
   const day = new Intl.DateTimeFormat(intlLocale, { day: "numeric", month: "short" });
@@ -99,6 +100,11 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
         />
       </div>
 
+      {items.some((item) => item.status === "draft" || item.status === "paused") && (
+        <p id={specialistNoticeId} className="text-ax-text-secondary text-sm">
+          {t("widget_admin_visitor_access_specialists")}
+        </p>
+      )}
       <ul className="grid gap-4 xl:grid-cols-2" aria-label={t("widget_admin_overview_caption")}>
         {items.map((item) => {
           const reason = blockedReason(item);
@@ -257,6 +263,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                             }
                             icon={<Play aria-hidden="true" className="size-4" />}
                             isDisabled={reason !== ""}
+                            aria-describedby={reason ? undefined : specialistNoticeId}
                             tooltip={reason || undefined}
                             isLoading={busyId === item.id}
                             isInterruptible

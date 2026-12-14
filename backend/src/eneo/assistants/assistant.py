@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -10,7 +11,12 @@ from eneo.base.base_entity import Entity
 from eneo.completion_models.domain.completion_model import CompletionModel
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.document_templates.domain import DocumentTemplateChoice
-from eneo.files.file_models import File, FileType
+from eneo.files.file_models import (
+    File,
+    FileContentNotLoadedError,
+    FileMetadata,
+    FileType,
+)
 from eneo.files.file_reference import url_only_attachment_ids
 from eneo.files.text import TextMimeTypes
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
@@ -70,6 +76,13 @@ class AssistantSpecialist:
     @property
     def description(self) -> str:
         return self.user_description or self.default_description or ""
+
+
+def require_model_supports_files(model: CompletionModel, files: Sequence[File]) -> None:
+    if not model.vision and any(file.file_type == FileType.IMAGE for file in files):
+        raise BadRequestException(
+            f"Completion model {model.name} do not support vision."
+        )
 
 
 def _with_addendum(prompt: str, addendum: str | None) -> str:
@@ -133,6 +146,7 @@ class Assistant(Entity):
         self.created_at = created_at
         self.updated_at = updated_at
         self._attachments = attachments
+        self.deferred_attachment_metadata: tuple[FileMetadata, ...] = ()
         # Per-attachment mode; ids missing here default to inlined text.
         self._attachment_inline_text: dict[UUID, bool] = dict(
             attachment_inline_text or {}
@@ -217,8 +231,22 @@ class Assistant(Entity):
             return self.collections[0].embedding_model.id
 
     @property
-    def attachments(self):
+    def attachments(self) -> list[File]:
+        if self.deferred_attachment_metadata:
+            raise FileContentNotLoadedError(
+                "Load this assistant's attachment metadata before use"
+            )
         return self._attachments
+
+    def with_attachment_content(self, files: list[File]) -> "Assistant":
+        """Materialize the same persisted bindings without applying edit-time limits."""
+        bound = self.deferred_attachment_metadata or self.attachments
+        if [file.id for file in files] != [file.id for file in bound]:
+            raise ValueError("Hydrated attachments must match the assistant's bindings")
+        assistant = copy.copy(self)
+        assistant._attachments = files
+        assistant.deferred_attachment_metadata = ()
+        return assistant
 
     @staticmethod
     def validate_attachments(attachments: list[File]) -> None:
@@ -245,6 +273,7 @@ class Assistant(Entity):
     @attachments.setter
     def attachments(self, attachments: list[File]):
         self.validate_attachments(attachments)
+        self.deferred_attachment_metadata = ()
         self._attachments = attachments
         attachment_ids = {file.id for file in attachments}
         self._attachment_inline_text = {
@@ -263,7 +292,7 @@ class Assistant(Entity):
         return self._attachment_inline_text
 
     def set_attachment_inline_text(self, inline_text_by_id: Mapping[UUID, bool]):
-        attachment_ids = {file.id for file in self._attachments}
+        attachment_ids = {file.id for file in self.attachments}
         if set(inline_text_by_id) - attachment_ids:
             raise BadRequestException(
                 "Attachment mode refers to files that are not attached"
@@ -286,7 +315,7 @@ class Assistant(Entity):
         if not self._file_reader_available:
             return set()
         return url_only_attachment_ids(
-            self._attachments, self._attachment_inline_text, completion_model
+            self.attachments, self._attachment_inline_text, completion_model
         )
 
     @property
@@ -612,14 +641,9 @@ class Assistant(Entity):
             else self.attachments
         )
 
-        if any(
-            file.file_type == FileType.IMAGE
-            for file in completion_message_files + prompt_files_for_completion
-        ):
-            if not effective_model.vision:
-                raise BadRequestException(
-                    f"Completion model {effective_model.name} do not support vision."
-                )
+        require_model_supports_files(
+            effective_model, completion_message_files + prompt_files_for_completion
+        )
 
         # Tool mode: the loopback knowledge-MCP server (when provided by the
         # orchestrating service) replaces per-turn retrieval — the model calls
