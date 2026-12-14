@@ -2352,6 +2352,7 @@ class AssistantService:
                         name=specialist.name,
                         default_description=specialist.description,
                         user_description=user_description or None,
+                        available_in_chat=actor.can_consult_specialist(specialist),
                     )
                 )
 
@@ -3578,6 +3579,7 @@ class AssistantService:
         tool_assistant_id: UUID | None = None,
         disabled_mcp_server_ids: list[UUID] | None = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
+        specialist_of: AssistantDelegationPlan | None = None,
     ) -> _PreparedAssistantTurn:
         """Resolve the ordinary ask policy without creating conversation rows."""
         # PRD §6 "Critical tests #2": defense-in-depth — never run a Help
@@ -3603,9 +3605,20 @@ class AssistantService:
         active_assistant = space.get_assistant(assistant_id=assistant_id)
         actor = self.actor_manager.get_space_actor_from_space(space=space)
 
-        # The personal chat is the personal space's default assistant — gated by
-        # PERSONAL_CHAT (via can_read_default_assistant), not ASSISTANTS, so a
-        # baseline role can chat without managing assistants.
+        # A consultation is reached through the current parent in this space.
+        # A direct ask continues to require access to the target itself.
+        access_target = active_assistant
+        if specialist_of is not None:
+            access_target = space.get_assistant(specialist_of.orchestrator_id)
+            if (
+                space.id != specialist_of.space_id
+                or assistant_id not in access_target.specialist_ids
+                or not actor.can_consult_specialist(
+                    active_assistant, include_drafts=specialist_of.include_drafts
+                )
+            ):
+                raise UnauthorizedException("Specialist is unavailable.")
+
         is_personal_default = (
             space.is_personal()
             and space.default_assistant is not None
@@ -3613,8 +3626,8 @@ class AssistantService:
         )
         can_use = (
             actor.can_read_default_assistant()
-            if is_personal_default
-            else actor.can_read_assistant(assistant=active_assistant)
+            if space.is_personal() and access_target is space.default_assistant
+            else actor.can_read_assistant(assistant=access_target)
         )
         if not can_use:
             raise UnauthorizedException(
@@ -4121,6 +4134,7 @@ class AssistantService:
                 child = await self._prepare_turn(
                     question="",
                     assistant_id=candidate.id,
+                    specialist_of=plan,
                     disabled_mcp_server_ids=disabled_mcp_server_ids,
                     disabled_capabilities=disabled_capabilities,
                 )
@@ -4258,6 +4272,7 @@ class AssistantService:
                 if (
                     current_space.id != plan.space_id
                     or not can_use
+                    or (plan.include_drafts and not actor.can_test_draft_specialists())
                     or (
                         assistant_id != plan.orchestrator_id
                         and assistant_id not in orchestrator.specialist_ids
@@ -4269,6 +4284,9 @@ class AssistantService:
                 fresh = await self._prepare_turn(
                     question="",
                     assistant_id=assistant_id,
+                    specialist_of=plan
+                    if assistant_id != plan.orchestrator_id
+                    else None,
                     disabled_mcp_server_ids=disabled_mcp_server_ids,
                     disabled_capabilities=disabled_capabilities,
                 )
@@ -4295,6 +4313,7 @@ class AssistantService:
                 child = await self._prepare_turn(
                     question=request.question,
                     assistant_id=request.assistant_id,
+                    specialist_of=plan,
                     file_ids=request.attachment_ids,
                     disabled_mcp_server_ids=disabled_mcp_server_ids,
                     disabled_capabilities=disabled_capabilities,
@@ -4386,6 +4405,7 @@ class AssistantService:
         disabled_mcp_server_ids: list["UUID"] | None = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         delegation_plan: AssistantDelegationPlan | None = None,
+        test_draft_specialists: bool = False,
     ):
         prepared = await self._prepare_turn(
             question=question,
@@ -4404,6 +4424,38 @@ class AssistantService:
         skill_composition = prepared.skill_composition
         skill_activation = prepared.skill_activation
         model_route = prepared.model_route
+
+        session: SessionInDB | None = None
+        is_new_session = session_id is None
+        if not is_new_session:
+            assert session_id is not None
+            if group_chat_id is not None:
+                session = await self.session_service.get_session_by_uuid(
+                    id=session_id, group_chat_id=group_chat_id
+                )
+            else:
+                session = await self.session_service.get_session_by_uuid(
+                    id=session_id, assistant_id=assistant_id
+                )
+            test_draft_specialists = session.test_draft_specialists
+        if test_draft_specialists:
+            actor = self.actor_manager.get_space_actor_from_space(prepared.space)
+            if (
+                group_chat_id is not None
+                or tool_assistant_id is not None
+                or not actor.can_test_draft_specialists()
+            ):
+                raise UnauthorizedException(
+                    "Testing draft specialists requires assistant edit access."
+                )
+            if (
+                not assistant_to_ask.specialists
+                or not effective_completion_model.supports_tool_calling
+            ):
+                raise BadRequestException(
+                    "Testing draft specialists requires linked specialists and a tool-calling model.",
+                    code="draft_test_requires_orchestration",
+                )
 
         # An assistant with specialists orchestrates its own answer when its
         # effective model can call tools; a mention (tool_assistant_id) asks
@@ -4431,6 +4483,7 @@ class AssistantService:
                 delegation_plan = AssistantDelegationPlan(
                     space_id=prepared.space.id,
                     orchestrator_id=assistant_to_ask.id,
+                    include_drafts=test_draft_specialists,
                     candidates=tuple(
                         AssistantCandidate(
                             specialist.id, specialist.name, specialist.description
@@ -4459,18 +4512,7 @@ class AssistantService:
 
         question_id: UUID | None = None
         question_created_at: datetime | None = None
-        is_new_session = session_id is None
-        if not is_new_session:
-            assert session_id is not None
-            if group_chat_id is not None:
-                session = await self.session_service.get_session_by_uuid(
-                    id=session_id, group_chat_id=group_chat_id
-                )
-            else:
-                session = await self.session_service.get_session_by_uuid(
-                    id=session_id, assistant_id=assistant_id
-                )
-        else:
+        if is_new_session:
             # Set the name as the question or the filenames
             name = question
             if not name and files:
@@ -4502,6 +4544,7 @@ class AssistantService:
                     question=question,
                     files=files,
                     session_assistant_id=active_assistant.id,
+                    test_draft_specialists=test_draft_specialists,
                     question_assistant_id=assistant_to_ask.id,
                     completion_model=cast(
                         "AICompletionModel", effective_completion_model

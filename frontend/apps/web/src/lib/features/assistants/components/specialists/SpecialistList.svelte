@@ -13,14 +13,24 @@
   import SpecialistEditDialog from "./SpecialistEditDialog.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
 
+  import PublishingDialog from "$lib/features/publishing/components/PublishingDialog.svelte";
+  import type { PublishableResourceEndpoints } from "$lib/features/publishing/Publisher";
+
   type Specialist = NonNullable<Assistant["specialists"]>[number];
   type Props = {
     specialists: NonNullable<Assistant["specialists"]>;
     /** Assistants that can never be specialists here, such as the assistant itself. */
     excludeIds?: string[];
+    supportsTools?: boolean;
+    publishing?: PublishableResourceEndpoints;
   };
 
-  let { specialists = $bindable([]), excludeIds = [] }: Props = $props();
+  let {
+    specialists = $bindable([]),
+    excludeIds = [],
+    supportsTools = false,
+    publishing
+  }: Props = $props();
 
   const {
     state: { currentSpace }
@@ -40,6 +50,15 @@
         };
       });
   });
+
+  const draftSpecialists = $derived(
+    $currentSpace.personal
+      ? []
+      : $currentSpace.applications.assistants.filter(
+          (assistant) =>
+            assistant.published === false && specialists.some(({ id }) => id === assistant.id)
+        )
+  );
 
   function updateSpecialist(updated: Specialist) {
     specialists = specialists.map((current) => (current.id === updated.id ? updated : current));
@@ -64,13 +83,36 @@
   }
 </script>
 
+{#if draftSpecialists.length}
+  <p role="status" class="text-warning-stronger mb-2 text-sm">
+    {#if supportsTools && draftSpecialists.length === specialists.length}
+      {m.specialists_all_drafts_warning()}
+    {:else}
+      {m.specialists_drafts_notice({ count: draftSpecialists.length, total: specialists.length })}
+    {/if}
+  </p>
+{/if}
+
 <ul bind:this={list} class="flex flex-col" aria-label={m.specialists()}>
   {#each specialists as specialist, index (specialist.id)}
+    {@const draft = draftSpecialists.find(({ id }) => id === specialist.id)}
     <li class="item">
       <IconAssistant></IconAssistant>
       <span class="truncate px-2">
         {specialist.handle}
       </span>
+      {#if draft}
+        <span class="text-muted text-sm">{m.draft()}</span>
+        {#if publishing && draft.permissions?.includes("publish")}
+          <PublishingDialog
+            resource={draft}
+            endpoints={publishing}
+            resourceKind="assistant"
+            includeTrigger
+            awaitUpdate
+          />
+        {/if}
+      {/if}
       <div class="flex-grow"></div>
       <SpecialistEditDialog {specialist} {updateSpecialist}></SpecialistEditDialog>
       <Button

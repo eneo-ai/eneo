@@ -15,7 +15,7 @@ vi.mock("@/features/spaces/use-space", () => ({
     space: makeSpace({
       assistants: [
         { id: "parent", name: "Samordnaren" },
-        { id: "legal", name: "Juridik" }
+        { id: "legal", name: "Juridik", published: false }
       ]
     })
   })
@@ -42,6 +42,19 @@ async function choose(name: string) {
   await waitFor(() => expect(picker.getAttribute("aria-expanded")).toBe("false"));
   expect(screen.getByRole("button", { name: `Specialister ${name}` })).toBe(picker);
 }
+
+it("warns before adding a draft as the only specialist", async () => {
+  renderInApp(
+    <SpecialistsSection
+      assistant={{ id: "parent", permissions: ["edit"], specialists: [] }}
+      supportsTools
+    />
+  );
+  expect(screen.queryByText(/Om alla kopplade specialister/)).toBeNull();
+  await choose("Juridik");
+  expect(screen.getByText(/Om alla kopplade specialister/)).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
 
 it("keeps existing assignments when adding a specialist and editing its routing description", async () => {
   const { container } = renderInApp(

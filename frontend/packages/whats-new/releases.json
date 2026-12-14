@@ -61,8 +61,8 @@
             "sv": "Assistenter som rådfrågar specialister"
           },
           "body": {
-            "en": "An assistant can now consult other assistants in its space before it answers. Add them under Specialists in the assistant's settings and describe what each one should be asked about. The assistant asks them focused questions, can follow up, and writes one combined answer. In either web app, expand View steps under the answer to see each question, the specialist's reply, its sources and the tools it used. Consulting needs a model that supports tools.",
-            "sv": "En assistent kan nu rådfråga andra assistenter i sin yta innan den svarar. Lägg till dem under Specialister i assistentens inställningar och beskriv vad var och en ska frågas om. Assistenten ställer avgränsade frågor till dem, kan ställa följdfrågor och skriver ett samlat svar. I båda webbgränssnitten kan du välja Visa steg under svaret för att se varje fråga, specialistens svar, dess källor och verktyg. Att rådfråga kräver en modell med verktygsstöd."
+            "en": "An assistant can now consult other assistants in its space before it answers. Add them under Specialists in the assistant's settings and describe what each one should be asked about. The assistant asks them focused questions, can follow up, and writes one combined answer. In either web app, expand View steps under the answer to see each question, the specialist's reply, its sources and the tools it used. Editors can test draft specialists in a separate chat before publishing them for everyone who uses the assistant.",
+            "sv": "En assistent kan nu rådfråga andra assistenter i sin yta innan den svarar. Lägg till dem under Specialister i assistentens inställningar och beskriv vad var och en ska frågas om. Assistenten ställer avgränsade frågor till dem, kan ställa följdfrågor och skriver ett samlat svar. I båda webbgränssnitten kan du välja Visa steg under svaret för att se varje fråga, specialistens svar, dess källor och verktyg. Som redaktör kan du testa specialister i en separat chatt innan du publicerar dem för alla som använder assistenten."
           }
         },
         {
@@ -186,6 +186,19 @@
           "body": {
             "en": "When an assistant, space or your organisation removes conversations after a set time, a conversation's name and feedback comment now follow that time too: a name or comment you write counts from when you wrote it, and a title Eneo made counts from the oldest question it could quote. Once it has passed, the conversation shows as Untitled and the comment is removed; your thumbs up or down stays.",
             "sv": "När en assistent, en yta eller organisationen gallrar konversationer efter en viss tid följer nu också konversationens namn och feedbackkommentar den tiden: ett namn eller en kommentar du skriver räknas från när du skrev den, och en rubrik som Eneo skapat räknas från den äldsta frågan den kan återge. När tiden har gått ut visas konversationen som Namnlös och kommentaren tas bort; din tumme upp eller ner finns kvar."
+          }
+        },
+        {
+          "id": "react-skill-editor-actions",
+          "type": "improved",
+          "area": "skills",
+          "title": {
+            "en": "Manage skill versions in the React beta",
+            "sv": "Hantera skillversioner i React-betan"
+          },
+          "body": {
+            "en": "Save a version in Content and choose which bindings to update in Publication. In an app or assistant, review a new version or detach a skill before saving your changes. Create a skill from Personal Chat to return to the same conversation and choose when to use it.",
+            "sv": "Spara en version under Innehåll och välj vilka kopplingar som ska uppdateras under Publicering. I en app eller assistent kan du granska en ny version eller koppla loss en skill innan du sparar. När du skapar en skill från Personlig chatt kommer du tillbaka till samma samtal och väljer själv när den ska användas."
           }
         },
         {

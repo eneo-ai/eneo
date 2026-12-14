@@ -45,6 +45,8 @@ export type ReadonlySearchParams = Omit<URLSearchParams, "append" | "delete" | "
 export type UrlState = {
   /** A phone settings section has an index entry immediately behind it. */
   settingsSectionFromIndex?: boolean;
+  /** The originating chat is immediately behind this skill creation form. */
+  skillCreationFromChat?: boolean;
 };
 
 export type UrlOptions = {
@@ -58,6 +60,7 @@ import { stringifySearch } from "./router/search";
 declare module "@tanstack/react-router" {
   interface HistoryState {
     settingsSectionFromIndex?: UrlState["settingsSectionFromIndex"];
+    skillCreationFromChat?: UrlState["skillCreationFromChat"];
   }
 }
 
@@ -181,8 +184,9 @@ export const readUrlState: () => UrlState = () => {
 /** The router keeps the pending transition, including its history action and fragment. */
 export const useLeaveConfirmation: (
   active: boolean,
-  onLeave?: () => void
-) => LeaveConfirmationState = (active, onLeave) => {
+  onLeave?: () => void,
+  pathnameOnly?: boolean
+) => LeaveConfirmationState = (active, onLeave, pathnameOnly) => {
   const router = useTanStackRouter();
   const departureAccepted = useRef(false);
   useEffect(
@@ -196,7 +200,7 @@ export const useLeaveConfirmation: (
     shouldBlockFn: ({ current, next }) => {
       const leaving =
         current.pathname !== next.pathname ||
-        stringifySearch(current.search) !== stringifySearch(next.search);
+        (!pathnameOnly && stringifySearch(current.search) !== stringifySearch(next.search));
       if (leaving) departureAccepted.current = false;
       return active && leaving;
     },

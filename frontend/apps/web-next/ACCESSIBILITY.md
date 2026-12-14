@@ -95,6 +95,9 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
 
 - Every focusable element shows a focus indicator with 3:1 contrast. Astryx
   draws a 2px `--color-accent` outline with a 3px offset: keep it.
+- A field shows focus on its frame: the border turns accent. A field with a
+  status keeps the status colour there, so it gets a 2px accent ring inside
+  the border instead (`globals.css` section 11b; Astryx's own is 1.2:1).
 - Custom focus styles use the full-strength ring: `focus-visible:outline-2`,
   `focus-visible:outline-offset-2`, `focus-visible:outline-ring`. Never an
   alpha ring (`ring-ring/50`, the legacy shadcn halo, is about 2:1 on white)

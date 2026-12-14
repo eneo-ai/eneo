@@ -67,6 +67,8 @@ def _make_session_service(*, question_id: UUID | None = None) -> SessionService:
         session_repo=session_repo,
         question_repo=question_repo,
         user=_make_user(),
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
         include_user_uploads=True,
     )
 

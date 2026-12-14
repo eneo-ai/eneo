@@ -124,6 +124,10 @@ class AssistantSpecialistInput(ModelId):
 
 
 class AssistantSpecialistPublic(ToolAssistant):
+    available_in_chat: bool = Field(
+        default=False,
+        description="Available through this link in ordinary chat under its publication policy.",
+    )
     default_description: Optional[str] = None
     user_description: Optional[str] = None
     is_help_assistant: bool = Field(
