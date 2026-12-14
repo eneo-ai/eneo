@@ -965,20 +965,19 @@ def declared_object_alternative(schema: dict[str, object]) -> bool | None:
 
     # A branch alone cannot establish compatibility across an intersection.
     # Let the isolated check test concrete candidates against the whole contract.
-    constraints = {"$ref", "$dynamicRef", "not", "if", "allOf"}
-    unions = {"oneOf", "anyOf"}.intersection(schema)
-    if not constraints.intersection(schema) and len(unions) <= 1:
-        if not unions:
-            return "object" in declared
-        alternatives = schema[unions.pop()]
-        if not isinstance(alternatives, list):
-            return False
-        if _explicit_object_branch(
-            schema, cast(list[object], alternatives), constraints
-        ):
-            return True
-
+    constraints = {"$dynamicRef", "not", "if", "allOf"}
+    choices = {"$ref", "oneOf", "anyOf"}.intersection(schema)
     try:
+        if not constraints.intersection(schema) and len(choices) <= 1:
+            if not choices:
+                return "object" in declared
+            choice = choices.pop()
+            alternatives = [schema] if choice == "$ref" else schema[choice]
+            if isinstance(alternatives, list) and _explicit_object_branch(
+                schema, cast(list[object], alternatives), constraints
+            ):
+                return True
+
         for branch in _root_schemas(schema):
             if next(object_literals(branch), None) is not None:
                 return None
@@ -995,14 +994,47 @@ def declared_object_alternative(schema: dict[str, object]) -> bool | None:
     return False
 
 
+_REFERENCE_KEYS = {
+    "$ref",
+    "$schema",
+    "$defs",
+    "definitions",
+    "title",
+    "description",
+    "$comment",
+    "type",
+}
+
+
 def _explicit_object_branch(
-    schema: Mapping[str, object], alternatives: list[object], constraints: set[str]
+    schema: dict[str, object], alternatives: list[object], constraints: set[str]
 ) -> bool:
+    resolver = None
     objects: list[Mapping[str, object]] = []
     for item in alternatives:
         if not isinstance(item, dict):
             return False
         branch = cast(dict[str, object], item)
+        if "$ref" in branch:
+            # Follow one local hop, without dropping constraints beside the
+            # reference or on the enclosing union. A second hop may be cyclic.
+            reference = branch["$ref"]
+            if (
+                not isinstance(reference, str)
+                or not reference.startswith("#")
+                or schema.keys() - _REFERENCE_KEYS - {"anyOf", "oneOf"}
+                or branch.keys() - _REFERENCE_KEYS
+                or ("type" in branch and "object" not in _declared_root_types(branch))
+            ):
+                return False
+            if resolver is None:
+                resolver = _crawled_resolver(
+                    Resource.from_contents(schema, default_specification=DRAFT202012)
+                )
+            target = resolver.lookup(reference).contents
+            if not isinstance(target, dict) or "$ref" in target:
+                return False
+            branch = target
         types = _declared_root_types(branch)
         if not types:
             return False

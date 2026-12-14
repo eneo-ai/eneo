@@ -35,7 +35,7 @@ class FlowTurn:
 
     def __init__(self) -> None:
         self._revisions: dict[str, int | None] = {}
-        self._next_offsets: dict[str, int] = {}
+        self._next_pages: dict[str, tuple[int, int]] = {}
         self._missing_step = False
         self._unidentified_read = False
         self._removed: set[str] = set()
@@ -124,13 +124,15 @@ class FlowTurn:
         # continuation against the run and draft. Here we also require no gaps.
         offset = facts.get("offset")
         next_offset = facts.get("next_offset")
-        expected = self._next_offsets.pop(run, 0)
-        if offset != 0 and offset != expected:
+        # A repeated page must not consume the next expected offset.
+        if offset != 0 and self._next_pages.get(run) != (revision, offset):
             return
         if type(next_offset) is int:
-            self._next_offsets[run] = next_offset
-        elif next_offset is None and "next_offset" in facts:
-            self._revisions[run] = revision
+            self._next_pages[run] = (revision, next_offset)
+        else:
+            self._next_pages.pop(run, None)
+            if next_offset is None and "next_offset" in facts:
+                self._revisions[run] = revision
 
     def _draft_refusal(self, tool: str, arguments: dict[str, Any]) -> str | None:
         if tool not in EDIT_MODE_TOOLS:

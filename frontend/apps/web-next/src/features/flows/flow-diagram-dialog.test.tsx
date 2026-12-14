@@ -29,6 +29,7 @@ afterEach(() => {
   cleanup();
   onlineManager.setOnline(true);
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.doUnmock("./flow-diagram-view");
 });
 const t = testTranslator("sv");
@@ -38,7 +39,9 @@ const sketch = flowSketch(
 )!.diagram;
 
 describe("flow diagrams", () => {
-  it("retries a failed download in the same dialog without losing keyboard focus", async () => {
+  it("offers a manual reload on the first failure and keeps focus through retries", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", Object.create(window, { location: { value: { reload } } }));
     const claim = vi.spyOn(chunkRecovery, "handleChunkFailure");
     vi.doMock("./flow-diagram-view", () => {
       throw new Error("Module unavailable");
@@ -49,19 +52,24 @@ describe("flow diagrams", () => {
     const retry = await dialog.findByRole("button", { name: t("retry") });
     expect(dialog.getByText(t("flows_diagram_load_failed"))).toBeTruthy();
     expect(claim).toHaveBeenCalledOnce();
-    const reload = { name: t("session_reload") };
-    expect(dialog.queryByRole("button", reload)).toBeNull();
+    const reloadButton = { name: t("session_reload") };
+    expect(dialog.getByRole("button", reloadButton)).toBeTruthy();
+    expect(reload).not.toHaveBeenCalled();
     retry.focus();
     fireEvent.click(retry);
-    const reloadPage = await dialog.findByRole("button", reload);
+    const reloadPage = await dialog.findByRole("button", reloadButton);
     expect(document.activeElement).toBe(dialog.getByRole("heading"));
     reloadPage.focus();
     act(() => onlineManager.setOnline(false));
     expect(await dialog.findByText(t("offline_banner_title"))).toBeTruthy();
     expect(reloadPage.getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(reloadPage);
+    fireEvent.click(reloadPage);
+    expect(reload).not.toHaveBeenCalled();
     act(() => onlineManager.setOnline(true));
     expect(reloadPage.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(reloadPage);
+    expect(reload).toHaveBeenCalledOnce();
 
     vi.doMock("./flow-diagram-view", diagramView);
     const tryAgain = dialog.getByRole("button", { name: t("retry") });
