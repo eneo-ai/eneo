@@ -569,8 +569,20 @@ class CompletionService:
             )
             # Tools may only be handed links to the files minted above.
             mcp_proxy.allow_file_references(file_reference_urls)
+            # A Word or PDF file the assistant makes leaves its text as a
+            # Markdown document too, whatever becomes of the file.
+            mcp_proxy.keep_document_text()
             if document_template is not None:
                 mcp_proxy.set_document_template(document_template)
+            # A Word file the assistant made here keeps its layout when it is
+            # revised; an attached one gives way to the library's template.
+            mcp_proxy.note_conversation_documents(
+                file.id for question in history for file in question.generated_files
+            )
+            # A template attached to the assistant itself is its configuration.
+            mcp_proxy.note_assistant_attachments(
+                file.id for file in referenced_prompt_files
+            )
             if model.supports_tool_calling:
                 await mcp_proxy.prepare_tools_for_context()
             logger.debug(
@@ -747,6 +759,10 @@ class CompletionService:
                                         chunk.generated_file, session
                                     )
                                 )
+                                if mcp_proxy:
+                                    mcp_proxy.note_conversation_documents(
+                                        [chunk.generated_file.id]
+                                    )
                                 if mcp_proxy and chunk.reference_url:
                                     mcp_proxy.allow_file_references(
                                         {chunk.generated_file.id: chunk.reference_url}

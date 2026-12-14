@@ -7,8 +7,8 @@ import { useEffect, useState } from "react";
  * has no hook for this: useFocusTrap only restores focus when a trap it owns
  * ends, and useListFocus moves focus between items that exist. Dialogs return
  * focus themselves (src/components/ui/dialog-focus.ts, which shares
- * isFocusLost and reports here when that failed); this is for the page behind
- * them.
+ * isFocusLost and reports here when that failed, or when the opener was gone
+ * and Astryx focused a stand-in for it); this is for the page behind them.
  *
  * A rescue is owned by the component that asked for it (`useFocusRescue`) and
  * is event-driven: no timer guesses when the list will have re-rendered or
@@ -41,13 +41,58 @@ function isHiddenMenu(menu: Element): boolean {
 }
 
 /**
- * Focus is on nothing, inside a dialog that has closed, or on an item of a
- * menu that is no longer shown. An open menu (one the user just opened) is
- * not lost focus.
+ * Where Astryx put focus when a dialog closed with its opener gone: its own
+ * stand-in for the opener (a neighbour of it, an ancestor, the page's main
+ * region). The page that removed the opener knows better where focus belongs,
+ * so focus there counts as lost until it moves or the user acts.
+ */
+let standIn: Element | null = null;
+/** What a rescue focused last. A report that comes after it must not take it for a stand-in. */
+let rescued: Element | null = null;
+
+function forgetStandIn() {
+  standIn = null;
+  rescued = null;
+  document.removeEventListener("focusin", onFocusMoved, true);
+  document.removeEventListener("keydown", forgetStandIn, true);
+  document.removeEventListener("pointerdown", forgetStandIn, true);
+}
+
+function onFocusMoved(event: FocusEvent) {
+  if (event.target !== standIn) forgetStandIn();
+}
+
+/** Keeps `standIn` and `rescued` only until focus moves on or the user acts. */
+function forgetOnNextMove() {
+  document.addEventListener("focusin", onFocusMoved, true);
+  document.addEventListener("keydown", forgetStandIn, true);
+  document.addEventListener("pointerdown", forgetStandIn, true);
+}
+
+/**
+ * Reports that a dialog closed with its opener gone, after Astryx has placed
+ * focus. Every pending rescue checks at once, and one asked for later still
+ * finds focus lost.
+ */
+export function notifyOpenerGone(): void {
+  const active = document.activeElement;
+  if (!active || active === document.body || active === rescued) return;
+  if (active.closest("dialog:not([open])")) return;
+  forgetStandIn();
+  standIn = active;
+  forgetOnNextMove();
+  runChecks();
+}
+
+/**
+ * Focus is on nothing, inside a dialog that has closed, on an item of a menu
+ * that is no longer shown, or on Astryx's stand-in for an opener that is gone.
+ * An open menu (one the user just opened) is not lost focus.
  */
 export function isFocusLost(): boolean {
   const active = document.activeElement;
   if (!active || active === document.body) return true;
+  if (active === standIn) return true;
   if (active.closest("dialog:not([open])")) return true;
   const menu = active.closest('[role="menu"]');
   return menu !== null && isHiddenMenu(menu);
@@ -138,7 +183,12 @@ function createRescuer() {
       // Navigation or unmount may remove the target before focus is lost.
       if (!element?.isConnected) return;
       rescuer.settle();
+      forgetStandIn();
       element.focus();
+      if (document.activeElement === element) {
+        rescued = element;
+        forgetOnNextMove();
+      }
     },
     settle() {
       const index = pending.indexOf(rescuer);

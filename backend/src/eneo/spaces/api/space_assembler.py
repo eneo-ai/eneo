@@ -20,6 +20,7 @@ from eneo.integration.presentation.models import IntegrationKnowledgePublic
 from eneo.main.models import PaginatedPermissions, ResourcePermission
 from eneo.mcp_servers.presentation.assemblers.mcp_server_assembler import (
     MCPServerAssembler,
+    sees_connection_details,
 )
 from eneo.roles.permissions import Permission
 from eneo.security_classifications.presentation.security_classification_models import (
@@ -540,7 +541,7 @@ class SpaceAssembler:
         self,
         assistant: AssistantApplicationsProjection,
         permissions: list[ResourcePermission],
-        listed_assistant_ids: frozenset[UUID],
+        consultable_assistant_ids: frozenset[UUID],
     ) -> AssistantSparse:
         return AssistantSparse(
             created_at=assistant.created_at,
@@ -557,12 +558,10 @@ class SpaceAssembler:
             metadata_json=assistant.metadata_json,
             icon_id=assistant.icon_id,
             completion_model_id=assistant.completion_model_id,
-            # A specialist this reader is not shown is left out of their
-            # questions too, so the list names only the ones it returns.
             specialist_ids=[
                 specialist_id
                 for specialist_id in assistant.specialist_ids
-                if specialist_id in listed_assistant_ids
+                if specialist_id in consultable_assistant_ids
             ],
         )
 
@@ -613,8 +612,10 @@ class SpaceAssembler:
             if actor.can_read_assistant(assistant=assistant)
             and (not only_published or assistant.published)
         ]
-        listed_assistant_ids = frozenset(
-            assistant.id for assistant in listed_assistants
+        consultable_assistant_ids = frozenset(
+            assistant.id
+            for assistant in listed_assistants
+            if actor.can_consult_specialist(assistant)
         )
         return Applications(
             assistants=PaginatedPermissions[AssistantSparse](
@@ -622,7 +623,7 @@ class SpaceAssembler:
                     self._get_assistant_model(
                         assistant,
                         actor.get_assistant_permissions(assistant),
-                        listed_assistant_ids,
+                        consultable_assistant_ids,
                     )
                     for assistant in listed_assistants
                 ],
@@ -792,7 +793,12 @@ class SpaceAssembler:
             security_classification = self._get_security_classification_model(space)
 
         mcp_servers: list[MCPServerPublicDict] = [
-            cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(server))
+            cast(
+                MCPServerPublicDict,
+                MCPServerAssembler.to_dict_with_tools(
+                    server, with_address=sees_connection_details(self.user)
+                ),
+            )
             for server in space.mcp_servers
         ]
 
@@ -965,7 +971,12 @@ class SpaceAssembler:
                 for tm in result.affected_transcription_models
             ],
             mcp_servers=[
-                cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(s))
+                cast(
+                    MCPServerPublicDict,
+                    MCPServerAssembler.to_dict_with_tools(
+                        s, with_address=sees_connection_details(self.user)
+                    ),
+                )
                 for s in result.affected_mcp_servers
             ],
         )

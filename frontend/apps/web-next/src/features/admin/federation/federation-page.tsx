@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/composites/empty-state";
 import { revealProblems } from "@/components/composites/field-problem";
 import { PageHeader } from "@/components/composites/page-header";
 import { ListError, QueryStateBoundary } from "@/components/composites/query-state";
+import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
 import { docsUrl } from "@/lib/docs";
@@ -28,6 +29,7 @@ import { useSecretMutation } from "@/lib/api/use-secret-mutation";
 import { mfaSignInHref } from "@/features/auth/sso-entry";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { navigateTo } from "@/lib/navigate-to";
+import { cn } from "@/lib/utils";
 import { ClientSecretField } from "./client-secret-field";
 import {
   FEDERATION_KEY,
@@ -184,7 +186,9 @@ function OperatorOwned({ view }: { view: FederationView }) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className={CARD}>
-      <div className="border-ax-border flex flex-col gap-1 border-b px-5 py-4">
+      <div
+        className={cn("border-ax-border flex flex-col gap-1 border-b px-5 py-4", CARD_HEADING_TINT)}
+      >
         <Heading level={2} id={headingId} className="text-base">
           {t("federation_admin_operator_owned")}
         </Heading>
@@ -408,7 +412,12 @@ function FederationForm({
     <>
       <OperatorOwned view={base} />
       <section aria-labelledby={headingId} className={CARD}>
-        <div className="border-ax-border flex flex-col gap-1 border-b px-5 py-4">
+        <div
+          className={cn(
+            "border-ax-border flex flex-col gap-1 border-b px-5 py-4",
+            CARD_HEADING_TINT
+          )}
+        >
           <Heading level={2} id={headingId} className="text-base">
             {t("federation_admin_editable")}
           </Heading>

@@ -12,7 +12,7 @@ Both columns get a constant default, so no row is rewritten and each table is
 locked only for the catalogue change.
 
 Revision ID: 202612071000
-Revises: 202611271000
+Revises: 202612081200
 Create Date: 2026-11-27 10:00:00.000000
 """
 
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "202612071000"
-down_revision: str = "202611271000"
+down_revision: str = "202612081200"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

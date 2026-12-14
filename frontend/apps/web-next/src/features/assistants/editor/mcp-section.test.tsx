@@ -79,7 +79,10 @@ it.each([true, false])(
   (active) => {
     const queryClient = testQueryClient();
     const status = assistantWidgetStatusQueryOptions(browserApi, assistant.id);
-    queryClient.setQueryData(status.queryKey, { serves_active_widget: active });
+    queryClient.setQueryData(status.queryKey, {
+      serves_active_widget: active,
+      exposed_on_publication: false
+    });
     space.mcp_servers = [{ id: "search", name: "Sök", is_enabled: true, tools: [] }];
 
     renderInApp(<McpSection assistant={assistant} />, { queryClient });
@@ -90,6 +93,22 @@ it.each([true, false])(
     expect(Boolean(screen.queryByText(/Om assistenten används i en aktiv widget/))).toBe(!active);
   }
 );
+
+it.each([
+  ["unavailable", /Med nuvarande konfiguration kan besökare inte använda innehållet/],
+  ["unknown", /Det gick inte att kontrollera om besökare kan använda innehållet/]
+] as const)("distinguishes a linked widget whose status is %s", (exposure, message) => {
+  const queryClient = testQueryClient();
+  const status = assistantWidgetStatusQueryOptions(browserApi, assistant.id);
+  queryClient.setQueryData(status.queryKey, {
+    widget_exposure: exposure,
+    serves_active_widget: false,
+    exposed_on_publication: false
+  });
+  renderInApp(<McpSection assistant={assistant} />, { queryClient });
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(screen.queryByText(/Om assistenten används i en aktiv widget/)).toBeNull();
+});
 
 it("explains the publication risk when widget status cannot be read", async () => {
   const request = vi.spyOn(browserApi, "GET").mockRejectedValue(new Error("offline"));

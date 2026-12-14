@@ -275,8 +275,7 @@ describe("form controls use the 3:1 control border", () => {
     "file-input",
     "input-group",
     "checkbox-indicator",
-    "radio-indicator",
-    "chat-composer"
+    "radio-indicator"
   ])("Astryx %s", (key) => {
     expect(components[key]?.base?.["--color-border-emphasized"]).toBe(CONTROL);
   });

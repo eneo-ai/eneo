@@ -129,11 +129,10 @@ it("does not offer disconnect without a user connection id", async () => {
 it("explains unavailable tenant configuration without offering an action", async () => {
   items = [integration({ tenant_app_configured: false })];
   renderInApp(<AccountIntegrations />);
-  expect(
-    (await screen.findByRole("button", { name: "Inte tillgänglig" })).hasAttribute("disabled")
-  ).toBe(true);
-  expect(
-    screen.getByText("Kontakta din administratör för att aktivera denna integration")
-  ).toBeTruthy();
+  const unavailable = await screen.findByRole("button", { name: "Inte tillgänglig" });
+  expect(unavailable.getAttribute("aria-disabled")).toBe("true");
+  // The disabled button is a Tab stop: it is described by the reason shown beside it.
+  const reason = screen.getByText("Kontakta din administratör för att aktivera denna integration");
+  expect(unavailable.getAttribute("aria-describedby")).toBe(reason.id);
   expect(screen.queryByRole("button", { name: "Koppla från" })).toBeNull();
 });

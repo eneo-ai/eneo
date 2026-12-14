@@ -84,6 +84,7 @@ describe("WidgetStatusBar activation notice", () => {
     const action = screen.getByRole("button", {
       name: status === "draft" ? "Aktivera" : "Återuppta"
     });
+    expect(note.textContent).toMatch(/utan ny aktivering/);
     expect(note.id).toBeTruthy();
     expect(action.getAttribute("aria-describedby")?.split(" ")).toContain(note.id);
   });

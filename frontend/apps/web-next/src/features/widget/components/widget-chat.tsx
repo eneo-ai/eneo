@@ -1,6 +1,5 @@
 "use client";
 
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import type { WidgetClient, WidgetPublicConfig } from "@eneo/eneo-js";
 import { Maximize2, MessageSquarePlus, Minimize2, X } from "lucide-react";
@@ -28,6 +27,7 @@ import {
   retryAfterSeconds,
   widgetErrorCode
 } from "../widget-errors";
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import { cn } from "@/lib/utils";
 import { TypingIndicator } from "./typing-indicator";
 import { useWidgetConversation } from "./use-widget-conversation";
@@ -595,6 +595,7 @@ export function WidgetChat({
                         isLoading={asking}
                         showSources={config.show_sources ?? true}
                         showActivity={config.show_tool_activity ?? true}
+                        showSpecialists={config.show_specialist_answers ?? false}
                         persona={persona}
                       />
                     ))}

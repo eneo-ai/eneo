@@ -291,8 +291,9 @@ export function FolderDocuments({
 
   function changePage(next: number) {
     setPage(next);
-    // The pressed button stays focused, except "next"/"previous" at the last
-    // or first page, which becomes disabled: then focus moves to the folder.
+    // The pressed button stays focused, disabled at the last or first page too
+    // (Astryx keeps a disabled button focusable). Should it leave, focus moves
+    // to the folder.
     rescue(sectionRef.current);
   }
 

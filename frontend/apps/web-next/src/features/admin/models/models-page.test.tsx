@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { SECURITY_CLASSIFICATIONS_KEY } from "@/features/admin/security-classifications/security-classifications";
 import { expectNoAxeViolations } from "@/test/axe";
+import { bannerOf } from "@/test/banners";
 import { setViewport } from "@/test/setup-dom";
 import { CAPABILITIES_KEY, PROVIDERS_KEY } from "./model-providers";
 import { MODELS_KEY, type ModelsPresentation } from "./models";
@@ -236,12 +237,9 @@ describe("ModelsPage", () => {
 
   it("warns once about the missing key and the deprecated model that is still active", () => {
     renderPage();
-    const banner = screen
-      .getByText("Några modeller behöver åtgärdas")
-      .closest(".astryx-banner-frame");
-    expect(banner).toBeTruthy();
-    expect(banner?.textContent).toContain("En utfasad modell är fortfarande aktiv");
-    expect(banner?.textContent).toContain("Claude 3.7 Sonnet");
+    const banner = bannerOf(screen.getByText("Några modeller behöver åtgärdas"));
+    expect(banner.textContent).toContain("En utfasad modell är fortfarande aktiv");
+    expect(banner.textContent).toContain("Claude 3.7 Sonnet");
     // The provider in its card's words (OpenAI has no models, so no link).
     const row = within(banner as HTMLElement).getByRole("listitem");
     expect(row.textContent).toBe("OpenAINyckel saknas");

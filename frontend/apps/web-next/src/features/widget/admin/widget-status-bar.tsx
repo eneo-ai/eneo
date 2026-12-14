@@ -1,10 +1,10 @@
 "use client";
 
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { toastApiError } from "@/lib/api/toast";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
@@ -125,7 +125,7 @@ export function WidgetStatusBar({
           : null;
   const externalToolsNote =
     isAdmin && blockers.length === 0 && (widget.status === "draft" || widget.status === "paused")
-      ? t("widget_admin_external_tools_note")
+      ? `${t("widget_admin_visitor_access_specialists")} ${t("widget_admin_external_tools_note")}`
       : null;
   const externalToolsNoteId = `${ids}-external-tools-note`;
   const activateLabel =

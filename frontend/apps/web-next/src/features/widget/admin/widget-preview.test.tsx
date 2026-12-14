@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
 import type { Widget } from "./autosave";
@@ -59,7 +59,9 @@ describe("WidgetPreview", () => {
         "En pausad widget förhandsgranskas inte: pausen stänger alla vägar in till chattsidan. Återuppta widgeten för att förhandsgranska den."
       )
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Ladda om" }).hasAttribute("disabled")).toBe(true);
+    const reload = screen.getByRole("button", { name: "Ladda om" });
+    expect(reload.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(reload);
     expect(api.POST).not.toHaveBeenCalled();
     expect(document.querySelector("iframe")).toBeNull();
   });

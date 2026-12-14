@@ -8,6 +8,7 @@ export type LeaveConfirmationHandle = { confirm(action: () => void): void };
 /** Shares the unsaved-edit decision across manual-save editors. */
 export function LeaveConfirmation({
   active,
+  pathnameOnly,
   ref,
   onLeave,
   onStay,
@@ -16,6 +17,8 @@ export function LeaveConfirmation({
   confirmLabel
 }: {
   active: boolean;
+  /** Query changes switch views of the same mounted draft. */
+  pathnameOnly?: boolean;
   ref?: Ref<LeaveConfirmationHandle>;
   onLeave?: () => void;
   /** The user chose to stay: an editor whose control behind the dialog is gone can place focus. */
@@ -25,7 +28,7 @@ export function LeaveConfirmation({
   confirmLabel?: string;
 }) {
   const t = useTranslations();
-  const { blocked, leave, stay } = useLeaveConfirmation(active, onLeave);
+  const { blocked, leave, stay } = useLeaveConfirmation(active, onLeave, pathnameOnly);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   useImperativeHandle(ref, () => ({
     confirm(action) {

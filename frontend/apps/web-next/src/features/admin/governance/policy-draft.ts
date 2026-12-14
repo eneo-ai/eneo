@@ -9,6 +9,7 @@
  */
 import type { GovernancePolicy, GovernancePolicyUpdate } from "./governance";
 import { CAPABILITIES, type Capability } from "@/features/capabilities/capabilities";
+import { orderedReasoningEfforts } from "@/features/chat/reasoning-effort";
 import { disabledToolIdsForSelectedServers } from "./mcp-policy";
 import { bindingsFromSummaries, type Binding } from "@/features/skills/skill-bindings";
 
@@ -316,7 +317,9 @@ export function reasoningOptions(
     if (!capability?.supported || capability.control !== "select") continue;
     for (const option of capability.options ?? []) options.add(option);
   }
-  return [...options];
+  // Least to most effort: met in the models' order, "none" of a second model came after
+  // "high" of the first.
+  return orderedReasoningEfforts(options);
 }
 
 export function reasoningDirty(state: EditableState, policy: GovernancePolicy): boolean {

@@ -26,12 +26,14 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { PHONE_QUERY } from "@/lib/hooks/use-media-match";
 import { ProviderLogo } from "@/components/ai-elements/provider-logo";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
+import { CARD_HEADING_FILL, CARD_HEADING_TINT } from "@/components/composites/settings-rows";
 import { StatusLabel } from "@/components/composites/status-label";
 import type { SecurityClassification } from "@/features/admin/security-classifications/security-classifications";
 import { useRemovalMutation } from "@/features/spaces/removal";
 import { browserApi } from "@/lib/api/browser";
 import { modelDisplayName } from "@/lib/models/model-display-name";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import { DeleteBlockedDialog } from "./delete-blocked-dialog";
 import { deleteProvider, PROVIDERS_KEY } from "./model-providers";
 import { ModelDialogs, type ModelSelection } from "./model-dialogs";
@@ -228,8 +230,18 @@ export function ProviderCard({
       // scrolls sideways at 320 px (WCAG 1.4.10).
       className="bg-ax-card border-ax-border rounded-ax-container shadow-ax-low focus-visible:outline-ring relative overflow-hidden border focus-visible:outline-2 focus-visible:outline-offset-2"
     >
-      <div className="border-ax-border flex flex-wrap items-center gap-x-3 gap-y-2 border-b py-3 ps-4 pe-2.5">
-        <span className="bg-ax-muted rounded-ax-inner flex size-8 shrink-0 items-center justify-center">
+      <div
+        className={cn(
+          "border-ax-border flex flex-wrap items-center gap-x-3 gap-y-2 border-b py-3 ps-4 pe-2.5",
+          CARD_HEADING_TINT
+        )}
+      >
+        <span
+          className={cn(
+            "bg-ax-muted rounded-ax-inner flex size-8 shrink-0 items-center justify-center",
+            CARD_HEADING_FILL
+          )}
+        >
           <ProviderLogo provider={section.providerType} className="size-5" />
         </span>
         <div className="flex min-w-0 flex-col">

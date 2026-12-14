@@ -49,11 +49,11 @@ class CollectionCRUDService:
         return space_after.get_collection(collection_id=grp.id)
 
     async def get_collection(self, collection_id: "UUID") -> Collection:
-        space = await self.space_service.get_space_by_collection(collection_id)
-        actor = self.actor_manager.get_space_actor_from_space(space=space)
+        collection = await self.space_service.repo.get_collection_detail(collection_id)
+        actor = await self.space_service.get_actor_for_read(collection.space_id)
         if not actor.can_read_collections():
             raise UnauthorizedException()
-        return space.get_collection(collection_id=collection_id)
+        return collection
 
     async def update_collection(
         self,

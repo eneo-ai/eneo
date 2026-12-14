@@ -183,6 +183,8 @@ it("copies the visible correlation reference from a failed login", async () => {
   fireEvent.click(await screen.findByRole("button", { name: messages.copy_correlation_id }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("reference-123"));
   expect(screen.getByText("reference-123")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: messages.copied })).toBeTruthy();
+  await expectNoAxeViolations();
 });
 
 it("uses a document link for global SSO, without an app-router preload or interception", async () => {

@@ -201,10 +201,12 @@ for (const { title, reduced, touch } of [
 }
 
 /*
- * A disclosure (Astryx Collapsible, with the page panel's handle) opens and closes over the same
- * spring: what follows it glides from its old place on a `translate` and the content clips open
- * or shut. With reduce motion that is an opacity fade on touch and nothing with a mouse. Astryx
- * animates only what is in view, so the trigger is scrolled to the middle of the screen first.
+ * A disclosure (Astryx Collapsible, with the page panel's handle) opens and closes on one
+ * curve: what follows it glides from its old place on a `translate`, and the content fades
+ * while its children slide on the same `translate` under a clip that stays still (a moving
+ * clip ran on its own clock in iOS Safari). With reduce motion that is an opacity fade on touch
+ * and nothing with a mouse. Astryx animates only what is in view, so the trigger is scrolled
+ * to the middle of the screen first.
  */
 let templateEditor: Promise<string> | undefined;
 
@@ -243,7 +245,7 @@ const templateChoiceEditor = (page: Page) =>
   })());
 
 for (const { title, reduced, touch } of [
-  { title: "a disclosure glides what follows and clips its content", reduced: false, touch: false },
+  { title: "a disclosure glides what follows and fades its content", reduced: false, touch: false },
   { title: "a disclosure at most fades with reduced motion on touch", reduced: true, touch: true },
   { title: "a disclosure is instant with reduced motion and a mouse", reduced: true, touch: false }
 ]) {
@@ -287,10 +289,10 @@ for (const { title, reduced, touch } of [
       if (!reduced) {
         const glide = scripted(runs).map((run) => [...run.props].sort().join());
         expect(glide, `${what}: what follows glides`).toContain("translate");
-        expect(glide, `${what}: the content clips`).toContain("clipPath,opacity");
-        // Nothing animates a size.
+        expect(glide, `${what}: the content fades`).toContain("opacity");
+        // Nothing animates a size, and no clip moves.
         expect(
-          glide.filter((props) => props !== "translate" && props !== "clipPath,opacity"),
+          glide.filter((props) => props !== "translate" && props !== "opacity"),
           what
         ).toEqual([]);
       } else if (touch) {
