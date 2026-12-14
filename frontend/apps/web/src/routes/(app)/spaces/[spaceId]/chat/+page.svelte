@@ -176,6 +176,11 @@
 
         <Page.Main>
           <Page.Tab id="chat">
+            {#if chat.currentConversation.test_draft_specialists}
+              <p role="status" class="bg-label-dimmer px-4 py-2 text-sm">
+                {m.specialists_test_notice()}
+              </p>
+            {/if}
             <ConversationView
               onNewConversation={startNewConversation}
               children={chat.partner.type === "default-assistant"

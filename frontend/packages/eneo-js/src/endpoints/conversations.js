@@ -212,6 +212,7 @@ export function initConversations(client) {
      * @param {{id: string} | Conversation} [params.conversation]  Id of a conversation to continue
      * @param {string} params.question Question to ask
      * @param {{id: string}[] | undefined} params.files Files to pass on
+     * @param {boolean} [params.testDraftSpecialists] Start a separate editor test conversation with draft specialists.
      * @param {boolean} [params.requireToolApproval] Should tool calls require user approval before execution? Defaults to false
      * @param {("web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute")[]} [params.disabledCapabilities] Capability purposes disabled for this request
      * @param {string[]} [params.disabledMcpServerIds] MCP server ids the user switched off for this message
@@ -237,6 +238,7 @@ export function initConversations(client) {
       files,
       tools,
       requireToolApproval,
+      testDraftSpecialists,
       disabledMcpServerIds,
       disabledCapabilities,
       abortController,
@@ -278,6 +280,7 @@ export function initConversations(client) {
               tools,
               stream: true,
               require_tool_approval: requireToolApproval,
+              test_draft_specialists: testDraftSpecialists,
               disabled_capabilities: disabledCapabilities,
               // Spread (not a direct property) so it doesn't trip excess-property
               // checks until schema.d.ts is regenerated via `bun run update`.
