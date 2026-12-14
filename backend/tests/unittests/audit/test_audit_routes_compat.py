@@ -74,10 +74,32 @@ def test_export_status_keeps_the_authenticated_download_url(
     )
     monkeypatch.setattr(ExportJobManager, "get_job", AsyncMock(return_value=job))
     admin = SimpleNamespace(id=uuid4(), tenant_id=tenant_id)
-    client = _client(SimpleNamespace(user=lambda: admin, redis_client=lambda: None))
+    session = {
+        "user_id": str(admin.id),
+        "tenant_id": str(tenant_id),
+        "category": "incident",
+        "description": "Reviewing a reported incident.",
+        "created_at": "2026-12-14T08:00:00+00:00",
+    }
+    sessions = SimpleNamespace(
+        validate_session=AsyncMock(return_value=session),
+        extend_session=AsyncMock(),
+        get_session=AsyncMock(return_value=session),
+    )
+    audit = SimpleNamespace(log=AsyncMock())
+    client = _client(
+        SimpleNamespace(
+            user=lambda: admin,
+            redis_client=lambda: None,
+            audit_session_service=lambda: sessions,
+            audit_service=lambda: audit,
+        )
+    )
     base = f"/api/v1/audit/logs/export/{job_id}"
 
-    body = client.get(f"{base}/status").json()
+    body = client.get(
+        f"{base}/status", cookies={"audit_session_id": "session-1"}
+    ).json()
 
     # What develop answered: the credential-authenticated route, usable while
     # the export exists.
@@ -89,4 +111,23 @@ def test_export_status_keeps_the_authenticated_download_url(
     assert payload["job_id"] == str(job_id)
     assert payload["tenant_id"] == str(tenant_id)
     assert payload["expires_at"] - payload["issued_at"] == 60
+    assert payload["access_session_id"] == "session-1"
+    assert payload["actor_id"] == str(admin.id)
+
+    # The link itself needs no cookie, and the download is recorded for the
+    # administrator it was issued to, with the session's reason.
+    client.cookies.clear()
     assert client.get(body["signed_download_url"]).content == content
+    sessions.get_session.assert_awaited_once_with("session-1")
+    recorded = audit.log.await_args.kwargs
+    assert recorded["actor_id"] == admin.id
+    assert recorded["entity_id"] == job_id
+    assert recorded["metadata"]["download"] == "signed_link"
+    assert recorded["metadata"]["access_justification"]["category"] == "incident"
+
+    # Once the session has ended the link is dead, within its own lifetime.
+    sessions.get_session.return_value = None
+    ended = client.get(body["signed_download_url"])
+    assert ended.status_code == 401
+    assert ended.headers["X-Error-Code"] == "AUDIT_SESSION_EXPIRED"
+    assert audit.log.await_count == 1
