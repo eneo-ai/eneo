@@ -26,6 +26,7 @@ from eneo.flows.domain.schema_engine import (
     build_schema_validator,
     check_metaschema,
     dialect_of,
+    enumerated_objects,
     evaluate_contract,
 )
 from eneo.flows.domain.strict_schema_limits import (
@@ -941,25 +942,26 @@ def _have_distinct_required_tags(branches: list[Mapping[str, object]]) -> bool:
     return any(len(values) == len(branches) for values in tags.values())
 
 
-def _enum_allows_object(schema: Mapping[str, object]) -> bool:
-    values = schema["enum"]
-    if not isinstance(values, list):
-        return False
-    # Each candidate already belongs to the enum. Check only its siblings
-    # while keeping references rooted in the original contract.
-    siblings = {key: value for key, value in schema.items() if key != "enum"}
-    try:
-        validator = build_schema_validator(schema).evolve(schema=siblings)
-        return any(
-            isinstance(value, dict) and next(validator.iter_errors(value), None) is None
-            for value in cast(list[object], values)
-        )
-    except CONTRACT_FAILURES:
-        return False
+def _root_alternatives(schema: Mapping[str, object]) -> Iterator[Mapping[str, object]]:
+    """Only alternatives for the whole result, excluding properties and items."""
+    yield schema
+    for keyword in ("anyOf", "oneOf"):
+        branches = schema.get(keyword)
+        if isinstance(branches, list):
+            for branch in cast(list[object], branches):
+                if isinstance(branch, dict):
+                    yield from _root_alternatives(cast(dict[str, object], branch))
 
 
-def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
-    """Recognize explicit choices without inferring the result of a composed schema."""
+def _has_object_enum(schema: Mapping[str, object]) -> bool:
+    values = schema.get("enum")
+    return isinstance(values, list) and any(
+        isinstance(value, dict) for value in cast(list[object], values)
+    )
+
+
+def declared_object_alternative(schema: dict[str, object]) -> bool | None:
+    """Return None only when an enumerated object needs a separate contract check."""
     constraints = {"$ref", "$dynamicRef", "not", "if", "allOf", "const"}
     if constraints.intersection(schema):
         return False
@@ -967,9 +969,9 @@ def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
     unions = {"oneOf", "anyOf"}.intersection(schema)
     if "enum" in schema:
         return (
-            not unions
-            and {"object", "array"} <= declared
-            and _enum_allows_object(schema)
+            None
+            if {"object", "array"} <= declared and _has_object_enum(schema)
+            else False
         )
     if not unions:
         return "object" in declared
@@ -979,8 +981,30 @@ def schema_declares_object_alternative(schema: Mapping[str, object]) -> bool:
     alternatives = schema[unions.pop()]
     if not isinstance(alternatives, list):
         return False
+    if _explicit_object_branch(schema, cast(list[object], alternatives), constraints):
+        return True
+    try:
+        for branch in _root_alternatives(schema):
+            if _has_object_enum(branch):
+                return None
+            if {"$ref", "$dynamicRef"}.intersection(branch):
+                # A reference may reach a definition. Only use a child if
+                # there is an object candidate somewhere in this contract.
+                return (
+                    None
+                    if next(enumerated_objects(schema), None) is not None
+                    else False
+                )
+    except CONTRACT_FAILURES:
+        return False
+    return False
+
+
+def _explicit_object_branch(
+    schema: Mapping[str, object], alternatives: list[object], constraints: set[str]
+) -> bool:
     objects: list[Mapping[str, object]] = []
-    for item in cast(list[object], alternatives):
+    for item in alternatives:
         if not isinstance(item, dict):
             return False
         branch = cast(dict[str, object], item)

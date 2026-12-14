@@ -81,7 +81,7 @@ from eneo.flows.flow_run_provenance import (
     merge_resolved_input_edges,
 )
 from eneo.flows.output_processing import (
-    schema_declares_object_alternative,
+    declared_object_alternative,
     schema_yields_top_level_object,
 )
 from eneo.flows.runtime.execution_heartbeat import (
@@ -125,6 +125,10 @@ from eneo.flows.runtime.step_input_validation import (
 )
 from eneo.flows.runtime.step_result_builder import build_step_input_payload
 from eneo.flows.runtime.structured_output_budget import ensure_structured_output_allowed
+from eneo.flows.runtime.tool_argument_check import (
+    OBJECT_ALTERNATIVE_TIMEOUT_SECONDS,
+    check_object_alternative,
+)
 from eneo.flows.variable_resolver import (
     FlowVariableContext,
     FlowVariableInterpolation,
@@ -478,7 +482,39 @@ class JsonResponseFormatPlan:
         return self.response_format is not None
 
 
-def resolve_json_response_format_plan(
+async def _supports_saved_object_format(
+    schema: dict[str, object], state: RunExecutionState
+) -> bool:
+    declared = declared_object_alternative(schema)
+    if declared is not None:
+        return declared
+    try:
+        # Keep the actual serialized number representation (draft 4 distinguishes
+        # 1.0 from 1) and never retain the document past the check.
+        digest = hashlib.sha256(json.dumps(schema, allow_nan=False).encode()).digest()
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+    async with state.object_format_lock:
+        if digest in state.object_format_proofs:
+            return state.object_format_proofs[digest]
+        # All optional probes together cost at most one timeout per run.
+        remaining = OBJECT_ALTERNATIVE_TIMEOUT_SECONDS - state.object_format_seconds
+        if remaining <= 0:
+            return False
+        start = time.monotonic()
+        try:
+            async with asyncio.timeout(remaining):
+                allowed = await check_object_alternative(schema)
+        except TimeoutError:
+            allowed = False
+        finally:
+            state.object_format_seconds += time.monotonic() - start
+        state.object_format_proofs[digest] = allowed
+        return allowed
+
+
+async def resolve_json_response_format_plan(
     *,
     step: RuntimeStep,
     assistant: RuntimeAssistantProtocol,
@@ -527,7 +563,7 @@ def resolve_json_response_format_plan(
             or schema_yields_top_level_object(step.output_contract)
             or (
                 stored_mode == "json_object"
-                and schema_declares_object_alternative(step.output_contract)
+                and await _supports_saved_object_format(step.output_contract, state)
             )
         ):
             response_format = {"type": "json_object"}
@@ -1485,7 +1521,7 @@ def effective_completion_prompt(
     return prompt_override
 
 
-def build_prepared_completion_call(
+async def build_prepared_completion_call(
     *,
     step: RuntimeStep,
     state: RunExecutionState,
@@ -1505,7 +1541,7 @@ def build_prepared_completion_call(
             completion_model_id=completion_model.id,
         )
     preferred_kwargs = original_kwargs
-    response_format_plan = resolve_json_response_format_plan(
+    response_format_plan = await resolve_json_response_format_plan(
         step=step,
         assistant=prepared.assistant,
         state=state,
@@ -1646,7 +1682,7 @@ async def preview_step_execution_context(
             "external MCP tools; remove them from the published Flow assistant.",
             code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED.value,
         )
-    completion_call = prepared.completion_call or build_prepared_completion_call(
+    completion_call = prepared.completion_call or await build_prepared_completion_call(
         step=step,
         state=state,
         prepared=prepared,
@@ -1752,7 +1788,7 @@ async def _complete_step_execution(
 ) -> StepExecutionOutput:
     diagnostics = list(prepared.diagnostics)
     citation_mode = citation_mode_for_step(step)
-    completion_call = prepared.completion_call or build_prepared_completion_call(
+    completion_call = prepared.completion_call or await build_prepared_completion_call(
         step=step,
         state=state,
         prepared=prepared,

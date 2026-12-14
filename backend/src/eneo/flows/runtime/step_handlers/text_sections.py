@@ -294,7 +294,7 @@ async def prepare_text_processing_call(
         llm_files=None,
         completion_call=None,
     )
-    prepared.completion_call = build_prepared_completion_call(
+    prepared.completion_call = await build_prepared_completion_call(
         step=step,
         state=state,
         prepared=prepared,

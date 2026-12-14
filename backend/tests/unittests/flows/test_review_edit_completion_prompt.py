@@ -115,7 +115,8 @@ def _state(*, reviewed_step: RuntimeStep) -> RunExecutionState:
     )
 
 
-def test_native_schema_call_strips_the_schema_and_keeps_the_review_references(
+@pytest.mark.asyncio
+async def test_native_schema_call_strips_the_schema_and_keeps_the_review_references(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(
@@ -131,7 +132,7 @@ def test_native_schema_call_strips_the_schema_and_keeps_the_review_references(
     prepared = _prepared(reviewed_step=reviewed_step)
     schema_text = json.dumps(_CONTRACT, sort_keys=True)
 
-    call = build_prepared_completion_call(
+    call = await build_prepared_completion_call(
         step=consumer, state=_state(reviewed_step=reviewed_step), prepared=prepared
     )
 
@@ -147,13 +148,16 @@ def test_native_schema_call_strips_the_schema_and_keeps_the_review_references(
     assert "Avslag" not in call.capability_fallback_prompt
 
 
-def test_a_call_without_reviewed_input_is_unchanged():
+@pytest.mark.asyncio
+async def test_a_call_without_reviewed_input_is_unchanged():
     reviewed_step = _step(step_order=1, output_type="json")
     consumer = _step(step_order=2, output_type="text")
     prepared = _prepared(reviewed_step=reviewed_step)
     state = _state(reviewed_step=reviewed_step)
     state.reviewed_results = {}
 
-    call = build_prepared_completion_call(step=consumer, state=state, prepared=prepared)
+    call = await build_prepared_completion_call(
+        step=consumer, state=state, prepared=prepared
+    )
 
     assert call.effective_prompt == prepared.effective_prompt

@@ -107,7 +107,7 @@ def proposal_output(structured) -> StepExecutionOutput:
 def harness(monkeypatch):
     calls: dict[str, object] = {}
 
-    def fake_call(*, step, state, prepared):
+    async def fake_call(*, step, state, prepared):
         calls["question"] = prepared.step_input.text
         calls["prompt"] = prepared.effective_prompt
         return PreparedCompletionCall(

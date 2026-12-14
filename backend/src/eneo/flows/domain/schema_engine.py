@@ -21,9 +21,9 @@ import jsonschema.validators
 from jsonschema.exceptions import UnknownType
 from jsonschema.protocols import Validator
 from jsonschema.validators import validator_for
-from referencing import Registry
+from referencing import Registry, Resource
 from referencing.exceptions import NoSuchResource, Unresolvable
-from referencing.jsonschema import Schema
+from referencing.jsonschema import DRAFT202012, Schema
 
 
 def _refuse_schema_retrieval(uri: str) -> NoReturn:
@@ -320,6 +320,84 @@ def evaluate_contract(data: object, schema: Schema) -> ContractFinding:
     except CONTRACT_FAILURES:
         return ContractNotEvaluable()
     return None
+
+
+def _enum_key(value: object) -> object:
+    """JSON Schema equality ignores key order and equates 1 with 1.0, but not True."""
+    if isinstance(value, dict):
+        return frozenset(
+            (key, _enum_key(item))
+            for key, item in cast(dict[str, object], value).items()
+        )
+    if isinstance(value, list):
+        return tuple(_enum_key(item) for item in cast(list[object], value))
+    if isinstance(value, bool):
+        return (bool, value)
+    return value
+
+
+def _enum_probe(
+    schema: Mapping[str, object], value: dict[str, object], memberships: set[int]
+) -> dict[str, object]:
+    """Substitute one equivalent membership test for this object in each root enum."""
+    probe = dict(schema)
+    if isinstance(schema.get("enum"), list):
+        probe["enum"] = [value if id(schema) in memberships else None]
+    for keyword in ("anyOf", "oneOf"):
+        branches = schema.get(keyword)
+        if isinstance(branches, list):
+            probe[keyword] = [
+                _enum_probe(cast(dict[str, object], branch), value, memberships)
+                if isinstance(branch, dict)
+                else branch
+                for branch in cast(list[object], branches)
+            ]
+    return probe
+
+
+def enumerated_objects(schema: Schema) -> Iterator[tuple[int, dict[str, object]]]:
+    """Object literals paired with their declaring node, including definitions."""
+    pending: list[Resource[Schema]] = [
+        Resource.from_contents(schema, default_specification=DRAFT202012)
+    ]
+    while pending:
+        resource = pending.pop()
+        node = resource.contents
+        if not isinstance(node, dict):
+            continue
+        values = node.get("enum")
+        if isinstance(values, list):
+            for value in cast(list[object], values):
+                if isinstance(value, dict):
+                    yield id(node), cast(dict[str, object], value)
+        pending.extend(resource.subresources())
+
+
+def enum_allows_object(schema: dict[str, object]) -> bool:
+    """Check object literals against the whole contract, including local references."""
+    # A full enum scan for every candidate in overlapping branches is quadratic.
+    # Index membership once, but retain each actual value. Draft 4 accepts 1
+    # and rejects 1.0 as an integer even though enum membership equates them.
+    memberships_by_key: dict[object, set[int]] = {}
+    candidates: list[tuple[dict[str, object], set[int]]] = []
+    try:
+        for branch_id, candidate in enumerated_objects(schema):
+            memberships = memberships_by_key.setdefault(_enum_key(candidate), set())
+            memberships.add(branch_id)
+            candidates.append((candidate, memberships))
+        if not candidates:
+            return False
+        validator = build_schema_validator(schema)
+        for candidate, memberships in candidates:
+            probe = validator.evolve(schema=_enum_probe(schema, candidate, memberships))
+            if next(probe.iter_errors(candidate), None) is None:
+                # The projection is only an accelerator. Always confirm against
+                # the untouched contract, in particular for references into it.
+                if evaluate_contract(candidate, schema) is None:
+                    return True
+    except CONTRACT_FAILURES:
+        return False
+    return False
 
 
 def property_schema(schema: Mapping[str, object], name: str) -> Schema | None:
