@@ -40,3 +40,22 @@ export function useJustCreated(kind: CreatedResourceKind, id: string): boolean {
   useEffect(() => () => clearJustCreated(kind, id), [kind, id]);
   return created;
 }
+
+// Personal chat opens the library once, filtered by the name the server saved.
+// The name stays out of URLs and browser history, including on shared links.
+type CreatedChatSkill = { spaceId: string; sessionId: string | null; name: string };
+let chatSkill: CreatedChatSkill | null = null;
+
+export function markCreatedChatSkill(skill: CreatedChatSkill) {
+  chatSkill = skill;
+}
+
+export function useCreatedChatSkill(spaceId: string, sessionId: string | null) {
+  const [created] = useState(() =>
+    chatSkill?.spaceId === spaceId && chatSkill.sessionId === sessionId ? chatSkill : null
+  );
+  useEffect(() => {
+    if (created === chatSkill) chatSkill = null;
+  }, [created]);
+  return created?.name ?? "";
+}

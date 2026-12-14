@@ -8,9 +8,8 @@ import {
   removeBinding,
   reviseBinding
 } from "./skill-bindings";
-import type { SkillCandidate } from "./skill-binding-catalog";
 
-const local = { id: "skill", current_revision_id: "r2", source: "space" } as SkillCandidate;
+const local = { id: "skill", revisionId: "r2" };
 
 describe("Skill binding draft", () => {
   it("keeps the saved version, order, and activation mode when loading", () => {

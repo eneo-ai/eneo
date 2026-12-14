@@ -380,6 +380,7 @@ export class ChatService {
     eneo: Eneo;
     chatPartner: ChatPartner;
     initialConversation?: Conversation | null;
+    testDraftSpecialists?: boolean;
     initialHistory?: Paginated<ConversationSparse>;
     missingConversation?: boolean;
   }) {
@@ -393,7 +394,10 @@ export class ChatService {
       this.totalConversations = data.initialHistory?.total_count ?? 0;
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
 
-      this.currentConversation = data.initialConversation ?? emptyConversation();
+      this.currentConversation = data.initialConversation ?? {
+        ...emptyConversation(),
+        test_draft_specialists: data.testDraftSpecialists ?? false
+      };
       this.missingConversation = data.missingConversation ?? false;
       if (data.initialConversation) {
         this.#seedLockedFromHistory();
@@ -420,6 +424,18 @@ export class ChatService {
   whenLeavable(leave: () => void) {
     if (this.leaveGuard) this.leaveGuard(leave);
     else leave();
+  }
+
+  get hasDelegatedTools() {
+    const partner = this.partner;
+    return (
+      partner?.type !== "group-chat" &&
+      !!partner?.specialists?.some(
+        (link) =>
+          !link.is_help_assistant &&
+          (link.available_in_chat || this.currentConversation.test_draft_specialists)
+      )
+    );
   }
 
   newConversation() {
@@ -897,7 +913,10 @@ export class ChatService {
           files: files.map((fileRef) => ({ id: fileRef.id })),
           tools,
           abortController,
-          requireToolApproval,
+          requireToolApproval: this.#chatPartner.type !== "group-chat" && requireToolApproval,
+          testDraftSpecialists: this.currentConversation.id
+            ? undefined
+            : this.currentConversation.test_draft_specialists,
           disabledMcpServerIds: disabledMcpServerIds?.filter((id) => !id.startsWith("capability:")),
           disabledCapabilities: disabledMcpServerIds
             ?.filter((id) => id.startsWith("capability:"))
@@ -1435,6 +1454,11 @@ function partnerRuntimeSignature(partner: ChatPartner | undefined) {
       type: partner.type,
       name: partner.name,
       completion_model_id: partner.completion_model?.id ?? null,
+      specialists: partner.specialists?.map(({ id, available_in_chat, is_help_assistant }) => [
+        id,
+        available_in_chat,
+        is_help_assistant
+      ]),
       models_enforced: effectiveConfig?.models_enforced ?? false,
       default_model_id: effectiveConfig?.default_model?.id ?? null,
       locked_model_id: effectiveConfig?.locked_model?.id ?? null,

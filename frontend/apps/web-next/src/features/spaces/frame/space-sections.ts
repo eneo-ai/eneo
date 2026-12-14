@@ -95,14 +95,28 @@ function isEditorRoute(first: string | undefined, rest: readonly string[]): bool
  * (`useSpaceSegments()`). The chat and the editors render full-bleed
  * with headers of their own; every other route gets the space header and tabs.
  */
-export function spaceRoute(segments: readonly string[]): SpaceRoute {
+export function spaceRoute(segments: readonly string[], organization = false): SpaceRoute {
   const [first, ...rest] = segments;
   if (first === "chat") return { kind: "chat" };
+  if (organization && first === "skills" && rest.length === 1 && rest[0] !== "new")
+    return { kind: "editor" };
   if (isEditorRoute(first, rest)) return { kind: "editor" };
   // Group chats are edited from the assistants tab.
   if (first === "group-chats") return { kind: "page", section: "assistants", isSectionRoot: false };
   if (!isSectionId(first)) return { kind: "page", section: null, isSectionRoot: false };
   return { kind: "page", section: first, isSectionRoot: rest.length === 0 };
+}
+
+/** The creation form and its phone page bar return to the same personal conversation. */
+export function skillCreationChatHref(
+  space: Pick<Space, "personal">,
+  routeId: SpaceRouteId,
+  search: Pick<URLSearchParams, "get">
+): string | null {
+  if (!space.personal || search.get("from") !== "chat") return null;
+  const sessionId = search.get("session_id");
+  const chat = `/spaces/${routeId}/chat`;
+  return sessionId ? `${chat}?${new URLSearchParams({ session_id: sessionId })}` : chat;
 }
 
 /** A row of the space's sidebar: a section, or the personal space's chat. */
