@@ -832,7 +832,7 @@ def _changing_chat(
     saved_step.model_dump.side_effect = lambda *, mode, include: (
         {"user_description": "Steg 2"} if "user_description" in include else {}
     )
-    read = MagicMock(id=_DRAFT_IDS[1], assistant_id=_DRAFT_IDS[3])
+    read = MagicMock(id=_DRAFT_IDS[1], assistant_id=_DRAFT_IDS[3], step_order=2)
     read.model_dump.return_value = {}
     monkeypatch.setattr(
         flow_authoring_operations,
@@ -2009,6 +2009,25 @@ async def test_a_misplaced_assistant_change_explains_how_to_retry_the_whole_edit
     save.assert_not_awaited()
 
 
+@pytest.mark.parametrize("tool", ["update_step", "update_steps"])
+async def test_review_on_a_saved_step_points_to_the_policy_without_saving(
+    monkeypatch, tool
+):
+    save = _changing_chat(monkeypatch, before="Läs.", after="Läs.")
+    edit = {
+        "step_id": str(_DRAFT_IDS[1]),
+        "changes": {"review": {"mode": "private-value"}},
+    }
+    arguments = edit if tool == "update_step" else {"edits": [edit]}
+
+    refused, text = await _through_the_server(tool, expected_revision=4, **arguments)
+
+    assert refused, text
+    assert "Step 2" in text and "changes.review_policy" in text
+    assert "private-value" not in text
+    save.assert_not_awaited()
+
+
 async def test_update_step_refuses_an_argument_it_does_not_have_unsaved(monkeypatch):
     save = _changing_chat(monkeypatch, before="Sammanfatta.", after="Sammanfatta.")
 
@@ -2573,6 +2592,39 @@ async def test_invalid_sketch_is_refused_without_echoing_arguments(monkeypatch, 
     assert result.isError
     assert "private-value" not in result.content[0].text
     assert not result.structuredContent
+
+
+async def test_long_sketch_labels_report_each_position_and_limit_without_values(
+    monkeypatch,
+):
+    _reading_chat(monkeypatch)
+
+    refused, text = await _through_the_server(
+        "sketch_flow",
+        steps=[
+            {"name": "Å" * 65, "sources": [0], "purpose": "Läs mejlet."},
+            {"name": "Granska", "sources": [1], "purpose": "Ö" * 121},
+        ],
+    )
+
+    assert refused, text
+    message = json.loads(text)["message"]
+    assert "Step 1, name" in message and "64" in message
+    assert "Step 2, purpose" in message and "120" in message
+    assert "Å" not in message and "Ö" not in message
+
+
+async def test_long_label_does_not_hide_other_sketch_errors(monkeypatch):
+    _reading_chat(monkeypatch)
+    refused, text = await _through_the_server(
+        "sketch_flow",
+        steps=[{"name": "Läs", "sources": "private-value", "purpose": "Ö" * 121}],
+    )
+
+    assert refused, text
+    message = json.loads(text)["message"]
+    assert "Step 1, purpose" in message and "sources (integer list)" in message
+    assert "private-value" not in text
 
 
 async def test_a_turn_in_ask_mode_gets_no_tool_that_changes_the_flow():
@@ -3719,6 +3771,7 @@ def _configured_flows(examples):
         _step(
             1,
             input_type="document",
+            review_policy=examples["editable_review"],
             input_config={
                 "runtime_input": examples["runtime_input"],
                 "long_material": examples["long_material"],
@@ -3819,6 +3872,7 @@ def test_an_example_shown_as_a_value_of_add_step_is_a_value_it_takes():
         {
             "instruction": "Läs.",
             "upload": examples["runtime_input"],
+            "review": examples["editable_review"],
             "long_material": examples["long_material"],
         }
     )
