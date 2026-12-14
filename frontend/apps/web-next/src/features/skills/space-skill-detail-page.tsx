@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { BackLink } from "@/components/composites/back-link";
 import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Switch } from "@/components/ui/switch";
 import { blockingError, ListError, RefreshError } from "@/components/composites/query-state";
 import { useSettingSwitch } from "@/features/admin/use-setting-switch";
@@ -25,6 +25,8 @@ export function SpaceSkillDetailPage({ skillId }: { skillId: string }) {
   const { space, routeId, can } = useSpace();
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
+  const announce = useAnnounce();
+  const [statusSaved, setStatusSaved] = useState(false);
   const [statusError, setStatusError] = useState<unknown>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const key = skillQueryKey({ type: "space", spaceId: space.id });
@@ -55,11 +57,18 @@ export function SpaceSkillDetailPage({ skillId }: { skillId: string }) {
       queryClient.setQueryData([...key, skillId], next);
       await queryClient.invalidateQueries({ queryKey: key });
     },
-    { onSaved: () => {}, onError: (cause) => setStatusError(cause) }
+    {
+      onSaved: () => {
+        setStatusSaved(true);
+        announce(t("skills_availability_saved"));
+      },
+      onError: (cause) => setStatusError(cause)
+    }
   );
 
   function setActive(value: boolean) {
     setStatusError(null);
+    setStatusSaved(false);
     saveActive(value);
   }
 
@@ -96,37 +105,26 @@ export function SpaceSkillDetailPage({ skillId }: { skillId: string }) {
             </p>
           </div>
           {editable ? (
-            <>
-              <Alert role="note">
-                <AlertTitle>{t("skills_library_revision_notice_title")}</AlertTitle>
-                <AlertDescription>
-                  {t("skills_library_revision_notice_description")}
-                </AlertDescription>
-              </Alert>
-              <SkillForm
-                referenceCatalog={skillReferenceCatalog(
-                  { type: "space", spaceId: space.id },
-                  skillId
-                )}
-                key={value.current_revision_id}
-                mode="revision"
-                initialValue={{
-                  display_name: value.current_revision.display_name,
-                  description: value.current_revision.description,
-                  instructions: value.current_revision.instructions
-                }}
-                onDirtyChange={setDirty}
-                onSubmit={async (content) => {
-                  await unwrap(
-                    browserApi.POST("/api/v1/spaces/{space_id}/skills/{skill_id}/revisions/", {
-                      params: { path: { space_id: space.id, skill_id: skillId } },
-                      body: content
-                    })
-                  );
-                  await queryClient.invalidateQueries({ queryKey: key });
-                }}
-              />
-            </>
+            <SkillForm
+              key={value.id}
+              referenceCatalog={skillReferenceCatalog(
+                { type: "space", spaceId: space.id },
+                skillId
+              )}
+              mode="revision"
+              initialValue={value.current_revision}
+              onDirtyChange={setDirty}
+              onSubmit={async (content) => {
+                const revision = await unwrap(
+                  browserApi.POST("/api/v1/spaces/{space_id}/skills/{skill_id}/revisions/", {
+                    params: { path: { space_id: space.id, skill_id: skillId } },
+                    body: content
+                  })
+                );
+                await queryClient.invalidateQueries({ queryKey: key });
+                return revision;
+              }}
+            />
           ) : (
             <div className="space-y-3">
               <p className="text-sm">{value.current_revision.description}</p>
@@ -140,28 +138,30 @@ export function SpaceSkillDetailPage({ skillId }: { skillId: string }) {
           <div>
             <h2 className="font-semibold">{t("skills_library_status_heading")}</h2>
             <p className="text-muted-foreground mt-1 text-sm">
-              {t("skills_library_status_description")}
+              {t(
+                active ? "skills_library_active_explanation" : "skills_library_inactive_explanation"
+              )}
             </p>
           </div>
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium">{t("skills_library_availability_switch_label")}</p>
-              <p className="text-muted-foreground text-xs">
-                {t(
-                  active
-                    ? "skills_library_active_explanation"
-                    : "skills_library_inactive_explanation"
-                )}
+              <p id="skill-availability-hint" className="text-muted-foreground text-xs">
+                {t("skills_availability_immediate")}
               </p>
             </div>
             <Switch
               checked={active}
               disabled={!editable}
+              aria-describedby="skill-availability-hint"
               aria-busy={statusBusy || undefined}
               aria-label={t("skills_library_availability_switch_label")}
               onCheckedChange={setActive}
             />
           </div>
+          {statusSaved && !statusBusy && statusError == null && (
+            <p className="text-muted-foreground text-sm">{t("skills_availability_saved")}</p>
+          )}
           {statusError != null && (
             <ListError error={statusError} title={t("skills_library_status_error")} />
           )}
