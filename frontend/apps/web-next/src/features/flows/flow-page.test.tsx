@@ -2239,7 +2239,7 @@ describe("FlowPage", () => {
       expect(assistantReads()).toBe(6);
     });
 
-    it("applies the chat's change without a view transition in a hidden tab, and absorbs a skipped one", async () => {
+    it("transitions chat changes only with a visible tab and step list, and absorbs a skipped transition", async () => {
       const chat = { flow_id: "flow-1", assistant_id: "assistant-chat", session_id: "session-1" };
       state.chat = ok({ ...chat, editing: true });
       state.prompts = {};
@@ -2258,6 +2258,12 @@ describe("FlowPage", () => {
         renderPage();
         await waitFor(() => expect(assistantReads()).toBe(2));
 
+        const heading = screen.getByRole("heading", { level: 2, name: "Steg" });
+        let listVisible = true;
+        Object.defineProperty(heading, "getClientRects", {
+          value: () => (listVisible ? [new DOMRect(0, 0, 200, 24)] : [])
+        });
+
         visibility.mockReturnValue("hidden");
         state.flow = ok(
           makeFlow({
@@ -2273,9 +2279,17 @@ describe("FlowPage", () => {
         expect(start).not.toHaveBeenCalled();
 
         visibility.mockReturnValue("visible");
-        state.flow = ok(makeFlow({ draft_revision: 7, steps }));
+        listVisible = false;
+        state.flow = ok(makeFlow({ draft_revision: 7, steps: three }));
         fireEvent.click(await screen.findByRole("button", { name: "Verktyg klart" }));
-        await screen.findByRole("article", { name: "Steg 2 Skriv svar" });
+        const added = await screen.findByRole("article", { name: "Steg 3 Granska" });
+        expect(added.hasAttribute("data-highlight")).toBe(true);
+        expect(start).not.toHaveBeenCalled();
+
+        listVisible = true;
+        state.flow = ok(makeFlow({ draft_revision: 8, steps }));
+        fireEvent.click(await screen.findByRole("button", { name: "Verktyg klart" }));
+        await waitFor(() => expect(added.isConnected).toBe(false));
         expect(start).toHaveBeenCalledTimes(1);
       } finally {
         visibility.mockRestore();

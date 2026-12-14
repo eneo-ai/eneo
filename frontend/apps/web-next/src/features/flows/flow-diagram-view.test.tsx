@@ -10,13 +10,17 @@ import { makeStep } from "./flow-fixtures";
 import { flowSketch } from "./flow-sketch";
 
 // The canvas may not even contain the destination of a connection in a dense diagram.
-const fitView = vi.hoisted(() => vi.fn());
+const { fitView, zoomIn, zoomOut } = vi.hoisted(() => ({
+  fitView: vi.fn(),
+  zoomIn: vi.fn(),
+  zoomOut: vi.fn()
+}));
 vi.mock("./flow-diagram-canvas", async () => {
   const { useLayoutEffect } = await import("react");
   return {
     DiagramCanvas({ camera, start }: { camera: { current: unknown }; start?: string }) {
       useLayoutEffect(() => {
-        camera.current = { fitView };
+        camera.current = { fitView, zoomIn, zoomOut };
       }, [camera]);
       return <div data-testid="canvas" data-start={start} />;
     },
@@ -80,6 +84,17 @@ it("keeps focus on play and stop across the phone breakpoint", () => {
   act(() => setViewport("desktop"));
   expect(screen.getByRole("button", { name: t("flows_diagram_stop") })).toBe(button);
   expect(document.activeElement).toBe(button);
+});
+
+it("zooms in and out without animation", () => {
+  setViewport("desktop");
+  const t = testTranslator("sv");
+  const { diagram } = flowSketch("```flow\n1. Läs <- 0\n2. Granska <- 1\n```", t)!;
+  renderInApp(<DiagramView diagram={diagram} />);
+  fireEvent.click(screen.getByRole("button", { name: t("flows_diagram_zoom_in") }));
+  expect(zoomIn).toHaveBeenCalledExactlyOnceWith({ duration: 0 });
+  fireEvent.click(screen.getByRole("button", { name: t("flows_diagram_zoom_out") }));
+  expect(zoomOut).toHaveBeenCalledExactlyOnceWith({ duration: 0 });
 });
 
 it("keeps a chosen step framed on a rotated phone and frames playback without a pan", () => {

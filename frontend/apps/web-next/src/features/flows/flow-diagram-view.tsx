@@ -49,7 +49,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const frameRef = useRef<DiagramFrame>(undefined);
   const zoom = (action: "zoomOut" | "zoomIn") => {
     frameRef.current = "manual";
-    void camera.current?.[action]({ duration });
+    void camera.current?.[action]({ duration: 0 });
   };
   // The dialog keys this instance by content. Never re-layout for unrelated chat updates.
   const [diagram] = useState(initial);

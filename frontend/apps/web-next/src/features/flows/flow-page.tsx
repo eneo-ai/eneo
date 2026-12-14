@@ -662,7 +662,8 @@ function FlowWorkspace({
       hasChanges(changes) &&
       typeof document.startViewTransition === "function" &&
       document.visibilityState === "visible" &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      stepsHeadingRef.current?.getClientRects().length
     ) {
       const transition = document.startViewTransition(apply);
       // A transition skipped when the tab becomes hidden still runs apply.
