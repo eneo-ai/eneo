@@ -41,8 +41,7 @@ export function PolicySaveBar({
   }
 
   return (
-    // As wide as the page (governance-policy-page.tsx): Save ends where the sections do.
-    <PageSaveBar label={t("governance_unsaved_changes_aria")} className="max-w-4xl">
+    <PageSaveBar label={t("governance_unsaved_changes_aria")}>
       <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
         {saveError != null ? (
           <ListError error={saveError} title={t("governance_save_error")} compact />

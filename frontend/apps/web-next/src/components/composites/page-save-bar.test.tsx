@@ -1,36 +1,26 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { expectNoAxeViolations } from "@/test/axe";
+import { renderInApp } from "@/test/render";
 import { PageSaveBar } from "./page-save-bar";
 
 afterEach(cleanup);
 
-function show(onSubmit = vi.fn()) {
-  render(
-    <main id="main-content">
-      <form id="skill" onSubmit={onSubmit}>
+it("is a named region around the page's Save, in the form it is rendered in", async () => {
+  const { container } = renderInApp(
+    <main>
+      <form aria-label="Policy">
         <PageSaveBar label="Osparade ändringar">
-          <button type="submit" form="skill">
-            Spara
-          </button>
+          <p>Du har osparade ändringar.</p>
+          <button type="submit">Spara</button>
         </PageSaveBar>
       </form>
     </main>
   );
-  return {
-    onSubmit,
-    panel: document.getElementById("main-content")!,
-    form: document.getElementById("skill")!,
-    bar: screen.getByRole("region", { name: "Osparade ändringar" })
-  };
-}
 
-it("spans the page panel as its last child, and its Save still submits the form it left", () => {
-  const { onSubmit, panel, form, bar } = show();
-  expect(panel.lastElementChild).toBe(bar);
-  expect(form.contains(bar)).toBe(false);
-
-  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
-
-  expect(onSubmit).toHaveBeenCalledTimes(1);
+  const bar = screen.getByRole("region", { name: "Osparade ändringar" });
+  expect(within(bar).getByRole("button", { name: "Spara" })).toBeTruthy();
+  expect(screen.getByRole("form", { name: "Policy" }).contains(bar)).toBe(true);
+  await expectNoAxeViolations(container);
 });

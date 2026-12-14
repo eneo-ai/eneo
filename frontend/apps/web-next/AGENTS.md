@@ -501,12 +501,12 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
   document's prose); a form or reading page may cap itself narrower
   (`max-w-4xl`) and so starts on the same edge. Konto keeps its own frame.
 - Unsaved changes and their Save on a page: `PageSaveBar`
-  (`src/components/composites/page-save-bar.tsx`). It sticks to the bottom of
-  `main#main-content` across the panel's whole width, with its content in the
-  shared column (a page capped narrower passes its cap as `className`, so
-  Save ends where its content does); don't build a sticky footer or a
-  floating card in the page's own column. A submit button in it names its form (`form`), because the bar
-  renders outside the form.
+  (`src/components/composites/page-save-bar.tsx`), a raised Astryx `Card`
+  that floats above the bottom of `main#main-content`, as wide as the page's
+  own column, so Save ends where the page's content does. Render it last in
+  that column; don't build a sticky footer or a floating card of your own,
+  and no bar across the panel's whole width (it starts beside the side
+  navigation).
 
 ## Tables
 
