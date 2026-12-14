@@ -571,16 +571,29 @@ describe("ChatView with a question to answer", () => {
 
   it("keeps the recovered answer when a separate message also exceeds the limit", async () => {
     spies.mode = "late-context";
-    renderInApp(<Harness initialMessages={askedForRecipient} />);
+    const view = renderInApp(
+      <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
+    );
     const answer = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
     fireEvent.change(answer, { target: { value: "Eget svar till nämnden" } });
     fireEvent.keyDown(answer, { key: "Enter" });
     await rejectAfterSession();
+    view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
     spies.contextStream = null;
     ask("En annan fråga");
     await rejectAfterSession();
     expect(screen.getByDisplayValue("En annan fråga")).toBeTruthy();
-    expect(screen.getByDisplayValue("Eget svar till nämnden")).toBeTruthy();
+
+    // Retrying the card from the keyboard must not inherit the separate message's mode.
+    spies.mode = "answer";
+    fireEvent.keyDown(screen.getByDisplayValue("Eget svar till nämnden"), { key: "Enter" });
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent).toMatchObject([
+      { text: "Eget svar till nämnden", body: { flow_draft_editing_allowed: false } },
+      { text: "En annan fråga", body: { flow_draft_editing_allowed: true } },
+      { text: "Eget svar till nämnden", body: { flow_draft_editing_allowed: false, files: [] } }
+    ]);
+    expect(screen.getByDisplayValue("En annan fråga")).toBeTruthy();
   });
 
   it("reopens a late-rejected answer in its own card and sends only the revision", async () => {
@@ -1832,6 +1845,101 @@ describe("flow message editing across mode changes", () => {
       }
     ]);
   });
+
+  it.each(["interrupted", "completed"])(
+    "keeps a recovered answer only while a separate send has failed (%s)",
+    async (outcome) => {
+      spies.mode = "late-context";
+      renderInApp(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />);
+      const answer = screen.getByRole("textbox", { name: "Eget svar eller tillägg" });
+      fireEvent.change(answer, { target: { value: "Eget svar till nämnden" } });
+      fireEvent.keyDown(answer, { key: "Enter" });
+      await rejectAfterSession();
+      spies.contextStream = null;
+      if (outcome === "completed") spies.mode = "answer";
+      ask("En annan fråga");
+      if (outcome === "completed") {
+        await screen.findByText("Gränsen är 700 000 kr.");
+        expect(screen.queryByRole("radio")).toBeNull();
+      } else {
+        await waitFor(() => expect(spies.contextStream).not.toBeNull());
+        await act(async () => {
+          spies.contextStream!.error(new Error("Anslutningen bröts"));
+        });
+        expect(await screen.findByDisplayValue("Eget svar till nämnden")).toBeTruthy();
+      }
+    }
+  );
+
+  it("keeps an accepted retry in the log after a later stream interruption", async () => {
+    spies.mode = "fail";
+    const view = renderInApp(
+      <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+    const card = await screen.findByRole("region", { name: "Vem ska läsa PM:et?" });
+    await within(card).findByRole("button", { name: "Försök igen" });
+    view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
+    spies.mode = "late-context";
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await waitFor(() => expect(spies.contextStream).not.toBeNull());
+    await act(async () => {
+      spies.contextStream!.error(new Error("Anslutningen bröts"));
+    });
+    const log = within(screen.getByRole("log", { name: "Konversation" }));
+    expect(await log.findByRole("button", { name: "Försök igen" })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(spies.sent.map((item) => item.text)).toEqual(["Nämnden", "Nämnden"]);
+
+    // A failed retry from history must not reopen an already accepted card.
+    spies.mode = "fail";
+    fireEvent.click(log.getByRole("button", { name: "Försök igen" }));
+    await waitFor(() => expect(spies.sent).toHaveLength(3));
+    expect(await log.findByRole("button", { name: "Försök igen" })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(spies.sent[2]?.body).toMatchObject({ flow_draft_editing_allowed: false });
+  });
+
+  it.each(["unchanged", "edited"])(
+    "keeps the card retry separate after two failures before streaming (%s)",
+    async (answer) => {
+      spies.mode = "fail";
+      const view = renderInApp(
+        <Harness initialMessages={askedForRecipient} flowDraftEditingAllowed={false} />
+      );
+      fireEvent.click(screen.getByRole("radio", { name: /Nämnden/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Svara" }));
+      await screen.findByRole("button", { name: "Försök igen" });
+      ask("En annan fråga");
+      const log = within(screen.getByRole("log", { name: "Konversation" }));
+      await log.findByRole("button", { name: "Försök igen" });
+
+      view.rerender(<Harness initialMessages={askedForRecipient} flowDraftEditingAllowed />);
+      const card = within(screen.getByRole("region", { name: "Vem ska läsa PM:et?" }));
+      const edited = answer === "edited";
+      spies.mode = "answer";
+      if (edited) {
+        fireEvent.click(card.getByRole("radio", { name: /Ledningen/ }));
+        fireEvent.click(card.getByRole("button", { name: "Svara" }));
+      } else {
+        fireEvent.click(
+          card.getByRole("button", { name: "Försök igen", description: /ändrar inte flödet/ })
+        );
+      }
+      await screen.findByText("Gränsen är 700 000 kr.");
+      expect(spies.sent).toMatchObject([
+        { text: "Nämnden", body: { flow_draft_editing_allowed: false } },
+        { text: "En annan fråga", body: { flow_draft_editing_allowed: false } },
+        {
+          text: edited ? "Ledningen" : "Nämnden",
+          body: { flow_draft_editing_allowed: edited, files: [] }
+        }
+      ]);
+      expect(screen.getByDisplayValue("En annan fråga")).toBeTruthy();
+      expect(screen.queryByRole("radio")).toBeNull();
+    }
+  );
 
   it.each(["message", "card"])("keeps an Ask %s in Ask when retried in Edit", async (source) => {
     const initialMessages = source === "card" ? askedForRecipient : undefined;

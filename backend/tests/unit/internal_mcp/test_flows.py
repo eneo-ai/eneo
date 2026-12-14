@@ -2602,6 +2602,18 @@ async def test_sketch_is_an_opt_in_read_with_a_compact_receipt(monkeypatch, purp
 
 
 @pytest.mark.parametrize(
+    "name",
+    ["Step-by-step check", "Model-based test", "Flow-based test", "Tool-assisted edit"],
+)
+async def test_sketch_keeps_hyphenated_names_and_purposes(monkeypatch, name):
+    _reading_chat(monkeypatch)
+    steps = [{"name": name, "sources": [0], "purpose": f"Perform a {name.lower()}."}]
+    result = await flows.sketch_flow(None, steps)
+    assert not result.isError
+    assert result.structuredContent == {"steps": steps}
+
+
+@pytest.mark.parametrize(
     "change",
     [
         {"name": "Läs"},
@@ -2613,7 +2625,15 @@ async def test_sketch_is_an_opt_in_read_with_a_compact_receipt(monkeypatch, purp
         {"endpoint": "private-value"},
         {"purpose": "X" * 121},
         {"name": "https://private-value"},
-        {"name": "Step-by-step check"},
+        {"name": "Check Step-2a"},
+        {"name": "Check flow-12"},
+        {"name": "Check assistant-private"},
+        {"name": "Check step_2"},
+        {"purpose": "Check tool-v2."},
+        {"purpose": "Check model-v1-preview."},
+        {"purpose": "Check step_2."},
+        {"purpose": "Check 12345678-9abc-4def-8123-456789abcdef."},
+        {"purpose": "Check 123456789abc4def8123456789abcdef."},
         {"name": "Läs s12"},
         {"name": "Lä\u034fs"},
         {"purpose": "Läs https://private-value"},

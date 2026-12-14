@@ -328,8 +328,8 @@
             "sv": "Granska dubbla hänvisningar innan du ändrar flödet"
           },
           "body": {
-            "en": "In the new web app, choose “Insert a question about improvements” to add it below your text in the flow chat. Review duplicate references before saving. If you have access to run traces, you can see how many runs the token estimate uses and, when available, the latest version in that sample. Choose Fix now to save a single change to the flow draft.",
-            "sv": "Välj ”Infoga fråga om förbättringar” i den nya webbappen så hamnar frågan under din text i flödeschatten. Granska dubbla hänvisningar innan du sparar. Om du har tillgång till körningsspår kan du se hur många körningar uppskattningen av tokenåtgång bygger på och, när uppgiften finns, den senaste versionen i urvalet. Välj Åtgärda direkt för att spara ett enskilt förslag i flödets utkast."
+            "en": "In the new web app, choose “Insert a question about improvements” to add it below your text in the flow chat. Review duplicate references before saving. If you can view run traces, you can see how many runs support a finding and the latest version included, when known. Token estimates use only runs with measurements. Choose Fix now to save a single change to the flow draft.",
+            "sv": "Välj ”Infoga fråga om förbättringar” i den nya webbappen så hamnar frågan under din text i flödeschatten. Granska dubbla hänvisningar innan du sparar. Om du får se körningsspår ser du hur många körningar som ligger bakom förslaget och, när det är känt, den senaste versionen i urvalet. Tokenåtgången uppskattas bara utifrån körningar med mätvärden. Välj Åtgärda direkt för att spara ett enskilt förslag i flödets utkast."
           }
         },
         {

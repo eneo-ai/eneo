@@ -1,4 +1,5 @@
 import { runtimeRead, stepName, templateParts } from "../flow-steps";
+import { sourceRefStepOrder } from "./step-configs";
 import { isJsonObject, objectOf, type FlowPublic, type StepConfig } from "./step-types";
 import { formFieldsOf } from "./step-variables";
 
@@ -36,8 +37,8 @@ export type ReadMeaning =
   /** A name the flow does not declare, or a path its value does not have. */
   | { kind: "other"; token: string };
 
-/** Where the text is: an AI instruction run once per section reads the section's number. */
-export type TextPlace = { sectionIndex?: boolean };
+/** A section prompt can read the section number. A source ref names only a step. */
+export type TextPlace = { sectionIndex?: boolean; sourceRef?: boolean };
 
 /** `runtime_step_alias_order` in the core: `step_<n>`, no leading zero, ASCII digits. */
 const STEP_ALIAS = /^step_(0|[1-9][0-9]*)$/;
@@ -77,12 +78,7 @@ export function readMeaning(
   flow: Pick<FlowPublic, "steps" | "metadata_json">,
   place: TextPlace = {}
 ): ReadMeaning {
-  // The resolver trims every path segment. An empty segment is still an error.
-  const [head = "", ...selectors] = token.split(".").map((segment) => segment.trim());
   const other: ReadMeaning = { kind: "other", token };
-  if (!head || selectors.includes("")) return other;
-  const tail = selectors.join(".");
-
   const steps = [...flow.steps].sort((a, b) => a.step_order - b.step_order);
   const fieldLabel = (name: string) =>
     formFieldsOf(flow).find((field) => field.name === name)?.label;
@@ -94,6 +90,16 @@ export function readMeaning(
     return null;
   };
 
+  if (place.sourceRef) {
+    const order = sourceRefStepOrder({ stepRef: token }, steps);
+    if (order === null) return REMOVED_ALIAS.test(token) ? { kind: "removed" } : other;
+    return stepAt(order) ?? { kind: "step_answer", order };
+  }
+
+  // The resolver trims every path segment. An empty segment is still an error.
+  const [head = "", ...selectors] = token.split(".").map((segment) => segment.trim());
+  if (!head || selectors.includes("")) return other;
+  const tail = selectors.join(".");
   const named = !runtimeRead(head, place) && steps.find((step) => stepName(step) === head);
   if (named)
     return (

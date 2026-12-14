@@ -1,11 +1,43 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { testTranslator } from "@/test/i18n";
 import { diagramFits, flowDiagram } from "./flow-diagram";
 import { diagramJson, diagramPicture, withoutSketchNames } from "./flow-diagram-export";
+import { diagramLayout, diagramSvg } from "./flow-diagram-layout";
 import { makeStep } from "./flow-fixtures";
 import { flowSketch, proposalDiagram } from "./flow-sketch";
 
 const t = testTranslator("sv");
+
+describe("diagramPicture", () => {
+  it.each([
+    ["json_template", "Text → JSON"],
+    ["text_template", "Text → Text"],
+    ["auto", "Text → Skicka via HTTP"],
+    ["none", "Text → Skicka via HTTP"],
+    [undefined, "Text → Skicka via HTTP"]
+  ])("uses the HTTP body format for %s in the SVG and print image", (mode, line) => {
+    const step = makeStep(1, {
+      output_mode: "http_post",
+      output_type: mode === "text_template" ? "json" : "text",
+      output_config: {
+        url: "https://private.example/",
+        ...(mode && { body: { mode, template: '{"private":true}' } }),
+        custom_headers: [{ name: "X-Private", secret: true, value: "private token" }]
+      }
+    });
+    const diagram = flowDiagram([step], new Map([[step.assistant_id, "private"]]), t, 1)!;
+    const picture = diagramPicture(diagram, "Kopplade resurser");
+    const post = picture.nodes.find(({ id }) => id === "s1");
+    expect(post?.lines).toEqual(["Steg 1", line, "HTTP POST"]);
+    const svg = diagramSvg(picture, diagramLayout(picture));
+    // A long label can wrap onto two lines in the image.
+    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const text = Array.from(doc.querySelectorAll("text"), (el) => el.textContent).join(" ");
+    expect(text).toContain(line);
+    expect(svg).not.toMatch(/private|https:/i);
+  });
+});
 
 describe("diagramJson", () => {
   it("keeps a proposed review without exporting the model's text or inferred formats", () => {
@@ -89,7 +121,11 @@ describe("diagramJson", () => {
     const prompts = new Map(steps.map((step) => [step.assistant_id, "Private instructions"]));
     const diagram = flowDiagram(steps, prompts, t, 7)!;
     const picture = diagramPicture(diagram, "Kopplade resurser");
-    expect(picture.nodes.find((node) => node.id === "s3")?.lines).toContain("HTTP POST");
+    expect(picture.nodes.find((node) => node.id === "s3")?.lines).toEqual([
+      "Steg 3",
+      "Leverans → JSON",
+      "HTTP POST"
+    ]);
     expect(diagram.nodes.find((node) => node.id === "s3")?.lines).not.toContain("HTTP POST");
     const json = diagramJson(diagram, "configured");
     expect(json).not.toMatch(/private|https|step_1|assistant-|Steg nummer/i);

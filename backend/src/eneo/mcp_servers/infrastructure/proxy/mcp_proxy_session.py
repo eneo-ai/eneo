@@ -1534,7 +1534,7 @@ class MCPProxySession:
         """Reserve intent and return refusals by position in the full response."""
         if not self._flow_turns:
             return {}
-        flows: list[tuple[int, FlowTurn, str]] = []
+        flows: list[tuple[int, FlowTurn, str, dict[str, Any]]] = []
         reading_runs: set[FlowTurn] = set()
         for index, (name, arguments) in enumerate(tool_calls):
             entry = self._tool_registry.get(name)
@@ -1542,7 +1542,7 @@ class MCPProxySession:
                 continue
             server, tool, _ = entry
             turn = self._flow_turns[server.id]
-            flows.append((index, turn, tool))
+            flows.append((index, turn, tool, arguments or {}))
             if tool == "read_run":
                 reading_runs.add(turn)
                 # A read cut by the call limit or approval still needs verification.
@@ -1553,8 +1553,8 @@ class MCPProxySession:
         refusals: dict[int, str] = {}
         # An invalid proposal may be corrected in a later response only.
         sketches: set[FlowTurn] = set()
-        for index, turn, tool in flows:
-            reason = turn.round_refusal(tool, reading_run=turn in reading_runs)
+        for index, turn, tool, arguments in flows:
+            reason = turn.refusal(tool, arguments, reading_run=turn in reading_runs)
             if reason:
                 refusals[index] = reason
             elif tool == "sketch_flow":

@@ -241,6 +241,19 @@ describe("proposalDiagram", () => {
   const read = { name: "Läs ansökan", sources: [0], purpose: "Hämtar uppgifter ur PDF:en." };
   const check = { name: "Kontrollera", sources: [0, 1], purpose: "Jämför datumen." };
 
+  it.each(["Step-by-step check", "Model-based test", "Flow-based test", "Tool-assisted edit"])(
+    "keeps hyphenated words in names and purposes in both sketch formats (%s)",
+    (name) => {
+      const purpose = `Perform a ${name.toLowerCase()}.`;
+      const legacy = flowSketch(block(`1. ${name} <- 0 | ${purpose}`), t)!.diagram;
+      expect(legacy.nodes[1]).toMatchObject({
+        lines: ["flows_step_label_unnamed 1", name],
+        explanation: purpose
+      });
+      expect(proposalDiagram([{ ...read, name, purpose }], t)).toEqual(legacy);
+    }
+  );
+
   it("uses the same diagram as a text sketch and marks only explicit reviews", () => {
     const text = block(
       first + " | " + read.purpose + "\n2. Kontrollera <- 0, 1 | " + check.purpose
@@ -266,6 +279,9 @@ describe("proposalDiagram", () => {
       [read, { ...check, name: null }],
       [read, { ...check, name: "LÄS  ANSÖKAN" }],
       [read, { ...check, name: "Läs assistant-private" }],
+      [read, { ...check, name: "Check Step-2a" }],
+      [read, { ...check, name: "Check flow-12" }],
+      [read, { ...check, name: "Check step_2" }],
       [read, { ...check, name: "A".repeat(65) }],
       [read, { ...check, purpose: "" }],
       [read, { ...check, purpose: [] }],
@@ -291,6 +307,11 @@ describe("proposalDiagram", () => {
     "Läs **underlaget**.",
     "Läs\u034f nu.",
     "Se s1.",
+    "Check tool-v2.",
+    "Check model-v1-preview.",
+    "Check step_2.",
+    "Check 12345678-9abc-4def-8123-456789abcdef.",
+    "Check 123456789abc4def8123456789abcdef.",
     "Läs | mer",
     "Läs\nmer",
     "A".repeat(121),

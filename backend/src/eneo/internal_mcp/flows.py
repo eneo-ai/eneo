@@ -2899,9 +2899,11 @@ _SKETCH_PURPOSE = TypeAdapter(
         ),
     ]
 )
+# Assistant aliases may be all letters. Other prefixed IDs contain a digit,
+# unlike ordinary hyphenated words. Keep in sync with flow-sketch.ts.
 _SKETCH_ID = re.compile(
     r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{16,}"
-    r"|\b(?:s\d+|(?:step|flow|assistant|tool|model)-[a-z0-9-]+)\b",
+    r"|\b(?:s\d+|assistant-[a-z0-9-]+|(?:step|flow|tool|model)-[a-z-]*\d[a-z0-9-]*)\b",
     re.ASCII | re.IGNORECASE,
 )
 

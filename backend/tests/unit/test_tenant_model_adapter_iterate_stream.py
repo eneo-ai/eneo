@@ -4289,6 +4289,71 @@ async def test_streamed_flow_conflicts_are_checked_before_approval_and_call_limi
     assert _tool_result(messages, "act")["error"]
 
 
+def _run_summary(run, *, missing=False, next_offset=None):
+    return {
+        "content": [{"type": "text", "text": "summary"}],
+        "structured_content": {
+            "run_id": run,
+            "missing_step_ids": [str(uuid4())] if missing else [],
+            "offset": 0,
+            "next_offset": next_offset,
+            "draft_revision": 5,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("missing", "next_offset", "revision", "refusal"),
+    [
+        (True, None, 5, "no longer exists"),
+        (False, 4000, 5, "Read all pages"),
+        (False, None, 6, "current revision"),
+        (False, None, 5, None),
+    ],
+)
+async def test_publish_after_a_run_read_asks_only_if_it_can_proceed(
+    monkeypatch, missing, next_offset, revision, refusal
+):
+    proxy, call = await _flow_proxy(monkeypatch)
+    run = str(uuid4())
+    call.side_effect = [
+        _run_summary(run, missing=missing, next_offset=next_offset),
+        call.return_value,
+    ]
+    manager = _deciding(approved=True)
+    messages = []
+    _, completions = await _confirming_round(
+        [
+            _tool_call_chunk(
+                tool_name="flows__read_run", arguments=json.dumps({"run_id": run})
+            )
+        ],
+        messages,
+        next_round=[
+            _tool_call_chunk(
+                tool_call_id="publish",
+                tool_name="flows__publish_flow",
+                arguments=json.dumps({"expected_revision": revision}),
+            )
+        ],
+        proxy=proxy,
+        approval_manager=manager,
+        approval_context=_approval_context(),
+    )
+    if refusal:
+        manager.request_approval.assert_not_awaited()
+        assert not _events(completions, ResponseType.TOOL_APPROVAL_REQUIRED)
+        assert _statuses_of(completions, "publish") == ["denied"]
+        assert refusal in _tool_result(messages, "publish")["error"]
+        call.assert_awaited_once_with("read_run", {"run_id": run})
+    else:
+        manager.request_approval.assert_awaited_once()
+        (asked,) = _events(completions, ResponseType.TOOL_APPROVAL_REQUIRED)
+        (publication,) = asked.tool_calls_metadata or []
+        assert publication.tool_call_id == "publish"
+        call.assert_awaited_with("publish_flow", {"expected_revision": revision})
+
+
 @pytest.mark.usefixtures("declared_capabilities")
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("malformed", [False, True])
@@ -4305,16 +4370,7 @@ async def test_run_read_over_the_call_limit_still_blocks_a_later_edit(
         }
     )
     run = str(uuid4())
-    call.return_value = {
-        "content": [{"type": "text", "text": "summary"}],
-        "structured_content": {
-            "run_id": run,
-            "missing_step_ids": [],
-            "offset": 0,
-            "next_offset": None,
-            "draft_revision": 5,
-        },
-    }
+    call.return_value = _run_summary(run)
     admitted = json.dumps({"run_id": run})
     withheld = "{bad" if malformed else json.dumps({"run_id": str(uuid4())})
     calls = [

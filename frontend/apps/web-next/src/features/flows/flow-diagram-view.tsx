@@ -219,16 +219,13 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           <SegmentedControlItem value="simple" label={t("flows_diagram_simple")} />
           <SegmentedControlItem value="details" label={t("flows_diagram_details")} />
         </SegmentedControl>
-        <div className="flex flex-wrap items-center gap-2">
-          <DropdownMenu
-            button={{ label: t("flows_diagram_focus"), size: "sm" }}
-            presentation="adaptive"
-            items={diagram.nodes.map((n) => ({ label: label(n.id), onClick: () => show(n.id) }))}
-          />
-          {!phone && playback}
-        </div>
+        <DropdownMenu
+          button={{ label: t("flows_diagram_focus"), size: "sm" }}
+          presentation="adaptive"
+          items={diagram.nodes.map((n) => ({ label: label(n.id), onClick: () => show(n.id) }))}
+        />
         <div className="phone:grow phone:justify-between flex flex-wrap items-center gap-1 md:grow-0">
-          {phone && playback}
+          {playback}
           <IconButton
             label={rotate}
             tooltip={touch ? undefined : rotate}
