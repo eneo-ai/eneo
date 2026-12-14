@@ -35,6 +35,7 @@ import type { AnswerRating, ChatPartner, EneoDataParts, EneoUIMessage } from "@/
 import { deriveContextUsage, usePreflight } from "@/lib/chat/use-preflight";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { toast } from "@/lib/toast";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import {
   LeaveConfirmation,
   type LeaveConfirmationHandle
@@ -549,7 +550,8 @@ function ConversationView({
   const startInput = () => (startDocked ? startDockInputRef : startInputRef).current;
   const startField = useEffectEvent(startInput);
   const answerField = useRef<HTMLTextAreaElement>(null);
-  const returnFocus = useRef<"composer" | "answer" | null>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<"composer" | "answer" | "retry" | null>(null);
   // Crossing DOCK_START (a window or an iPad's split view resized) swaps the start
   // composer's place, and the field being typed in goes with it: the new
   // one takes the focus. A removed field fires no blur, so this stays set.
@@ -703,6 +705,13 @@ function ConversationView({
   // question and answer without announcing it as a new question.
   const visibleQuestion = waitingToSend ? null : openQuestion;
   const openQuestionId = openQuestion?.toolCallId ?? null;
+  const [replacement, setReplacement] = useState<{
+    draft: AnswerDraft;
+    editing: boolean | undefined;
+    message:
+      | { source: "composer"; text: string; quote: PreviewQuote | null; keys: string[] }
+      | { source: "retry"; previous: SentQuestion };
+  }>();
   const currentAnswer = sameQuestion(answerDraft, openQuestion) ? answerDraft : undefined;
   // A separate message can fail while a recovered card is still editable.
   const retryInCard = [lastQuestion, rejectedCard].find((question) =>
@@ -722,7 +731,7 @@ function ConversationView({
     }
   }, [announce, openQuestionId, openQuestionText, t]);
 
-  const answering = Boolean(currentAnswer?.picked.length || currentAnswer?.other);
+  const answering = Boolean(currentAnswer?.picked.length || currentAnswer?.other.trim());
   const unsent = hasInput || waitingToSend || answering;
   const hasWork = sending || panel.dirty || Boolean(panel.quote) || answering;
   useLayoutEffect(() => {
@@ -947,8 +956,9 @@ function ConversationView({
     const target = returnFocus.current;
     returnFocus.current = null;
     if (target === "answer" && answerField.current) answerField.current.focus();
+    else if (target === "retry" && retryButton.current) retryButton.current.focus();
     else if (target) (started ? dockInputRef.current : startField())?.focus();
-  }, [started, waitingToSend]);
+  }, [started, waitingToSend, replacement]);
 
   /** The files a batch of composer attachments travels as: ids for the request, names for the chips. */
   const sentFiles = (batch: readonly Attachment[]): SentFiles =>
@@ -1008,12 +1018,15 @@ function ConversationView({
    * composer at once and waits in the conversation until all of them are on
    * the server (`awaitUploads`), or is withdrawn if they never are.
    */
-  function sendQuestion(question: string, source: "composer" | CardAnswer | SentQuestion) {
+  function sendQuestion(
+    question: string,
+    source: "composer" | CardAnswer | SentQuestion,
+    confirmed?: AnswerDraft
+  ) {
     // A partial stream can already show a different card when a retry starts.
     const retry = source !== "composer" && "files" in source ? source : undefined;
     const cardAnswer = source !== "composer" && "card" in source ? source : retry?.cardAnswer;
-    // Preflight measures the composer's draft, not a separate card answer.
-    if (!question || sending || (!cardAnswer && usage.willExceedContext)) return;
+    if (!question || sending || blockedFor(cardAnswer)) return;
     if (!canDispatch(question)) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
@@ -1021,6 +1034,20 @@ function ConversationView({
       (started ? dockInputRef.current : startInput())?.focus();
       announce(t("no_completion_model_description"));
       return;
+    }
+    // Only the latest question can be answered. Sending a different message
+    // would retire this card, including a selection with no typed answer.
+    if (answerContext && answering && currentAnswer && currentAnswer !== confirmed) {
+      const draft = { draft: currentAnswer, editing: flowDraftEditingAllowed };
+      if (source === "composer") {
+        const keys = attachments.attachments.map((file) => file.key);
+        setReplacement({ ...draft, message: { source, text: question, quote: panel.quote, keys } });
+        return;
+      }
+      if (retry && retry !== retryInCard) {
+        setReplacement({ ...draft, message: { source: "retry", previous: retry } });
+        return;
+      }
     }
     const request = requestOptions(retry);
     if (cardAnswer) {
@@ -1098,11 +1125,6 @@ function ConversationView({
     draft: QuestionDraft | CardAnswer,
     first: boolean
   ) {
-    clearError();
-    setUnanswered(null);
-    setStreamError(null);
-    streamErrorRef.current = null;
-    streamStartedRef.current = false;
     // Previews of an earlier question that never started are no longer needed.
     if (pendingSendRef.current) releasePreviews(pendingSendRef.current.attachments);
     // Uploaded attachments travel as file ids; the metadata renders them as
@@ -1133,6 +1155,12 @@ function ConversationView({
     };
 
     const send = () => {
+      // A stopped wait still belongs to the previous failed turn.
+      clearError();
+      setUnanswered(null);
+      setStreamError(null);
+      streamErrorRef.current = null;
+      streamStartedRef.current = false;
       setLastQuestion(question);
       timings.markSent();
       // The log is not live (aria-live off), so a screen reader hears nothing between
@@ -1219,6 +1247,9 @@ function ConversationView({
   const offline = online ? null : t("chat_send_offline");
   const sendBlocked =
     offline ?? (usage.willExceedContext ? t("context_usage_will_exceed_estimate") : null);
+  // Preflight only measures the composer. Use the same rule for a direct
+  // send and a send that needs confirmation because it retires another card.
+  const blockedFor = (card?: CardAnswer) => (card ? offline : sendBlocked);
   const quote = panel.quote;
   const composerQuote = quote
     ? { text: quote.text, source: quote.fileName, onRemove: () => panel.clearQuote() }
@@ -1362,7 +1393,12 @@ function ConversationView({
       if (!pendingAbort.current) return void stop();
       // "Stop and edit" should reveal the returned message even when a
       // touch browser never focused the button and a card reappears above it.
-      returnFocus.current = pendingSendRef.current?.fromOpenCard ? "answer" : "composer";
+      const pending = pendingSendRef.current;
+      returnFocus.current = pending?.fromOpenCard
+        ? "answer"
+        : pending?.question.cardAnswer
+          ? "retry"
+          : "composer";
       pendingAbort.current.abort();
     },
     label: composerLabel,
@@ -1413,66 +1449,70 @@ function ConversationView({
   // Shown in both layouts: a first question that fails before streaming
   // starts puts the view back in the start state.
   const logRetry = lastQuestion !== retryInCard ? lastQuestion : null;
-  const errorNotice = failure ? (
-    <ChatSystemMessage icon={<CircleAlert aria-hidden="true" className="text-ax-error size-4" />}>
-      <span className="flex flex-col items-center gap-2">
-        <span className="flex flex-wrap items-center justify-center gap-2">
-          <span className="text-ax-error">{failure.message}</span>
-          {failure.context && onNewConversation && !sending && (
-            <Button
-              label={t("new_conversation")}
-              size="sm"
-              variant="secondary"
-              onClick={onNewConversation}
-            />
+  const { used, limit } = failure?.context ?? {};
+  const preservedDraft = lastQuestion?.cardAnswer
+    ? currentAnswer === lastQuestion.cardAnswer.draft
+    : lastQuestion && input.trim() === lastQuestion.text;
+  const errorNotice =
+    failure && !waitingToSend ? (
+      <ChatSystemMessage icon={<CircleAlert aria-hidden="true" className="text-ax-error size-4" />}>
+        <span className="flex flex-col items-center gap-2">
+          <span className="flex flex-wrap items-center justify-center gap-2">
+            <span className="text-ax-error">{failure.message}</span>
+            {failure.context && onNewConversation && !sending && (
+              <Button
+                label={t("new_conversation")}
+                size="sm"
+                variant="secondary"
+                onClick={onNewConversation}
+              />
+            )}
+            {logRetry && !sending && (
+              <Button
+                ref={retryButton}
+                label={t("chat_retry")}
+                size="sm"
+                variant="secondary"
+                onClick={() => sendQuestion(logRetry.text, logRetry)}
+              />
+            )}
+          </span>
+          {logRetry && retryInAsk(logRetry) && (
+            <span className="text-ax-text-secondary text-sm">{t("flows_chat_retry_ask")}</span>
           )}
-          {logRetry && !sending && (
-            <Button
-              label={t("chat_retry")}
-              size="sm"
-              variant="secondary"
-              onClick={() => sendQuestion(logRetry.text, logRetry)}
-            />
+          {used !== undefined && limit !== undefined && (
+            <span className="text-ax-text-secondary text-sm">
+              {t("chat_context_rejection_counts", {
+                used: new Intl.NumberFormat(locale).format(used),
+                limit: new Intl.NumberFormat(locale).format(limit),
+                excess: new Intl.NumberFormat(locale).format(used - limit)
+              })}
+            </span>
+          )}
+          {failure.context && preservedDraft && (
+            <span className="text-ax-text-secondary text-sm">
+              {t("chat_context_draft_preserved")}
+            </span>
+          )}
+          {failure.details.length > 0 && (
+            <Collapsible
+              trigger={t("chat_error_show_details")}
+              defaultIsOpen={false}
+              className="w-full max-w-prose"
+            >
+              <ul
+                aria-label={t("chat_error_details_label")}
+                className="text-ax-text-secondary flex flex-col gap-0.5 text-start font-mono text-xs break-words"
+              >
+                {failure.details.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </Collapsible>
           )}
         </span>
-        {logRetry && retryInAsk(logRetry) && (
-          <span className="text-ax-text-secondary text-sm">{t("flows_chat_retry_ask")}</span>
-        )}
-        {failure.context && (
-          <span className="text-ax-text-secondary text-sm">
-            {failure.context.used !== undefined && failure.context.limit !== undefined && (
-              <>
-                {t("chat_context_rejection_counts", {
-                  used: new Intl.NumberFormat(locale).format(failure.context.used),
-                  limit: new Intl.NumberFormat(locale).format(failure.context.limit),
-                  excess: new Intl.NumberFormat(locale).format(
-                    failure.context.used - failure.context.limit
-                  )
-                })}{" "}
-              </>
-            )}
-            {t("chat_context_draft_preserved")}
-          </span>
-        )}
-        {failure.details.length > 0 && (
-          <Collapsible
-            trigger={t("chat_error_show_details")}
-            defaultIsOpen={false}
-            className="w-full max-w-prose"
-          >
-            <ul
-              aria-label={t("chat_error_details_label")}
-              className="text-ax-text-secondary flex flex-col gap-0.5 text-start font-mono text-xs break-words"
-            >
-              {failure.details.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </Collapsible>
-        )}
-      </span>
-    </ChatSystemMessage>
-  ) : null;
+      </ChatSystemMessage>
+    ) : null;
 
   // A closed tab loses the draft; a reload also loses unsent attachments.
   const unsentQuestionOnly = !panel.dirty && attachments.attachments.length === 0;
@@ -1560,9 +1600,53 @@ function ConversationView({
         }
       : null;
 
+  // Uploads keep their keys on success. A failed upload must not silently
+  // turn the pending confirmation into permission to send fewer files.
+  const pending = replacement?.message;
+  const sameMessage =
+    pending?.source === "retry"
+      ? lastQuestion === pending.previous
+      : pending &&
+        pending.text === input.trim() &&
+        pending.quote === quote &&
+        pending.keys.length === attachments.attachments.length &&
+        pending.keys.every((key, index) => attachments.attachments[index]?.key === key);
+  const canReplace =
+    replacement &&
+    replacement.draft === currentAnswer &&
+    replacement.editing === flowDraftEditingAllowed &&
+    sameMessage &&
+    !sending &&
+    !unavailable &&
+    !blockedFor(pending?.source === "retry" ? pending.previous.cardAnswer : undefined) &&
+    !answerContext?.readOnly;
+
   return (
     <ToolApprovalsContext value={approvalsHere}>
       {leaveConfirmation}
+      {answerContext && (
+        <ConfirmDialogControlled
+          open={Boolean(replacement)}
+          title={t("flows_chat_replace_title")}
+          description={
+            canReplace ? t("flows_chat_replace_description") : t("flows_chat_replace_changed")
+          }
+          confirmLabel={canReplace ? t("flows_chat_replace_confirm") : null}
+          cancelLabel={canReplace ? t("flows_chat_keep_answering") : undefined}
+          returnFocusRef={answerField}
+          onOpenChange={() => {
+            if (canReplace) returnFocus.current = "answer";
+            setReplacement(undefined);
+          }}
+          onConfirm={() => {
+            if (!replacement || !canReplace) return;
+            const { message, draft } = replacement;
+            setReplacement(undefined);
+            if (message.source === "composer") sendQuestion(message.text, "composer", draft);
+            else sendQuestion(message.previous.text, message.previous, draft);
+          }}
+        />
+      )}
       <SidePanel
         reserveLauncherSpace={Boolean(visibleQuestion || references?.answerPreview)}
         panel={panel}

@@ -1293,9 +1293,9 @@ function FlowWorkspace({
             }
             className={cn(
               "border-ax-border flex h-[var(--flow-chat-h,85dvh)] min-h-[28rem] min-w-0 flex-col border-t lg:h-auto lg:min-h-0 lg:shrink-0 lg:border-t-0",
-              // When even the minimum panel is taller than the viewport, let
-              // the page scroll the whole chat, including the focus outline.
-              "[&_:focus]:scroll-my-3 [@media(max-height:28rem)]:h-auto",
+              // Keep the transcript scrollable when the keyboard opens. The page
+              // scrolls the minimum-height panel to reveal the focused control.
+              "[&_:focus]:scroll-my-3",
               view !== "chat" && "max-lg:hidden"
             )}
           >

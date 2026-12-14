@@ -60,10 +60,11 @@ export function diagramLayout(diagram: FlowDiagram, direction: "TB" | "LR" = "TB
     marginx: MARGIN,
     marginy: MARGIN
   });
-  const boxes = diagram.nodes.map(({ id, kind, lines }) => {
+  const boxes = diagram.nodes.map(({ id, kind, lines, details }) => {
     const wrapped = lines.flatMap((line) => wrap(line, 24));
     const text = wrapped.length * LINE_HEIGHT;
-    const height = kind === "step" ? Math.max(88, text + 52) : Math.max(54, text + 28);
+    const stepHeight = details?.review ? 116 : 88;
+    const height = kind === "step" ? Math.max(stepHeight, text + 52) : Math.max(54, text + 28);
     graph.setNode(id, { width: NODE_WIDTH, height });
     return { id, kind, lines: wrapped, width: NODE_WIDTH, height };
   });
@@ -206,6 +207,19 @@ const palette = {
 };
 
 type DiagramLayout = ReturnType<typeof diagramLayout>;
+
+// Keep a selected step readable as the canvas changes size. The overview
+// and playback (both endpoints of each path) have their own framing.
+export function diagramFocus(
+  nodes: { id: string }[] | undefined,
+  geometry: Pick<DiagramLayout, "width" | "height">,
+  width: number,
+  height: number
+) {
+  return nodes?.length === 1 && geometry.width <= width && geometry.height <= height
+    ? undefined
+    : nodes;
+}
 
 // Follow the actual data path. Parallel inputs arrive together, and a
 // delivery can feed a final sending step even though it has no step number.

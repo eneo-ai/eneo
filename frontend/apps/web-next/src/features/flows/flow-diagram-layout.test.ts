@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { FlowDiagram } from "./flow-diagram";
-import { diagramLayout, diagramSvg, diagramTrace } from "./flow-diagram-layout";
+import { diagramFocus, diagramLayout, diagramSvg, diagramTrace } from "./flow-diagram-layout";
 
 const diagram: FlowDiagram = {
   title: "Konfigurerat flöde · revision 12",
@@ -31,6 +31,17 @@ const diagram: FlowDiagram = {
 function coordinates(path: string) {
   return path.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
 }
+
+it("keeps a selected step legible as the viewport narrows or the inspector grows", () => {
+  const step = [{ id: "s2" }];
+  const playback = [{ id: "s1" }, ...step];
+  const geometry = { width: 1200, height: 320 };
+  expect(diagramFocus(step, geometry, 1440, 400)).toBeUndefined();
+  expect(diagramFocus(step, geometry, 780, 400)).toEqual(step);
+  expect(diagramFocus(step, geometry, 1440, 280)).toEqual(step);
+  expect(diagramFocus(undefined, geometry, 780, 400)).toBeUndefined();
+  expect(diagramFocus(playback, geometry, 1440, 400)).toEqual(playback);
+});
 
 describe("diagramLayout", () => {
   it("lays out branches top to bottom and connects their centered handles through routed points", () => {

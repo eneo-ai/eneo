@@ -22,7 +22,7 @@ import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslations } from "use-intl";
 import type { FlowDiagram } from "./flow-diagram";
-import type { diagramTrace, diagramLayout } from "./flow-diagram-layout";
+import { diagramFocus, type diagramTrace, type diagramLayout } from "./flow-diagram-layout";
 import "@xyflow/react/dist/base.css";
 import "./flow-diagram.css";
 
@@ -74,13 +74,19 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
                 {title}
               </strong>
             )}
-            {details?.review && (
+            {details?.review && !data.links && (
               <span className="text-ax-text-secondary shrink-0" title={details.review}>
                 <UserRoundCheck aria-hidden />
                 <span className="sr-only">{details.review}</span>
               </span>
             )}
           </div>
+          {data.links && details?.review && (
+            <div className="text-ax-text-secondary flex items-center gap-1.5 text-sm">
+              <UserRoundCheck aria-hidden />
+              {details.review}
+            </div>
+          )}
           {expanded && (input || output) && (
             <dl className="flow-map-format">
               {input && (
@@ -174,13 +180,23 @@ export function useDiagramFit() {
   return useMediaQuery("(width >= 144rem)") ? largeFit : standardFit;
 }
 type DiagramFit = typeof standardFit | typeof largeFit;
-// Undefined is the overview. A step or playback frames specific nodes.
+// Undefined is the overview. A step adapts to available space; playback stays fixed.
 export type DiagramFrame = "manual" | Playback["nodes"];
 
 // The dialog can resize after an orientation change. Use the measured canvas,
 // without subscribing to each frame of panning. A manual view keeps the same
 // world point in the centre and the same zoom when the window changes size.
-function RefitOnResize({ fit, frameRef }: { fit: DiagramFit; frameRef: RefObject<DiagramFrame> }) {
+function RefitOnResize({
+  fit,
+  frameRef,
+  geometry,
+  compact
+}: {
+  fit: DiagramFit;
+  frameRef: RefObject<DiagramFrame>;
+  geometry: Geometry;
+  compact: boolean;
+}) {
   const handheld = useMediaQuery(HANDHELD_QUERY);
   const width = useViewportStore((state) => state.width);
   const height = useViewportStore((state) => state.height);
@@ -194,12 +210,14 @@ function RefitOnResize({ fit, frameRef }: { fit: DiagramFit; frameRef: RefObject
   const resize = useEffectEvent((dx: number, dy: number) => {
     // Mobile browser controls can change height without a rotation.
     if (handheld && !dx) return;
-    if (frameRef.current === "manual") {
+    const frame = frameRef.current;
+    if (frame === "manual") {
       if (!dx && !dy) return;
       const { x, y, zoom } = camera.getViewport();
       void camera.setViewport({ x: x + dx / 2, y: y + dy / 2, zoom });
     } else {
-      void camera.fitView({ ...fit, nodes: frameRef.current });
+      const nodes = compact ? frame : diagramFocus(frame, geometry, width, height);
+      void camera.fitView({ ...fit, nodes });
     }
   });
   useEffect(() => {
@@ -207,12 +225,21 @@ function RefitOnResize({ fit, frameRef }: { fit: DiagramFit; frameRef: RefObject
     const before = previous.current;
     const windowHeight = window.innerHeight;
     previous.current = { width, height, windowHeight, fit };
-    if (!before) return;
-    // The inspector changes height as steps are selected. Do not override that
-    // selection. A media query can settle one render after the measurement.
-    if (width !== before.width || windowHeight !== before.windowHeight || fit !== before.fit)
+    // A direction change remounts this canvas. The details can also change
+    // height after selection without changing the window size.
+    const step = frameRef.current?.length === 1;
+    if (!before) {
+      if (step && !compact) resize(width, height);
+      return;
+    }
+    if (
+      width !== before.width ||
+      windowHeight !== before.windowHeight ||
+      fit !== before.fit ||
+      (step && !compact && height !== before.height)
+    )
       resize(width - before.width, height - before.height);
-  }, [width, height, fit]);
+  }, [width, height, fit, compact, frameRef]);
   return null;
 }
 
@@ -239,6 +266,7 @@ export function DiagramCanvas({
   show,
   clear,
   wide,
+  compact,
   fit,
   start
 }: {
@@ -255,6 +283,7 @@ export function DiagramCanvas({
   show: (id: string) => void;
   clear: () => void;
   wide: boolean;
+  compact: boolean;
   fit: DiagramFit;
   start?: string;
 }) {
@@ -369,7 +398,7 @@ export function DiagramCanvas({
       edgesFocusable={false}
       deleteKeyCode={null}
       onInit={(instance) => {
-        frameRef.current = initialFit.nodes;
+        if (compact || frameRef.current?.length !== 1) frameRef.current = initialFit.nodes;
         cameraRef.current = instance;
       }}
       onMove={(event) => {
@@ -379,7 +408,7 @@ export function DiagramCanvas({
       onPaneClick={clear}
       aria-label={diagram.title}
     >
-      <RefitOnResize fit={fit} frameRef={frameRef} />
+      <RefitOnResize fit={fit} frameRef={frameRef} geometry={geometry} compact={compact} />
       {trace && <Trace trace={trace} setPlaying={setPlaying} />}
       <Background
         variant={BackgroundVariant.Dots}

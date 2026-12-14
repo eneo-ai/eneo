@@ -3855,7 +3855,7 @@ def _configured_flows(examples):
     deliveries = [
         [
             _step(1, input_source="http_get", input_type="json", input_config=request),
-            _step(2),
+            _step(2, review_policy=examples["approval_review"]),
             _step(
                 3,
                 output_mode="http_post",
@@ -3922,7 +3922,8 @@ def test_each_configuration_example_is_saved_and_published():
         assert all("HTTP_MISSING_AUTH" in str(refusal) for refusal in publish), publish
 
 
-def test_an_example_shown_as_a_value_of_add_step_is_a_value_it_takes():
+@pytest.mark.parametrize("review", ["editable_review", "approval_review"])
+def test_an_example_shown_as_a_value_of_add_step_is_a_value_it_takes(review):
     from eneo.flows.domain.step_kinds import (
         FlowStepKind,
         StepKindValues,
@@ -3935,7 +3936,7 @@ def test_an_example_shown_as_a_value_of_add_step_is_a_value_it_takes():
         {
             "instruction": "Läs.",
             "upload": examples["runtime_input"],
-            "review": examples["editable_review"],
+            "review": examples[review],
             "long_material": examples["long_material"],
         }
     )

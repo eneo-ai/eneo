@@ -183,7 +183,8 @@ _INPUT_BINDINGS_SHAPE = (
     ' output_contract, dotted for a nested field: "sak.diarienummer"),'
     " label (written before the value) and, in a compose_text step,"
     ' item_template ("{titel}: {text}" for each item of a list field).'
-    " A step that reads two fields of step 1's json result: "
+    " Text bindings render null as blank. If the step needs the entire previous"
+    " JSON, omit input_bindings in add_step. To select two fields from a larger result: "
     + _example(INPUT_BINDINGS_EXAMPLES["fields"])
     + ". A step that reads the whole text of step 1: "
     + _example(INPUT_BINDINGS_EXAMPLES["text"])
@@ -2934,8 +2935,11 @@ async def sketch_flow(
     """Show an interactive unsaved workflow proposal when asked for a sketch,
     preview or flowchart. Never edit or run in the same turn. Ordered steps:
     sources are 0 for input or earlier step numbers starting at 1 (50 links total).
-    Use unique short names. For a handoff, show the material ready to share
-    without assuming assignment or delivery. No personal data, IDs, links or secrets."""
+    Use unique short names. Set review=true on the result a person must
+    check or edit, e.g. extract (review=true) then PDF. Omit steps just for
+    entering input or confirming that result. Use one step for sections of
+    one text. Show what is ready to share without assuming delivery.
+    No personal data, IDs, links or secrets."""
 
     async def operation(container, chat, request):
         try:

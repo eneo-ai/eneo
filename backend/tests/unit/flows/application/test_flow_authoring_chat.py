@@ -58,8 +58,7 @@ def test_estimated_usage_cannot_stand_in_for_verified_savings() -> None:
     instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
 
     assert (
-        "Attribute estimated usage to the sampled runs. The draft may differ"
-        in instructions
+        "Only runs with measurements contribute to the token estimate" in instructions
     )
     assert "For advice alone, stop after explaining" in instructions
     assert "Never present it as savings" in instructions

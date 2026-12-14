@@ -140,14 +140,19 @@ class StepKindValues(BaseModel):
     )
     output_contract: dict[str, Any] | None = Field(
         default=None,
-        description="JSON Schema instead of example. Declare type object or array at the root.",
+        description=(
+            "JSON Schema instead of example. A list has type array at the root, without a wrapper object. "
+            "For each field, required controls presence, type controls nullability. "
+            "If all fields allow null, include it in every type, even the main value, "
+            'e.g. {"type":["string","null"]}.'
+        ),
     )
     input_bindings: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "What the step reads, shaped as update_step describes it; the step "
-            "then reads it as text. Left out, the step reads the step before "
-            "it (step 1: the run's input)."
+            "Omit for the run input at step 1 or the full previous result, including JSON nulls. "
+            "For selected fields use the update_step binding shape. The step then gets "
+            "text, with blank values for nulls."
         ),
     )
     review: FlowStepReviewPolicy | None = Field(

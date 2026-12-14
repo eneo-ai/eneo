@@ -27,7 +27,7 @@ import {
   type DiagramCamera,
   type DiagramFrame
 } from "./flow-diagram-canvas";
-import { diagramLayout, diagramTrace } from "./flow-diagram-layout";
+import { diagramFocus, diagramLayout, diagramTrace } from "./flow-diagram-layout";
 import { diagramNeighborhood, neighborhoodLine } from "./flow-diagram-scope";
 
 type Props = { diagram: FlowDiagram; names?: Map<string, string>; refreshing?: boolean };
@@ -47,10 +47,6 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
   const camera = useRef<DiagramCamera | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const frameRef = useRef<DiagramFrame>(undefined);
-  const fitTo = (nodes?: { id: string }[], ms = duration) => {
-    frameRef.current = nodes;
-    void camera.current?.fitView({ ...fit, nodes, duration: ms, interpolate: "linear" });
-  };
   const zoom = (action: "zoomOut" | "zoomIn") => {
     frameRef.current = "manual";
     void camera.current?.[action]({ duration });
@@ -77,6 +73,15 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     [diagram, around]
   );
   const geometry = useMemo(() => diagramLayout(visible, direction), [visible, direction]);
+  const fitTo = (frame?: { id: string }[], ms = duration) => {
+    // Keep the intended step, even while all its neighbours fit on screen.
+    frameRef.current = frame;
+    const area = viewport.current;
+    const nodes = compact
+      ? frame
+      : diagramFocus(frame, geometry, area?.clientWidth ?? 0, area?.clientHeight ?? 0);
+    void camera.current?.fitView({ ...fit, nodes, duration: ms, interpolate: "linear" });
+  };
   const trace = useMemo(() => diagramTrace(geometry, focus), [geometry, focus]);
   const node = focus ? byId.get(focus) : null;
   const label = (id: string) => {
@@ -109,6 +114,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
     setPlaying(false);
     // Both views require a selection. Fitting the camera must not switch steps.
     if (partial || detailed) return;
+    if (frameRef.current !== "manual") frameRef.current = undefined;
     setSelected(null);
     announce(diagram.description);
   };
@@ -140,13 +146,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
             .filter(Boolean)
             .join(". ")
     );
-    if (!partial || (compact && id === focus)) {
-      // Keep neighbouring sources visible when the whole graph fits at reading size.
-      const area = viewport.current;
-      const fits =
-        area && geometry.width <= area.clientWidth && geometry.height <= area.clientHeight;
-      fitTo(!compact && fits ? undefined : [{ id }]);
-    }
+    if (!partial || (compact && id === focus)) fitTo([{ id }]);
   };
   const rotate = direction === "LR" ? t("flows_diagram_down") : t("flows_diagram_right");
   const connectionCount = sources.length + targets.length;
@@ -296,6 +296,7 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
           frameRef={frameRef}
           show={show}
           clear={clear}
+          compact={compact}
           wide={wide}
           fit={fit}
           start={start}
@@ -324,8 +325,11 @@ export default function DiagramView({ diagram: initial, names, refreshing }: Pro
                 {label(node.id)}
               </Text>
               {node.explanation && <p>{node.explanation}</p>}
-              {more ? (
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3">
+              {!names && more?.review && (
+                <p className="text-ax-text-secondary mt-1">{more.review}</p>
+              )}
+              {names && more ? (
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                   {fields.map(
                     ([title, value]) =>
                       value && (
