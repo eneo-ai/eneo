@@ -91,6 +91,21 @@ async def auth_headers_with_session(client, auth_headers, redis_client, db_conta
     return auth_headers, cookies_dict
 
 
+@pytest.fixture
+async def audit_access_session(client, auth_headers_with_session):
+    """An audit access session whose cookie the test client sends by itself.
+
+    For tests of routes that need a session but are not about the session:
+    they keep calling with ``headers=auth_headers`` alone. Yields the session
+    id.
+    """
+    _headers, cookies = auth_headers_with_session
+    session_id = cookies["audit_session_id"]
+    client.cookies.set("audit_session_id", session_id)
+    yield session_id
+    client.cookies.delete("audit_session_id")
+
+
 @dataclass
 class TestUser2:
     """Test user from a second tenant for isolation testing."""

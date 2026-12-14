@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.usefixtures("audit_access_session")
 
 
 @pytest.mark.parametrize(
@@ -20,6 +20,7 @@ pytestmark = pytest.mark.integration
 async def test_completed_export_signed_download_is_independent_of_ambient_identity(
     client,
     auth_headers,
+    audit_access_session,
     redis_client,
     db_container,
     tmp_path,
@@ -46,6 +47,7 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
         url = status.json()["signed_download_url"]
         assert url.startswith(f"{base}/signed-download?token=")
         # No cookie, API key or bearer is required for this already-authorized file.
+        client.cookies.delete("audit_session_id")
         response = await client.get(url)
         assert response.status_code == 200
         assert response.content == content
@@ -61,14 +63,24 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
             await client.get(url.replace(str(job_id), str(uuid4()), 1))
         ).status_code == 403
         now = int(time.time())
+        # A token for another tenant cannot lean on this tenant's session.
         other_tenant = signed_urls.generate_audit_export_download_token(
-            job_id, now + 60, uuid4()
+            job_id,
+            now + 60,
+            uuid4(),
+            access_session_id=audit_access_session,
+            actor_id=None,
         )
         assert (
             await client.get(f"{base}/signed-download", params={"token": other_tenant})
-        ).status_code == 404
+        ).status_code == 401
         expired = signed_urls.generate_audit_export_download_token(
-            job_id, now - 1, tenant_id, issued_at=now - 61
+            job_id,
+            now - 1,
+            tenant_id,
+            access_session_id=audit_access_session,
+            actor_id=None,
+            issued_at=now - 61,
         )
         assert (
             await client.get(f"{base}/signed-download", params={"token": expired})
@@ -77,11 +89,43 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
             await client.get(f"{base}/signed-download", params={"token": "invalid"})
         ).status_code == 401
         # The existing credential-authenticated API remains available.
+        cookies = {"audit_session_id": audit_access_session}
         assert (
-            await client.get(f"{base}/download", headers=auth_headers)
+            await client.get(f"{base}/download", headers=auth_headers, cookies=cookies)
         ).content == content
+
+        # Every download above left an entry that says why the log was opened.
+        entries = (
+            await client.get(
+                "/api/v1/audit/logs",
+                params={"actions": "audit_log_exported", "page_size": 1000},
+                headers=auth_headers,
+                cookies=cookies,
+            )
+        ).json()["logs"]
+        downloads = [
+            entry["metadata"]
+            for entry in entries
+            if entry["entity_id"] == str(job_id) and "download" in entry["metadata"]
+        ]
+        assert sorted(d["download"] for d in downloads) == [
+            "session",
+            "signed_link",
+            "signed_link",
+        ]
+        assert all(
+            d["access_justification"]["session_id"] == audit_access_session
+            for d in downloads
+        )
+
         path.unlink()
         assert (await client.get(url)).status_code == 404
+
+        # The link does not outlive the session it was issued under.
+        await redis_client.delete(f"audit_session:{audit_access_session}")
+        ended = await client.get(url)
+        assert ended.status_code == 401
+        assert ended.headers["X-Error-Code"] == "AUDIT_SESSION_EXPIRED"
     finally:
         await redis_client.delete(f"audit_export:{tenant_id}:{job_id}")
 

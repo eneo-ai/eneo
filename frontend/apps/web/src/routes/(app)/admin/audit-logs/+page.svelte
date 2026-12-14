@@ -639,7 +639,7 @@
 
       // Build export request body with current filters
       const params = $page.url.searchParams;
-      const requestBody: Record<string, string> = {
+      const requestBody: components["schemas"]["ExportJobRequest"] = {
         format: format === "json" ? "jsonl" : "csv"
       };
 
@@ -654,28 +654,16 @@
       }
       const actionParam = params.get("action");
       if (actionParam && actionParam !== "all") {
-        requestBody.action = actionParam;
+        requestBody.action = actionParam as components["schemas"]["ActionType"];
       }
       const actorId = params.get("actor_id");
       if (actorId) {
         requestBody.actor_id = actorId;
       }
 
-      // 1. Request async export
-      const response = await fetch("/admin/audit-logs/export/async", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(requestBody)
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Failed to start export");
-      }
-
-      const { job_id } = await response.json();
+      // 1. Request async export. The browser calls the backend itself, as it
+      // does for the log list, so the audit access session cookie goes along.
+      const { job_id } = await eneo.audit.requestExport(requestBody);
       exportJobId = job_id;
       exportStatus = "pending";
 
@@ -691,13 +679,7 @@
   async function pollExportStatus(jobId: string, format: "csv" | "json") {
     const poll = async () => {
       try {
-        const statusResponse = await fetch(`/admin/audit-logs/export/${jobId}/status`);
-
-        if (!statusResponse.ok) {
-          throw new Error("Failed to get export status");
-        }
-
-        const status = await statusResponse.json();
+        const status = await eneo.audit.exportStatus({ job_id: jobId });
         exportStatus = status.status;
         exportProgress = status.progress;
         exportProcessedRecords = status.processed_records;
@@ -716,9 +698,14 @@
           const extension = format === "json" ? "jsonl" : "csv";
           const filename = `audit_logs_${dateStr}.${extension}`;
 
-          // Create a hidden link and click it to download
+          if (!status.signed_download_url) {
+            throw new Error("Export finished without a download link");
+          }
+
+          // Create a hidden link and click it to download. The link is the
+          // backend's short-lived signed address for this one file.
           const a = document.createElement("a");
-          a.href = `/admin/audit-logs/export/${jobId}/download`;
+          a.href = new URL(status.signed_download_url, eneo.client.baseUrl).toString();
           a.download = filename;
           document.body.appendChild(a);
           a.click();
@@ -757,16 +744,11 @@
     if (!exportJobId) return;
 
     try {
-      const response = await fetch(`/admin/audit-logs/export/${exportJobId}/cancel`, {
-        method: "POST"
-      });
-
-      if (response.ok) {
-        clearTimeout(pollTimer);
-        exportStatus = "cancelled";
-        exportError = "Export cancelled by user";
-        isExporting = false;
-      }
+      await eneo.audit.cancelExport({ job_id: exportJobId });
+      clearTimeout(pollTimer);
+      exportStatus = "cancelled";
+      exportError = "Export cancelled by user";
+      isExporting = false;
     } catch (err) {
       console.error("Cancel failed:", err);
     }

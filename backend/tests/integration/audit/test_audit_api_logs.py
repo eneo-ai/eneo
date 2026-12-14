@@ -348,6 +348,7 @@ class TestRateLimiting:
         )
 
 
+@pytest.mark.usefixtures("audit_access_session")
 class TestUserLogsEndpoint:
     """Tests for /logs/user/{user_id} GDPR endpoint."""
 
