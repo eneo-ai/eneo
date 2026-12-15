@@ -20495,6 +20495,21 @@ export interface components {
      * @enum {string}
      */
     FlowInputType: "text" | "json" | "image" | "audio" | "document" | "file" | "any";
+    /** FlowJsonInputStepPublic */
+    FlowJsonInputStepPublic: {
+      /**
+       * In Request
+       * @description A configured HTTP request or fixed tool argument directly reads JSON input.
+       */
+      in_request: boolean;
+      /**
+       * Step Id
+       * Format: uuid
+       */
+      step_id: string;
+      /** Step Order */
+      step_order: number;
+    };
     /** FlowLiveTranscriptionAvailabilityPublic */
     FlowLiveTranscriptionAvailabilityPublic: {
       /** Available */
@@ -22472,6 +22487,11 @@ export interface components {
       flow_id: string;
       /** Form Fields */
       form_fields?: components["schemas"]["FormFieldPublic"][];
+      /**
+       * Json Input Steps
+       * @description Published steps requiring JSON input, in order. Only available to editors using a user session. Empty for API keys.
+       */
+      json_input_steps?: components["schemas"]["FlowJsonInputStepPublic"][];
       /** Published Flow Version */
       published_flow_version: number;
       /**
@@ -31141,6 +31161,11 @@ export interface components {
        */
       order?: number | null;
       /**
+       * Request Steps
+       * @description Subset of used_by_steps with a direct reference in a configured HTTP request or fixed tool argument.
+       */
+      request_steps?: number[];
+      /**
        * Required
        * @description Whether run creation requires a value for this input field.
        * @default false
@@ -31148,6 +31173,11 @@ export interface components {
       required?: boolean;
       /** @description Form control type clients should render. One of: text, number, date, select, multiselect, list. */
       type: components["schemas"]["FlowFormFieldType"];
+      /**
+       * Used By Steps
+       * @description Published step numbers that reference this field directly. Excludes whole-input and indirect reads.
+       */
+      used_by_steps?: number[];
     };
     /** FormatLimit */
     FormatLimit: {

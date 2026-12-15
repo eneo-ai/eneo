@@ -74,6 +74,15 @@ than everything, and it documents the flow's data path for the next author.
 
 ## Choose what the person running the flow can provide
 
+Before starting a published flow in the new web app, check which steps
+refer directly to each form answer. A later step can still use the answer
+through an earlier step's result or by reading the whole input.
+
+If the flow requires JSON input, start it through the
+[API](/guides/flows-api-guide#get-the-run-contract). Pasting JSON into a
+text field won't work. If you can edit the flow, the run dialog shows which
+steps in the published version need JSON.
+
 In the step's **Underlag**, turn on **Ta emot filer** to let the person running
 the flow supply attachments. For text and JSON steps, choose whether those
 attachments are documents, audio or files. Document, audio and file steps use
@@ -126,6 +135,8 @@ the call.
   it again.
 - Each argument is a fixed value or exactly one variable from the flow, such as
   an earlier step's result. One argument cannot combine text with a variable.
+  In the new web app, check the selected variable by name and change its
+  source in the argument row.
 - Each argument the tool's schema names has a row of its own, which shows the
   argument's type when the schema names one type. Required arguments come
   first, in the order the schema lists them. A text, number, yes/no or choice

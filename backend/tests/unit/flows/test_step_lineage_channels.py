@@ -507,6 +507,35 @@ def _field_reads(**shape: Any) -> tuple[FormFieldRead, ...]:
     return step_form_field_reads(**values, form_field_names=_FIELDS)
 
 
+@pytest.mark.parametrize(
+    ("source", "config"),
+    [
+        (
+            FlowInputSource.HTTP_GET,
+            _http_config(url="https://example.org/{{ kommun }}"),
+        ),
+        (
+            FlowInputSource.TOOL,
+            {"tool": {**_TOOL_IDS, "arguments": {"q": "{{ kommun }}"}}},
+        ),
+    ],
+)
+def test_request_fields_exclude_prompt_and_whole_input_reads(
+    source: FlowInputSource, config: dict[str, object]
+) -> None:
+    reads = _field_reads(
+        input_source=source,
+        input_config=config,
+        prompt_template="kommun {{ arende }} {{flow_input}}",
+    )
+    assert {
+        (read.field, read.in_request) for read in reads if not read.whole_input
+    } == {
+        ("kommun", True),
+        ("arende", False),
+    }
+
+
 def test_form_fields_are_read_per_channel_by_path_and_bare_name() -> None:
     reads = _field_reads(
         input_bindings={"question": "{{ flow_input.kommun }}"},

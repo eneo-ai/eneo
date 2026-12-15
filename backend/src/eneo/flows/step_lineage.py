@@ -407,6 +407,7 @@ class FormFieldRead:
     field: str
     site: str
     whole_input: bool = False
+    in_request: bool = False
 
 
 def step_form_field_reads(
@@ -442,7 +443,9 @@ def step_form_field_reads(
             for name in sorted(fields)
         )
 
-    def template(channel: ReadChannel, text: str, site: str | None) -> None:
+    def template(
+        channel: ReadChannel, text: str, site: str | None, *, in_request: bool = False
+    ) -> None:
         for reference in analyze_template(
             text, step_refs=step_ref_mapping, form_field_names=fields
         ):
@@ -451,7 +454,7 @@ def step_form_field_reads(
                 every_field(channel, read_site)
                 continue
             reads.extend(
-                FormFieldRead(channel, name, read_site)
+                FormFieldRead(channel, name, read_site, in_request=in_request)
                 for name in sorted(
                     referenced_form_fields([reference], form_field_names=fields)
                 )
@@ -496,6 +499,7 @@ def step_form_field_reads(
                 "config",
                 text,
                 ".".join((column, *(str(segment) for segment in path))),
+                in_request=channel.in_request,
             )
     reads.extend(
         FormFieldRead("config", name, DELIVERABLE_FILE_NAME_READ_SITE)
@@ -658,6 +662,7 @@ class ConfigChannel:
     # steps before it are the ones its templates read, and ``föregående_steg``
     # names the step before it.
     context_step_order: int
+    in_request: bool = False
 
 
 def config_channel(
@@ -683,13 +688,16 @@ def config_channel(
         column,
         _http_config_sites(config),
         step_order + 1 if column == "output_config" else step_order,
+        in_request=True,
     )
 
 
 def _tool_channel(
     config: Mapping[str, object] | None, step_order: int
 ) -> ConfigChannel:
-    return ConfigChannel("input_config", tool_reference_sites(config), step_order)
+    return ConfigChannel(
+        "input_config", tool_reference_sites(config), step_order, in_request=True
+    )
 
 
 def _template_fill_sites(

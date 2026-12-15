@@ -103,6 +103,22 @@ def _limits() -> FlowInputLimits:
         ([2, 4], None, {}, None, True, False),
         ([1], "case_id", {"case": "{{ flow_input.case_id }}"}, None, True, False),
         ([1], "case_id", {"case": "flow_input.case_id"}, None, False, False),
+        (
+            [1, 3],
+            "region",
+            {"x": "{{region}}", "y": "{{flow_input.region}}"},
+            None,
+            True,
+            False,
+        ),
+        (
+            [1, 3],
+            None,
+            {"x": "{{flow_input.json}}", "y": "{{indata_json}}"},
+            None,
+            True,
+            True,
+        ),
         ([1], None, {"case": "{{ flow_input.text }}"}, None, True, False),
         ([1], None, {"case": "{{ indata_text }}"}, None, True, False),
         ([1], None, {"case": "{{ indata_json.case_id }}"}, None, True, True),
@@ -183,16 +199,38 @@ async def test_run_contract_inputs_come_from_the_published_version(
         },
     )
 
-    contract = await _service(
+    service = _service(
         flow_service=flow_service,
         settings_service=settings_service,
         flow_version_repo=versions,
-    ).get_run_contract(flow_id=flow.id, space=_SPACE)
+    )
+    contract = await service.get_run_contract(flow_id=flow.id, space=_SPACE)
 
     assert contract.published_flow_version == 2
     assert contract.uses_flow_input is uses_flow_input
     assert contract.tool_step_orders == tool_orders
     assert contract.requires_json_input is requires_json
+    assert contract.json_input_steps == []
+    if field:
+        orders = tool_orders if uses_flow_input else []
+        assert contract.form_fields[0].used_by_steps == orders
+        assert contract.form_fields[0].request_steps == orders
+        repeated = await service.get_run_contract(flow_id=flow.id, space=_SPACE)
+        assert repeated.form_fields[0].used_by_steps == orders
+        assert repeated.form_fields[0].request_steps == orders
+    if requires_json:
+        for editable in (True, False):
+            result = await service.get_run_contract(
+                flow_id=flow.id,
+                space=_SPACE,
+                can_inspect=lambda current: editable and current == flow,
+            )
+            assert result.requires_json_input
+            assert [(s.step_order, s.in_request) for s in result.json_input_steps] == (
+                [(order, bool(tool_orders)) for order in tool_orders or [1]]
+                if editable
+                else []
+            )
 
 
 @pytest.mark.parametrize("mode", ["process_each_section", "summarize"])

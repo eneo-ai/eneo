@@ -30,6 +30,7 @@ import { keepFocusVisible } from "../keep-focus-visible";
 import { cn } from "@/lib/utils";
 import { formFieldsOf, restrictedBeforeApproval } from "../flow-form-fields";
 import type { FlowPublic } from "../flows-api";
+import { JsonInputGuidance } from "./json-input-guidance";
 import { RecordingKeeper } from "./recording/recording-keeper";
 import { RunRecorder, type RecorderHandle } from "./recording/run-recorder";
 import {
@@ -218,6 +219,7 @@ type Review = {
 function StartRunForm({
   flow,
   contract,
+  contractCurrent,
   formId,
   reviewed,
   onReview,
@@ -228,6 +230,7 @@ function StartRunForm({
 }: {
   flow: FlowPublic;
   contract: RunContract;
+  contractCurrent: boolean;
   formId: string;
   /** The summary shows: the form is hidden, and sending it starts the run. */
   reviewed: Review | null;
@@ -247,9 +250,8 @@ function StartRunForm({
     if (contract.requires_json_input) {
       // A refreshed contract can remove the focused submit button or error.
       if (document.activeElement === document.body) summaryRef.current?.focus();
-      announce(t("flow_runs_json_input_title") + ". " + t("flow_runs_json_input_help"));
     }
-  }, [announce, contract.requires_json_input, t]);
+  }, [contract.requires_json_input, contractCurrent]);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
   const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent, reserve, reserved } =
     useRuntimeUploads(flow.id, contract.runtime_upload_policy);
@@ -536,12 +538,7 @@ function StartRunForm({
           tabIndex={-1}
           className="rounded-ax-inner focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
         >
-          <Banner
-            status="info"
-            title={t("flow_runs_json_input_title")}
-            description={t("flow_runs_json_input_help")}
-            collapsible={false}
-          />
+          <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
         </div>
         {previous && !summaryIsEmpty(previous) ? (
           <>
@@ -789,6 +786,8 @@ export function StartRunDialog({
   });
 
   const apiOnly = contract.data?.requires_json_input === true;
+  // Keep the last successful response during a refresh so an open step keeps focus.
+  const contractCurrent = contract.isSuccess;
   const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");
 
   function review(next: Review | null) {
@@ -839,6 +838,7 @@ export function StartRunDialog({
           {reviewed && !apiOnly ? (
             <StartRunSummary
               summary={reviewed.summary}
+              showFieldUsage={reviewed.contract === contract.data && contractCurrent}
               takesInput={takesInput(flow, reviewed.contract)}
               headingRef={summaryHeading}
               notices={
@@ -853,6 +853,7 @@ export function StartRunDialog({
           <StartRunForm
             flow={flow}
             contract={contract.data}
+            contractCurrent={contractCurrent}
             formId={formId}
             reviewed={reviewed}
             onReview={review}

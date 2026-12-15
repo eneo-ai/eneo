@@ -18,6 +18,7 @@ import pytest
 import sqlalchemy as sa
 
 from eneo.database.tables.roles_table import Roles
+from eneo.database.tables.spaces_table import SpacesUsers
 from eneo.database.tables.users_table import users_roles_table
 from eneo.roles.permissions import Permission
 from eneo.users.user import UserAdd, UserState
@@ -114,7 +115,9 @@ async def _create_space(client, *, token):
     return resp.json()["id"]
 
 
-async def _create_flow(client, *, token: str, space_id: str, name: str) -> str:
+async def _create_flow(
+    client, *, token: str, space_id: str, name: str, question: str | None = None
+) -> str:
     resp = await client.post(
         "/api/v1/flows/",
         json={
@@ -143,6 +146,7 @@ async def _create_flow(client, *, token: str, space_id: str, name: str) -> str:
             "steps": [
                 {
                     "assistant_id": flow_assistant_id,
+                    **({"input_bindings": {"question": question}} if question else {}),
                     "step_order": 1,
                     "input_source": "flow_input",
                     "input_type": "text",
@@ -163,6 +167,28 @@ async def _publish_flow(client, *, token: str, flow_id: str) -> None:
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200, resp.text
+
+
+async def _flow_runner_token(db_container, regular_user, *, space_id: str) -> str:
+    async with db_container() as container:
+        session = container.session()
+        role = Roles(
+            name=f"Flow runner {uuid4().hex[:8]}",
+            permissions=[Permission.FLOWS_RUN.value],
+            tenant_id=regular_user.tenant_id,
+        )
+        session.add(role)
+        session.add(
+            SpacesUsers(space_id=UUID(space_id), user_id=regular_user.id, role="viewer")
+        )
+        await session.flush()
+        await session.execute(
+            sa.insert(users_roles_table).values(
+                user_id=regular_user.id, role_id=role.id
+            )
+        )
+        runner = await container.user_repo().get_user_by_id(regular_user.id)
+        return container.auth_service().create_access_token_for_user(runner)
 
 
 async def _create_service_key(
@@ -751,6 +777,75 @@ async def test_service_key_direct_flow_get_requires_admin_and_preserves_runtime_
         headers={"X-API-Key": read_secret},
     )
     assert read_draft_runtime.status_code == 404, read_draft_runtime.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("permission", ["read", "admin"])
+async def test_json_input_steps_are_visible_only_with_edit_access(
+    client, db_container, flow_admin_token, regular_user, permission
+):
+    space_id = await _create_space(client, token=flow_admin_token)
+    flow_id = await _create_flow(
+        client,
+        token=flow_admin_token,
+        space_id=space_id,
+        name="Structured input",
+        question="{{flow_input.json.measurement}}",
+    )
+    await _publish_flow(client, token=flow_admin_token, flow_id=flow_id)
+    runner_token = await _flow_runner_token(
+        db_container, regular_user, space_id=space_id
+    )
+    personal_key = await client.post(
+        "/api/v1/api-keys",
+        json={
+            "name": f"flow-reader-{uuid4().hex[:8]}",
+            "key_type": "sk_",
+            "ownership": "user",
+            "scope_type": "space",
+            "scope_id": space_id,
+            "permission": permission,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+        },
+        headers={"Authorization": f"Bearer {flow_admin_token}"},
+    )
+    assert personal_key.status_code == 201, personal_key.text
+    key = await _create_service_key(
+        client,
+        token=flow_admin_token,
+        scope_type="space",
+        scope_id=space_id,
+        permission="admin",
+        expires_at=(datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+    )
+    assert key.status_code == 201
+    url = f"/api/v1/flows/{flow_id}/run-contract/"
+    editor = await client.get(
+        url, headers={"Authorization": f"Bearer {flow_admin_token}"}
+    )
+    runner = await client.get(url, headers={"Authorization": f"Bearer {runner_token}"})
+    personal = await client.get(
+        url, headers={"X-API-Key": personal_key.json()["secret"]}
+    )
+    service = await client.get(url, headers={"X-API-Key": key.json()["secret"]})
+    for response in (editor, runner, personal, service):
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.json()["requires_json_input"] is True
+        assert "measurement" not in response.text
+    (step,) = editor.json()["json_input_steps"]
+    definition = await client.get(
+        f"/api/v1/flows/{flow_id}/",
+        headers={"Authorization": f"Bearer {flow_admin_token}"},
+    )
+    assert step == {
+        "step_id": definition.json()["steps"][0]["id"],
+        "step_order": 1,
+        "in_request": False,
+    }
+    for response in (runner, personal, service):
+        assert response.json()["json_input_steps"] == []
 
 
 @pytest.mark.integration

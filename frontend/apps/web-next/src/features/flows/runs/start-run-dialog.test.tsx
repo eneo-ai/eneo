@@ -9,7 +9,7 @@ import { toast } from "@/lib/toast";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
-import { makeFlow, makeStep } from "../flow-fixtures";
+import { flowPermissions, makeFlow, makeStep } from "../flow-fixtures";
 import type { FlowStep } from "../flows-api";
 import { makeContract, makeInput, makeRunDetail, makeRunSummary } from "./run-fixtures";
 import { runKeys, type RunContract, type RunPublic } from "./runs-api";
@@ -106,14 +106,20 @@ const contract = makeContract({
   steps_requiring_input: [makeInput({ step_id: "step-1", label: "Brevet", required: true })]
 });
 
+/** Document order is also the tab order for these controls. */
+const before = (first: Element, second: Element) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
 function Harness({
   onStarted,
   metadata = null,
-  steps
+  steps,
+  canEdit
 }: {
   onStarted: (run: RunPublic) => void;
   metadata?: Record<string, unknown> | null;
   steps?: FlowStep[];
+  canEdit: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -122,7 +128,12 @@ function Harness({
         Kör
       </button>
       <StartRunDialog
-        flow={makeFlow({ published_version: 4, metadata_json: metadata, ...(steps && { steps }) })}
+        flow={makeFlow({
+          published_version: 4,
+          permissions: flowPermissions({ can_edit: canEdit }),
+          metadata_json: metadata,
+          ...(steps && { steps })
+        })}
         open={open}
         onOpenChange={setOpen}
         onStarted={onStarted}
@@ -134,12 +145,13 @@ function Harness({
 async function openDialog(
   withContract: RunContract = contract,
   metadata: Record<string, unknown> | null = null,
-  steps?: FlowStep[]
+  steps?: FlowStep[],
+  canEdit = true
 ) {
   api.routes[CONTRACT] = () => ({ body: withContract });
   const onStarted = vi.fn();
   const { queryClient } = renderInApp(
-    <Harness onStarted={onStarted} metadata={metadata} steps={steps} />
+    <Harness onStarted={onStarted} metadata={metadata} steps={steps} canEdit={canEdit} />
   );
   fireEvent.click(screen.getByRole("button", { name: "Kör" }));
   const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
@@ -880,9 +892,6 @@ describe("StartRunDialog", () => {
       ],
       steps_requiring_input: [makeInput({ step_id: "step-1", label: "Brevet", required: true })]
     });
-    /** Whether `first` comes before `second` in the document, which is also the Tab order. */
-    const before = (first: Element, second: Element) =>
-      Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
     it("opens with the file, and the fields follow", async () => {
       const { dialog } = await openDialog(optionalFields);
@@ -947,6 +956,95 @@ describe("StartRunDialog", () => {
     fireEvent.click(within(dialog).getAllByRole("button", { name: messages.close }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  const structured = makeContract({
+    published_flow_version: 4,
+    requires_json_input: true,
+    json_input_steps: [
+      { step_order: 1, step_id: "step-1", in_request: true },
+      { step_order: 2, step_id: "step-2", in_request: false }
+    ]
+  });
+
+  it("lets an editor inspect the matching step without sending data or revealing its configuration", async () => {
+    const { dialog } = await openDialog(structured, null, [
+      makeStep(1, {
+        user_description: "Hämta prognos",
+        input_source: "tool",
+        input_config: { tool: { arguments: { city: "{{flow_input.json.private}}" } } }
+      }),
+      makeStep(2, { user_description: "Sammanfatta" })
+    ]);
+    const view = within(dialog);
+    const first = view.getByRole("button", { name: /Steg 1.*Anrop med JSON/ });
+    const second = view.getByRole("button", { name: /Steg 2.*Läser JSON/ });
+    expect(before(first, second)).toBe(true);
+    first.focus();
+    fireEvent.click(first);
+    expect(view.getByText("Hämta prognos")).toBeTruthy();
+    expect(document.activeElement).toBe(first);
+    expect(view.getByRole("link").getAttribute("href")).toBe(
+      "https://docs.eneo.ai/dev/sv/guides/flows-api-guide#get-the-run-contract"
+    );
+    expect(dialog.textContent).not.toContain("private");
+    expect(dialog.querySelector("form, button[type=submit]")).toBeNull();
+    expect(api.stub.calls.every((call) => call.method === "GET")).toBe(true);
+    await expectNoAxeViolations(document.body);
+  });
+
+  it.each([
+    ["reordered steps", structured, [makeStep(1, { id: "step-2" }), makeStep(2, { id: "step-1" })]],
+    ["an older workspace", { ...structured, published_flow_version: 5 }, [makeStep(1), makeStep(2)]]
+  ] as const)("keeps published numbers without attaching names from %s", async (_, data, steps) => {
+    const { dialog } = await openDialog(data, null, [...steps]);
+    expect(within(dialog).getByText(messages.flow_runs_json_changed)).toBeTruthy();
+    expect(within(dialog).getByText(/Steg 2.*Läser JSON/)).toBeTruthy();
+    expect(dialog.textContent).not.toContain("Steg nummer");
+    expect(within(dialog).queryByRole("button", { name: /Steg/ })).toBeNull();
+  });
+
+  it("keeps an inspected step open and focused across a refresh of the same version", async () => {
+    const { dialog, queryClient } = await openDialog(structured);
+    const step = within(dialog).getByRole("button", { name: /Steg 1.*Anrop med JSON/ });
+    step.focus();
+    fireEvent.click(step);
+
+    const refresh = Promise.withResolvers<RunContract>();
+    const pending = queryClient.query({
+      queryKey: runKeys.contract("flow-1"),
+      queryFn: () => refresh.promise,
+      staleTime: 0
+    });
+    try {
+      await waitFor(() => expect(queryClient.isFetching()).toBe(1));
+      expect(document.activeElement).toBe(step);
+      expect(step.getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      refresh.resolve({ ...structured });
+      await act(() => pending.then(() => undefined));
+    }
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(document.activeElement).toBe(step);
+    expect(step.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("hides stale details on refresh failure without referring the editor to the owner", async () => {
+    const { dialog, queryClient } = await openDialog(structured);
+    api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const view = within(dialog);
+    expect(await view.findByText(messages.query_error_refresh_title)).toBeTruthy();
+    expect(view.queryByText(messages.flow_runs_json_input_help)).toBeNull();
+    expect(view.queryByRole("button", { name: /Steg 1/ })).toBeNull();
+    expect(dialog.querySelector("button[type=submit]")).toBeNull();
+  });
+
+  it("withholds even cached inspection details without edit access", async () => {
+    const { dialog } = await openDialog(structured, null, undefined, false);
+    expect(within(dialog).getByText(messages.flow_runs_json_input_help)).toBeTruthy();
+    expect(within(dialog).queryByRole("link")).toBeNull();
+    expect(dialog.textContent).not.toContain("Steg");
   });
 
   it("withdraws a stale start but still protects entered text when a new version requires JSON", async () => {
@@ -1273,9 +1371,6 @@ describe("StartRunDialog on a phone", () => {
         })
       ]
     };
-    /** Whether `first` comes before `second` in the document. */
-    const before = (first: Element, second: Element) =>
-      Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     const pieces = (dialog: HTMLElement) => ({
       recording: within(dialog).getByText(messages.flow_transcript_rec_heading),
       file: dialog.querySelector<HTMLInputElement>("input[type=file]")!,

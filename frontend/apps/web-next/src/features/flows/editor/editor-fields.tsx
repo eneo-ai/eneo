@@ -2,7 +2,7 @@ import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/Dropdo
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { Braces } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { createContext, useContext } from "react";
+import { createContext, useContext, type Ref } from "react";
 import type { FieldAnchor } from "./field-problems";
 import { variableEntryLabel, variableGroupTitle } from "./step-labels";
 import type { FlowPublic } from "./step-types";
@@ -117,11 +117,15 @@ export function EditorSection({
  * where they are added: not a disabled row, which the arrow keys skip.
  */
 export function VariablePicker({
+  ref,
+  ariaLabel,
   groups,
   onInsert,
   label,
   isDisabled
 }: {
+  ref?: Ref<HTMLButtonElement>;
+  ariaLabel?: string;
   groups: VariableGroup[];
   onInsert: (token: string) => void;
   label?: string;
@@ -150,6 +154,8 @@ export function VariablePicker({
       alignment="start"
       menuWidth={320}
       button={{
+        ref,
+        "aria-label": ariaLabel,
         label: label ?? t("flow_step_editor_insert_variable"),
         variant: "secondary",
         size: "sm",

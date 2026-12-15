@@ -176,6 +176,22 @@
           }
         },
         {
+          "id": "flow-form-answer-steps",
+          "permissions": {
+            "allOf": ["flows_run"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "See which steps use your form answers",
+            "sv": "Se vilka steg som använder dina formulärsvar"
+          },
+          "body": {
+            "en": "Before you start a flow in the new web app, you can see which steps refer directly to each answer. If you can edit the flow, you can also see which steps need JSON input.",
+            "sv": "Innan du startar ett flöde i den nya webbappen ser du vilka steg som använder varje svar direkt. Om du kan redigera flödet ser du också vilka steg som kräver indata i JSON-format."
+          }
+        },
+        {
           "id": "flow-run-files-and-tool-steps",
           "permissions": {
             "allOf": ["flows_manage"]

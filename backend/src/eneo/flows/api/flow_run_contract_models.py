@@ -629,9 +629,27 @@ class FlowTemplateReadinessPublic(BaseModel):
     message_code: str | None = None
 
 
+class FlowJsonInputStepPublic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step_id: UUID
+    step_order: int = Field(ge=1)
+    in_request: bool = Field(
+        description="A configured HTTP request or fixed tool argument directly reads JSON input."
+    )
+
+
 class FormFieldPublic(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    used_by_steps: list[int] = Field(
+        default_factory=lambda: cast(list[int], []),
+        description="Published step numbers that reference this field directly. Excludes whole-input and indirect reads.",
+    )
+    request_steps: list[int] = Field(
+        default_factory=lambda: cast(list[int], []),
+        description="Subset of used_by_steps with a direct reference in a configured HTTP request or fixed tool argument.",
+    )
     name: str = Field(
         description=(
             "Runtime input key clients send in `input_payload_json`. This is also "
@@ -857,6 +875,10 @@ class FlowRunContractPublic(BaseModel):
     requires_json_input: bool = Field(
         default=False,
         description="Whether a published step explicitly reads a json or structured payload key at run start. Free text alone cannot supply it.",
+    )
+    json_input_steps: list[FlowJsonInputStepPublic] = Field(
+        default_factory=lambda: cast(list[FlowJsonInputStepPublic], []),
+        description="Published steps requiring JSON input, in order. Only available to editors using a user session. Empty for API keys.",
     )
     tool_step_orders: list[int] = Field(
         default_factory=lambda: cast(list[int], []),
