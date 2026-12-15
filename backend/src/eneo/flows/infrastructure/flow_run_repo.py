@@ -8,6 +8,7 @@ from typing import Any, Collection, Sequence, TypedDict, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapper, aliased
@@ -36,6 +37,7 @@ from eneo.files.file_repo import (
 from eneo.flows.domain.flow import (
     FlowPersistedJsonObject,
     FlowRun,
+    FlowRunPollSnapshot,
     FlowRunStatus,
     FlowRunStatusSnapshot,
     FlowStepAttempt,
@@ -1004,9 +1006,32 @@ class FlowRunRepository:
         run_id: UUID,
         tenant_id: UUID,
         flow_id: UUID | None = None,
-    ) -> FlowRunStatusSnapshot:
+    ) -> FlowRunPollSnapshot:
+        # Retention changes the binding set without changing the lifecycle
+        # revision. Fingerprint only ordered binding IDs in the status query,
+        # never file content or names. A first-removal timestamp would miss
+        # later removals from the same step.
+        bindings = (
+            sa.select(
+                sa.func.array_agg(
+                    aggregate_order_by(
+                        FlowRunStepInputFiles.id, FlowRunStepInputFiles.id
+                    )
+                )
+            )
+            .where(
+                FlowRunStepInputFiles.tenant_id == FlowRuns.tenant_id,
+                FlowRunStepInputFiles.flow_run_id == FlowRuns.id,
+            )
+            .correlate(FlowRuns)
+            .scalar_subquery()
+        )
+        input_files_revision = sa.func.md5(
+            sa.cast(FlowRuns.id, sa.Text)
+            + sa.func.coalesce(sa.cast(bindings, sa.Text), "")
+        ).label("input_files_revision")
         stmt = (
-            sa.select(*_FLOW_RUN_STATUS_COLUMNS)
+            sa.select(*_FLOW_RUN_STATUS_COLUMNS, input_files_revision)
             .where(FlowRuns.id == run_id)
             .where(FlowRuns.tenant_id == tenant_id)
         )
@@ -1020,7 +1045,7 @@ class FlowRunRepository:
                 tenant_id=tenant_id,
                 flow_id=flow_id,
             )
-        return FlowRunStatusSnapshot.model_validate(row)
+        return FlowRunPollSnapshot.model_validate(row)
 
     async def get_status_with_speaker_labels(
         self,

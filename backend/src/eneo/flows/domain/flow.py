@@ -300,6 +300,12 @@ def flow_run_day(*, run_date: date | None, created_at: datetime) -> date:
     return run_date or created_at.astimezone(timezone.utc).date()
 
 
+class FlowRunPollSnapshot(FlowRunStatusSnapshot):
+    """The single-run status read also versions its mutable input bindings."""
+
+    input_files_revision: str
+
+
 class FlowRun(FlowRunStatusSnapshot):
     """Complete persisted run, including content required by execution and detail reads."""
 

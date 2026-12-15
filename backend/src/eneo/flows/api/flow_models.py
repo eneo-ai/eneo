@@ -1988,6 +1988,13 @@ class FlowRunStatusPublic(FlowRunSummaryPublic):
         json_schema_extra={"example": FLOW_RUN_STATUS_PUBLIC_EXAMPLE},
     )
 
+    input_files_revision: str | None = Field(
+        default=None,
+        description=(
+            "Opaque cache key for the run's input file bindings. When it changes, "
+            "refresh steps and evidence even if the run has finished."
+        ),
+    )
     result_delivery: FlowRunWebhookDeliveryStatePublic | None = Field(
         default=None,
         description=(

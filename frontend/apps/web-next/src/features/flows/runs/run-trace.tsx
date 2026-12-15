@@ -139,7 +139,12 @@ export function RunTrace({
   const headingId = useId();
   const [requested, setRequested] = useState(false);
   const evidence = useQuery({
-    ...runEvidenceQueryOptions(flow.id, summary.id, isTerminal(summary.status)),
+    ...runEvidenceQueryOptions(
+      flow.id,
+      summary.id,
+      isTerminal(summary.status),
+      summary.input_files_revision
+    ),
     enabled: requested
   });
 

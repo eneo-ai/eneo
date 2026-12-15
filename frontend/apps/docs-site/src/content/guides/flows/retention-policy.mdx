@@ -181,7 +181,7 @@ When a time is set or shortened, every upload of the Flow older than it is remov
 
 ### What the run looks like afterwards
 
-- Files uploaded at different times can expire separately. The step shows when the first file was removed (`runtime_input_files_removed_at`). You can download the remaining files. The API reports `none`, `partial` or `complete` in `runtime_input_file_removal_status`.
+- Files uploaded at different times can expire separately. The step shows when the first file was removed (`runtime_input_files_removed_at`). You can download the remaining files. The API reports `none`, `partial` or `complete` in `runtime_input_file_removal_status`. An open run page refreshes its steps and any open evidence on the next status check after removal. API clients can compare `input_files_revision` on the run status to detect changes even after the run has finished.
 - The transcript stays, with its corrections and speaker names. You can play the remaining individual recordings. If parts of a single continuous recording are missing, playback is unavailable. Complete any review that needs all the audio before the first file expires.
 - Live text streamed while the recording was made is removed with the recording. The transcript the run wrote from it stays.
 - The step keeps its historical input until the run is removed. This can include extracted text, original file names, file IDs, sizes and checksums. File names and text may contain personal data. Choose the run's retention time with that in mind.

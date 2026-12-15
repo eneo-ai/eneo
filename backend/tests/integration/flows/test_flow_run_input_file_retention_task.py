@@ -34,6 +34,7 @@ from eneo.database.tables.flow_tables import (
 )
 from eneo.database.tables.spaces_table import Spaces
 from eneo.files.file_models import FileContentVariant, FileType
+from eneo.flows.api.flow_assembler import FlowAssembler
 from eneo.flows.application.flow_run_history_retention_task import (
     FLOW_RUN_HISTORY_TASK,
 )
@@ -599,7 +600,19 @@ async def test_first_removal_preserves_later_upload_and_timestamp(
         )
     )
     await session.flush()
+
+    async def poll():
+        status = await FlowRunRepository(session).get_status(
+            run_id=fixture.run.id, flow_id=fixture.flow.id, tenant_id=test_tenant.id
+        )
+        return FlowAssembler.to_run_status_public(status)
+
+    original = await poll()
+    assert original.input_files_revision
+    assert (await poll()).input_files_revision == original.input_files_revision
     await _retain(session, now=now)
+    partial = await poll()
+    assert partial.input_files_revision != original.input_files_revision
     assert not await _file_exists(session, fixture.runtime_input_file.id)
     assert await _uses(session, later.id) == 2
     first = await _removed_at(session, fixture.step_result.id)
@@ -608,3 +621,11 @@ async def test_first_removal_preserves_later_upload_and_timestamp(
     await _retain(session, now=now + timedelta(hours=HOURS))
     assert not await _file_exists(session, later.id)
     assert await _removed_at(session, fixture.step_result.id) == first
+    complete = await poll()
+    assert complete.revision == partial.revision == original.revision
+    assert complete.input_files_revision
+    assert complete.input_files_revision not in {
+        original.input_files_revision,
+        partial.input_files_revision,
+    }
+    assert (await poll()).input_files_revision == complete.input_files_revision

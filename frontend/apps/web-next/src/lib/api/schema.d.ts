@@ -26847,6 +26847,11 @@ export interface components {
        */
       id: string;
       /**
+       * Input Files Revision
+       * @description Opaque cache key for the run's input file bindings. When it changes, refresh steps and evidence even if the run has finished.
+       */
+      input_files_revision?: string | null;
+      /**
        * Job Id
        * @description Background job that owns the current execution attempt. Diagnostic only; it is not addressable through the public API.
        */
