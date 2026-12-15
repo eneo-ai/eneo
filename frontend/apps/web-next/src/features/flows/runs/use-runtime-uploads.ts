@@ -250,7 +250,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
   const [uploads, setUploads] = useState<UploadsByStep>({});
   const current = useRef(uploads);
   const inFlight = useRef(new Map<string, AbortController>());
-  const files = useRef(new Map<string, { input: RuntimeInput; file: File }>());
+  const files = useRef(new Map<string, { input: RuntimeInput; file: File; replaces?: string }>());
   const claimed = useRef(false);
   const mounted = useRef(true);
   // Created once; an automatic attempt sends through the latest render's `send`.
@@ -347,15 +347,10 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     }
   }
 
-  async function checkAudio(
-    input: RuntimeInput,
-    entry: UploadEntry,
-    file: File,
-    max: number,
-    replaces?: string
-  ) {
+  async function checkAudio(input: RuntimeInput, entry: UploadEntry, file: File, max: number) {
     const seconds = await measureAudioSeconds(file).catch(() => null);
-    if (!mounted.current || !files.current.has(entry.key)) return;
+    const kept = files.current.get(entry.key);
+    if (!mounted.current || !kept) return;
     if (seconds != null && Math.floor(seconds) > max) {
       const problem = t("flow_run_extras_audio_too_long", {
         name: entry.name,
@@ -367,7 +362,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       announce(problem);
       return;
     }
-    if (replaces) remove(input.step_id, replaces);
+    if (kept.replaces) remove(input.step_id, kept.replaces);
     update(input.step_id, entry.key, { state: "uploading" });
     void upload(input, entry, file);
   }
@@ -402,7 +397,10 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       for (const entry of current.current[input.step_id] ?? []) {
         if (entry.recording) continue;
         // Supersede a pending check now. Keep the accepted file until its replacement passes.
-        if (durationLimit != null && (entry.state === "uploading" || entry.state === "done")) {
+        if (
+          durationLimit != null &&
+          (entry.state === "uploading" || entry.state === "done" || entry.retryable)
+        ) {
           replaces = entry.key;
         } else remove(input.step_id, entry.key);
       }
@@ -441,13 +439,13 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
         state: durationLimit == null ? "uploading" : "checking",
         progress: 0
       };
-      files.current.set(entry.key, { input, file });
+      files.current.set(entry.key, { input, file, replaces });
       started.push({ entry, file });
       return entry;
     });
     replace({ ...current.current, [input.step_id]: [...existing, ...added] });
     for (const { entry, file } of started) {
-      if (durationLimit != null) void checkAudio(input, entry, file, durationLimit, replaces);
+      if (durationLimit != null) void checkAudio(input, entry, file, durationLimit);
       else void upload(input, entry, file);
     }
     const firstRefusal = added.find((entry) => entry.problem);
@@ -508,9 +506,12 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const kept = files.current.get(key);
     if (!entry || entry.state !== "failed" || !kept) return;
     const { input, file } = kept;
-    // The same rule as adding: the other rows' slots; this row may use its own.
+    // A provisional replacement shares the original's slot until its duration check succeeds.
     const taken = (current.current[stepId] ?? []).filter(
-      (candidate) => candidate.key !== key && stays(candidate)
+      (candidate) =>
+        candidate.key !== key &&
+        files.current.get(candidate.key)?.replaces !== key &&
+        stays(candidate)
     ).length;
     if (input.max_files != null && taken >= input.max_files) {
       retries.reset(key);

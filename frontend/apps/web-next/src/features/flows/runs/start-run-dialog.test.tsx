@@ -57,7 +57,7 @@ const NO_INPUT = messages.flow_runs_start_no_input_title;
 
 /** Answers runtime uploads as the core does, at once. */
 class FakeUpload {
-  static sent: { url: string; body: FormData; finish: () => void }[] = [];
+  static sent: { url: string; body: FormData; finish: () => void; fail: () => void }[] = [];
   /** Holds every upload unanswered, as a connection that has stopped. */
   static hold = false;
   status = 0;
@@ -87,7 +87,12 @@ class FakeUpload {
       });
       this.onload?.();
     };
-    const sequence = FakeUpload.sent.push({ url: this.url, body, finish });
+    const sequence = FakeUpload.sent.push({
+      url: this.url,
+      body,
+      finish,
+      fail: () => this.onerror?.()
+    });
     if (!FakeUpload.hold) queueMicrotask(finish);
   }
 }
@@ -364,21 +369,62 @@ describe("StartRunDialog", () => {
     });
   });
 
+  function timedAudio(maxFiles: number) {
+    return openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({
+            input_format: "audio",
+            accepted_mimetypes: ["audio/wav"],
+            max_duration_seconds: 60,
+            max_files: maxFiles
+          })
+        ]
+      })
+    );
+  }
+
+  it.each(["before", "during"])(
+    "keeps a retryable audio upload that failed %s the replacement check",
+    async (when) => {
+      const { dialog } = await timedAudio(1);
+      FakeUpload.hold = true;
+      const original = new File(["a"], "one.wav", { type: "audio/wav" });
+      pickFile(dialog, original);
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+      const retry = messages.flow_transcript_upload_retry.replace("{name}", original.name);
+      async function fail() {
+        act(() => FakeUpload.sent[0]!.fail());
+        await within(dialog).findByRole("button", { name: retry });
+      }
+      if (when === "before") await fail();
+      let finish!: (seconds: number) => void;
+      vi.mocked(measureAudioSeconds).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      pickFile(dialog, new File(["b"], "two.wav", { type: "audio/wav" }));
+      if (when === "during") await fail();
+      FakeUpload.hold = false;
+      fireEvent.click(button(dialog, retry));
+      await waitFor(() => expect(FakeUpload.sent[1]?.body.get("upload_file")).toBe(original));
+      await act(async () => finish(65));
+      fireEvent.click(button(dialog, "Ta bort two.wav"));
+      await within(dialog).findByText(/Uppladdad/);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const summary = await within(dialog).findByRole("region", {
+        name: messages.flow_runs_summary_title
+      });
+      expect(within(summary).getByText("one.wav")).toBeTruthy();
+    }
+  );
+
   it.each([false, true])(
     "preserves the original recording when a replacement exceeds the time limit (upload in flight: %s)",
     async (inFlight) => {
-      const { dialog } = await openDialog(
-        makeContract({
-          steps_requiring_input: [
-            makeInput({
-              input_format: "audio",
-              accepted_mimetypes: ["audio/wav"],
-              max_duration_seconds: 60,
-              max_files: 1
-            })
-          ]
-        })
-      );
+      const { dialog } = await timedAudio(1);
       FakeUpload.hold = inFlight;
       pickFile(dialog, new File(["a"], "one.wav", { type: "audio/wav" }));
       await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
