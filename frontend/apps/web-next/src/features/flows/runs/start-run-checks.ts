@@ -105,11 +105,12 @@ export type StartSummary = {
   /** The free text, or null when the form takes none or it is blank. */
   freeText: string | null;
   speakers?: { enabled: boolean; max?: number | null };
+  multipleFileInputs: boolean;
   /** The stored files of each step that has any, in step order. */
   files: {
     input: RuntimeInput;
     singleRecording?: boolean;
-    files: { key: string; name: string; size: number }[];
+    files: { key: string; name: string; size: number; sameFileAsStep?: number }[];
   }[];
 };
 
@@ -139,17 +140,21 @@ export function startSummary(
   });
   const freeText = takesFreeText(contract) ? choices.freeText.trim() : "";
   const request = runRequest(contract, choices);
-  const files = orderedInputs(contract).flatMap((input) => {
-    const stored = (choices.uploads[input.step_id] ?? []).flatMap((entry) =>
-      entry.state === "done" && entry.fileId
-        ? [{ key: entry.key, name: entry.name, size: entry.size }]
-        : []
-    );
+  const firstStep = new Map<string, number>();
+  const inputs = orderedInputs(contract);
+  const files = inputs.flatMap((input) => {
+    const stored = (choices.uploads[input.step_id] ?? []).flatMap((entry) => {
+      if (entry.state !== "done" || !entry.fileId) return [];
+      const sameFileAsStep = firstStep.get(entry.fileId);
+      if (sameFileAsStep === undefined) firstStep.set(entry.fileId, input.step_order);
+      return [{ key: entry.key, name: entry.name, size: entry.size, sameFileAsStep }];
+    });
     const singleRecording = request.step_inputs?.[input.step_id]?.single_recording === true;
     return stored.length > 0 ? [{ input, files: stored, singleRecording }] : [];
   });
   return {
     runLabel: choices.runLabel.trim() || null,
+    multipleFileInputs: inputs.length > 1,
     speakers:
       contract.transcription?.speaker_labels &&
       files.some((group) => group.input.input_format === "audio")

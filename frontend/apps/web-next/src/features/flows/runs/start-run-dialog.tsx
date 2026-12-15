@@ -8,7 +8,7 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "use-intl";
+import { useFormatter, useTranslations } from "use-intl";
 import { Fragment, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
 import { useAppContext } from "@/components/providers/app-context";
@@ -100,6 +100,13 @@ function takesInput(flow: FlowPublic, contract: RunContract): boolean {
 /** The notices that keep the flow from running, or that the person should know first. */
 function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunContract }) {
   const t = useTranslations();
+  const format = useFormatter();
+  const toolSteps =
+    flow.published_version === contract.published_flow_version
+      ? flow.steps
+          .filter((step) => step.input_source === "tool")
+          .map((step) => String(step.step_order))
+      : [];
   const classification = contract.security_classification;
   const labels = contract.transcription?.speaker_labels;
   const templates = blockingTemplates(contract);
@@ -113,11 +120,10 @@ function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunCo
           collapsible={false}
         />
       ) : null}
-      {flow.published_version === contract.published_flow_version &&
-      flow.steps.some((step) => step.input_source === "tool") ? (
+      {toolSteps.length > 0 ? (
         <Banner
           status="info"
-          title={t("flow_runs_fixed_tool_title")}
+          title={t("flow_runs_fixed_tool_title", { steps: format.list(toolSteps) })}
           description={t("flow_runs_fixed_tool_info")}
           collapsible={false}
         />
@@ -230,7 +236,17 @@ function StartRunForm({
   }
   const [values, setValues] = useState<FormValues>({});
   const [freeText, setFreeText] = useState("");
-  const [singleRecording, setSingleRecording] = useState<ReadonlySet<string>>(new Set());
+  const [groupedFiles, setGroupedFiles] = useState<ReadonlyMap<string, ReadonlySet<string>>>(
+    new Map()
+  );
+  // Order can change and a refused pick adds a row. Only the files that will be sent matter.
+  const singleRecording = new Set<string>();
+  for (const [stepId, group] of groupedFiles) {
+    const keys = doneKeys(uploads[stepId]);
+    if (keys.length === group.size && keys.every((key) => group.has(key))) {
+      singleRecording.add(stepId);
+    }
+  }
   const [speakerLabels, setSpeakerLabels] = useState<boolean | null>(null);
   const [maxSpeakers, setMaxSpeakers] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -264,7 +280,7 @@ function StartRunForm({
     if (stopFirst === stepId) return t("flow_transcript_rec_stop_first");
     const input = inputs.find((candidate) => candidate.step_id === stepId);
     const issue = inputIssues[stepId];
-    if (input && issue) return inputProblemText(input, issue, t);
+    if (input && issue) return inputProblemText(input, issue, t, inputs.length > 1);
     return server.inputs[stepId] ?? null;
   }
 
@@ -301,15 +317,6 @@ function StartRunForm({
     discardRecordings: () => void keeper.forgetAll(),
     focusForm: () => void focusFirstControl(formId)
   }));
-
-  function clearGrouping(stepId: string) {
-    setSingleRecording((current) => {
-      if (!current.has(stepId)) return current;
-      const next = new Set(current);
-      next.delete(stepId);
-      return next;
-    });
-  }
 
   function send(body: RunCreateRequest) {
     // A retried request with the same body keeps its key, so a lost
@@ -498,17 +505,16 @@ function StartRunForm({
           key={input.step_id}
           formId={formId}
           input={input}
+          showStep={inputs.length > 1}
           entries={uploads[input.step_id] ?? []}
           message={inputMessage(input.step_id)}
           onAdd={(files) => {
             clearInputProblem(input.step_id);
-            clearGrouping(input.step_id);
             add(input, files);
           }}
           reuseOptions={reusableFiles(inputs, uploads, input)}
           onReuse={(entry) => {
             clearInputProblem(input.step_id);
-            clearGrouping(input.step_id);
             reuse(input, entry);
           }}
           onMove={(key, delta) => {
@@ -516,7 +522,6 @@ function StartRunForm({
             move(input.step_id, key, delta);
           }}
           onRemove={(key) => {
-            clearGrouping(input.step_id);
             clearInputProblem(input.step_id);
             const recorded = uploads[input.step_id]?.find((entry) => entry.key === key)?.recording;
             if (recorded) void keeper.forgetPart(input.step_id, recorded.sessionId, recorded.index);
@@ -535,7 +540,6 @@ function StartRunForm({
                 live={contract.transcription?.live}
                 entries={uploads[input.step_id] ?? []}
                 onPart={(file, recording, label) => {
-                  clearGrouping(input.step_id);
                   clearInputProblem(input.step_id);
                   setStopFirst((current) => (current === input.step_id ? null : current));
                   return add(input, [file], { recording, label })[0]?.key;
@@ -544,7 +548,6 @@ function StartRunForm({
                 publishedFlowVersion={contract.published_flow_version ?? null}
                 onSaveForLater={onSaveForLater}
                 onDiscard={(keys) => {
-                  clearGrouping(input.step_id);
                   clearInputProblem(input.step_id);
                   for (const key of keys) remove(input.step_id, key);
                 }}
@@ -556,9 +559,9 @@ function StartRunForm({
             offered: offersSingleRecording(contract, input, uploads[input.step_id]),
             value: singleRecording.has(input.step_id),
             onChange: (on) =>
-              setSingleRecording((current) => {
-                const next = new Set(current);
-                if (on) next.add(input.step_id);
+              setGroupedFiles((current) => {
+                const next = new Map(current);
+                if (on) next.set(input.step_id, new Set(doneKeys(uploads[input.step_id])));
                 else next.delete(input.step_id);
                 return next;
               })

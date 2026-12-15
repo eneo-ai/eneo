@@ -129,6 +129,7 @@ function UploadMimeTypes({
     <VStack gap={3} className="sm:col-span-2">
       <CheckboxList
         label={t("flow_runtime_input_mimetypes_label")}
+        controlClassName="[&_ul]:overflow-x-visible"
         description={t("flow_runtime_input_mimetypes_hint")}
         value={selected}
         onChange={(items) => onChange([...items, ...custom])}

@@ -347,7 +347,13 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     }
   }
 
-  async function checkAudio(input: RuntimeInput, entry: UploadEntry, file: File, max: number) {
+  async function checkAudio(
+    input: RuntimeInput,
+    entry: UploadEntry,
+    file: File,
+    max: number,
+    replaces?: string
+  ) {
     const seconds = await measureAudioSeconds(file).catch(() => null);
     if (!mounted.current || !files.current.has(entry.key)) return;
     if (seconds != null && Math.floor(seconds) > max) {
@@ -361,13 +367,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       announce(problem);
       return;
     }
-    // Keep an existing single-file selection until the replacement passes the check.
-    if (input.max_files === 1) {
-      for (const other of current.current[input.step_id] ?? []) {
-        if (other.key !== entry.key && !other.recording && stays(other))
-          remove(input.step_id, other.key);
-      }
-    }
+    if (replaces) remove(input.step_id, replaces);
     update(input.step_id, entry.key, { state: "uploading" });
     void upload(input, entry, file);
   }
@@ -397,10 +397,14 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       !info.recording && input.input_format === "audio" ? input.max_duration_seconds : null;
     const replacing =
       input.max_files === 1 && !info.recording && only && refusalOf(input, only) === null;
+    let replaces: string | undefined;
     if (replacing) {
       for (const entry of current.current[input.step_id] ?? []) {
-        if (!entry.recording && (durationLimit == null || entry.state !== "done"))
-          remove(input.step_id, entry.key);
+        if (entry.recording) continue;
+        // Supersede a pending check now. Keep the accepted file until its replacement passes.
+        if (durationLimit != null && (entry.state === "uploading" || entry.state === "done")) {
+          replaces = entry.key;
+        } else remove(input.step_id, entry.key);
       }
     }
     const existing = current.current[input.step_id] ?? [];
@@ -443,7 +447,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     });
     replace({ ...current.current, [input.step_id]: [...existing, ...added] });
     for (const { entry, file } of started) {
-      if (durationLimit != null) void checkAudio(input, entry, file, durationLimit);
+      if (durationLimit != null) void checkAudio(input, entry, file, durationLimit, replaces);
       else void upload(input, entry, file);
     }
     const firstRefusal = added.find((entry) => entry.problem);

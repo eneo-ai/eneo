@@ -1,6 +1,7 @@
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { FileInput } from "@astryxdesign/core/FileInput";
+import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
@@ -27,16 +28,24 @@ export function inputFileAnchorId(formId: string, stepId: string): string {
   return `${inputAnchorId(formId, stepId)}-files`;
 }
 
-export function inputLabel(input: RuntimeInput, t: ReturnType<typeof useTranslations>): string {
-  return input.label?.trim() || t("flow_runs_input_label_unnamed", { order: input.step_order });
+export function inputLabel(
+  input: RuntimeInput,
+  t: ReturnType<typeof useTranslations>,
+  showStep: boolean
+): string {
+  const label = input.label?.trim();
+  const order = input.step_order;
+  if (!label) return t("flow_runs_input_label_unnamed", { order });
+  return showStep ? t("flow_runs_input_label_step", { order, label }) : label;
 }
 
 export function inputProblemText(
   input: RuntimeInput,
   problem: InputProblem,
-  t: ReturnType<typeof useTranslations>
+  t: ReturnType<typeof useTranslations>,
+  showStep: boolean
 ): string {
-  const label = inputLabel(input, t);
+  const label = inputLabel(input, t, showStep);
   switch (problem) {
     case "checking":
       return t("flow_runs_input_checking", { input: label });
@@ -98,7 +107,7 @@ function UploadRow({
   const locale = useLocale();
   const percent = Math.round((entry.progress ?? 0) * 100);
   return (
-    <li className="border-ax-border flex items-start gap-3 border-t py-2 first:border-t-0">
+    <li className="border-ax-border grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-t py-2 first:border-t-0">
       <span className="mt-0.5 shrink-0" aria-hidden="true">
         {entry.state === "done" ? (
           <CircleCheck className="text-ax-success size-4" />
@@ -106,9 +115,11 @@ function UploadRow({
           <CircleAlert className="text-ax-error size-4" />
         ) : null}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-ax-text text-sm break-words">
-          {order && <span className="text-ax-text-secondary tabular-nums">{order.position}. </span>}
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className="text-ax-text text-sm wrap-anywhere">
+          {order && (
+            <span className="text-ax-text-secondary tabular-nums">{order.position}.&nbsp;</span>
+          )}
           {entry.name}
         </span>
         <span className="text-ax-text-secondary text-xs">
@@ -130,8 +141,23 @@ function UploadRow({
             max={100}
           />
         ) : null}
+        {entry.state === "failed" && entry.problem ? (
+          <span className="text-ax-error text-xs">{entry.problem}</span>
+        ) : null}
+        {entry.state === "failed" && entry.retryable && entry.recording ? (
+          <span className="text-ax-text-secondary text-xs">
+            <UploadRetryHint nextRetryAt={entry.nextRetryAt} />
+          </span>
+        ) : null}
+      </span>
+      <HStack
+        align="center"
+        justify="end"
+        gap={2}
+        className={order ? "phone:col-span-full" : undefined}
+      >
         {order && (
-          <span className="flex items-center gap-1">
+          <HStack gap={2} className="phone:me-auto wide:me-2">
             <IconButton
               label={t("flow_runs_file_earlier", { name: entry.name, position: order.position })}
               icon={<ArrowUp aria-hidden="true" />}
@@ -148,55 +174,47 @@ function UploadRow({
               isDisabled={order.position === order.total}
               onClick={() => order.move(1)}
             />
-          </span>
+          </HStack>
         )}
-        {entry.state === "failed" && entry.problem ? (
-          <span className="text-ax-error text-xs">{entry.problem}</span>
+        {onRetry ? (
+          <IconButton
+            label={t("flow_transcript_upload_retry", { name: entry.name })}
+            icon={<RotateCw aria-hidden="true" />}
+            variant="ghost"
+            size="sm"
+            onClick={onRetry}
+          />
         ) : null}
-        {entry.state === "failed" && entry.retryable && entry.recording ? (
-          <span className="text-ax-text-secondary text-xs">
-            <UploadRetryHint nextRetryAt={entry.nextRetryAt} />
-          </span>
+        {onSave ? (
+          <IconButton
+            label={t("flow_transcript_upload_save", { name: entry.name })}
+            icon={<Download aria-hidden="true" />}
+            variant="ghost"
+            size="sm"
+            onClick={onSave}
+          />
         ) : null}
-      </span>
-      {onRetry ? (
+        {onDownload ? (
+          <IconButton
+            label={t("flow_runs_file_download", { name: entry.name })}
+            icon={<Download aria-hidden="true" />}
+            variant="ghost"
+            size="sm"
+            onClick={onDownload}
+          />
+        ) : null}
         <IconButton
-          label={t("flow_transcript_upload_retry", { name: entry.name })}
-          icon={<RotateCw aria-hidden="true" />}
+          label={
+            entry.state === "uploading"
+              ? t("flow_runs_upload_stop", { name: entry.name })
+              : t("flow_runs_upload_remove", { name: entry.name })
+          }
+          icon={<X aria-hidden="true" />}
           variant="ghost"
           size="sm"
-          onClick={onRetry}
+          onClick={onRemove}
         />
-      ) : null}
-      {onSave ? (
-        <IconButton
-          label={t("flow_transcript_upload_save", { name: entry.name })}
-          icon={<Download aria-hidden="true" />}
-          variant="ghost"
-          size="sm"
-          onClick={onSave}
-        />
-      ) : null}
-      {onDownload ? (
-        <IconButton
-          label={t("flow_runs_file_download", { name: entry.name })}
-          icon={<Download aria-hidden="true" />}
-          variant="ghost"
-          size="sm"
-          onClick={onDownload}
-        />
-      ) : null}
-      <IconButton
-        label={
-          entry.state === "uploading"
-            ? t("flow_runs_upload_stop", { name: entry.name })
-            : t("flow_runs_upload_remove", { name: entry.name })
-        }
-        icon={<X aria-hidden="true" />}
-        variant="ghost"
-        size="sm"
-        onClick={onRemove}
-      />
+      </HStack>
     </li>
   );
 }
@@ -211,6 +229,7 @@ function UploadRow({
 export function RunFileInput({
   formId,
   input,
+  showStep = false,
   entries,
   message,
   onAdd,
@@ -225,6 +244,7 @@ export function RunFileInput({
 }: {
   formId: string;
   input: RuntimeInput;
+  showStep?: boolean;
   entries: readonly UploadEntry[];
   message: string | null;
   onAdd: (files: File[]) => void;
@@ -246,7 +266,7 @@ export function RunFileInput({
   // A phone held in a hand: the microphone is the way in a phone has and a desktop lacks, so
   // recording comes first, and a picked file is a field, not a drop zone with nothing to drop.
   const handheld = useMediaQuery(HANDHELD_QUERY);
-  const label = inputLabel(input, t);
+  const label = inputLabel(input, t, showStep);
   const limits = inputLimitsText(input, t, locale);
   const description = [input.description?.trim(), limits].filter(Boolean).join(" ");
   const multiple = input.max_files == null || input.max_files > 1;
@@ -317,8 +337,7 @@ export function RunFileInput({
             items={reuseOptions.map(({ entry, source, position }) => ({
               label: entry.name,
               description: t("flow_runs_reuse_from", {
-                input: inputLabel(source, t),
-                step: source.step_order,
+                input: inputLabel(source, t, true),
                 position
               }),
               onClick: () => {

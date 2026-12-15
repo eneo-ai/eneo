@@ -311,7 +311,9 @@ export function offersSingleRecording(
   return (
     contract.transcription?.single_recording === true &&
     input.input_format === "audio" &&
-    doneFiles(uploads).length > 1 &&
+    uploads !== undefined &&
+    uploads.length > 1 &&
+    uploads.every((entry) => entry.state === "done" && entry.fileId) &&
     // A recording made in the form is sent as one without asking.
     !recordedAsOne(uploads)
   );

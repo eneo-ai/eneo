@@ -1,5 +1,6 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { Text } from "@astryxdesign/core/Text";
 import { useLocale, useTranslations } from "use-intl";
 import { useId, type ReactNode, type Ref } from "react";
 import { formatCalendarDate } from "@/lib/calendar-date";
@@ -38,7 +39,7 @@ export function StartRunSummary({
     summary.fields.map(({ field }) => field)
   );
   const files = summary.files.map(({ input, files: stored, singleRecording }) => (
-    <MetadataListItem key={input.step_id} label={inputLabel(input, t)}>
+    <MetadataListItem key={input.step_id} label={inputLabel(input, t, summary.multipleFileInputs)}>
       {stored.length > 1 && (
         <p className="text-ax-text-secondary m-0 mb-1 text-sm">
           {t(
@@ -55,9 +56,18 @@ export function StartRunSummary({
         {stored.map((file, index) => (
           <li key={file.key} className="flex items-baseline gap-2">
             {stored.length > 1 && (
-              <span className="text-ax-text-secondary text-xs tabular-nums">{index + 1}.</span>
+              <span className="text-ax-text-secondary shrink-0 text-xs tabular-nums">
+                {index + 1}.
+              </span>
             )}
-            <span className="min-w-0 break-words">{file.name}</span>
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              {file.name}
+              {file.sameFileAsStep !== undefined && (
+                <Text type="supporting" display="block">
+                  {t("flow_runs_summary_shared_file", { step: file.sameFileAsStep })}
+                </Text>
+              )}
+            </span>
             <span className="text-ax-text-secondary shrink-0 text-xs tabular-nums">
               {formatBytes(file.size, locale)}
             </span>
