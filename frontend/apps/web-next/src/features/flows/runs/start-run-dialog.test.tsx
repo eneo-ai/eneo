@@ -977,6 +977,81 @@ describe("StartRunDialog", () => {
     json_input: { keys: ["json"], max_bytes: 2048, requires_text: false }
   } satisfies RunContract;
 
+  const namingField = {
+    name: "arende",
+    label: "Ärende",
+    type: "text",
+    required: true,
+    order: 1
+  } as const;
+  const namingMetadata = { form_schema: { fields: [{ ...namingField, role: "run_label" }] } };
+
+  it("uses a matching name field from metadata only on servers without roles", async () => {
+    const { dialog, queryClient } = await openDialog(contract, namingMetadata);
+    expect(within(dialog).queryByLabelText(RUN_LABEL)).toBeNull();
+    api.routes[CONTRACT] = () => ({
+      body: makeContract({ form_fields: [{ ...namingField, role: null }] })
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    expect(await within(dialog).findByLabelText(RUN_LABEL)).toBeTruthy();
+  });
+
+  it("lets a runner name a JSON run after its naming field was withdrawn", async () => {
+    const { dialog, queryClient, onStarted } = await openDialog(
+      makeContract({ form_fields: [{ ...namingField, role: "run_label" }] }),
+      namingMetadata
+    );
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "Tidigare svar" } });
+    api.routes[CONTRACT] = () => ({ body: { ...webJson, published_flow_version: 5 } });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const name = await view.findByLabelText<HTMLInputElement>(RUN_LABEL);
+    expect(name.value).toBe("");
+    expect((view.getByDisplayValue("Tidigare svar") as HTMLTextAreaElement).readOnly).toBe(true);
+    fireEvent.change(name, { target: { value: "Rapport för maj" } });
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[7]" }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(view.getByText("Rapport för maj")).toBeTruthy();
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+      expected_flow_version: 5,
+      input_payload_json: { json: [7] },
+      run_label: "Rapport för maj"
+    });
+  });
+
+  it("never overrides a published naming field with a previous standalone name", async () => {
+    const { dialog, queryClient, onStarted } = await openDialog(webJson);
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(RUN_LABEL), { target: { value: "Tidigare namn" } });
+    api.routes[CONTRACT] = () => ({
+      body: makeContract({
+        published_flow_version: 5,
+        form_fields: [{ ...namingField, role: "run_label" }]
+      })
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const field = await view.findByLabelText(/^Ärende/);
+    expect(view.queryByLabelText(RUN_LABEL)).toBeNull();
+    expect((view.getByDisplayValue("Tidigare namn") as HTMLTextAreaElement).readOnly).toBe(true);
+    fireEvent.change(field, { target: { value: "Nytt namn" } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(
+      view.getByRole("region", { name: messages.flow_runs_summary_title }).textContent
+    ).not.toContain("Tidigare namn");
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+      expected_flow_version: 5,
+      input_payload_json: { arende: "Nytt namn" }
+    });
+  });
+
   it("checks input before review and sends one nested value without giving a runner step details", async () => {
     api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
     const { dialog, onStarted } = await openDialog(webJson, null, undefined, false);
@@ -1799,24 +1874,6 @@ describe("StartRunDialog on a phone", () => {
       true
     );
     expect(within(dialog).getByText("Välj filer eller dra hit dem")).toBeTruthy();
-  });
-
-  it("asks for no separate run name when a form field names the run", async () => {
-    const { dialog } = await openDialog(contract, {
-      form_schema: {
-        fields: [
-          {
-            name: "arende",
-            label: "Ärende",
-            type: "text",
-            required: true,
-            order: 1,
-            role: "run_label"
-          }
-        ]
-      }
-    });
-    expect(within(dialog).queryByLabelText(RUN_LABEL)).toBeNull();
   });
 
   it("swaps the file of a step that takes one when another is picked", async () => {

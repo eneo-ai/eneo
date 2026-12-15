@@ -127,6 +127,17 @@ function takesInput(flow: FlowPublic, contract: RunContract): boolean {
   );
 }
 
+function formNamesRun(flow: FlowPublic, contract: RunContract): boolean {
+  const fields = contract.form_fields ?? [];
+  if (fields.some((field) => field.role === "run_label")) return true;
+  // Older servers omit roles. Only trust metadata for a matching, still-published field.
+  if (!fields.some((field) => field.role === undefined)) return false;
+  const legacy = formFieldsOf(flow.metadata_json).find((field) => field.role === "run_label");
+  return fields.some(
+    (field) => field.role === undefined && field.name === legacy?.name && field.type === legacy.type
+  );
+}
+
 /** The notices that keep the flow from running, or that the person should know first. */
 function ContractNotices({
   flow,
@@ -329,6 +340,7 @@ function StartRunForm({
   if (!contract.requires_json_input && lastForm !== contract) setLastForm(contract);
 
   const fields = orderedFields(contract);
+  const namedByForm = formNamesRun(flow, contract);
   const freeTextForm = takesFreeText(contract);
   const labels = contract.transcription?.speaker_labels;
   const blocked = blockingTemplates(contract).length > 0 || speakersBlockRun(contract);
@@ -540,7 +552,7 @@ function StartRunForm({
     onReview({
       contract,
       choices,
-      summary: startSummary(contract, { ...choices, runLabel }),
+      summary: startSummary(contract, { ...choices, runLabel: namedByForm ? "" : runLabel }),
       audioLossAccepted: atRisk ? false : null
     });
   }
@@ -586,6 +598,9 @@ function StartRunForm({
   const withdrawn = Object.entries(jsonDraft)
     .filter(([name, value]) => value && !structured?.keys.some((key) => key === name))
     .map(([name, value]) => ({ key: name, name, value }));
+  if (!apiOnly && namedByForm && runLabel.trim()) {
+    withdrawn.push({ key: "run-label", name: t("flow_run_extras_run_label"), value: runLabel });
+  }
   if (!freeTextForm && freeText.trim()) {
     withdrawn.push({ key: "text", name: t("flow_runs_free_text"), value: freeText });
   }
@@ -876,9 +891,7 @@ function StartRunForm({
         )}
         {/* What the run is called is optional: it comes last, so the form opens with the input. A
           form field that names the run (its run_label role) already asks it. */}
-        {formFieldsOf(flow.metadata_json).some((field) => field.role === "run_label") ? null : (
-          <RunLabelField value={runLabel} onChange={setRunLabel} />
-        )}
+        {!namedByForm && <RunLabelField value={runLabel} onChange={setRunLabel} />}
       </form>
     </>
   );

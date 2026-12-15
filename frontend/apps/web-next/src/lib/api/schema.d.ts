@@ -31194,6 +31194,11 @@ export interface components {
        * @default false
        */
       required?: boolean;
+      /**
+       * Role
+       * @description Whether this published field supplies the run name or date. An explicit run_label takes precedence.
+       */
+      role?: ("run_label" | "run_date") | null;
       /** @description Form control type clients should render. One of: text, number, date, select, multiselect, list. */
       type: components["schemas"]["FlowFormFieldType"];
       /**

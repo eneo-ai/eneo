@@ -900,6 +900,7 @@ async def test_get_run_contract_returns_published_inputs_final_output_and_templa
                         {
                             "name": "published_field",
                             "type": "text",
+                            "role": "run_label",
                             "label": "Published field",
                             "required": True,
                             "order": 1,
@@ -953,6 +954,7 @@ async def test_get_run_contract_returns_published_inputs_final_output_and_templa
     assert contract.deliverables[0].delivery == FlowOutputDelivery.ARTIFACT
     assert contract.aggregate_max_files == 2
     assert contract.form_fields[0].name == "published_field"
+    assert contract.form_fields[0].role == "run_label"
     assert contract.form_fields[0].type is FlowFormFieldType.TEXT
     assert contract.form_fields[0].label == "Published field"
     assert contract.steps_requiring_input[0].step_id == runtime_step.id
@@ -1140,6 +1142,9 @@ async def test_get_run_contract_normalizes_and_sorts_published_form_fields(
         (name, position) for position, name in enumerate(shown, start=1)
     ]
     assert {field.type for field in contract.form_fields} == {"text"}
+    assert all(
+        field.model_dump(mode="json")["role"] is None for field in contract.form_fields
+    )
 
 
 @pytest.mark.asyncio

@@ -756,6 +756,7 @@ def _published_form_fields(
         FormFieldPublic(
             name=field.name,
             type=field.type,
+            role=field.role,
             label=field.label,
             required=field.required,
             options=field.options,

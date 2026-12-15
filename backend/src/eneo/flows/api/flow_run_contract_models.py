@@ -23,7 +23,7 @@ from eneo.flows.flow_input_limits import (
     FlowRuntimeUploadPolicy,
     effective_runtime_upload_policy,
 )
-from eneo.flows.flow_metadata import FlowFormFieldType
+from eneo.flows.flow_metadata import FlowFormFieldRole, FlowFormFieldType
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
 from eneo.flows.flow_review_policy import FlowStepReviewMode
 from eneo.flows.flow_run_step_result_file import FlowRunStepResultFile
@@ -686,6 +686,10 @@ class FormFieldPublic(BaseModel):
             "Form control type clients should render. One of: text, number, "
             "date, select, multiselect, list."
         ),
+    )
+    role: FlowFormFieldRole | None = Field(
+        default=None,
+        description="Whether this published field supplies the run name or date. An explicit run_label takes precedence.",
     )
     label: str | None = Field(
         default=None,

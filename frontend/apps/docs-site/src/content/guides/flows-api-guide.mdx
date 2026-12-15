@@ -516,7 +516,7 @@ This endpoint is the canonical published runtime contract. It includes:
 
 - `published_flow_version` for version mismatch detection
 - `final_output` so clients know whether the terminal result is a payload or generated artifact
-- `form_fields` describes the answers to collect. Each field can include `used_by_steps` for steps that reference it directly. The subset `request_steps` marks direct references in a configured HTTP request or fixed tool call.
+- `form_fields` describes the answers to collect. The published `role` is `run_label`, `run_date` or `null`. A separate `run_label` on the request overrides a field that names the run. Each field can include `used_by_steps` for steps that reference it directly. The subset `request_steps` marks direct references in a configured HTTP request or fixed tool call.
 - `steps_requiring_input` for runtime step uploads
 - `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. A fixed question can replace the default run input. Use `form_fields` to decide which answers to collect.
 - `requires_json_input` means a step explicitly reads structured data from `input_payload_json`. For `indata_json`, send an object or array under `json` or `structured`. For a direct reference such as `flow_input.json.case_id`, use the exact key (`json`). Pasting JSON into a plain text field cannot supply that value.
