@@ -85,6 +85,64 @@ def _limits() -> FlowInputLimits:
     )
 
 
+@pytest.mark.parametrize("tool_orders", [[], [1], [2, 4]])
+async def test_run_contract_tool_orders_come_from_the_published_version(
+    tool_orders: list[int],
+) -> None:
+    draft = _step(step_order=1, input_type="text").model_copy(
+        update={"input_source": "tool"}
+    )
+    flow = _flow(step=draft).model_copy(update={"published_version": 2})
+    flow_service = AsyncMock()
+    flow_service.get_flow.return_value = flow
+    settings_service = AsyncMock()
+    settings_service.get_flow_input_limits_resolved.return_value = _limits()
+    tool_input = {
+        "input_source": "tool",
+        "input_config": {
+            "tool": {
+                "mcp_server_id": str(uuid4()),
+                "tool_id": str(uuid4()),
+                "arguments": {},
+                "tool_name": "lookup_case",
+                "input_schema_sha256": "0" * 64,
+            }
+        },
+    }
+    versions = AsyncMock()
+    versions.get.return_value = _published_version(
+        version=2,
+        definition_json={
+            "schema_version": FLOW_DEFINITION_SCHEMA_VERSION,
+            "flow_id": str(flow.id),
+            "steps": [
+                {
+                    "step_id": str(uuid4()),
+                    "step_order": order,
+                    "assistant_id": str(draft.assistant_id),
+                    "assistant_snapshot": assistant_snapshot(draft.assistant_id),
+                    "input_source": "flow_input" if order == 1 else "previous_step",
+                    **(tool_input if order in tool_orders else {}),
+                    "input_type": "text",
+                    "output_mode": "pass_through",
+                    "output_type": "text",
+                }
+                for order in range(1, 5)
+            ],
+        },
+    )
+
+    contract = await _service(
+        flow_service=flow_service,
+        settings_service=settings_service,
+        flow_version_repo=versions,
+    ).get_run_contract(flow_id=flow.id, space=_SPACE)
+
+    assert contract.published_flow_version == 2
+    assert contract.uses_flow_input is (1 not in tool_orders)
+    assert contract.tool_step_orders == tool_orders
+
+
 @pytest.mark.parametrize("mode", ["process_each_section", "summarize"])
 async def test_run_contract_projects_published_section_processing_steps(mode):
     step = _step(step_order=1, input_type="text")

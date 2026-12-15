@@ -94,19 +94,17 @@ function without(record: Record<string, string>, key: string): Record<string, st
 
 /** Whether the flow reads anything given at the start: one fed by an API or a tool may not. */
 function takesInput(flow: FlowPublic, contract: RunContract): boolean {
-  return !takesFreeText(contract) || flow.steps.some((step) => step.input_source === "flow_input");
+  return (
+    !takesFreeText(contract) ||
+    (contract.uses_flow_input ?? flow.steps.some((step) => step.input_source === "flow_input"))
+  );
 }
 
 /** The notices that keep the flow from running, or that the person should know first. */
 function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunContract }) {
   const t = useTranslations();
   const format = useFormatter();
-  const toolSteps =
-    flow.published_version === contract.published_flow_version
-      ? flow.steps
-          .filter((step) => step.input_source === "tool")
-          .map((step) => String(step.step_order))
-      : [];
+  const toolSteps = contract.tool_step_orders;
   const classification = contract.security_classification;
   const labels = contract.transcription?.speaker_labels;
   const templates = blockingTemplates(contract);
@@ -120,10 +118,12 @@ function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunCo
           collapsible={false}
         />
       ) : null}
-      {toolSteps.length > 0 ? (
+      {toolSteps == null ? (
+        <Banner status="warning" title={t("flow_runs_tool_steps_unknown")} collapsible={false} />
+      ) : toolSteps.length > 0 ? (
         <Banner
           status="info"
-          title={t("flow_runs_fixed_tool_title", { steps: format.list(toolSteps) })}
+          title={t("flow_runs_fixed_tool_title", { steps: format.list(toolSteps.map(String)) })}
           description={t("flow_runs_fixed_tool_info")}
           collapsible={false}
         />
@@ -437,7 +437,9 @@ function StartRunForm({
       setWaitingForText(false);
       onPendingChange(false);
     }
-    if (!isCurrent(review.choices.uploads) || contract !== review.contract) {
+    // The query may have refreshed while the live transcript was settling.
+    const currentContract = queryClient.getQueryData(runKeys.contract(flow.id));
+    if (!isCurrent(review.choices.uploads) || currentContract !== review.contract) {
       onReview(null);
       showFormProblem(t("flow_runs_selection_changed"));
       return;
@@ -734,9 +736,9 @@ export function StartRunDialog({
           {reviewed ? (
             <StartRunSummary
               summary={reviewed.summary}
-              takesInput={takesInput(flow, contract.data)}
+              takesInput={takesInput(flow, reviewed.contract)}
               headingRef={summaryHeading}
-              notices={<ContractNotices flow={flow} contract={contract.data} />}
+              notices={<ContractNotices flow={flow} contract={reviewed.contract} />}
             />
           ) : null}
           <StartRunForm

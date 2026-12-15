@@ -16624,6 +16624,17 @@ export interface components {
        */
       files?: components["schemas"]["ModelId"][];
       /**
+       * Flow Draft Editing Allowed
+       * @description Set false to withhold flow editing tools for this message, even if another tab enabled editing. True or omitted follows the saved mode and permissions. Only applies to a flow authoring chat.
+       */
+      flow_draft_editing_allowed?: boolean | null;
+      /**
+       * Flow Sketch Enabled
+       * @description Offer the sketch tool for this message in a flow authoring chat. Does not change editing permissions.
+       * @default false
+       */
+      flow_sketch_enabled?: boolean;
+      /**
        * Group Chat Id
        * @deprecated
        * @description The group chat to start a new conversation with. Deprecated: use an assistant with specialists instead.
@@ -22333,6 +22344,9 @@ export interface components {
      *         }
      *       ],
      *       "template_readiness": [],
+     *       "tool_step_orders": [
+     *         2
+     *       ],
      *       "transcription": {
      *         "live": {
      *           "available": true
@@ -22343,7 +22357,8 @@ export interface components {
      *           "selectable": true,
      *           "unavailable_reason": null
      *         }
-     *       }
+     *       },
+     *       "uses_flow_input": true
      *     }
      */
     FlowRunContractPublic: {
@@ -22389,8 +22404,19 @@ export interface components {
        * @description Steps that emit one ordered record per text section, with a persisted section manifest.
        */
       text_processing_steps?: components["schemas"]["FlowTextProcessingStepPublic"][];
+      /**
+       * Tool Step Orders
+       * @description Step numbers, in order from 1, whose input comes from a fixed tool in this published version. Empty when no step uses a tool as input.
+       */
+      tool_step_orders?: number[];
       /** @description Options for a flow that transcribes recorded audio: whether the audio step can stream live text, and whether a run may choose speaker labels with `speaker_labels` on run creation. Null when the flow transcribes no audio. */
       transcription?: components["schemas"]["FlowTranscriptionContractPublic"] | null;
+      /**
+       * Uses Flow Input
+       * @description Whether any published step reads the flow input supplied at run start.
+       * @default true
+       */
+      uses_flow_input?: boolean;
     };
     /** FlowRunContractViolation */
     FlowRunContractViolation: {

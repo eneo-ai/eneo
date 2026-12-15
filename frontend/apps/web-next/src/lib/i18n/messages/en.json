@@ -9416,6 +9416,7 @@
   "flow_runs_summary_speaker_limit": "Yes, up to {count} speakers",
   "flow_runs_selection_changed": "The inputs changed. Review them again before starting.",
   "flow_runs_fixed_tool_title": "Steps that call tools: {steps}",
+  "flow_runs_tool_steps_unknown": "It’s unclear whether this flow calls tools. Check the flow before starting it.",
   "flow_runs_fixed_tool_info": "The tool may send data to another service or make changes there. A review of the tool step happens after the call.",
   "flow_runs_retry_tool_unknown": "A tool may already have performed the action. The retry was blocked. Check the external service before starting a new run.",
   "flow_runs_single_recording": "The files are parts of one recording",

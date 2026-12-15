@@ -9416,6 +9416,7 @@
   "flow_runs_summary_speaker_limit": "Ja, högst {count} talare",
   "flow_runs_selection_changed": "Underlaget har ändrats. Kontrollera uppgifterna på nytt innan du startar.",
   "flow_runs_fixed_tool_title": "Verktygsanrop i steg {steps}",
+  "flow_runs_tool_steps_unknown": "Det framgår inte om flödet anropar verktyg. Kontrollera flödet innan du startar.",
   "flow_runs_fixed_tool_info": "Verktyget kan skicka uppgifter till en annan tjänst eller ändra något där. En granskning av verktygssteget sker efter anropet.",
   "flow_runs_retry_tool_unknown": "Ett verktyg kan redan ha utfört åtgärden. Omkörningen stoppades. Kontrollera resultatet i den externa tjänsten innan du startar en ny körning.",
   "flow_runs_single_recording": "Filerna är delar av samma inspelning",

@@ -45,6 +45,7 @@ from eneo.flows.domain.speaker_mapping_config import (
 from eneo.flows.domain.step_mapped_execution import single_mapped_array_key
 from eneo.flows.domain.text_processing import text_processing_config
 from eneo.flows.enums import (
+    FlowInputSource,
     FlowOutputDelivery,
     FlowOutputMode,
     FlowOutputType,
@@ -124,6 +125,15 @@ class FlowRunContractService:
         return FlowRunContractPublic(
             flow_id=published.flow_id,
             published_flow_version=published.published_version,
+            uses_flow_input=any(
+                step.input_source == FlowInputSource.FLOW_INPUT.value
+                for step in runtime_inputs.steps
+            ),
+            tool_step_orders=sorted(
+                step.step_order
+                for step in runtime_inputs.steps
+                if step.input_source == FlowInputSource.TOOL.value
+            ),
             text_processing_steps=_text_processing_contracts(runtime_inputs.steps),
             final_output=outputs.final_output if outputs is not None else None,
             deliverables=list(outputs.deliverables) if outputs is not None else [],

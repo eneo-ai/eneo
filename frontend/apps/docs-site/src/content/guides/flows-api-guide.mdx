@@ -518,6 +518,8 @@ This endpoint is the canonical published runtime contract. It includes:
 - `final_output` so clients know whether the terminal result is a payload or generated artifact
 - `form_fields` for structured input fields
 - `steps_requiring_input` for runtime step uploads
+- `uses_flow_input` tells you whether a published step reads the input supplied at run start.
+- `tool_step_orders` lists the steps that read input from a fixed tool in this published version. Show these step numbers before starting a run. The tool can send data to another service or make a change there before a reviewer sees the result.
 - `runtime_upload_policy` for upload timeout behavior
 - `steps_requiring_review` for human-review UI preparation
 - `aggregate_max_files`, which is the combined runtime-step file limit when the published flow can calculate one
@@ -537,6 +539,8 @@ Response shape:
 {
   "flow_id": "00000000-0000-0000-0000-000000000001",
   "published_flow_version": 3,
+  "uses_flow_input": true,
+  "tool_step_orders": [2],
   "final_output": {
     "step_id": "00000000-0000-0000-0000-000000000104",
     "step_order": 4,

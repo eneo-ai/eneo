@@ -250,13 +250,12 @@ describe("StartRunDialog", () => {
     const { dialog } = await openDialog(
       makeContract({
         published_flow_version: 4,
+        tool_step_orders: [3],
         steps_requiring_input: [
           makeInput({ label: "Bilagor" }),
           makeInput({ step_id: "step-2", step_order: 2, label: "Bilagor" })
         ]
-      }),
-      null,
-      [makeStep(1), makeStep(2), makeStep(3, { input_source: "tool" })]
+      })
     );
     const deleteFile = vi.fn(() => ({ body: null }));
     api.routes["DELETE /api/v1/flows/{id}/runtime-files/{file_id}/"] = deleteFile;
@@ -833,9 +832,7 @@ describe("StartRunDialog", () => {
   });
 
   it("is ready without input when the flow reads none", async () => {
-    const { dialog } = await openDialog(makeContract(), null, [
-      makeStep(1, { input_source: "http_get" })
-    ]);
+    const { dialog } = await openDialog(makeContract({ uses_flow_input: false }));
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
 
     const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
@@ -844,7 +841,9 @@ describe("StartRunDialog", () => {
   });
 
   it("asks for the text before the summary when a step reads it", async () => {
-    const { dialog } = await openDialog(makeContract());
+    const { dialog } = await openDialog(makeContract({ uses_flow_input: true }), null, [
+      makeStep(1, { input_source: "http_get" })
+    ]);
     const text = within(dialog).getByLabelText(
       new RegExp(`^${messages.flow_runs_free_text}`)
     ) as HTMLTextAreaElement;
@@ -947,6 +946,56 @@ describe("StartRunDialog", () => {
       care_data_policy: { sensitive: true, pre_approval_visibility: "space_members" }
     });
     expect(within(dialog).queryByText(messages.flow_runs_sensitive_title)).toBeNull();
+  });
+
+  it("requires a fresh review when a legacy contract is replaced during review", async () => {
+    const first = makeContract({ tool_step_orders: undefined, uses_flow_input: false });
+    const { dialog, queryClient } = await openDialog(first);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const review = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(review).getByText(messages.flow_runs_tool_steps_unknown)).toBeTruthy();
+    api.routes[CONTRACT] = () => ({
+      body: { ...first, published_flow_version: 5, tool_step_orders: [1] }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await within(dialog).findByText(messages.flow_runs_selection_changed);
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const next = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(next).getByText("Verktygsanrop i steg 1")).toBeTruthy();
+  });
+
+  it("reviews the published tool steps again after a stale start even with an older flow detail", async () => {
+    const first = makeContract({
+      published_flow_version: 4,
+      form_fields: [{ name: "arende", label: "Ärende", type: "text", required: false }],
+      tool_step_orders: []
+    });
+    const { dialog, onStarted } = await openDialog(first, null, [
+      makeStep(1, { input_source: "tool" })
+    ]);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(within(dialog).queryByText(messages.flow_runs_fixed_tool_info)).toBeNull();
+    api.routes[CONTRACT] = () => ({
+      body: { ...first, published_flow_version: 5, tool_step_orders: [2, 4] }
+    });
+    api.routes[START] = () => ({
+      status: 400,
+      body: { code: "flow_run_stale_version", message: "Republished" }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await within(dialog).findByText("Verktygsanrop i steg 2 och 4");
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const review = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(review).getByText("Verktygsanrop i steg 2 och 4")).toBeTruthy();
+    expect(within(review).getByText(messages.flow_runs_fixed_tool_info)).toBeTruthy();
+    const starts = () => api.stub.calls.filter((call) => `${call.method} ${call.path}` === START);
+    expect(starts()).toHaveLength(1);
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(starts()[1]?.init.body).toMatchObject({ expected_flow_version: 5 });
   });
 
   it("shows the core's refusal at the field it names", async () => {
