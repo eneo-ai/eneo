@@ -3,7 +3,6 @@ import type { components } from "@/lib/api/schema";
 import {
   isJsonObject,
   objectOf,
-  sameJson,
   type FlowStep,
   type InputType,
   type JsonObject,
@@ -275,26 +274,20 @@ function mapsItems(value: unknown): boolean {
   return value === true || (isJsonObject(value) && value.enabled !== false);
 }
 
+export function readsPerSource(step: StepConfig): boolean {
+  const input = readRuntimeInput(step.input_config);
+  return input.enabled && input.executionMode === "per_source";
+}
+
 /**
  * A normal model call cannot vouch for the file identities that the per-source
  * reader inserts. Offer a reversible edit when leaving that mode. Never rewrite
  * the saved contract or change an unrelated single-call step.
  */
-export function withoutDocumentSources(saved: StepConfig, draft: StepConfig): JsonObject | null {
+export function withoutDocumentSources(draft: StepConfig): JsonObject | null {
   const contract = draft.output_contract;
   if (!contract || draft.output_type !== "json" || !usesCompletionModel(draft)) return null;
-  const input = readRuntimeInput(draft.input_config);
-  if (
-    (input.enabled && input.executionMode === "per_source") ||
-    mapsItems(draft.input_config?.item_map)
-  )
-    return null;
-  const before = readRuntimeInput(saved.input_config);
-  if (
-    !(before.enabled && before.executionMode === "per_source") &&
-    (!hasDocumentContract(contract) || sameJson(saved.output_contract, contract))
-  )
-    return null;
+  if (readsPerSource(draft) || mapsItems(draft.input_config?.item_map)) return null;
 
   const root = objectOf(contract.properties);
   const documents = objectOf(root.documents);

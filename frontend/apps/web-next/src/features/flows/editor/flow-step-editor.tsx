@@ -54,6 +54,7 @@ import {
   readDeliverable,
   readHttpConfig,
   readRuntimeInput,
+  readsPerSource,
   readTextProcessingMode,
   readToolConfig,
   sendsRunResult,
@@ -408,6 +409,7 @@ function StepEditorSession({
   const [stepEdits, setStepEdits] = useState<StepEdits>({});
   const [assistantEdits, setAssistantEdits] = useState<AssistantEdits>({});
   const [contractDrafts, setContractDrafts] = useState<ContractDrafts>({});
+  const [hasDocumentSuggestion, setHasDocumentSuggestion] = useState(false);
   const [serverProblems, setServerProblems] = useState<FieldProblems>({});
   const [formProblems, setFormProblems] = useState<string[]>([]);
   const [checked, setChecked] = useState(false);
@@ -562,6 +564,7 @@ function StepEditorSession({
       setStepEdits({});
       setAssistantEdits({});
       setContractDrafts({});
+      setHasDocumentSuggestion(false);
       setStepBases({});
       setAssistantBases({});
       setServerProblems({});
@@ -670,20 +673,23 @@ function StepEditorSession({
   }
 
   const { draft, stepOrder, flow } = session;
-  const suggestedContract =
-    session.saved.output_contract === null &&
+  const untouchedSuggestion =
+    hasDocumentSuggestion &&
     contractDrafts.output_contract === undefined &&
     sameJson(draft.output_contract, NEW_DOCUMENT_CONTRACT);
   const canToggleDocumentContract =
-    suggestedContract ||
+    untouchedSuggestion ||
     (draft.output_contract === null && !contractDrafts.output_contract?.trim());
-  const cleanedContract = withoutDocumentSources(session.saved, draft);
+  // A single-call schema can have fields with the same names as the reader's.
+  const cleanedContract =
+    readsPerSource(session.saved) || hasDocumentSuggestion ? withoutDocumentSources(draft) : null;
   const sourceNotice =
     cleanedContract &&
     (contractDrafts.output_contract === undefined ||
       parseContract(contractDrafts.output_contract) !== undefined);
 
   function toggleDocumentContract(perSource: boolean) {
+    setHasDocumentSuggestion(perSource);
     setContractDrafts((drafts) => ({ ...drafts, output_contract: undefined }));
     changeStep({
       ...draft,
@@ -763,10 +769,11 @@ function StepEditorSession({
     const current = session.draft;
     // Disabling uploads or replacing their source also withdraws an untouched suggestion.
     if (
-      suggestedContract &&
+      untouchedSuggestion &&
       !readRuntimeInput(next.input_config).enabled &&
       sameJson(current.output_contract, next.output_contract)
     ) {
+      setHasDocumentSuggestion(false);
       next = {
         ...next,
         output_contract: null,
@@ -783,6 +790,8 @@ function StepEditorSession({
     const reverted = new Set(
       changed.filter((field) => sameStepField(field, saved[field], next[field]))
     );
+    // Deleting text before a paste does not withdraw a suggestion.
+    if (next.output_contract && reverted.has("output_contract")) setHasDocumentSuggestion(false);
     const edited = changed.filter((field) => !reverted.has(field));
     const withoutReverted = (values: StepEdits) =>
       Object.fromEntries(
@@ -875,6 +884,7 @@ function StepEditorSession({
       setStepBases((bases) => drop(bases, stepConflicts));
       // The contract fields show their typed text first: it goes with the edit.
       setContractDrafts((drafts) => drop(drafts, stepConflicts));
+      if (stepConflicts.includes("output_contract")) setHasDocumentSuggestion(false);
       setAssistantEdits((edits) => drop(edits, assistantConflicts));
       setAssistantBases((bases) => drop(bases, assistantConflicts));
     });
@@ -1256,6 +1266,7 @@ function StepEditorSession({
                                 output_contract: undefined
                               }));
                               changeStep({ ...draft, output_contract: cleanedContract });
+                              setHasDocumentSuggestion(false);
                             });
                             focusAnchor(formId, "output_contract");
                             announce(t("flow_step_editor_sources_removed"));

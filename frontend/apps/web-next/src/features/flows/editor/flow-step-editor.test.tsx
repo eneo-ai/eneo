@@ -224,6 +224,67 @@ describe("FlowStepEditor", () => {
     expect(JSON.stringify(patch)).not.toMatch(/output_contract|per_source/);
   });
 
+  it("saves edits to an authored single-call schema even when it contains source fields", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: { runtime_input: { enabled: true, max_files: 3 } },
+          output_type: "json",
+          output_contract: documentContract()
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow);
+    const edited = documentContract();
+    Object.assign(edited.properties.documents.items.properties.summary, {
+      description: "Beskriv beslutet kort"
+    });
+    const field = await screen.findByRole("textbox", {
+      name: new RegExp(`^${messages.flow_step_output_contract}`)
+    });
+    fireEvent.change(field, { target: { value: JSON.stringify(edited) } });
+    expect(screen.queryByText(messages.flow_step_editor_sources_title)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /^Ett resultat per dokument/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    expect(screen.queryByText(messages.flow_step_editor_sources_title)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    await screen.findByText(messages.flow_step_editor_saved);
+    expect(patchBodies()[0]).toMatchObject({
+      step_edits: [{ changes: { output_contract: edited } }]
+    });
+  });
+
+  it("reviews source fields when leaving an edited per-document draft before its first save", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: { runtime_input: { enabled: true, max_files: 3 } },
+          output_type: "json"
+        })
+      ]
+    });
+    renderEditor(flow);
+    fireEvent.click(await screen.findByRole("radio", { name: /^Ett resultat per dokument/ }));
+    const edited = documentContract();
+    Object.assign(edited.properties.documents.items.properties, { decision: { type: "string" } });
+    const field = await screen.findByRole("textbox", {
+      name: new RegExp(`^${messages.flow_step_output_contract}`)
+    });
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.change(field, { target: { value: JSON.stringify(edited) } });
+    fireEvent.click(screen.getByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    expect(screen.getByText(messages.flow_step_editor_sources_title)).toBeTruthy();
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.change(field, { target: { value: JSON.stringify(edited) } });
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(patchBodies()).toEqual([]);
+  });
+
   it("does not ask the model to invent file identities when leaving per-document mode", async () => {
     const contract = documentContract();
     const item = contract.properties.documents.items;
