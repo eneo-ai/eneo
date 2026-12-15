@@ -9321,6 +9321,8 @@
   "flow_runs_start": "Kör flödet",
   "flow_runs_start_title": "Kör {name}",
   "flow_runs_start_submit": "Starta körningen",
+  "flow_runs_start_with_tools": "Starta med verktygsanrop",
+  "flow_runs_start_tools_unknown": "Starta – verktyg kan anropas",
   "flow_runs_started": "Körningen har startat.",
   "flow_runs_not_started": "Körningen startade inte",
   "flow_runs_contract_loading": "Läser in vad flödet behöver…",

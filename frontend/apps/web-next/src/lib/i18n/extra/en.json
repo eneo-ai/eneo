@@ -3240,6 +3240,8 @@
   "flow_runs_start": "Run flow",
   "flow_runs_start_title": "Run {name}",
   "flow_runs_start_submit": "Start the run",
+  "flow_runs_start_with_tools": "Start with tool calls",
+  "flow_runs_start_tools_unknown": "Start – tools may be called",
   "flow_runs_started": "The run has started.",
   "flow_runs_not_started": "The run did not start",
   "flow_runs_contract_loading": "Loading what the flow needs…",

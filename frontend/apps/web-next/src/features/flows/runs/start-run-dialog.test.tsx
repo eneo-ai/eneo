@@ -635,6 +635,11 @@ describe("StartRunDialog", () => {
     expect(document.activeElement).toBe(heading);
     expect(within(dialog).getByText(messages.flow_runs_start_part_review)).toBeTruthy();
     const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    const scrollArea = within(dialog).getByRole("region", {
+      name: messages.flow_runs_start_part_review
+    });
+    expect(scrollArea.tabIndex).toBe(0);
+    expect(scrollArea.contains(summary)).toBe(true);
     // What is sent is the content here: no notice stands before it.
     expect(within(summary).queryByText(messages.flow_runs_start_ready_title)).toBeNull();
     expect(within(summary).queryByText(NO_INPUT)).toBeNull();
@@ -1024,16 +1029,23 @@ describe("StartRunDialog", () => {
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     const review = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
     expect(within(review).getByText(messages.flow_runs_tool_steps_unknown)).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", {
+        name: messages.flow_runs_start_tools_unknown,
+        description: messages.flow_runs_tool_steps_unknown
+      })
+    ).toBeTruthy();
     api.routes[CONTRACT] = () => ({
       body: { ...first, published_flow_version: 5, tool_step_orders: [1] }
     });
     await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
-    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    fireEvent.click(button(dialog, messages.flow_runs_start_tools_unknown));
     await within(dialog).findByText(messages.flow_runs_selection_changed);
     expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     const next = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
     expect(within(next).getByText("Verktygsanrop i steg 1")).toBeTruthy();
+    expect(button(dialog, messages.flow_runs_start_with_tools)).toBeTruthy();
   });
 
   it("reviews the published tool steps again after a stale start even with an older flow detail", async () => {
@@ -1047,6 +1059,9 @@ describe("StartRunDialog", () => {
     ]);
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     expect(within(dialog).queryByText(messages.flow_runs_fixed_tool_info)).toBeNull();
+    expect(button(dialog, messages.flow_runs_start_submit).hasAttribute("aria-describedby")).toBe(
+      false
+    );
     api.routes[CONTRACT] = () => ({
       body: { ...first, published_flow_version: 5, tool_step_orders: [2, 4] }
     });
@@ -1063,7 +1078,12 @@ describe("StartRunDialog", () => {
     const starts = () => api.stub.calls.filter((call) => `${call.method} ${call.path}` === START);
     expect(starts()).toHaveLength(1);
     api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
-    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: messages.flow_runs_start_with_tools,
+        description: /Verktygsanrop i steg 2 och 4.*kan skicka uppgifter/
+      })
+    );
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
     expect(starts()[1]?.init.body).toMatchObject({ expected_flow_version: 5 });
   });

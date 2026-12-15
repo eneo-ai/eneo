@@ -109,7 +109,15 @@ function takesInput(flow: FlowPublic, contract: RunContract): boolean {
 }
 
 /** The notices that keep the flow from running, or that the person should know first. */
-function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunContract }) {
+function ContractNotices({
+  flow,
+  contract,
+  toolNoticeId
+}: {
+  flow: FlowPublic;
+  contract: RunContract;
+  toolNoticeId?: string;
+}) {
   const t = useTranslations();
   const format = useFormatter();
   const toolSteps = contract.tool_step_orders;
@@ -127,9 +135,15 @@ function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunCo
         />
       ) : null}
       {toolSteps == null ? (
-        <Banner status="warning" title={t("flow_runs_tool_steps_unknown")} collapsible={false} />
+        <Banner
+          id={toolNoticeId}
+          status="warning"
+          title={t("flow_runs_tool_steps_unknown")}
+          collapsible={false}
+        />
       ) : toolSteps.length > 0 ? (
         <Banner
+          id={toolNoticeId}
           status="info"
           title={t("flow_runs_fixed_tool_title", { steps: format.list(toolSteps.map(String)) })}
           description={t("flow_runs_fixed_tool_info")}
@@ -680,6 +694,7 @@ export function StartRunDialog({
   const phone = useMediaQuery(PHONE_QUERY);
   const whole = usePhoneScreen();
   const formId = useId();
+  const toolNoticeId = useId();
   const [pending, setPending] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   // What closing would throw away: a recording, or what was filled in and uploaded.
@@ -752,7 +767,13 @@ export function StartRunDialog({
               summary={reviewed.summary}
               takesInput={takesInput(flow, reviewed.contract)}
               headingRef={summaryHeading}
-              notices={<ContractNotices flow={flow} contract={reviewed.contract} />}
+              notices={
+                <ContractNotices
+                  flow={flow}
+                  contract={reviewed.contract}
+                  toolNoticeId={toolNoticeId}
+                />
+              }
             />
           ) : null}
           <StartRunForm
@@ -784,13 +805,21 @@ export function StartRunDialog({
       onClick={() => requestOpenChange(false)}
     />
   );
+  const toolSteps = reviewed?.contract.tool_step_orders;
+  const startLabel =
+    toolSteps == null
+      ? t("flow_runs_start_tools_unknown")
+      : toolSteps.length > 0
+        ? t("flow_runs_start_with_tools")
+        : t("flow_runs_start_submit");
   const primary = contract.data ? (
     <Button
       key="next"
       type="submit"
       form={formId}
       variant="primary"
-      label={reviewed ? t("flow_runs_start_submit") : t("flow_runs_summary_next")}
+      label={reviewed ? startLabel : t("flow_runs_summary_next")}
+      aria-describedby={reviewed && toolSteps?.length !== 0 ? toolNoticeId : undefined}
       isLoading={pending}
       isInterruptible
     />
@@ -819,7 +848,18 @@ export function StartRunDialog({
               onOpenChange={requestOpenChange}
             />
           }
-          content={open ? <LayoutContent ref={keepFocusVisible}>{content}</LayoutContent> : null}
+          content={
+            open ? (
+              <LayoutContent
+                ref={keepFocusVisible}
+                role="region"
+                label={t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input")}
+                tabIndex={reviewed ? 0 : undefined}
+              >
+                {content}
+              </LayoutContent>
+            ) : null
+          }
           footer={
             open ? (
               <LayoutFooter>
