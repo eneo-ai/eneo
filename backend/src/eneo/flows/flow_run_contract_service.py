@@ -639,13 +639,16 @@ class _PublishedInputs:
     uses_flow_input: bool
     fields: list[FormFieldPublic]
     json_steps: list[FlowJsonInputStepPublic]
-    explicit_json_keys: set[str]
-    requires_text: bool
+    required_keys: set[str]
 
     def json_contract(
         self, runtime: PublishedRuntimeInputs, inline_limit: int
     ) -> FlowJsonInputPublic | None:
         if not self.json_steps or self.fields or runtime.input_specs:
+            return None
+        # Do not offer a partial form if another step needs API input such
+        # as file IDs or a transcript.
+        if not self.required_keys.issubset({"json", "structured", "text"}):
             return None
         # Older definitions can declare files without a runtime upload spec.
         if any(
@@ -658,13 +661,14 @@ class _PublishedInputs:
         # The alias accepts either key. Reuse an explicit key across all steps,
         # defaulting to json only when no step names a key.
         keys: list[FlowJsonInputKey] = []
-        if "json" in self.explicit_json_keys or not self.explicit_json_keys:
+        if "json" in self.required_keys or "structured" not in self.required_keys:
             keys.append("json")
-        if "structured" in self.explicit_json_keys:
+        if "structured" in self.required_keys:
             keys.append("structured")
+        requires_text = "text" in self.required_keys
         # Reserve exactly the bytes admission adds to a nonempty payload.
         minimum: FlowPersistedJsonObject = {key: [] for key in keys}
-        if self.requires_text:
+        if requires_text:
             minimum["text"] = "x"
         envelope = build_initial_run_input_envelope(
             normalized_inline_payload=minimum,
@@ -675,7 +679,7 @@ class _PublishedInputs:
             return None
         return FlowJsonInputPublic(
             keys=keys,
-            requires_text=self.requires_text,
+            requires_text=requires_text,
             max_bytes=inline_payload_size(minimum) + remaining,
         )
 
@@ -688,8 +692,7 @@ def _published_inputs(
     by_name = {field.name: field for field in fields}
     json_keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS]
     json_steps: list[FlowJsonInputStepPublic] = []
-    explicit_json_keys: set[str] = set()
-    requires_text = False
+    required_keys: set[str] = set()
     uses_input = False
     field_names = PRIMARY_FLOW_INPUT_KEYS | by_name.keys()
     step_refs = build_step_ref_mapping(steps)
@@ -716,15 +719,13 @@ def _published_inputs(
         requests = {
             read.field for read in reads if read.in_request and not read.whole_input
         }
-        requires_text |= "text" in direct
+        # Only the JSON alias leaves the choice of key to the caller.
+        required_keys.update(
+            read.field
+            for read in reads
+            if not read.whole_input and not (read.via_alias and read.field in json_keys)
+        )
         if direct.intersection(json_keys):
-            explicit_json_keys.update(
-                read.field
-                for read in reads
-                if not read.whole_input
-                and not read.via_alias
-                and read.field in json_keys
-            )
             json_steps.append(
                 FlowJsonInputStepPublic(
                     step_id=step.step_id,
@@ -736,9 +737,7 @@ def _published_inputs(
             by_name[name].used_by_steps.append(step.step_order)
             if name in requests:
                 by_name[name].request_steps.append(step.step_order)
-    return _PublishedInputs(
-        uses_input, fields, json_steps, explicit_json_keys, requires_text
-    )
+    return _PublishedInputs(uses_input, fields, json_steps, required_keys)
 
 
 def _published_form_fields(
