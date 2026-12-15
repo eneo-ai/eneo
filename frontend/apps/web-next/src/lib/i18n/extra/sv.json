@@ -3666,7 +3666,7 @@
   "flow_transcript_upload_save": "Spara {name} som fil",
   "flow_transcript_upload_offline_hint": "Delen laddas upp igen när anslutningen är tillbaka.",
   "flow_transcript_close_title": "Kassera inspelningen?",
-  "flow_transcript_close_body": "Det du har spelat in tas bort om du stänger nu. Välj Spara och fortsätt senare om du vill fortsätta en annan gång, eller spara delarna som filer.",
+  "flow_transcript_close_body": "Om du stänger nu tas inspelningen bort. Välj Fortsätt här för att gå tillbaka. Stoppa inspelningen om den pågår och spara sedan varje del som fil.",
   "flow_transcript_close_confirm": "Stäng och kassera",
   "flow_transcript_close_cancel": "Fortsätt här",
   "flow_transcript_length_seconds": "{seconds} s",

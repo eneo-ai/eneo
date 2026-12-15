@@ -3666,7 +3666,7 @@
   "flow_transcript_upload_save": "Save {name} as a file",
   "flow_transcript_upload_offline_hint": "The part uploads again when the connection is back.",
   "flow_transcript_close_title": "Discard the recording?",
-  "flow_transcript_close_body": "What you recorded is removed if you close now. Choose Save and continue later to go on another time, or save the parts as files.",
+  "flow_transcript_close_body": "Closing now will discard your recording. Choose Stay here to go back. Stop the recording if it’s still running, then save each part as a file.",
   "flow_transcript_close_confirm": "Close and discard",
   "flow_transcript_close_cancel": "Stay here",
   "flow_transcript_length_seconds": "{seconds} s",
