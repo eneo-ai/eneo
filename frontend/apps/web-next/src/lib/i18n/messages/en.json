@@ -10811,7 +10811,7 @@
   "flows_retention_input_files_cap_hint": "At most {hours, plural, one {# hour} other {# hours}}, as runs are kept for {days, plural, one {# day} other {# days}}. Leave the field empty to keep the files as long as the run.",
   "flows_retention_input_files_over_cap": "At most {hours, plural, one {# hour} other {# hours}}. The files cannot be kept longer than the run, {days, plural, one {# day} other {# days}}.",
   "flows_retention_input_files_warning_title": "Files uploaded before {date} are removed",
-  "flows_retention_input_files_warning": "This includes files in runs that already exist and files uploaded without being used in a run. The check runs every five minutes. A removed file cannot be restored, and a recording can then no longer be played in the run. A file waits while a step that reads it is queued or running, and while a legal hold covers the flow or a run that used the file.",
+  "flows_retention_input_files_warning": "This includes files in runs that already exist and files uploaded without being used in a run. The check runs every five minutes. File names, other metadata and extracted text may contain personal data and can remain in the step history until the run is removed. A removed file cannot be restored, and a recording can then no longer be played in the run. A file waits while a step that reads it is queued or running, and while a legal hold covers the flow or a run that used the file.",
   "flows_retention_input_files_ack": "I understand that the files are removed and cannot be restored",
   "flows_retention_input_files_ack_required": "Confirm to save.",
   "flows_retention_input_files_saved": "The time for uploaded files is saved.",

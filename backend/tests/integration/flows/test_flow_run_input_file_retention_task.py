@@ -183,6 +183,18 @@ async def test_a_flows_time_removes_its_due_uploads_and_keeps_their_runs(
     session = retention_session
     args = dict(tenant=test_tenant, user=admin_user, space=space, assistant=assistant)
     due = await _run_with_upload(session, days_old=3, **args)
+    history = {
+        "runtime_input": {
+            "files": [{"name": "meeting.txt", "checksum": "abc"}],
+            "source_headers": [{"file_name": "meeting.txt"}],
+            "text": "Meeting notes",
+        }
+    }
+    await session.execute(
+        update(FlowStepResults)
+        .where(FlowStepResults.id == due.step_result.id)
+        .values(input_payload_json=history)
+    )
     young = await _run_with_upload(session, days_old=2, **args)
     no_time = await _run_with_upload(session, days_old=30, hours=None, **args)
     assert await _has_due(session)
@@ -201,6 +213,14 @@ async def test_a_flows_time_removes_its_due_uploads_and_keeps_their_runs(
     assert await session.scalar(select(FlowRuns.id).where(FlowRuns.id == due.run.id))
     assert await _file_exists(session, due.generated_file.id)
     assert await _removed_at(session, due.step_result.id) is not None
+    assert (
+        await session.scalar(
+            select(FlowStepResults.input_payload_json).where(
+                FlowStepResults.id == due.step_result.id
+            )
+        )
+        == history
+    )
     for kept in (young, no_time):
         assert await _file_exists(session, kept.runtime_input_file.id)
         assert await _uses(session, kept.runtime_input_file.id) == 2
