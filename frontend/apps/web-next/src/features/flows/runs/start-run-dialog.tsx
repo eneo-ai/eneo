@@ -460,7 +460,7 @@ function StartRunForm({
 
   function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (start.isPending || waitingForText) return;
+    if (!contractCurrent || start.isPending || waitingForText) return;
     if (reviewed) {
       void startNow(reviewed);
       return;
@@ -535,11 +535,13 @@ function StartRunForm({
       onPendingChange(false);
     }
     // The query may have refreshed while the live transcript was settling.
-    const currentContract = queryClient.getQueryData(runKeys.contract(flow.id));
+    const current = queryClient.getQueryState(runKeys.contract(flow.id));
+    // A failed refresh has its own retry. Keep the review and the answers in place.
+    if (current?.status === "error") return;
     if (
-      !isCurrent(review.choices.uploads) ||
-      currentContract !== review.contract ||
-      !contractCurrent
+      current?.status !== "success" ||
+      current.data !== review.contract ||
+      !isCurrent(review.choices.uploads)
     ) {
       onReview(null);
       showFormProblem(t("flow_runs_selection_changed"));
@@ -870,7 +872,24 @@ export function StartRunDialog({
   const apiOnly = contract.data?.requires_json_input === true && !structuredInputFor(contract.data);
   // Keep the last successful response during a refresh so an open step keeps focus.
   const contractCurrent = contract.isSuccess;
+  const refreshErrorId = `${formId}-refresh`;
   const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");
+
+  const refreshFailed = useRef(false);
+  useEffect(() => {
+    // Retry disappears on recovery. Leave focus alone if the person moved on.
+    if (
+      refreshFailed.current &&
+      contractCurrent &&
+      open &&
+      !apiOnly &&
+      document.activeElement === document.body
+    ) {
+      if (reviewed) summaryHeading.current?.focus();
+      else form.current?.focusForm();
+    }
+    refreshFailed.current = open && contract.isRefetchError;
+  }, [open, contract.isRefetchError, contractCurrent, apiOnly, reviewed]);
 
   function review(next: Review | null) {
     flushSync(() => setReviewed(next));
@@ -916,7 +935,9 @@ export function StartRunDialog({
       // was filled in.
       content = (
         <>
-          <RefreshError queries={[contract]} />
+          <div id={refreshErrorId} className="mb-5 empty:hidden">
+            <RefreshError queries={[contract]} />
+          </div>
           {reviewed && !apiOnly ? (
             <StartRunSummary
               summary={reviewed.summary}
@@ -979,7 +1000,14 @@ export function StartRunDialog({
         form={formId}
         variant="primary"
         label={reviewed ? startLabel : t("flow_runs_summary_next")}
-        aria-describedby={reviewed && toolSteps?.length !== 0 ? toolNoticeId : undefined}
+        aria-describedby={
+          !contractCurrent
+            ? refreshErrorId
+            : reviewed && toolSteps?.length !== 0
+              ? toolNoticeId
+              : undefined
+        }
+        isDisabled={!contractCurrent}
         isLoading={pending}
         isInterruptible
       />

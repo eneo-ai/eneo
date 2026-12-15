@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
-import { useState } from "react";
+import { useImperativeHandle, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { initializeBrowserSession, SESSION_GENERATION_HEADER } from "@/lib/api/refusal";
 import messages from "@/lib/i18n/messages/sv.json";
@@ -47,6 +47,7 @@ import { measureAudioSeconds } from "./audio-length";
 vi.mock("./audio-length", () => ({ measureAudioSeconds: vi.fn(async () => null) }));
 
 import { JsonInputGuidance } from "./json-input-guidance";
+import * as recorder from "./recording/run-recorder";
 import { StartRunDialog } from "./start-run-dialog";
 
 const CONTRACT = "GET /api/v1/flows/{id}/run-contract/";
@@ -1372,6 +1373,106 @@ describe("StartRunDialog", () => {
     expect((within(dialog).getByLabelText(/^Ärende/) as HTMLInputElement).value).toBe("Bygglov");
     expect(within(dialog).queryByText(messages.flow_runs_contract_failed)).toBeNull();
   });
+
+  it.each(["input", "review"])(
+    "resumes %s after retrying a failed contract refresh",
+    async (part) => {
+      const { dialog, queryClient, onStarted } = await openDialog(webJson);
+      const view = within(dialog);
+      const area = view.getByRole("textbox", { name: /Underlag som JSON/ });
+      fireEvent.change(area, { target: { value: "[7]" } });
+      if (part === "review") fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const action =
+        part === "review" ? messages.flow_runs_start_submit : messages.flow_runs_summary_next;
+
+      api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+      await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      await view.findByText(messages.query_error_refresh_title);
+      expect(button(dialog, action).getAttribute("aria-disabled")).toBe("true");
+      fireEvent.submit(area.closest("form")!);
+      expect(view.queryByText(messages.flow_runs_selection_changed)).toBeNull();
+      expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+
+      api.routes[CONTRACT] = () => ({ body: webJson });
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      const retry = view.getByRole("button", { name: /^Försök igen/ });
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() =>
+        expect(button(dialog, action).getAttribute("aria-disabled")).not.toBe("true")
+      );
+      expect(document.activeElement).toBe(
+        part === "review"
+          ? view.getByRole("heading", { name: messages.flow_runs_summary_title })
+          : area
+      );
+      if (part === "input") fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+        expected_flow_version: 4,
+        input_payload_json: { json: [7] }
+      });
+    }
+  );
+
+  it.each(["failed", "republished"])(
+    "handles a %s contract read while the last transcript is pending",
+    async (result) => {
+      const text = Promise.withResolvers<void>();
+      let finishing = true;
+      const settled = vi.fn(() => text.promise);
+      const spy = vi.spyOn(recorder, "RunRecorder").mockImplementation(function PendingText({
+        handleRef
+      }) {
+        useImperativeHandle(handleRef, () => ({
+          busy: () => false,
+          finishing: () => finishing,
+          settled,
+          liveTranscriptFor: () => undefined
+        }));
+        return <></>;
+      });
+      onTestFinished(() => {
+        spy.mockRestore();
+      });
+      const audio = makeContract({
+        steps_requiring_input: [
+          makeInput({ input_format: "audio", accepted_mimetypes: ["audio/wav"] })
+        ]
+      });
+      const { dialog, queryClient, onStarted } = await openDialog(audio);
+      pickFile(dialog, new File(["RIFF"], "meeting.wav", { type: "audio/wav" }));
+      await within(dialog).findByText(/Uppladdad/);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const start = button(dialog, messages.flow_runs_start_submit);
+      fireEvent.click(start);
+      fireEvent.submit(dialog.querySelector("form")!);
+      expect(settled).toHaveBeenCalledOnce();
+      api.routes[CONTRACT] = () =>
+        result === "failed"
+          ? { status: 503, body: { message: "Busy" } }
+          : { body: { ...audio, published_flow_version: 5, tool_step_orders: [1] } };
+      await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      finishing = false;
+      await act(async () => text.resolve());
+      expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+      if (result === "republished") {
+        await within(dialog).findByText(messages.flow_runs_selection_changed);
+        fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+        expect(button(dialog, messages.flow_runs_start_with_tools)).toBeTruthy();
+        return;
+      }
+      await within(dialog).findByText(messages.query_error_refresh_title);
+      expect(within(dialog).queryByText(messages.flow_runs_selection_changed)).toBeNull();
+      api.routes[CONTRACT] = () => ({ body: audio });
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Försök igen/ }));
+      await waitFor(() => expect(start.getAttribute("aria-disabled")).not.toBe("true"));
+      fireEvent.click(start);
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    }
+  );
 
   it("reads the contract once per opening, not again when the person comes back to the tab", async () => {
     await openDialog();
