@@ -69,7 +69,7 @@ from eneo.transcription_models.infrastructure.adapters.litellm_transcription imp
 )
 
 DEPARTMENT = "Miljö och hälsa"
-_IMAGE_B64 = base64.b64encode(b"image-bytes").decode()
+_IMAGE_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"image-bytes").decode()
 CREDENTIAL = "sk-bf-aGVsbG8="
 EXPECTED_ON_WIRE = {
     "x-org-unit": "Milj%C3%B6 och h%C3%A4lsa",
