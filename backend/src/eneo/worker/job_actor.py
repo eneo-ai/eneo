@@ -53,6 +53,10 @@ class JobActor:
         return self.user_id is not None or self.is_service_key or self.is_space
 
 
+class JobActorGoneError(Exception):
+    """Whoever queued the job no longer has access, so it cannot run as them."""
+
+
 async def load_job_user(container: Container, actor: JobActor) -> UserInDB | None:
     """The user a job runs as, or None when that caller no longer has access:
     a removed person, a revoked or expired key, a disabled service principal.

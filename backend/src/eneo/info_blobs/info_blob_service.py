@@ -7,6 +7,7 @@ from uuid import UUID
 from eneo.actors import SpaceAction, SpaceResourceType
 from eneo.admin.quota_service import QuotaService, enforce_quota_on_commit
 from eneo.authentication.auth_models import ApiKeyScopeType
+from eneo.authentication.principal import Principal
 from eneo.groups_legacy.group_service import GroupService
 from eneo.info_blobs.info_blob import (
     CapturedKnowledgeOriginal,
@@ -593,12 +594,18 @@ class InfoBlobService:
         metadata_filter: InfoBlobMetadataFilter | None = None,
         space_id_filter: UUID | None = None,
     ):
+        # What the caller made, by who is recorded as its maker. A service
+        # key is recorded as its service principal; the key's own id is the
+        # id of no row.
+        creator = Principal.from_user(self.user).creator_columns()
         if space_id_filter is not None:
-            info_blobs = await self.repo.get_by_user_and_space(
-                user_id=self.user.id, space_ids=[space_id_filter]
+            info_blobs = await self.repo.get_by_creator_and_space(
+                creator, tenant_id=self.user.tenant_id, space_ids=[space_id_filter]
             )
         else:
-            info_blobs = await self.repo.get_by_user(user_id=self.user.id)
+            info_blobs = await self.repo.get_by_creator(
+                creator, tenant_id=self.user.tenant_id
+            )
 
         if metadata_filter:
             filter_dict = metadata_filter.model_dump(exclude_none=True)
@@ -615,10 +622,10 @@ class InfoBlobService:
         self,
         metadata_filter: InfoBlobMetadataFilterPublic,
     ):
-        metadata_filter_with_user = InfoBlobMetadataFilter(
-            **metadata_filter.model_dump(exclude_none=True), user_id=self.user.id
+        # ``get_by_user`` already lists only what the caller made.
+        return await self.get_by_user(
+            InfoBlobMetadataFilter(**metadata_filter.model_dump(exclude_none=True))
         )
-        return await self.get_by_user(metadata_filter_with_user)
 
     async def get_by_group(self, id: UUID) -> list[InfoBlobInDBNoText]:
         group = await self.group_service.get_group(id)

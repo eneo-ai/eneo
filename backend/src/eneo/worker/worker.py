@@ -30,7 +30,7 @@ from eneo.main.models import Channel, ChannelType, RedisMessage, Status
 from eneo.observability.error_log import log_error
 from eneo.redis.connection import build_arq_redis_settings
 from eneo.server.dependencies import lifespan
-from eneo.worker.job_actor import JobActor, load_job_user
+from eneo.worker.job_actor import JobActor, JobActorGoneError, load_job_user
 from eneo.worker.task_manager import (
     JobCheckpointError,
     TaskManager,
@@ -344,8 +344,12 @@ class Worker:
                 # Pattern: Query ORM → Convert to Pydantic INSIDE session → Return pure Python data
                 # Why: Pydantic model is session-independent, safe to use after session closes
                 user = None
+                # Whether the job names someone to run as. When it does and
+                # they cannot be signed in, the task is not started at all.
+                signs_in = False
                 params_user_id = cast(UUID | None, getattr(params, "user_id", None))
                 if with_user and params_user_id:
+                    signs_in = True
                     async with sessionmanager.session() as session:
                         async with session.begin():
                             # Import here to avoid circular imports at module level
@@ -379,6 +383,7 @@ class Worker:
                                 # No expunge() needed - we're not using the ORM object after this.
                                 user = UserInDB.model_validate(user_row)
                 elif with_user and JobActor.of(params).is_service_key:
+                    signs_in = True
                     # A job a service key queued: sign the key's made-up user
                     # in again. It is built in memory, so it is as free of the
                     # session as the validated person above.
@@ -390,6 +395,25 @@ class Worker:
                             )
                     # Session returned to pool HERE (~50ms total)
                     # `user` is now a Pydantic model - pure Python data, session-independent
+
+                job_id = _job_id_from_ctx(ctx)
+                assert job_id is not None
+                if signs_in and user is None:
+                    # A removed person, a revoked or expired key, a disabled
+                    # principal. Started without them the task would take the
+                    # job and then stop before it could say why, leaving it
+                    # in progress until the stale-job cleanup. It fails here
+                    # instead, and only while it is still queued: a job that
+                    # is already running belongs to another delivery.
+                    logger.warning(
+                        f"Not running {func.__name__}: whoever queued it no "
+                        "longer has access",
+                        extra={"job_id": str(job_id)},
+                    )
+                    await self._record_job_failure(
+                        job_id, JobActorGoneError(), only_if_queued=True
+                    )
+                    return None
 
                 # PHASE 2: Create sessionless container with SessionProxy
                 # Inject SessionProxy() instead of None. This allows dependencies (like JobRepo)
@@ -406,12 +430,10 @@ class Worker:
 
                 # PHASE 3: Execute task - NO session held
                 # Task uses Container.session_scope() for DB operations
-                job_id = _job_id_from_ctx(ctx)
                 logger.debug(
                     f"Starting long-running task {func.__name__} (sessionless)",
-                    extra={"job_id": str(job_id) if job_id else None},
+                    extra={"job_id": str(job_id)},
                 )
-                assert job_id is not None
                 return await func(job_id, params, container=container)
 
             traced = _traced_job("job", wrapper)

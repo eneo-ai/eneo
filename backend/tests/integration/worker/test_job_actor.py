@@ -14,9 +14,10 @@ from eneo.authentication.auth_models import is_service_api_key, is_space_actor
 from eneo.authentication.principal import Principal
 from eneo.authentication.principal_types import PrincipalType
 from eneo.database.tables.job_table import Jobs
-from eneo.jobs.job_models import Task
+from eneo.jobs.job_models import JobFailureCode, Task
 from eneo.jobs.task_models import ResourceTaskParams, task_actor
 from eneo.main.models import Status
+from eneo.worker import routes as worker_routes
 from eneo.worker.job_actor import JobActor, load_job_user
 from eneo.worker.worker import Worker
 
@@ -115,6 +116,78 @@ async def test_a_failure_is_recorded_for_a_job_whose_key_is_revoked(
     assert job.status == Status.FAILED
     assert job.failure_code is not None
     assert job.finished_at is not None
+
+
+async def _knowledge_job_of_a_revoked_key(
+    db_container, service_key, *, task: Task, status: Status
+) -> UUID:
+    """A job the key queued, and the key revoked before the worker got to it."""
+    job_id = uuid4()
+    async with db_container() as container:
+        await container.session().execute(
+            sa.insert(Jobs).values(
+                id=job_id,
+                task=task.value,
+                status=status.value,
+                service_principal_id=service_key.key.service_principal_id,
+                api_key_id=service_key.key.id,
+            )
+        )
+        await container.api_key_v2_repo().update(
+            key_id=service_key.key.id,
+            tenant_id=service_key.tenant_id,
+            revoked_at=datetime.now(timezone.utc),
+        )
+    return job_id
+
+
+_KNOWLEDGE_ENTRY_POINTS = {
+    Task.UPLOAD_FILE: worker_routes.upload_info_blob,
+    Task.TRANSCRIPTION: worker_routes.transcription,
+}
+
+
+@pytest.mark.parametrize("task", list(_KNOWLEDGE_ENTRY_POINTS))
+async def test_a_queued_upload_fails_at_once_when_its_key_was_revoked(
+    db_container, service_key, task: Task
+):
+    """Through the worker's own entry point: the key cannot be signed in
+    again, so the task is not started and the job is failed there and then,
+    not left for the stale-job cleanup to find."""
+    job_id = await _knowledge_job_of_a_revoked_key(
+        db_container, service_key, task=task, status=Status.QUEUED
+    )
+
+    result = await _KNOWLEDGE_ENTRY_POINTS[task](
+        {"job_id": str(job_id)}, service_key.params
+    )
+
+    assert result is None
+    async with db_container() as container:
+        job = await container.job_repo().get_job(job_id)
+    assert job.status == Status.FAILED
+    assert job.failure_code == JobFailureCode.PROCESSING_FAILED
+    assert job.finished_at is not None
+
+
+async def test_a_running_upload_is_left_to_its_own_delivery_when_its_key_was_revoked(
+    db_container, service_key
+):
+    """Only a job that is still queued is failed: one in progress belongs to
+    the delivery that started it."""
+    job_id = await _knowledge_job_of_a_revoked_key(
+        db_container, service_key, task=Task.UPLOAD_FILE, status=Status.IN_PROGRESS
+    )
+
+    result = await worker_routes.upload_info_blob(
+        {"job_id": str(job_id)}, service_key.params
+    )
+
+    assert result is None
+    async with db_container() as container:
+        job = await container.job_repo().get_job(job_id)
+    assert job.status == Status.IN_PROGRESS
+    assert job.failure_code is None
 
 
 async def test_a_job_does_not_run_while_its_principal_is_disabled(
