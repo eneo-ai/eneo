@@ -58,6 +58,7 @@ import {
   chainIssue,
   inputSourceOptions,
   inputTypeOptions,
+  isDocument,
   sourceTakesUploads
 } from "./step-rules";
 import { ToolFields } from "./step-tool-fields";
@@ -194,7 +195,9 @@ function Uploads({
     uploadIssue === "item_map"
       ? t("flow_step_editor_uploads_item_map")
       : uploadIssue === "implicit_json"
-        ? t("flow_step_editor_uploads_implicit_json")
+        ? t("flow_step_editor_uploads_implicit_json", {
+            document: isDocument(draft.output_type) ? "yes" : "no"
+          })
         : undefined;
   const fileType = FILE_INPUT_TYPES.has(draft.input_type);
   const showUploadOptions = runtime.enabled && !reason;
@@ -228,6 +231,11 @@ function Uploads({
           }
           status={problemStatus(reason ?? (problem === perSourceError ? null : problem))}
         />
+      )}
+      {showUploadOptions && perSource && (
+        <Text type="supporting" size="sm" as="p" display="block" className="m-0 max-w-prose">
+          {t("flow_step_editor_uploads_per_file_description")}
+        </Text>
       )}
       {showUploadOptions && (
         <div className="grid gap-4 sm:grid-cols-2">

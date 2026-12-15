@@ -27854,7 +27854,10 @@ export interface components {
       /** Description */
       description?: string | null;
       input_format: components["schemas"]["FlowRuntimeInputFormat"];
-      /** Label */
+      /**
+       * Label
+       * @description The heading the flow's author gave this upload. Null when the author gave none: name the upload after its step.
+       */
       label?: string | null;
       /**
        * Max Duration Seconds

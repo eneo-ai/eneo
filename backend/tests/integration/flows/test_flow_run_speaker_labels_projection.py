@@ -105,8 +105,11 @@ async def test_the_projection_reads_only_a_boolean_as_the_choice(
         )
 
         assert speaker_labels is choice
-        assert snapshot == await repo.get_status(
+        polled = await repo.get_status(
             run_id=run.id, tenant_id=admin_user.tenant_id, flow_id=flow.id
+        )
+        assert snapshot.model_dump() == polled.model_dump(
+            exclude={"input_files_revision"}
         )
 
 

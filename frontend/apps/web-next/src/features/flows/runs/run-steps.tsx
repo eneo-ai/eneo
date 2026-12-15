@@ -14,7 +14,8 @@ import { CitationSummary } from "./run-citations";
 import { CopyButton } from "./run-copy";
 import { formatSeconds, formatStepTokens, stepInputFiles } from "./run-format";
 import { JsonBlock, JsonValue } from "./run-json";
-import { runErrorText, stepWarningText } from "./run-messages";
+import { runErrorText, stepWarningText, type Translator } from "./run-messages";
+import { isJsonObject } from "../editor/step-types";
 import {
   nextStepOrder,
   outputStructured,
@@ -270,10 +271,25 @@ function inputText({ text, source_text: source, ...rest }: Record<string, unknow
 }
 
 /**
+ * What an input without a text of its own says in words: how many files the
+ * step read one at a time (the core leaves a note in place of their text), or
+ * that it was sent nothing. Null for any other input.
+ */
+function inputSentence(rest: Record<string, unknown>, t: Translator): string | null {
+  const runtime = rest.runtime_input;
+  if (isJsonObject(runtime) && runtime.execution_mode === "per_source") {
+    return t("flow_runs_input_per_file", { count: Number(runtime.files_count) || 0 });
+  }
+  const empty = (value: unknown) => typeof value === "string" && !value.trim();
+  return empty(rest.text) && empty(rest.source_text) ? t("flow_runs_input_empty") : null;
+}
+
+/**
  * What a step was sent, less what the card already shows (`stepInputRest`):
- * only a text as that text, anything else as JSON, with a button that copies
- * it, or all of the JSON: closed until asked for, and rendered only while open,
- * since a large input weighs on the page.
+ * only a text as that text, none or files one at a time as a sentence,
+ * anything else as JSON, with a button that copies it, or all of the JSON:
+ * closed until asked for, and rendered only while open, since a large input
+ * weighs on the page.
  */
 function StepInput({ result }: { result: RunStep }) {
   const t = useTranslations();
@@ -281,6 +297,7 @@ function StepInput({ result }: { result: RunStep }) {
   const rest = stepInputRest(result);
   if (!rest) return null;
   const text = inputText(rest);
+  const sentence = text === null ? inputSentence(rest, t) : null;
   const copyLabel = t("flow_run_more_copy_input");
   return (
     <LazyCollapsible
@@ -299,6 +316,11 @@ function StepInput({ result }: { result: RunStep }) {
               <StepText text={text} label={t("flow_runs_input_heading")} plain />
             </div>
             <CopyButton label={copyLabel} value={text} />
+          </HStack>
+        ) : sentence !== null ? (
+          <HStack gap={2} vAlign="start">
+            <p className="text-ax-text m-0 min-w-0 flex-1 text-sm">{sentence}</p>
+            <CopyButton label={copyLabel} value={result.input_payload_json} />
           </HStack>
         ) : (
           <JsonBlock value={rest} copy={{ label: copyLabel, value: result.input_payload_json }} />

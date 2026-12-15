@@ -211,7 +211,13 @@ class FlowRuntimeInputContractPublic(BaseModel):
 
     step_id: UUID
     step_order: int
-    label: str | None = None
+    label: str | None = Field(
+        default=None,
+        description=(
+            "The heading the flow's author gave this upload. Null when the "
+            "author gave none: name the upload after its step."
+        ),
+    )
     description: str | None = None
     required: bool
     input_format: FlowRuntimeInputFormat

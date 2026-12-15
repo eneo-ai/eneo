@@ -31,6 +31,9 @@ from eneo.database.tables.retention_tables import RetentionJobRuns
 from eneo.flows.application.flow_run_history_retention_task import (
     FLOW_RUN_HISTORY_TASK,
 )
+from eneo.flows.application.flow_run_input_file_retention_task import (
+    FLOW_RUN_INPUT_FILES_TASK,
+)
 from eneo.main.config import Settings, get_settings
 from eneo.main.retention_tasks import (
     EXISTING_WITHOUT_CHOICE,
@@ -53,7 +56,11 @@ SWITCHES = {
     **FOLLOWS_A_REMOVAL,
     **EXISTING_WITHOUT_CHOICE,
     FLOW_RUN_HISTORY_TASK: "retention_flow_run_history_enabled",
+    FLOW_RUN_INPUT_FILES_TASK: "retention_flow_run_input_files_enabled",
 }
+
+# The tasks that run every five minutes and read their health from a due probe.
+FREQUENT = {FLOW_RUN_HISTORY_TASK, FLOW_RUN_INPUT_FILES_TASK}
 
 
 def _switched_off(task: str) -> Settings:
@@ -130,9 +137,7 @@ async def test_before_any_run_the_api_setting_reads_disabled():
     )
     # A frequent task reads its due probe, which finds nothing yet.
     assert {task.name: task.status for task in health.tasks if not task.disabled} == {
-        name: HEALTHY
-        if name == FLOW_RUN_HISTORY_TASK
-        else RetentionHealthStatus.INITIALIZING
+        name: HEALTHY if name in FREQUENT else RetentionHealthStatus.INITIALIZING
         for name in SWITCHES
         if name != EMPTY_SESSIONS_TASK
     }
@@ -151,7 +156,7 @@ async def test_a_frequent_pass_leaves_the_daily_tasks_initializing():
     assert _tasks(health) == {
         name: (
             (HEALTHY, False)
-            if name == FLOW_RUN_HISTORY_TASK
+            if name in FREQUENT
             else (RetentionHealthStatus.INITIALIZING, False)
         )
         for name in SWITCHES

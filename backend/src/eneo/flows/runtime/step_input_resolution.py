@@ -611,6 +611,24 @@ async def resolve_step_input(
                     severity="info",
                 )
             )
+    elif (
+        not used_question_binding
+        and step.input_source == "flow_input"
+        and runtime_input_metadata is None
+        and not source_text.strip()
+        and not input_text.strip()
+    ):
+        # A file without readable text has a warning of its own.
+        diagnostics.append(
+            StepDiagnostic(
+                code="empty_flow_input",
+                message=(
+                    f"Step {step.step_order}: input_source 'flow_input' resolved to "
+                    f"empty text. The run was started without text, form answers or files "
+                    f"for this step."
+                ),
+            )
+        )
 
     return StepInputValue(
         text=input_text,
