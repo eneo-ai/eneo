@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { makeAssistant } from "./editor/testing/fixtures";
-import { checkDraft, problemAnchor, problemCount, type DraftFacts } from "./flow-draft-check";
+import {
+  checkDraft,
+  problemAnchor,
+  problemCount,
+  stepWithoutInput,
+  type DraftFacts
+} from "./flow-draft-check";
 import { makeFlow, makeStep } from "./flow-fixtures";
 import type { FlowStep } from "./flows-api";
 
@@ -747,5 +753,30 @@ describe("checkDraft", () => {
     expect(checkDraft(flow, offering([whisper, { ...live, streams_live: false }])).flow).toEqual([
       { code: "live_model_unavailable" }
     ]);
+  });
+});
+
+describe("stepWithoutInput", () => {
+  const uploads = { runtime_input: { enabled: true } };
+  const first = makeStep(1, { input_source: "flow_input", input_type: "text" });
+  const later = makeStep(2, { input_source: "previous_step", input_config: uploads });
+
+  it("names the first step when only a later one takes what the person gives", () => {
+    const flow = makeFlow({ steps: [first, later], metadata_json: null });
+    expect(stepWithoutInput(flow)?.step_order).toBe(1);
+    expect(checkDraft(flow, none).steps).toEqual([]);
+  });
+
+  it("is quiet when the step can get something", () => {
+    const form = { form_schema: { fields: [{ name: "arende", type: "text" }] } };
+    for (const flow of [
+      // Without uploads anywhere the run form offers a free text.
+      makeFlow({ steps: [first, makeStep(2)], metadata_json: null }),
+      makeFlow({ steps: [{ ...first, input_config: uploads }, later], metadata_json: null }),
+      makeFlow({ steps: [{ ...first, input_source: "http_get" }, later], metadata_json: null }),
+      makeFlow({ steps: [first, later], metadata_json: form })
+    ]) {
+      expect(stepWithoutInput(flow)).toBeNull();
+    }
   });
 });

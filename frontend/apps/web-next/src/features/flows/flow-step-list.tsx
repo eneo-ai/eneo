@@ -15,7 +15,7 @@ import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog"
 import { EmptyState } from "@/components/composites/empty-state";
 import { blockingError, ListError } from "@/components/composites/query-state";
 import { flowAssistantQueryOptions } from "./editor/editor-api";
-import { readDeliverable, runResultHost } from "./editor/step-configs";
+import { readDeliverable, readsOneFileAtATime, runResultHost } from "./editor/step-configs";
 import { useFocusHandoff } from "./use-focus-handoff";
 import { stepUsesModel } from "./editor/step-rules";
 import { flowDiagram, type DiagramResourceCounts } from "./flow-diagram";
@@ -306,6 +306,9 @@ function StepCard({
           {readsRow}
           <MetadataListItem label={t("flows_step_takes")}>
             {stepInputLabels(step, t).input}
+            {readsOneFileAtATime(step.input_config)
+              ? ` · ${t("flow_step_editor_uploads_per_file")}`
+              : null}
           </MetadataListItem>
           <MetadataListItem label={t("flows_step_produces")}>
             {producesLabel(step, t)}

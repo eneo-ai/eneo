@@ -23,6 +23,7 @@ import {
   readInputBindings,
   readLongMaterial,
   readRuntimeInput,
+  readsOneFileAtATime,
   readTemplateFill,
   readToolConfig,
   reviewChoiceOf,
@@ -264,6 +265,11 @@ export function StepReadOnly({
         )}
         {runtime.enabled && (
           <>
+            <MetadataListItem label={t("flow_step_editor_uploads_reads")}>
+              {readsOneFileAtATime(step.input_config)
+                ? t("flow_step_editor_uploads_per_file")
+                : t("flow_step_editor_uploads_together")}
+            </MetadataListItem>
             <MetadataListItem label={t("flow_runtime_input_format_label")}>
               {t(`flow_runtime_input_format_${runtime.inputFormat}`)}
             </MetadataListItem>

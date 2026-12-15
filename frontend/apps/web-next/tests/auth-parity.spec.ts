@@ -56,7 +56,7 @@ test("organisation search and login reference copy remain usable with a federati
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe("browser-reference");
   await page.clock.fastForward(10_000);
-  const copied = page.getByRole("button", { name: "Kopierad!" });
+  const copied = page.getByRole("button", { name: "Kopierat" });
   await expect(copied).toBeFocused();
   await expect(copied.locator("[data-success-mark]")).toBeVisible();
 });

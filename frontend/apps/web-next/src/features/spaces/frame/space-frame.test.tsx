@@ -142,6 +142,18 @@ describe("SpaceFrame", () => {
     setViewport("desktop");
   });
 
+  it("shows the class alone above a flow run, whose own trail names the space", () => {
+    setViewport({ width: 1024, height: 768, pointer: "fine" });
+    show(sharedSpace(), ["flows", "f1", "runs", "r1"]);
+    const eyebrow = document.querySelector("[data-space-eyebrow]")!;
+    expect(eyebrow.textContent).toContain("Klass 2 · Intern");
+    expect(eyebrow.textContent).not.toContain("Upphandling");
+    cleanup();
+    show(makeSpace(), ["flows", "f1", "runs", "r1"]);
+    expect(document.querySelector("[data-space-eyebrow]")).toBeNull();
+    setViewport("desktop");
+  });
+
   it("scrolls with the page panel instead of a scroll container of its own", () => {
     const { container } = show(sharedSpace(), ["overview"]);
     // main#main-content (the app shell) is the one scroll container, so Page

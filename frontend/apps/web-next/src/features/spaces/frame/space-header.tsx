@@ -13,7 +13,7 @@ import { AddMemberDialog } from "../members/space-members";
 import { MemberStack } from "../members/member-stack";
 import { useSpaceDisplayName } from "../space-display-name";
 import { useSpace } from "../use-space";
-import { spaceLandingHref, type SpaceRoute } from "./space-sections";
+import { pageNamesSpace, spaceLandingHref, type SpaceRoute } from "./space-sections";
 import { SpaceTabs } from "./space-tabs";
 import { useSpaceSections } from "./use-space-sections";
 
@@ -51,8 +51,6 @@ export function SpaceHeader({
   const canChat =
     !space.organization && space.default_assistant != null && can("read", "default_assistant");
   const isOverview = route.section === "overview" && route.isSectionRoot;
-  // A flow's run page brings a trail that starts with the space: the label would say it twice.
-  const pageNamesSpace = route.section === "flows" && !route.isSectionRoot;
 
   return (
     <header className={cn("border-ax-border border-b px-6 pt-5", className)}>
@@ -109,7 +107,7 @@ export function SpaceHeader({
                   >
                     {name}
                   </Heading>
-                ) : pageNamesSpace ? null : (
+                ) : pageNamesSpace(route) ? null : (
                   <p className="text-ax-text text-sm font-semibold break-words">{name}</p>
                 )}
                 <ClassificationToken name={classification?.name} />

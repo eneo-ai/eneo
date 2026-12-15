@@ -132,6 +132,11 @@ export function spaceRoute(segments: readonly string[], organization = false): S
   return { kind: "page", section: first, isSectionRoot: rest.length === 0 };
 }
 
+/** A flow's run page brings a trail that starts with the space: a label above it would name the space twice. */
+export function pageNamesSpace(route: Extract<SpaceRoute, { kind: "page" }>): boolean {
+  return route.section === "flows" && !route.isSectionRoot;
+}
+
 /** The creation form and its phone page bar return to the same personal conversation. */
 export function skillCreationChatHref(
   space: Pick<Space, "personal">,
