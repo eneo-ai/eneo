@@ -163,7 +163,7 @@ async def test_renamed_user_is_shown_with_the_name_at_the_time(
 
 
 async def test_a_deleted_users_events_are_found_and_named_by_every_reader(
-    client, auth_headers, auth_headers_with_session, db_container, admin_user
+    client, auth_headers_with_session, db_container, admin_user
 ):
     user_id = await _create_user(
         db_container, tenant_id=admin_user.tenant_id, username="leaver"
@@ -192,7 +192,8 @@ async def test_a_deleted_users_events_are_found_and_named_by_every_reader(
         exported_csv = await client.get(
             "/api/v1/audit/logs/export",
             params={filter_name: str(user_id), "format": "csv"},
-            headers=auth_headers,
+            headers=headers,
+            cookies=cookies,
         )
         assert exported_csv.status_code == 200, exported_csv.text
         rows = [
@@ -207,7 +208,8 @@ async def test_a_deleted_users_events_are_found_and_named_by_every_reader(
     exported_jsonl = await client.get(
         "/api/v1/audit/logs/export",
         params={"actor_id": str(user_id), "format": "json"},
-        headers=auth_headers,
+        headers=headers,
+        cookies=cookies,
     )
     assert exported_jsonl.status_code == 200, exported_jsonl.text
     lines = [
@@ -344,8 +346,9 @@ async def test_a_user_deleted_between_enqueue_and_worker_insert_keeps_the_row(
 
 
 async def test_an_untyped_recorded_actor_keeps_its_name_in_every_reader(
-    client, auth_headers, auth_headers_with_session, db_container, admin_user
+    client, auth_headers_with_session, db_container, admin_user
 ):
+    headers, cookies = auth_headers_with_session
     user_id = await _create_user(
         db_container, tenant_id=admin_user.tenant_id, username="untyped-before"
     )
@@ -365,7 +368,8 @@ async def test_an_untyped_recorded_actor_keeps_its_name_in_every_reader(
     exported = await client.get(
         "/api/v1/audit/logs/export",
         params={"actor_id": str(user_id), "format": "csv"},
-        headers=auth_headers,
+        headers=headers,
+        cookies=cookies,
     )
     assert exported.status_code == 200, exported.text
     assert [
@@ -376,8 +380,9 @@ async def test_an_untyped_recorded_actor_keeps_its_name_in_every_reader(
 
 
 async def test_csv_actor_cells_are_sanitized(
-    client, auth_headers, db_container, admin_user
+    client, auth_headers_with_session, db_container, admin_user
 ):
+    headers, cookies = auth_headers_with_session
     user_id = await _create_user(
         db_container, tenant_id=admin_user.tenant_id, username="=Maria"
     )
@@ -393,7 +398,10 @@ async def test_csv_actor_cells_are_sanitized(
     )
 
     exported = await client.get(
-        "/api/v1/audit/logs/export", params={"format": "csv"}, headers=auth_headers
+        "/api/v1/audit/logs/export",
+        params={"format": "csv"},
+        headers=headers,
+        cookies=cookies,
     )
 
     assert exported.status_code == 200, exported.text
@@ -407,8 +415,9 @@ async def test_csv_actor_cells_are_sanitized(
 
 
 async def test_counts_and_the_async_export_find_a_deleted_users_events(
-    client, auth_headers, db_container, admin_user, tmp_path
+    client, auth_headers_with_session, db_container, admin_user, tmp_path
 ):
+    headers, cookies = auth_headers_with_session
     user_id = await _create_user(
         db_container, tenant_id=admin_user.tenant_id, username="counted-leaver"
     )
@@ -434,7 +443,8 @@ async def test_counts_and_the_async_export_find_a_deleted_users_events(
     exported = await client.get(
         "/api/v1/audit/logs/export",
         params={"actor_id": str(user_id), "format": "csv"},
-        headers=auth_headers,
+        headers=headers,
+        cookies=cookies,
     )
     assert exported.status_code == 200, exported.text
     assert exported.headers["X-Total-Records"] == "1"
