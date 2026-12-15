@@ -182,10 +182,47 @@ describe("changing one setting keeps the step valid", () => {
     expect(applyOutputModeChange(reviewed, "http_post").review_policy).toBeNull();
   });
 
-  it("turns a text step that delivers a document into a document step without AI", () => {
-    expect(applyOutputTypeChange(later(), "pdf")).toMatchObject({
-      output_mode: "render_verbatim",
-      output_type: "pdf"
+  it("keeps the AI of a text step that is to hand on a document, reading any type", () => {
+    expect(outputTypeOptions(later()).map((option) => option.value)).toEqual([
+      "text",
+      "json",
+      "pdf",
+      "docx"
+    ]);
+    const document = applyOutputTypeChange(later(), "docx");
+    expect(document).toMatchObject({
+      input_type: "any",
+      output_mode: "pass_through",
+      output_type: "docx"
+    });
+    expect(outputModeIssue(document)).toBeNull();
+    expect(chainIssue(document, 2, "text")).toBeNull();
+  });
+
+  it("keeps the document of a step without AI that turns to AI", () => {
+    const verbatim = later({ output_mode: "render_verbatim", output_type: "docx" });
+    expect(applyOutputModeChange(verbatim, "pass_through")).toMatchObject({
+      input_type: "any",
+      output_mode: "pass_through",
+      output_type: "docx"
+    });
+  });
+
+  it("makes a document without AI where the step cannot read any type", () => {
+    for (const step of [
+      later({ input_source: "tool" }),
+      later({ input_contract: { type: "string" } })
+    ]) {
+      expect(outputTypeOptions(step).map((option) => option.value)).toEqual(["text", "json"]);
+      expect(applyOutputTypeChange(step, "pdf")).toMatchObject({
+        input_type: "text",
+        output_mode: "render_verbatim"
+      });
+    }
+    // A step that ran without AI goes on without it.
+    expect(applyOutputTypeChange(later({ output_mode: "compose_text" }), "pdf")).toMatchObject({
+      input_type: "text",
+      output_mode: "render_verbatim"
     });
   });
 });

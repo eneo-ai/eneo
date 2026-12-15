@@ -251,8 +251,26 @@ export function outputModeOptions(
   }));
 }
 
+/**
+ * Whether an AI step that reads text can hand on a document. The core refuses
+ * a document from an AI step that reads `text` and takes it from one that
+ * reads `any`, the same text unchecked, so the step moves to `any`. A tool's
+ * answer cannot be read as `any`, and an input contract has no place on it.
+ */
+function textCanBecomeDocument(step: Pick<StepConfig, "input_source" | "input_contract">): boolean {
+  return step.input_source !== "tool" && step.input_contract === null;
+}
+
 export function outputTypeOptions(
-  step: Pick<StepConfig, "input_type" | "output_mode" | "output_type" | "output_config">
+  step: Pick<
+    StepConfig,
+    | "input_source"
+    | "input_type"
+    | "input_contract"
+    | "output_mode"
+    | "output_type"
+    | "output_config"
+  >
 ): Option<OutputType>[] {
   const allowed: readonly OutputType[] =
     step.output_mode === "transcribe_only" ||
@@ -265,7 +283,9 @@ export function outputTypeOptions(
           ? ["pdf", "docx"]
           : step.output_mode === "speaker_mapping" || step.output_mode === "copy_input"
             ? ["json"]
-            : step.output_mode === "pass_through" && step.input_type === "text"
+            : step.output_mode === "pass_through" &&
+                step.input_type === "text" &&
+                !textCanBecomeDocument(step)
               ? ["text", "json"]
               : OUTPUT_TYPES;
   return withCurrent(OUTPUT_TYPES, allowed, step.output_type);
@@ -479,7 +499,7 @@ export function applyInputTypeChange(step: StepConfig, type: InputType): StepCon
   return settle(next);
 }
 
-function isDocument(type: OutputType): boolean {
+export function isDocument(type: OutputType): boolean {
   return type === "pdf" || type === "docx";
 }
 
@@ -538,7 +558,10 @@ export function applyOutputModeChange(step: StepConfig, mode: OutputMode): StepC
       if (isDocument(next.output_type)) next.output_type = "text";
       break;
     case "pass_through":
-      if (step.input_type === "text" && isDocument(step.output_type)) next.output_type = "text";
+      if (step.input_type === "text" && isDocument(step.output_type)) {
+        if (textCanBecomeDocument(step)) next.input_type = "any";
+        else next.output_type = "text";
+      }
       break;
   }
   return settle(next);
@@ -555,6 +578,7 @@ export function applyHttpOutputChange(step: StepConfig, http: HttpConfig): StepC
 
 export function applyOutputTypeChange(step: StepConfig, type: OutputType): StepConfig {
   let mode = step.output_mode;
+  let inputType = step.input_type;
   if (
     (mode === "template_fill" && type !== "docx") ||
     (mode === "speaker_mapping" && type !== "json") ||
@@ -564,11 +588,14 @@ export function applyOutputTypeChange(step: StepConfig, type: OutputType): StepC
   ) {
     mode = "pass_through";
   }
-  if (mode === "pass_through" && step.input_type === "text" && isDocument(type)) {
-    mode = "render_verbatim";
+  if (mode === "pass_through" && inputType === "text" && isDocument(type)) {
+    // An AI step stays one; a step that ran without AI still does.
+    if (step.output_mode === "pass_through" && textCanBecomeDocument(step)) inputType = "any";
+    else mode = "render_verbatim";
   }
   const next: StepConfig = {
     ...step,
+    input_type: inputType,
     output_type: type,
     output_mode: mode,
     output_contract: type === "json" ? step.output_contract : null

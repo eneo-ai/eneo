@@ -15,6 +15,10 @@ import sqlalchemy as sa
 
 URL = "/api/v1/admin/tenant-models/completion/"
 
+# A model whose reasoning levels discovery knows. For one it does not know the
+# levels are recorded as unknown, not guessed.
+KNOWN_MODEL = "gpt-5-mini"
+
 
 @pytest.fixture
 async def default_user(db_container):
@@ -122,7 +126,7 @@ async def test_levels_outlive_a_save_that_does_not_name_them(client, auth, provi
 async def test_levels_are_replaced_emptied_and_given_back_to_discovery(
     client, auth, provider_id
 ):
-    model = await _create(client, auth, provider_id)
+    model = await _create(client, auth, provider_id, name=KNOWN_MODEL)
     assert _levels(model)["manual"] is False
     discovered = _levels(model)["options"]
     assert discovered
@@ -147,7 +151,11 @@ async def test_a_save_of_the_levels_alone_keeps_the_other_stored_controls(
     client, auth, provider_id
 ):
     model = await _create(
-        client, auth, provider_id, model_kwargs_capabilities=OWN_SNAPSHOT
+        client,
+        auth,
+        provider_id,
+        name=KNOWN_MODEL,
+        model_kwargs_capabilities=OWN_SNAPSHOT,
     )
     assert _top_k(model) == OWN_TOP_K
 
@@ -207,7 +215,13 @@ async def test_a_full_snapshot_wins_over_levels_sent_with_it(client, auth, provi
 async def test_a_model_that_stops_reasoning_starts_over_with_discovered_levels(
     client, auth, provider_id
 ):
-    model = await _create(client, auth, provider_id, reasoning_effort_options=["none"])
+    model = await _create(
+        client,
+        auth,
+        provider_id,
+        name=KNOWN_MODEL,
+        reasoning_effort_options=["none"],
+    )
 
     stopped = await _update(client, auth, model["id"], reasoning=False)
     assert _levels(stopped)["supported"] is False

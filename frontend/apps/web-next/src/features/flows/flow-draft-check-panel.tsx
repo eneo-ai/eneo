@@ -4,7 +4,7 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, Lightbulb } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, Lightbulb } from "lucide-react";
 import { useFormatter, useTranslations } from "use-intl";
 import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -46,6 +46,7 @@ import {
   checkDraft,
   problemAnchor,
   problemCount,
+  stepWithoutInput,
   type DraftCheck,
   type DraftFacts,
   type FlowProblem,
@@ -408,6 +409,7 @@ export function FlowDraftCheck({
     transcription
   });
   const count = problemCount(check);
+  const unfed = stepWithoutInput(flow);
   const reported = pending || unchecked ? null : count;
   useEffect(() => {
     onProblemCount?.(reported);
@@ -589,6 +591,21 @@ export function FlowDraftCheck({
           </ul>
         </Banner>
       )}
+      {unfed && !pending ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Info aria-hidden="true" className="text-ax-text-secondary size-4 shrink-0" />
+          <Text size="sm" as="p" display="block" className="m-0 min-w-0 flex-1 text-pretty">
+            {t("flow_editor_tools_check_no_input", { step: stepLabel(unfed, t) })}
+          </Text>
+          <Button
+            label={t("flow_editor_tools_check_open_step")}
+            aria-label={t("flow_editor_tools_check_open_step_named", { step: stepLabel(unfed, t) })}
+            size="sm"
+            variant="ghost"
+            onClick={() => onOpenStep(unfed, "input_source")}
+          />
+        </div>
+      ) : null}
       {suggested > 0 ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Lightbulb aria-hidden="true" className="text-ax-text-secondary size-4 shrink-0" />

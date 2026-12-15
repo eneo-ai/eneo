@@ -289,8 +289,8 @@ function mapsItems(value: unknown): boolean {
   return value === true || (isJsonObject(value) && value.enabled !== false);
 }
 
-export function readsPerSource(step: StepConfig): boolean {
-  const input = readRuntimeInput(step.input_config);
+export function readsOneFileAtATime(inputConfig: unknown): boolean {
+  const input = readRuntimeInput(inputConfig);
   return input.enabled && input.executionMode === "per_source";
 }
 
@@ -302,7 +302,8 @@ export function readsPerSource(step: StepConfig): boolean {
 export function withoutDocumentSources(draft: StepConfig): JsonObject | null {
   const contract = draft.output_contract;
   if (!contract || draft.output_type !== "json" || !usesCompletionModel(draft)) return null;
-  if (readsPerSource(draft) || mapsItems(draft.input_config?.item_map)) return null;
+  if (readsOneFileAtATime(draft.input_config) || mapsItems(draft.input_config?.item_map))
+    return null;
 
   const root = objectOf(contract.properties);
   const documents = objectOf(root.documents);

@@ -54,7 +54,7 @@ import {
   readDeliverable,
   readHttpConfig,
   readRuntimeInput,
-  readsPerSource,
+  readsOneFileAtATime,
   readTextProcessingMode,
   readToolConfig,
   sendsRunResult,
@@ -682,7 +682,9 @@ function StepEditorSession({
     (draft.output_contract === null && !contractDrafts.output_contract?.trim());
   // A single-call schema can have fields with the same names as the reader's.
   const cleanedContract =
-    readsPerSource(session.saved) || hasDocumentSuggestion ? withoutDocumentSources(draft) : null;
+    readsOneFileAtATime(session.saved.input_config) || hasDocumentSuggestion
+      ? withoutDocumentSources(draft)
+      : null;
   const sourceNotice =
     cleanedContract &&
     (contractDrafts.output_contract === undefined ||

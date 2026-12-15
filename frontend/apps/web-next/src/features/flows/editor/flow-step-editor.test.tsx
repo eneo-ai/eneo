@@ -177,12 +177,12 @@ describe("FlowStepEditor", () => {
     const name = messages.flow_step_editor_uploads_enabled;
     const toggle = await screen.findByRole("switch", { name });
     expect(
-      within(container).getByText(messages.flow_step_editor_uploads_implicit_json)
+      within(container).getByText(/^När steget läser JSON direkt .* Välj Text som typ av underlag/)
     ).toBeTruthy();
     fireEvent.click(toggle);
     expect(screen.queryByRole("switch", { name })).toBeNull();
     expect(
-      within(container).getByText(messages.flow_step_editor_uploads_implicit_json)
+      within(container).getByText(/^När steget läser JSON direkt .* Välj Text som typ av underlag/)
     ).toBeTruthy();
   });
 
@@ -3391,17 +3391,16 @@ describe("FlowStepEditor deliverables", () => {
     });
     renderEditor(current());
     expect((await labelField()).value).toBe("Till Eneo");
-    // An AI step's result is text.
-    fireEvent.click(
-      screen.getByRole("combobox", { name: new RegExp(`^${messages.flow_step_output_mode}`) })
-    );
-    fireEvent.click(
-      within(
-        await screen.findByRole("listbox", {
-          name: new RegExp(`^${messages.flow_step_output_mode}`)
-        })
-      ).getByRole("option", { name: messages.flow_output_mode_pass_through })
-    );
+    const choose = async (setting: string, option: string) => {
+      const name = new RegExp(`^${setting}`);
+      fireEvent.click(screen.getByRole("combobox", { name }));
+      fireEvent.click(
+        within(await screen.findByRole("listbox", { name })).getByRole("option", { name: option })
+      );
+    };
+    // With AI the step still hands on a document, until text is chosen.
+    await choose(messages.flow_step_output_mode, messages.flow_output_mode_pass_through);
+    await choose(messages.flow_step_output_type, messages.flow_output_type_text);
     await saveStep();
     const changes = (patchBodies()[0] as { step_edits: { changes: Record<string, unknown> }[] })
       .step_edits[0]!.changes;
