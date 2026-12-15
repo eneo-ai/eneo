@@ -151,10 +151,20 @@ function button(dialog: HTMLElement, name: string) {
   return within(dialog).getByRole("button", { name });
 }
 
-function pickFile(dialog: HTMLElement, file: File) {
+function pickFile(dialog: HTMLElement, ...files: File[]) {
   const input = dialog.querySelector<HTMLInputElement>("input[type=file]");
   if (!input) throw new Error("No file input");
-  fireEvent.change(input, { target: { files: [file] } });
+  fireEvent.change(input, { target: { files } });
+}
+
+function holdNextDuration() {
+  let finish!: (seconds: number) => void;
+  vi.mocked(measureAudioSeconds).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  return finish;
 }
 
 beforeEach(async () => {
@@ -288,13 +298,7 @@ describe("StartRunDialog", () => {
     const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
     pickFile(dialog, wav("one.wav"));
     await within(dialog).findByText(/Uppladdad/);
-    let finish!: (seconds: number) => void;
-    vi.mocked(measureAudioSeconds).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        })
-    );
+    const finish = holdNextDuration();
     pickFile(dialog, wav("two.wav"));
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     expect(within(dialog).getByText(messages.flow_runs_checking_audio)).toBeTruthy();
@@ -384,6 +388,54 @@ describe("StartRunDialog", () => {
     );
   }
 
+  it.each([30, 65])(
+    "admits audio in picker order when the first duration check finishes last (%i seconds)",
+    async (duration) => {
+      const { dialog } = await timedAudio(2);
+      const finish = holdNextDuration();
+      const clips = ["one.wav", "two.wav", "three.wav"].map(
+        (name) => new File(["RIFF"], name, { type: "audio/wav" })
+      );
+      pickFile(dialog, ...clips);
+      await within(dialog).findByText(/Uppladdad/);
+      expect(FakeUpload.sent).toHaveLength(1);
+      expect(FakeUpload.sent[0]?.body.get("upload_file")).toBe(clips[1]);
+      expect(within(dialog).queryByText(/Steget tar högst|Filer: 3 av 2/)).toBeNull();
+      await act(async () => finish(duration));
+      await within(dialog).findByText("Filer: 2 av 2");
+      const overlong = duration > 60;
+      const rejected = overlong ? "one.wav" : "three.wav";
+      expect(within(dialog).getByText(overlong ? /one.wav är/ : /Steget tar högst/)).toBeTruthy();
+      fireEvent.click(button(dialog, "Ta bort " + rejected));
+      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+      expect(FakeUpload.sent).toHaveLength(2);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const summary = await within(dialog).findByRole("region", {
+        name: messages.flow_runs_summary_title
+      });
+      expect(
+        within(summary)
+          .getAllByText(/\.wav$/)
+          .map((item) => item.textContent)
+      ).toEqual(overlong ? ["two.wav", "three.wav"] : ["one.wav", "two.wav"]);
+    }
+  );
+
+  it("releases a place immediately when a pending audio file is removed between picks", async () => {
+    const { dialog } = await timedAudio(2);
+    const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
+    const finish = holdNextDuration();
+    pickFile(dialog, wav("one.wav"), wav("two.wav"));
+    await within(dialog).findByText(/Uppladdad/);
+    const next = wav("three.wav");
+    pickFile(dialog, next);
+    fireEvent.click(button(dialog, "Ta bort one.wav"));
+    await waitFor(() => expect(FakeUpload.sent[1]?.body.get("upload_file")).toBe(next));
+    await act(async () => finish(30));
+    expect(FakeUpload.sent).toHaveLength(2);
+    expect(within(dialog).queryByText("one.wav")).toBeNull();
+  });
+
   it.each(["before", "during"])(
     "keeps a retryable audio upload that failed %s the replacement check",
     async (when) => {
@@ -398,13 +450,7 @@ describe("StartRunDialog", () => {
         await within(dialog).findByRole("button", { name: retry });
       }
       if (when === "before") await fail();
-      let finish!: (seconds: number) => void;
-      vi.mocked(measureAudioSeconds).mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          })
-      );
+      const finish = holdNextDuration();
       pickFile(dialog, new File(["b"], "two.wav", { type: "audio/wav" }));
       if (when === "during") await fail();
       FakeUpload.hold = false;

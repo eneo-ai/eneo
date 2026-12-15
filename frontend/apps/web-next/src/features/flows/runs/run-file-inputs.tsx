@@ -273,7 +273,7 @@ export function RunFileInput({
   // A pick with no file the step takes: the field's own sentence (the wrong type or size, by
   // name) says more than the form's earlier one, which would otherwise cover it.
   const [pickRejected, setPickRejected] = useState(false);
-  const counted = entries.filter(stays).length;
+  const counted = entries.filter((entry) => entry.state !== "checking" && stays(entry)).length;
   const ready = entries.filter((entry) => entry.state === "done").length;
   const canOrder =
     input.input_format === "audio" &&
