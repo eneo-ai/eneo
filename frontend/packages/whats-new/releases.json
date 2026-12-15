@@ -176,6 +176,22 @@
           }
         },
         {
+          "id": "flow-form-answer-steps",
+          "permissions": {
+            "allOf": ["flows_run"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Check flow inputs before starting",
+            "sv": "Kontrollera underlaget innan du startar ett flöde"
+          },
+          "body": {
+            "en": "In the new web app, you can see which steps use your form answers directly. If the start dialog shows a JSON field, paste the data or load a file and review the contents. If the flow requires JSON but shows no JSON field, start it through the API.",
+            "sv": "I den nya webbappen ser du vilka steg som använder dina formulärsvar direkt. Om startdialogen visar ett JSON-fält kan du klistra in uppgifter eller läsa in en fil och granska innehållet. Kräver flödet JSON men saknar ett sådant fält behöver du starta det via API:et."
+          }
+        },
+        {
           "id": "flow-run-files-and-tool-steps",
           "permissions": {
             "allOf": ["flows_manage"]

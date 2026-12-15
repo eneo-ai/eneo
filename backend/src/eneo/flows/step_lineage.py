@@ -18,7 +18,10 @@ from eneo.flows.domain.step_deliverable import (
 from eneo.flows.domain.tool_input import tool_reference_sites
 from eneo.flows.enums import FlowInputSource, FlowOutputMode
 from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
-from eneo.flows.flow_variable_definitions import PREVIOUS_STEP_TEXT_ALIAS
+from eneo.flows.flow_variable_definitions import (
+    PREVIOUS_STEP_TEXT_ALIAS,
+    can_expose_form_field_bare_alias,
+)
 from eneo.flows.http_transport import (
     HTTP_CONFIG_KEYS,
     HttpAuthoredConfig,
@@ -34,6 +37,7 @@ from eneo.flows.input_binding_contract_rules import (
 )
 from eneo.flows.template_reference_analyzer import (
     TemplateReference,
+    TemplateReferenceKind,
     analyze_template,
     referenced_form_fields,
 )
@@ -407,6 +411,8 @@ class FormFieldRead:
     field: str
     site: str
     whole_input: bool = False
+    in_request: bool = False
+    via_alias: bool = False
 
 
 def step_form_field_reads(
@@ -442,16 +448,39 @@ def step_form_field_reads(
             for name in sorted(fields)
         )
 
-    def template(channel: ReadChannel, text: str, site: str | None) -> None:
+    def template(
+        channel: ReadChannel, text: str, site: str | None, *, in_request: bool = False
+    ) -> None:
         for reference in analyze_template(
             text, step_refs=step_ref_mapping, form_field_names=fields
         ):
             read_site = site or f"{PROMPT_READ_SITE_PREFIX}{reference.expression}"
+            # The resolver installs eligible bare fields before step labels.
+            # Reserved payload keys such as json require a qualified path.
+            if reference.kind in {
+                TemplateReferenceKind.STEP,
+                TemplateReferenceKind.FORM_FIELD,
+            }:
+                if reference.head in fields and can_expose_form_field_bare_alias(
+                    reference.head
+                ):
+                    reads.append(
+                        FormFieldRead(
+                            channel, reference.head, read_site, in_request=in_request
+                        )
+                    )
+                continue
             if reference.reads_whole_flow_input:
                 every_field(channel, read_site)
                 continue
             reads.extend(
-                FormFieldRead(channel, name, read_site)
+                FormFieldRead(
+                    channel,
+                    name,
+                    read_site,
+                    in_request=in_request,
+                    via_alias=bool(reference.alias_payload_keys),
+                )
                 for name in sorted(
                     referenced_form_fields([reference], form_field_names=fields)
                 )
@@ -496,6 +525,7 @@ def step_form_field_reads(
                 "config",
                 text,
                 ".".join((column, *(str(segment) for segment in path))),
+                in_request=channel.in_request,
             )
     reads.extend(
         FormFieldRead("config", name, DELIVERABLE_FILE_NAME_READ_SITE)
@@ -658,6 +688,7 @@ class ConfigChannel:
     # steps before it are the ones its templates read, and ``föregående_steg``
     # names the step before it.
     context_step_order: int
+    in_request: bool = False
 
 
 def config_channel(
@@ -683,13 +714,16 @@ def config_channel(
         column,
         _http_config_sites(config),
         step_order + 1 if column == "output_config" else step_order,
+        in_request=True,
     )
 
 
 def _tool_channel(
     config: Mapping[str, object] | None, step_order: int
 ) -> ConfigChannel:
-    return ConfigChannel("input_config", tool_reference_sites(config), step_order)
+    return ConfigChannel(
+        "input_config", tool_reference_sites(config), step_order, in_request=True
+    )
 
 
 def _template_fill_sites(

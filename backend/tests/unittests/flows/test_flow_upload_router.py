@@ -3,16 +3,18 @@ from __future__ import annotations
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import (
+    ANY,
     AsyncMock,
     MagicMock,
 )
 from uuid import uuid4
 
 import pytest
-from fastapi import UploadFile
+from fastapi import Response, UploadFile
 
 from eneo.audit.domain.action_types import ActionType
 from eneo.flows.api import flow_access_context as flow_access_context_module
+from eneo.flows.api import flow_upload_router
 from eneo.flows.api.flow_models import FlowRunContractPublic
 from eneo.flows.api.flow_upload_router import (
     delete_flow_runtime_file,
@@ -23,7 +25,10 @@ from eneo.flows.flow_access_policy import FlowApiAction
 
 
 @pytest.mark.asyncio
-async def test_get_flow_run_contract_enforces_scope_and_returns_contract(monkeypatch):
+@pytest.mark.parametrize("editable", [False, True])
+async def test_get_flow_run_contract_enforces_scope_and_returns_contract(
+    monkeypatch, editable
+):
     flow_id = uuid4()
     container = MagicMock()
     run_contract_service = AsyncMock()
@@ -59,8 +64,12 @@ async def test_get_flow_run_contract_enforces_scope_and_returns_contract(monkeyp
         template_readiness=[],
     )
 
+    permissions = MagicMock(return_value=SimpleNamespace(can_edit=editable))
+    monkeypatch.setattr(flow_upload_router, "flow_permissions", permissions)
+    response = Response()
     result = await get_flow_run_contract(
         id=flow_id,
+        response=response,
         request=SimpleNamespace(state=SimpleNamespace()),
         container=container,
     )
@@ -69,7 +78,14 @@ async def test_get_flow_run_contract_enforces_scope_and_returns_contract(monkeyp
     # space's services, loads the space it was granted.
     container.space_service.return_value.get_space.assert_awaited_once_with(space_id)
     run_contract_service.get_run_contract.assert_awaited_once_with(
-        flow_id=flow_id, space=authorized_space
+        flow_id=flow_id, space=authorized_space, can_inspect=ANY
+    )
+    assert response.headers["Cache-Control"] == "private, no-store"
+    can_inspect = run_contract_service.get_run_contract.await_args.kwargs["can_inspect"]
+    flow = MagicMock()
+    assert can_inspect(flow) is editable
+    permissions.assert_called_once_with(
+        container, flow=flow, actor=None, scope_filter=ANY
     )
     assert result.published_flow_version == 2
 

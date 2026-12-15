@@ -30,6 +30,7 @@ from eneo.flows.api.flow_api_common import (
     RETIRED_FLOW_MUTATION_NOT_FOUND_CLAUSE,
     error_response,
 )
+from eneo.flows.api.flow_definition_access import flow_permissions
 from eneo.flows.api.flow_models import FlowRunContractPublic
 from eneo.flows.api.flow_runtime_paths import (
     DELETE_RUNTIME_FILE_PATH,
@@ -197,6 +198,7 @@ async def get_flow_run_contract(
         ),
     ],
     request: Request,
+    response: Response,
     container: Container = Depends(
         get_container(with_user=True, with_module_user=True, with_upload_admission=True)
     ),
@@ -209,9 +211,19 @@ async def get_flow_run_contract(
         allow_service_key_principals=True,
         require_published_for_service_key=True,
     )
+    response.headers["Cache-Control"] = "private, no-store"
     return await container.flow_run_contract_service().get_run_contract(
         flow_id=id,
         space=await container.space_service().get_space(access.flow.space_id),
+        can_inspect=lambda flow: (
+            getattr(request.state, "api_key", None) is None
+            and flow_permissions(
+                container,
+                flow=flow,
+                actor=access.actor,
+                scope_filter=flow_access_context.get_scope_filter(request),
+            ).can_edit
+        ),
     )
 
 

@@ -1,3 +1,4 @@
+import { Banner } from "@astryxdesign/core/Banner";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { FileInput } from "@astryxdesign/core/FileInput";
@@ -14,7 +15,12 @@ import { formatBytes } from "@/lib/format";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { UploadRetryHint } from "./recording/upload-retry-hint";
-import { uploadCapacity, type InputProblem, type UploadEntry } from "./run-contract";
+import {
+  uploadCapacity,
+  type InputProblem,
+  type UploadEntry,
+  type excludedRecordingParts
+} from "./run-contract";
 import { inputLimitsText } from "./run-format";
 import type { RuntimeInput } from "./runs-api";
 
@@ -70,6 +76,44 @@ export function saveFile(file: File) {
   link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** A new publication can remove an audio input. The tab may hold its only copy. */
+export function ExcludedRecordings({
+  parts,
+  fileOf
+}: {
+  parts: ReturnType<typeof excludedRecordingParts>;
+  fileOf: (key: string) => File | null;
+}) {
+  const t = useTranslations();
+  if (!parts.length) return null;
+  return (
+    <Banner
+      status="warning"
+      title={t("flow_runs_recording_excluded")}
+      description={t("flow_runs_recording_save_now")}
+      collapsible={false}
+    >
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {parts.map(({ key, name }) => (
+          <li key={key} className="flex items-center justify-between gap-2">
+            <span className="min-w-0 break-words">{name}</span>
+            <IconButton
+              label={t("flow_transcript_upload_save", { name })}
+              icon={<Download aria-hidden="true" />}
+              variant="ghost"
+              onClick={() => {
+                const file = fileOf(key);
+                if (file) saveFile(file);
+                else toastDownloadError(null, t);
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+    </Banner>
+  );
 }
 
 /**
@@ -157,7 +201,10 @@ function UploadRow({
         {entry.state === "failed" && entry.problem ? (
           <span className="text-ax-error text-xs">{retryMessage ?? entry.problem}</span>
         ) : null}
-        {entry.state === "failed" && entry.retryable && entry.recording ? (
+        {entry.state === "failed" &&
+        entry.retryable &&
+        entry.recording &&
+        entry.nextRetryAt !== undefined ? (
           <span className="text-ax-text-secondary text-xs">
             <UploadRetryHint nextRetryAt={entry.nextRetryAt} />
           </span>

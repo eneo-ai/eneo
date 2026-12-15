@@ -1849,6 +1849,7 @@ def test_openapi_run_contract_response_schemas_are_closed(
     run_contract_schemas = {
         "FlowFinalOutputContractPublic",
         "FlowLiveTranscriptionAvailabilityPublic",
+        "FlowJsonInputStepPublic",
         "FlowReviewStepContractPublic",
         "FlowRunContractPublic",
         "FlowRuntimeInputContractPublic",

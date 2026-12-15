@@ -126,10 +126,20 @@ describe("inputProblem", () => {
     expect(inputProblem(input, [done("a")])).toBeNull();
   });
 
-  it("counts every step's files against the flow's total", () => {
-    const contract = makeContract({ aggregate_max_files: 2 });
-    expect(exceedsAggregate(contract, { s1: [done("a")], s2: [done("b"), done("c")] })).toBe(true);
-    expect(exceedsAggregate({ aggregate_max_files: null }, { s1: [done("a")] })).toBe(false);
+  it("counts a shared file for each current step but skips withdrawn steps", () => {
+    const contract = makeContract({
+      aggregate_max_files: 2,
+      steps_requiring_input: [makeInput({ step_id: "s1" }), makeInput({ step_id: "s2" })]
+    });
+    const files = { s1: [done("a")], s2: [done("a"), done("c")] };
+    expect(exceedsAggregate(contract, files)).toBe(true);
+    expect(exceedsAggregate({ ...contract, aggregate_max_files: null }, files)).toBe(false);
+    expect(
+      exceedsAggregate(
+        { ...contract, steps_requiring_input: [makeInput({ step_id: "s2" })] },
+        files
+      )
+    ).toBe(false);
   });
 });
 
