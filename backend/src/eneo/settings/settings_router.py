@@ -1286,7 +1286,7 @@ async def replace_flow_run_retention_policy(
         "was never used in a run. The run, its transcript and what its steps "
         "produced stay until the run's own time. A file waits while a step that "
         "reads it is queued or running, and while a legal hold covers the Flow "
-        "or a run that used it. A step whose files were removed says when in "
+        "or a run that used it. The first removal is recorded in "
         "`runtime_input_files_removed_at`."
         " A deleted Flow is accepted. The change waits for an open history "
         "deletion to finish."

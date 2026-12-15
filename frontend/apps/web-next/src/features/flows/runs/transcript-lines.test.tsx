@@ -636,6 +636,28 @@ describe("TranscriptLines with audio", () => {
     expect(audio.currentTime).toBe(9.5);
   });
 
+  it("starts at the first remaining part and disables seeking into a missing one", async () => {
+    answerAudio();
+    const sign = vi.fn((init: { params: { path: { file_id: string } } }) => ({
+      body: {
+        url: `http://backend:8000/api/v1/files/${init.params.path.file_id}/download/?token=t0k3n`,
+        expires_at: Math.floor(Date.now() / 1000) + 3600
+      }
+    }));
+    state.routes[SIGN] = sign;
+    const { lines } = renderLines({
+      ...target,
+      fileIds: [null, "audio-2"],
+      partiallyRemoved: true,
+      filesRemovedAt: "2026-12-07T08:30:00Z"
+    });
+    expect(within(lines).queryByRole("button", { name: /^Spela från 0:05/ })).toBeNull();
+    expect(screen.getByText(messages.flow_transcript_audio_partial_title)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_transcript_audio_play }));
+    expect(await screen.findByLabelText("Ljudet till transkriptionen, del 2")).toBeTruthy();
+    expect(sign.mock.calls.map(([init]) => init.params.path.file_id)).toEqual(["audio-2"]);
+  });
+
   it("skips five seconds either way and moves between the recording's parts", async () => {
     answerAudio();
     // Each part's link is its own file's.

@@ -8963,7 +8963,7 @@ export interface paths {
     get?: never;
     /**
      * Replace a Flow's retention time for uploaded run files
-     * @description Replace the Flow's time for files uploaded as input to its runs, or clear it to keep them as long as the run. The time is in hours and counted from the upload. A file older than the time is removed automatically, also one uploaded before the time was set and one that was never used in a run. The run, its transcript and what its steps produced stay until the run's own time. A file waits while a step that reads it is queued or running, and while a legal hold covers the Flow or a run that used it. A step whose files were removed says when in `runtime_input_files_removed_at`. A deleted Flow is accepted. The change waits for an open history deletion to finish.
+     * @description Replace the Flow's time for files uploaded as input to its runs, or clear it to keep them as long as the run. The time is in hours and counted from the upload. A file older than the time is removed automatically, also one uploaded before the time was set and one that was never used in a run. The run, its transcript and what its steps produced stay until the run's own time. A file waits while a step that reads it is queued or running, and while a legal hold covers the Flow or a run that used it. The first removal is recorded in `runtime_input_files_removed_at`. A deleted Flow is accepted. The change waits for an open history deletion to finish.
      */
     put: operations["replace_flow_run_input_file_retention"];
     post?: never;
@@ -24212,6 +24212,7 @@ export interface components {
      *             "runtime_input_file_ids": [
      *               "00000000-0000-0000-0000-000000000701"
      *             ],
+     *             "runtime_input_file_removal_status": "none",
      *             "started_at": "2026-03-17T10:05:05Z",
      *             "status": "completed",
      *             "step_id": "00000000-0000-0000-0000-000000000101",
@@ -24234,7 +24235,7 @@ export interface components {
      *           }
      *         ]
      *       },
-     *       "content_hash": "9a108ff7ef46fdb5eb4ec83a7af89ec0e01aeac5450854ebeec8d0518e98bd4e",
+     *       "content_hash": "079fa0a402993c58c99c9efc04ec82de876fdd88591ff768566f746631a945f7",
      *       "generated_at": "2026-03-31T12:00:00Z",
      *       "manifest": {
      *         "actor": {
@@ -24270,7 +24271,7 @@ export interface components {
      *           "total_size_bytes": 14012,
      *           "tracking_state": "tracked"
      *         },
-     *         "content_hash": "9a108ff7ef46fdb5eb4ec83a7af89ec0e01aeac5450854ebeec8d0518e98bd4e",
+     *         "content_hash": "079fa0a402993c58c99c9efc04ec82de876fdd88591ff768566f746631a945f7",
      *         "content_hash_input": "redacted",
      *         "detail_mode": "redacted",
      *         "export_reason": "support_debug",
@@ -24936,6 +24937,7 @@ export interface components {
      *           "runtime_input_file_ids": [
      *             "00000000-0000-0000-0000-000000000701"
      *           ],
+     *           "runtime_input_file_removal_status": "none",
      *           "started_at": "2026-03-17T10:05:05Z",
      *           "status": "completed",
      *           "step_id": "00000000-0000-0000-0000-000000000101",
@@ -26973,6 +26975,7 @@ export interface components {
      *       "runtime_input_file_ids": [
      *         "00000000-0000-0000-0000-000000000701"
      *       ],
+     *       "runtime_input_file_removal_status": "none",
      *       "runtime_input_files": [
      *         {
      *           "file_id": "00000000-0000-0000-0000-000000000701",
@@ -27182,9 +27185,15 @@ export interface components {
       result_files?: components["schemas"]["FlowRunStepResultFile"][];
       /**
        * Runtime Input File Ids
-       * @description File ids submitted as runtime input for the current attempt of this step result.
+       * @description Remaining runtime input file IDs for the current attempt, in submission order.
        */
       runtime_input_file_ids?: string[];
+      /**
+       * Runtime Input File Removal Status
+       * @description Whether retention has removed none, some or all of the step's input files.
+       * @enum {string}
+       */
+      readonly runtime_input_file_removal_status: "none" | "partial" | "complete";
       /**
        * Runtime Input Files
        * @description Name and MIME type of each file in `runtime_input_file_ids`, in the same order, for files in the run's tenant. Read by the step outputs endpoint; null in evidence reads, which carry the same names in `input_payload_json.runtime_input.files`.
@@ -27192,7 +27201,7 @@ export interface components {
       runtime_input_files?: components["schemas"]["FlowRunStepInputFilePublic"][] | null;
       /**
        * Runtime Input Files Removed At
-       * @description When retention removed the files this step read as runtime input (the Flow's time for uploaded files). The step then lists no files, and a transcribed step has no audio to play; what it wrote stays. Null while the files are there, and for a step that read none.
+       * @description Time of the first input file removal for this step, or null before any removal. Historical input may retain file names, other metadata and extracted text.
        */
       runtime_input_files_removed_at?: string | null;
       /**

@@ -494,15 +494,19 @@ function StepCard({
         <div className="flex flex-col gap-1">
           <p className="text-ax-text text-sm font-medium">{t("flow_runs_step_input_files")}</p>
           <StepRuntimeInputSummary result={result} />
-          {/* The files are gone with their names: the step says when, in their place. */}
           {result.runtime_input_files_removed_at ? (
             <p className="text-ax-text-secondary m-0 text-sm">
-              {t("flow_runs_step_input_files_removed", {
-                date: format.dateTime(new Date(result.runtime_input_files_removed_at), {
-                  dateStyle: "long",
-                  timeStyle: "short"
-                })
-              })}
+              {t(
+                result.runtime_input_file_removal_status === "partial"
+                  ? "flow_runs_step_input_files_partial"
+                  : "flow_runs_step_input_files_removed",
+                {
+                  date: format.dateTime(new Date(result.runtime_input_files_removed_at), {
+                    dateStyle: "long",
+                    timeStyle: "short"
+                  })
+                }
+              )}
             </p>
           ) : null}
           <RunInputFiles

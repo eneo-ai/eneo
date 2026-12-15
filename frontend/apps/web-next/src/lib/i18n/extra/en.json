@@ -4735,7 +4735,11 @@
   "flows_retention_input_files_ack": "I understand that the files are removed and cannot be restored",
   "flows_retention_input_files_ack_required": "Confirm to save.",
   "flows_retention_input_files_saved": "The time for uploaded files is saved.",
-  "flow_runs_step_input_files_removed": "The files were removed {date} under the flow's retention.",
+  "flow_runs_step_input_files_partial": "File removal began on {date}. You can download the remaining files.",
+  "flow_transcript_audio_partial_title": "Some audio has been removed",
+  "flow_transcript_audio_partial": "Removal began on {date}. You can play the remaining audio files.",
+  "flow_transcript_audio_incomplete": "Removal began on {date}. This continuous recording cannot be played because parts are missing. The transcript is still available.",
+  "flow_runs_step_input_files_removed": "All files have been removed. Removal began on {date}.",
   "flow_transcript_audio_removed_title": "The recording has been removed",
-  "flow_transcript_audio_removed": "The audio was removed {date} under the flow's retention and cannot be played. The transcript stays."
+  "flow_transcript_audio_removed": "Audio removal began on {date}. The audio can no longer be played. The transcript is still available."
 }

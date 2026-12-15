@@ -112,6 +112,7 @@ export function makeRunStep(order: number, overrides: Partial<RunStep> = {}): Ru
     updated_at: "2026-10-21T08:00:30Z",
     started_at: "2026-10-21T08:00:02Z",
     finished_at: "2026-10-21T08:00:30Z",
+    runtime_input_file_removal_status: "none",
     input_text_aliases: [],
     output_payload_json: { text: `Resultat från steg ${order}` },
     num_tokens_input: 600,

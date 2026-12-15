@@ -4735,7 +4735,11 @@
   "flows_retention_input_files_ack": "Jag förstår att filerna tas bort och inte går att återställa",
   "flows_retention_input_files_ack_required": "Bekräfta för att spara.",
   "flows_retention_input_files_saved": "Tiden för uppladdade filer är sparad.",
-  "flow_runs_step_input_files_removed": "Filerna togs bort {date} enligt flödets gallring.",
+  "flow_runs_step_input_files_partial": "Gallringen av filerna började {date}. Du kan ladda ner de filer som finns kvar.",
+  "flow_transcript_audio_partial_title": "Delar av ljudet har gallrats",
+  "flow_transcript_audio_partial": "Gallringen började {date}. Du kan spela upp de ljudfiler som finns kvar.",
+  "flow_transcript_audio_incomplete": "Gallringen började {date}. När delar av en sammanhängande inspelning saknas går den inte att spela upp. Transkriptet finns kvar.",
+  "flow_runs_step_input_files_removed": "Alla filer har tagits bort. Gallringen började {date}.",
   "flow_transcript_audio_removed_title": "Inspelningen är gallrad",
-  "flow_transcript_audio_removed": "Ljudet togs bort {date} enligt flödets gallring och går inte att spela upp. Transkriptet står kvar."
+  "flow_transcript_audio_removed": "Gallringen av ljudet började {date}. Ljudet går inte längre att spela upp. Transkriptet finns kvar."
 }

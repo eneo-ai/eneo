@@ -181,8 +181,8 @@ When a time is set or shortened, every upload of the Flow older than it is remov
 
 ### What the run looks like afterwards
 
-- Each step that read the files says when they were removed (`runtime_input_files_removed_at` on the step). Removed files can no longer be downloaded.
-- The transcript stays, with its corrections and speaker names. The recording can no longer be played beside it, so a review that needs to listen must be done before the time has passed.
+- Files uploaded at different times can expire separately. The step shows when the first file was removed (`runtime_input_files_removed_at`). You can download the remaining files. The API reports `none`, `partial` or `complete` in `runtime_input_file_removal_status`.
+- The transcript stays, with its corrections and speaker names. You can play the remaining individual recordings. If parts of a single continuous recording are missing, playback is unavailable. Complete any review that needs all the audio before the first file expires.
 - Live text streamed while the recording was made is removed with the recording. The transcript the run wrote from it stays.
 - The step keeps its historical input until the run is removed. This can include extracted text, original file names, file IDs, sizes and checksums. File names and text may contain personal data. Choose the run's retention time with that in mind.
 - A new run from the reviewed transcript still works, and so does a retry of a failed run from a later step: a step whose result is reused needs no files. A step that would run again without its removed files is refused with 409 `flow_run_input_files_removed`; start a new run and upload the files again.

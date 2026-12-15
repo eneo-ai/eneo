@@ -186,8 +186,12 @@ checked when it is saved) and needs no space time. The task
 goes whole through the Files owner (`FileUsageRepository.delete_unused_root`),
 with its bindings to steps, its upload row and any live text bound to it, and
 each step that read it is marked (`flow_step_results.runtime_input_files_removed_at`).
-A file row with its content gone would be invisible to the file layer, so
-nothing of the file is kept. An upload waits while a step that reads it is
+The timestamp records the first removal. The step API reports partial
+removal while bindings remain. Historical input can still contain file
+names, checksums and extracted text until the run is removed. Retry and
+transcript regeneration take shared locks on the source step results before
+reading them. The purge skips locked steps and retries on a later pass.
+An upload waits while a step that reads it is
 queued or running, and while a legal hold covers its Flow or a run that used
 it; a run awaiting review does not keep it. A child run that reuses the marked
 steps copies the mark and needs no files; a retry or a transcript regeneration

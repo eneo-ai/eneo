@@ -777,6 +777,7 @@ const TurnItem = memo(function TurnItem({
  */
 function TurnList({
   turns,
+  fileIds,
   multiFile,
   marks,
   onSeek,
@@ -790,6 +791,7 @@ function TurnList({
   choice,
   lines
 }: {
+  fileIds: TranscriptTarget["fileIds"];
   turns: readonly Turn[];
   multiFile: boolean;
   /** Which line plays; null without audio. */
@@ -821,7 +823,7 @@ function TurnList({
             id={turnId(turn)}
             time={time}
             marks={marks}
-            onSeek={onSeek}
+            onSeek={fileIds[turn.fileIndex] ? onSeek : null}
             canEdit={canEdit}
             isEditing={isEditing}
             onEdit={onEdit}
@@ -843,6 +845,7 @@ function TurnList({
  */
 function OverlapReview({
   found,
+  fileIds,
   unavailable,
   multiFile,
   onGo,
@@ -850,6 +853,7 @@ function OverlapReview({
   unsure,
   onConfirmAll
 }: {
+  fileIds: TranscriptTarget["fileIds"];
   found: Overlap[];
   unavailable: boolean;
   multiFile: boolean;
@@ -904,7 +908,7 @@ function OverlapReview({
                     : t("flow_transcript_overlap_checked")
                 }
               />
-              {onListen ? (
+              {onListen && fileIds[overlap.fileIndex] ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1360,22 +1364,28 @@ export function TranscriptLines({
       latest.current.seek?.(line.fileIndex, Math.max(0, line.start - 0.5), line.end + 0.5),
     []
   );
+  const playable = useMemo(
+    () => shown.filter((line) => target.fileIds[line.fileIndex]),
+    [shown, target.fileIds]
+  );
   useImperativeHandle(
     listenRef,
     () => ({
       play(label) {
         // A speaker heard only where the service was unsure is still heard.
-        const line = sampleLine(shown, label) ?? shown.find((segment) => segment.label === label);
+        const line =
+          sampleLine(playable, label) ?? playable.find((segment) => segment.label === label);
         if (line) playSample(line);
       }
     }),
-    [shown, playSample]
+    [playable, playSample]
   );
 
   return (
     <div className="flex flex-col gap-4">
       {children}
       <OverlapReview
+        fileIds={target.fileIds}
         found={overlaps(speakerReview, shown)}
         unavailable={overlapDetectionUnavailable(speakerReview)}
         multiFile={multiFile}
@@ -1400,13 +1410,24 @@ export function TranscriptLines({
       {target.filesRemovedAt ? (
         <Banner
           status="info"
-          title={t("flow_transcript_audio_removed_title")}
-          description={t("flow_transcript_audio_removed", {
-            date: format.dateTime(new Date(target.filesRemovedAt), {
-              dateStyle: "long",
-              timeStyle: "short"
-            })
-          })}
+          title={t(
+            target.partiallyRemoved
+              ? "flow_transcript_audio_partial_title"
+              : "flow_transcript_audio_removed_title"
+          )}
+          description={t(
+            target.partiallyRemoved
+              ? playback
+                ? "flow_transcript_audio_partial"
+                : "flow_transcript_audio_incomplete"
+              : "flow_transcript_audio_removed",
+            {
+              date: format.dateTime(new Date(target.filesRemovedAt), {
+                dateStyle: "long",
+                timeStyle: "short"
+              })
+            }
+          )}
           collapsible={false}
         />
       ) : null}
@@ -1415,7 +1436,7 @@ export function TranscriptLines({
       <div className="flex flex-col gap-4 [&_*]:scroll-mt-[calc(var(--transcript-player-h,0px)+0.5rem)] [&>p]:max-w-prose">
         {playback?.settings}
         {/* Naming speakers puts a listen button on each name row instead. */}
-        {playback && !listenRef ? <SpeakerSamples shown={shown} onPlay={playSample} /> : null}
+        {playback && !listenRef ? <SpeakerSamples shown={playable} onPlay={playSample} /> : null}
         {playback && playback.uncertain > 0 ? (
           <Text type="supporting" as="p">
             {t("flow_transcript_uncertain_words", { count: playback.uncertain })}
@@ -1490,6 +1511,7 @@ export function TranscriptLines({
         <div ref={area}>
           {view === "turns" ? (
             <TurnList
+              fileIds={target.fileIds}
               turns={turns}
               multiFile={multiFile}
               marks={playback?.marks ?? null}
@@ -1543,8 +1565,12 @@ export function TranscriptLines({
                     multiFile={multiFile}
                     position={position}
                     marks={playback?.marks ?? null}
-                    words={playback?.words.get(segment.index)}
-                    seek={seek}
+                    words={
+                      target.fileIds[segment.fileIndex]
+                        ? playback?.words.get(segment.index)
+                        : undefined
+                    }
+                    seek={target.fileIds[segment.fileIndex] ? seek : null}
                     canEdit={editing !== null}
                     isEditing={isEditing}
                     onEdit={openEditor}

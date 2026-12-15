@@ -19,9 +19,11 @@ from eneo.authentication.auth_models import (
 )
 from eneo.flows.api.flow_models import (
     FLOW_RUN_REDISPATCH_RESPONSE_EXAMPLE,
+    FLOW_RUN_STEP_PUBLIC_EXAMPLE,
     FlowCreateRequest,
     FlowRunRedispatchRequest,
     FlowRunRedispatchResponse,
+    FlowRunStepPublic,
     FlowStepCreateRequest,
 )
 from eneo.flows.api.flow_run_status_capability_models import (
@@ -3683,6 +3685,20 @@ def test_openapi_flow_run_step_public_database_id_stays_nullable(
     assert _schema_allows_null(id_property)
 
 
+def test_step_removal_status_uses_current_bindings_and_first_removal():
+    step = FlowRunStepPublic.model_validate(FLOW_RUN_STEP_PUBLIC_EXAMPLE)
+    assert step.model_dump()["runtime_input_file_removal_status"] == "none"
+    partial = FlowRunStepPublic.model_validate(
+        {
+            **FLOW_RUN_STEP_PUBLIC_EXAMPLE,
+            "runtime_input_files_removed_at": "2026-12-07T08:30:00Z",
+        }
+    )
+    assert partial.model_dump()["runtime_input_file_removal_status"] == "partial"
+    complete = partial.model_copy(update={"runtime_input_file_ids": []})
+    assert complete.model_dump()["runtime_input_file_removal_status"] == "complete"
+
+
 def test_openapi_flow_run_step_public_exposes_runtime_input_file_ids(
     openapi_spec: dict,
 ) -> None:
@@ -3696,8 +3712,7 @@ def test_openapi_flow_run_step_public_exposes_runtime_input_file_ids(
     assert "runtime_input_file_ids" not in step_result.get("required", [])
     assert runtime_input_file_ids.get("type") == "array"
     assert runtime_input_file_ids.get("description") == (
-        "File ids submitted as runtime input for the current attempt of this step "
-        "result."
+        "Remaining runtime input file IDs for the current attempt, in submission order."
     )
     assert items.get("type") == "string"
     assert items.get("format") == "uuid"

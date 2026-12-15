@@ -148,7 +148,7 @@ time when the run started; the cleared times and modes above belong to
 
 From `202612071000`, a Flow can remove the files uploaded to its runs, such as
 a recording, before the runs themselves. The revision adds the Flow's time in
-hours and, on each step result, when its uploaded files were removed. An
+hours and, on each step result, when its first uploaded file was removed. An
 upgrade removes nothing: no Flow has such a time until someone sets one.
 
 - The time counts from the upload and is at most the time that applies to the
@@ -162,7 +162,9 @@ upgrade removes nothing: no Flow has such a time until someone sets one.
 - It is set with `PUT /api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files`
   by whoever may change the Flow's own time, and in web-next under the Flow's
   retention section.
-- A run whose files were removed keeps its transcript and results. A retry or
+- A run keeps its transcript, results and historical input, which can include
+  file names and extracted text. The step reports `runtime_input_file_removal_status`
+  as `none`, `partial` or `complete` and lists the remaining files. A retry or
   a transcript regeneration that would run a step again without its files is
   refused with 409 `flow_run_input_files_removed`.
 

@@ -879,7 +879,11 @@ class FlowRunHistoryPurgeRepository:
         await self.session.execute(
             sa.update(FlowStepResults)
             .where(received)
-            .values(runtime_input_files_removed_at=sa.func.now())
+            .values(
+                runtime_input_files_removed_at=sa.func.coalesce(
+                    FlowStepResults.runtime_input_files_removed_at, sa.func.now()
+                )
+            )
         )
         await self.session.execute(sa.delete(FlowRunStepInputFiles).where(bound))
         # The live text and the upload row use the File; they go before it.

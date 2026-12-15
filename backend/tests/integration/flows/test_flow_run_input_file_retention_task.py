@@ -244,31 +244,9 @@ async def test_a_file_no_run_used_goes_with_its_live_text(
         days_old=0,
     )
     uploaded_at = datetime.now(timezone.utc) - timedelta(hours=HOURS + 1)
-    recording = await _create_durable_file(
-        session,
-        tenant_id=test_tenant.id,
-        user_id=admin_user.id,
-        name="recording.txt",
-        mimetype="text/plain",
-        file_type=FileType.TEXT,
-        payload=b"a" * 64,
-        variant=FileContentVariant.EXTRACTED_TEXT,
-        created_at=uploaded_at,
+    recording = await _add_upload(
+        session, fixture, test_tenant, admin_user, uploaded_at
     )
-    session.add(
-        FlowRuntimeUploadedFiles(
-            file_id=recording.id,
-            flow_id=fixture.flow.id,
-            tenant_id=test_tenant.id,
-            uploaded_for_step_id=fixture.step_id,
-            owner_type="user",
-            owner_user_id=admin_user.id,
-            owner_service_id=None,
-            created_at=uploaded_at,
-            updated_at=uploaded_at,
-        )
-    )
-    await session.flush()
     session.add(
         FlowLiveTranscripts(
             tenant_id=test_tenant.id,
@@ -563,3 +541,70 @@ async def test_replay_and_removal_serialize(
             await read_replay_step(replay)
         ).runtime_input_files_removed_at is not None
         assert await _uses(replay, file_id) == 0
+
+
+async def _add_upload(session, fixture, test_tenant, admin_user, uploaded_at):
+    recording = await _create_durable_file(
+        session,
+        tenant_id=test_tenant.id,
+        user_id=admin_user.id,
+        name="recording.txt",
+        mimetype="text/plain",
+        file_type=FileType.TEXT,
+        payload=b"a" * 64,
+        variant=FileContentVariant.EXTRACTED_TEXT,
+        created_at=uploaded_at,
+    )
+    session.add(
+        FlowRuntimeUploadedFiles(
+            file_id=recording.id,
+            flow_id=fixture.flow.id,
+            tenant_id=test_tenant.id,
+            uploaded_for_step_id=fixture.step_id,
+            owner_type="user",
+            owner_user_id=admin_user.id,
+            owner_service_id=None,
+            created_at=uploaded_at,
+            updated_at=uploaded_at,
+        )
+    )
+    await session.flush()
+    return recording
+
+
+async def test_first_removal_preserves_later_upload_and_timestamp(
+    retention_session: AsyncSession, test_tenant, admin_user, space, assistant
+):
+    session = retention_session
+    fixture = await _run_with_upload(
+        session,
+        tenant=test_tenant,
+        user=admin_user,
+        space=space,
+        assistant=assistant,
+        days_old=3,
+    )
+    now = datetime.now(timezone.utc)
+    later = await _add_upload(session, fixture, test_tenant, admin_user, now)
+    session.add(
+        FlowRunStepInputFiles(
+            flow_run_id=fixture.run.id,
+            flow_id=fixture.flow.id,
+            tenant_id=test_tenant.id,
+            step_id=fixture.step_id,
+            step_order=1,
+            attempt_no=1,
+            file_id=later.id,
+            ordinal=1,
+        )
+    )
+    await session.flush()
+    await _retain(session, now=now)
+    assert not await _file_exists(session, fixture.runtime_input_file.id)
+    assert await _uses(session, later.id) == 2
+    first = await _removed_at(session, fixture.step_result.id)
+    assert first is not None
+    await session.commit()
+    await _retain(session, now=now + timedelta(hours=HOURS))
+    assert not await _file_exists(session, later.id)
+    assert await _removed_at(session, fixture.step_result.id) == first

@@ -115,6 +115,9 @@ Flow level only). An upload is due when `flow_runtime_uploaded_files.created_at`
 plus the hours has passed. The task `flows.run_input_files` removes the file,
 its step bindings, its upload row and live text bound to it, and stamps
 `flow_step_results.runtime_input_files_removed_at` on each step that read it.
+This timestamp records the first removal. The step API derives
+`runtime_input_file_removal_status` (`none`, `partial`, `complete`) from that
+timestamp and the remaining bindings. Historical input can retain file names and metadata.
 See [A shorter time for uploaded files](/guides/flows/retention-policy#uploaded-files).
 
 ## JSONB columns

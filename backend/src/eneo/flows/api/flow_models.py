@@ -533,6 +533,7 @@ FLOW_RUN_STEP_PUBLIC_EXAMPLE: dict[str, Any] = {
             }
         ]
     },
+    "runtime_input_file_removal_status": "none",
     "input_text_aliases": [],
     "effective_prompt_truncated": False,
     "runtime_input_file_ids": ["00000000-0000-0000-0000-000000000701"],
@@ -2529,7 +2530,7 @@ class FlowRunStepPublic(BaseModel):
     runtime_input_file_ids: list[UUID] = Field(
         default_factory=_empty_runtime_input_file_ids,
         description=(
-            "File ids submitted as runtime input for the current attempt of this step result."
+            "Remaining runtime input file IDs for the current attempt, in submission order."
         ),
     )
     runtime_input_files: list[FlowRunStepInputFilePublic] | None = Field(
@@ -2544,10 +2545,8 @@ class FlowRunStepPublic(BaseModel):
     runtime_input_files_removed_at: datetime | None = Field(
         default=None,
         description=(
-            "When retention removed the files this step read as runtime input "
-            "(the Flow's time for uploaded files). The step then lists no files, "
-            "and a transcribed step has no audio to play; what it wrote stays. "
-            "Null while the files are there, and for a step that read none."
+            "Time of the first input file removal for this step, or null before any removal. "
+            "Historical input may retain file names, other metadata and extracted text."
         ),
     )
     runtime_input_single_recording: bool = Field(
@@ -2672,6 +2671,16 @@ class FlowRunStepPublic(BaseModel):
     finished_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def runtime_input_file_removal_status(
+        self,
+    ) -> Literal["none", "partial", "complete"]:
+        """Whether retention has removed none, some or all of the step's input files."""
+        if self.runtime_input_files_removed_at is None:
+            return "none"
+        return "partial" if self.runtime_input_file_ids else "complete"
 
     @computed_field
     @property
