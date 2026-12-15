@@ -188,6 +188,7 @@ export function ToolSelector({
   loading?: boolean;
 }) {
   const t = useTranslations();
+  if (loading) return <LoadingState label={t("flow_step_editor_tools_loading")} rows={2} />;
   const chosen = items.find((item) => toolKey(item) === value);
   const servers = [...new Set(items.map((item) => item.mcp_server_id))];
   const selectorOptions = servers.map((serverId) => {
@@ -235,7 +236,6 @@ export function ToolSelector({
       placeholder={t("flow_step_editor_tool_placeholder")}
       hasSearch={items.length > 8}
       presentation="adaptive"
-      isLoading={loading}
       isRequired
       onChange={(key) => {
         const item = items.find((candidate) => toolKey(candidate) === key);

@@ -2,7 +2,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
-import { useAnnounce } from "@astryxdesign/core/hooks";
+import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from "@astryxdesign/core/Layout";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
@@ -10,12 +10,19 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { TextInput } from "@/components/astryx/text-input";
-import { QueryStateBoundary, type QueryLike } from "@/components/composites/query-state";
+import {
+  blockingError,
+  ListError,
+  QueryStateBoundary,
+  type QueryLike
+} from "@/components/composites/query-state";
 import { useSpace } from "@/features/spaces/use-space";
+import { useFocusRescue } from "@/lib/focus-rescue";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import {
   getFlow,
   insertionKindsQueryOptions,
@@ -103,6 +110,7 @@ function AddStepPicker({
   const t = useTranslations();
   const text = (key: string) => t(key);
   const announce = useAnnounce();
+  const short = useMediaQuery("(height < 30rem)");
   const [query, setQuery] = useState("");
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [chosenFormat, setChosenFormat] = useState<DocumentFormat | null>(null);
@@ -113,6 +121,23 @@ function AddStepPicker({
   const listRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const toolRef = useRef<HTMLDivElement>(null);
+  const rescue = useFocusRescue();
+  const toolControl = useCallback(
+    () => toolRef.current?.querySelector<HTMLElement>("button, [role=combobox]") ?? null,
+    []
+  );
+  // The picker and Retry can replace one another even on a background refresh.
+  const trackToolField = useCallback(
+    (field: HTMLDivElement | null) => {
+      if (!field) return;
+      toolRef.current = field;
+      return () => {
+        toolRef.current = null;
+        if (field.contains(document.activeElement)) rescue(toolControl);
+      };
+    },
+    [rescue, toolControl]
+  );
   const summaryRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Each open starts afresh. The picker stays mounted: a remounted dialog
@@ -167,6 +192,12 @@ function AddStepPicker({
     enabled: open && kind === "tool"
   });
   const items = tools.isSuccess ? tools.data.items : [];
+  const toolsFailed = blockingError(tools) || tools.isError;
+  const canChooseTool = items.some((item) => !item.refusal);
+  const toolHint =
+    tools.isSuccess && !canChooseTool
+      ? t(items.length ? "flow_step_editor_tools_refused" : "flow_step_editor_tools_none")
+      : undefined;
   const tool = items.find((item) => toolKey(item) === toolId);
   const rowName = (task: StepTask) => t(`flow_add_step_${task.id}`);
   const stepName = (task: StepTask) => uniqueStepName(flow, t(taskStepName(task)));
@@ -178,25 +209,24 @@ function AddStepPicker({
       : t("flow_step_editor_kind_block_refused");
   }
 
-  // What the search leaves and what Enter in it adds, or that nothing can be
-  // added here, said once the place's kinds are in (WCAG 4.1.3); clearing the
-  // search drops what was said.
-  const firstMatch = recommended[0] ?? more[0];
   const nothingFound = searched
     ? t("flow_add_step_no_results", { query: searched })
     : t("flow_add_step_none_allowed");
-  const searchResult = !kinds.data
-    ? null
-    : firstMatch
-      ? searched
-        ? t("flow_add_step_search_result", {
-            count: allowed.length,
-            name: rowName(firstMatch.task)
-          })
-        : null
-      : searched && refused[0]
-        ? refusalReason(refused[0])
-        : nothingFound;
+  function describeSearch() {
+    if (!kinds.data) return null;
+    if (!selected) return searched && refused[0] ? refusalReason(refused[0]) : nothingFound;
+    if (!searched) return null;
+    if (kind === "tool" && (!tool || tool.refusal)) {
+      // Loading and failure announce themselves. Enter cannot add this step yet.
+      if (!tools.isSuccess) return null;
+      return toolHint ?? t("flow_step_editor_tool_required");
+    }
+    return t("flow_add_step_search_result", {
+      count: allowed.length,
+      name: rowName(selected.task)
+    });
+  }
+  const searchResult = describeSearch();
   const announcedSearch = useRef(false);
   useEffect(() => {
     if (searchResult) {
@@ -305,7 +335,7 @@ function AddStepPicker({
 
   function focusField(field: Field) {
     if (field === "url") urlRef.current?.focus();
-    else toolRef.current?.querySelector<HTMLElement>("button, [role=combobox]")?.focus();
+    else toolControl()?.focus();
   }
 
   function focusList() {
@@ -322,6 +352,11 @@ function AddStepPicker({
       // The step's own rule: run data may not choose where the run's result goes.
       const urlProblem = httpUrlProblemKey(url, row.option.kind === "send_run_result");
       if (urlProblem) found.url = t(urlProblem);
+    }
+    if (row.option.kind === "tool" && !canChooseTool) {
+      flushSync(() => choose(row.task.id));
+      focusField("tool");
+      return;
     }
     if (row.option.kind === "tool" && (!tool || tool.refusal)) {
       found.tool = t("flow_step_editor_tool_required");
@@ -450,6 +485,9 @@ function AddStepPicker({
 
   return (
     <Layout
+      // On a landscape phone the header and tool picker alone can fill the screen.
+      height={short ? "auto" : "fill"}
+      className={short ? "overflow-y-auto" : undefined}
       header={
         <>
           <DialogHeader
@@ -471,6 +509,10 @@ function AddStepPicker({
                 setChosenId(null);
               }}
               onKeyDown={(event) => {
+                // Astryx runs onEnter first. Moving to Retry must not also press it.
+                if (event.key === "Enter" && event.currentTarget !== document.activeElement) {
+                  event.preventDefault();
+                }
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
                   focusList();
@@ -489,7 +531,7 @@ function AddStepPicker({
       }
       content={
         open ? (
-          <LayoutContent>
+          <LayoutContent isScrollable={!short}>
             <div className="flex flex-col gap-5">
               <div
                 ref={summaryRef}
@@ -624,24 +666,29 @@ function AddStepPicker({
                 />
               )}
               {kind === "tool" && (
-                <div ref={toolRef}>
-                  <ToolSelector
-                    items={items}
-                    value={toolId}
-                    description={
-                      tools.isError
-                        ? t("flow_step_editor_tools_failed")
-                        : tools.isSuccess && items.length === 0
-                          ? t("flow_step_editor_tools_none")
-                          : undefined
-                    }
-                    loading={tools.isPending}
-                    onChange={(next) => {
-                      setToolId(toolKey(next));
-                      setProblems((current) => ({ ...current, tool: undefined }));
-                    }}
-                    problem={problems.tool}
-                  />
+                <div key={toolsFailed ? "retry" : "picker"} ref={trackToolField}>
+                  {toolsFailed ? (
+                    <ListError
+                      title={t("flow_step_editor_tools_failed")}
+                      showMessage={false}
+                      className="wrap-anywhere"
+                      error={tools.error}
+                      isRetrying={tools.isFetching}
+                      onRetry={() => void tools.refetch()}
+                    />
+                  ) : (
+                    <ToolSelector
+                      items={items}
+                      value={toolId}
+                      description={toolHint}
+                      loading={tools.isPending}
+                      onChange={(next) => {
+                        setToolId(toolKey(next));
+                        setProblems((current) => ({ ...current, tool: undefined }));
+                      }}
+                      problem={canChooseTool ? problems.tool : undefined}
+                    />
+                  )}
                 </div>
               )}
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -655,13 +702,13 @@ function AddStepPicker({
                     type="submit"
                     variant="primary"
                     label={
-                      selected
+                      selected && kind !== "tool"
                         ? t("flow_add_step_submit", { name: rowName(selected.task) })
                         : t("flow_step_editor_add_title")
                     }
                     isLoading={pending}
                     isInterruptible
-                    isDisabled={!selected}
+                    isDisabled={!selected || (kind === "tool" && !canChooseTool)}
                   />
                 </HStack>
               </div>
@@ -700,6 +747,7 @@ export function AddStepDialog({
   onSaved: (flow: FlowPublic, sentRevision: number, addedStepId: string | null) => void;
 }): React.JSX.Element {
   const [pending, setPending] = useState(false);
+  const phone = usePhoneScreen();
   const { space } = useSpace();
   // A draft read again after a stale save, while the dialog stays open.
   const [reloaded, setReloaded] = useState<FlowPublic | null>(null);
@@ -738,6 +786,7 @@ export function AddStepDialog({
       isOpen={open}
       onOpenChange={requestOpenChange}
       purpose="form"
+      variant={phone ? "fullscreen" : "standard"}
       width={600}
       maxHeight="85dvh"
     >
