@@ -377,6 +377,9 @@ async def test_seed_validated_prefix_copies_results_without_provider_usage(
                 "flow_step_execution_hash": "a" * 64,
                 "num_tokens_input": 11,
                 "num_tokens_output": 23,
+                "runtime_input_files_removed_at": datetime(
+                    2026, 5, 4, 8, 30, tzinfo=timezone.utc
+                ),
             }
         )
         file = await container.file_service().save_generated_file(
@@ -463,6 +466,10 @@ async def test_seed_validated_prefix_copies_results_without_provider_usage(
         assert imported.output_payload_json == {"text": "Approved output"}
         assert imported.flow_step_execution_hash == "a" * 64
         assert imported.num_tokens_input == imported.num_tokens_output == 0
+        # The imported step says what its source says about its files.
+        assert imported.runtime_input_files_removed_at == datetime(
+            2026, 5, 4, 8, 30, tzinfo=timezone.utc
+        )
         assert imported.model_parameters_json == {
             "mode": kind,
             "source_run_id": str(context.run_id),

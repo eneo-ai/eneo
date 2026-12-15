@@ -296,6 +296,13 @@ FLOW_ERROR_TAXONOMY: dict[FlowApiErrorCode, FlowErrorTaxonomyEntry] = {
         consumer_action="Inspect the step order and reason in the error context, then create a new run if the prefix cannot be reused.",
         user_action="Start a new run because the completed steps cannot be reused.",
     ),
+    FlowApiErrorCode.RUN_INPUT_FILES_REMOVED: _entry(
+        category="Run lifecycle",
+        surfaced_through="API error response",
+        cause="A step that would run again read files that retention has removed.",
+        consumer_action="Create a new run and upload the files again; the step order is in the error context.",
+        user_action="Start a new run and upload the files again.",
+    ),
     FlowApiErrorCode.RUN_REQUIRED_STEP_INPUT_MISSING: _entry(
         category="Run input",
         surfaced_through="API error response",

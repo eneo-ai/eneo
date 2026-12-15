@@ -306,4 +306,6 @@ def test_each_task_keeps_its_own_not_due_reasons() -> None:
         "retention.jobs": set(),
         # A run it cannot remove stays due: a restore is not complete with it.
         "flows.run_history": set(),
+        # So does an uploaded file it cannot remove.
+        "flows.run_input_files": set(),
     }

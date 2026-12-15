@@ -11,6 +11,7 @@ from eneo.ai_models.completion_models.completion_model import CompletionModelPub
 from eneo.ai_models.embedding_models.embedding_model import EmbeddingModelPublicLegacy
 from eneo.data_retention.constants import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS
 from eneo.flows.domain.flow_run_retention_policy import (
+    FlowRunInputFileRetention,
     FlowRunRetentionPolicy,
     FlowRunRetentionScope,
 )
@@ -932,6 +933,20 @@ class FlowRunRetentionPolicyReplaceRequest(BaseModel):
             "beside `expected_effective_days`. Omit to save without the "
             "comparison. Ignored when `policy` is the stored one."
         ),
+    )
+
+
+class FlowRunInputFileRetentionReplaceRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"example": {"input_files": {"hours": 70}}},
+    )
+
+    input_files: FlowRunInputFileRetention | None = Field(
+        description=(
+            "The Flow's time for files uploaded as input to its runs, or null "
+            "to keep them as long as the run."
+        )
     )
 
 

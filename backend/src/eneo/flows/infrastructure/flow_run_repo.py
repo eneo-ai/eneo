@@ -8,6 +8,7 @@ from typing import Any, Collection, Sequence, TypedDict, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapper, aliased
@@ -36,6 +37,7 @@ from eneo.files.file_repo import (
 from eneo.flows.domain.flow import (
     FlowPersistedJsonObject,
     FlowRun,
+    FlowRunPollSnapshot,
     FlowRunStatus,
     FlowRunStatusSnapshot,
     FlowStepAttempt,
@@ -586,6 +588,7 @@ class FlowStepResultIdentity:
     status: FlowStepResultStatus
     current_attempt_no: int | None
     imported_review_established: bool | None
+    runtime_input_files_removed_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -871,6 +874,9 @@ class FlowRunRepository:
                 num_tokens_output=0,
                 started_at=now,
                 finished_at=now,
+                # The step imports a result whose files are gone, so it says
+                # so too; files still there are marked when they are removed.
+                runtime_input_files_removed_at=source.runtime_input_files_removed_at,
             )
             updated = await self.session.execute(
                 sa.update(FlowStepResults)
@@ -1000,9 +1006,32 @@ class FlowRunRepository:
         run_id: UUID,
         tenant_id: UUID,
         flow_id: UUID | None = None,
-    ) -> FlowRunStatusSnapshot:
+    ) -> FlowRunPollSnapshot:
+        # Retention changes the binding set without changing the lifecycle
+        # revision. Fingerprint only ordered binding IDs in the status query,
+        # never file content or names. A first-removal timestamp would miss
+        # later removals from the same step.
+        bindings = (
+            sa.select(
+                sa.func.array_agg(
+                    aggregate_order_by(
+                        FlowRunStepInputFiles.id, FlowRunStepInputFiles.id
+                    )
+                )
+            )
+            .where(
+                FlowRunStepInputFiles.tenant_id == FlowRuns.tenant_id,
+                FlowRunStepInputFiles.flow_run_id == FlowRuns.id,
+            )
+            .correlate(FlowRuns)
+            .scalar_subquery()
+        )
+        input_files_revision = sa.func.md5(
+            sa.cast(FlowRuns.id, sa.Text)
+            + sa.func.coalesce(sa.cast(bindings, sa.Text), "")
+        ).label("input_files_revision")
         stmt = (
-            sa.select(*_FLOW_RUN_STATUS_COLUMNS)
+            sa.select(*_FLOW_RUN_STATUS_COLUMNS, input_files_revision)
             .where(FlowRuns.id == run_id)
             .where(FlowRuns.tenant_id == tenant_id)
         )
@@ -1016,7 +1045,7 @@ class FlowRunRepository:
                 tenant_id=tenant_id,
                 flow_id=flow_id,
             )
-        return FlowRunStatusSnapshot.model_validate(row)
+        return FlowRunPollSnapshot.model_validate(row)
 
     async def get_status_with_speaker_labels(
         self,
@@ -2091,6 +2120,24 @@ class FlowRunRepository:
                 answers[step_order] = source
         return answers
 
+    async def lock_step_results_for_replay(
+        self, *, run_id: UUID, tenant_id: UUID
+    ) -> None:
+        """Keep removal stamps and bindings stable until the child is persisted.
+
+        The upload purge locks every affected result with FOR UPDATE SKIP LOCKED
+        before deleting bindings. Concurrent replays can share these locks.
+        """
+        await self.session.execute(
+            sa.select(FlowStepResults.id)
+            .where(
+                FlowStepResults.flow_run_id == run_id,
+                FlowStepResults.tenant_id == tenant_id,
+            )
+            .order_by(FlowStepResults.step_order, FlowStepResults.id)
+            .with_for_update(read=True)
+        )
+
     async def list_step_result_identities(
         self, *, run_id: UUID, tenant_id: UUID
     ) -> list[FlowStepResultIdentity]:
@@ -2102,6 +2149,7 @@ class FlowRunRepository:
                     FlowStepResults.step_order,
                     FlowStepResults.status,
                     FlowStepResults.current_attempt_no,
+                    FlowStepResults.runtime_input_files_removed_at,
                     FlowStepAttempts.provenance_json["kind"].astext.label(
                         "import_kind"
                     ),
@@ -2138,6 +2186,7 @@ class FlowRunRepository:
                     if row.import_kind is not None
                     else None
                 ),
+                runtime_input_files_removed_at=row.runtime_input_files_removed_at,
             )
             for row in rows
         ]

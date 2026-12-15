@@ -233,6 +233,12 @@ timeout, a deadlock or an error that would fail every run ends the execution ins
 and the runs its open chunk removed come back. See
 [Flow run-history retention](/guides/flows/retention-policy#automatic-removal).
 
+`flows.run_input_files` runs often as well. It removes the files uploaded to a Flow's
+runs once they are older than the Flow's time for uploaded files, in hours from the
+upload, while the runs stay. One upload is its unit, kept and reported as
+`unit_exceeds_budget`, `input_file_failed` or `input_file_locked` in the same way. See
+[A shorter time for uploaded files](/guides/flows/retention-policy#uploaded-files).
+
 Work runs in bounded chunks. Each chunk is one database transaction with durable
 progress. Within a chunk, one question or App run and the files its last use released
 form an atomic unit: the engine rechecks the retention policy inside the deleting
@@ -358,7 +364,7 @@ stops the process at start with the reason.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `RETENTION_CRON_HOUR` / `RETENTION_CRON_MINUTE` | `3` / `30` | Start time of the daily run in the worker's time zone (UTC in the shipped image) |
-| `RETENTION_CONVERSATIONS_HISTORY_ENABLED` / `RETENTION_DERIVED_COPIES_ENABLED` / `RETENTION_EMPTY_SESSIONS_ENABLED` / `RETENTION_UNUSED_FILES_ENABLED` / `RETENTION_JOB_HISTORY_ENABLED` / `RETENTION_FLOW_RUN_HISTORY_ENABLED` | `true` | Per-task switches; a task turned off records a skipped execution and an audit event |
+| `RETENTION_CONVERSATIONS_HISTORY_ENABLED` / `RETENTION_DERIVED_COPIES_ENABLED` / `RETENTION_EMPTY_SESSIONS_ENABLED` / `RETENTION_UNUSED_FILES_ENABLED` / `RETENTION_JOB_HISTORY_ENABLED` / `RETENTION_FLOW_RUN_HISTORY_ENABLED` / `RETENTION_FLOW_RUN_INPUT_FILES_ENABLED` | `true` | Per-task switches; a task turned off records a skipped execution and an audit event |
 | `RETENTION_MAX_ROWS_PER_RUN` | `50000` | Rows charged per execution of the session, file and job tasks; each task has its own budget |
 | `RETENTION_CONVERSATIONS_MAX_ROWS_PER_RUN` | `250000` | Rows charged per execution of the conversation task |
 | `RETENTION_MAX_FILES_PER_RUN` | `10000` | File rows deleted per execution, including derived files |
@@ -572,7 +578,7 @@ cause and run the command again.
 What the readback promises, what can still come back after a restore and what
 it leaves to you are in [After a restore](/guides/data-retention#after-a-restore).
 
-Flow run and step history follows the space's time, which caps every Flow in the space, or a Flow's shorter time: `flows.run_history` removes the runs that started while their space had a time, and an administrator's explicit purge can remove any due run. See [Flow run-history retention](/guides/flows/retention-policy#automatic-removal).
+Flow run and step history follows the space's time, which caps every Flow in the space, or a Flow's shorter time: `flows.run_history` removes the runs that started while their space had a time, and an administrator's explicit purge can remove any due run. A Flow's time for uploaded files removes those files before the run, through `flows.run_input_files`. See [Flow run-history retention](/guides/flows/retention-policy#automatic-removal).
 
 ## Export formats
 

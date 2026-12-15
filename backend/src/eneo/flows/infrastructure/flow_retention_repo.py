@@ -18,6 +18,7 @@ from eneo.database.tables.flow_tables import (
     FlowProviderCalls,
     FlowRunAuditOutbox,
     FlowRuns,
+    FlowRuntimeUploadedFiles,
     Flows,
     FlowStepAttemptResolvedInputs,
     FlowStepAttempts,
@@ -32,6 +33,7 @@ from eneo.flows.infrastructure.flow_run_history_purge_repo import (
     FlowRunHistoryPurgeCounts,
     FlowRunHistoryPurgeRepository,
     FlowTemplateAssetPurgeCounts,
+    flow_run_input_file_removal_candidates,
     flow_run_undelivered_audit_exists,
     flow_run_unresolved_webhook_exists,
 )
@@ -200,6 +202,42 @@ class FlowRetentionRepository:
         return bool(
             await self.session.scalar(
                 sa.select(self._build_automatic_removal_candidates(now=now).exists())
+            )
+        )
+
+    async def next_input_file_due_for_removal(
+        self, *, now: datetime, after: tuple[datetime, UUID] | None
+    ) -> tuple[datetime, UUID] | None:
+        """The next uploaded file its flow's time takes, by upload time and id
+        after ``after``, unlocked: the caller locks and checks it again.
+
+        The caller holds the gallring lock, so the times and holds read here
+        stay as they are until it commits."""
+        uploaded_at = FlowRuntimeUploadedFiles.created_at
+        stmt = flow_run_input_file_removal_candidates(now=now).add_columns(
+            uploaded_at.label("uploaded_at")
+        )
+        if after is not None:
+            at, file_id = after
+            stmt = stmt.where(
+                sa.tuple_(uploaded_at, FlowRuntimeUploadedFiles.file_id)
+                > sa.tuple_(sa.literal(at), sa.literal(file_id))
+            )
+        row = (
+            await self.session.execute(
+                stmt.order_by(uploaded_at, FlowRuntimeUploadedFiles.file_id).limit(1)
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        return cast(datetime, row.uploaded_at), cast(UUID, row.file_id)
+
+    async def has_input_file_due_for_removal(self, *, now: datetime) -> bool:
+        """Whether the removal has an uploaded file to take at ``now``: the
+        same selection, read without a lock and without ordering."""
+        return bool(
+            await self.session.scalar(
+                sa.select(flow_run_input_file_removal_candidates(now=now).exists())
             )
         )
 

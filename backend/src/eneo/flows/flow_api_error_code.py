@@ -22,6 +22,7 @@ class FlowApiErrorCode(StrEnum):
     RUN_RETRY_SOURCE_VERSION_STALE = "flow_run_retry_source_version_stale"
     RUN_RETRY_NOTHING_TO_REUSE = "flow_run_retry_nothing_to_reuse"
     RUN_RETRY_PREFIX_UNSUPPORTED = "flow_run_retry_prefix_unsupported"
+    RUN_INPUT_FILES_REMOVED = "flow_run_input_files_removed"
     RUN_REQUIRED_STEP_INPUT_MISSING = "flow_run_required_step_input_missing"
     DOCUMENT_RUNTIME_REQUIRED = "flow_document_runtime_required"
     STEP_READ_LOST_PRODUCER = "flow_step_read_lost_producer"

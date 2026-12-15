@@ -252,7 +252,11 @@ describe("FlowPage on a phone", () => {
     );
     const change = within(section).getByRole("button", { name: "Ändra gallring" });
     expect(status.compareDocumentPosition(change) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(section).getAllByRole("button")).toEqual([change]);
+    // The uploaded files' time has its change in its own row, after the run's.
+    const filesChange = within(section).getByRole("button", {
+      name: "Ändra tid för uppladdade filer"
+    });
+    expect(within(section).getAllByRole("button")).toEqual([change, filesChange]);
   });
 
   it("offers the retention change, under the status line, to someone who may change it", async () => {

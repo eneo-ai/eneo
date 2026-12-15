@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from functools import partial
-from typing import Any, Sequence, cast
+from typing import Any, NoReturn, Sequence, cast
 from uuid import UUID
 
 from eneo.authentication.api_key_resolver import resolve_effective_resource_permission
@@ -143,7 +143,7 @@ from eneo.flows.transcription_config import (
     SpeakerServiceGap,
     parse_transcription_config,
 )
-from eneo.main.exceptions import NotFoundException
+from eneo.main.exceptions import ConflictException, NotFoundException
 from eneo.main.models import NOT_PROVIDED, NotProvided
 from eneo.settings.setting_service import SettingService
 from eneo.users.user import UserInDB
@@ -162,6 +162,18 @@ class FlowRunStepResultWithFiles:
 class CreateRunResult:
     run: FlowRun
     created: bool
+
+
+def refuse_removed_input_files(*, step_order: int) -> NoReturn:
+    """A step that would run again cannot read files that retention removed.
+
+    Without the refusal a step with optional files would run on nothing and
+    answer as if its material had been read."""
+    raise ConflictException(
+        "A step that would run again read files that have been removed.",
+        code=FlowApiErrorCode.RUN_INPUT_FILES_REMOVED.value,
+        context={"step_order": step_order},
+    )
 
 
 async def find_prefix_seed_replay(
@@ -754,6 +766,7 @@ class FlowRunService:
                 runtime_upload_repo=self.runtime_upload_repo,
                 principal=principal,
                 tenant_id=self.user.tenant_id,
+                reused_step_ids=reused_step_ids,
             )
             admit_audio = partial(
                 validate_audio_lengths,

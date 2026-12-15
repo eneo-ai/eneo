@@ -811,6 +811,37 @@ describe("RunSteps step details", () => {
       expect(screen.getByText(fact)).toBeTruthy();
     }
   });
+
+  it("keeps the remaining file visible during partial removal", () => {
+    const steps = runStepViews(makeRunGraph([{ order: 1, label: "Läs", status: "completed" }]), [
+      makeRunStep(1, {
+        runtime_input_file_ids: ["file-2"],
+        runtime_input_files: [
+          { file_id: "file-2", name: "later.pdf", mimetype: "application/pdf" }
+        ],
+        runtime_input_file_removal_status: "partial",
+        runtime_input_files_removed_at: "2026-12-07T08:30:00Z"
+      })
+    ]);
+    renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+    expect(screen.getByText(/^Gallringen av filerna började/)).toBeTruthy();
+    expect(screen.getByText("later.pdf")).toBeTruthy();
+  });
+
+  it("says when retention removed a step's files, in place of their names", () => {
+    const steps = runStepViews(makeRunGraph([{ order: 1, label: "Läs", status: "completed" }]), [
+      makeRunStep(1, {
+        runtime_input_file_ids: [],
+        runtime_input_files: [],
+        runtime_input_files_removed_at: "2026-12-07T08:30:00Z"
+      })
+    ]);
+    renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+    expect(screen.getByText(messages.flow_runs_step_input_files)).toBeTruthy();
+    expect(
+      screen.getByText(/^Alla filer har tagits bort. Gallringen började 7 december 2026/)
+    ).toBeTruthy();
+  });
 });
 
 describe("RunSteps after a failure", () => {

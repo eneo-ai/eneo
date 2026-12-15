@@ -356,18 +356,20 @@ export function RunKnowledge({
   flowId,
   runId,
   steps,
-  runSettled
+  runSettled,
+  filesRevision
 }: {
   flowId: string;
   runId: string;
   steps: readonly RunStepView[];
   /** The run has ended (`isTerminal`). */
   runSettled: boolean;
+  filesRevision?: string | null;
 }) {
   const t = useTranslations();
   const [requested, setRequested] = useState(false);
   const evidence = useQuery({
-    ...runEvidenceQueryOptions(flowId, runId, runSettled),
+    ...runEvidenceQueryOptions(flowId, runId, runSettled, filesRevision),
     enabled: requested
   });
 

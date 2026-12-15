@@ -35,6 +35,7 @@ import { toastApiError } from "@/lib/api/toast";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
+import { FlowInputFileRetentionDialog } from "./flow-input-file-retention";
 import { flowKeys, type FlowPublic } from "./flows-api";
 
 const policyKey = (flowId: string) => ["flows", "retention", flowId] as const;
@@ -121,6 +122,10 @@ function SpaceLink({ href, children }: { href: string; children: ReactNode }) {
  * changes it, then where the time comes from, which runs it covers and what goes and
  * what stays. The change (`action`) sits in the heading's row, on a phone under the
  * status line. Without it, the person is told who changes retention.
+ *
+ * The files uploaded to the flow's runs have a time of their own, in a row of their own:
+ * it removes them before the run, in every space. Whoever has the change (`action`)
+ * changes that time too, from its row.
  */
 export function FlowRetentionSection({
   flow,
@@ -161,6 +166,8 @@ export function FlowRetentionSection({
         permission
       });
   const StatusIcon = removes === null ? Ban : Clock;
+  const fileHours = flow.run_input_file_retention_hours ?? null;
+  const [filesOpen, setFilesOpen] = useState(false);
 
   return (
     <section
@@ -221,6 +228,27 @@ export function FlowRetentionSection({
             )}
           </MetadataListItem>
         )}
+        <MetadataListItem label={t("flows_retention_row_input_files")}>
+          {/* On a phone the change has a line of its own under the value. */}
+          <span
+            className={
+              phone
+                ? "flex flex-col items-start gap-2"
+                : "flex flex-wrap items-center gap-x-3 gap-y-2"
+            }
+          >
+            {fileHours === null
+              ? t("flows_retention_input_files_none")
+              : t("flows_retention_input_files_value", { hours: fileHours })}
+            {action ? (
+              <Button
+                label={t("flows_retention_input_files_change")}
+                size="sm"
+                onClick={() => setFilesOpen(true)}
+              />
+            ) : null}
+          </span>
+        </MetadataListItem>
         {removes === null ? null : (
           <>
             <MetadataListItem label={t("flows_retention_row_scope")}>
@@ -235,6 +263,9 @@ export function FlowRetentionSection({
           </>
         )}
       </MetadataList>
+      {action ? (
+        <FlowInputFileRetentionDialog flow={flow} open={filesOpen} onOpenChange={setFilesOpen} />
+      ) : null}
     </section>
   );
 }
