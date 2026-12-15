@@ -3312,6 +3312,7 @@
   "flow_runs_upload_not_started": "Uppladdningen startade inte inom {seconds} s. Kontrollera anslutningen och försök igen.",
   "flow_runs_upload_server_not_responding": "Filen skickades, men servern svarade inte inom {seconds} s. Försök igen.",
   "flow_runs_upload_network": "Filen kom inte fram. Försök igen med knappen, eller ta bort filen.",
+  "flow_runs_recording_reserved": "Den sista filplatsen är reserverad för inspelningen.",
   "flow_runs_retry_checking": "Uppladdningen misslyckades. Vänta medan ljudets längd kontrolleras.",
   "flow_runs_retry_full": "Uppladdningen misslyckades. Ta bort en annan fil för att försöka igen.",
   "flow_runs_upload_finished": "{name} är uppladdad.",

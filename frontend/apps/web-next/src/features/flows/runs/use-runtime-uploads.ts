@@ -4,7 +4,7 @@ import {
   type FlowRuntimeUploadTimeoutEvent
 } from "@eneo/eneo-js/flows/runtime-upload-policy";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, onBrowserApiRequest, onRawRefusal } from "@/lib/api/base";
 import { apiErrorFromResponse, EneoApiError } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
@@ -147,10 +147,12 @@ function usedFileIds(uploads: UploadsByStep) {
 export function reusableFiles(
   inputs: readonly RuntimeInput[],
   uploads: UploadsByStep,
-  target: RuntimeInput
+  target: RuntimeInput,
+  reserved = 0
 ) {
   const selected = uploads[target.step_id] ?? [];
-  if (target.max_files != null && selected.filter(stays).length >= target.max_files) return [];
+  if (target.max_files != null && selected.filter(stays).length + reserved >= target.max_files)
+    return [];
   const seen = new Set(selected.map((entry) => entry.fileId));
   return inputs.flatMap((source) => {
     if (
@@ -231,7 +233,11 @@ function uploadProblem(error: unknown, input: RuntimeInput, t: Translator, local
 /** What else a file added to the form is: a recording's part, with the name the form shows. */
 export type AddedFileInfo = { recording?: RecordingPartInfo; label?: string };
 
-type LocalFile = { input: RuntimeInput; file: File; replaces?: string; measuring?: boolean };
+type LocalFile = {
+  input: RuntimeInput;
+  file: File;
+  duration?: "measuring" | "valid";
+};
 
 /**
  * The files of a run form, per step, from the moment they are picked until
@@ -252,6 +258,24 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
   const announce = useAnnounce();
   const [uploads, setUploads] = useState<UploadsByStep>({});
   const current = useRef(uploads);
+  // Async metadata checks must see a microphone start before React paints the next frame.
+  const [reserved, setReserved] = useState<Record<string, number>>({});
+  const reservations = useRef(reserved);
+  const permission = useRef(new Map<string, (() => void) | null>());
+  const reserve = useCallback((stepId: string, parts: number | "requesting") => {
+    const count = parts === "requesting" ? 1 : parts;
+    if ((reservations.current[stepId] ?? 0) !== count) {
+      reservations.current = { ...reservations.current, [stepId]: count };
+      setReserved(reservations.current);
+    }
+    if (parts === "requesting") {
+      if (!permission.current.has(stepId)) permission.current.set(stepId, null);
+    } else if (permission.current.has(stepId)) {
+      const resume = permission.current.get(stepId);
+      permission.current.delete(stepId);
+      resume?.();
+    }
+  }, []);
   const inFlight = useRef(new Map<string, AbortController>());
   const files = useRef(new Map<string, LocalFile>());
   const claimed = useRef(false);
@@ -315,6 +339,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       if (
         update(input.step_id, entry.key, {
           state: "done",
+          replaces: undefined,
           fileId: stored.id,
           progress: 1,
           problem: undefined,
@@ -322,6 +347,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
           nextRetryAt: undefined
         })
       ) {
+        if (entry.replaces) remove(input.step_id, entry.replaces);
         // Stored: nothing will send it again. A recording's part stays, so it
         // can still be saved as a file: it exists nowhere else on the device.
         if (!entry.recording) files.current.delete(entry.key);
@@ -350,10 +376,10 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     }
   }
 
-  async function checkAudio(input: RuntimeInput, entry: UploadEntry, file: File, max: number) {
-    const seconds = await measureAudioSeconds(file).catch(() => null);
-    const kept = files.current.get(entry.key);
-    if (!mounted.current || !kept) return;
+  async function checkAudio(entry: UploadEntry, kept: LocalFile, max: number) {
+    kept.duration = "measuring";
+    const seconds = await measureAudioSeconds(kept.file).catch(() => null);
+    if (!mounted.current || !files.current.has(entry.key)) return;
     if (seconds != null && Math.floor(seconds) > max) {
       const problem = t("flow_run_extras_audio_too_long", {
         name: entry.name,
@@ -361,13 +387,13 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
         max: formatSeconds(max, t)
       });
       files.current.delete(entry.key);
-      update(input.step_id, entry.key, { state: "failed", problem, refused: true });
+      update(kept.input.step_id, entry.key, { state: "failed", problem, refused: true });
       announce(problem);
-      return;
+    } else {
+      kept.duration = "valid";
     }
-    if (kept.replaces) remove(input.step_id, kept.replaces);
-    update(input.step_id, entry.key, { state: "uploading" });
-    void upload(input, entry, file);
+    // A microphone part may have taken a place while the browser read the metadata.
+    checkPendingAudio(kept.input.step_id);
   }
 
   /** Reserve the first free places in picker order. A long clip frees its place for the next one. */
@@ -377,31 +403,43 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const pending = rows.filter((entry) => entry.state === "checking");
     const first = pending[0];
     if (!first) return;
-    const input = files.current.get(first.key)?.input;
-    if (input?.max_duration_seconds == null || input.max_files == null || input.max_files <= 1)
-      return;
-    const { remaining: slots } = uploadCapacity(input, rows);
-    if (slots > 0) {
-      for (const entry of pending.slice(0, slots)) {
-        const kept = files.current.get(entry.key);
-        if (!kept || kept.measuring) continue;
-        kept.measuring = true;
-        void checkAudio(input, entry, kept.file, input.max_duration_seconds).then(() =>
-          checkPendingAudio(stepId)
-        );
+    const candidate = files.current.get(first.key);
+    if (!candidate) return;
+    const { input } = candidate;
+    if (input.max_duration_seconds == null) return;
+    const occupied = first.replaces ? rows.filter((entry) => entry.key !== first.replaces) : rows;
+    const { remaining: slots } = uploadCapacity(input, occupied, reservations.current[stepId]);
+    let admitted = 0;
+    for (const entry of pending.slice(0, Math.max(0, slots))) {
+      const kept = files.current.get(entry.key);
+      if (!kept || kept.duration === "measuring") continue;
+      if (kept.duration === "valid") {
+        admitted++;
+        update(stepId, entry.key, { state: "uploading" });
+        void upload(input, entry, kept.file);
+      } else {
+        void checkAudio(entry, kept, input.max_duration_seconds);
       }
-      return;
     }
 
-    const problem = t("flow_runs_upload_too_many", { count: input.max_files });
-    for (const entry of pending) files.current.delete(entry.key);
+    if (admitted < slots || admitted === pending.length || input.max_files == null) return;
+    // The browser may still deny microphone access. Keep the selection until it answers.
+    if (permission.current.has(stepId)) {
+      permission.current.set(stepId, () => checkPendingAudio(stepId));
+      return;
+    }
+    const problem = reservations.current[stepId]
+      ? t("flow_runs_recording_reserved")
+      : t("flow_runs_upload_too_many", { count: input.max_files });
+    const excess = pending.slice(admitted);
+    for (const entry of excess) files.current.delete(entry.key);
     replace({
       ...current.current,
-      [stepId]: rows.map((entry) =>
+      [stepId]: (current.current[stepId] ?? []).map((entry) =>
         entry.state === "checking" ? { ...entry, state: "failed", problem, refused: true } : entry
       )
     });
-    announce(`${first.name}. ${problem}`);
+    announce(`${excess[0]!.name}. ${problem}`);
   }
 
   /** Why the step cannot take a file, before sending it; null when it can (room aside). */
@@ -427,16 +465,16 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const [only] = picked;
     const durationLimit =
       !info.recording && input.input_format === "audio" ? input.max_duration_seconds : null;
-    const checkBatch = durationLimit != null && input.max_files != null && input.max_files > 1;
     const replacing =
       input.max_files === 1 && !info.recording && only && refusalOf(input, only) === null;
     let replaces: string | undefined;
     if (replacing) {
-      for (const entry of current.current[input.step_id] ?? []) {
+      const previous = current.current[input.step_id] ?? [];
+      for (const entry of previous) {
         if (entry.recording) continue;
-        // Supersede a pending check now. Keep the accepted file until its replacement passes.
+        // A newer choice supersedes an unfinished replacement, never the original.
         if (
-          durationLimit != null &&
+          !replaces &&
           (entry.state === "uploading" || entry.state === "done" || entry.retryable)
         ) {
           replaces = entry.key;
@@ -444,10 +482,12 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       }
     }
     const existing = current.current[input.step_id] ?? [];
-    let slots =
-      input.max_files == null
-        ? Infinity
-        : input.max_files - existing.filter((e) => stays(e) && (!replacing || e.recording)).length;
+    const reservedHere = reservations.current[input.step_id] ?? 0;
+    let slots = info.recording
+      ? uploadCapacity(input, existing).recordingSlots
+      : (input.max_files ?? Infinity) -
+        reservedHere -
+        existing.filter((e) => e.key !== replaces && stays(e)).length;
     const started: { entry: UploadEntry; file: File }[] = [];
     const added = picked.map((file): UploadEntry => {
       const base = {
@@ -468,25 +508,27 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       });
       const refusal = refusalOf(input, file);
       if (refusal) return refuse(refusal);
-      if (slots <= 0 && !checkBatch) {
-        return refuse(t("flow_runs_upload_too_many", { count: input.max_files ?? 0 }));
+      if (slots <= 0 && durationLimit == null) {
+        return refuse(
+          !info.recording && reservedHere
+            ? t("flow_runs_recording_reserved")
+            : t("flow_runs_upload_too_many", { count: input.max_files ?? 0 })
+        );
       }
       slots -= 1;
       const entry: UploadEntry = {
         ...base,
+        replaces,
         state: durationLimit == null ? "uploading" : "checking",
         progress: 0
       };
-      files.current.set(entry.key, { input, file, replaces });
-      if (!checkBatch) started.push({ entry, file });
+      files.current.set(entry.key, { input, file });
+      if (durationLimit == null) started.push({ entry, file });
       return entry;
     });
     replace({ ...current.current, [input.step_id]: [...existing, ...added] });
-    if (checkBatch) checkPendingAudio(input.step_id);
-    for (const { entry, file } of started) {
-      if (durationLimit != null) void checkAudio(input, entry, file, durationLimit);
-      else void upload(input, entry, file);
-    }
+    if (durationLimit != null) checkPendingAudio(input.step_id);
+    for (const { entry, file } of started) void upload(input, entry, file);
     const firstRefusal = added.find((entry) => entry.problem);
     if (firstRefusal) announce(`${firstRefusal.name}. ${firstRefusal.problem}`);
     return added;
@@ -514,7 +556,8 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       entry.recording ||
       !usedFileIds(current.current).has(entry.fileId) ||
       rows.some((row) => row.fileId === entry.fileId) ||
-      (input.max_files != null && rows.filter(stays).length >= input.max_files)
+      (input.max_files != null &&
+        rows.filter(stays).length + (reservations.current[input.step_id] ?? 0) >= input.max_files)
     )
       return;
     replace({
@@ -547,7 +590,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const kept = files.current.get(key);
     if (entry?.state !== "failed" || !entry.retryable || !kept) return;
     const { input, file } = kept;
-    if (uploadCapacity(input, rows).retryBlock(entry)) return;
+    if (uploadCapacity(input, rows, reservations.current[stepId]).retryBlock(entry)) return;
     update(stepId, key, {
       state: "uploading",
       progress: 0,
@@ -581,6 +624,8 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
 
   return {
     uploads,
+    reserve,
+    reserved,
     add,
     remove,
     retry,

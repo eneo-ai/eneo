@@ -387,6 +387,24 @@ describe("StartRunDialog", () => {
     );
   }
 
+  it("checks the next clip when earlier pending selections are removed", async () => {
+    const { dialog } = await timedAudio(2);
+    const first = holdNextDuration();
+    const second = holdNextDuration();
+    const clips = ["one.wav", "two.wav", "three.wav"].map(
+      (name) => new File(["a"], name, { type: "audio/wav" })
+    );
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: clips } });
+    fireEvent.click(button(dialog, "Ta bort one.wav"));
+    fireEvent.click(button(dialog, "Ta bort two.wav"));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    await act(async () => {
+      first(10);
+      second(10);
+    });
+    expect(FakeUpload.sent.map(({ body }) => body.get("upload_file"))).toEqual([clips[2]]);
+  });
+
   it.each([30, 65])(
     "admits audio in picker order when the first duration check finishes last (%i seconds)",
     async (duration) => {
@@ -486,6 +504,30 @@ describe("StartRunDialog", () => {
       expect(within(summary).getByText("two.wav")).toBeTruthy();
     }
   );
+
+  it("supersedes a pending check and keeps the original until the new upload succeeds", async () => {
+    const { dialog } = await timedAudio(1);
+    const pick = (name: string) => pickFile(dialog, new File(["a"], name, { type: "audio/wav" }));
+    pick("one.wav");
+    await within(dialog).findByText(/Uppladdad/);
+    const finish = holdNextDuration();
+    pick("two.wav");
+    FakeUpload.hold = true;
+    vi.mocked(measureAudioSeconds).mockResolvedValueOnce(null);
+    pick("three.wav");
+    await act(async () => finish(10));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+    expect((FakeUpload.sent[1]!.body.get("upload_file") as File).name).toBe("three.wav");
+    expect(within(dialog).queryByText("two.wav")).toBeNull();
+    act(() => FakeUpload.sent[1]!.fail());
+    const retry = messages.flow_transcript_upload_retry.replace("{name}", "three.wav");
+    const button = await within(dialog).findByRole("button", { name: retry });
+    expect(within(dialog).getByText("one.wav")).toBeTruthy();
+    FakeUpload.hold = false;
+    fireEvent.click(button);
+    await waitFor(() => expect(within(dialog).queryByText("one.wav")).toBeNull());
+    expect(within(dialog).getByText("three.wav")).toBeTruthy();
+  });
 
   it.each(["before", "during"])(
     "keeps a retryable audio upload that failed %s the replacement check",

@@ -205,6 +205,28 @@ it("sends a picked file again only when a recorded part waiting to be sent leave
   expect(hook.result.current.uploads["step-1"]?.[0]?.state).toBe("uploading");
 });
 
+it("keeps a stored file if the server refuses its replacement", async () => {
+  const hook = renderHookInApp(() => useRuntimeUploads("flow-1", undefined));
+  const input = makeInput({ step_id: "step-1", max_files: 1 });
+  const pick = (name: string) =>
+    act(() => {
+      hook.result.current.add(input, [new File(["data"], name, { type: "application/pdf" })]);
+    });
+  pick("one.pdf");
+  await waitFor(() => expect(UploadRequest.sent).toHaveLength(1));
+  act(() => UploadRequest.sent[0]!.answer(201, { id: "original" }));
+  await waitFor(() => expect(hook.result.current.uploads["step-1"]?.[0]?.state).toBe("done"));
+  pick("two.pdf");
+  await waitFor(() => expect(UploadRequest.sent).toHaveLength(2));
+  act(() => UploadRequest.sent[1]!.answer(422, { message: "Refused" }));
+  await waitFor(() =>
+    expect(hook.result.current.uploads["step-1"]).toMatchObject([
+      { state: "done", fileId: "original" },
+      { state: "failed", name: "two.pdf" }
+    ])
+  );
+});
+
 it("aborts outstanding uploads on session change and releases settled request listeners", async () => {
   const hook = await uploadFiles(2);
   act(() => UploadRequest.sent[0]!.answer(201, { id: "file-1" }));

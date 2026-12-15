@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { initializeBrowserSession, SESSION_GENERATION_HEADER } from "@/lib/api/refusal";
 import messages from "@/lib/i18n/messages/sv.json";
@@ -512,8 +512,10 @@ describe("RunRecorder in the start dialog", () => {
     await waitFor(() => expect(stored).toHaveBeenCalledTimes(2));
 
     // Both parts are on the device: the step's two slots are used.
-    fireEvent.click(button(dialog, messages.flow_transcript_rec_continue));
     expect(await within(dialog).findByText(FILES_FULL)).toBeTruthy();
+    expect(
+      button(dialog, messages.flow_transcript_rec_continue).getAttribute("aria-disabled")
+    ).toBe("true");
     expect(
       within(dialog).queryByRole("button", { name: messages.flow_transcript_rec_stop })
     ).toBeNull();
@@ -533,11 +535,11 @@ describe("RunRecorder in the start dialog", () => {
     const remove = await refuseLastPart(dialog, 4);
     // The field counts four of five: a refused row holds no place there.
     expect(within(dialog).getByText("Filer: 4 av 5")).toBeTruthy();
-    fireEvent.click(button(dialog, messages.flow_transcript_rec_continue));
     const full = await within(dialog).findByText(FILES_FULL);
     expect(full.textContent).toMatch(SLOT_HELD);
 
     fireEvent.click(remove);
+    expect(within(dialog).queryByText(FILES_FULL)).toBeNull();
     fireEvent.click(button(dialog, messages.flow_transcript_rec_continue));
     expect(
       await within(dialog).findByRole("button", { name: messages.flow_transcript_rec_stop })
@@ -614,6 +616,123 @@ describe("RunRecorder in the start dialog", () => {
     await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
     await waitFor(() => expect(retry.isConnected).toBe(false));
   });
+
+  it("records with live text after StrictMode replays the recorder effects", async () => {
+    installBrowser({ live: true });
+    grantMicrophone();
+    api.routes[CONTRACT] = () => ({ body: audioContract(true) });
+    api.routes[LIVE] = () => ({
+      status: 201,
+      body: { ticket: "ticket", websocket_path: "/api/v1/live-transcription" }
+    });
+    renderInApp(
+      <StrictMode>
+        <Harness onStarted={vi.fn()} />
+      </StrictMode>,
+      {
+        appContext: testAppContext({ user: { id: "user-1" } })
+      }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Kör" }));
+    const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
+    await within(dialog).findByText(/^Mötet/);
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+    await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_stop));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+  });
+
+  it("keeps a checked clip when microphone access is denied", async () => {
+    installBrowser();
+    let deny!: (reason: Error) => void;
+    microphone.mockReturnValue(
+      new Promise((_, reject) => {
+        deny = reject;
+      })
+    );
+    const { dialog } = await openDialog(audioContract(false, 1_800, 1));
+    let finish!: (seconds: number) => void;
+    vi.spyOn(audioLength, "measureAudioSeconds").mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const clip = new File(["a"], "meeting.webm", { type: "audio/webm" });
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: [clip] } });
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+    await waitFor(() => expect(microphone).toHaveBeenCalled());
+    await act(async () => finish(30));
+    expect(FakeUpload.sent).toHaveLength(0);
+    await act(async () => deny(new DOMException("denied", "NotAllowedError")));
+    await waitFor(() => expect(FakeUpload.sent).toEqual([clip]));
+    expect(within(dialog).queryByText(messages.flow_runs_recording_reserved)).toBeNull();
+  });
+
+  it("checks the latest capacity before splitting a recording into more parts", async () => {
+    installBrowser();
+    grantMicrophone();
+    const { dialog } = await openDialog(audioContract(false, 1, 2));
+    vi.spyOn(audioLength, "measureAudioSeconds").mockResolvedValueOnce(30);
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+    await within(dialog).findByRole("button", { name: messages.flow_transcript_rec_stop });
+    const clip = new File(["a"], "meeting.webm", { type: "audio/webm" });
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: [clip] } });
+    await within(dialog).findByText(
+      messages.flow_transcript_rec_ended_files,
+      {},
+      { timeout: 4_000 }
+    );
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+    expect(FakeUpload.sent[0]).toBe(clip);
+    expect(FakeUpload.sent[1]?.name).toMatch(/^recording-/);
+    expect(within(dialog).queryByText(/^Inspelning, del 2/)).toBeNull();
+  });
+
+  it.each([
+    { seconds: 7_201, stopFirst: true },
+    { seconds: 30, stopFirst: true },
+    { seconds: 30, stopFirst: false }
+  ])(
+    "keeps the only slot for a recording alongside a $seconds-second clip (stop first: $stopFirst)",
+    async ({ seconds, stopFirst }) => {
+      installBrowser();
+      grantMicrophone();
+      const { dialog, onStarted } = await openDialog(audioContract(false, 1_800, 1));
+      let finish!: (seconds: number) => void;
+      vi.spyOn(audioLength, "measureAudioSeconds").mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      const clip = new File(["a"], "extra.webm", { type: "audio/webm" });
+      fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: [clip] } });
+      expect(within(dialog).getByText(messages.flow_runs_checking_audio)).toBeTruthy();
+      fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+      const stop = await within(dialog).findByRole("button", {
+        name: messages.flow_transcript_rec_stop
+      });
+      if (!stopFirst) await act(async () => finish(seconds));
+      fireEvent.click(stop);
+      await waitFor(() => expect(FakeUpload.sent[0]?.name).toMatch(/^recording-/));
+      if (stopFirst) await act(async () => finish(seconds));
+      const refusal = await within(dialog).findByText(
+        stopFirst
+          ? /Steget tar högst|Steget kan transkribera/
+          : messages.flow_runs_recording_reserved
+      );
+      expect(refusal.closest("li")?.textContent).toContain("extra.webm");
+      expect(FakeUpload.sent).toHaveLength(1);
+      fireEvent.click(button(dialog, "Ta bort extra.webm"));
+      expect(
+        within(dialog).getByText(/Steget tar emot en fil, och den platsen är använd/)
+      ).toBeTruthy();
+      expect(within(dialog).queryByText(/Du kan spela in .* till\./)).toBeNull();
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      await waitFor(() => expect(onStarted).toHaveBeenCalled());
+      expect(startBody()?.step_inputs).toEqual({ "step-1": { file_ids: ["file-1"] } });
+    }
+  );
 
   it("retries a recorded part in its reserved place while picked clips await duration checks", async () => {
     installBrowser();

@@ -101,7 +101,7 @@ function UploadRow({
   order?: { position: number; total: number; move: (delta: number) => void };
   onRemove: () => void;
   onRetry: (() => void) | null;
-  retryBlock: "checking" | "full" | null;
+  retryBlock: "checking" | "full" | "recording" | null;
   onSave: (() => void) | null;
   onDownload: (() => void) | null;
 }) {
@@ -109,11 +109,13 @@ function UploadRow({
   const locale = useLocale();
   const percent = Math.round((entry.progress ?? 0) * 100);
   const retryMessage =
-    retryBlock === "checking"
-      ? t("flow_runs_retry_checking")
-      : retryBlock === "full"
-        ? t("flow_runs_retry_full")
-        : undefined;
+    retryBlock === "recording"
+      ? t("flow_runs_recording_reserved")
+      : retryBlock === "checking"
+        ? t("flow_runs_retry_checking")
+        : retryBlock === "full"
+          ? t("flow_runs_retry_full")
+          : undefined;
   return (
     <li className="border-ax-border grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-t py-2 first:border-t-0">
       <span className="mt-0.5 w-4" aria-hidden="true">
@@ -241,6 +243,7 @@ export function RunFileInput({
   input,
   showStep = false,
   entries,
+  reserved = 0,
   message,
   onAdd,
   onMove,
@@ -256,6 +259,7 @@ export function RunFileInput({
   input: RuntimeInput;
   showStep?: boolean;
   entries: readonly UploadEntry[];
+  reserved?: number;
   message: string | null;
   onAdd: (files: File[]) => void;
   onMove?: (key: string, delta: number) => void;
@@ -283,7 +287,8 @@ export function RunFileInput({
   // A pick with no file the step takes: the field's own sentence (the wrong type or size, by
   // name) says more than the form's earlier one, which would otherwise cover it.
   const [pickRejected, setPickRejected] = useState(false);
-  const { counted, retryBlock } = uploadCapacity(input, entries);
+  const { counted, retryBlock, remaining } = uploadCapacity(input, entries, reserved);
+  const recordingFull = reserved > 0 && remaining <= 0;
   const ready = entries.filter((entry) => entry.state === "done").length;
   const canOrder =
     input.input_format === "audio" &&
@@ -310,6 +315,8 @@ export function RunFileInput({
         }}
         accept={(input.accepted_mimetypes ?? []).join(",") || undefined}
         isMultiple={multiple}
+        isDisabled={recordingFull}
+        disabledMessage={recordingFull ? t("flow_runs_recording_reserved") : undefined}
         mode={handheld ? "input" : "dropzone"}
         placeholder={
           // A touch screen has nothing to drag a file from.

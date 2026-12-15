@@ -9393,6 +9393,7 @@
   "flow_runs_upload_not_started": "The upload did not start within {seconds} s. Check your connection and try again.",
   "flow_runs_upload_server_not_responding": "The file was sent, but the server did not respond within {seconds} s. Try again.",
   "flow_runs_upload_network": "The file did not arrive. Try again with the button, or remove the file.",
+  "flow_runs_recording_reserved": "The last file slot is reserved for the recording.",
   "flow_runs_retry_checking": "Upload failed. Wait while the audio length is checked.",
   "flow_runs_retry_full": "Upload failed. Remove another file to try again.",
   "flow_runs_upload_finished": "{name} has uploaded.",

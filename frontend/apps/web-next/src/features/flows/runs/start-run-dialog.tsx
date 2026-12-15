@@ -213,10 +213,8 @@ function StartRunForm({
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
-  const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent } = useRuntimeUploads(
-    flow.id,
-    contract.runtime_upload_policy
-  );
+  const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent, reserve, reserved } =
+    useRuntimeUploads(flow.id, contract.runtime_upload_policy);
   // Each audio step's recorder, asked from the event handlers below.
   const recorders = useRef(new Map<string, RecorderHandle>());
   const [waitingForText, setWaitingForText] = useState(false);
@@ -509,12 +507,13 @@ function StartRunForm({
           input={input}
           showStep={inputs.length > 1}
           entries={uploads[input.step_id] ?? []}
+          reserved={reserved[input.step_id]}
           message={inputMessage(input.step_id)}
           onAdd={(files) => {
             clearInputProblem(input.step_id);
             add(input, files);
           }}
-          reuseOptions={reusableFiles(inputs, uploads, input)}
+          reuseOptions={reusableFiles(inputs, uploads, input, reserved[input.step_id])}
           onReuse={(entry) => {
             clearInputProblem(input.step_id);
             reuse(input, entry);
@@ -537,6 +536,7 @@ function StartRunForm({
           recorder={
             input.input_format === "audio" ? (
               <RunRecorder
+                reserve={reserve}
                 flowId={flow.id}
                 input={input}
                 live={contract.transcription?.live}

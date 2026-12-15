@@ -29,6 +29,8 @@ export type UploadEntry = {
   size: number;
   mimetype: string;
   state: "checking" | "uploading" | "done" | "failed";
+  /** Previous selection in a single-file field, kept until the server accepts this upload. */
+  replaces?: string;
   /** The stored file, once the upload finished. */
   fileId?: string;
   /** Share of the bytes sent, 0 to 1, while uploading. */
@@ -75,20 +77,27 @@ export function stays(entry: UploadEntry): boolean {
 }
 
 /** A pending clip reserves a place but does not count as an accepted file yet. */
-export function uploadCapacity(input: RuntimeInput, entries: readonly UploadEntry[]) {
+export function uploadCapacity(input: RuntimeInput, entries: readonly UploadEntry[], reserved = 0) {
   let counted = 0;
   let checking = 0;
+  let refusedParts = 0;
   for (const entry of entries) {
     if (entry.state === "checking") checking++;
     else if (stays(entry)) counted++;
+    else if (entry.recording) refusedParts++;
   }
-  const remaining = (input.max_files ?? Infinity) - counted;
+  const remaining = (input.max_files ?? Infinity) - counted - reserved;
   return {
     counted,
     remaining,
+    // Even a refused part belongs to the recording kept on this device.
+    recordingSlots: remaining - refusedParts,
     retryBlock(entry: UploadEntry) {
       // Recorded parts already hold a place, even between automatic attempts.
       if (entry.recording) return null;
+      if (entry.replaces && entries.some((row) => row.key === entry.replaces && stays(row)))
+        return null;
+      if (reserved && remaining <= 0) return "recording";
       if (remaining <= 0) return "full";
       // In a single-file field the replacement shares the original's place.
       if (input.max_files !== 1 && checking >= remaining) return "checking";
