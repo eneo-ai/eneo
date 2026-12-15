@@ -2,15 +2,7 @@ export type JsonInputKey = "json" | "structured";
 export type JsonValueInput = Record<string, unknown> | unknown[];
 
 type Problem =
-  | "required"
-  | "syntax"
-  | "shape"
-  | "number"
-  | "source"
-  | "large"
-  | "depth"
-  | "unicode"
-  | "duplicate";
+  "required" | "syntax" | "shape" | "number" | "source" | "depth" | "unicode" | "duplicate";
 type Result = { value: JsonValueInput; problem?: never } | { problem: Problem; value?: never };
 
 // Bound local parsing and file reads separately from the compact run payload.
@@ -79,7 +71,7 @@ function inspect(raw: string): Problem | undefined {
   }
 }
 
-export function parseStructuredInput(raw: string, maxBytes: number): Result {
+export function parseStructuredInput(raw: string): Result {
   if (tooLarge(raw, MAX_JSON_SOURCE_BYTES)) return { problem: "source" };
   if (!raw.trim()) return { problem: "required" };
   let value: JsonValueInput | string | boolean | number | null;
@@ -91,6 +83,5 @@ export function parseStructuredInput(raw: string, maxBytes: number): Result {
   if (value === null || typeof value !== "object") return { problem: "shape" };
   const problem = inspect(raw);
   if (problem) return { problem };
-  if (tooLarge(JSON.stringify(value), maxBytes)) return { problem: "large" };
   return { value };
 }

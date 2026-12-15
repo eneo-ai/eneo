@@ -177,24 +177,19 @@ export type StructuredErrors = Partial<
 /** Validate on review, not on each keystroke. Never merge user-supplied keys into the envelope. */
 export function checkStructuredInput(
   spec: NonNullable<RunInputContract["json_input"]>,
-  draft: StructuredDraft,
-  freeText: string
+  draft: StructuredDraft
 ) {
   const answers: StructuredAnswers = {};
   const errors: StructuredErrors = {};
   for (const key of spec.keys) {
-    const result = parseStructuredInput(draft[key] ?? "", spec.max_bytes);
+    const result = parseStructuredInput(draft[key] ?? "");
     if (result.problem) errors[key] = result.problem;
     else answers[key] = result.value;
   }
   const first = spec.keys.find((key) => errors[key]);
   if (first) return { errors, first };
-  const payload = structuredPayload(answers, spec.requires_text, freeText);
-  if (new TextEncoder().encode(JSON.stringify(payload)).length > spec.max_bytes) {
-    const key = spec.keys[0]!;
-    errors[key] = "large";
-    return { errors, first: key };
-  }
+  // Admission measures compact JSON. Browser number formatting can differ
+  // in both directions, so a client byte count cannot decide whether it fits.
   return { answers, errors };
 }
 

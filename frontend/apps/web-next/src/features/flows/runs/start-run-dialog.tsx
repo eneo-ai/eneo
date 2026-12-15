@@ -8,7 +8,7 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useFormatter, useTranslations } from "use-intl";
+import { useFormatter, useLocale, useTranslations } from "use-intl";
 import {
   Fragment,
   useCallback,
@@ -25,6 +25,7 @@ import { blockingError, ListError, RefreshError } from "@/components/composites/
 import { LoadingState } from "@/components/composites/loading-state";
 import { EneoApiError, errorReferenceLines } from "@/lib/api/errors";
 import { PHONE_QUERY, usePhoneScreen } from "@/lib/hooks/use-media-match";
+import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
 import { cn } from "@/lib/utils";
@@ -251,6 +252,7 @@ function StartRunForm({
   const announce = useAnnounce();
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
+  const locale = useLocale();
   const structured = structuredInputFor(contract);
   const apiOnly = !!contract.requires_json_input && !structured;
   useEffect(() => {
@@ -413,6 +415,12 @@ function StartRunForm({
         );
         return;
       }
+      if (structured && error.reason === "flow_run_input_payload_too_large") {
+        showFormProblem(
+          t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) })
+        );
+        return;
+      }
       const message = refusalText(error, t);
       const targets = refusalTargets(error, contract);
       const first = targets[0];
@@ -457,7 +465,7 @@ function StartRunForm({
       void startNow(reviewed);
       return;
     }
-    const checked = structured ? checkStructuredInput(structured, jsonDraft, freeText) : null;
+    const checked = structured ? checkStructuredInput(structured, jsonDraft) : null;
     const foundFields = fieldProblems(fields, values, speakerCountField);
     const foundInputs = inputProblems(contract, uploads);
     flushSync(() => {
@@ -635,7 +643,6 @@ function StartRunForm({
               formId={formId}
               name={name}
               multiple={structured.keys.length > 1}
-              maxBytes={structured.max_bytes}
               value={jsonDraft[name] ?? ""}
               problem={jsonErrors[name]}
               onChange={(value) => {

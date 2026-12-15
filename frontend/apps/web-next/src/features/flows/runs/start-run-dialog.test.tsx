@@ -1014,6 +1014,42 @@ describe("StartRunDialog", () => {
     });
   });
 
+  it("lets the server measure decimals and preserves the draft after a size refusal", async () => {
+    // The server serializes each measurement as 1e-06. Even the bare array
+    // uses more bytes in the browser than the entire server payload.
+    const readings = Array(6).fill(0.000001);
+    const raw = JSON.stringify(readings);
+    const budget = '{"json":[1e-06,1e-06,1e-06,1e-06,1e-06,1e-06]}'.length;
+    expect(raw.length).toBeGreaterThan(budget);
+    const { dialog, onStarted } = await openDialog({
+      ...webJson,
+      json_input: { ...webJson.json_input, max_bytes: budget }
+    });
+    const area = within(dialog).getByRole("textbox", { name: /Underlag som JSON/ });
+    const submit = (value: string) => {
+      fireEvent.change(area, { target: { value } });
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    };
+    api.routes[START] = () => ({
+      status: 400,
+      body: { code: "flow_run_input_payload_too_large", message: "Too large" }
+    });
+    const oversized = JSON.stringify([...readings, 1]);
+    submit(oversized);
+    const error = await within(dialog).findByText(/Gränsen för hela körningens indata/);
+    expect(document.activeElement?.contains(error)).toBe(true);
+    expect((area as HTMLTextAreaElement).value).toBe(oversized);
+    expect(onStarted).not.toHaveBeenCalled();
+
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    submit(raw);
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const posts = api.stub.calls.filter((call) => call.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(posts[1]?.init.body).toMatchObject({ input_payload_json: { json: readings } });
+  });
+
   it("keeps both JSON sources and text distinct and confirms a tool call", async () => {
     api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
     const { dialog, onStarted } = await openDialog({

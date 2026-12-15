@@ -16,7 +16,6 @@ export function StructuredRunField({
   formId,
   name,
   multiple,
-  maxBytes,
   value,
   problem,
   onChange
@@ -24,7 +23,6 @@ export function StructuredRunField({
   formId: string;
   name: JsonInputKey;
   multiple: boolean;
-  maxBytes: number;
   value: string;
   problem: StructuredErrors[JsonInputKey];
   onChange: (value: string) => void;
@@ -43,13 +41,12 @@ export function StructuredRunField({
     []
   );
   const label = multiple ? t("flow_runs_json_named", { name }) : t("flow_runs_json_label");
-  const sourceLimit = formatBytes(MAX_JSON_SOURCE_BYTES, locale);
-  const limit = problem === "source" ? sourceLimit : formatBytes(maxBytes, locale);
+  const limit = formatBytes(MAX_JSON_SOURCE_BYTES, locale);
 
   // The file is a convenient way to fill the field. It is never attached to the run.
   async function load(file: File) {
     if (file.size > MAX_JSON_SOURCE_BYTES) {
-      setReadError(t("flow_runs_json_error_source", { limit: sourceLimit }));
+      setReadError(t("flow_runs_json_error_source", { limit }));
       return;
     }
     pending.current = file;

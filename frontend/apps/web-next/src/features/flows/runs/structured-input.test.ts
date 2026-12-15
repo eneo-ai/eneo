@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_JSON_SOURCE_BYTES, parseStructuredInput } from "./structured-input";
-
-function parse(raw: string, limit = 200_000) {
-  return parseStructuredInput(raw, limit);
-}
+import { MAX_JSON_SOURCE_BYTES, parseStructuredInput as parse } from "./structured-input";
 
 describe("parseStructuredInput", () => {
   it("accepts objects and lists with nested JSON values", () => {
@@ -57,17 +53,15 @@ describe("parseStructuredInput", () => {
 
   it("allows extra whitespace but bounds the unparsed source", () => {
     const data = { stations: [{ value: 42 }] };
-    expect(parse(JSON.stringify(data, null, 2), JSON.stringify(data).length)).toEqual({
+    expect(parse(JSON.stringify(data, null, 2))).toEqual({
       value: data
     });
     expect(parse(" ".repeat(MAX_JSON_SOURCE_BYTES) + "[]")).toEqual({ problem: "source" });
   });
 
-  it("checks compact UTF-8 bytes after number expansion", () => {
-    expect(parse('["å"]', 6)).toEqual({ value: ["å"] });
-    expect(parse('["å"]', 5)).toEqual({ problem: "large" });
-    expect(parse("[1e20]", 6)).toEqual({ problem: "number" });
-    expect(parse("[1e10]", 6)).toEqual({ problem: "large" });
+  it("bounds the local source in UTF-8 bytes, not character count", () => {
+    const raw = '["' + "å".repeat(MAX_JSON_SOURCE_BYTES / 2) + '"]';
+    expect(parse(raw)).toEqual({ problem: "source" });
   });
 
   it("bounds mixed containers before serialization without recursive traversal", () => {
