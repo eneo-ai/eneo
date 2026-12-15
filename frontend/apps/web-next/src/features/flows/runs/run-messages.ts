@@ -87,6 +87,9 @@ function contextualText(
   facts: Record<string, unknown>,
   t: Translator
 ): string | null {
+  if (code === "flow_run_retry_prefix_unsupported" && facts.reason === "tool_call_possible") {
+    return t("flow_runs_retry_tool_unknown");
+  }
   // A PDF refused because the server's text extraction was busy is a valid
   // file: the guidance is to wait and upload it again, not to split it.
   if (code === "flow_run_upload_pdf_exceeds_limit" && facts.reason === "extraction_capacity") {

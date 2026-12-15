@@ -292,9 +292,9 @@ FLOW_ERROR_TAXONOMY: dict[FlowApiErrorCode, FlowErrorTaxonomyEntry] = {
     FlowApiErrorCode.RUN_RETRY_PREFIX_UNSUPPORTED: _entry(
         category="Run lifecycle",
         surfaced_through="API error response",
-        cause="The prefix contains file-backed output, an unapproved checkpoint or unsupported step state.",
-        consumer_action="Inspect the step order and reason in the error context, then create a new run if the prefix cannot be reused.",
-        user_action="Start a new run because the completed steps cannot be reused.",
+        cause="The completed steps cannot be reused or retrying an unfinished step could repeat a tool call.",
+        consumer_action="Inspect the step order and reason in the error context and, for tool_call_possible, check the external service before starting a new run.",
+        user_action="Check whether a tool already performed the action before starting a new run.",
     ),
     FlowApiErrorCode.RUN_REQUIRED_STEP_INPUT_MISSING: _entry(
         category="Run input",

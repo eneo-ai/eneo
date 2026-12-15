@@ -38,6 +38,7 @@ import {
   speakersBlockRun,
   takesFreeText,
   type FieldValue,
+  type RunChoices,
   type FormValues
 } from "./run-contract";
 import {
@@ -63,9 +64,9 @@ import {
   type RunPublic
 } from "./runs-api";
 import { inputsComeFirst, startSummary, withRunLabel, type StartSummary } from "./start-run-checks";
-import { RunLabelField, ReuseLastInput, useAudioLengthCheck } from "./start-run-extras";
+import { RunLabelField, ReuseLastInput } from "./start-run-extras";
 import { StartRunSummary } from "./start-run-summary";
-import { useRuntimeUploads } from "./use-runtime-uploads";
+import { reusableFiles, useRuntimeUploads } from "./use-runtime-uploads";
 
 type ServerProblems = {
   fields: Record<string, string>;
@@ -109,6 +110,15 @@ function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunCo
           status="info"
           title={t("flow_runs_classification_title", { name: classification.name })}
           description={classification.description?.trim() || undefined}
+          collapsible={false}
+        />
+      ) : null}
+      {flow.published_version === contract.published_flow_version &&
+      flow.steps.some((step) => step.input_source === "tool") ? (
+        <Banner
+          status="info"
+          title={t("flow_runs_fixed_tool_title")}
+          description={t("flow_runs_fixed_tool_info")}
           collapsible={false}
         />
       ) : null}
@@ -162,11 +172,17 @@ function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunCo
   );
 }
 
+type Review = {
+  contract: RunContract;
+  choices: RunChoices;
+  summary: StartSummary;
+};
+
 function StartRunForm({
   flow,
   contract,
   formId,
-  reviewing,
+  reviewed,
   onReview,
   onPendingChange,
   onStarted,
@@ -177,9 +193,9 @@ function StartRunForm({
   contract: RunContract;
   formId: string;
   /** The summary shows: the form is hidden, and sending it starts the run. */
-  reviewing: boolean;
+  reviewed: Review | null;
   /** Shows the summary of what the form sends, or (null) the form again. */
-  onReview: (summary: StartSummary | null) => void;
+  onReview: (summary: Review | null) => void;
   onPendingChange: (pending: boolean) => void;
   onStarted: (run: RunPublic) => void;
   /** Closes the form; its recordings stay on the device to continue later. */
@@ -191,7 +207,7 @@ function StartRunForm({
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
-  const { uploads, add, remove, retry, fileOf, claim } = useRuntimeUploads(
+  const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent } = useRuntimeUploads(
     flow.id,
     contract.runtime_upload_policy
   );
@@ -286,12 +302,16 @@ function StartRunForm({
     focusForm: () => void focusFirstControl(formId)
   }));
 
-  const screenAudio = useAudioLengthCheck((stepId, message) =>
-    setServer((current) => ({ ...current, inputs: { ...current.inputs, [stepId]: message } }))
-  );
+  function clearGrouping(stepId: string) {
+    setSingleRecording((current) => {
+      if (!current.has(stepId)) return current;
+      const next = new Set(current);
+      next.delete(stepId);
+      return next;
+    });
+  }
 
-  function send(request: RunCreateRequest) {
-    const body = withRunLabel(request, runLabel);
+  function send(body: RunCreateRequest) {
     // A retried request with the same body keeps its key, so a lost
     // response cannot start the run twice; a changed body is a new run.
     const serialized = JSON.stringify(body);
@@ -353,8 +373,8 @@ function StartRunForm({
   function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (start.isPending || waitingForText) return;
-    if (reviewing) {
-      void startNow();
+    if (reviewed) {
+      void startNow(reviewed);
       return;
     }
     const foundFields = fieldProblems(fields, values);
@@ -395,10 +415,11 @@ function StartRunForm({
       return;
     }
     // Everything can be sent: the person sees what before the run starts.
-    onReview(startSummary(contract, { runLabel, values, freeText, uploads }));
+    const choices = { values, freeText, uploads, singleRecording, speakerLabels, maxSpeakers };
+    onReview({ contract, choices, summary: startSummary(contract, { ...choices, runLabel }) });
   }
 
-  async function startNow() {
+  async function startNow(review: Review) {
     // The final text of a recording heard whole may spare the run transcribing it again.
     const handles = [...recorders.current.values()];
     if (handles.some((recorder) => recorder.finishing())) {
@@ -409,25 +430,21 @@ function StartRunForm({
       setWaitingForText(false);
       onPendingChange(false);
     }
+    if (!isCurrent(review.choices.uploads) || contract !== review.contract) {
+      onReview(null);
+      showFormProblem(t("flow_runs_selection_changed"));
+      return;
+    }
     const liveTranscripts = Object.fromEntries(
       inputs.flatMap((input) => {
         const id = recorders.current
           .get(input.step_id)
-          ?.liveTranscriptFor(doneKeys(uploads[input.step_id]));
+          ?.liveTranscriptFor(doneKeys(review.choices.uploads[input.step_id]));
         return id ? [[input.step_id, id]] : [];
       })
     );
-    start.mutate(
-      runRequest(contract, {
-        values,
-        freeText,
-        uploads,
-        singleRecording,
-        speakerLabels,
-        maxSpeakers,
-        liveTranscripts
-      })
-    );
+    const request = runRequest(review.contract, { ...review.choices, liveTranscripts });
+    start.mutate(withRunLabel(request, review.summary.runLabel ?? ""));
   }
 
   const maxSpeakerOption = contract.transcription?.max_speakers;
@@ -485,9 +502,21 @@ function StartRunForm({
           message={inputMessage(input.step_id)}
           onAdd={(files) => {
             clearInputProblem(input.step_id);
-            screenAudio(input, files, (accepted) => add(input, accepted));
+            clearGrouping(input.step_id);
+            add(input, files);
+          }}
+          reuseOptions={reusableFiles(inputs, uploads, input)}
+          onReuse={(entry) => {
+            clearInputProblem(input.step_id);
+            clearGrouping(input.step_id);
+            reuse(input, entry);
+          }}
+          onMove={(key, delta) => {
+            clearInputProblem(input.step_id);
+            move(input.step_id, key, delta);
           }}
           onRemove={(key) => {
+            clearGrouping(input.step_id);
             clearInputProblem(input.step_id);
             const recorded = uploads[input.step_id]?.find((entry) => entry.key === key)?.recording;
             if (recorded) void keeper.forgetPart(input.step_id, recorded.sessionId, recorded.index);
@@ -506,6 +535,7 @@ function StartRunForm({
                 live={contract.transcription?.live}
                 entries={uploads[input.step_id] ?? []}
                 onPart={(file, recording, label) => {
+                  clearGrouping(input.step_id);
                   clearInputProblem(input.step_id);
                   setStopFirst((current) => (current === input.step_id ? null : current));
                   return add(input, [file], { recording, label })[0]?.key;
@@ -514,6 +544,7 @@ function StartRunForm({
                 publishedFlowVersion={contract.published_flow_version ?? null}
                 onSaveForLater={onSaveForLater}
                 onDiscard={(keys) => {
+                  clearGrouping(input.step_id);
                   clearInputProblem(input.step_id);
                   for (const key of keys) remove(input.step_id, key);
                 }}
@@ -567,7 +598,7 @@ function StartRunForm({
     // Kept while the summary shows: the uploads and recordings live in it.
     <form
       id={formId}
-      hidden={reviewing}
+      hidden={reviewed !== null}
       noValidate
       onSubmit={submit}
       className="flex flex-col gap-5 [&_:focus]:scroll-my-4"
@@ -635,12 +666,12 @@ export function StartRunDialog({
   // What closing would throw away: a recording, or what was filled in and uploaded.
   const [closeLoses, setCloseLoses] = useState<"recording" | "input">("recording");
   // What the run is sent, while the summary step shows; null on the form.
-  const [summary, setSummary] = useState<StartSummary | null>(null);
+  const [reviewed, setReviewed] = useState<Review | null>(null);
   // Opened again, the dialog starts at the form.
   const [shownOpen, setShownOpen] = useState(open);
   if (shownOpen !== open) {
     setShownOpen(open);
-    setSummary(null);
+    setReviewed(null);
   }
   const summaryHeading = useRef<HTMLHeadingElement>(null);
   const form = useRef<StartRunFormHandle>(null);
@@ -652,8 +683,8 @@ export function StartRunDialog({
     refetchOnWindowFocus: false
   });
 
-  function review(next: StartSummary | null) {
-    flushSync(() => setSummary(next));
+  function review(next: Review | null) {
+    flushSync(() => setReviewed(next));
     if (next) summaryHeading.current?.focus();
   }
 
@@ -697,9 +728,9 @@ export function StartRunDialog({
       content = (
         <>
           <RefreshError queries={[contract]} />
-          {summary ? (
+          {reviewed ? (
             <StartRunSummary
-              summary={summary}
+              summary={reviewed.summary}
               takesInput={takesInput(flow, contract.data)}
               headingRef={summaryHeading}
               notices={<ContractNotices flow={flow} contract={contract.data} />}
@@ -709,7 +740,7 @@ export function StartRunDialog({
             flow={flow}
             contract={contract.data}
             formId={formId}
-            reviewing={summary !== null}
+            reviewed={reviewed}
             onReview={review}
             onPendingChange={setPending}
             onStarted={onStarted}
@@ -724,7 +755,7 @@ export function StartRunDialog({
     }
   }
 
-  const secondary = summary ? (
+  const secondary = reviewed ? (
     <Button key="back" label={t("back")} isDisabled={pending} onClick={backToForm} />
   ) : (
     <Button
@@ -740,7 +771,7 @@ export function StartRunDialog({
       type="submit"
       form={formId}
       variant="primary"
-      label={summary ? t("flow_runs_start_submit") : t("flow_runs_summary_next")}
+      label={reviewed ? t("flow_runs_start_submit") : t("flow_runs_summary_next")}
       isLoading={pending}
       isInterruptible
     />
@@ -763,7 +794,7 @@ export function StartRunDialog({
               // Where the person is: nothing starts until the second part.
               subtitle={
                 contract.data
-                  ? t(summary ? "flow_runs_start_part_review" : "flow_runs_start_part_input")
+                  ? t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input")
                   : undefined
               }
               onOpenChange={requestOpenChange}

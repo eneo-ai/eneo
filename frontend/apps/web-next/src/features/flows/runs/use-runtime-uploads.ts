@@ -9,6 +9,8 @@ import { API_BASE, onBrowserApiRequest, onRawRefusal } from "@/lib/api/base";
 import { apiErrorFromResponse, EneoApiError } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
 import type { Schema } from "@/lib/api/models";
+import { measureAudioSeconds } from "./audio-length";
+import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
   stays,
@@ -132,7 +134,47 @@ async function sendFile(
   });
 }
 
-/** Deletes an upload no run will use; the core also sweeps orphans, so a failure is not news. */
+function usedFileIds(uploads: UploadsByStep) {
+  const ids = new Set<string>();
+  for (const entries of Object.values(uploads)) {
+    for (const entry of entries) if (entry.fileId) ids.add(entry.fileId);
+  }
+  return ids;
+}
+
+/** Recordings stay with their recorder, including its local copy and live transcript. */
+export function reusableFiles(
+  inputs: readonly RuntimeInput[],
+  uploads: UploadsByStep,
+  target: RuntimeInput
+) {
+  const selected = uploads[target.step_id] ?? [];
+  if (target.max_files != null && selected.filter(stays).length >= target.max_files) return [];
+  const seen = new Set(selected.map((entry) => entry.fileId));
+  return inputs.flatMap((source) => {
+    if (
+      source.step_id === target.step_id ||
+      (source.input_format === "audio") !== (target.input_format === "audio") ||
+      (target.max_duration_seconds != null &&
+        (source.max_duration_seconds ?? Infinity) > target.max_duration_seconds)
+    )
+      return [];
+    return (uploads[source.step_id] ?? []).flatMap((entry, index) => {
+      if (
+        entry.state !== "done" ||
+        !entry.fileId ||
+        entry.recording ||
+        seen.has(entry.fileId) ||
+        !acceptsType(target.accepted_mimetypes ?? [], entry.mimetype) ||
+        (target.max_file_size_bytes != null && entry.size > target.max_file_size_bytes)
+      )
+        return [];
+      seen.add(entry.fileId);
+      return [{ entry, source, position: index + 1 }];
+    });
+  });
+}
+
 function forgetRuntimeFile(flowId: string, fileId: string) {
   void deleteRuntimeFile(flowId, fileId).catch(() => {});
 }
@@ -206,7 +248,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
   const locale = useLocale();
   const announce = useAnnounce();
   const [uploads, setUploads] = useState<UploadsByStep>({});
-  const current = useRef<UploadsByStep>({});
+  const current = useRef(uploads);
   const inFlight = useRef(new Map<string, AbortController>());
   const files = useRef(new Map<string, { input: RuntimeInput; file: File }>());
   const claimed = useRef(false);
@@ -228,7 +270,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
 
   function update(stepId: string, key: string, change: Partial<UploadEntry>) {
     const entries = current.current[stepId] ?? [];
-    if (!entries.some((entry) => entry.key === key)) return false;
+    if (!mounted.current || !entries.some((entry) => entry.key === key)) return false;
     replace({
       ...current.current,
       [stepId]: entries.map((entry) => (entry.key === key ? { ...entry, ...change } : entry))
@@ -237,7 +279,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
   }
 
   function forget(fileId: string) {
-    forgetRuntimeFile(flowId, fileId);
+    if (!usedFileIds(current.current).has(fileId)) forgetRuntimeFile(flowId, fileId);
   }
 
   useEffect(() => {
@@ -250,9 +292,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
       if (claimed.current) return;
-      for (const entries of Object.values(entriesNow.current)) {
-        for (const entry of entries) if (entry.fileId) forgetRuntimeFile(flowId, entry.fileId);
-      }
+      for (const id of usedFileIds(entriesNow.current)) forgetRuntimeFile(flowId, id);
     };
   }, [flowId, retries]);
 
@@ -307,6 +347,31 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     }
   }
 
+  async function checkAudio(input: RuntimeInput, entry: UploadEntry, file: File, max: number) {
+    const seconds = await measureAudioSeconds(file).catch(() => null);
+    if (!mounted.current || !files.current.has(entry.key)) return;
+    if (seconds != null && Math.floor(seconds) > max) {
+      const problem = t("flow_run_extras_audio_too_long", {
+        name: entry.name,
+        length: formatSeconds(seconds, t),
+        max: formatSeconds(max, t)
+      });
+      files.current.delete(entry.key);
+      update(input.step_id, entry.key, { state: "failed", problem, refused: true });
+      announce(problem);
+      return;
+    }
+    // Keep an existing single-file selection until the replacement passes the check.
+    if (input.max_files === 1) {
+      for (const other of current.current[input.step_id] ?? []) {
+        if (other.key !== entry.key && !other.recording && stays(other))
+          remove(input.step_id, other.key);
+      }
+    }
+    update(input.step_id, entry.key, { state: "uploading" });
+    void upload(input, entry, file);
+  }
+
   /** Why the step cannot take a file, before sending it; null when it can (room aside). */
   function refusalOf(input: RuntimeInput, file: File): string | null {
     if (file.size === 0) return t("flow_error_flow_runtime_file_empty");
@@ -328,14 +393,21 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
    */
   function add(input: RuntimeInput, picked: readonly File[], info: AddedFileInfo = {}) {
     const [only] = picked;
-    if (input.max_files === 1 && !info.recording && only && refusalOf(input, only) === null) {
+    const durationLimit =
+      !info.recording && input.input_format === "audio" ? input.max_duration_seconds : null;
+    const replacing =
+      input.max_files === 1 && !info.recording && only && refusalOf(input, only) === null;
+    if (replacing) {
       for (const entry of current.current[input.step_id] ?? []) {
-        if (!entry.recording) remove(input.step_id, entry.key);
+        if (!entry.recording && (durationLimit == null || entry.state !== "done"))
+          remove(input.step_id, entry.key);
       }
     }
     const existing = current.current[input.step_id] ?? [];
     let slots =
-      input.max_files == null ? Infinity : input.max_files - existing.filter(stays).length;
+      input.max_files == null
+        ? Infinity
+        : input.max_files - existing.filter((e) => stays(e) && (!replacing || e.recording)).length;
     const started: { entry: UploadEntry; file: File }[] = [];
     const added = picked.map((file): UploadEntry => {
       const base = {
@@ -360,13 +432,22 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
         return refuse(t("flow_runs_upload_too_many", { count: input.max_files ?? 0 }));
       }
       slots -= 1;
-      const entry: UploadEntry = { ...base, state: "uploading", progress: 0 };
+      const entry: UploadEntry = {
+        ...base,
+        state: durationLimit == null ? "uploading" : "checking",
+        progress: 0
+      };
       files.current.set(entry.key, { input, file });
       started.push({ entry, file });
       return entry;
     });
     replace({ ...current.current, [input.step_id]: [...existing, ...added] });
-    for (const { entry, file } of started) void upload(input, entry, file);
+    for (const { entry, file } of started) {
+      if (durationLimit != null) void checkAudio(input, entry, file, durationLimit);
+      else void upload(input, entry, file);
+    }
+    const firstRefusal = added.find((entry) => entry.problem);
+    if (firstRefusal) announce(`${firstRefusal.name}. ${firstRefusal.problem}`);
     return added;
   }
 
@@ -377,11 +458,39 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     inFlight.current.get(key)?.abort();
     retries.reset(key);
     files.current.delete(key);
-    if (entry.fileId) forget(entry.fileId);
     replace({
       ...current.current,
       [stepId]: (current.current[stepId] ?? []).filter((candidate) => candidate.key !== key)
     });
+    if (entry.fileId) forget(entry.fileId);
+  }
+
+  function reuse(input: RuntimeInput, entry: UploadEntry) {
+    const rows = current.current[input.step_id] ?? [];
+    if (
+      !entry.fileId ||
+      entry.recording ||
+      !usedFileIds(current.current).has(entry.fileId) ||
+      rows.some((row) => row.fileId === entry.fileId) ||
+      (input.max_files != null && rows.filter(stays).length >= input.max_files)
+    )
+      return;
+    replace({
+      ...current.current,
+      [input.step_id]: [...rows, { ...entry, key: crypto.randomUUID() }]
+    });
+    announce(t("flow_runs_reused_file", { name: entry.name, step: input.step_order }));
+  }
+
+  function move(stepId: string, key: string, delta: number) {
+    const rows = [...(current.current[stepId] ?? [])];
+    const from = rows.findIndex((row) => row.key === key);
+    const to = from + delta;
+    if (from < 0 || !rows[to] || rows.some((row) => row.recording || row.state !== "done")) return;
+    const [item] = rows.splice(from, 1);
+    rows.splice(to, 0, item!);
+    replace({ ...current.current, [stepId]: rows });
+    announce(t("flow_runs_moved_file", { name: item!.name, position: to + 1, total: rows.length }));
   }
 
   /** Sends a failed file again, when the step still has room for it; its automatic waits start over. */
@@ -440,5 +549,15 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     claimed.current = true;
   }
 
-  return { uploads, add, remove, retry, fileOf, claim };
+  return {
+    uploads,
+    add,
+    remove,
+    retry,
+    reuse,
+    move,
+    fileOf,
+    claim,
+    isCurrent: (snapshot: UploadsByStep) => current.current === snapshot
+  };
 }

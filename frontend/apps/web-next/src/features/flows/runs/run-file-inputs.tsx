@@ -1,9 +1,10 @@
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { CircleAlert, CircleCheck, Download, RotateCw, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Download, RotateCw, X } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { saveUrl, signedFileUrl, toastDownloadError } from "@/features/files/signed-file-url";
@@ -37,6 +38,10 @@ export function inputProblemText(
 ): string {
   const label = inputLabel(input, t);
   switch (problem) {
+    case "checking":
+      return t("flow_runs_input_checking", { input: label });
+    case "refused":
+      return t("flow_runs_input_refused", { input: label });
     case "required":
       return t("flow_runs_input_required", { input: label });
     case "too_many":
@@ -76,12 +81,14 @@ async function downloadUploaded(
 
 function UploadRow({
   entry,
+  order,
   onRemove,
   onRetry,
   onSave,
   onDownload
 }: {
   entry: UploadEntry;
+  order?: { position: number; total: number; move: (delta: number) => void };
   onRemove: () => void;
   onRetry: (() => void) | null;
   onSave: (() => void) | null;
@@ -100,13 +107,20 @@ function UploadRow({
         ) : null}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-ax-text text-sm break-words">{entry.name}</span>
+        <span className="text-ax-text text-sm break-words">
+          {order && <span className="text-ax-text-secondary tabular-nums">{order.position}. </span>}
+          {entry.name}
+        </span>
         <span className="text-ax-text-secondary text-xs">
-          {entry.state === "uploading"
-            ? t("flow_runs_upload_progress", { percent, size: formatBytes(entry.size, locale) })
-            : entry.state === "done"
-              ? t("flow_runs_upload_done", { size: formatBytes(entry.size, locale) })
-              : null}
+          {entry.state === "checking"
+            ? t("flow_runs_checking_audio")
+            : entry.state === "uploading"
+              ? percent === 100
+                ? t("flow_runs_upload_processing")
+                : t("flow_runs_upload_progress", { percent, size: formatBytes(entry.size, locale) })
+              : entry.state === "done"
+                ? t("flow_runs_upload_done", { size: formatBytes(entry.size, locale) })
+                : null}
         </span>
         {entry.state === "uploading" ? (
           <ProgressBar
@@ -116,6 +130,26 @@ function UploadRow({
             max={100}
           />
         ) : null}
+        {order && (
+          <span className="flex items-center gap-1">
+            <IconButton
+              label={t("flow_runs_file_earlier", { name: entry.name, position: order.position })}
+              icon={<ArrowUp aria-hidden="true" />}
+              variant="ghost"
+              size="sm"
+              isDisabled={order.position === 1}
+              onClick={() => order.move(-1)}
+            />
+            <IconButton
+              label={t("flow_runs_file_later", { name: entry.name, position: order.position })}
+              icon={<ArrowDown aria-hidden="true" />}
+              variant="ghost"
+              size="sm"
+              isDisabled={order.position === order.total}
+              onClick={() => order.move(1)}
+            />
+          </span>
+        )}
         {entry.state === "failed" && entry.problem ? (
           <span className="text-ax-error text-xs">{entry.problem}</span>
         ) : null}
@@ -180,6 +214,9 @@ export function RunFileInput({
   entries,
   message,
   onAdd,
+  onMove,
+  reuseOptions,
+  onReuse,
   onRemove,
   onRetry,
   fileOf,
@@ -191,6 +228,9 @@ export function RunFileInput({
   entries: readonly UploadEntry[];
   message: string | null;
   onAdd: (files: File[]) => void;
+  onMove?: (key: string, delta: number) => void;
+  reuseOptions?: { source: RuntimeInput; entry: UploadEntry; position: number }[];
+  onReuse?: (entry: UploadEntry) => void;
   onRemove: (key: string) => void;
   /** Sends a failed file again. */
   onRetry?: (key: string) => void;
@@ -214,6 +254,12 @@ export function RunFileInput({
   // name) says more than the form's earlier one, which would otherwise cover it.
   const [pickRejected, setPickRejected] = useState(false);
   const counted = entries.filter(stays).length;
+  const ready = entries.filter((entry) => entry.state === "done").length;
+  const canOrder =
+    input.input_format === "audio" &&
+    entries.length > 1 &&
+    entries.length === ready &&
+    !entries.some((entry) => entry.recording);
   // A removed row takes its button with it: focus goes back to the field, not to the page.
   const rescue = useFocusRescue();
   const fieldControl = () =>
@@ -263,6 +309,31 @@ export function RunFileInput({
       <div className="flex flex-col gap-5">
         {handheld ? [recording, fileField] : [fileField, recording]}
       </div>
+      {onReuse && reuseOptions?.length ? (
+        <div>
+          <DropdownMenu
+            presentation="adaptive"
+            button={{ label: t("flow_runs_reuse_upload"), size: "sm", variant: "ghost" }}
+            items={reuseOptions.map(({ entry, source, position }) => ({
+              label: entry.name,
+              description: t("flow_runs_reuse_from", {
+                input: inputLabel(source, t),
+                step: source.step_order,
+                position
+              }),
+              onClick: () => {
+                rescue(fieldControl);
+                onReuse(entry);
+              }
+            }))}
+          />
+        </div>
+      ) : null}
+      {counted > 1 && ready < counted ? (
+        <p className="text-ax-text-secondary m-0 text-xs tabular-nums">
+          {t("flow_runs_ready_files", { ready, count: counted })}
+        </p>
+      ) : null}
       {/* Only near the limit: "1 av 1000" says nothing. As the limit counts: a failed row holds no place. */}
       {input.max_files != null && input.max_files > 1 && counted >= input.max_files * 0.8 ? (
         <p className="text-ax-text-secondary m-0 text-xs tabular-nums">
@@ -271,10 +342,19 @@ export function RunFileInput({
       ) : null}
       {entries.length > 0 ? (
         <ul aria-label={t("flow_runs_input_files_label", { input: label })} className="m-0 p-0">
-          {entries.map((entry) => (
+          {entries.map((entry, index) => (
             <UploadRow
               key={entry.key}
               entry={entry}
+              order={
+                canOrder && onMove
+                  ? {
+                      position: index + 1,
+                      total: entries.length,
+                      move: (delta) => onMove(entry.key, delta)
+                    }
+                  : undefined
+              }
               onRemove={() => {
                 rescue(fieldControl);
                 onRemove(entry.key);

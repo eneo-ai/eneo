@@ -37,18 +37,33 @@ export function StartRunSummary({
     summary.files.map(({ input }) => input),
     summary.fields.map(({ field }) => field)
   );
-  const files = summary.files.map(({ input, files: stored }) => (
+  const files = summary.files.map(({ input, files: stored, singleRecording }) => (
     <MetadataListItem key={input.step_id} label={inputLabel(input, t)}>
-      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {stored.map((file) => (
-          <li key={file.key} className="flex flex-wrap items-baseline gap-x-2">
+      {stored.length > 1 && (
+        <p className="text-ax-text-secondary m-0 mb-1 text-sm">
+          {t(
+            input.input_format !== "audio"
+              ? "flow_runs_summary_documents"
+              : singleRecording
+                ? "flow_runs_summary_parts"
+                : "flow_runs_summary_separate",
+            { count: stored.length }
+          )}
+        </p>
+      )}
+      <ol className="m-0 flex list-none flex-col gap-1 p-0">
+        {stored.map((file, index) => (
+          <li key={file.key} className="flex items-baseline gap-2">
+            {stored.length > 1 && (
+              <span className="text-ax-text-secondary text-xs tabular-nums">{index + 1}.</span>
+            )}
             <span className="min-w-0 break-words">{file.name}</span>
-            <span className="text-ax-text-secondary text-xs tabular-nums">
+            <span className="text-ax-text-secondary shrink-0 text-xs tabular-nums">
               {formatBytes(file.size, locale)}
             </span>
           </li>
         ))}
-      </ul>
+      </ol>
     </MetadataListItem>
   ));
   return (
@@ -93,6 +108,15 @@ export function StartRunSummary({
             </MetadataListItem>
           ) : null}
           {filesFirst ? null : files}
+          {summary.speakers && (
+            <MetadataListItem label={t("flow_runs_speaker_labels")}>
+              {summary.speakers.enabled
+                ? summary.speakers.max != null
+                  ? t("flow_runs_summary_speaker_limit", { count: summary.speakers.max })
+                  : t("yes")
+                : t("no")}
+            </MetadataListItem>
+          )}
         </MetadataList>
       )}
     </section>

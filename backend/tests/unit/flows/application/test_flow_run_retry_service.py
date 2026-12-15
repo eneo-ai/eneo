@@ -8,9 +8,14 @@ import pytest
 from eneo.authentication.principal_types import PrincipalType
 from eneo.flows.application.flow_run_retry_service import FlowRunRetryService
 from eneo.flows.domain.flow import FlowRunStatus, FlowStepResult, FlowStepResultStatus
+from eneo.flows.domain.flow_step_attempt_input import (
+    FlowStepAttemptInput,
+    FlowStepAttemptToolCallStart,
+)
 from eneo.flows.enums import FlowRunPurpose, FlowRunReviewCheckpointState
 from eneo.flows.flow_api_exceptions import FlowBadRequestException
 from eneo.flows.flow_run_input_envelope import TRANSCRIPT_REGENERATION_KEY
+from eneo.flows.infrastructure.flow_run_repo import FlowToolRetryAttempt
 from eneo.main.exceptions import ConflictException, UnauthorizedException
 
 
@@ -26,6 +31,7 @@ def context(monkeypatch):
         principal_user_id=user_id,
         principal_service_id=None,
         status=FlowRunStatus.FAILED,
+        error=None,
         revision=7,
         flow_version=2,
         run_label="Quarterly report",
@@ -62,6 +68,7 @@ def context(monkeypatch):
             step_id=result.step_id,
             step_order=result.step_order,
             status=result.status,
+            started_at=result.started_at,
             current_attempt_no=result.current_attempt_no,
             imported_review_established=review_flags.get(result.step_id),
         )
@@ -82,7 +89,10 @@ def context(monkeypatch):
     checkpoints.list_review_checkpoint_identities.return_value = []
     runtime_steps = [
         SimpleNamespace(
-            step_id=step.step_id, step_order=step.step_order, review_policy=None
+            step_id=step.step_id,
+            step_order=step.step_order,
+            input_source="flow_input",
+            review_policy=None,
         )
         for step in results
     ]
@@ -151,6 +161,153 @@ async def test_reuses_completed_prefix_and_preserves_creation_inputs(context):
     assert seed.provenance["reused_step_orders"] == [1, 2]
     assert context.service.audit_service.log.await_args.kwargs["required"] is True
     assert context.source.status == "failed"
+
+
+def _tool_attempt(payload, *, error_code="typed_io_tool_not_allowed", attempt_no=1):
+    return FlowToolRetryAttempt(
+        step_order=3,
+        attempt_no=attempt_no,
+        status="failed",
+        error_code=error_code,
+        input_without_call=payload,
+    )
+
+
+_REFUSAL_INPUT = FlowStepAttemptInput(
+    resolved_input={"input_source": "tool", "text": "", "source_text": ""}
+).to_payload()
+
+
+@pytest.mark.parametrize(
+    "attempts",
+    [
+        pytest.param([], id="claimed-step-missing-history"),
+        pytest.param([_tool_attempt(None)], id="untracked-or-started-call"),
+        pytest.param([_tool_attempt({"unexpected": "value"})], id="corrupt"),
+        pytest.param(
+            [
+                _tool_attempt(
+                    {**_REFUSAL_INPUT, "resolved_input": {"input_source": "flow_input"}}
+                )
+            ],
+            id="wrong-input-source",
+        ),
+        pytest.param(
+            [_tool_attempt({**_REFUSAL_INPUT, "tool_call_result": {}})],
+            id="result-without-start",
+        ),
+        pytest.param(
+            [_tool_attempt(_REFUSAL_INPUT, error_code="typed_io_tool_timeout")],
+            id="timeout-without-start",
+        ),
+        pytest.param(
+            [
+                _tool_attempt(
+                    _REFUSAL_INPUT, error_code="typed_io_tool_connection_error"
+                )
+            ],
+            id="ambiguous-connection-failure",
+        ),
+        pytest.param([_tool_attempt(_REFUSAL_INPUT, attempt_no=2)], id="gap"),
+        pytest.param(
+            [
+                _tool_attempt(None, error_code="typed_io_contract_violation"),
+                _tool_attempt(_REFUSAL_INPUT, attempt_no=2),
+            ],
+            id="earlier-call-later-refusal",
+        ),
+    ],
+)
+async def test_uncertain_tool_history_cannot_create_a_retry(context, attempts):
+    failed = context.results[2]
+    failed.started_at = datetime.now(timezone.utc)
+    context.runtime_steps[2].input_source = "tool"
+    repo = context.service.run_repo
+    repo.list_tool_retry_attempts.return_value = {failed.step_id: attempts}
+
+    with pytest.raises(ConflictException) as exc:
+        await context.service.retry_from_failed_step(**context.request)
+
+    assert exc.value.code == "flow_run_retry_prefix_unsupported"
+    assert exc.value.context == {"step_order": 3, "reason": "tool_call_possible"}
+    repo.acquire_tenant_run_creation_lock.assert_not_awaited()
+    context.service.run_service.create_run.assert_not_awaited()
+    context.service.audit_service.log.assert_not_awaited()
+
+
+async def test_failed_attempt_start_with_no_attempt_can_be_retried(context):
+    context.results[2].started_at = datetime.now(timezone.utc)
+    context.runtime_steps[2].input_source = "tool"
+    context.source.error = SimpleNamespace(
+        step_order=3, code="flow_step_attempt_start_failed"
+    )
+    context.service.run_repo.list_tool_retry_attempts.return_value = {}
+    result = await context.service.retry_from_failed_step(**context.request)
+    assert result.first_executed_step_order == 3
+
+
+@pytest.mark.parametrize("attempts", [[], [_tool_attempt(_REFUSAL_INPUT)]])
+async def test_reported_tool_timeout_blocks_missing_or_conflicting_history(
+    context, attempts
+):
+    context.runtime_steps[2].input_source = "tool"
+    context.source.error = SimpleNamespace(step_order=3, code="typed_io_tool_timeout")
+    context.service.run_repo.list_tool_retry_attempts.return_value = {
+        context.results[2].step_id: attempts
+    }
+    with pytest.raises(ConflictException) as exc:
+        await context.service.retry_from_failed_step(**context.request)
+    assert exc.value.context == {"step_order": 3, "reason": "tool_call_possible"}
+    context.service.run_service.create_run.assert_not_awaited()
+
+
+async def test_interrupted_tool_call_overrides_a_conflicting_refusal(context):
+    failed = context.results[2]
+    context.runtime_steps[2].input_source = "tool"
+    payload = FlowStepAttemptInput(
+        resolved_input={"input_source": "tool"},
+        tool_call_start=FlowStepAttemptToolCallStart(
+            mcp_server_id=uuid4(),
+            tool_id=uuid4(),
+            tool_name="lookup",
+            arguments={"case": "private value"},
+            published_input_schema_sha256="a" * 64,
+            current_input_schema_sha256="a" * 64,
+        ),
+    ).to_payload()
+    context.service.run_repo.list_tool_retry_attempts.return_value = {
+        failed.step_id: [_tool_attempt(payload)]
+    }
+
+    with pytest.raises(ConflictException) as exc:
+        await context.service.retry_from_failed_step(**context.request)
+    assert exc.value.context == {"step_order": 3, "reason": "tool_call_possible"}
+    assert "private value" not in str(exc.value)
+    context.service.run_service.create_run.assert_not_awaited()
+
+
+async def test_retry_reuses_completed_tool_and_allows_refusal_and_unstarted_tool(
+    context,
+):
+    for index in (0, 2, 3):
+        context.runtime_steps[index].input_source = "tool"
+    failed, untouched = context.results[2:]
+    failed.started_at = datetime.now(timezone.utc)
+    untouched.status = FlowStepResultStatus.FAILED
+    repo = context.service.run_repo
+    repo.list_tool_retry_attempts.return_value = {
+        failed.step_id: [_tool_attempt(_REFUSAL_INPUT)]
+    }
+    result = await context.service.retry_from_failed_step(**context.request)
+
+    repo.list_tool_retry_attempts.assert_awaited_once_with(
+        run_id=context.source.id,
+        tenant_id=context.source.tenant_id,
+        step_ids=(failed.step_id, untouched.step_id),
+    )
+    assert result.reused_step_orders == (1, 2)
+    assert result.first_executed_step_order == 3
+    context.service.run_service.create_run.assert_awaited_once()
 
 
 async def test_retry_keeps_how_each_steps_audio_was_submitted(context):

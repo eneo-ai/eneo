@@ -1,7 +1,5 @@
-"""A run that completed a tool step, failed at a later step and was retried
-from its first unfinished step, on real sessions: how the run it creates
-counts the tool step it took over, and what it says when its dispatch is
-exhausted."""
+"""Retries on real sessions, with the tool in either the completed prefix
+or the first unfinished step."""
 
 from __future__ import annotations
 
@@ -37,7 +35,11 @@ from eneo.flows.flow_run_error import (
 from eneo.flows.runtime import tasks as flow_runtime_tasks
 from eneo.flows.runtime import tool_input
 from eneo.flows.runtime.step_handlers.compose_text import ComposeTextStepHandler
-from eneo.main.exceptions import TypedIOValidationException
+from eneo.main.exceptions import (
+    ConflictException,
+    MCPToolCallTimedOut,
+    TypedIOValidationException,
+)
 from eneo.mcp_servers.application.unattended_tool_call import UnattendedToolCaller
 from eneo.mcp_servers.infrastructure.client.mcp_client import MCPToolAnswer
 from eneo.prompts.api.prompt_models import PromptCreate
@@ -57,6 +59,8 @@ class ToolCalls:
 
     arguments: list[dict[str, object]]
     fail_step_two: bool = True
+    block_destination: bool = False
+    lose_answer: bool = False
 
 
 @pytest.fixture
@@ -74,13 +78,22 @@ async def tool_calls(monkeypatch) -> AsyncIterator[ToolCalls]:
         **_: object,
     ) -> MCPToolAnswer:
         calls.arguments.append(arguments)
+        if calls.lose_answer:
+            raise MCPToolCallTimedOut("late")
         return MCPToolAnswer(("Ärende A-17 är öppet.",), 0, None, is_error=False)
 
     async def vetted(*_: object) -> None:
-        return None
+        if calls.block_destination:
+            raise TypedIOValidationException(
+                "Destination blocked before sending.",
+                code=FlowApiErrorCode.TYPED_IO_TOOL_DESTINATION_BLOCKED.value,
+            )
 
     async def execute(self: ComposeTextStepHandler, **kwargs: Any):
         if kwargs["step"].step_order == 2 and calls.fail_step_two:
+            if kwargs["step"].input_source == "tool":
+                # Resolve and record the call before simulating an output failure.
+                await compose(self, **kwargs)
             raise TypedIOValidationException(
                 "Step 2: failed for the test.",
                 code=FlowApiErrorCode.TYPED_IO_CONTRACT_VIOLATION.value,
@@ -125,13 +138,15 @@ async def _execute(run: FlowRun, admin_user) -> dict[str, object]:
         await flow_runtime_tasks.execution_heartbeats().stop()
 
 
-async def _publish_and_fail_after_the_tool_step(
-    db_container, admin_user, flow: ToolFlow, *, level: int | None = None
+async def _publish_and_fail_at_step_two(
+    db_container,
+    admin_user,
+    flow: ToolFlow,
+    *,
+    level: int | None = None,
+    tool_at_step_two: bool = False,
 ) -> FlowRun:
-    """Publish the flow as a tool step and a step that reads it, with the
-    tool's server activated in the flow's space (classifications on and the
-    server at ``level`` when one is given), and run it: the tool step
-    completes and step 2 fails."""
+    """Activate the server in the space and run the two published steps."""
     if level is not None:
         await _classify_the_server(db_container, flow, level)
     async with db_container() as container:
@@ -144,16 +159,14 @@ async def _publish_and_fail_after_the_tool_step(
             assistant_id=second.id,
             update=AssistantUpdateCommand(prompt=PromptCreate(text="Läs svaret.")),
         )
+        tool = {"input_source": "tool", "input_config": {"tool": flow.tool_config}}
+        first_input = {"input_source": "flow_input"} if tool_at_step_two else tool
+        second_input = tool if tool_at_step_two else {"input_source": "previous_step"}
         await service.update_flow(
             flow_id=flow.flow_id,
             steps=[
-                _composing_step(
-                    flow.assistant_id,
-                    1,
-                    input_source="tool",
-                    input_config={"tool": flow.tool_config},
-                ),
-                _composing_step(second.id, 2, input_source="previous_step"),
+                _composing_step(flow.assistant_id, 1, **first_input),
+                _composing_step(second.id, 2, **second_input),
             ],
         )
         if level is None:
@@ -226,6 +239,44 @@ async def _exhaust_dispatch(db_container, run: FlowRun) -> FlowRunError:
     return ended.error
 
 
+@pytest.mark.parametrize("lose_answer", [False, True], ids=["answered", "timeout"])
+async def test_retry_cannot_repeat_the_failed_steps_tool_call(
+    db_container,
+    admin_user,
+    tool_flow: ToolFlow,  # noqa: F811
+    tool_calls: ToolCalls,
+    lose_answer: bool,
+) -> None:
+    tool_calls.lose_answer = lose_answer
+    source = await _publish_and_fail_at_step_two(
+        db_container, admin_user, tool_flow, tool_at_step_two=True
+    )
+    with pytest.raises(ConflictException) as exc:
+        await _retry(db_container, source)
+    assert exc.value.code == "flow_run_retry_prefix_unsupported"
+    assert exc.value.context == {"step_order": 2, "reason": "tool_call_possible"}
+    assert tool_calls.arguments == [{"case_id": "A-17"}]
+
+
+async def test_retry_can_call_the_tool_after_a_pre_send_refusal(
+    db_container,
+    admin_user,
+    tool_flow: ToolFlow,  # noqa: F811
+    tool_calls: ToolCalls,
+) -> None:
+    tool_calls.block_destination = True
+    source = await _publish_and_fail_at_step_two(
+        db_container, admin_user, tool_flow, tool_at_step_two=True
+    )
+    assert tool_calls.arguments == []
+    tool_calls.block_destination = False
+    tool_calls.fail_step_two = False
+    child = await _retry(db_container, source)
+    result = await _execute(child, admin_user)
+    assert result["status"] == "completed"
+    assert tool_calls.arguments == [{"case_id": "A-17"}]
+
+
 async def test_a_retried_runs_dispatch_failure_is_not_retryable_after_its_tool_step(
     db_container,
     admin_user,
@@ -237,9 +288,7 @@ async def test_a_retried_runs_dispatch_failure_is_not_retryable_after_its_tool_s
     # read's evidence, so the error said a new run would repeat nothing), or
     # that count every tool step of the definition (a run of the same flow
     # that has completed none stays retryable).
-    source = await _publish_and_fail_after_the_tool_step(
-        db_container, admin_user, tool_flow
-    )
+    source = await _publish_and_fail_at_step_two(db_container, admin_user, tool_flow)
     child = await _retry(db_container, source)
     async with db_container() as container:
         fresh = (
@@ -276,7 +325,7 @@ async def test_a_retried_run_counts_its_tool_step_at_the_recorded_level_without_
     # with the attempt number it had in the source run, or where the run
     # counts the server at its level now (raised to 3 after the source run)
     # or reads the tool again.
-    source = await _publish_and_fail_after_the_tool_step(
+    source = await _publish_and_fail_at_step_two(
         db_container, admin_user, tool_flow, level=level
     )
     if level is not None:

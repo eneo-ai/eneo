@@ -99,10 +99,9 @@ describe("inputProblem", () => {
     expect(inputProblem(input, [done("a"), { ...done("b"), state: "failed" }])).toBe("failed");
   });
 
-  it("does not hold the run back for a file the form refused before sending it", () => {
-    // The row says why (the wrong type, too large, one too many); the good file goes.
+  it("requires an explicit removal before continuing with a partial selection", () => {
     const refused = { ...done("b"), state: "failed" as const, refused: true };
-    expect(inputProblem(input, [done("a"), refused])).toBeNull();
+    expect(inputProblem(input, [done("a"), refused])).toBe("refused");
   });
 
   it("asks for a required file and keeps to the step's count", () => {

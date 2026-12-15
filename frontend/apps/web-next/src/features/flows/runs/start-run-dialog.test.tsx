@@ -42,6 +42,10 @@ vi.mock("@eneo/eneo-js/flows/runtime-upload-policy", async (importOriginal) => {
   };
 });
 
+import { measureAudioSeconds } from "./audio-length";
+
+vi.mock("./audio-length", () => ({ measureAudioSeconds: vi.fn(async () => null) }));
+
 import { StartRunDialog } from "./start-run-dialog";
 
 const CONTRACT = "GET /api/v1/flows/{id}/run-contract/";
@@ -72,13 +76,13 @@ class FakeUpload {
   }
   abort() {}
   send(body: FormData) {
-    FakeUpload.sent.push({ url: this.url, body });
+    const sequence = FakeUpload.sent.push({ url: this.url, body });
     if (FakeUpload.hold) return;
     queueMicrotask(() => {
       this.status = 201;
       const file = body.get("upload_file") as File;
       this.responseText = JSON.stringify({
-        id: `file-${FakeUpload.sent.length}`,
+        id: `file-${sequence}`,
         name: file.name,
         mimetype: file.type,
         size: file.size
@@ -226,6 +230,93 @@ describe("StartRunDialog", () => {
       expect(within(dialog).getByText(/^WAV · högst/)).toBeTruthy();
     }
   );
+
+  it("keeps a shared upload until its last field is cleared", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput(),
+          makeInput({ step_id: "step-2", step_order: 2, label: "Bilagor" })
+        ]
+      })
+    );
+    const deleteFile = vi.fn(() => ({ body: null }));
+    api.routes["DELETE /api/v1/flows/{id}/runtime-files/{file_id}/"] = deleteFile;
+    pickFile(dialog, new File(["a"], "brev.pdf", { type: "application/pdf" }));
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: messages.flow_runs_reuse_upload })
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /brev.pdf/ }));
+    const remove = () => within(dialog).getAllByRole("button", { name: "Ta bort brev.pdf" });
+    await waitFor(() => expect(remove()).toHaveLength(2));
+    fireEvent.click(remove()[0]!);
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect(FakeUpload.sent).toHaveLength(1);
+    fireEvent.click(remove()[0]!);
+    await waitFor(() => expect(deleteFile).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps an unchecked audio file in the form and ignores its result after removal", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({
+            input_format: "audio",
+            accepted_mimetypes: ["audio/wav"],
+            max_duration_seconds: 60
+          })
+        ]
+      })
+    );
+    const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
+    pickFile(dialog, wav("one.wav"));
+    await within(dialog).findByText(/Uppladdad/);
+    let finish!: (seconds: number) => void;
+    vi.mocked(measureAudioSeconds).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    pickFile(dialog, wav("two.wav"));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(within(dialog).getByText(messages.flow_runs_checking_audio)).toBeTruthy();
+    expect(within(dialog).queryByText(messages.flow_runs_summary_title)).toBeNull();
+    fireEvent.click(button(dialog, "Ta bort two.wav"));
+    await act(async () => finish(30));
+    expect(FakeUpload.sent).toHaveLength(1);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await within(dialog).findByText(messages.flow_runs_summary_title);
+  });
+
+  it("preserves the original recording when a replacement exceeds the time limit", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({
+            input_format: "audio",
+            accepted_mimetypes: ["audio/wav"],
+            max_duration_seconds: 60,
+            max_files: 1
+          })
+        ]
+      })
+    );
+    pickFile(dialog, new File(["a"], "one.wav", { type: "audio/wav" }));
+    await within(dialog).findByText(/Uppladdad/);
+    vi.mocked(measureAudioSeconds).mockResolvedValueOnce(65);
+    pickFile(dialog, new File(["b"], "two.wav", { type: "audio/wav" }));
+    await within(dialog).findByText(/Dela upp ljudet/);
+    expect(FakeUpload.sent).toHaveLength(1);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(within(dialog).queryByText(messages.flow_runs_summary_title)).toBeNull();
+    fireEvent.click(button(dialog, "Ta bort two.wav"));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await within(dialog).findByText(messages.flow_runs_summary_title);
+    const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText("one.wav")).toBeTruthy();
+    expect(within(summary).queryByText("two.wav")).toBeNull();
+  });
 
   it("uploads the files, sums up what is sent and starts the run pinned to the published version", async () => {
     const run = makeRunSummary({ id: "run-9", status: "queued" });

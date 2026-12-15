@@ -5,7 +5,6 @@ import {
   inputsComeFirst,
   reusedInput,
   RUN_LABEL_MAX_LENGTH,
-  screenAudioFiles,
   startSummary,
   summaryIsEmpty,
   takesReusableInput,
@@ -47,32 +46,6 @@ describe("withRunLabel", () => {
     expect(withRunLabel({ expected_flow_version: 4 }, "   ")).toEqual({
       expected_flow_version: 4
     });
-  });
-});
-
-describe("screenAudioFiles", () => {
-  const audio = { input_format: "audio" as const, max_duration_seconds: 3600 };
-  const files = ["kort.mp3", "lang.mp3", "okand.mp3"].map(
-    (name) => new File(["x"], name, { type: "audio/mpeg" })
-  );
-  const lengths: Record<string, number | null> = {
-    "kort.mp3": 3600.9,
-    "lang.mp3": 3601,
-    "okand.mp3": null
-  };
-  const measure = (file: File) => Promise.resolve(lengths[file.name] ?? null);
-
-  it("refuses only audio the browser measured as too long", async () => {
-    const { accepted, refused } = await screenAudioFiles(audio, files, measure);
-    expect(accepted.map((file) => file.name)).toEqual(["kort.mp3", "okand.mp3"]);
-    expect(refused).toEqual([{ name: "lang.mp3", seconds: 3601, maxSeconds: 3600 }]);
-  });
-
-  it("passes other inputs and inputs without a limit straight through", async () => {
-    const document = { input_format: "document" as const, max_duration_seconds: null };
-    expect((await screenAudioFiles(document, files, measure)).accepted).toHaveLength(3);
-    const unlimited = { input_format: "audio" as const, max_duration_seconds: null };
-    expect((await screenAudioFiles(unlimited, files, measure)).refused).toEqual([]);
   });
 });
 
@@ -132,6 +105,11 @@ describe("takesReusableInput", () => {
 });
 
 describe("startSummary", () => {
+  const audioChoices = {
+    singleRecording: new Set<string>(),
+    speakerLabels: null,
+    maxSpeakers: null
+  };
   const contract = makeContract({
     form_fields: [
       { name: "arende", label: "Ärende", type: "text", required: true, order: 1 },
@@ -146,6 +124,7 @@ describe("startSummary", () => {
 
   it("lists the name, the fields given a value and each step's stored files in order", () => {
     const summary = startSummary(contract, {
+      ...audioChoices,
       runLabel: "  Ärende 12 ",
       values: { arende: " Bygglov ", taggar: [" a ", "", "b"], prio: "" },
       freeText: "ignored",
@@ -176,7 +155,11 @@ describe("startSummary", () => {
   it("carries the free text of a form that takes one, and is empty when nothing is filled in", () => {
     const free = makeContract();
     const choices = { runLabel: " ", values: {}, uploads: {} };
-    expect(startSummary(free, { ...choices, freeText: " Hej\nhej " }).freeText).toBe("Hej\nhej");
-    expect(summaryIsEmpty(startSummary(free, { ...choices, freeText: "  " }))).toBe(true);
+    expect(
+      startSummary(free, { ...audioChoices, ...choices, freeText: " Hej\nhej " }).freeText
+    ).toBe("Hej\nhej");
+    expect(
+      summaryIsEmpty(startSummary(free, { ...audioChoices, ...choices, freeText: "  " }))
+    ).toBe(true);
   });
 });

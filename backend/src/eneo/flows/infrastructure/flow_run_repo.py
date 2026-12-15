@@ -584,8 +584,18 @@ class FlowStepResultIdentity:
     step_id: UUID
     step_order: int
     status: FlowStepResultStatus
+    started_at: datetime | None
     current_attempt_no: int | None
     imported_review_established: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class FlowToolRetryAttempt:
+    step_order: int
+    attempt_no: int
+    status: str
+    error_code: str | None
+    input_without_call: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -2101,6 +2111,7 @@ class FlowRunRepository:
                     FlowStepResults.step_id,
                     FlowStepResults.step_order,
                     FlowStepResults.status,
+                    FlowStepResults.started_at,
                     FlowStepResults.current_attempt_no,
                     FlowStepAttempts.provenance_json["kind"].astext.label(
                         "import_kind"
@@ -2132,6 +2143,7 @@ class FlowRunRepository:
                 step_id=row.step_id,
                 step_order=row.step_order,
                 status=FlowStepResultStatus(row.status),
+                started_at=row.started_at,
                 current_attempt_no=row.current_attempt_no,
                 imported_review_established=(
                     row.review_established is True
@@ -2141,6 +2153,46 @@ class FlowRunRepository:
             )
             for row in rows
         ]
+
+    async def list_tool_retry_attempts(
+        self, *, run_id: UUID, tenant_id: UUID, step_ids: Sequence[UUID]
+    ) -> dict[UUID, list[FlowToolRetryAttempt]]:
+        """Check all attempts, even if a failed step's current pointer never advanced.
+
+        A stored call start rules out retry. Leave its arguments in the database
+        and return no usable pre-call evidence for that attempt.
+        """
+        payload = FlowStepAttempts.input_payload_json
+        rows = await self.session.execute(
+            sa.select(
+                FlowStepAttempts.step_id,
+                FlowStepAttempts.step_order,
+                FlowStepAttempts.attempt_no,
+                FlowStepAttempts.status,
+                FlowStepAttempts.error_code,
+                sa.case((payload["tool_call_start"].is_(None), payload)).label(
+                    "input_without_call"
+                ),
+            )
+            .where(
+                FlowStepAttempts.flow_run_id == run_id,
+                FlowStepAttempts.tenant_id == tenant_id,
+                FlowStepAttempts.step_id.in_(step_ids),
+            )
+            .order_by(FlowStepAttempts.step_id, FlowStepAttempts.attempt_no)
+        )
+        attempts: dict[UUID, list[FlowToolRetryAttempt]] = {}
+        for row in rows:
+            attempts.setdefault(row.step_id, []).append(
+                FlowToolRetryAttempt(
+                    step_order=row.step_order,
+                    attempt_no=row.attempt_no,
+                    status=row.status,
+                    error_code=row.error_code,
+                    input_without_call=row.input_without_call,
+                )
+            )
+        return attempts
 
     async def measure_prefix_results(
         self, *, run_id: UUID, tenant_id: UUID, step_orders: Sequence[int]

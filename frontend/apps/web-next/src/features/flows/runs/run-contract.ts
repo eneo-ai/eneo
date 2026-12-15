@@ -19,7 +19,8 @@ export type FormValues = Record<string, FieldValue>;
 export type FieldProblem = "required" | "number" | "date" | "option";
 
 /** What keeps a step's files from being accepted. */
-export type InputProblem = "required" | "too_many" | "uploading" | "failed";
+export type InputProblem =
+  "checking" | "refused" | "required" | "too_many" | "uploading" | "failed";
 
 /** One picked file of a step, from the moment it is picked until the run starts. */
 export type UploadEntry = {
@@ -27,7 +28,7 @@ export type UploadEntry = {
   name: string;
   size: number;
   mimetype: string;
-  state: "uploading" | "done" | "failed";
+  state: "checking" | "uploading" | "done" | "failed";
   /** The stored file, once the upload finished. */
   fileId?: string;
   /** Share of the bytes sent, 0 to 1, while uploading. */
@@ -38,7 +39,7 @@ export type UploadEntry = {
   retryable?: boolean;
   /**
    * Never sent: the form refused the file before uploading it (its type, its size, one too
-   * many). The row says why; it does not keep the run from starting with the files it has.
+   * many). The person must resolve the refusal before reviewing the run.
    */
   refused?: boolean;
   /**
@@ -230,8 +231,10 @@ export function inputProblem(
   uploads: readonly UploadEntry[] | undefined
 ): InputProblem | null {
   const entries = uploads ?? [];
+  if (entries.some((entry) => entry.state === "checking")) return "checking";
   if (entries.some((entry) => entry.state === "uploading")) return "uploading";
   if (entries.some((entry) => entry.state === "failed" && !entry.refused)) return "failed";
+  if (entries.some((entry) => entry.refused)) return "refused";
   const count = doneFiles(entries).length;
   if (input.max_files != null && count > input.max_files) return "too_many";
   if (input.required && count === 0) return "required";

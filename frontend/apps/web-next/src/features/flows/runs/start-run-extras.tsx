@@ -3,25 +3,17 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { History } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { toastApiError } from "@/lib/api/toast";
-import { measureAudioSeconds } from "./audio-length";
-import { formatSeconds } from "./run-format";
 import { refusalText } from "./run-messages";
 import {
   fitRunLabel,
   RUN_LABEL_MAX_LENGTH,
   reusedInput,
-  screenAudioFiles,
   takesReusableInput
 } from "./start-run-checks";
-import {
-  getRunDetail,
-  lastOwnRunQueryOptions,
-  type RunContract,
-  type RuntimeInput
-} from "./runs-api";
+import { getRunDetail, lastOwnRunQueryOptions, type RunContract } from "./runs-api";
 
 /**
  * The run's own name: optional, one line, the run page's title. Text past
@@ -59,49 +51,6 @@ export function RunLabelField({
       width="100%"
     />
   );
-}
-
-/**
- * Checks picked audio against the length one file of its input can hold
- * (`max_duration_seconds`, from the tenant's transcription limits) before
- * uploading, so a file that could never be transcribed is refused at once
- * instead of failing the run. `onRefused` gets the sentence for the input;
- * `then` gets the files to upload. Other inputs pass straight through.
- */
-export function useAudioLengthCheck(onRefused: (stepId: string, message: string) => void) {
-  const t = useTranslations();
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  return (input: RuntimeInput, files: readonly File[], then: (accepted: File[]) => void) => {
-    if (input.input_format !== "audio" || input.max_duration_seconds == null) {
-      then([...files]);
-      return;
-    }
-    void screenAudioFiles(input, files, measureAudioSeconds).then(({ accepted, refused }) => {
-      // The form closed while the files were read: nothing to upload them for.
-      if (!mounted.current) return;
-      if (refused.length > 0) {
-        onRefused(
-          input.step_id,
-          refused
-            .map((file) =>
-              t("flow_run_extras_audio_too_long", {
-                name: file.name,
-                length: formatSeconds(file.seconds, t),
-                max: formatSeconds(file.maxSeconds, t)
-              })
-            )
-            .join(" ")
-        );
-      }
-      if (accepted.length > 0) then(accepted);
-    });
-  };
 }
 
 /**
