@@ -32,6 +32,8 @@ import { TranscriptLines, type SpeakerListen } from "./transcript-lines";
 export type TranscriptDraftHandle = {
   /** Sends what waits; true once every correction is saved. */
   flush: () => Promise<boolean>;
+  /** The corrections shown with this handle are still current and saved. */
+  isSaved: () => boolean;
 };
 
 /** The id of the draft's retry button, which a held approval moves focus to. */
@@ -238,7 +240,18 @@ export function ReviewDraftLines({
     });
   }, [draft, announce, t]);
 
-  useImperativeHandle(draftRef, () => ({ flush: () => draft.flush() }), [draft]);
+  // Saving changes the revision, but only a new set of corrections replaces the handle.
+  useImperativeHandle(
+    draftRef,
+    () => ({
+      flush: () => draft.flush(),
+      isSaved: () => {
+        const latest = draft.getSnapshot();
+        return latest.status === "saved" && latest.set === state.set;
+      }
+    }),
+    [draft, state.set]
+  );
   useBeforeUnloadWarning(state.status !== "saved");
 
   const [editorUnsaved, setEditorUnsaved] = useState(false);

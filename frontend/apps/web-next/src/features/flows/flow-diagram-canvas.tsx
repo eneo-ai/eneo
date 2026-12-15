@@ -2,6 +2,7 @@ import {
   Background,
   BackgroundVariant,
   ReactFlow,
+  getViewportForBounds,
   MarkerType,
   Handle,
   Position,
@@ -22,7 +23,12 @@ import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslations } from "use-intl";
 import type { FlowDiagram } from "./flow-diagram";
-import type { diagramTrace, diagramLayout } from "./flow-diagram-layout";
+import {
+  diagramBounds,
+  diagramFocus,
+  type diagramTrace,
+  type diagramLayout
+} from "./flow-diagram-layout";
 
 type Geometry = ReturnType<typeof diagramLayout>;
 type Playback = ReturnType<typeof diagramTrace>;
@@ -36,6 +42,10 @@ type Box = Node<
     detailed: boolean;
     vertical: boolean;
     links?: SketchLinks;
+    overview: boolean;
+    stacked: boolean;
+    row: boolean;
+    via?: string;
   },
   "box"
 >;
@@ -49,22 +59,56 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
   const input = details?.compactInput ?? details?.input ?? data.links?.from;
   const output = details?.output ?? data.links?.to;
   const title = name || (data.links ? lines[1] : details?.operation) || lines[0];
-  const expanded = active || detailed;
-  const operation = expanded && title !== details?.operation ? details?.operation : undefined;
+  // A connection label describes the neighbour, never the selected step.
+  const via = active ? undefined : data.via;
+  const rowDetail = via ?? (detailed && !data.stacked ? details?.operation : undefined);
+  const expanded = detailed || (active && !data.overview && !data.stacked);
+  const operation =
+    expanded && !data.overview && title !== details?.operation ? details?.operation : undefined;
   return (
-    <div className="flow-map-box" data-kind={kind} data-active={active}>
+    <div
+      className="flow-map-box"
+      data-kind={kind}
+      data-active={active}
+      data-row={data.row || undefined}
+      data-stacked={data.stacked || undefined}
+      data-overview={data.overview || undefined}
+    >
       <Handle
         type="target"
         position={vertical ? Position.Top : Position.Left}
         isConnectable={false}
       />
-      {kind === "step" ? (
+      {data.row ? (
         <>
-          <div className="flex min-w-0 items-center gap-3">
+          {kind === "step" ? (
+            <span className="flow-map-number">{item.order}</span>
+          ) : kind === "source" ? (
+            <Inbox aria-hidden />
+          ) : (
+            <PackageCheck aria-hidden />
+          )}
+          <div className="min-w-0">
+            <strong className={rowDetail ? "block truncate" : "line-clamp-2 wrap-anywhere"}>
+              {kind === "step" ? title : lines[0]}
+            </strong>
+            {rowDetail && (
+              <span className="text-ax-text-secondary block truncate text-sm">{rowDetail}</span>
+            )}
+          </div>
+          {details?.review && <UserRoundCheck aria-hidden />}
+        </>
+      ) : kind === "step" ? (
+        <>
+          <div
+            className={
+              data.overview ? "flex flex-col items-center gap-2" : "flex min-w-0 items-center gap-3"
+            }
+          >
             <span className="flow-map-number">{item.order}</span>
             {operation ? (
               <div className="min-w-0">
-                <strong className="block truncate">{title}</strong>
+                <strong className="line-clamp-2 wrap-anywhere">{title}</strong>
                 <span className="text-ax-text-secondary block truncate text-sm">{operation}</span>
               </div>
             ) : (
@@ -72,13 +116,24 @@ const StepBox = memo(function StepBox({ data }: NodeProps<Box>) {
                 {title}
               </strong>
             )}
-            {details?.review && (
-              <span className="text-ax-text-secondary shrink-0" title={details.review}>
+            {details?.review && (!data.links || data.overview) && (
+              <span
+                className={
+                  data.overview ? "absolute top-3 right-2" : "text-ax-text-secondary shrink-0"
+                }
+                title={details.review}
+              >
                 <UserRoundCheck aria-hidden />
                 <span className="sr-only">{details.review}</span>
               </span>
             )}
           </div>
+          {data.links && !data.overview && details?.review && (
+            <div className="text-ax-text-secondary flex items-center gap-1.5 text-sm">
+              <UserRoundCheck aria-hidden />
+              {details.review}
+            </div>
+          )}
           {expanded && (input || output) && (
             <dl className="flow-map-format">
               {input && (
@@ -117,17 +172,29 @@ function Connection({ data, markerEnd }: EdgeProps<Line>) {
   if (!data) return null;
   const { line, active } = data;
   return (
-    <BaseEdge
-      path={line.path}
-      label={line.label}
-      labelX={line.labelX}
-      labelY={line.labelY}
-      labelStyle={{ fill: "var(--color-text-primary)", fontSize: 14 }}
-      labelBgStyle={{ fill: "var(--color-background-surface)" }}
-      markerEnd={markerEnd}
-      interactionWidth={0}
-      className={active ? "flow-map-current" : undefined}
-    />
+    <>
+      {active && (
+        <path
+          aria-hidden="true"
+          d={line.path}
+          fill="none"
+          stroke="var(--color-background-muted)"
+          strokeWidth={9}
+          pointerEvents="none"
+        />
+      )}
+      <BaseEdge
+        path={line.path}
+        label={line.label}
+        labelX={line.labelX}
+        labelY={line.labelY}
+        labelStyle={{ fill: "var(--color-text-primary)", fontSize: 14 }}
+        labelBgStyle={{ fill: "var(--color-background-surface)" }}
+        markerEnd={markerEnd}
+        interactionWidth={0}
+        className={active ? "flow-map-current" : undefined}
+      />
+    </>
   );
 }
 
@@ -172,13 +239,51 @@ export function useDiagramFit() {
   return useMediaQuery("(width >= 144rem)") ? largeFit : standardFit;
 }
 type DiagramFit = typeof standardFit | typeof largeFit;
-// Undefined is the overview. A step or playback frames specific nodes.
+// Undefined is the overview. A step adapts to available space; playback stays fixed.
 export type DiagramFrame = "manual" | Playback["nodes"];
+
+export function frameDiagram(
+  camera: DiagramCamera,
+  geometry: Geometry,
+  nodes: Playback["nodes"],
+  fit: DiagramFit,
+  width: number,
+  height: number,
+  duration = 0
+) {
+  if (!width || !height || nodes?.length === 1) {
+    void camera.fitView({ ...fit, nodes, duration, interpolate: "linear" });
+    return;
+  }
+  const viewport = getViewportForBounds(
+    diagramBounds(geometry, nodes),
+    width,
+    height,
+    0.01,
+    fit.maxZoom,
+    fit.padding
+  );
+  void camera.setViewport(viewport, { duration, interpolate: "linear" });
+}
 
 // The dialog can resize after an orientation change. Use the measured canvas,
 // without subscribing to each frame of panning. A manual view keeps the same
 // world point in the centre and the same zoom when the window changes size.
-function RefitOnResize({ fit, frameRef }: { fit: DiagramFit; frameRef: RefObject<DiagramFrame> }) {
+function RefitOnResize({
+  fit,
+  frameRef,
+  geometry,
+  compact,
+  start,
+  stacked
+}: {
+  stacked: boolean;
+  start?: string;
+  fit: DiagramFit;
+  frameRef: RefObject<DiagramFrame>;
+  geometry: Geometry;
+  compact: boolean;
+}) {
   const handheld = useMediaQuery(HANDHELD_QUERY);
   const width = useViewportStore((state) => state.width);
   const height = useViewportStore((state) => state.height);
@@ -186,31 +291,45 @@ function RefitOnResize({ fit, frameRef }: { fit: DiagramFit; frameRef: RefObject
     width: number;
     height: number;
     windowHeight: number;
+    geometry: Geometry;
     fit: DiagramFit;
   } | null>(null);
   const camera = useReactFlow<Box, Line>();
   const resize = useEffectEvent((dx: number, dy: number) => {
     // Mobile browser controls can change height without a rotation.
-    if (handheld && !dx) return;
-    if (frameRef.current === "manual") {
+    if (handheld && !dx && dy && !stacked && frameRef.current === "manual") return;
+    const frame = frameRef.current;
+    if (frame === "manual") {
       if (!dx && !dy) return;
       const { x, y, zoom } = camera.getViewport();
       void camera.setViewport({ x: x + dx / 2, y: y + dy / 2, zoom });
     } else {
-      void camera.fitView({ ...fit, nodes: frameRef.current });
+      const nodes = compact ? frame : diagramFocus(frame, geometry, width, height);
+      frameDiagram(camera, geometry, nodes, fit, width, height);
     }
   });
   useEffect(() => {
     if (!width || !height) return;
     const before = previous.current;
     const windowHeight = window.innerHeight;
-    previous.current = { width, height, windowHeight, fit };
-    if (!before) return;
-    // The inspector changes height as steps are selected. Do not override that
-    // selection. A media query can settle one render after the measurement.
-    if (width !== before.width || windowHeight !== before.windowHeight || fit !== before.fit)
+    previous.current = { width, height, windowHeight, geometry, fit };
+    // Detailed rows can move the cards without resizing a tall canvas.
+    const step = frameRef.current?.length === 1;
+    if (!before) {
+      if (!start) frameRef.current = undefined;
+      if (!start || (step && !compact)) resize(width, height);
+      return;
+    }
+    if (
+      geometry !== before.geometry ||
+      width !== before.width ||
+      windowHeight !== before.windowHeight ||
+      fit !== before.fit ||
+      ((stacked || frameRef.current === undefined || (step && !compact)) &&
+        height !== before.height)
+    )
       resize(width - before.width, height - before.height);
-  }, [width, height, fit]);
+  }, [width, height, geometry, fit, compact, frameRef, start, stacked]);
   return null;
 }
 
@@ -225,8 +344,11 @@ const currentMarker = { ...marker, color: "var(--color-text-accent)" };
 
 export function DiagramCanvas({
   diagram,
+  stacked,
+  overview,
   geometry,
   names,
+  labels,
   selected,
   detailed,
   trace,
@@ -237,11 +359,15 @@ export function DiagramCanvas({
   show,
   clear,
   wide,
+  compact,
   fit,
   start
 }: {
   diagram: FlowDiagram;
+  stacked: boolean;
+  overview: boolean;
   geometry: Geometry;
+  labels: ReadonlyMap<string, string>;
   names?: Map<string, string>;
   selected: string | null;
   detailed: boolean;
@@ -253,6 +379,7 @@ export function DiagramCanvas({
   show: (id: string) => void;
   clear: () => void;
   wide: boolean;
+  compact: boolean;
   fit: DiagramFit;
   start?: string;
 }) {
@@ -293,11 +420,18 @@ export function DiagramCanvas({
       geometry.nodes.map((box) => ({
         id: box.id,
         type: "box",
+        ariaLabel: labels.get(box.id),
         position: { x: box.x, y: box.y },
         width: box.width,
         height: box.height,
         data: {
           item: byId.get(box.id)!,
+          overview,
+          stacked,
+          row: box.row,
+          via: stacked
+            ? geometry.edges.find((e) => e.source === box.id || e.target === box.id)?.label
+            : undefined,
           name: names?.get(box.id),
           links: links?.get(box.id),
           active: false,
@@ -305,14 +439,14 @@ export function DiagramCanvas({
           vertical: geometry.direction === "TB"
         }
       })),
-    [geometry, byId, names, links, detailed]
+    [geometry, byId, names, labels, links, detailed, stacked, overview]
   );
   const lines = useMemo<Line[]>(
     () =>
       geometry.edges.map((line) => {
         const label = t("flows_diagram_connection", {
-          source: byId.get(line.source)!.lines[0]!,
-          target: byId.get(line.target)!.lines[0]!
+          source: labels.get(line.source)!,
+          target: labels.get(line.target)!
         });
         return {
           id: line.id,
@@ -321,10 +455,10 @@ export function DiagramCanvas({
           target: line.target,
           ariaLabel: line.label ? label + " · " + line.label : label,
           markerEnd: marker,
-          data: { line, active: false }
+          data: { line: stacked ? { ...line, label: undefined } : line, active: false }
         };
       }),
-    [geometry, byId, t]
+    [geometry, labels, t, stacked]
   );
   // React Flow can reuse unchanged nodes and connections by reference.
   const nodes = useMemo(
@@ -341,23 +475,49 @@ export function DiagramCanvas({
       selected
         ? lines.map((edge) =>
             edge.source === selected || edge.target === selected
-              ? { ...edge, markerEnd: currentMarker, data: { ...edge.data!, active: true } }
+              ? {
+                  ...edge,
+                  zIndex: 1,
+                  markerEnd: currentMarker,
+                  data: { ...edge.data!, active: true }
+                }
               : edge
           )
         : lines,
     [lines, selected]
   );
   // Selection uses the camera. Do not overwrite its pending fit on re-render.
+  const canvas = useRef<HTMLDivElement>(null);
+  const [panning, setPanning] = useState(false);
+  const scroll = stacked && !panning;
   const [initialFit] = useState(() => ({ ...fit, nodes: start ? [{ id: start }] : undefined }));
   return (
     <ReactFlow<Box, Line>
+      ref={canvas}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
-      fitView
+      fitView={!!initialFit.nodes}
       fitViewOptions={initialFit}
-      zoomOnDoubleClick={!reduced}
+      className={scroll ? "flow-map-scroll" : undefined}
+      zoomOnDoubleClick={!reduced && !scroll}
+      zoomOnPinch={!scroll}
+      zoomOnScroll={!scroll}
+      preventScrolling={!scroll}
+      panOnDrag={!scroll}
+      onMoveEnd={() => {
+        if (!stacked) return;
+        const manual = frameRef.current === "manual";
+        setPanning(manual);
+        // Keep a touch selection below a tall list of sources in sight.
+        // Leave keyboard focus and the user's own pan position alone.
+        if (!manual && !document.activeElement?.matches(":focus-visible")) {
+          canvas.current
+            ?.querySelector('[data-active="true"]')
+            ?.scrollIntoView({ block: "nearest" });
+        }
+      }}
       minZoom={0.01}
       maxZoom={2}
       nodesDraggable={false}
@@ -367,7 +527,7 @@ export function DiagramCanvas({
       edgesFocusable={false}
       deleteKeyCode={null}
       onInit={(instance) => {
-        frameRef.current = initialFit.nodes;
+        if (compact || frameRef.current?.length !== 1) frameRef.current = initialFit.nodes;
         cameraRef.current = instance;
       }}
       onMove={(event) => {
@@ -377,7 +537,14 @@ export function DiagramCanvas({
       onPaneClick={clear}
       aria-label={diagram.title}
     >
-      <RefitOnResize fit={fit} frameRef={frameRef} />
+      <RefitOnResize
+        stacked={stacked}
+        start={initialFit.nodes?.[0]?.id}
+        fit={fit}
+        frameRef={frameRef}
+        geometry={geometry}
+        compact={compact}
+      />
       {trace && <Trace trace={trace} setPlaying={setPlaying} />}
       <Background
         variant={BackgroundVariant.Dots}

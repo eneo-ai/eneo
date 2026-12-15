@@ -14,6 +14,7 @@ import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { makeAssistant, makeKindOption, makeKindPlace } from "./editor/testing/fixtures";
 import { flowPermissions, makeFlow, makeStep } from "./flow-fixtures";
 import { flowKeys, type FlowPublic } from "./flows-api";
+import { makeContract } from "./runs/run-fixtures";
 import { flowSuggestionKeys } from "./flow-suggestions";
 import messages from "@/lib/i18n/messages/sv.json";
 import { FlowPage } from "./flow-page";
@@ -67,9 +68,7 @@ const state = vi.hoisted(() => ({
     insertToken: (token: { value: string }) => state.inserted.push(token.value)
   },
   /** The step assistants' prompts by assistant id; null leaves the reads unanswered. */
-  prompts: null as Record<string, string> | null,
-  /** The draft's classification preview; null leaves it unanswered. */
-  preview: null as unknown
+  prompts: null as Record<string, string> | null
 }));
 
 const ASSISTANT = "/api/v1/flows/{id}/assistants/{assistant_id}/";
@@ -93,6 +92,7 @@ const api = vi.hoisted(() => ({
         };
       }
       if (path === "/api/v1/flows/{id}/runs/") return state.runs;
+      if (path === "/api/v1/flows/{id}/run-contract/") return ok(makeContract());
       if (path === "/api/v1/flows/{id}/step-kinds/") return state.kinds;
       if (path === "/api/v1/flows/{id}/suggestions/") {
         return init?.params?.query?.runs ? state.measured : state.suggestions;
@@ -112,9 +112,7 @@ const api = vi.hoisted(() => ({
   POST: vi.fn(async (path: string) => {
     if (path === "/api/v1/flows/{id}/authoring-chat/") return state.chat;
     if (path === "/api/v1/flows/{id}/publish/") return state.publish;
-    if (path === "/api/v1/flows/{id}/security-classification/preview" && state.preview) {
-      return state.preview;
-    }
+    if (path === "/api/v1/flows/{id}/security-classification/preview") return ok({ steps: [] });
     if (path === "/api/v1/flows/{id}/unpublish/") return state.unpublish;
     if (path === "/api/v1/flows/{id}/suggestions/apply/") return state.apply;
     if (path === "/api/v1/flows/{id}/suggestions/{fingerprint}/dismissal/") return state.dismiss;
@@ -456,7 +454,6 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   vi.useRealTimers();
   state.prompts = null;
-  state.preview = null;
 });
 
 function assistantReads() {
@@ -776,7 +773,6 @@ describe("FlowPage", () => {
 
   it("names the read publish refused, opens the step at it, and stops calling the draft ready", async () => {
     state.prompts = { "assistant-1": "Sammanfatta brevet.", "assistant-2": "Skriv ett svar." };
-    state.preview = ok({ steps: [] });
     state.publish = refused(400, {
       code: "flow_input_binding_invalid_step_reference",
       message: "Step 2 references unknown step 'datun'.",
@@ -811,7 +807,6 @@ describe("FlowPage", () => {
 
   it("holds publishing while speakers are on and no service is chosen to label them", async () => {
     state.prompts = { "assistant-1": "" };
-    state.preview = ok({ steps: [] });
     const flow = makeFlow({
       steps: [
         makeStep(1, {
@@ -1419,7 +1414,6 @@ describe("FlowPage", () => {
   });
 
   it.each(["prompt edit", "reorder"])("checks diagram revision on %s", async (change) => {
-    state.preview = ok({ steps: [] });
     const first = steps[0]!;
     const second = makeStep(2, { input_source: "flow_input" });
     const current =
@@ -1451,7 +1445,6 @@ describe("FlowPage", () => {
   });
 
   it("does not accept the cached revision when a concurrent page refresh is canceled", async () => {
-    state.preview = ok({ steps: [] });
     state.prompts = {};
     const check = Promise.withResolvers<Reply>();
     state.flow = check.promise;
@@ -1475,7 +1468,6 @@ describe("FlowPage", () => {
   });
 
   it("retries the saved definition in the diagram after an answer without exposing stale steps", async () => {
-    state.preview = ok({ steps: [] });
     state.chat = ok({ ...CHAT, editing: true });
     state.chatBody = <input aria-label="Påbörjat meddelande" />;
     state.prompts = { "assistant-2": "Skriv svar." };
@@ -2375,7 +2367,7 @@ describe("FlowPage", () => {
       expect(assistantReads()).toBe(6);
     });
 
-    it("applies the chat's change without a view transition in a hidden tab, and absorbs a skipped one", async () => {
+    it("transitions chat changes only with a visible tab and step list, and absorbs a skipped transition", async () => {
       const chat = { flow_id: "flow-1", assistant_id: "assistant-chat", session_id: "session-1" };
       state.chat = ok({ ...chat, editing: true });
       state.prompts = {};
@@ -2394,6 +2386,12 @@ describe("FlowPage", () => {
         renderPage();
         await waitFor(() => expect(assistantReads()).toBe(2));
 
+        const heading = screen.getByRole("heading", { level: 2, name: "Steg" });
+        let listVisible = true;
+        Object.defineProperty(heading, "getClientRects", {
+          value: () => (listVisible ? [new DOMRect(0, 0, 200, 24)] : [])
+        });
+
         visibility.mockReturnValue("hidden");
         state.flow = ok(
           makeFlow({
@@ -2409,9 +2407,17 @@ describe("FlowPage", () => {
         expect(start).not.toHaveBeenCalled();
 
         visibility.mockReturnValue("visible");
-        state.flow = ok(makeFlow({ draft_revision: 7, steps }));
+        listVisible = false;
+        state.flow = ok(makeFlow({ draft_revision: 7, steps: three }));
         fireEvent.click(await screen.findByRole("button", { name: "Verktyg klart" }));
-        await screen.findByRole("article", { name: "Steg 2 Skriv svar" });
+        const added = await screen.findByRole("article", { name: "Steg 3 Granska" });
+        expect(added.hasAttribute("data-highlight")).toBe(true);
+        expect(start).not.toHaveBeenCalled();
+
+        listVisible = true;
+        state.flow = ok(makeFlow({ draft_revision: 8, steps }));
+        fireEvent.click(await screen.findByRole("button", { name: "Verktyg klart" }));
+        await waitFor(() => expect(added.isConnected).toBe(false));
         expect(start).toHaveBeenCalledTimes(1);
       } finally {
         visibility.mockRestore();

@@ -125,9 +125,10 @@ function calls(route: string) {
 async function renderReview() {
   const queryClient = testQueryClient();
   queryClient.setQueryData(["spaces", "space-1"], makeSpace({}));
-  const view = renderInApp(
+  const review = (revision: number) => (
     <ReviewPanel
       checkpoint={makeCheckpoint({
+        revision,
         step_id: "step-1",
         step_order: 1,
         step_label: "Transkribera",
@@ -136,16 +137,17 @@ async function renderReview() {
       })}
       mayReview
       now={Date.parse("2026-10-22T09:00:00Z")}
+      onExpired={() => undefined}
       onStale={() => undefined}
       transcript={target}
-    />,
-    { queryClient }
+    />
   );
+  const view = renderInApp(review(1), { queryClient });
   const panel = await screen.findByRole("region", { name: "Granska steg 1: Transkribera" });
   const lines = await within(panel).findByRole("list", {
     name: messages.flow_runs_transcript_lines
   });
-  return { panel, lines, ...view };
+  return { panel, lines, review, ...view };
 }
 
 /** Corrects the second line through its editor. */
@@ -192,6 +194,75 @@ describe("The review's transcript draft", () => {
     expect(state.stub.calls.indexOf(calls(EDIT)[0]!)).toBeLessThan(
       state.stub.calls.indexOf(calls(APPROVE)[0]!)
     );
+  });
+
+  it("asks again when a transcript correction arrives during the checkpoint save", async () => {
+    answer();
+    const edit = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+    const text = "Välkomna! Tack.";
+    state.routes[edit] = () => ({
+      body: makeCheckpoint({
+        step_id: target.stepId,
+        step_order: target.stepOrder,
+        revision: 2,
+        state: "edited",
+        current_payload_json: { text }
+      })
+    });
+    const gate = Promise.withResolvers<void>();
+    const patch = state.stub.client.PATCH;
+    vi.spyOn(state.stub.client, "PATCH").mockImplementation((path, init) => {
+      const response = patch(path, init);
+      return `PATCH ${path}` === edit ? gate.promise.then(() => response) : response;
+    });
+    const { panel, lines } = await renderReview();
+    fireEvent.change(within(panel).getByLabelText(/^Stegets text/), { target: { value: text } });
+    fireEvent.click(
+      within(panel).getByRole("button", { name: messages.flow_runs_review_approve_changed })
+    );
+    await waitFor(() => expect(calls(edit)).toHaveLength(1));
+
+    correctLine(lines, "Tackar.");
+    await within(panel).findByText(messages.flow_transcript_draft_saving);
+    await act(async () => gate.resolve());
+    expect(calls(APPROVE)).toHaveLength(0);
+
+    // The checkpoint save stands. A fresh approval flushes the new line first.
+    const approve = await within(panel).findByRole("button", {
+      name: messages.flow_runs_review_approve
+    });
+    fireEvent.click(approve);
+    await waitFor(() => expect(calls(APPROVE)).toHaveLength(1));
+    expect(calls(edit)).toHaveLength(1);
+    expect(calls(EDIT)).toHaveLength(1);
+    expect(calls(APPROVE)[0]!.init.body).toEqual({ expected_checkpoint_revision: 2 });
+    expect(state.stub.calls.indexOf(calls(EDIT)[0]!)).toBeLessThan(
+      state.stub.calls.indexOf(calls(APPROVE)[0]!)
+    );
+  });
+
+  it("keeps an unsaved transcript correction available through a separate review conflict", async () => {
+    answer({ failSaves: 1 });
+    const { panel, lines, rerender, review } = await renderReview();
+    fireEvent.change(within(panel).getByLabelText(/^Stegets text/), {
+      target: { value: "Min sammanfattning" }
+    });
+    correctLine(lines, "Tackar.");
+    await within(panel).findByText(
+      messages.flow_transcript_draft_failed_title,
+      {},
+      { timeout: 3000 }
+    );
+    rerender(review(2));
+    expect(within(panel).getByText(messages.flow_runs_review_conflict_title)).toBeTruthy();
+    const retry = within(panel).getByRole("button", { name: messages.flow_transcript_draft_retry });
+    fireEvent.click(
+      within(panel).getByRole("button", { name: messages.flow_runs_review_load_saved })
+    );
+    expect(retry.isConnected).toBe(true);
+    fireEvent.click(retry);
+    await waitFor(() => expect(calls(EDIT)).toHaveLength(2));
+    expect(calls(APPROVE)).toHaveLength(0);
   });
 
   it("keeps the draft when a save fails, holds approval, and saves it again or as a file", async () => {

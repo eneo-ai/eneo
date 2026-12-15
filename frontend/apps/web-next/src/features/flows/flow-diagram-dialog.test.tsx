@@ -9,7 +9,7 @@ import * as editorApi from "./editor/editor-api";
 import { makeFlow } from "./flow-fixtures";
 import type { FlowDiagram } from "./flow-diagram";
 import { FlowDiagramButton, SketchOutline } from "./flow-diagram-dialog";
-import { flowSketch } from "./flow-sketch";
+import { flowSketch, proposalDiagram } from "./flow-sketch";
 
 // Exercise the real dialog and lazy boundary without measuring a canvas in jsdom.
 const diagramView = () => ({
@@ -102,6 +102,20 @@ describe("flow diagrams", () => {
     );
   });
 
+  it("keeps the review with the output to check before creating a file", () => {
+    const proposal = proposalDiagram(
+      [
+        { name: "Sammanfatta", sources: [0], purpose: "Skriv utkastet", review: true },
+        { name: "Skapa PDF", sources: [1], purpose: "Använd den granskade texten" }
+      ],
+      t
+    )!;
+    renderInApp(<SketchOutline diagram={proposal} />);
+    const [summary, pdf] = screen.getAllByRole("listitem");
+    expect(within(summary!).getByText(t("flows_sketch_review"))).toBeTruthy();
+    expect(within(pdf!).queryByText(t("flows_sketch_review"))).toBeNull();
+  });
+
   it("numbers only the proposed steps and names their actual sources before opening the sketch", async () => {
     const { container } = renderInApp(<SketchOutline diagram={sketch} />);
     expect(document.querySelector("dialog")).toBeNull();
@@ -111,7 +125,7 @@ describe("flow diagrams", () => {
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(3);
     const expected = [
-      ["Läs ansökan", "Det som skickas in"],
+      ["Läs ansökan", "det du skickar in"],
       ["Kontrollera", "Steg 1"],
       ["Skriv utkast", "Steg 1, Steg 2"]
     ] as const;

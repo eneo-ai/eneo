@@ -129,6 +129,24 @@ describe("editedValueOf", () => {
     ).toEqual({ ok: true, value: { punkter: [{ antal: 2 }] } });
   });
 
+  it("checks the exact text of a structured draft before sending it", () => {
+    const draft = { kind: "structured" as const, schema: {} };
+    for (const jsonText of ["", "{", '{"n":1e999}']) {
+      expect(editedValueOf({ ...draft, jsonText })).toEqual({
+        ok: false,
+        problem: { field: null, reason: "json" }
+      });
+    }
+    expect(editedValueOf({ ...draft, jsonText: "false" })).toEqual({
+      ok: false,
+      problem: { field: null, reason: "json_kind" }
+    });
+    expect(editedValueOf({ ...draft, jsonText: '  {"n":[42]}  ' })).toEqual({
+      ok: true,
+      value: { n: [42] }
+    });
+  });
+
   it("names the field that is not a number, and JSON text that is not an object or list", () => {
     expect(
       editedValueOf({ kind: "fields", fields: [{ name: "antal", kind: "number", value: "fyra" }] })
@@ -166,6 +184,22 @@ describe("changedFields", () => {
 });
 
 describe("draftChanged", () => {
+  it("preserves raw edits until the original JSON text is restored", () => {
+    const value = { punkter: ["a"] };
+    const schema = { type: "object", properties: { punkter: { type: "array" } } };
+    const checkpoint = makeCheckpoint({
+      output_type: "json",
+      output_contract: schema,
+      current_payload_json: { structured: value }
+    });
+    const changed = (jsonText: string) =>
+      draftChanged({ kind: "structured", schema, jsonText }, checkpoint);
+    expect(changed("")).toBe(true);
+    expect(changed('{"punkter":[')).toBe(true);
+    expect(changed(JSON.stringify(value))).toBe(true);
+    expect(changed(JSON.stringify(value, null, 2))).toBe(false);
+  });
+
   it("sees a change only when the reviewer made one", () => {
     const checkpoint = makeCheckpoint();
     expect(draftChanged(reviewDraftOf(checkpoint), checkpoint)).toBe(false);

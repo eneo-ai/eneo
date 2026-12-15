@@ -43,6 +43,7 @@ describe("What's new release behavior", () => {
       "flow-chat-confirmed-mode",
       "flow-chat-phone-workspace",
       "flow-chat-tablet-answer",
+      "flow-review-retry",
       "flow-duplicate-read-preview"
     ];
     const visible = (...permissions: Permission[]) => {

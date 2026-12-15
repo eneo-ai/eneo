@@ -12,7 +12,7 @@ export function neighborhoodLine(view: FlowDiagram, id: string): string {
 }
 
 /** Keep both directions visible without drawing links between neighbours. */
-export function diagramNeighborhood(diagram: FlowDiagram, id: string): FlowDiagram {
+export function diagramNeighborhood(diagram: FlowDiagram, id: string, limit?: number): FlowDiagram {
   const { nodes, edges } = diagram;
   const order = new Map(nodes.map((node) => [node.id, node.order]));
   order.set("material", 0);
@@ -23,11 +23,13 @@ export function diagramNeighborhood(diagram: FlowDiagram, id: string): FlowDiagr
     return from === undefined || to === undefined ? 1 : Math.abs(to - from);
   };
   const nearest = (end: "source" | "target") =>
-    edges
-      .filter((edge) => edge[end] === id)
-      .sort((a, b) => distance(a) - distance(b))
-      .slice(0, 2);
-  const selected = new Set([...nearest("target"), ...nearest("source")]);
+    edges.filter((edge) => edge[end] === id).sort((a, b) => distance(a) - distance(b));
+  const sources = nearest("target");
+  const targets = nearest("source");
+  // Share the available rows, lending unused places to the other side.
+  const inputs = limit ? Math.max(limit / 2, limit - targets.length) : 2;
+  const outputs = limit ? limit - Math.min(inputs, sources.length) : 2;
+  const selected = new Set([...sources.slice(0, inputs), ...targets.slice(0, outputs)]);
   const visible = new Set([id]);
   for (const edge of selected) visible.add(edge.source).add(edge.target);
   return {

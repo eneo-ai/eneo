@@ -10,6 +10,7 @@ import { useId, useState } from "react";
 import { flushSync } from "react-dom";
 import { focusFirstControl } from "./run-form-fields";
 import { JsonValue } from "./run-json";
+import { readReviewJson, type StructuredDraft } from "./review-draft";
 import {
   changedPaths,
   emptyValue,
@@ -427,107 +428,81 @@ function ScalarControl({
   }
 }
 
-type EditorView = "fields" | "json" | "original";
-
 /**
- * The paused step's JSON output as a form built from its output contract:
- * nested objects open and close, lists get rows to add and remove (within
- * the contract's bounds), and each scalar gets the control its type asks
- * for. Fields the contract does not name and parts the form cannot edit
- * are kept as they are. A field that differs from `original` (the step's
- * own output, before any review changed it) is marked, with its previous
- * value behind a disclosure; "Visa original" shows that output read-only,
- * and "Visa som JSON" edits the whole value as JSON text, which reaches the
- * draft only while it reads as JSON. A long description sits behind a
- * help button. `problem` is a refusal that names no field.
+ * A form built from the output contract, with a raw JSON view and a read-only
+ * original. Both editors read the same draft. Switching views never edits it,
+ * so a new checkpoint replaces the displayed value even in the JSON view.
  */
 export function StructuredReviewEditor({
   id,
-  schema,
-  value,
+  draft,
   original,
   problem,
   onChange
 }: {
   id: string;
-  schema: ReviewSchema;
-  value: ReviewValue;
+  draft: StructuredDraft;
   original?: unknown;
   problem: string | null;
-  onChange: (value: ReviewValue) => void;
+  onChange: (draft: StructuredDraft) => void;
 }) {
   const t = useTranslations();
-  const [view, setView] = useState<EditorView>("fields");
-  const [jsonText, setJsonText] = useState("");
-  const [jsonInvalid, setJsonInvalid] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [showJson, setShowJson] = useState(false);
+  const { schema, jsonText } = draft;
+  const parsed = jsonText === undefined ? null : readReviewJson(jsonText);
+  const value = parsed?.ok ? parsed.value : draft.value;
+  const invalid =
+    parsed && !parsed.ok
+      ? parsed.problem.reason === "json_kind"
+        ? t("flow_runs_review_json_kind")
+        : t("flow_run_review_payload_invalid")
+      : null;
+  const message = invalid ?? problem;
   const before = original !== undefined && isReviewValue(original) ? original : undefined;
-  const changed = before !== undefined ? changedPaths(before, value) : NO_CHANGES;
-
-  function editJson(text: string) {
-    setJsonText(text);
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (!isReviewValue(parsed)) throw new Error("not JSON data");
-      setJsonInvalid(false);
-      onChange(parsed);
-    } catch {
-      setJsonInvalid(true);
-    }
-  }
+  const viewingOriginal = showOriginal && before !== undefined;
+  const viewingJson = !viewingOriginal && (showJson || !!invalid);
 
   return (
-    <div id={id} className="flex min-w-0 flex-col gap-3">
+    <div id={viewingJson ? undefined : id} className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {before !== undefined ? (
           <Button
             label={
-              view === "original"
+              viewingOriginal
                 ? t("flow_run_review_back_to_edit")
                 : t("flow_run_review_show_original")
             }
             size="sm"
-            onClick={() => setView(view === "original" ? "fields" : "original")}
+            onClick={() => setShowOriginal(!showOriginal)}
           />
         ) : null}
-        {view !== "original" ? (
+        {!viewingOriginal ? (
           <Button
-            label={
-              view === "json" ? t("flow_run_review_show_fields") : t("flow_run_review_show_json")
-            }
+            label={viewingJson ? t("flow_run_review_show_fields") : t("flow_run_review_show_json")}
             size="sm"
-            onClick={() => {
-              if (view === "json") {
-                setView("fields");
-                setJsonInvalid(false);
-                return;
-              }
-              setJsonText(JSON.stringify(value, null, 2));
-              setView("json");
-            }}
+            isDisabled={!!invalid}
+            onClick={() => setShowJson(!viewingJson)}
           />
         ) : null}
       </div>
-      {view === "original" && before !== undefined ? (
+      {viewingOriginal ? (
         <>
           <p className="text-ax-text-secondary text-sm">{t("flow_run_review_original_help")}</p>
+          {problem ? <p className="text-ax-error text-sm">{problem}</p> : null}
           <JsonValue value={before} />
         </>
-      ) : view === "json" ? (
-        <>
-          {problem ? <p className="text-ax-error text-sm">{problem}</p> : null}
+      ) : viewingJson ? (
+        <div id={id}>
           <TextArea
             label={t("flow_run_review_json_payload")}
-            value={jsonText}
-            onChange={editJson}
+            value={jsonText ?? JSON.stringify(value, null, 2)}
+            onChange={(jsonText) => onChange({ kind: "structured", schema, jsonText })}
             rows={14}
-            status={
-              jsonInvalid
-                ? { type: "error", message: t("flow_run_review_payload_invalid") }
-                : undefined
-            }
+            status={message ? { type: "error", message } : undefined}
             width="100%"
           />
-        </>
+        </div>
       ) : (
         <>
           <p className="text-ax-text-secondary text-sm">{t("flow_run_extras_review_form_hint")}</p>
@@ -539,8 +514,10 @@ export function StructuredReviewEditor({
             depth={0}
             path=""
             original={before}
-            changed={changed}
-            onChange={onChange}
+            changed={
+              before !== undefined && value !== undefined ? changedPaths(before, value) : NO_CHANGES
+            }
+            onChange={(value) => onChange({ kind: "structured", schema, value })}
           />
         </>
       )}

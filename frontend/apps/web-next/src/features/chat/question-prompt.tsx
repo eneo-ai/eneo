@@ -186,15 +186,23 @@ export function QuestionPrompt({
           ))}
         </RadioList>
       )}
-      <TextArea
-        ref={answerRef}
-        label={t("chat_question_other")}
-        rows={2}
-        isReadOnly={readOnly}
-        description={answerHint && !coarse ? hint : undefined}
-        value={other}
-        onChange={setOther}
-      />
+      <div
+        className={
+          answerHint
+            ? "[&_textarea]:[field-sizing:content] [&_textarea]:max-h-[min(12rem,32dvh)] [&_textarea]:min-h-24"
+            : "contents"
+        }
+      >
+        <TextArea
+          ref={answerRef}
+          label={t("chat_question_other")}
+          rows={answerHint ? 4 : 2}
+          isReadOnly={readOnly}
+          description={answerHint ? hint : undefined}
+          value={other}
+          onChange={setOther}
+        />
+      </div>
       <HStack wrap="wrap" vAlign="center" hAlign="between" gap={3}>
         <p
           id={hintId}
