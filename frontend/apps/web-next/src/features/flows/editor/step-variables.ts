@@ -1,4 +1,4 @@
-import { readRuntimeInput } from "./step-configs";
+import { FILE_INPUT_TYPES, readRuntimeInput } from "./step-configs";
 import { transcriptionEnabled } from "./step-draft";
 import { isJsonObject, objectOf, type FlowPublic, type FlowStep } from "./step-types";
 
@@ -82,6 +82,8 @@ export type VariableEntry = {
   /** What the entry is: a form field's label, or a kind of value. */
   kind:
     | { type: "field"; label: string; fieldType: string }
+    | { type: "input_text" }
+    | { type: "input_json" }
     | { type: "upload" }
     | { type: "transcription" }
     | { type: "date" }
@@ -97,6 +99,23 @@ export type VariableGroup =
   | { type: "run"; entries: VariableEntry[] }
   | { type: "step"; stepOrder: number; stepName: string; entries: VariableEntry[] };
 
+/** A target can accept plain text, structured input, or both. */
+export function filterRunSources(
+  groups: VariableGroup[],
+  accepts: (entry: VariableEntry) => boolean
+): VariableGroup[] {
+  return groups
+    .map((group) =>
+      group.type !== "run"
+        ? group
+        : {
+            ...group,
+            entries: group.entries.filter(accepts)
+          }
+    )
+    .filter((group) => group.entries.length > 0);
+}
+
 export function stepsBefore(flow: Pick<FlowPublic, "steps">, stepOrder: number): FlowStep[] {
   return [...flow.steps]
     .filter((step) => step.step_order < stepOrder)
@@ -111,15 +130,20 @@ export function stepsBefore(flow: Pick<FlowPublic, "steps">, stepOrder: number):
 export function variableGroups(params: {
   flow: Pick<FlowPublic, "steps" | "metadata_json">;
   stepOrder: number;
-  inputConfig?: unknown;
+  /** The edited step, including unsaved changes. An HTTP output reads at stepOrder + 1. */
+  currentStep?: Pick<
+    FlowStep,
+    "step_order" | "user_description" | "input_config" | "input_source" | "input_type"
+  >;
   wholeValue?: boolean;
   /** The text is an AI instruction run once per section: it can read the section's number. */
   sectionVariables?: boolean;
 }): VariableGroup[] {
-  const { flow, stepOrder, inputConfig, wholeValue = false, sectionVariables = false } = params;
+  const { flow, stepOrder, currentStep, wholeValue = false, sectionVariables = false } = params;
   const groups: VariableGroup[] = [];
 
-  const fields = formFieldsOf(flow)
+  const formFields = formFieldsOf(flow);
+  const fields = formFields
     .filter((field) => formFieldIsReadable(field.name))
     .map((field): VariableEntry => ({
       token: `flow_input.${field.name}`,
@@ -128,10 +152,25 @@ export function variableGroups(params: {
   if (fields.length > 0) groups.push({ type: "fields", entries: fields });
 
   const run: VariableEntry[] = [];
-  if (readRuntimeInput(inputConfig).enabled) {
+  // The start dialog collects standalone text and JSON only without a form or
+  // file inputs. A step named like an alias takes precedence in the resolver.
+  const steps = currentStep
+    ? [...flow.steps.filter((step) => step.step_order !== currentStep.step_order), currentStep]
+    : flow.steps;
+  const hasFiles = steps.some(
+    (step) =>
+      readRuntimeInput(step.input_config).enabled ||
+      (step.input_source === "flow_input" && FILE_INPUT_TYPES.has(step.input_type))
+  );
+  if (!formFields.length && !hasFiles) {
+    const names = new Set(steps.map((step) => step.user_description?.trim()));
+    if (!names.has("indata_text")) run.push({ token: "indata_text", kind: { type: "input_text" } });
+    if (!names.has("indata_json")) run.push({ token: "indata_json", kind: { type: "input_json" } });
+  }
+  if (readRuntimeInput(currentStep?.input_config).enabled) {
     run.push({ token: "step_input.text", kind: { type: "upload" } });
   }
-  const audio = flow.steps.some(
+  const audio = steps.some(
     (step) =>
       (step.input_source === "flow_input" && step.input_type === "audio") ||
       (readRuntimeInput(step.input_config).enabled &&

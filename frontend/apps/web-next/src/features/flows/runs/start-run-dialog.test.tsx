@@ -156,7 +156,10 @@ async function openDialog(
   );
   fireEvent.click(screen.getByRole("button", { name: "Kör" }));
   const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
-  if (withContract.requires_json_input) {
+  if (
+    withContract.requires_json_input &&
+    (!withContract.json_input || withContract.form_fields?.length)
+  ) {
     await within(dialog).findByText(messages.flow_runs_json_input_title);
   } else {
     await within(dialog).findByRole("button", { name: messages.flow_runs_summary_next });
@@ -966,6 +969,139 @@ describe("StartRunDialog", () => {
       { step_order: 1, step_id: "step-1", in_request: true },
       { step_order: 2, step_id: "step-2", in_request: false }
     ]
+  });
+
+  const webJson = {
+    ...structured,
+    json_input: { keys: ["json"], max_bytes: 2048, requires_text: false }
+  } satisfies RunContract;
+
+  it("checks input before review and sends one nested value without giving a runner step details", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog(webJson, null, undefined, false);
+    const view = within(dialog);
+    expect(view.queryByText(messages.flow_runs_json_steps)).toBeNull();
+    const area = view.getByRole("textbox", { name: /Underlag som JSON/ });
+    const next = button(dialog, messages.flow_runs_summary_next);
+    fireEvent.change(area, { target: { value: "42" } });
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(area);
+    expect(view.getByText(messages.flow_runs_json_error_shape)).toBeTruthy();
+    const data = {
+      count: 0,
+      active: false,
+      group: [null, "Ö"],
+      text: "nested",
+      step_inputs: ["ignored"]
+    };
+    fireEvent.change(area, { target: { value: JSON.stringify(data) } });
+    fireEvent.click(next);
+    expect(view.queryByText(messages.flow_runs_start_no_input_title)).toBeNull();
+    const details = view.getByRole("button", { name: /Visa objekt med/ });
+    const summary = view.getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(summary.textContent).not.toContain("ignored");
+    fireEvent.click(details);
+    expect(within(summary).getByText(JSON.stringify(data))).toBeTruthy();
+    expect(api.stub.calls.every((call) => call.method === "GET")).toBe(true);
+    fireEvent.click(button(dialog, messages.back));
+    expect((area as HTMLTextAreaElement).value).toBe(JSON.stringify(data));
+    fireEvent.click(next);
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+      expected_flow_version: 4,
+      input_payload_json: { json: data }
+    });
+  });
+
+  it("keeps both JSON sources and text distinct and confirms a tool call", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog({
+      ...webJson,
+      tool_step_orders: [1],
+      json_input: { keys: ["json", "structured"], max_bytes: 4096, requires_text: true }
+    });
+    const view = within(dialog);
+    const enter = (name: RegExp, value: string) =>
+      fireEvent.change(view.getByRole("textbox", { name }), { target: { value } });
+    const next = button(dialog, messages.flow_runs_summary_next);
+    enter(/JSON \(json\)/, '{"rows":[3]}');
+    fireEvent.click(next);
+    const second = view.getByRole("textbox", { name: /JSON \(structured\)/ });
+    expect(document.activeElement).toBe(second);
+    enter(/JSON \(structured\)/, "[false,0]");
+    fireEvent.click(next);
+    expect(view.getByText(messages.flow_runs_free_text_required)).toBeTruthy();
+    enter(/^Text/, "Sammanfatta");
+    fireEvent.click(next);
+    expect(
+      within(view.getByRole("region", { name: messages.flow_runs_summary_title })).getByText(
+        messages.flow_runs_fixed_tool_info
+      )
+    ).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_start_with_tools));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toMatchObject({
+      input_payload_json: { json: { rows: [3] }, structured: [false, 0], text: "Sammanfatta" }
+    });
+  });
+
+  it("reads a JSON file into the editable field without uploading it", async () => {
+    const { dialog } = await openDialog(webJson);
+    const view = within(dialog);
+    const data = " ".repeat(webJson.json_input.max_bytes) + '[{"station":"Ån"}]';
+    const file = new File([data], "data.json", { type: "application/json" });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => new TextEncoder().encode(data).buffer
+    });
+    pickFile(dialog, file);
+    const area = view.getByRole("textbox", { name: /Underlag som JSON/ }) as HTMLTextAreaElement;
+    await waitFor(() => expect(area.value).toBe(data));
+    expect(document.activeElement).toBe(area);
+    expect(api.stub.calls.every((call) => call.method === "GET")).toBe(true);
+    expect(FakeUpload.sent).toHaveLength(0);
+    fireEvent.click(button(dialog, messages.flow_runs_json_steps));
+    expect(view.getByRole("button", { name: /Steg 1.*Anrop med JSON/ })).toBeTruthy();
+    expect(view.queryByText(messages.flow_runs_json_input_title)).toBeNull();
+    await expectNoAxeViolations(document.body);
+  });
+
+  it("keeps withdrawn JSON available to copy but does not send it under a new key", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, queryClient, onStarted } = await openDialog(webJson);
+    const view = within(dialog);
+    const old = '{"station":"A"}';
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: old }
+    });
+    api.routes[CONTRACT] = () => ({
+      body: {
+        ...webJson,
+        published_flow_version: 5,
+        json_input: { ...webJson.json_input, keys: ["structured"] }
+      }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const prior = (await view.findByRole("textbox", {
+      name: /Tidigare underlag/
+    })) as HTMLTextAreaElement;
+    await waitFor(() => expect(prior.readOnly).toBe(true));
+    const input = view.getByRole("textbox", { name: /Underlag som JSON/ }) as HTMLTextAreaElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: '{"station":"B"}' } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+      expected_flow_version: 5,
+      input_payload_json: { structured: { station: "B" } }
+    });
+  });
+
+  it("keeps the integration fallback for a legacy mixed or incomplete specification", async () => {
+    const { dialog } = await openDialog({ ...webJson, form_fields: contract.form_fields });
+    expect(within(dialog).getByText(messages.flow_runs_json_input_title)).toBeTruthy();
+    expect(dialog.querySelector("form,textarea,button[type=submit]")).toBeNull();
   });
 
   it("lets an editor inspect the matching step without sending data or revealing its configuration", async () => {

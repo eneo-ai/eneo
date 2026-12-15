@@ -30,11 +30,16 @@ import { keepFocusVisible } from "../keep-focus-visible";
 import { cn } from "@/lib/utils";
 import { formFieldsOf, restrictedBeforeApproval } from "../flow-form-fields";
 import type { FlowPublic } from "../flows-api";
+import { structuredAnchor, StructuredRunField } from "./structured-run-fields";
 import { JsonInputGuidance } from "./json-input-guidance";
 import { RecordingKeeper } from "./recording/recording-keeper";
 import { RunRecorder, type RecorderHandle } from "./recording/run-recorder";
 import {
   blockingTemplates,
+  checkStructuredInput,
+  structuredInputFor,
+  type StructuredDraft,
+  type StructuredErrors,
   doneKeys,
   exceedsAggregate,
   fieldProblems,
@@ -246,12 +251,14 @@ function StartRunForm({
   const announce = useAnnounce();
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
+  const structured = structuredInputFor(contract);
+  const apiOnly = !!contract.requires_json_input && !structured;
   useEffect(() => {
-    if (contract.requires_json_input) {
+    if (apiOnly) {
       // A refresh can remove the focused action, error or step.
       if (document.activeElement === document.body) summaryRef.current?.focus();
     }
-  }, [contract, contractCurrent, flow]);
+  }, [apiOnly, contract, contractCurrent, flow]);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
   const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent, reserve, reserved } =
     useRuntimeUploads(flow.id, contract.runtime_upload_policy);
@@ -281,6 +288,8 @@ function StartRunForm({
   }
   const [values, setValues] = useState<FormValues>({});
   const [freeText, setFreeText] = useState("");
+  const [jsonDraft, setJsonDraft] = useState<StructuredDraft>({});
+  const [jsonErrors, setJsonErrors] = useState<StructuredErrors>({});
   const [groupedFiles, setGroupedFiles] = useState<ReadonlyMap<string, ReadonlySet<string>>>(
     new Map()
   );
@@ -301,7 +310,7 @@ function StartRunForm({
   // A new API-only version can replace the form while it is open. Keep the labels
   // of the version the person filled in so they can still read their answers.
   const [lastForm, setLastForm] = useState(contract);
-  if (!contract.requires_json_input && lastForm !== contract) setLastForm(contract);
+  if (!apiOnly && lastForm !== contract) setLastForm(contract);
 
   const fields = orderedFields(contract);
   const inputs = orderedInputs(contract);
@@ -366,6 +375,7 @@ function StartRunForm({
         Array.isArray(value) ? value.some((item) => item.trim()) : value.trim() !== ""
       ) ||
       freeText.trim() !== "" ||
+      Object.values(jsonDraft).some((value) => value.trim() !== "") ||
       runLabel.trim() !== "" ||
       Object.values(uploads).some((entries) => entries.length > 0),
     discardRecordings: () => void keeper.forgetAll(),
@@ -447,15 +457,23 @@ function StartRunForm({
       void startNow(reviewed);
       return;
     }
+    const checked = structured ? checkStructuredInput(structured, jsonDraft, freeText) : null;
     const foundFields = fieldProblems(fields, values, speakerCountField);
     const foundInputs = inputProblems(contract, uploads);
     flushSync(() => {
       setSubmitted(true);
+      setJsonErrors(checked?.errors ?? {});
       setFormProblem(null);
     });
     // Focus goes to the first problem in the order the form shows them.
     const focusField = () => {
-      // A free-text form has no other fields.
+      if (checked?.first) {
+        const id = structuredAnchor(formId, checked.first);
+        focusFirstControl(id);
+        // Keep the explanation below the field above the sticky actions.
+        document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
+        return true;
+      }
       if (freeTextNeeded && !freeText.trim()) return focusFirstControl(freeTextAnchor);
       const firstField = fields.find((field) => foundFields[field.name]);
       if (firstField) focusFirstControl(fieldAnchorId(formId, firstField.name));
@@ -485,7 +503,15 @@ function StartRunForm({
       return;
     }
     // Everything can be sent: the person sees what before the run starts.
-    const choices = { values, freeText, uploads, singleRecording, speakerLabels, maxSpeakers };
+    const choices = {
+      values,
+      freeText,
+      structured: checked?.answers,
+      uploads,
+      singleRecording,
+      speakerLabels,
+      maxSpeakers
+    };
     onReview({ contract, choices, summary: startSummary(contract, { ...choices, runLabel }) });
   }
 
@@ -502,7 +528,11 @@ function StartRunForm({
     }
     // The query may have refreshed while the live transcript was settling.
     const currentContract = queryClient.getQueryData(runKeys.contract(flow.id));
-    if (!isCurrent(review.choices.uploads) || currentContract !== review.contract) {
+    if (
+      !isCurrent(review.choices.uploads) ||
+      currentContract !== review.contract ||
+      !contractCurrent
+    ) {
       onReview(null);
       showFormProblem(t("flow_runs_selection_changed"));
       return;
@@ -519,18 +549,35 @@ function StartRunForm({
     start.mutate(withRunLabel(request, review.summary.runLabel ?? ""));
   }
 
-  if (contract.requires_json_input) {
-    const previous = lastForm.requires_json_input
-      ? null
-      : startSummary(lastForm, {
-          values,
-          freeText,
-          uploads,
-          singleRecording,
-          speakerLabels,
-          maxSpeakers,
-          runLabel
-        });
+  // A refresh may withdraw a key. Keep even unfinished text available to copy,
+  // but only the new contract's keys can reach the next review.
+  const withdrawnJson = Object.entries(jsonDraft).map(([name, value]) =>
+    value && !structured?.keys.some((key) => key === name) ? (
+      <TextArea
+        key={name}
+        label={t("flow_runs_json_previous", { name })}
+        value={value}
+        isReadOnly
+        rows={3}
+        width="100%"
+        hasSpellCheck={false}
+      />
+    ) : null
+  );
+
+  if (apiOnly) {
+    const previous =
+      lastForm.requires_json_input && !structuredInputFor(lastForm)
+        ? null
+        : startSummary(lastForm, {
+            values,
+            freeText,
+            uploads,
+            singleRecording,
+            speakerLabels,
+            maxSpeakers,
+            runLabel
+          });
     return (
       <div className="flex flex-col gap-4">
         <div
@@ -540,6 +587,7 @@ function StartRunForm({
         >
           <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
         </div>
+        {withdrawnJson}
         {previous && !summaryIsEmpty(previous) ? (
           <>
             <h3 className="text-ax-text m-0 text-base font-semibold">
@@ -575,6 +623,30 @@ function StartRunForm({
         />
       ))}
 
+      {withdrawnJson}
+      {structured && (
+        <>
+          {structured.keys.length > 1 && (
+            <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_pair")}</p>
+          )}
+          {structured.keys.map((name) => (
+            <StructuredRunField
+              key={`${contract.published_flow_version}-${name}`}
+              formId={formId}
+              name={name}
+              multiple={structured.keys.length > 1}
+              maxBytes={structured.max_bytes}
+              value={jsonDraft[name] ?? ""}
+              problem={jsonErrors[name]}
+              onChange={(value) => {
+                setJsonDraft((previous) => ({ ...previous, [name]: value }));
+                if (jsonErrors[name])
+                  setJsonErrors((previous) => ({ ...previous, [name]: undefined }));
+              }}
+            />
+          ))}
+        </>
+      )}
       {freeTextForm ? (
         <div id={freeTextAnchor}>
           <TextArea
@@ -727,6 +799,9 @@ function StartRunForm({
 
       {/* Keyed: a contract read again keeps each block, and a running recording, mounted. */}
       {inputsFirst ? [inputsBlock, fieldsBlock] : [fieldsBlock, inputsBlock]}
+      {structured && (
+        <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
+      )}
       {/* What the run is called is optional: it comes last, so the form opens with the input. A
           form field that names the run (its run_label role) already asks it. */}
       {formFieldsOf(flow.metadata_json).some((field) => field.role === "run_label") ? null : (
@@ -785,7 +860,7 @@ export function StartRunDialog({
     refetchOnWindowFocus: false
   });
 
-  const apiOnly = contract.data?.requires_json_input === true;
+  const apiOnly = contract.data?.requires_json_input === true && !structuredInputFor(contract.data);
   // Keep the last successful response during a refresh so an open step keeps focus.
   const contractCurrent = contract.isSuccess;
   const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");

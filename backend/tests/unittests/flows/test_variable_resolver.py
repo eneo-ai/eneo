@@ -329,6 +329,24 @@ def test_interpolate_rejects_step_label_colliding_with_other_authored_ref(
     assert "display label text" not in str(exc_info.value)
 
 
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("region", "form value"), ("text", "step text"), ("json", "step text")],
+)
+def test_step_label_only_yields_to_eligible_bare_fields(
+    name: str, expected: str
+) -> None:
+    context = FlowVariableResolver().build_context(
+        flow_input={name: "form value"},
+        prior_results=[_result(step_order=1, output_payload={"text": "step text"})],
+        current_step_order=2,
+        step_names_by_order={1: name},
+        step_ref_mapping={name: 1},
+    )
+
+    assert context[name] == expected
+
+
 def test_build_context_does_not_overwrite_reserved_key_with_step_label() -> None:
     context = FlowVariableResolver().build_context(
         flow_input={},

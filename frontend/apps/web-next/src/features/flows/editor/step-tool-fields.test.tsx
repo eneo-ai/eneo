@@ -158,7 +158,7 @@ describe("an argument's field", () => {
     "GROUP BY x.pump ORDER BY x.pump, manad"
   ].join("\n");
 
-  function renderArguments(args: Record<string, unknown> = {}) {
+  function renderArguments(args: Record<string, unknown> = {}, standalone = false) {
     api.routes["GET /api/v1/flows/{id}/tool-options"] = () => ({
       body: {
         items: [
@@ -205,7 +205,13 @@ describe("an argument's field", () => {
         makeStep(2)
       ]
     });
-    const groups = variableGroups({ flow, stepOrder: 2, wholeValue: true });
+    const groups = standalone
+      ? variableGroups({
+          flow: makeFlow({ steps: [makeStep(1)], metadata_json: null }),
+          stepOrder: 1,
+          wholeValue: true
+        })
+      : variableGroups({ flow, stepOrder: 2, wholeValue: true });
     const onChange = vi.fn();
     function Editor() {
       const [tool, setTool] = useState<ToolConfig | null>({
@@ -236,6 +242,16 @@ describe("an argument's field", () => {
     const menu = document.getElementById(picker.getAttribute("aria-controls") ?? "")!;
     fireEvent.click(within(menu).getByRole("menuitem", { name }));
   }
+
+  it("offers a run source only for an argument with a compatible type", async () => {
+    const { stored } = renderArguments({}, true);
+    const sql = await screen.findByRole("button", { name: "Läs värde till sql" });
+    expect(screen.queryByRole("button", { name: "Läs värde till count" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Läs värde till active" })).toBeNull();
+    chooseSource(sql, /Text vid start/);
+    chooseSource(screen.getByRole("button", { name: "Läs värde till values" }), /JSON vid start/);
+    expect(stored()).toEqual({ sql: "{{indata_text}}", values: "{{indata_json}}" });
+  });
 
   it("shows where a picked value comes from and changes source without changing the saved format", async () => {
     const { stored, container } = renderArguments();

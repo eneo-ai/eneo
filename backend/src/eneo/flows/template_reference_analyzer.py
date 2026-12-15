@@ -52,6 +52,12 @@ class TemplateReference:
     path_error_context: dict[str, object] | None = None
 
     @property
+    def alias_payload_keys(self) -> tuple[str, ...]:
+        if self.kind is TemplateReferenceKind.RUNTIME:
+            return FLOW_INPUT_ALIAS_PAYLOAD_KEYS.get(self.head, ())
+        return ()
+
+    @property
     def reads_whole_flow_input(self) -> bool:
         return (self.head == "flow_input" and not self.tail) or (
             self.head == "flow" and self.tail in {"", "input"}
@@ -110,9 +116,7 @@ def referenced_form_fields(
     # only its underlying keys, never an unrelated field or a step label.
     if form_field_names is not None:
         for reference in references:
-            if reference.kind is TemplateReferenceKind.RUNTIME:
-                keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS.get(reference.head, ())
-                fields.update(form_field_names.intersection(keys))
+            fields.update(form_field_names.intersection(reference.alias_payload_keys))
     return fields
 
 

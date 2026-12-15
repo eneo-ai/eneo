@@ -1,5 +1,6 @@
 import { calendarDate } from "@/lib/calendar-date";
 import { EneoApiError } from "@/lib/api/errors";
+import { parseStructuredInput, type JsonInputKey, type JsonValueInput } from "./structured-input";
 import type { LiveTranscriptRef } from "./recording/recording-store";
 import type { RunContract, RunCreateRequest, RunFormField, RuntimeInput } from "./runs-api";
 
@@ -144,14 +145,68 @@ export function orderedInputs(contract: Pick<RunContract, "steps_requiring_input
 
 export type RunInputContract = Pick<
   RunContract,
-  "form_fields" | "steps_requiring_input" | "uses_flow_input" | "requires_json_input"
+  "form_fields" | "steps_requiring_input" | "uses_flow_input" | "requires_json_input" | "json_input"
 >;
+
+/** Only the published contract can tell us how to address a JSON value. */
+export function structuredInputFor(contract: RunInputContract) {
+  const spec = contract.json_input;
+  if (
+    !contract.requires_json_input ||
+    !spec ||
+    contract.form_fields?.length ||
+    contract.steps_requiring_input?.length ||
+    !Array.isArray(spec.keys) ||
+    !spec.keys.length ||
+    new Set(spec.keys).size !== spec.keys.length ||
+    !spec.keys.every((key) => key === "json" || key === "structured") ||
+    typeof spec.requires_text !== "boolean" ||
+    !Number.isSafeInteger(spec.max_bytes) ||
+    spec.max_bytes < 1
+  )
+    return null;
+  return spec;
+}
+
+export type StructuredAnswers = Partial<Record<JsonInputKey, JsonValueInput>>;
+export type StructuredDraft = Partial<Record<JsonInputKey, string>>;
+export type StructuredErrors = Partial<
+  Record<JsonInputKey, ReturnType<typeof parseStructuredInput>["problem"]>
+>;
+
+/** Validate on review, not on each keystroke. Never merge user-supplied keys into the envelope. */
+export function checkStructuredInput(
+  spec: NonNullable<RunInputContract["json_input"]>,
+  draft: StructuredDraft,
+  freeText: string
+) {
+  const answers: StructuredAnswers = {};
+  const errors: StructuredErrors = {};
+  for (const key of spec.keys) {
+    const result = parseStructuredInput(draft[key] ?? "", spec.max_bytes);
+    if (result.problem) errors[key] = result.problem;
+    else answers[key] = result.value;
+  }
+  const first = spec.keys.find((key) => errors[key]);
+  if (first) return { errors, first };
+  const payload = structuredPayload(answers, spec.requires_text, freeText);
+  if (new TextEncoder().encode(JSON.stringify(payload)).length > spec.max_bytes) {
+    const key = spec.keys[0]!;
+    errors[key] = "large";
+    return { errors, first: key };
+  }
+  return { answers, errors };
+}
+
+function structuredPayload(answers: StructuredAnswers, requiresText: boolean, freeText: string) {
+  return requiresText ? { ...answers, text: freeText } : answers;
+}
 
 /** Older contracts omit the input flags and still accept free text. */
 export function takesFreeText(contract: RunInputContract): boolean {
+  if (contract.requires_json_input) return structuredInputFor(contract)?.requires_text === true;
   return (
     contract.uses_flow_input !== false &&
-    !contract.requires_json_input &&
     (contract.form_fields ?? []).length === 0 &&
     (contract.steps_requiring_input ?? []).length === 0
   );
@@ -365,6 +420,7 @@ export function offersSingleRecording(
 }
 
 export type RunChoices = {
+  structured?: StructuredAnswers;
   values: FormValues;
   freeText: string;
   uploads: UploadsByStep;
@@ -419,7 +475,13 @@ export function runRequest(contract: RunContract, choices: RunChoices): RunCreat
   const labels = contract.transcription?.speaker_labels;
   return {
     expected_flow_version: contract.published_flow_version,
-    input_payload_json: inputPayload(contract, choices.values, choices.freeText),
+    input_payload_json: choices.structured
+      ? structuredPayload(
+          choices.structured,
+          contract.json_input?.requires_text === true,
+          choices.freeText
+        )
+      : inputPayload(contract, choices.values, choices.freeText),
     ...(Object.keys(stepInputs).length > 0 ? { step_inputs: stepInputs } : {}),
     ...(labels?.selectable && choices.speakerLabels !== null
       ? { speaker_labels: choices.speakerLabels }

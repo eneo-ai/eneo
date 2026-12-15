@@ -211,6 +211,10 @@ export function variableEntryLabel(entry: VariableEntry, t: T): string {
   switch (entry.kind.type) {
     case "field":
       return entry.kind.label;
+    case "input_text":
+      return t("flow_step_editor_variable_input_text");
+    case "input_json":
+      return t("flow_step_editor_variable_input_json");
     case "upload":
       return t("flow_step_editor_variable_upload");
     case "transcription":

@@ -18,7 +18,10 @@ from eneo.flows.domain.step_deliverable import (
 from eneo.flows.domain.tool_input import tool_reference_sites
 from eneo.flows.enums import FlowInputSource, FlowOutputMode
 from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
-from eneo.flows.flow_variable_definitions import PREVIOUS_STEP_TEXT_ALIAS
+from eneo.flows.flow_variable_definitions import (
+    PREVIOUS_STEP_TEXT_ALIAS,
+    can_expose_form_field_bare_alias,
+)
 from eneo.flows.http_transport import (
     HTTP_CONFIG_KEYS,
     HttpAuthoredConfig,
@@ -34,6 +37,7 @@ from eneo.flows.input_binding_contract_rules import (
 )
 from eneo.flows.template_reference_analyzer import (
     TemplateReference,
+    TemplateReferenceKind,
     analyze_template,
     referenced_form_fields,
 )
@@ -408,6 +412,7 @@ class FormFieldRead:
     site: str
     whole_input: bool = False
     in_request: bool = False
+    via_alias: bool = False
 
 
 def step_form_field_reads(
@@ -450,11 +455,32 @@ def step_form_field_reads(
             text, step_refs=step_ref_mapping, form_field_names=fields
         ):
             read_site = site or f"{PROMPT_READ_SITE_PREFIX}{reference.expression}"
+            # The resolver installs eligible bare fields before step labels.
+            # Reserved payload keys such as json require a qualified path.
+            if reference.kind in {
+                TemplateReferenceKind.STEP,
+                TemplateReferenceKind.FORM_FIELD,
+            }:
+                if reference.head in fields and can_expose_form_field_bare_alias(
+                    reference.head
+                ):
+                    reads.append(
+                        FormFieldRead(
+                            channel, reference.head, read_site, in_request=in_request
+                        )
+                    )
+                continue
             if reference.reads_whole_flow_input:
                 every_field(channel, read_site)
                 continue
             reads.extend(
-                FormFieldRead(channel, name, read_site, in_request=in_request)
+                FormFieldRead(
+                    channel,
+                    name,
+                    read_site,
+                    in_request=in_request,
+                    via_alias=bool(reference.alias_payload_keys),
+                )
                 for name in sorted(
                     referenced_form_fields([reference], form_field_names=fields)
                 )

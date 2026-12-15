@@ -26,7 +26,7 @@ import {
 import { variableEntryLabel, variableGroupTitle } from "./step-labels";
 import { formFieldFitsArgument, templateBindingToken } from "./step-rules";
 import type { ToolOption } from "./step-types";
-import type { VariableGroup } from "./step-variables";
+import { filterRunSources, type VariableGroup } from "./step-variables";
 
 /**
  * How many lines a text argument's field grows to before it scrolls: about
@@ -55,8 +55,9 @@ function argumentTypeText(
   t: ReturnType<typeof useTranslations>
 ): string | null {
   switch (type) {
-    case "string":
     case "boolean":
+      return t("flow_step_editor_tool_argument_boolean");
+    case "string":
     case "number":
     case "object":
       return t(`flow_editor_tools_contract_example_type_${type}`);
@@ -127,6 +128,15 @@ function argumentSource(
     };
   }
   return null;
+}
+
+function argumentSources(groups: VariableGroup[], type: string | null): VariableGroup[] {
+  if (type === null) return groups;
+  return filterRunSources(groups, ({ kind }) => {
+    if (kind.type === "input_json") return type === "object" || type === "array";
+    if (kind.type === "input_text") return type === "string";
+    return true;
+  });
 }
 
 function ArgumentField({
@@ -486,7 +496,7 @@ export function ToolFields({
             <Text type="label">{t("flow_step_editor_tool_arguments")}</Text>
           </legend>
           <Text type="supporting" size="sm" as="p" display="block" className="m-0">
-            {groups.length > 0
+            {groups.some((group) => group.type === "fields" || group.type === "step")
               ? t("flow_step_editor_tool_arguments_description")
               : t("flow_step_editor_tool_argument_no_sources", {
                   settings: t("flows_settings_edit"),
@@ -507,7 +517,7 @@ export function ToolFields({
               onChange={(value) =>
                 onChange({ ...tool, arguments: withArgument(tool.arguments, argument.name, value) })
               }
-              groups={groups}
+              groups={argumentSources(groups, argument.type)}
             />
           ))}
         </fieldset>

@@ -220,7 +220,7 @@ export function StepOutputSection({
               groups={variableGroups({
                 flow,
                 stepOrder: stepOrder + 1,
-                inputConfig: draft.input_config
+                currentStep: { ...draft, step_order: stepOrder }
               })}
               problems={problems}
             />

@@ -712,18 +712,19 @@ function StepEditorSession({
   // Edits put back to what is saved leave `stepEdits`.
   const addBlocked = sendsResult && JSON.stringify(stepEdits).includes("{{");
   const isLast = isLastStep(flow, { step_order: stepOrder });
-  const groups = variableGroups({ flow, stepOrder, inputConfig: draft.input_config });
+  const currentStep = { ...draft, step_order: stepOrder };
+  const groups = variableGroups({ flow, stepOrder, currentStep });
   // Only the AI instruction runs once per section, so only it reads the section's number.
   const promptGroups = variableGroups({
     flow,
     stepOrder,
-    inputConfig: draft.input_config,
+    currentStep,
     sectionVariables: readTextProcessingMode(draft.input_config) === "process_each_section"
   });
   const wholeValueGroups = variableGroups({
     flow,
     stepOrder,
-    inputConfig: draft.input_config,
+    currentStep,
     wholeValue: true
   });
 

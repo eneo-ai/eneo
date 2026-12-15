@@ -20495,6 +20495,24 @@ export interface components {
      * @enum {string}
      */
     FlowInputType: "text" | "json" | "image" | "audio" | "document" | "file" | "any";
+    /** FlowJsonInputPublic */
+    FlowJsonInputPublic: {
+      /**
+       * Keys
+       * @description Supply a separate JSON object or array under each listed key in input_payload_json.
+       */
+      keys: ("json" | "structured")[];
+      /**
+       * Max Bytes
+       * @description UTF-8 byte limit for compact input_payload_json after reserving space for run metadata.
+       */
+      max_bytes: number;
+      /**
+       * Requires Text
+       * @description Also supply nonblank text under input_payload_json.text.
+       */
+      requires_text: boolean;
+    };
     /** FlowJsonInputStepPublic */
     FlowJsonInputStepPublic: {
       /**
@@ -22487,6 +22505,8 @@ export interface components {
       flow_id: string;
       /** Form Fields */
       form_fields?: components["schemas"]["FormFieldPublic"][];
+      /** @description Run form requirements for JSON input without declared form fields or uploads. When absent and requires_json_input is true, use the API. */
+      json_input?: components["schemas"]["FlowJsonInputPublic"] | null;
       /**
        * Json Input Steps
        * @description Published steps requiring JSON input, in order. Only available to editors using a user session. Empty for API keys.

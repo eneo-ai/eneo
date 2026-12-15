@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { MAX_JSON_SOURCE_BYTES, parseStructuredInput } from "./structured-input";
+
+function parse(raw: string, limit = 200_000) {
+  return parseStructuredInput(raw, limit);
+}
+
+describe("parseStructuredInput", () => {
+  it("accepts objects and lists with nested JSON values", () => {
+    for (const raw of [
+      "{}",
+      "[]",
+      ' [null, true, false, {"a":[1.20e1, -0.02, "😃"]}] ',
+      '{"__proto__":1,"constructor":2}'
+    ]) {
+      expect(parse(raw)).toEqual({ value: JSON.parse(raw) });
+    }
+  });
+
+  it.each(["", " \n\t "])("requires input for %j", (raw) => {
+    expect(parse(raw)).toEqual({ problem: "required" });
+  });
+
+  it.each(["null", "true", "42", '"{}"'])("rejects scalar %s", (raw) => {
+    expect(parse(raw)).toEqual({ problem: "shape" });
+  });
+
+  it("returns no part of malformed input", () => {
+    expect(parse('{"private": "do not log",}')).toEqual({ problem: "syntax" });
+  });
+
+  it.each(["1e400", "-1e-500", "9007199254740992", "-9007199254740993", "0.1234567890123456789"])(
+    "rejects a number changed in transport or outside the safe range (%s)",
+    (n) => {
+      expect(parse('{"a":[' + n + "]}")).toEqual({ problem: "number" });
+    }
+  );
+
+  it("accepts safe numbers in different notations", () => {
+    const raw = "[-0, 0.000e999, 9007199254740991, 1.2300, -0.1E+3, 5e-324]";
+    expect(parse(raw)).toEqual({ value: JSON.parse(raw) });
+  });
+
+  it.each(['["\\u0000"]', '{"\\u0000":1}', '["\\ud800"]', '{"\\udfff":0}', '["\ud800"]'])(
+    "rejects unsupported Unicode in values and keys (%j)",
+    (raw) => {
+      expect(parse(raw)).toEqual({ problem: "unicode" });
+    }
+  );
+
+  it("recognizes duplicate decoded keys within the same object only", () => {
+    expect(parse('[{"a":1,"\\u0061" \n :2}]')).toEqual({ problem: "duplicate" });
+    expect(parse('{"":{},"":2}')).toEqual({ problem: "duplicate" });
+    const raw = '[{"a":{"a":1}},{"a":"\\\"a\\\":{[1e400]}","\\ud83d\\ude03":"\\\\u0000"}]';
+    expect(parse(raw)).toEqual({ value: JSON.parse(raw) });
+  });
+
+  it("allows extra whitespace but bounds the unparsed source", () => {
+    const data = { stations: [{ value: 42 }] };
+    expect(parse(JSON.stringify(data, null, 2), JSON.stringify(data).length)).toEqual({
+      value: data
+    });
+    expect(parse(" ".repeat(MAX_JSON_SOURCE_BYTES) + "[]")).toEqual({ problem: "source" });
+  });
+
+  it("checks compact UTF-8 bytes after number expansion", () => {
+    expect(parse('["å"]', 6)).toEqual({ value: ["å"] });
+    expect(parse('["å"]', 5)).toEqual({ problem: "large" });
+    expect(parse("[1e20]", 6)).toEqual({ problem: "number" });
+    expect(parse("[1e10]", 6)).toEqual({ problem: "large" });
+  });
+
+  it("bounds mixed containers before serialization without recursive traversal", () => {
+    const nested = (n: number) => '{"a":['.repeat(n) + "]}".repeat(n);
+    expect(parse(nested(32)).problem).toBeUndefined();
+    expect(parse(nested(33))).toEqual({ problem: "depth" });
+    expect(parse(nested(15000))).toEqual({ problem: "depth" });
+  });
+});

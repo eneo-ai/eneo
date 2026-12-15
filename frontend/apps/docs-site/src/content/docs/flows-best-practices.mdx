@@ -78,10 +78,24 @@ Before starting a published flow in the new web app, check which steps
 refer directly to each form answer. A later step can still use the answer
 through an earlier step's result or by reading the whole input.
 
-If the flow requires JSON input, start it through the
-[API](/guides/flows-api-guide#get-the-run-contract). Pasting JSON into a
-text field won't work. If you can edit the flow, the run dialog shows which
-steps in the published version need JSON.
+For a single answer, add a field to the run form and choose it as the
+source in each step that needs the value. For a whole object or list,
+choose **JSON vid start** in a compatible step. This option is available
+when the flow has no form fields or step uploads. Include **Text vid start**
+if the flow also needs a separate text.
+
+To run the published flow in the new web app, paste the object or list into
+the JSON field or load a UTF-8 JSON file. The file fills the field locally.
+The app reads up to 16 MiB per field. The server sets a separate limit for
+the combined input after removing JSON formatting whitespace.
+Review the contents before starting. The run saves the submitted values.
+Follow the author's instructions about which values to include. A valid
+JSON document can still lack a value a step needs.
+
+Editors can expand **Steg som behöver JSON** to locate the steps. If the
+dialog only offers an [API start](/guides/flows-api-guide#get-the-run-contract),
+the published version or server does not describe the required inputs well
+enough to collect them in the app.
 
 In the step's **Underlag**, turn on **Ta emot filer** to let the person running
 the flow supply attachments. For text and JSON steps, choose whether those

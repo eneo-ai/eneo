@@ -102,6 +102,9 @@ def _limits() -> FlowInputLimits:
         ([1], None, {}, None, False, False),
         ([2, 4], None, {}, None, True, False),
         ([1], "case_id", {"case": "{{ flow_input.case_id }}"}, None, True, False),
+        ([2], "region", {"code": "{{region}}"}, "Fixed", True, False),
+        ([2], None, {"code": "{{json}}"}, "Fixed", False, False),
+        ([2], None, {"code": "{{text}}"}, "Fixed", False, False),
         ([1], "case_id", {"case": "flow_input.case_id"}, None, False, False),
         (
             [1, 3],
@@ -183,6 +186,10 @@ async def test_run_contract_inputs_come_from_the_published_version(
                     "step_order": order,
                     "assistant_id": str(draft.assistant_id),
                     "assistant_snapshot": assistant_snapshot(draft.assistant_id),
+                    # The prior step label collides with the tool's bare reference.
+                    "user_description": arguments.get("code", "").strip("{}")
+                    if order == 1
+                    else None,
                     "input_source": "flow_input" if order == 1 else "previous_step",
                     **(tool_input if order in tool_orders else {}),
                     **(
@@ -210,6 +217,7 @@ async def test_run_contract_inputs_come_from_the_published_version(
     assert contract.uses_flow_input is uses_flow_input
     assert contract.tool_step_orders == tool_orders
     assert contract.requires_json_input is requires_json
+    assert (contract.json_input is not None) is requires_json
     assert contract.json_input_steps == []
     if field:
         orders = tool_orders if uses_flow_input else []
@@ -231,6 +239,93 @@ async def test_run_contract_inputs_come_from_the_published_version(
                 if editable
                 else []
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("questions", "mixed_input", "keys", "requires_text"),
+    [
+        (["{{indata_json.case}}"], None, ["json"], False),
+        (["{{flow.input.structured}}", "{{indata_json}}"], None, ["structured"], False),
+        (
+            ["{{flow_input.structured}}", "{{flow.input.json}}"],
+            None,
+            ["json", "structured"],
+            False,
+        ),
+        (["{{indata_text}}", "{{indata_json}}"], None, ["json"], True),
+        (["{{flow_input.json}} {{flow.input.text}}"], None, ["json"], True),
+        (["{{flow_input}} {{flow_input.json}}"], None, ["json"], False),
+        (["{{indata_json}}"], "form", None, False),
+        (["{{indata_json}}"], "upload", None, False),
+        (["", "{{indata_json}}"], "document", None, False),
+        (["", "{{indata_json}}"], "audio", None, False),
+        (["", "{{indata_json}}"], "file", None, False),
+    ],
+)
+async def test_public_json_input_contract(
+    questions: list[str],
+    mixed_input: str | None,
+    keys: list[str] | None,
+    requires_text: bool,
+) -> None:
+    legacy_file = mixed_input in {"audio", "document", "file"}
+    step = _step(step_order=1, input_type="text")
+    flow = _flow(step=step).model_copy(update={"published_version": 123})
+    flow_service = AsyncMock()
+    flow_service.get_flow.return_value = flow
+    settings_service = AsyncMock()
+    settings_service.get_flow_input_limits_resolved.return_value = _limits()
+    versions = AsyncMock()
+    versions.get.return_value = _published_version(
+        version=123,
+        definition_json={
+            "schema_version": FLOW_DEFINITION_SCHEMA_VERSION,
+            "flow_id": str(flow.id),
+            "metadata_json": {
+                "form_schema": {"fields": [{"name": "case_id", "type": "text"}]}
+            }
+            if mixed_input == "form"
+            else {},
+            "steps": [
+                {
+                    "step_id": str(uuid4()),
+                    "step_order": order,
+                    "assistant_id": str(step.assistant_id),
+                    "assistant_snapshot": assistant_snapshot(step.assistant_id),
+                    "input_source": "flow_input" if order == 1 else "previous_step",
+                    "input_type": mixed_input if legacy_file and order == 1 else "text",
+                    "input_bindings": {"question": question} if question else None,
+                    "input_config": {
+                        "runtime_input": {"enabled": True, "input_format": "document"}
+                    }
+                    if mixed_input == "upload"
+                    else {},
+                    "output_mode": "pass_through",
+                    "output_type": "text",
+                }
+                for order, question in enumerate(questions, 1)
+            ],
+        },
+    )
+    contract = await _service(
+        flow_service=flow_service,
+        settings_service=settings_service,
+        flow_version_repo=versions,
+        settings=get_settings().model_copy(update={"flow_max_inline_text_bytes": 2048}),
+    ).get_run_contract(flow_id=flow.id, space=_SPACE)
+
+    assert contract.requires_json_input
+    assert contract.json_input_steps == []
+    if keys is None:
+        assert contract.json_input is None
+    else:
+        assert contract.json_input is not None
+        assert contract.json_input.model_dump() == {
+            "keys": keys,
+            "requires_text": requires_text,
+            "max_bytes": 2048 - len(b'"expected_flow_version":123,'),
+        }
 
 
 @pytest.mark.parametrize("mode", ["process_each_section", "summarize"])

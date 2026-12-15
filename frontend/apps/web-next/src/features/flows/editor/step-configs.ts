@@ -906,7 +906,7 @@ export function withTemplateBinding(
 
 /** A whole output object, which the renderer refuses for one placeholder. */
 export function isStructuredTemplateBinding(binding: string): boolean {
-  return /^\s*\{\{\s*(?:step_\d+\.output(?:\.structured)?|flow_input|flow\.input)\s*\}\}\s*$/.test(
+  return /^\s*\{\{\s*(?:step_\d+\.output(?:\.structured)?|flow_input|flow\.input|indata_json)\s*\}\}\s*$/.test(
     binding
   );
 }

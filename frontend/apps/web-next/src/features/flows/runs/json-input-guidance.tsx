@@ -5,6 +5,7 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useEffect } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { Collapsible } from "@/components/astryx/collapsible";
+import { structuredInputFor } from "./run-contract";
 import { docsUrl } from "@/lib/docs";
 import { inputSourceLabel, outputModeLabel } from "../editor/step-labels";
 import { stepName } from "../flow-steps";
@@ -26,14 +27,16 @@ export function JsonInputGuidance({
     flow.permissions.can_edit && flow.id === contract.flow_id
       ? contract.json_input_steps
       : undefined;
+  const editableInput = !!structuredInputFor(contract);
   const title = t("flow_runs_json_input_title");
   const description = steps?.length
     ? t("flow_runs_json_editor_help", { version: contract.published_flow_version })
     : t("flow_runs_json_input_help");
   const announce = useAnnounce();
   useEffect(() => {
-    if (current) announce(title + ". " + description);
-  }, [announce, current, title, description]);
+    if (!editableInput && current) announce(title + ". " + description);
+  }, [announce, editableInput, current, title, description]);
+  if (editableInput && (!current || !steps?.length)) return null;
   if (!current || !steps?.length) {
     return <Banner status="info" title={title} description={description} collapsible={false} />;
   }
@@ -50,11 +53,9 @@ export function JsonInputGuidance({
     return { id: step_id, order: step_order, match, inRequest: in_request };
   });
 
-  return (
+  const details = (
     <div className="flex flex-col gap-4">
-      <Banner status="info" title={title} description={description} collapsible={false} />
       <div className="flex flex-col gap-2">
-        <h3 className="text-ax-text m-0 text-base font-semibold">{t("flow_runs_json_steps")}</h3>
         {rows.some(({ match }) => !match) && (
           <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_changed")}</p>
         )}
@@ -118,6 +119,23 @@ export function JsonInputGuidance({
           {t("flow_runs_json_guide")}
         </Link>
       </div>
+    </div>
+  );
+  const heading = t("flow_runs_json_steps");
+  return editableInput ? (
+    <Collapsible
+      defaultIsOpen={false}
+      trigger={
+        <span className="block py-2 text-start font-medium pointer-coarse:py-3">{heading}</span>
+      }
+    >
+      {details}
+    </Collapsible>
+  ) : (
+    <div className="flex flex-col gap-4">
+      <Banner status="info" title={title} description={description} collapsible={false} />
+      <h3 className="text-ax-text m-0 text-base font-semibold">{heading}</h3>
+      {details}
     </div>
   );
 }

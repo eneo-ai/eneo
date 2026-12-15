@@ -629,6 +629,25 @@ class FlowTemplateReadinessPublic(BaseModel):
     message_code: str | None = None
 
 
+FlowJsonInputKey: TypeAlias = Literal["json", "structured"]
+
+
+class FlowJsonInputPublic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    keys: list[FlowJsonInputKey] = Field(
+        min_length=1,
+        description="Supply a separate JSON object or array under each listed key in input_payload_json.",
+    )
+    requires_text: bool = Field(
+        description="Also supply nonblank text under input_payload_json.text."
+    )
+    max_bytes: int = Field(
+        gt=0,
+        description="UTF-8 byte limit for compact input_payload_json after reserving space for run metadata.",
+    )
+
+
 class FlowJsonInputStepPublic(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -875,6 +894,10 @@ class FlowRunContractPublic(BaseModel):
     requires_json_input: bool = Field(
         default=False,
         description="Whether a published step explicitly reads a json or structured payload key at run start. Free text alone cannot supply it.",
+    )
+    json_input: FlowJsonInputPublic | None = Field(
+        default=None,
+        description="Run form requirements for JSON input without declared form fields or uploads. When absent and requires_json_input is true, use the API.",
     )
     json_input_steps: list[FlowJsonInputStepPublic] = Field(
         default_factory=lambda: cast(list[FlowJsonInputStepPublic], []),

@@ -20,6 +20,7 @@ import sqlalchemy as sa
 from eneo.database.tables.roles_table import Roles
 from eneo.database.tables.spaces_table import SpacesUsers
 from eneo.database.tables.users_table import users_roles_table
+from eneo.main.config import get_settings
 from eneo.roles.permissions import Permission
 from eneo.users.user import UserAdd, UserState
 
@@ -829,10 +830,17 @@ async def test_json_input_steps_are_visible_only_with_edit_access(
         url, headers={"X-API-Key": personal_key.json()["secret"]}
     )
     service = await client.get(url, headers={"X-API-Key": key.json()["secret"]})
+    input_limit = editor.json()["json_input"]["max_bytes"]
+    assert 0 < input_limit < get_settings().flow_max_inline_text_bytes
     for response in (editor, runner, personal, service):
         assert response.status_code == 200, response.text
         assert response.headers["cache-control"] == "private, no-store"
         assert response.json()["requires_json_input"] is True
+        assert response.json()["json_input"] == {
+            "keys": ["json"],
+            "requires_text": False,
+            "max_bytes": input_limit,
+        }
         assert "measurement" not in response.text
     (step,) = editor.json()["json_input_steps"]
     definition = await client.get(

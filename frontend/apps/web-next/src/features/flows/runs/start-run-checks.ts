@@ -4,6 +4,7 @@ import {
   runRequest,
   type RunChoices,
   type RunInputContract,
+  type StructuredAnswers,
   orderedFields,
   orderedInputs,
   takesFreeText,
@@ -81,7 +82,10 @@ export function reusedInput(
 
 /** Whether the form has anything a previous run's input could fill: fields, or a free text. */
 export function takesReusableInput(contract: RunInputContract): boolean {
-  return (contract.form_fields ?? []).length > 0 || takesFreeText(contract);
+  return (
+    !contract.requires_json_input &&
+    ((contract.form_fields ?? []).length > 0 || takesFreeText(contract))
+  );
 }
 
 /**
@@ -97,6 +101,7 @@ export function inputsComeFirst(
 
 /** What the run is sent, as the summary before starting lists it. */
 export type StartSummary = {
+  structured?: StructuredAnswers;
   /** The run's name, or null when it has none. */
   runLabel: string | null;
   /** The form fields given a value, in form order, each value as one line of text. */
@@ -162,6 +167,7 @@ export function startSummary(
   });
   const enabled = labelsSpeakers(contract, choices.speakerLabels);
   return {
+    structured: choices.structured,
     runLabel: choices.runLabel.trim() || null,
     multipleFileInputs: inputs.length > 1,
     speakers:
@@ -178,6 +184,7 @@ export function startSummary(
 /** Whether the summary has nothing to list. */
 export function summaryIsEmpty(summary: StartSummary): boolean {
   return (
+    !summary.structured &&
     summary.runLabel === null &&
     summary.fields.length === 0 &&
     summary.freeText === null &&

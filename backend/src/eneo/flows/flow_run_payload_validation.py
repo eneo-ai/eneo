@@ -27,6 +27,14 @@ def reject_reserved_input_payload_keys(
     )
 
 
+def inline_payload_size(payload: FlowPersistedJsonObject) -> int:
+    return len(
+        json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    )
+
+
 def ensure_inline_payload_size_allowed(
     *,
     flow_id: UUID,
@@ -39,14 +47,7 @@ def ensure_inline_payload_size_allowed(
     if input_payload_json is None:
         return
     try:
-        payload_size = len(
-            json.dumps(
-                input_payload_json,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        )
+        payload_size = inline_payload_size(input_payload_json)
     except UnicodeEncodeError as exc:
         raise FlowBadRequestException(
             "Flow run input payload contains text that is not valid UTF-8.",

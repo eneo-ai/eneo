@@ -5,6 +5,7 @@ import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useId, type ReactNode, type Ref } from "react";
 import { formatCalendarDate } from "@/lib/calendar-date";
 import { formatBytes } from "@/lib/format";
+import { StructuredPreview } from "./structured-run-fields";
 import { fieldLabel } from "./run-contract";
 import { inputLabel } from "./run-file-inputs";
 import type { RunFormField } from "./runs-api";
@@ -35,7 +36,11 @@ export function StartRunSummary({
   const t = useTranslations();
   const headingId = useId();
   // The run's name is no material for it.
-  const filled = summary.fields.length > 0 || summary.freeText !== null || summary.files.length > 0;
+  const filled =
+    !!summary.structured ||
+    summary.fields.length > 0 ||
+    summary.freeText !== null ||
+    summary.files.length > 0;
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4">
       <h3
@@ -123,6 +128,7 @@ export function RunInputDetails({
   const locale = useLocale();
   if (summaryIsEmpty(summary)) return null;
   // In the form's order: files first where the form shows them first.
+  const structured = Object.entries(summary.structured ?? {});
   const filesFirst = inputsComeFirst(
     summary.files.map(({ input }) => input),
     summary.fields.map(({ field }) => field)
@@ -181,6 +187,16 @@ export function RunInputDetails({
               : value}
           </span>
           {showFieldUsage && <FieldUsage field={field} />}
+        </MetadataListItem>
+      ))}
+      {structured.map(([name, value]) => (
+        <MetadataListItem
+          key={name}
+          label={
+            structured.length > 1 ? t("flow_runs_json_named", { name }) : t("flow_runs_json_label")
+          }
+        >
+          <StructuredPreview value={value} />
         </MetadataListItem>
       ))}
       {summary.freeText ? (
