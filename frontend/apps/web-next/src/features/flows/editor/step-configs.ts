@@ -179,7 +179,8 @@ export type RuntimeInputChange = Partial<RuntimeInput>;
 export function withRuntimeInput(
   inputConfig: unknown,
   inputType: InputType,
-  change: RuntimeInputChange
+  change: RuntimeInputChange,
+  previousInputType: InputType = inputType
 ): JsonObject {
   const config = objectOf(inputConfig);
   const stored = config.runtime_input;
@@ -202,7 +203,8 @@ export function withRuntimeInput(
   const format = FILE_INPUT_TYPES.has(inputType) ? inputType : change.inputFormat;
   if (format !== undefined) {
     // Document and file share their MIME list. Audio uses a different picker.
-    if ((format === "audio") !== (runtime.input_format === "audio")) {
+    const previousFormat = runtime.input_format ?? previousInputType;
+    if ((format === "audio") !== (previousFormat === "audio")) {
       delete runtime.accepted_mimetypes_override;
     }
     runtime.input_format = format;

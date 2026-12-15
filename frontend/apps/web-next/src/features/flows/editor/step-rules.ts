@@ -400,7 +400,8 @@ function syncUploads(step: StepConfig, previousType: InputType): StepConfig {
       input_config: withRuntimeInput(
         step.input_config,
         step.input_type,
-        runtime.enabled ? {} : { enabled: true, required: true }
+        runtime.enabled ? {} : { enabled: true, required: true },
+        previousType
       )
     };
   }

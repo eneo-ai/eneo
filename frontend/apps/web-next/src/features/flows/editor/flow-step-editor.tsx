@@ -670,11 +670,13 @@ function StepEditorSession({
   }
 
   const { draft, stepOrder, flow } = session;
+  const suggestedContract =
+    session.saved.output_contract === null &&
+    contractDrafts.output_contract === undefined &&
+    sameJson(draft.output_contract, NEW_DOCUMENT_CONTRACT);
   const canToggleDocumentContract =
-    (draft.output_contract === null ||
-      (session.saved.output_contract === null &&
-        sameJson(draft.output_contract, NEW_DOCUMENT_CONTRACT))) &&
-    !contractDrafts.output_contract?.trim();
+    suggestedContract ||
+    (draft.output_contract === null && !contractDrafts.output_contract?.trim());
   const cleanedContract = withoutDocumentSources(session.saved, draft);
   const sourceNotice =
     cleanedContract &&
@@ -759,6 +761,20 @@ function StepEditorSession({
     if (!session) return;
     pin();
     const current = session.draft;
+    // Disabling uploads or replacing their source also withdraws an untouched suggestion.
+    if (
+      suggestedContract &&
+      !readRuntimeInput(next.input_config).enabled &&
+      sameJson(current.output_contract, next.output_contract)
+    ) {
+      next = {
+        ...next,
+        output_contract: null,
+        input_config: withRuntimeInput(next.input_config, next.input_type, {
+          executionMode: "single_call"
+        })
+      };
+    }
     const changed = EDITABLE_STEP_FIELDS.filter((field) => !sameJson(current[field], next[field]));
     if (changed.length === 0) return;
     const saved = session.saved;

@@ -61,6 +61,12 @@ describe("underlag", () => {
 });
 
 describe("uploads", () => {
+  it("keeps a legacy audio restriction when editing the field label", () => {
+    const input = { runtime_input: { enabled: true, accepted_mimetypes_override: ["audio/wav"] } };
+    const renamed = withRuntimeInput(input, "audio", { label: "Samråd" });
+    expect(readRuntimeInput(renamed).acceptedMimetypes).toEqual(["audio/wav"]);
+  });
+
   it("resets MIME restrictions only when crossing between audio and documents", () => {
     const stored = withRuntimeInput(null, "document", {
       enabled: true,

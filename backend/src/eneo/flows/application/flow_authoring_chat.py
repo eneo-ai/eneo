@@ -195,9 +195,10 @@ records. Policy may lower it. Required means at least one, never an exact
 count above one. Explain that limit when several files are expected.
 An audio upload is a transcribe step. When the flow cannot run without the
 upload it is required. A saved first step gets the same value with update_step as
-input_config.runtime_input, its input_format (document or file) also as
-input_type. For pasted text with optional attachments, keep text input and
-add the optional upload with update_step. Neither field enforces either/or.
+input_config.runtime_input. For upload alone, set input_type to its input_format
+(document or file). For pasted text with optional attachments, start with a
+text step and use update_step with input_type text and required false on the
+upload. Neither field enforces either/or.
 A later text step reading earlier answers can take its own upload at run
 start via update_step too. An explicit question must read {{ step_input.text }}.
 An AI step whose input may exceed its model's window gets long_material

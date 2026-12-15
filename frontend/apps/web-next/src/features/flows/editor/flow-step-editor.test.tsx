@@ -190,6 +190,40 @@ describe("FlowStepEditor", () => {
     });
   });
 
+  it("drops the suggested schema if uploads are switched off before the first save", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({ user_description: "Läs ansökan" }),
+        makeStep({
+          id: "step-2",
+          step_order: 2,
+          input_type: "text",
+          input_source: "previous_step",
+          input_config: {
+            runtime_input: { enabled: true, input_format: "document", max_files: 4 }
+          },
+          output_type: "json"
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow, { stepId: "step-2" });
+    fireEvent.click(await screen.findByRole("radio", { name: /^Ett resultat per dokument/ }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: messages.flow_step_editor_uploads_enabled })
+    );
+    expect(screen.queryByText(messages.flow_step_editor_sources_title)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    await screen.findByText(messages.flow_step_editor_saved);
+    const patch = patchBodies()[0];
+    expect(patch).toMatchObject({
+      step_edits: [
+        { changes: { input_config: { runtime_input: { enabled: false, max_files: 4 } } } }
+      ]
+    });
+    expect(JSON.stringify(patch)).not.toMatch(/output_contract|per_source/);
+  });
+
   it("does not ask the model to invent file identities when leaving per-document mode", async () => {
     const contract = documentContract();
     const item = contract.properties.documents.items;
