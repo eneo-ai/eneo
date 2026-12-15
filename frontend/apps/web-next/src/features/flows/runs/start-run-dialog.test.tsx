@@ -309,6 +309,35 @@ describe("StartRunDialog", () => {
     await within(dialog).findByText(messages.flow_runs_summary_title);
   });
 
+  it("shows the inherited speaker limit without turning it into a run override", async () => {
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({ input_format: "audio", accepted_mimetypes: ["audio/wav"] })
+        ],
+        transcription: {
+          live: { available: false },
+          speaker_labels: {
+            default: true,
+            selectable: true,
+            required: false,
+            unavailable_reason: null
+          },
+          max_speakers: { default: 6, form_field: null, participants_field: null }
+        }
+      })
+    );
+    pickFile(dialog, new File(["RIFF"], "möte.wav", { type: "audio/wav" }));
+    await within(dialog).findByText(/Uppladdad/);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(await within(dialog).findByText("Ja, högst 6 talare")).toBeTruthy();
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const start = api.stub.calls.find((entry) => `${entry.method} ${entry.path}` === START);
+    expect(start?.init.body).not.toHaveProperty("max_speakers");
+  });
+
   async function groupedAudio(maxFiles: number) {
     const opened = await openDialog(
       makeContract({

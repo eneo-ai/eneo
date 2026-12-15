@@ -125,6 +125,15 @@ function shownValue(field: RunFormField, value: FieldValue | undefined): string 
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Match settle_max_speakers without sending an inherited value as an override. */
+function speakerLimit(contract: RunContract, request: RunCreateRequest) {
+  // An explicit null requests automatic counting. Only an omitted limit inherits.
+  if (request.max_speakers !== undefined) return request.max_speakers;
+  const option = contract.transcription?.max_speakers;
+  const answer = option?.form_field ? request.input_payload_json?.[option.form_field] : null;
+  return typeof answer === "number" ? answer : option?.default;
+}
+
 /**
  * The summary before starting: the run's name, the fields given a value, the
  * free text and the files, as the start request will send them. Empty
@@ -152,13 +161,14 @@ export function startSummary(
     const singleRecording = request.step_inputs?.[input.step_id]?.single_recording === true;
     return stored.length > 0 ? [{ input, files: stored, singleRecording }] : [];
   });
+  const enabled = labelsSpeakers(contract, choices.speakerLabels);
   return {
     runLabel: choices.runLabel.trim() || null,
     multipleFileInputs: inputs.length > 1,
     speakers:
       contract.transcription?.speaker_labels &&
       files.some((group) => group.input.input_format === "audio")
-        ? { enabled: labelsSpeakers(contract, choices.speakerLabels), max: request.max_speakers }
+        ? { enabled, max: enabled ? speakerLimit(contract, request) : undefined }
         : undefined,
     fields,
     freeText: freeText || null,

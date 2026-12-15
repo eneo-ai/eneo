@@ -292,7 +292,11 @@ function StartRunForm({
   const freeTextNeeded = freeTextForm && takesInput(flow, contract);
   const freeTextAnchor = `${formId}-free-text`;
   const freeTextMissing = submitted && freeTextNeeded && !freeText.trim();
-  const fieldIssues = submitted ? fieldProblems(fields, values) : {};
+  const maxSpeakerOption = contract.transcription?.max_speakers;
+  const speakerCountField = labelsSpeakers(contract, speakerLabels)
+    ? maxSpeakerOption?.form_field
+    : null;
+  const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : {};
   const inputIssues = submitted ? inputProblems(contract, uploads) : {};
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);
 
@@ -411,7 +415,7 @@ function StartRunForm({
       void startNow(reviewed);
       return;
     }
-    const foundFields = fieldProblems(fields, values);
+    const foundFields = fieldProblems(fields, values, speakerCountField);
     const foundInputs = inputProblems(contract, uploads);
     flushSync(() => {
       setSubmitted(true);
@@ -483,7 +487,6 @@ function StartRunForm({
     start.mutate(withRunLabel(request, review.summary.runLabel ?? ""));
   }
 
-  const maxSpeakerOption = contract.transcription?.max_speakers;
   const fieldsBlock = (
     <Fragment key="fields">
       <ReuseLastInput

@@ -152,6 +152,43 @@ describe("startSummary", () => {
     ]);
   });
 
+  it.each([
+    { field: "antal", answer: "3", limit: null, expected: 3 },
+    { field: "antal", answer: "", limit: null, expected: 6 },
+    { field: null, answer: "", limit: 1, expected: 1 }
+  ])(
+    "shows the speaker limit from $field or the run ($limit) as $expected",
+    ({ field, answer, limit, expected }) => {
+      const audio = makeContract({
+        steps_requiring_input: [makeInput({ input_format: "audio" })],
+        form_fields: [{ name: "antal", label: "Antal", type: "number", required: false }],
+        transcription: {
+          live: { available: false },
+          speaker_labels: {
+            default: true,
+            selectable: true,
+            required: false,
+            unavailable_reason: null
+          },
+          max_speakers: { default: 6, form_field: field, participants_field: null }
+        }
+      });
+      const summary = startSummary(audio, {
+        ...audioChoices,
+        runLabel: "",
+        freeText: "",
+        values: { antal: answer },
+        maxSpeakers: limit,
+        uploads: {
+          "step-1": [
+            { key: "a", fileId: "f", name: "a.wav", size: 2, mimetype: "audio/wav", state: "done" }
+          ]
+        }
+      });
+      expect(summary.speakers).toEqual({ enabled: true, max: expected });
+    }
+  );
+
   it("carries the free text of a form that takes one, and is empty when nothing is filled in", () => {
     const free = makeContract();
     const choices = { runLabel: " ", values: {}, uploads: {} };

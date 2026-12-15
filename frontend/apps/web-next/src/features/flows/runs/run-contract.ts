@@ -16,7 +16,7 @@ export type FieldValue = string | string[];
 export type FormValues = Record<string, FieldValue>;
 
 /** What keeps a form field's value from being accepted. */
-export type FieldProblem = "required" | "number" | "date" | "option";
+export type FieldProblem = "required" | "number" | "speakerCount" | "date" | "option";
 
 /** What keeps a step's files from being accepted. */
 export type InputProblem =
@@ -187,12 +187,19 @@ export function fieldProblem(
 /** Every field that cannot be sent as it is, by field name. */
 export function fieldProblems(
   fields: readonly RunFormField[],
-  values: FormValues
+  values: FormValues,
+  speakerCountField?: string | null
 ): Record<string, FieldProblem> {
   const problems: Record<string, FieldProblem> = {};
   for (const field of fields) {
-    const problem = fieldProblem(field, values[field.name]);
-    if (problem) problems[field.name] = problem;
+    const value = values[field.name];
+    const problem = fieldProblem(field, value);
+    if (problem) {
+      problems[field.name] = problem;
+    } else if (field.name === speakerCountField && singleValue(value)) {
+      const count = Number(value);
+      if (!Number.isInteger(count) || count < 1) problems[field.name] = "speakerCount";
+    }
   }
   return problems;
 }

@@ -3284,6 +3284,7 @@
   "flow_runs_field_required": "Fyll i {field}.",
   "flow_runs_field_required_choose": "Välj {field}.",
   "flow_runs_field_number": "{field} måste vara ett tal, till exempel 12 eller 3.5.",
+  "flow_runs_field_speaker_count": "Ange ett heltal från 1 och uppåt i fältet ”{field}”.",
   "flow_runs_field_date": "{field} måste vara ett datum, till exempel 2026-10-21.",
   "flow_runs_field_option": "Välj {field} bland alternativen.",
   "flow_runs_input_label_unnamed": "Filer till steg {order}",
