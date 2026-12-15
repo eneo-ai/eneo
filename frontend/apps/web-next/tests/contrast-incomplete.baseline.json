@@ -233,7 +233,7 @@
  },
  "ipad-landscape-dark|/spaces/$/flows/$": {
   "bgOverlap": 2,
-  "elmPartiallyObscured": 6
+  "elmPartiallyObscured": 9
  },
  "ipad-landscape-dark|/spaces/$/flows/$/runs/$": {
   "bgOverlap": 8,
@@ -377,7 +377,7 @@
  },
  "ipad-landscape-light|/spaces/$/flows/$": {
   "bgOverlap": 2,
-  "elmPartiallyObscured": 6
+  "elmPartiallyObscured": 9
  },
  "ipad-landscape-light|/spaces/$/flows/$/runs/$": {
   "bgOverlap": 8,
