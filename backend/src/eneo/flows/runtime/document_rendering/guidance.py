@@ -11,6 +11,10 @@ from eneo.flows.runtime.document_rendering.blocks import (
     MAX_HEADING_LEVEL,
     MAX_LIST_LEVEL,
 )
+from eneo.flows.runtime.document_rendering.chart_blocks import (
+    CHART_FENCE,
+    MAX_DOCUMENT_CHARTS,
+)
 
 _SUPPORTED_MARKDOWN = (
     "Supported Markdown: headings, paragraphs separated by blank lines, "
@@ -21,6 +25,22 @@ _SUPPORTED_MARKDOWN = (
     "pipe tables with a header row, "
     "**bold**, *italic*, `code` and "
     "[text](https://…) links. HTML, images and other syntax are not rendered."
+)
+# The limits named here are the chart engine's (the runtime's chart spec).
+_CHART_BLOCK = (
+    "Add a chart only when your instructions ask for a chart or diagram. A "
+    f"chart is a fenced code block marked {CHART_FENCE}, on its own between "
+    "paragraphs (never inside a list or table), whose body is one JSON object: "
+    '{"type": "bar" | "line" | "pie" | "scatter", "title": "what the chart '
+    'shows", "labels": ["one per category"], "series": [{"name": "legend '
+    'name", "values": [one number per label, null for a missing value]}]}. '
+    "Use at most 8 series; a pie takes one series of at most 12 slices with no "
+    'negative values; a scatter series also takes "x" with one number per '
+    'value and uses no labels. Optional: "x_label", "y_label", "unit" (such '
+    'as "%" or "kr"), "stacked": true (bar only) and "table": false to leave '
+    "out the table of the chart's figures that is otherwise written under it. "
+    "Use only figures from your material, and do not repeat them in a table "
+    f"of your own. At most {MAX_DOCUMENT_CHARTS} charts per document."
 )
 _NO_PLACEHOLDERS = (
     "Never write bracketed placeholders such as [Infoga datum] or [Namn]; omit "
@@ -41,6 +61,7 @@ def document_markdown_guidance(*, artifact_name: str) -> tuple[str, ...]:
         "Use heading levels in order without skipping ('##' under '#', '###' "
         f"under '##'), at most {MAX_HEADING_LEVEL} levels.",
         _SUPPORTED_MARKDOWN,
+        _CHART_BLOCK,
         _NO_PLACEHOLDERS,
         "Do not output binary file contents, base64, XML/ZIP internals, or PDF "
         "object syntax.",

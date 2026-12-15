@@ -29,7 +29,7 @@ import { element, find, rootElement, serializeXml, textNode, type Element } from
 
 type MarkdownDocument = Extract<DocumentSpec, { kind: "markdown" }>;
 /** A value for one placeholder: text, or Markdown for a rich control. */
-export type Fill = { placeholder: Placeholder; value: string };
+export type Fill = { placeholder: Placeholder; value: string; blocks?: Block[] };
 export type Filled = { buffer: Buffer; placeholders: string[] };
 
 /**
@@ -156,7 +156,7 @@ async function patchTemplate(
         placeToken(sdt, name);
         rich.push({
           token: name,
-          blocks: parseMarkdown(fill.value),
+          blocks: fill.blocks ?? parseMarkdown(fill.value),
           headingShift: placeholder.headingLevel,
           ...(fill.placeholder === inspection.contentPlaceholder ? { lead: options.lead } : {}),
         });
@@ -176,7 +176,7 @@ async function patchTemplate(
       // The content placeholder takes the whole document, not a value.
       rich.push({
         token: key,
-        blocks: parseMarkdown(fill.value),
+        blocks: fill.blocks ?? parseMarkdown(fill.value),
         headingShift: 0,
         lead: options.lead,
       });
@@ -274,7 +274,7 @@ export async function renderIntoTemplate(
   const inspection = await inspectTemplate(zip);
   const organisation = options.organisationName ?? "Eneo";
   const today = localDate(options.timeZone);
-  const blocks = parseMarkdown(document.content);
+  const blocks = parseMarkdown(document.content, document.images);
   const startsWithTitle = blocks[0]?.type === "heading" && blocks[0].level === 1;
   const others = fillable(inspection).filter(
     (placeholder) => placeholder !== inspection.contentPlaceholder && placeholder.kind !== "rich",
@@ -298,7 +298,7 @@ export async function renderIntoTemplate(
   );
   const lead = document.includeTitle !== false && !titled && !startsWithTitle;
   const content = inspection.contentPlaceholder;
-  if (content) fills.push({ placeholder: content, value: document.content });
+  if (content) fills.push({ placeholder: content, value: document.content, blocks });
   return patchTemplate(zip, inspection, fills, {
     images: options.images,
     organisationName: organisation,

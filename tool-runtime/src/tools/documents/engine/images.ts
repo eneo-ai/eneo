@@ -71,7 +71,16 @@ export async function loadDocumentImages(
       if (block.type === "list") for (const item of block.items) visit(item.children);
     }
   };
-  visit(parseMarkdown(document.content));
+  const body = parseMarkdown(document.content);
+  // A chart table was budgeted once, for one standalone image.
+  for (const image of declared) {
+    if (
+      image.table &&
+      body.filter((block) => block.type === "image" && block.id === image.id).length !== 1
+    )
+      throw new RenderError("Place each chart with a table exactly once as a standalone image.");
+  }
+  visit(body);
   // An image declared for a line the document already has needs no ID, and that line may
   // since have been edited away; an ID is declared to be placed.
   if (

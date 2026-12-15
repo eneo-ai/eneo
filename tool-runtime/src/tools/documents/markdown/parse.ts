@@ -2,6 +2,7 @@
 // links keep http, https and mailto only. Declared image:ID blocks, and the eneo-file: lines
 // a Markdown document keeps its images as, embed local assets; other images become alt text
 // and nothing here touches the network. The engines render this tree, never the markdown.
+import type { DocumentImage } from "../ports";
 import { marked, type Token, type Tokens } from "marked";
 
 export type Inline = {
@@ -191,9 +192,27 @@ function blocks(tokens: Token[], depth: number): Block[] {
   }
   return out;
 }
-export function parseMarkdown(markdown: string): Block[] {
+export function parseMarkdown(markdown: string, images?: DocumentImage[]): Block[] {
   const tokens = marked.lexer(markdown.replace(/\r\n?/g, "\n"), { gfm: true });
-  return blocks(tokens, 0);
+  const parsed = blocks(tokens, 0);
+  if (!images?.some((image) => image.table)) return parsed;
+  // Only a parsed, standalone image can place a chart table. A matching line
+  // inside a code sample is part of the sample.
+  const result: Block[] = [];
+  const literalRow = (row: string[]) => row.map((text) => [{ text }]);
+  for (const block of parsed) {
+    result.push(block);
+    if (block.type !== "image") continue;
+    const table = images.find((image) => image.id === block.id)?.table;
+    if (!table?.length) continue;
+    result.push({
+      type: "table",
+      header: literalRow(table[0]!),
+      rows: table.slice(1).map(literalRow),
+      align: table[0]!.map(() => null),
+    });
+  }
+  return result;
 }
 export function plainText(runs: Inline[]): string {
   return runs.map((r) => r.text).join("");

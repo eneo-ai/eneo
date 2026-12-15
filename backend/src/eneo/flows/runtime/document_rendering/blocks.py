@@ -14,6 +14,8 @@ DocumentBlockKind = Literal[
     "numbered_list",
     "code",
     "table",
+    # A chart the runtime draws; ``text`` holds the chart as JSON (chart_blocks).
+    "chart",
 ]
 
 # Heading depth the renderers accept. Word ships Heading 1-9 but accessibility
