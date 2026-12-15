@@ -861,6 +861,43 @@ class TestImageGeneration:
 # --- logs --------------------------------------------------------------------
 
 
+async def test_a_name_the_openai_sdk_sets_itself_blocks_every_route(
+    loopback: LoopbackProvider, tmp_path: Path
+):
+    # Saved before the name was reserved. The SDK would replace the value.
+    headers = ProviderOutboundHeaders(
+        provider_id=uuid4(),
+        provider_type="hosted_vllm",
+        headers=(OutboundHeader(id="1", name="x-stainless-retry-count", value="5"),),
+        user=_user(),
+    )
+    routes = [
+        lambda: _completion_adapter(loopback.base_url, headers).get_response(
+            context=SimpleNamespace(), model_kwargs={}
+        ),
+        lambda: _embedding_adapter(loopback.base_url, headers).get_embedding_for_query(
+            "q"
+        ),
+        lambda: _transcription_adapter(loopback.base_url, headers)._transcribe_chunk(
+            _audio(tmp_path)
+        ),
+        lambda: _reranker(loopback.base_url, headers).rerank("q", ["a"]),
+        lambda: _generate_image(loopback.base_url, headers),
+        lambda: _generate_image(loopback.base_url, headers, [b"reference"]),
+    ]
+
+    for route in routes:
+        with pytest.raises(ProviderRejectedRequestException) as exc_info:
+            await route()
+        assert exc_info.value.details == {
+            "reason": "reserved_name",
+            "retryable": False,
+            "header": "x-stainless-retry-count",
+        }
+
+    assert loopback.captured == []
+
+
 class _Capture(logging.Handler):
     def __init__(self) -> None:
         super().__init__(logging.DEBUG)
