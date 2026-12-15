@@ -14,6 +14,7 @@ import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
   stays,
+  uploadCapacity,
   type RecordingPartInfo,
   type UploadEntry,
   type UploadsByStep
@@ -379,8 +380,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const input = files.current.get(first.key)?.input;
     if (input?.max_duration_seconds == null || input.max_files == null || input.max_files <= 1)
       return;
-    const slots =
-      input.max_files - rows.filter((entry) => entry.state !== "checking" && stays(entry)).length;
+    const { remaining: slots } = uploadCapacity(input, rows);
     if (slots > 0) {
       for (const entry of pending.slice(0, slots)) {
         const kept = files.current.get(entry.key);
@@ -542,27 +542,12 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
   }
 
   function send(stepId: string, key: string) {
-    const entry = current.current[stepId]?.find((candidate) => candidate.key === key);
+    const rows = current.current[stepId] ?? [];
+    const entry = rows.find((candidate) => candidate.key === key);
     const kept = files.current.get(key);
-    if (!entry || entry.state !== "failed" || !kept) return;
+    if (entry?.state !== "failed" || !entry.retryable || !kept) return;
     const { input, file } = kept;
-    // A provisional replacement shares the original's slot until its duration check succeeds.
-    const taken = (current.current[stepId] ?? []).filter(
-      (candidate) =>
-        candidate.key !== key &&
-        files.current.get(candidate.key)?.replaces !== key &&
-        stays(candidate)
-    ).length;
-    if (input.max_files != null && taken >= input.max_files) {
-      retries.reset(key);
-      update(stepId, key, {
-        problem: t("flow_runs_upload_too_many", { count: input.max_files }),
-        retryable: false,
-        nextRetryAt: undefined,
-        refused: !entry.recording
-      });
-      return;
-    }
+    if (uploadCapacity(input, rows).retryBlock(entry)) return;
     update(stepId, key, {
       state: "uploading",
       progress: 0,

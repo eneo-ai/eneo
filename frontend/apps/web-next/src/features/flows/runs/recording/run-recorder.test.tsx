@@ -8,6 +8,7 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import { makeFlow } from "../../flow-fixtures";
+import * as audioLength from "../audio-length";
 import { makeContract, makeInput } from "../run-fixtures";
 import type { RunContract, RunPublic } from "../runs-api";
 import { memoryRecordings, type StoredPart } from "./recording-store";
@@ -612,6 +613,39 @@ describe("RunRecorder in the start dialog", () => {
     });
     await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
     await waitFor(() => expect(retry.isConnected).toBe(false));
+  });
+
+  it("retries a recorded part in its reserved place while picked clips await duration checks", async () => {
+    installBrowser();
+    grantMicrophone();
+    FakeUpload.failNext = true;
+    const { dialog } = await openDialog(audioContract(false, 1800, 2));
+    await recordAndStop(dialog);
+    await within(dialog).findByText(/^Nytt försök kl/);
+    let finish!: (seconds: number) => void;
+    const measure = vi
+      .spyOn(audioLength, "measureAudioSeconds")
+      .mockResolvedValue(30)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+    const clips = ["one.webm", "two.webm"].map(
+      (name) => new File(["a"], name, { type: "audio/webm" })
+    );
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: clips } });
+    expect(within(dialog).getAllByText(messages.flow_runs_checking_audio)).toHaveLength(2);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(FakeUpload.sent[0]?.name).toMatch(/^recording-/));
+    await act(async () => finish(30));
+    const refusal = await within(dialog).findByText(/Steget tar högst/);
+    expect(refusal.closest("li")?.textContent).toContain("two.webm");
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(FakeUpload.sent[1]).toBe(clips[0]);
   });
 
   it("shows the live text while recording and uses the stored transcript of a recording heard whole", async () => {

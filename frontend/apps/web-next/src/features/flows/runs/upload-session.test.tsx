@@ -189,19 +189,20 @@ it("sends a picked file again only when a recorded part waiting to be sent leave
   );
   const [picked, part] = hook.result.current.uploads["step-1"]!;
 
-  // The waiting part holds the only slot: the picked file is refused for room.
+  // The recording keeps its place. The picked file can still be retried later.
   act(() => hook.result.current.retry("step-1", picked!.key));
-  expect(hook.result.current.uploads["step-1"]?.[0]).toMatchObject({
-    state: "failed",
-    retryable: false,
-    refused: true
-  });
+  expect(hook.result.current.uploads["step-1"]?.[0]).toEqual(picked);
   expect(UploadRequest.sent).toHaveLength(2);
 
   // The part may use its own slot.
   act(() => hook.result.current.retry("step-1", part!.key));
   await waitFor(() => expect(UploadRequest.sent).toHaveLength(3));
   expect(hook.result.current.uploads["step-1"]?.[1]?.state).toBe("uploading");
+
+  act(() => hook.result.current.remove("step-1", part!.key));
+  act(() => hook.result.current.retry("step-1", picked!.key));
+  await waitFor(() => expect(UploadRequest.sent).toHaveLength(4));
+  expect(hook.result.current.uploads["step-1"]?.[0]?.state).toBe("uploading");
 });
 
 it("aborts outstanding uploads on session change and releases settled request listeners", async () => {

@@ -14,7 +14,7 @@ import { formatBytes } from "@/lib/format";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { UploadRetryHint } from "./recording/upload-retry-hint";
-import { stays, type InputProblem, type UploadEntry } from "./run-contract";
+import { uploadCapacity, type InputProblem, type UploadEntry } from "./run-contract";
 import { inputLimitsText } from "./run-format";
 import type { RuntimeInput } from "./runs-api";
 
@@ -93,6 +93,7 @@ function UploadRow({
   order,
   onRemove,
   onRetry,
+  retryBlock,
   onSave,
   onDownload
 }: {
@@ -100,15 +101,22 @@ function UploadRow({
   order?: { position: number; total: number; move: (delta: number) => void };
   onRemove: () => void;
   onRetry: (() => void) | null;
+  retryBlock: "checking" | "full" | null;
   onSave: (() => void) | null;
   onDownload: (() => void) | null;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const percent = Math.round((entry.progress ?? 0) * 100);
+  const retryMessage =
+    retryBlock === "checking"
+      ? t("flow_runs_retry_checking")
+      : retryBlock === "full"
+        ? t("flow_runs_retry_full")
+        : undefined;
   return (
     <li className="border-ax-border grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-t py-2 first:border-t-0">
-      <span className="mt-0.5 shrink-0" aria-hidden="true">
+      <span className="mt-0.5 w-4" aria-hidden="true">
         {entry.state === "done" ? (
           <CircleCheck className="text-ax-success size-4" />
         ) : entry.state === "failed" ? (
@@ -142,7 +150,7 @@ function UploadRow({
           />
         ) : null}
         {entry.state === "failed" && entry.problem ? (
-          <span className="text-ax-error text-xs">{entry.problem}</span>
+          <span className="text-ax-error text-xs">{retryMessage ?? entry.problem}</span>
         ) : null}
         {entry.state === "failed" && entry.retryable && entry.recording ? (
           <span className="text-ax-text-secondary text-xs">
@@ -154,7 +162,7 @@ function UploadRow({
         align="center"
         justify="end"
         gap={2}
-        className={order ? "phone:col-span-full" : undefined}
+        className={order || onRetry ? "phone:col-span-full" : undefined}
       >
         {order && (
           <HStack gap={2} className="phone:me-auto wide:me-2">
@@ -179,6 +187,8 @@ function UploadRow({
         {onRetry ? (
           <IconButton
             label={t("flow_transcript_upload_retry", { name: entry.name })}
+            tooltip={retryMessage}
+            isDisabled={!!retryBlock}
             icon={<RotateCw aria-hidden="true" />}
             variant="ghost"
             size="sm"
@@ -273,7 +283,7 @@ export function RunFileInput({
   // A pick with no file the step takes: the field's own sentence (the wrong type or size, by
   // name) says more than the form's earlier one, which would otherwise cover it.
   const [pickRejected, setPickRejected] = useState(false);
-  const counted = entries.filter((entry) => entry.state !== "checking" && stays(entry)).length;
+  const { counted, retryBlock } = uploadCapacity(input, entries);
   const ready = entries.filter((entry) => entry.state === "done").length;
   const canOrder =
     input.input_format === "audio" &&
@@ -378,9 +388,13 @@ export function RunFileInput({
                 rescue(fieldControl);
                 onRemove(entry.key);
               }}
+              retryBlock={entry.state === "failed" && entry.retryable ? retryBlock(entry) : null}
               onRetry={
                 entry.state === "failed" && entry.retryable && onRetry
-                  ? () => onRetry(entry.key)
+                  ? () => {
+                      rescue(fieldControl);
+                      onRetry(entry.key);
+                    }
                   : null
               }
               onSave={

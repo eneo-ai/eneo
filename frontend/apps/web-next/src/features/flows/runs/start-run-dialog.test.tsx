@@ -436,6 +436,58 @@ describe("StartRunDialog", () => {
     expect(within(dialog).queryByText("one.wav")).toBeNull();
   });
 
+  it.each(["accepted", "overlong", "removed"])(
+    "keeps retry available after a competing clip leaves a two-file step (%s)",
+    async (outcome) => {
+      const { dialog } = await timedAudio(2);
+      const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
+      pickFile(dialog, wav("one.wav"));
+      await within(dialog).findByText(/Uppladdad/);
+      const original = wav("two.wav");
+      FakeUpload.hold = true;
+      pickFile(dialog, original);
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+      act(() => FakeUpload.sent[1]!.fail());
+      FakeUpload.hold = false;
+      const name = messages.flow_transcript_upload_retry.replace("{name}", original.name);
+      const retry = await within(dialog).findByRole("button", { name });
+      const finish = holdNextDuration();
+      pickFile(dialog, wav("extra.wav"));
+      fireEvent.click(retry);
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(FakeUpload.sent).toHaveLength(2);
+      expect(
+        within(dialog)
+          .getByRole("button", { name, description: messages.flow_runs_retry_checking })
+          .getAttribute("aria-disabled")
+      ).toBe("true");
+      if (outcome === "removed") fireEvent.click(button(dialog, "Ta bort extra.wav"));
+      await act(async () => finish(outcome === "overlong" ? 65 : 30));
+      if (outcome === "accepted") {
+        await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+        expect(
+          within(dialog)
+            .getByRole("button", { name, description: messages.flow_runs_retry_full })
+            .getAttribute("aria-disabled")
+        ).toBe("true");
+      } else {
+        expect(button(dialog, name).getAttribute("aria-disabled")).not.toBe("true");
+      }
+      if (outcome !== "removed") fireEvent.click(button(dialog, "Ta bort extra.wav"));
+      fireEvent.click(button(dialog, name));
+      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+      expect(FakeUpload.sent).toHaveLength(outcome === "accepted" ? 4 : 3);
+      expect(FakeUpload.sent.at(-1)?.body.get("upload_file")).toBe(original);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const summary = await within(dialog).findByRole("region", {
+        name: messages.flow_runs_summary_title
+      });
+      expect(within(summary).getByText("two.wav")).toBeTruthy();
+    }
+  );
+
   it.each(["before", "during"])(
     "keeps a retryable audio upload that failed %s the replacement check",
     async (when) => {

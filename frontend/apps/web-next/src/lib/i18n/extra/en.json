@@ -3312,6 +3312,8 @@
   "flow_runs_upload_not_started": "The upload did not start within {seconds} s. Check your connection and try again.",
   "flow_runs_upload_server_not_responding": "The file was sent, but the server did not respond within {seconds} s. Try again.",
   "flow_runs_upload_network": "The file did not arrive. Try again with the button, or remove the file.",
+  "flow_runs_retry_checking": "Upload failed. Wait while the audio length is checked.",
+  "flow_runs_retry_full": "Upload failed. Remove another file to try again.",
   "flow_runs_upload_finished": "{name} has uploaded.",
   "flow_runs_upload_failed": "{name} did not upload.",
   "flow_runs_refusal_pdf_extraction_busy": "Eneo is reading text from other files right now. Wait a moment and choose the file again.",

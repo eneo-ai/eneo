@@ -74,6 +74,29 @@ export function stays(entry: UploadEntry): boolean {
   return entry.state !== "failed" || Boolean(entry.recording && entry.retryable);
 }
 
+/** A pending clip reserves a place but does not count as an accepted file yet. */
+export function uploadCapacity(input: RuntimeInput, entries: readonly UploadEntry[]) {
+  let counted = 0;
+  let checking = 0;
+  for (const entry of entries) {
+    if (entry.state === "checking") checking++;
+    else if (stays(entry)) counted++;
+  }
+  const remaining = (input.max_files ?? Infinity) - counted;
+  return {
+    counted,
+    remaining,
+    retryBlock(entry: UploadEntry) {
+      // Recorded parts already hold a place, even between automatic attempts.
+      if (entry.recording) return null;
+      if (remaining <= 0) return "full";
+      // In a single-file field the replacement shares the original's place.
+      if (input.max_files !== 1 && checking >= remaining) return "checking";
+      return null;
+    }
+  };
+}
+
 const MULTI_VALUE = new Set(["multiselect", "list"]);
 const NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
 
