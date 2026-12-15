@@ -248,10 +248,10 @@ function StartRunForm({
   const summaryRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (contract.requires_json_input) {
-      // A refreshed contract can remove the focused submit button or error.
+      // A refresh can remove the focused action, error or step.
       if (document.activeElement === document.body) summaryRef.current?.focus();
     }
-  }, [contract.requires_json_input, contractCurrent]);
+  }, [contract, contractCurrent, flow]);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
   const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent, reserve, reserved } =
     useRuntimeUploads(flow.id, contract.runtime_upload_policy);

@@ -46,6 +46,7 @@ import { measureAudioSeconds } from "./audio-length";
 
 vi.mock("./audio-length", () => ({ measureAudioSeconds: vi.fn(async () => null) }));
 
+import { JsonInputGuidance } from "./json-input-guidance";
 import { StartRunDialog } from "./start-run-dialog";
 
 const CONTRACT = "GET /api/v1/flows/{id}/run-contract/";
@@ -1002,6 +1003,29 @@ describe("StartRunDialog", () => {
     expect(within(dialog).getByText(/Steg 2.*Läser JSON/)).toBeTruthy();
     expect(dialog.textContent).not.toContain("Steg nummer");
     expect(within(dialog).queryByRole("button", { name: /Steg/ })).toBeNull();
+  });
+
+  it("does not keep another step open when a new version reuses its position", () => {
+    function guidance(version: number, id: string) {
+      const flow = makeFlow({
+        published_version: version,
+        permissions: flowPermissions({ can_edit: true }),
+        steps: [makeStep(1, { id })]
+      });
+      const contract = {
+        ...structured,
+        published_flow_version: version,
+        json_input_steps: [{ step_order: 1, step_id: id, in_request: true }]
+      };
+      return <JsonInputGuidance flow={flow} contract={contract} current />;
+    }
+
+    const { rerender } = renderInApp(guidance(4, "step-a"));
+    const first = () => screen.getByRole("button", { name: /Steg 1.*Anrop med JSON/ });
+    fireEvent.click(first());
+    expect(first().getAttribute("aria-expanded")).toBe("true");
+    rerender(guidance(5, "step-b"));
+    expect(first().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps an inspected step open and focused across a refresh of the same version", async () => {

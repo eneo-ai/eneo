@@ -47,7 +47,7 @@ export function JsonInputGuidance({
       candidate?.step_order === step_order
         ? candidate
         : null;
-    return { order: step_order, match, inRequest: in_request };
+    return { id: step_id, order: step_order, match, inRequest: in_request };
   });
 
   return (
@@ -59,14 +59,14 @@ export function JsonInputGuidance({
           <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_changed")}</p>
         )}
         <ul className="divide-ax-border m-0 list-none divide-y p-0">
-          {rows.map(({ order, match, inRequest }) => {
+          {rows.map(({ id, order, match, inRequest }) => {
             const name = match && stepName(match);
             const label = t("flow_runs_input_label_step", {
               order,
               label: t(inRequest ? "flow_runs_json_request" : "flow_runs_json_read")
             });
             return (
-              <li key={order} className="py-1">
+              <li key={id} className="py-1">
                 {match ? (
                   <Collapsible
                     defaultIsOpen={false}
