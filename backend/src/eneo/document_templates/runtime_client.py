@@ -172,6 +172,8 @@ _DOCX_MIMETYPE = (
 )
 _PDF_MIMETYPE = "application/pdf"
 _RENDER_TIMEOUT_SECONDS = 90
+_INVALID_CHART = "INVALID_CHART"
+_MAX_REASON_CHARS = 300
 _MAX_RENDERED_BYTES = 20 * 1024 * 1024
 # The runtime serves a few template and document requests at once and answers
 # 429 to the rest; a busy answer is retried after these pauses.
@@ -193,12 +195,19 @@ async def render_document(
     output_type: str = "docx",
     template: bytes | None = None,
     values: dict[str, str] | None = None,
+    charts: list[dict[str, Any]] | None = None,
 ) -> tuple[bytes, str]:
     """Render Markdown, or fill a Word template's fields, in the runtime.
 
     The request carries content and template bytes, never file URLs or local
     paths; the credential stays on the backend-to-runtime connection. A
     rendering the runtime refuses raises BadRequestException.
+
+    ``charts`` are drawn by the runtime, each where ``content`` has its
+    ``![alt](image:ID)`` line: an ``id``, the ``chart`` itself and whether its
+    figures are written under it as a ``table``. A chart the runtime refuses
+    raises with ``runtime_code`` INVALID_CHART and its reason as
+    ``runtime_message``.
     """
     runtime = _runtime()
     if runtime is None:
@@ -213,6 +222,10 @@ async def render_document(
     }
     if values is None:
         payload.update(content=content, title=title, language="sv", include_title=False)
+        # Left out when there are none, so a document without charts renders
+        # on a runtime from before charts as well.
+        if charts:
+            payload["charts"] = charts
     else:
         payload["values"] = values
     if template is not None:
@@ -261,16 +274,19 @@ async def _render_once(
                 body = response.json()
             except ValueError:
                 body = None
-            runtime_code = (
-                cast(dict[str, object], body).get("code")
-                if isinstance(body, dict)
-                else None
-            )
+            failure = cast(dict[str, object], body) if isinstance(body, dict) else {}
+            runtime_code = failure.get("code")
+            context: dict[str, object] = {}
+            if runtime_code:
+                context["runtime_code"] = str(runtime_code)[:64]
+            # The runtime words a chart refusal for the document's author (which
+            # chart, which rule), so that reason is kept; other refusals are not.
+            reason = failure.get("message")
+            if runtime_code == _INVALID_CHART and isinstance(reason, str):
+                context["runtime_message"] = reason[:_MAX_REASON_CHARS]
             raise BadRequestException(
                 "The document or template could not be rendered within its limits.",
-                context={"runtime_code": str(runtime_code)[:64]}
-                if runtime_code
-                else None,
+                context=context or None,
             )
         if response.status_code != 200:
             raise RuntimeUnavailable(

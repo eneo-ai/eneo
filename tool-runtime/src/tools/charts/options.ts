@@ -35,8 +35,8 @@ export type ChartViewState = {
  * The image is always drawn light, in a font the image carries, and on white: it ends up on
  * the page of a document as often as in the chat.
  */
-export function imageStyle(width: number, locale: string): ChartStyle {
-  const scale = Math.min(1.6, Math.max(0.8, width / 1200));
+export function imageStyle(width: number, locale: string, textScale = 1): ChartStyle {
+  const scale = Math.min(1.6, Math.max(0.8, width / 1200)) * textScale;
   return {
     dark: false,
     locale,
@@ -310,6 +310,9 @@ export function imageOptions(
   const groups = spec.labels.length;
   const bars = groups * (spec.stacked ? 1 : spec.series.length);
   const valueLabels = spec.type === "bar" && bars <= 16;
+  // A bar that reaches the top of the axis has its value written above the plot: that line
+  // gets room of its own, or it runs into the legend.
+  if (valueLabels && names.length) top += Math.round(text * 1.4);
   const label = {
     show: true,
     position: "top",

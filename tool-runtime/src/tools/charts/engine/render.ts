@@ -33,12 +33,13 @@ setPlatformAPI({ measureText });
 /** The chart as SVG, drawn by ECharts without a browser. */
 export function renderSvg(
   spec: ChartSpec,
-  options: { width: number; height: number; locale: string },
+  options: { width: number; height: number; locale: string; textScale?: number },
 ): string {
   const { width, height } = options;
   const chart = init(null, null, { renderer: "svg", ssr: true, width, height });
   try {
-    chart.setOption(imageOptions(spec, imageStyle(width, options.locale), { width, height }));
+    const style = imageStyle(width, options.locale, options.textScale);
+    chart.setOption(imageOptions(spec, style, { width, height }));
     return chart.renderToSVGString();
   } finally {
     chart.dispose();
@@ -69,6 +70,7 @@ export function renderChart(
     width: config.width,
     height: config.height,
     locale: config.number_locale,
+    textScale: config.text_scale,
   });
   const png = renderPng(svg, config.width);
   if (png.length > config.max_image_bytes)

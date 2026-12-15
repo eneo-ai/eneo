@@ -10,6 +10,10 @@ from eneo.flows.runtime.document_rendering.blocks import (
     DocumentBlock,
     normalize_document_headings,
 )
+from eneo.flows.runtime.document_rendering.chart_blocks import (
+    DocumentChart,
+    document_charts,
+)
 from eneo.flows.runtime.document_rendering.limits import (
     DEFAULT_DOCUMENT_RENDER_LIMITS,
     DocumentRenderLimits,
@@ -45,7 +49,7 @@ class DocumentRenderService:
         ensure_source_within_limits(text, limits=self._limits)
         source = _unwrap_single_field_text_envelope(text, step_order=step_order)
         return await self.render_blocks(
-            parse_markdown_blocks(source.splitlines()),
+            parse_markdown_blocks(source.splitlines(), charts=True),
             output_type,
             step_order=step_order,
             title=title,
@@ -82,10 +86,20 @@ class DocumentRenderService:
 
         blocks = normalize_document_headings(list(blocks))
         ensure_blocks_within_limits(blocks, limits=self._limits)
-        return await self._render(blocks_to_markdown(blocks), output_type, title)
+        return await self._render(
+            blocks_to_markdown(blocks),
+            output_type,
+            title,
+            charts=document_charts(blocks),
+        )
 
     async def _render(
-        self, content: str, output_type: str, title: str
+        self,
+        content: str,
+        output_type: str,
+        title: str,
+        *,
+        charts: Sequence[DocumentChart] = (),
     ) -> tuple[bytes, str]:
         if output_type not in {"docx", "pdf"}:
             raise TypedIOValidationException(
@@ -94,11 +108,17 @@ class DocumentRenderService:
             )
         try:
             return await runtime_client.render_document(
-                content=content, title=title, output_type=output_type
+                content=content,
+                title=title,
+                output_type=output_type,
+                charts=[
+                    {"id": chart.id, "chart": chart.chart, "table": chart.table}
+                    for chart in charts
+                ],
             )
         except BadRequestException as exc:
             raise TypedIOValidationException(
-                "The document could not be rendered within its limits.",
+                _refusal_message(exc, with_charts=bool(charts)),
                 code=FlowApiErrorCode.TYPED_IO_RENDER_FAILED.value,
             ) from exc
         except runtime_client.RuntimeUnavailable as exc:
@@ -106,6 +126,25 @@ class DocumentRenderService:
                 "The shared document runtime is unavailable.",
                 code=FlowApiErrorCode.TYPED_IO_RENDER_FAILED.value,
             ) from exc
+
+
+def _refusal_message(exc: BadRequestException, *, with_charts: bool) -> str:
+    """What the author is told when the runtime refuses the document."""
+    context = exc.context or {}
+    runtime_code = context.get("runtime_code")
+    if runtime_code == "INVALID_CHART":
+        reason = context.get("runtime_message")
+        return "A chart in the document could not be drawn." + (
+            f" {reason}" if isinstance(reason, str) and reason else ""
+        )
+    if with_charts and runtime_code == "INVALID_INPUT":
+        # The runtime takes the same content without charts, so the charts are
+        # what it refused: a runtime from before charts does not know them.
+        return (
+            "The document runtime refused the document's charts. A runtime "
+            "older than this backend does not draw charts."
+        )
+    return "The document could not be rendered within its limits."
 
 
 def default_document_render_service(

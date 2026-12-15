@@ -14,6 +14,10 @@ from eneo.flows.runtime.document_rendering.blocks import (
     InlineRuns,
     InlineTextRun,
 )
+from eneo.flows.runtime.document_rendering.chart_blocks import (
+    CHART_FENCE,
+    chart_block,
+)
 
 _MARKDOWN = (
     MarkdownIt("commonmark").enable("table").enable("strikethrough").disable("lheading")
@@ -22,7 +26,15 @@ _LIST_OPEN_TYPES = frozenset({"bullet_list_open", "ordered_list_open"})
 _LIST_CLOSE_TYPES = frozenset({"bullet_list_close", "ordered_list_close"})
 
 
-def parse_markdown_blocks(lines: list[str]) -> list[DocumentBlock]:
+def parse_markdown_blocks(
+    lines: list[str], *, charts: bool = False
+) -> list[DocumentBlock]:
+    """The blocks of ``lines``.
+
+    With ``charts``, a fenced block marked ``chart`` is a chart of the
+    document; without it, such a block is code like any other fence. Only a
+    whole document takes charts, so a template section leaves it off.
+    """
     if not lines:
         return [DocumentBlock(kind="paragraph", text="")]
 
@@ -46,10 +58,18 @@ def parse_markdown_blocks(lines: list[str]) -> list[DocumentBlock]:
 
         if token.type in _LIST_OPEN_TYPES:
             block, index = _consume_list(
-                tokens, index, ordered=token.type == "ordered_list_open"
+                tokens,
+                index,
+                ordered=token.type == "ordered_list_open",
+                charts=charts,
             )
             if block.items:
                 blocks.append(block)
+            continue
+
+        if charts and _is_chart_fence(token):
+            blocks.append(chart_block(token.content.strip()))
+            index += 1
             continue
 
         if token.type in {"fence", "code_block"}:
@@ -74,6 +94,10 @@ def parse_markdown_blocks(lines: list[str]) -> list[DocumentBlock]:
         index += 1
 
     return blocks or [DocumentBlock(kind="paragraph", text="")]
+
+
+def _is_chart_fence(token: Token) -> bool:
+    return token.type == "fence" and token.info.strip() == CHART_FENCE
 
 
 def _consume_heading(
@@ -122,6 +146,7 @@ def _consume_list(
     start_index: int,
     *,
     ordered: bool,
+    charts: bool,
 ) -> tuple[DocumentBlock, int]:
     """Consume a homogeneous list, preserving each item's supported depth."""
 
@@ -155,7 +180,7 @@ def _consume_list(
                 break
             continue
         if token.type == "list_item_open":
-            item_runs, index = _consume_list_item(tokens, index)
+            item_runs, index = _consume_list_item(tokens, index, charts=charts)
             item_text = _runs_text(item_runs)
             if item_text:
                 items.append(item_text)
@@ -192,6 +217,8 @@ def _list_start(token: Token) -> int:
 def _consume_list_item(
     tokens: Sequence[Token],
     start_index: int,
+    *,
+    charts: bool,
 ) -> tuple[InlineRuns, int]:
     """Collect the item's own inline content; stop at a nested list.
 
@@ -214,6 +241,11 @@ def _consume_list_item(
             if runs and inline_runs:
                 runs.append(InlineTextRun(" "))
             runs.extend(inline_runs)
+        elif charts and _is_chart_fence(token):
+            raise DocumentStructureError(
+                "A chart block inside a list is not supported. Place the chart "
+                "on its own, between paragraphs."
+            )
         elif token.type in {"fence", "code_block"} and token.content.strip():
             if runs:
                 runs.append(InlineTextRun(" "))

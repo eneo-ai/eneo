@@ -28,7 +28,7 @@ import {
 } from "./tools/documents/tool";
 import { chartConfigSchema } from "./tools/charts/config";
 import type { ChartResult } from "./tools/charts/ports";
-import { chartTools } from "./tools/charts/tool";
+import { chartTools, type ChartRunner } from "./tools/charts/tool";
 import { chartView } from "./tools/charts/view";
 import type { ExtractImagesResult } from "./tools/pictures/ports";
 import { pictureTools } from "./tools/pictures/tool";
@@ -173,6 +173,9 @@ const inspector = fileInspector((job) =>
 const builtinTemplate = builtinTemplateProvider((job) =>
   slot(async () => (await isolate({ job }, renderTimeoutMs)) as RenderResult),
 );
+// One drawer for the chart tool and for the charts of a document the backend renders.
+const drawChart: ChartRunner = (job) =>
+  slot(async () => (await isolate({ job }, renderTimeoutMs)) as ChartResult);
 // One endpoint creates every kind of file, so one Eneo provider serves the capability.
 endpoints.push(
   {
@@ -188,10 +191,7 @@ endpoints.push(
     toolTimeoutMs: renderTimeoutMs + 5_000,
     tools: chartTools(
       chartConfigSchema.parse({}),
-      (job) =>
-        slot(
-          async () => (await isolate({ job }, renderTimeoutMs)) as ChartResult,
-        ),
+      drawChart,
       {
         allowedFileOrigins: config.tabular.allowedFileOrigins,
         maxBytes: tabular.max_upload_bytes,
@@ -219,6 +219,7 @@ const fetch = createHandler({
   renderDocument: documentControlRenderer(
     render,
     config.documents.max_export_bytes,
+    drawChart,
   ),
   maxBodyBytes: config.maxBodyBytes,
 });

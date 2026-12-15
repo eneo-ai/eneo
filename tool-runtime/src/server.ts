@@ -131,7 +131,7 @@ export function createHandler(options: ServerOptions) {
     if (render) {
       if (request.method === "GET")
         return Response.json(
-          { protocol: 1, formats: ["docx", "pdf"], template_fill: true },
+          { protocol: 1, formats: ["docx", "pdf"], template_fill: true, charts: true },
           { headers: { "cache-control": "no-store" } },
         );
       if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });

@@ -301,6 +301,10 @@ describe("interactive charts", () => {
     expect(app.ui).toEqual({ prefersBorder: true });
     expect(app.html).not.toMatch(/<(?:script|link)\b[^>]*(?:src|href)=["']https?:\/\//i);
   });
+  test("an image's text grows with the scale a document asks for", () => {
+    expect(imageStyle(1200, "sv-SE").textSize).toBe(11);
+    expect(imageStyle(1200, "sv-SE", 2).textSize).toBe(22);
+  });
   test("maps nulls, stacks and scatter coordinates to ECharts without accepting raw options", () => {
     const style = { ...imageStyle(1200, "en-GB"), textSize: 12 };
     const option = chartOptions(
