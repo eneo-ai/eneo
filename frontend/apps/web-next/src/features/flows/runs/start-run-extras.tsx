@@ -13,7 +13,8 @@ import {
   reusedInput,
   takesReusableInput
 } from "./start-run-checks";
-import { getRunDetail, lastOwnRunQueryOptions, type RunContract } from "./runs-api";
+import type { RunInputContract } from "./run-contract";
+import { getRunDetail, lastOwnRunQueryOptions } from "./runs-api";
 
 /**
  * The run's own name: optional, one line, the run page's title. Text past
@@ -65,7 +66,7 @@ export function ReuseLastInput({
   onApply
 }: {
   flowId: string;
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">;
+  contract: RunInputContract;
   onApply: (input: ReturnType<typeof reusedInput>) => void;
 }) {
   const t = useTranslations();

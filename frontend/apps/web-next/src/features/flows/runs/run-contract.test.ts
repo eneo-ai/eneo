@@ -95,6 +95,11 @@ describe("inputPayload", () => {
     ).toEqual({ text: "Hej", antal: 3, val: null, lista: ["a", "b"] });
   });
 
+  it("omits stale text when the published flow no longer reads it", () => {
+    const contract = makeContract({ uses_flow_input: false });
+    expect(inputPayload(contract, {}, "Brevet")).toEqual({});
+  });
+
   it("sends free text when the flow has neither fields nor uploads", () => {
     const contract = makeContract({ form_fields: [], steps_requiring_input: [] });
     expect(takesFreeText(contract)).toBe(true);

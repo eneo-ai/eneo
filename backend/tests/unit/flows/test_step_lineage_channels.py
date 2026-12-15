@@ -594,4 +594,12 @@ def test_a_run_result_reads_every_earlier_step_and_no_form_field_of_its_own() ->
     ]
 
     assert body_reads == list(range(1, _shape()["max_prior_step_order"] + 1))
+    assert (
+        _field_reads(
+            **shape,
+            input_bindings={"question": "{{ flow_input.kommun }}"},
+            prompt_template="{{ arende }}",
+        )
+        == ()
+    )
     assert _field_reads(**shape) == ()

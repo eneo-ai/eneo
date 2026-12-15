@@ -3,6 +3,7 @@ import {
   labelsSpeakers,
   runRequest,
   type RunChoices,
+  type RunInputContract,
   orderedFields,
   orderedInputs,
   takesFreeText,
@@ -62,7 +63,7 @@ function reusedValue(multi: boolean, value: unknown): FieldValue {
  * again.
  */
 export function reusedInput(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">,
+  contract: RunInputContract,
   payload: Record<string, unknown> | null | undefined
 ): { values: FormValues; freeText: string | null } {
   const previous = payload ?? {};
@@ -79,9 +80,7 @@ export function reusedInput(
 }
 
 /** Whether the form has anything a previous run's input could fill: fields, or a free text. */
-export function takesReusableInput(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">
-): boolean {
+export function takesReusableInput(contract: RunInputContract): boolean {
   return (contract.form_fields ?? []).length > 0 || takesFreeText(contract);
 }
 

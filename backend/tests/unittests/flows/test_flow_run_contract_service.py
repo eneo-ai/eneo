@@ -86,24 +86,49 @@ def _limits() -> FlowInputLimits:
 
 
 @pytest.mark.parametrize(
-    ("tool_orders", "field", "arguments", "uses_flow_input"),
+    (
+        "tool_orders",
+        "field",
+        "arguments",
+        "question",
+        "uses_flow_input",
+        "requires_json",
+    ),
     [
-        ([], None, {}, True),
-        ([1], None, {}, False),
-        ([2, 4], None, {}, True),
-        ([1], "case_id", {"case": "{{ flow_input.case_id }}"}, True),
-        ([1], "case_id", {"case": "flow_input.case_id"}, False),
-        ([1], None, {"case": "{{ flow_input.text }}"}, True),
-        ([1], None, {"case": "{{ indata_text }}"}, True),
-        ([1], None, {"case": "{{ indata_json.case_id }}"}, True),
-        ([1], None, {"case": "{{ datum }}"}, False),
+        ([], None, {}, None, True, False),
+        ([], None, {}, "Fast underlag", False, False),
+        ([], None, {}, "{{ flow_input.text }}", True, False),
+        ([], None, {}, "{{ flow_input }}", True, False),
+        ([1], None, {}, None, False, False),
+        ([2, 4], None, {}, None, True, False),
+        ([1], "case_id", {"case": "{{ flow_input.case_id }}"}, None, True, False),
+        ([1], "case_id", {"case": "flow_input.case_id"}, None, False, False),
+        ([1], None, {"case": "{{ flow_input.text }}"}, None, True, False),
+        ([1], None, {"case": "{{ indata_text }}"}, None, True, False),
+        ([1], None, {"case": "{{ indata_json.case_id }}"}, None, True, True),
+        ([1], None, {"case": "{{ flow_input.json.case_id }}"}, None, True, True),
+        ([2], None, {"case": "{{ flow.input.structured.case_id }}"}, None, True, True),
+        (
+            [1],
+            None,
+            {"case": "{{ flow . input . structured . case_id }}"},
+            None,
+            True,
+            True,
+        ),
+        ([1], None, {"case": "{{ flow_input . json . case_id }}"}, None, True, True),
+        ([], None, {}, "{{ flow_input.json }}", True, True),
+        ([1], None, {"case": "{{ flow.input }}"}, None, True, False),
+        ([1], None, {"case": "{{ datum }}"}, None, False, False),
     ],
 )
 async def test_run_contract_inputs_come_from_the_published_version(
     tool_orders: list[int],
     field: str | None,
     arguments: dict[str, str],
+    question: str | None,
     uses_flow_input: bool,
+    requires_json: bool,
 ) -> None:
     draft = _step(step_order=1, input_type="text").model_copy(
         update={"input_source": "tool"}
@@ -144,6 +169,11 @@ async def test_run_contract_inputs_come_from_the_published_version(
                     "assistant_snapshot": assistant_snapshot(draft.assistant_id),
                     "input_source": "flow_input" if order == 1 else "previous_step",
                     **(tool_input if order in tool_orders else {}),
+                    **(
+                        {"input_bindings": {"question": question}}
+                        if order == 1 and question
+                        else {}
+                    ),
                     "input_type": "text",
                     "output_mode": "pass_through",
                     "output_type": "text",
@@ -162,6 +192,7 @@ async def test_run_contract_inputs_come_from_the_published_version(
     assert contract.published_flow_version == 2
     assert contract.uses_flow_input is uses_flow_input
     assert contract.tool_step_orders == tool_orders
+    assert contract.requires_json_input is requires_json
 
 
 @pytest.mark.parametrize("mode", ["process_each_section", "summarize"])

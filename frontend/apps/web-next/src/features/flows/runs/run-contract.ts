@@ -139,15 +139,18 @@ export function orderedInputs(contract: Pick<RunContract, "steps_requiring_input
   return [...(contract.steps_requiring_input ?? [])].sort((a, b) => a.step_order - b.step_order);
 }
 
-/**
- * A flow with neither form fields nor uploads takes one free text, sent as
- * `{ text }`, as the reference run dialog does.
- */
-export function takesFreeText(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">
-): boolean {
+export type RunInputContract = Pick<
+  RunContract,
+  "form_fields" | "steps_requiring_input" | "uses_flow_input" | "requires_json_input"
+>;
+
+/** Older contracts omit the input flags and still accept free text. */
+export function takesFreeText(contract: RunInputContract): boolean {
   return (
-    (contract.form_fields ?? []).length === 0 && (contract.steps_requiring_input ?? []).length === 0
+    contract.uses_flow_input !== false &&
+    !contract.requires_json_input &&
+    (contract.form_fields ?? []).length === 0 &&
+    (contract.steps_requiring_input ?? []).length === 0
   );
 }
 
@@ -215,7 +218,7 @@ function payloadValue(field: RunFormField, value: FieldValue | undefined): unkno
 
 /** `input_payload_json`: the form's values by field name, or `{ text }` for free text. */
 export function inputPayload(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">,
+  contract: RunInputContract,
   values: FormValues,
   freeText: string
 ): Record<string, unknown> {

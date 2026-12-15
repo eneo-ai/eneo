@@ -518,7 +518,8 @@ This endpoint is the canonical published runtime contract. It includes:
 - `final_output` so clients know whether the terminal result is a payload or generated artifact
 - `form_fields` for structured input fields
 - `steps_requiring_input` for runtime step uploads
-- `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. Use `form_fields` to decide which answers to collect.
+- `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. A fixed question can replace the default run input. Use `form_fields` to decide which answers to collect.
+- `requires_json_input` means a step explicitly reads structured data from `input_payload_json`. For `indata_json`, send an object or array under `json` or `structured`. For a direct reference such as `flow_input.json.case_id`, use the exact key (`json`). Pasting JSON into a text field cannot supply that value. Start these flows through the API.
 - `tool_step_orders` lists the steps that read input from a fixed tool in this published version. Show these step numbers before starting a run. The tool can send data to another service or make a change there before a reviewer sees the result.
 - `runtime_upload_policy` for upload timeout behavior
 - `steps_requiring_review` for human-review UI preparation
@@ -540,6 +541,7 @@ Response shape:
   "flow_id": "00000000-0000-0000-0000-000000000001",
   "published_flow_version": 3,
   "uses_flow_input": true,
+  "requires_json_input": false,
   "tool_step_orders": [2],
   "final_output": {
     "step_id": "00000000-0000-0000-0000-000000000104",

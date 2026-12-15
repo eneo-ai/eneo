@@ -143,7 +143,11 @@ async function openDialog(
   );
   fireEvent.click(screen.getByRole("button", { name: "Kör" }));
   const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
-  await within(dialog).findByRole("button", { name: messages.flow_runs_summary_next });
+  if (withContract.requires_json_input) {
+    await within(dialog).findByText(messages.flow_runs_json_input_title);
+  } else {
+    await within(dialog).findByRole("button", { name: messages.flow_runs_summary_next });
+  }
   return { dialog, onStarted, queryClient };
 }
 
@@ -931,8 +935,48 @@ describe("StartRunDialog", () => {
     });
   });
 
+  it("explains how to start a tool that needs JSON without offering a text-only start", async () => {
+    const { dialog } = await openDialog(
+      makeContract({ uses_flow_input: true, requires_json_input: true, tool_step_orders: [1] })
+    );
+    expect(within(dialog).getByText(messages.flow_runs_json_input_help)).toBeTruthy();
+    expect(within(dialog).queryByText(messages.flow_runs_start_part_input)).toBeNull();
+    expect(within(dialog).queryByText(messages.flow_runs_summary_next)).toBeNull();
+    expect(dialog.querySelector("form, textarea, button[type=submit]")).toBeNull();
+    await expectNoAxeViolations(document.body);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: messages.close }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("withdraws a stale start but still protects entered text when a new version requires JSON", async () => {
+    const first = makeContract({ uses_flow_input: true });
+    const { dialog, queryClient } = await openDialog(first);
+    fireEvent.change(within(dialog).getByLabelText(/^Text/), { target: { value: "Bygglov" } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    button(dialog, messages.flow_runs_start_submit).focus();
+
+    api.routes[CONTRACT] = () => ({
+      body: { ...first, published_flow_version: 5, requires_json_input: true }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const notice = await within(dialog).findByText(messages.flow_runs_json_input_title);
+    expect(document.activeElement?.contains(notice)).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(within(dialog).queryByText(messages.flow_runs_start_submit)).toBeNull();
+    expect(within(dialog).getByText(messages.flow_runs_previous_input)).toBeTruthy();
+    expect(within(dialog).getByText("Bygglov")).toBeTruthy();
+    expect(within(dialog).queryByText(messages.flow_runs_summary_title)).toBeNull();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: messages.close }).at(-1)!);
+    expect(
+      await screen.findByRole("alertdialog", { name: messages.flow_run_dialog_close_confirm_title })
+    ).toBeTruthy();
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
   it("is ready without input when the flow reads none", async () => {
     const { dialog } = await openDialog(makeContract({ uses_flow_input: false }));
+    expect(dialog.querySelector("textarea")).toBeNull();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
 
     const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });

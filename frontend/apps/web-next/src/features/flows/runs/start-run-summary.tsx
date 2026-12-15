@@ -29,10 +29,37 @@ export function StartRunSummary({
   notices: ReactNode;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
   const headingId = useId();
   // The run's name is no material for it.
   const filled = summary.fields.length > 0 || summary.freeText !== null || summary.files.length > 0;
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-4">
+      <h3
+        id={headingId}
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-ax-text focus-visible:outline-ring m-0 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        {t("flow_runs_summary_title")}
+      </h3>
+      {filled ? null : (
+        <Banner
+          status={takesInput ? "warning" : "success"}
+          title={t(takesInput ? "flow_runs_start_no_input_title" : "flow_runs_start_ready_title")}
+          description={takesInput ? t("flow_runs_start_no_input_body") : undefined}
+          collapsible={false}
+        />
+      )}
+      {notices}
+      <RunInputDetails summary={summary} />
+    </section>
+  );
+}
+
+export function RunInputDetails({ summary }: { summary: StartSummary }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  if (summaryIsEmpty(summary)) return null;
   // In the form's order: files first where the form shows them first.
   const filesFirst = inputsComeFirst(
     summary.files.map(({ input }) => input),
@@ -77,58 +104,37 @@ export function StartRunSummary({
     </MetadataListItem>
   ));
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-4">
-      <h3
-        id={headingId}
-        ref={headingRef}
-        tabIndex={-1}
-        className="text-ax-text focus-visible:outline-ring m-0 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
-      >
-        {t("flow_runs_summary_title")}
-      </h3>
-      {filled ? null : (
-        <Banner
-          status={takesInput ? "warning" : "success"}
-          title={t(takesInput ? "flow_runs_start_no_input_title" : "flow_runs_start_ready_title")}
-          description={takesInput ? t("flow_runs_start_no_input_body") : undefined}
-          collapsible={false}
-        />
+    <MetadataList label={{ position: "top" }}>
+      {summary.runLabel ? (
+        <MetadataListItem label={t("flow_run_extras_run_label")}>
+          <span className="break-words">{summary.runLabel}</span>
+        </MetadataListItem>
+      ) : null}
+      {filesFirst ? files : null}
+      {summary.fields.map(({ field, value }) => (
+        <MetadataListItem key={field.name} label={fieldLabel(field)}>
+          <span className="break-words">
+            {field.type === "date"
+              ? formatCalendarDate(value, locale, { dateStyle: "long" })
+              : value}
+          </span>
+        </MetadataListItem>
+      ))}
+      {summary.freeText ? (
+        <MetadataListItem label={t("flow_runs_free_text")}>
+          <span className="break-words whitespace-pre-wrap">{summary.freeText}</span>
+        </MetadataListItem>
+      ) : null}
+      {filesFirst ? null : files}
+      {summary.speakers && (
+        <MetadataListItem label={t("flow_runs_speaker_labels")}>
+          {summary.speakers.enabled
+            ? summary.speakers.max != null
+              ? t("flow_runs_summary_speaker_limit", { count: summary.speakers.max })
+              : t("yes")
+            : t("no")}
+        </MetadataListItem>
       )}
-      {notices}
-      {summaryIsEmpty(summary) ? null : (
-        <MetadataList label={{ position: "top" }}>
-          {summary.runLabel ? (
-            <MetadataListItem label={t("flow_run_extras_run_label")}>
-              <span className="break-words">{summary.runLabel}</span>
-            </MetadataListItem>
-          ) : null}
-          {filesFirst ? files : null}
-          {summary.fields.map(({ field, value }) => (
-            <MetadataListItem key={field.name} label={fieldLabel(field)}>
-              <span className="break-words">
-                {field.type === "date"
-                  ? formatCalendarDate(value, locale, { dateStyle: "long" })
-                  : value}
-              </span>
-            </MetadataListItem>
-          ))}
-          {summary.freeText ? (
-            <MetadataListItem label={t("flow_runs_free_text")}>
-              <span className="break-words whitespace-pre-wrap">{summary.freeText}</span>
-            </MetadataListItem>
-          ) : null}
-          {filesFirst ? null : files}
-          {summary.speakers && (
-            <MetadataListItem label={t("flow_runs_speaker_labels")}>
-              {summary.speakers.enabled
-                ? summary.speakers.max != null
-                  ? t("flow_runs_summary_speaker_limit", { count: summary.speakers.max })
-                  : t("yes")
-                : t("no")}
-            </MetadataListItem>
-          )}
-        </MetadataList>
-      )}
-    </section>
+    </MetadataList>
   );
 }

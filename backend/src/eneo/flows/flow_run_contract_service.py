@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import UUID
 
 from eneo.flows.api.flow_live_transcription_models import (
@@ -66,7 +66,11 @@ from eneo.flows.flow_run_step_inputs import (
     aggregate_runtime_file_limit,
 )
 from eneo.flows.flow_run_step_result_file import FlowRunStepResultFile
-from eneo.flows.flow_variable_definitions import PRIMARY_FLOW_INPUT_KEYS
+from eneo.flows.flow_variable_definitions import (
+    FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
+    FLOW_INPUT_JSON_ALIAS,
+    PRIMARY_FLOW_INPUT_KEYS,
+)
 from eneo.flows.http_transport.step_configs import sends_run_result
 from eneo.flows.published_definition import (
     PublishedFlowDefinition,
@@ -124,11 +128,13 @@ class FlowRunContractService:
         published = runtime_inputs.published
         outputs = build_run_output_contract(runtime_inputs.steps)
         form_fields = _published_form_fields(runtime_inputs.definition)
+        input_mode = _run_input_mode(runtime_inputs.steps, form_fields)
 
         return FlowRunContractPublic(
             flow_id=published.flow_id,
             published_flow_version=published.published_version,
-            uses_flow_input=_uses_flow_input(runtime_inputs.steps, form_fields),
+            uses_flow_input=input_mode != "none",
+            requires_json_input=input_mode == "json",
             tool_step_orders=sorted(
                 step.step_order
                 for step in runtime_inputs.steps
@@ -611,17 +617,16 @@ def _security_classification(space: Space) -> FlowSecurityClassificationPublic |
     )
 
 
-def _uses_flow_input(
+def _run_input_mode(
     steps: Sequence[RuntimeStep], form_fields: Sequence[FormFieldPublic]
-) -> bool:
-    if any(step.input_source == FlowInputSource.FLOW_INPUT.value for step in steps):
-        return True
-    # A step with another input source can still read run input, for
-    # example through a fixed tool's arguments.
+) -> Literal["none", "default", "json"]:
+    """A read of the whole input accepts text. Only an explicit JSON read requires it."""
+    json_keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS]
+    uses_input = False
     field_names = PRIMARY_FLOW_INPUT_KEYS | {field.name for field in form_fields}
     step_refs = build_step_ref_mapping(steps)
-    return any(
-        step_form_field_reads(
+    for step in steps:
+        reads = step_form_field_reads(
             input_source=step.input_source,
             step_order=step.step_order,
             input_bindings=step.input_bindings,
@@ -636,8 +641,11 @@ def _uses_flow_input(
             step_ref_mapping=step_refs,
             form_field_names=field_names,
         )
-        for step in steps
-    )
+        if any(not read.whole_input and read.field in json_keys for read in reads):
+            return "json"
+        if reads:
+            uses_input = True
+    return "default" if uses_input else "none"
 
 
 def _published_form_fields(

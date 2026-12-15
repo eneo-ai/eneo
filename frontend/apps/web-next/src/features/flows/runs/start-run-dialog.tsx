@@ -12,6 +12,7 @@ import { useFormatter, useTranslations } from "use-intl";
 import {
   Fragment,
   useCallback,
+  useEffect,
   useId,
   useImperativeHandle,
   useRef,
@@ -72,9 +73,15 @@ import {
   type RunCreateRequest,
   type RunPublic
 } from "./runs-api";
-import { inputsComeFirst, startSummary, withRunLabel, type StartSummary } from "./start-run-checks";
+import {
+  inputsComeFirst,
+  startSummary,
+  summaryIsEmpty,
+  withRunLabel,
+  type StartSummary
+} from "./start-run-checks";
 import { RunLabelField, ReuseLastInput } from "./start-run-extras";
-import { StartRunSummary } from "./start-run-summary";
+import { RunInputDetails, StartRunSummary } from "./start-run-summary";
 import { reusableFiles, useRuntimeUploads } from "./use-runtime-uploads";
 
 type ServerProblems = {
@@ -104,7 +111,8 @@ function without(record: Record<string, string>, key: string): Record<string, st
 /** Whether the flow reads anything given at the start: one fed by an API or a tool may not. */
 function takesInput(flow: FlowPublic, contract: RunContract): boolean {
   return (
-    !takesFreeText(contract) ||
+    !!contract.form_fields?.length ||
+    !!contract.steps_requiring_input?.length ||
     (contract.uses_flow_input ?? flow.steps.some((step) => step.input_source === "flow_input"))
   );
 }
@@ -235,6 +243,13 @@ function StartRunForm({
   const announce = useAnnounce();
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (contract.requires_json_input) {
+      // A refreshed contract can remove the focused submit button or error.
+      if (document.activeElement === document.body) summaryRef.current?.focus();
+      announce(t("flow_runs_json_input_title") + ". " + t("flow_runs_json_input_help"));
+    }
+  }, [announce, contract.requires_json_input, t]);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
   const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent, reserve, reserved } =
     useRuntimeUploads(flow.id, contract.runtime_upload_policy);
@@ -280,6 +295,11 @@ function StartRunForm({
   const [submitted, setSubmitted] = useState(false);
   const [server, setServer] = useState<ServerProblems>(NO_SERVER_PROBLEMS);
   const [formProblem, setFormProblem] = useState<{ title: string; message: string } | null>(null);
+
+  // A new API-only version can replace the form while it is open. Keep the labels
+  // of the version the person filled in so they can still read their answers.
+  const [lastForm, setLastForm] = useState(contract);
+  if (!contract.requires_json_input && lastForm !== contract) setLastForm(contract);
 
   const fields = orderedFields(contract);
   const inputs = orderedInputs(contract);
@@ -495,6 +515,44 @@ function StartRunForm({
     );
     const request = runRequest(review.contract, { ...review.choices, liveTranscripts });
     start.mutate(withRunLabel(request, review.summary.runLabel ?? ""));
+  }
+
+  if (contract.requires_json_input) {
+    const previous = lastForm.requires_json_input
+      ? null
+      : startSummary(lastForm, {
+          values,
+          freeText,
+          uploads,
+          singleRecording,
+          speakerLabels,
+          maxSpeakers,
+          runLabel
+        });
+    return (
+      <div className="flex flex-col gap-4">
+        <div
+          ref={summaryRef}
+          tabIndex={-1}
+          className="rounded-ax-inner focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
+        >
+          <Banner
+            status="info"
+            title={t("flow_runs_json_input_title")}
+            description={t("flow_runs_json_input_help")}
+            collapsible={false}
+          />
+        </div>
+        {previous && !summaryIsEmpty(previous) ? (
+          <>
+            <h3 className="text-ax-text m-0 text-base font-semibold">
+              {t("flow_runs_previous_input")}
+            </h3>
+            <RunInputDetails summary={previous} />
+          </>
+        ) : null}
+      </div>
+    );
   }
 
   const fieldsBlock = (
@@ -730,6 +788,9 @@ export function StartRunDialog({
     refetchOnWindowFocus: false
   });
 
+  const apiOnly = contract.data?.requires_json_input === true;
+  const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");
+
   function review(next: Review | null) {
     flushSync(() => setReviewed(next));
     if (next) summaryHeading.current?.focus();
@@ -775,7 +836,7 @@ export function StartRunDialog({
       content = (
         <>
           <RefreshError queries={[contract]} />
-          {reviewed ? (
+          {reviewed && !apiOnly ? (
             <StartRunSummary
               summary={reviewed.summary}
               takesInput={takesInput(flow, reviewed.contract)}
@@ -808,7 +869,9 @@ export function StartRunDialog({
     }
   }
 
-  const secondary = reviewed ? (
+  const secondary = apiOnly ? (
+    <Button key="close" label={t("close")} onClick={() => requestOpenChange(false)} />
+  ) : reviewed ? (
     <Button key="back" label={t("back")} isDisabled={pending} onClick={backToForm} />
   ) : (
     <Button
@@ -825,27 +888,28 @@ export function StartRunDialog({
       : toolSteps.length > 0
         ? t("flow_runs_start_with_tools")
         : t("flow_runs_start_submit");
-  const primary = contract.data ? (
-    <Button
-      key="next"
-      type="submit"
-      form={formId}
-      variant="primary"
-      label={reviewed ? startLabel : t("flow_runs_summary_next")}
-      aria-describedby={reviewed && toolSteps?.length !== 0 ? toolNoticeId : undefined}
-      isLoading={pending}
-      isInterruptible
-    />
-  ) : null;
+  const primary =
+    contract.data && !apiOnly ? (
+      <Button
+        key="next"
+        type="submit"
+        form={formId}
+        variant="primary"
+        label={reviewed ? startLabel : t("flow_runs_summary_next")}
+        aria-describedby={reviewed && toolSteps?.length !== 0 ? toolNoticeId : undefined}
+        isLoading={pending}
+        isInterruptible
+      />
+    ) : null;
 
   return (
     <>
       <Dialog
         isOpen={open}
         onOpenChange={requestOpenChange}
-        purpose="form"
-        variant={whole ? "fullscreen" : "standard"}
-        width={640}
+        purpose={apiOnly ? "info" : "form"}
+        variant={whole && !apiOnly ? "fullscreen" : "standard"}
+        width={apiOnly ? 480 : 640}
         maxHeight="85dvh"
       >
         <Layout
@@ -853,11 +917,7 @@ export function StartRunDialog({
             <DialogHeader
               title={t("flow_runs_start_title", { name: flow.name })}
               // Where the person is: nothing starts until the second part.
-              subtitle={
-                contract.data
-                  ? t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input")
-                  : undefined
-              }
+              subtitle={contract.data && !apiOnly ? part : undefined}
               onOpenChange={requestOpenChange}
             />
           }
@@ -866,8 +926,8 @@ export function StartRunDialog({
               <LayoutContent
                 ref={keepFocusVisible}
                 role="region"
-                label={t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input")}
-                tabIndex={reviewed ? 0 : undefined}
+                label={apiOnly ? t("flow_runs_json_input_title") : part}
+                tabIndex={reviewed || apiOnly ? 0 : undefined}
               >
                 {content}
               </LayoutContent>
@@ -905,7 +965,7 @@ export function StartRunDialog({
               title: t("flow_run_dialog_close_confirm_title"),
               description: t("flow_run_dialog_close_confirm_message"),
               actionLabel: t("flow_run_dialog_close_confirm_discard"),
-              cancelLabel: t("flow_run_dialog_close_confirm_keep")
+              cancelLabel: t(apiOnly ? "back" : "flow_run_dialog_close_confirm_keep")
             })}
         onAction={() => {
           setConfirmClose(false);

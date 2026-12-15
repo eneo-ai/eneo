@@ -22296,6 +22296,7 @@ export interface components {
      *         }
      *       ],
      *       "published_flow_version": 3,
+     *       "requires_json_input": false,
      *       "runtime_upload_policy": {
      *         "idle_timeout_seconds": 120,
      *         "max_timeout_seconds": 600,
@@ -22386,6 +22387,12 @@ export interface components {
       form_fields?: components["schemas"]["FormFieldPublic"][];
       /** Published Flow Version */
       published_flow_version: number;
+      /**
+       * Requires Json Input
+       * @description Whether a published step explicitly reads a json or structured payload key at run start. Free text alone cannot supply it.
+       * @default false
+       */
+      requires_json_input?: boolean;
       /** @description Client-side timeout policy for runtime file uploads. Consumers should calculate each upload's initial timeout from the actual file size: `clamp(min_timeout_seconds, max_timeout_seconds, ceil(file_size_mib * seconds_per_mebibyte))`, then keep a progressing upload alive until `idle_timeout_seconds` passes without progress, and wait `response_timeout_seconds` for the response once every byte is sent. */
       runtime_upload_policy?: components["schemas"]["FlowRuntimeUploadPolicyPublic"];
       /** @description The security classification of the flow's space, which tells users what information the flow may take. Null when the space has none or the organization has turned security classifications off. */
