@@ -13,7 +13,9 @@ from eneo.flows.domain.flow_step_attempt_input import (
     FlowStepAttemptToolCallStart,
 )
 from eneo.flows.enums import FlowRunPurpose, FlowRunReviewCheckpointState
+from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_api_exceptions import FlowBadRequestException
+from eneo.flows.flow_run_error import FlowRunError
 from eneo.flows.flow_run_input_envelope import TRANSCRIPT_REGENERATION_KEY
 from eneo.flows.infrastructure.flow_run_repo import FlowToolRetryAttempt
 from eneo.main.exceptions import ConflictException, UnauthorizedException
@@ -231,6 +233,29 @@ async def test_uncertain_tool_history_cannot_create_a_retry(context, attempts):
     assert exc.value.code == "flow_run_retry_prefix_unsupported"
     assert exc.value.context == {"step_order": 3, "reason": "tool_call_possible"}
     repo.acquire_tenant_run_creation_lock.assert_not_awaited()
+    context.service.run_service.create_run.assert_not_awaited()
+    context.service.audit_service.log.assert_not_awaited()
+
+
+async def test_first_step_tool_timeout_warns_before_a_new_run(context):
+    context.runtime_steps[0].input_source = "tool"
+    context.results[0].started_at = datetime.now(timezone.utc)
+    for step in context.results:
+        step.status = FlowStepResultStatus.FAILED
+    context.source.error = FlowRunError(
+        step_order=1,
+        code=FlowApiErrorCode.TYPED_IO_TOOL_TIMEOUT,
+        message="The tool call timed out.",
+    )
+
+    with pytest.raises(ConflictException) as exc:
+        await context.service.retry_from_failed_step(**context.request)
+
+    assert exc.value.code == "flow_run_retry_nothing_to_reuse"
+    assert exc.value.context == {}
+    message = str(exc.value).lower()
+    assert "check" in message and "external service" in message
+    assert "before starting a new run" in message
     context.service.run_service.create_run.assert_not_awaited()
     context.service.audit_service.log.assert_not_awaited()
 

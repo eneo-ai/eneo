@@ -32,6 +32,7 @@ from eneo.flows.enums import (
     FlowStepAttemptStatus,
 )
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
+from eneo.flows.flow_error_taxonomy import FLOW_ERROR_TAXONOMY
 from eneo.flows.flow_run_input_envelope import (
     FLOW_INPUT_TRANSCRIPTION_KEY,
     TRANSCRIPT_FORMAT_UNSUPPORTED_MESSAGE,
@@ -257,9 +258,11 @@ class FlowRunRetryService:
                 _unsupported(step_order=step.step_order, reason="non_contiguous_prefix")
             prefix.append(step)
         if not prefix:
+            code = FlowApiErrorCode.RUN_RETRY_NOTHING_TO_REUSE
             raise ConflictException(
-                "The source run has no completed prefix to reuse. Create a new run.",
-                code=FlowApiErrorCode.RUN_RETRY_NOTHING_TO_REUSE.value,
+                "The source run has no completed prefix to reuse. "
+                + FLOW_ERROR_TAXONOMY[code].consumer_action,
+                code=code.value,
                 context={},
             )
         if len(prefix) == len(steps):

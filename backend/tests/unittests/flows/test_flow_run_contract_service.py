@@ -85,9 +85,25 @@ def _limits() -> FlowInputLimits:
     )
 
 
-@pytest.mark.parametrize("tool_orders", [[], [1], [2, 4]])
-async def test_run_contract_tool_orders_come_from_the_published_version(
+@pytest.mark.parametrize(
+    ("tool_orders", "field", "arguments", "uses_flow_input"),
+    [
+        ([], None, {}, True),
+        ([1], None, {}, False),
+        ([2, 4], None, {}, True),
+        ([1], "case_id", {"case": "{{ flow_input.case_id }}"}, True),
+        ([1], "case_id", {"case": "flow_input.case_id"}, False),
+        ([1], None, {"case": "{{ flow_input.text }}"}, True),
+        ([1], None, {"case": "{{ indata_text }}"}, True),
+        ([1], None, {"case": "{{ indata_json.case_id }}"}, True),
+        ([1], None, {"case": "{{ datum }}"}, False),
+    ],
+)
+async def test_run_contract_inputs_come_from_the_published_version(
     tool_orders: list[int],
+    field: str | None,
+    arguments: dict[str, str],
+    uses_flow_input: bool,
 ) -> None:
     draft = _step(step_order=1, input_type="text").model_copy(
         update={"input_source": "tool"}
@@ -103,7 +119,7 @@ async def test_run_contract_tool_orders_come_from_the_published_version(
             "tool": {
                 "mcp_server_id": str(uuid4()),
                 "tool_id": str(uuid4()),
-                "arguments": {},
+                "arguments": arguments,
                 "tool_name": "lookup_case",
                 "input_schema_sha256": "0" * 64,
             }
@@ -115,6 +131,11 @@ async def test_run_contract_tool_orders_come_from_the_published_version(
         definition_json={
             "schema_version": FLOW_DEFINITION_SCHEMA_VERSION,
             "flow_id": str(flow.id),
+            "metadata_json": {
+                "form_schema": {"fields": [{"name": field, "type": "text"}]}
+            }
+            if field
+            else {},
             "steps": [
                 {
                     "step_id": str(uuid4()),
@@ -139,7 +160,7 @@ async def test_run_contract_tool_orders_come_from_the_published_version(
     ).get_run_contract(flow_id=flow.id, space=_SPACE)
 
     assert contract.published_flow_version == 2
-    assert contract.uses_flow_input is (1 not in tool_orders)
+    assert contract.uses_flow_input is uses_flow_input
     assert contract.tool_step_orders == tool_orders
 
 

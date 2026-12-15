@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Literal
 
 from eneo.flows.flow_variable_definitions import (
+    FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
     PRIMARY_FLOW_INPUT_KEYS,
     RESERVED_RUNTIME_VARIABLES,
     STEP_INPUT_KEY_SHAPES,
@@ -101,6 +102,13 @@ def referenced_form_fields(
         for reference in references
         if reference.form_field_name is not None
     )
+    # Run contracts also ask about free-text payload keys. An alias reads
+    # only its underlying keys, never an unrelated field or a step label.
+    if form_field_names is not None:
+        for reference in references:
+            if reference.kind is TemplateReferenceKind.RUNTIME:
+                keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS.get(reference.head, ())
+                fields.update(form_field_names.intersection(keys))
     return fields
 
 

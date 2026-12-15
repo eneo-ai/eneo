@@ -66,6 +66,7 @@ from eneo.flows.flow_run_step_inputs import (
     aggregate_runtime_file_limit,
 )
 from eneo.flows.flow_run_step_result_file import FlowRunStepResultFile
+from eneo.flows.flow_variable_definitions import PRIMARY_FLOW_INPUT_KEYS
 from eneo.flows.http_transport.step_configs import sends_run_result
 from eneo.flows.published_definition import (
     PublishedFlowDefinition,
@@ -79,6 +80,7 @@ from eneo.flows.published_runtime import (
     load_published_runtime_inputs,
 )
 from eneo.flows.runtime.live_transcription.admission import resolve_live_transcription
+from eneo.flows.step_lineage import build_step_ref_mapping, step_form_field_reads
 from eneo.flows.transcription_config import (
     FlowTranscriptionConfig,
     FlowTranscriptionConfigError,
@@ -121,14 +123,12 @@ class FlowRunContractService:
         )
         published = runtime_inputs.published
         outputs = build_run_output_contract(runtime_inputs.steps)
+        form_fields = _published_form_fields(runtime_inputs.definition)
 
         return FlowRunContractPublic(
             flow_id=published.flow_id,
             published_flow_version=published.published_version,
-            uses_flow_input=any(
-                step.input_source == FlowInputSource.FLOW_INPUT.value
-                for step in runtime_inputs.steps
-            ),
+            uses_flow_input=_uses_flow_input(runtime_inputs.steps, form_fields),
             tool_step_orders=sorted(
                 step.step_order
                 for step in runtime_inputs.steps
@@ -137,7 +137,7 @@ class FlowRunContractService:
             text_processing_steps=_text_processing_contracts(runtime_inputs.steps),
             final_output=outputs.final_output if outputs is not None else None,
             deliverables=list(outputs.deliverables) if outputs is not None else [],
-            form_fields=_published_form_fields(runtime_inputs.definition),
+            form_fields=form_fields,
             steps_requiring_input=_runtime_input_contracts(
                 runtime_inputs.input_specs,
                 audio_max_duration_seconds=flow_audio_decode_limits(
@@ -608,6 +608,35 @@ def _security_classification(space: Space) -> FlowSecurityClassificationPublic |
         name=classification.name,
         description=classification.description,
         security_level=classification.security_level,
+    )
+
+
+def _uses_flow_input(
+    steps: Sequence[RuntimeStep], form_fields: Sequence[FormFieldPublic]
+) -> bool:
+    if any(step.input_source == FlowInputSource.FLOW_INPUT.value for step in steps):
+        return True
+    # A step with another input source can still read run input, for
+    # example through a fixed tool's arguments.
+    field_names = PRIMARY_FLOW_INPUT_KEYS | {field.name for field in form_fields}
+    step_refs = build_step_ref_mapping(steps)
+    return any(
+        step_form_field_reads(
+            input_source=step.input_source,
+            step_order=step.step_order,
+            input_bindings=step.input_bindings,
+            prompt_template=(
+                _string_or_none((step.assistant_snapshot or {}).get("instructions"))
+                if step.may_call_completion_provider
+                else None
+            ),
+            output_mode=step.output_mode,
+            input_config=step.input_config,
+            output_config=step.output_config,
+            step_ref_mapping=step_refs,
+            form_field_names=field_names,
+        )
+        for step in steps
     )
 
 

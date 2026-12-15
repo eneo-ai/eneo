@@ -518,7 +518,7 @@ This endpoint is the canonical published runtime contract. It includes:
 - `final_output` so clients know whether the terminal result is a payload or generated artifact
 - `form_fields` for structured input fields
 - `steps_requiring_input` for runtime step uploads
-- `uses_flow_input` tells you whether a published step reads the input supplied at run start.
+- `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. Use `form_fields` to decide which answers to collect.
 - `tool_step_orders` lists the steps that read input from a fixed tool in this published version. Show these step numbers before starting a run. The tool can send data to another service or make a change there before a reviewer sees the result.
 - `runtime_upload_policy` for upload timeout behavior
 - `steps_requiring_review` for human-review UI preparation
@@ -1098,11 +1098,17 @@ counts only new calls made after the imported prefix.
 Retry refuses a stale version, a run with no completed prefix, prefix outputs
 stored in files, and prefix review checkpoints that are not approved.
 It also refuses to repeat an unfinished tool step if the tool may have run.
-For `flow_run_retry_prefix_unsupported` with `context.reason` set to
-`tool_call_possible`, check the external service for the action at
-`context.step_order` before starting a new run. These
-refusals return `409`; the [error reference](/guides/flows/reference/errors) gives each
-code and recovery action. Existing input size and concurrency limits still apply.
+These refusals return `409`. Before starting a new run, check for external actions
+that a tool may already have performed.
+
+- `flow_run_retry_nothing_to_reuse` means no step completed. If the first step
+  called a tool, check the external service even if the request timed out.
+  The action may have succeeded before the response was lost.
+- For `flow_run_retry_prefix_unsupported` with `context.reason` set to
+  `tool_call_possible`, check the external service for the action at `context.step_order`.
+
+The [error reference](/guides/flows/reference/errors) lists the recovery action for each code.
+Existing input size and concurrency limits still apply.
 A missing `Idempotency-Key` returns `422`, and exhausted run capacity returns
 `429`. If the required creation audit fails, the transaction rolls back and the
 API returns `503`.

@@ -286,8 +286,8 @@ FLOW_ERROR_TAXONOMY: dict[FlowApiErrorCode, FlowErrorTaxonomyEntry] = {
         category="Run lifecycle",
         surfaced_through="API error response",
         cause="The failed run has no contiguous completed prefix.",
-        consumer_action="Create a new run; no completed prefix can be reused.",
-        user_action="Start a new run because no completed steps can be reused.",
+        consumer_action="If the first step used a tool, check whether it already performed the action in the external service before starting a new run.",
+        user_action="If the first step used a tool, check what it already did before starting a new run.",
     ),
     FlowApiErrorCode.RUN_RETRY_PREFIX_UNSUPPORTED: _entry(
         category="Run lifecycle",
