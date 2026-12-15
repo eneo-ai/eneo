@@ -1154,6 +1154,48 @@ describe("StartRunDialog", () => {
     });
   });
 
+  it.each([
+    ["text", makeContract({ uses_flow_input: true }), /^Text/],
+    [
+      "text with JSON",
+      { ...webJson, json_input: { ...webJson.json_input, requires_text: true } },
+      /^Text/
+    ],
+    ["a form answer", makeContract({ form_fields: contract.form_fields }), /^Ärende/]
+  ] as const)(
+    "keeps %s copyable but out of a republished JSON-only run",
+    async (_, first, label) => {
+      const { dialog, queryClient, onStarted } = await openDialog(first);
+      const view = within(dialog);
+      const draft = "  Kontrollera uppgifterna  ";
+      const original = view.getByLabelText(label);
+      original.focus();
+      fireEvent.change(original, { target: { value: draft } });
+      api.routes[CONTRACT] = () => ({ body: { ...webJson, published_flow_version: 5 } });
+      await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+
+      const previous = await view.findByRole<HTMLTextAreaElement>("textbox", {
+        name: /Tidigare underlag.*inte skickas/
+      });
+      expect(document.activeElement).toBe(previous);
+      expect(previous.readOnly).toBe(true);
+      expect(previous.value).toBe(draft);
+      fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+        target: { value: "[7]" }
+      });
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const review = view.getByRole("region", { name: messages.flow_runs_summary_title });
+      expect(review.textContent).not.toContain(draft.trim());
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+        expected_flow_version: 5,
+        input_payload_json: { json: [7] }
+      });
+    }
+  );
+
   it("keeps the integration fallback for a legacy mixed or incomplete specification", async () => {
     const { dialog } = await openDialog({ ...webJson, form_fields: contract.form_fields });
     expect(within(dialog).getByText(messages.flow_runs_json_input_title)).toBeTruthy();

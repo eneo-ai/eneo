@@ -187,8 +187,8 @@
             "sv": "Kontrollera underlaget innan du startar ett flöde"
           },
           "body": {
-            "en": "In the new web app, you can see which steps use your form answers directly. When a flow asks for JSON, paste the data or load a file and review the contents before you start.",
-            "sv": "I den nya webbappen ser du vilka steg som använder dina formulärsvar direkt. När ett flöde frågar efter JSON kan du klistra in uppgifterna eller läsa in en fil och granska innehållet innan du startar."
+            "en": "In the new web app, you can see which steps use your form answers directly. If the start dialog shows a JSON field, paste the data or load a file and review the contents. If the flow requires JSON but shows no JSON field, start it through the API.",
+            "sv": "I den nya webbappen ser du vilka steg som använder dina formulärsvar direkt. Om startdialogen visar ett JSON-fält kan du klistra in uppgifter eller läsa in en fil och granska innehållet. Kräver flödet JSON men saknar ett sådant fält behöver du starta det via API:et."
           }
         },
         {

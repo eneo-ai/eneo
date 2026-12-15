@@ -43,6 +43,7 @@ import {
   type StructuredErrors,
   doneKeys,
   exceedsAggregate,
+  fieldLabel,
   fieldProblems,
   inputProblems,
   labelsSpeakers,
@@ -309,10 +310,10 @@ function StartRunForm({
   const [server, setServer] = useState<ServerProblems>(NO_SERVER_PROBLEMS);
   const [formProblem, setFormProblem] = useState<{ title: string; message: string } | null>(null);
 
-  // A new API-only version can replace the form while it is open. Keep the labels
-  // of the version the person filled in so they can still read their answers.
+  // A JSON publication can replace a form while it is open. Keep the original
+  // field labels so the person can still identify and copy their answers.
   const [lastForm, setLastForm] = useState(contract);
-  if (!apiOnly && lastForm !== contract) setLastForm(contract);
+  if (!contract.requires_json_input && lastForm !== contract) setLastForm(contract);
 
   const fields = orderedFields(contract);
   const inputs = orderedInputs(contract);
@@ -559,21 +560,33 @@ function StartRunForm({
     start.mutate(withRunLabel(request, review.summary.runLabel ?? ""));
   }
 
-  // A refresh may withdraw a key. Keep even unfinished text available to copy,
-  // but only the new contract's keys can reach the next review.
-  const withdrawnJson = Object.entries(jsonDraft).map(([name, value]) =>
-    value && !structured?.keys.some((key) => key === name) ? (
-      <TextArea
-        key={name}
-        label={t("flow_runs_json_previous", { name })}
-        value={value}
-        isReadOnly
-        rows={3}
-        width="100%"
-        hasSpellCheck={false}
-      />
-    ) : null
-  );
+  // Only current inputs reach the review. Keep withdrawn drafts available
+  // verbatim, even when they are unfinished or not valid JSON.
+  const withdrawn = Object.entries(jsonDraft)
+    .filter(([name, value]) => value && !structured?.keys.some((key) => key === name))
+    .map(([name, value]) => ({ key: name, name, value }));
+  if (!freeTextForm && freeText.trim()) {
+    withdrawn.push({ key: "text", name: t("flow_runs_free_text"), value: freeText });
+  }
+  if (structured) {
+    for (const field of orderedFields(lastForm)) {
+      const answer = values[field.name];
+      const value = Array.isArray(answer) ? answer.join("\n") : answer;
+      if (value?.trim())
+        withdrawn.push({ key: `field-${field.name}`, name: fieldLabel(field), value });
+    }
+  }
+  const previousInputs = withdrawn.map(({ key, name, value }) => (
+    <TextArea
+      key={key}
+      label={t("flow_runs_json_previous", { name })}
+      value={value}
+      isReadOnly
+      rows={3}
+      width="100%"
+      hasSpellCheck={false}
+    />
+  ));
 
   if (apiOnly) {
     const previous =
@@ -581,7 +594,7 @@ function StartRunForm({
         ? null
         : startSummary(lastForm, {
             values,
-            freeText,
+            freeText: "",
             uploads,
             singleRecording,
             speakerLabels,
@@ -597,15 +610,13 @@ function StartRunForm({
         >
           <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
         </div>
-        {withdrawnJson}
-        {previous && !summaryIsEmpty(previous) ? (
-          <>
-            <h3 className="text-ax-text m-0 text-base font-semibold">
-              {t("flow_runs_previous_input")}
-            </h3>
-            <RunInputDetails summary={previous} />
-          </>
+        {previousInputs.length || (previous && !summaryIsEmpty(previous)) ? (
+          <h3 className="text-ax-text m-0 text-base font-semibold">
+            {t("flow_runs_previous_input")}
+          </h3>
         ) : null}
+        {previousInputs}
+        {previous && <RunInputDetails summary={previous} />}
       </div>
     );
   }
@@ -633,7 +644,7 @@ function StartRunForm({
         />
       ))}
 
-      {withdrawnJson}
+      {previousInputs}
       {structured && (
         <>
           {structured.keys.length > 1 && (
@@ -875,11 +886,16 @@ export function StartRunDialog({
   const refreshErrorId = `${formId}-refresh`;
   const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");
 
-  const refreshFailed = useRef(false);
+  const previousRead = useRef<{ data: RunContract; failed: boolean } | null>(null);
   useEffect(() => {
-    // Retry disappears on recovery. Leave focus alone if the person moved on.
+    // A refresh can remove Retry or replace the focused field. Only restore
+    // focus when the person hasn't moved to a different control.
+    const previous = previousRead.current;
+    previousRead.current =
+      open && contract.data ? { data: contract.data, failed: contract.isRefetchError } : null;
     if (
-      refreshFailed.current &&
+      previous &&
+      (previous.failed || previous.data !== contract.data) &&
       contractCurrent &&
       open &&
       !apiOnly &&
@@ -888,8 +904,7 @@ export function StartRunDialog({
       if (reviewed) summaryHeading.current?.focus();
       else form.current?.focusForm();
     }
-    refreshFailed.current = open && contract.isRefetchError;
-  }, [open, contract.isRefetchError, contractCurrent, apiOnly, reviewed]);
+  }, [open, contract.data, contract.isRefetchError, contractCurrent, apiOnly, reviewed]);
 
   function review(next: Review | null) {
     flushSync(() => setReviewed(next));
