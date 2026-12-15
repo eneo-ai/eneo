@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
+import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { makeFlow, makeStep } from "../flow-fixtures";
 import { variableGroups } from "./step-variables";
@@ -88,6 +89,60 @@ it("says a personal space has no tools for a flow, instead of asking an administ
   renderInApp(<ToolFields flowId="flow-1" tool={null} onChange={() => {}} groups={[]} personal />);
   expect(await screen.findByText(messages.flow_step_editor_tools_personal)).toBeTruthy();
   expect(screen.queryByText(messages.flow_step_editor_tools_none)).toBeNull();
+});
+
+it("keeps arguments through refused and cancelled choices and clears them only on confirmation", async () => {
+  const server = {
+    mcp_server_id: "s",
+    mcp_server_name: "Register",
+    input_schema: { properties: { query: { type: "string" } } }
+  };
+  api.routes["GET /api/v1/flows/{id}/tool-options"] = () => ({
+    body: {
+      items: [
+        { ...server, tool_name: "Ärenden", tool_id: "cases", refusal: null },
+        { ...server, tool_name: "Arkiv", tool_id: "archive", refusal: "tool_switched_off" },
+        { ...server, tool_name: "Beslut", tool_id: "decisions", refusal: null }
+      ]
+    }
+  });
+  const onChange = vi.fn();
+  renderInApp(
+    <ToolFields
+      flowId="flow-1"
+      tool={{ mcp_server_id: "s", tool_id: "cases", arguments: { query: "utkast" } }}
+      groups={[]}
+      onChange={onChange}
+    />
+  );
+  const selector = await screen.findByRole("combobox");
+  selector.focus();
+  fireEvent.click(selector);
+  const blocked = await screen.findByRole("option", { name: /Arkiv/ });
+  expect(blocked.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(blocked);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("option", { name: "Beslut" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("Beslut (Register)");
+  expect(dialog.textContent).not.toContain("utkast");
+  await expectNoAxeViolations(dialog);
+  fireEvent.click(within(dialog).getByRole("button", { name: messages.cancel }));
+  await waitFor(() => expect(document.activeElement).toBe(selector));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue("utkast")).toBeTruthy();
+
+  fireEvent.click(selector);
+  fireEvent.click(await screen.findByRole("option", { name: "Beslut" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: messages.flow_step_editor_tool_switch_confirm })
+  );
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({
+    mcp_server_id: "s",
+    tool_id: "decisions",
+    arguments: {}
+  });
 });
 
 describe("an argument's field", () => {

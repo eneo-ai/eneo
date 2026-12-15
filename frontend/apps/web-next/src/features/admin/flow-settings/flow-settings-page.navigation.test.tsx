@@ -50,7 +50,7 @@ async function show() {
       })
     ]
   });
-  const field = await screen.findByLabelText("Antal filer per körning");
+  const field = await screen.findByLabelText("Dokument per filfält");
   fireEvent.focus(field);
   fireEvent.change(field, { target: { value: "40" } });
   fireEvent.blur(field);

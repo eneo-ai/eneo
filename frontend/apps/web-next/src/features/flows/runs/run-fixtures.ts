@@ -30,6 +30,7 @@ export function makeContract(overrides: Partial<RunContract> = {}): RunContract 
     flow_id: "flow-1",
     published_flow_version: 3,
     form_fields: [],
+    tool_step_orders: [],
     steps_requiring_input: [],
     steps_requiring_review: [],
     template_readiness: [],

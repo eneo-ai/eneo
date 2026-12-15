@@ -1,5 +1,6 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { Text } from "@astryxdesign/core/Text";
 import { useLocale, useTranslations } from "use-intl";
 import { useId, type ReactNode, type Ref } from "react";
 import { formatCalendarDate } from "@/lib/calendar-date";
@@ -28,29 +29,9 @@ export function StartRunSummary({
   notices: ReactNode;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
   const headingId = useId();
   // The run's name is no material for it.
   const filled = summary.fields.length > 0 || summary.freeText !== null || summary.files.length > 0;
-  // In the form's order: files first where the form shows them first.
-  const filesFirst = inputsComeFirst(
-    summary.files.map(({ input }) => input),
-    summary.fields.map(({ field }) => field)
-  );
-  const files = summary.files.map(({ input, files: stored }) => (
-    <MetadataListItem key={input.step_id} label={inputLabel(input, t)}>
-      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {stored.map((file) => (
-          <li key={file.key} className="flex flex-wrap items-baseline gap-x-2">
-            <span className="min-w-0 break-words">{file.name}</span>
-            <span className="text-ax-text-secondary text-xs tabular-nums">
-              {formatBytes(file.size, locale)}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </MetadataListItem>
-  ));
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4">
       <h3
@@ -70,31 +51,90 @@ export function StartRunSummary({
         />
       )}
       {notices}
-      {summaryIsEmpty(summary) ? null : (
-        <MetadataList label={{ position: "top" }}>
-          {summary.runLabel ? (
-            <MetadataListItem label={t("flow_run_extras_run_label")}>
-              <span className="break-words">{summary.runLabel}</span>
-            </MetadataListItem>
-          ) : null}
-          {filesFirst ? files : null}
-          {summary.fields.map(({ field, value }) => (
-            <MetadataListItem key={field.name} label={fieldLabel(field)}>
-              <span className="break-words">
-                {field.type === "date"
-                  ? formatCalendarDate(value, locale, { dateStyle: "long" })
-                  : value}
-              </span>
-            </MetadataListItem>
-          ))}
-          {summary.freeText ? (
-            <MetadataListItem label={t("flow_runs_free_text")}>
-              <span className="break-words whitespace-pre-wrap">{summary.freeText}</span>
-            </MetadataListItem>
-          ) : null}
-          {filesFirst ? null : files}
-        </MetadataList>
-      )}
+      <RunInputDetails summary={summary} />
     </section>
+  );
+}
+
+export function RunInputDetails({ summary }: { summary: StartSummary }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  if (summaryIsEmpty(summary)) return null;
+  // In the form's order: files first where the form shows them first.
+  const filesFirst = inputsComeFirst(
+    summary.files.map(({ input }) => input),
+    summary.fields.map(({ field }) => field)
+  );
+  const files = summary.files.map(({ input, files: stored, singleRecording }) => (
+    <MetadataListItem key={input.step_id} label={inputLabel(input, t, summary.multipleFileInputs)}>
+      {stored.length > 1 && (
+        <p className="text-ax-text-secondary m-0 mb-1 text-sm">
+          {t(
+            input.input_format !== "audio"
+              ? "flow_runs_summary_documents"
+              : singleRecording
+                ? "flow_runs_summary_parts"
+                : "flow_runs_summary_separate",
+            { count: stored.length }
+          )}
+        </p>
+      )}
+      <ol className="m-0 flex list-none flex-col gap-1 p-0">
+        {stored.map((file, index) => (
+          <li key={file.key} className="flex items-baseline gap-2">
+            {stored.length > 1 && (
+              <span className="text-ax-text-secondary shrink-0 text-xs tabular-nums">
+                {index + 1}.
+              </span>
+            )}
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              {file.name}
+              {file.sameFileAsStep !== undefined && (
+                <Text type="supporting" display="block">
+                  {t("flow_runs_summary_shared_file", { step: file.sameFileAsStep })}
+                </Text>
+              )}
+            </span>
+            <span className="text-ax-text-secondary shrink-0 text-xs tabular-nums">
+              {formatBytes(file.size, locale)}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </MetadataListItem>
+  ));
+  return (
+    <MetadataList label={{ position: "top" }}>
+      {summary.runLabel ? (
+        <MetadataListItem label={t("flow_run_extras_run_label")}>
+          <span className="break-words">{summary.runLabel}</span>
+        </MetadataListItem>
+      ) : null}
+      {filesFirst ? files : null}
+      {summary.fields.map(({ field, value }) => (
+        <MetadataListItem key={field.name} label={fieldLabel(field)}>
+          <span className="break-words">
+            {field.type === "date"
+              ? formatCalendarDate(value, locale, { dateStyle: "long" })
+              : value}
+          </span>
+        </MetadataListItem>
+      ))}
+      {summary.freeText ? (
+        <MetadataListItem label={t("flow_runs_free_text")}>
+          <span className="break-words whitespace-pre-wrap">{summary.freeText}</span>
+        </MetadataListItem>
+      ) : null}
+      {filesFirst ? null : files}
+      {summary.speakers && (
+        <MetadataListItem label={t("flow_runs_speaker_labels")}>
+          {summary.speakers.enabled
+            ? summary.speakers.max != null
+              ? t("flow_runs_summary_speaker_limit", { count: summary.speakers.max })
+              : t("yes")
+            : t("no")}
+        </MetadataListItem>
+      )}
+    </MetadataList>
   );
 }

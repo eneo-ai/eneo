@@ -42,6 +42,10 @@ vi.mock("@eneo/eneo-js/flows/runtime-upload-policy", async (importOriginal) => {
   };
 });
 
+import { measureAudioSeconds } from "./audio-length";
+
+vi.mock("./audio-length", () => ({ measureAudioSeconds: vi.fn(async () => null) }));
+
 import { StartRunDialog } from "./start-run-dialog";
 
 const CONTRACT = "GET /api/v1/flows/{id}/run-contract/";
@@ -53,7 +57,7 @@ const NO_INPUT = messages.flow_runs_start_no_input_title;
 
 /** Answers runtime uploads as the core does, at once. */
 class FakeUpload {
-  static sent: { url: string; body: FormData }[] = [];
+  static sent: { url: string; body: FormData; finish: () => void; fail: () => void }[] = [];
   /** Holds every upload unanswered, as a connection that has stopped. */
   static hold = false;
   status = 0;
@@ -72,19 +76,24 @@ class FakeUpload {
   }
   abort() {}
   send(body: FormData) {
-    FakeUpload.sent.push({ url: this.url, body });
-    if (FakeUpload.hold) return;
-    queueMicrotask(() => {
+    const finish = () => {
       this.status = 201;
       const file = body.get("upload_file") as File;
       this.responseText = JSON.stringify({
-        id: `file-${FakeUpload.sent.length}`,
+        id: `file-${sequence}`,
         name: file.name,
         mimetype: file.type,
         size: file.size
       });
       this.onload?.();
+    };
+    const sequence = FakeUpload.sent.push({
+      url: this.url,
+      body,
+      finish,
+      fail: () => this.onerror?.()
     });
+    if (!FakeUpload.hold) queueMicrotask(finish);
   }
 }
 
@@ -134,7 +143,11 @@ async function openDialog(
   );
   fireEvent.click(screen.getByRole("button", { name: "Kör" }));
   const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
-  await within(dialog).findByRole("button", { name: messages.flow_runs_summary_next });
+  if (withContract.requires_json_input) {
+    await within(dialog).findByText(messages.flow_runs_json_input_title);
+  } else {
+    await within(dialog).findByRole("button", { name: messages.flow_runs_summary_next });
+  }
   return { dialog, onStarted, queryClient };
 }
 
@@ -142,10 +155,20 @@ function button(dialog: HTMLElement, name: string) {
   return within(dialog).getByRole("button", { name });
 }
 
-function pickFile(dialog: HTMLElement, file: File) {
+function pickFile(dialog: HTMLElement, ...files: File[]) {
   const input = dialog.querySelector<HTMLInputElement>("input[type=file]");
   if (!input) throw new Error("No file input");
-  fireEvent.change(input, { target: { files: [file] } });
+  fireEvent.change(input, { target: { files } });
+}
+
+function holdNextDuration() {
+  let finish!: (seconds: number) => void;
+  vi.mocked(measureAudioSeconds).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  return finish;
 }
 
 beforeEach(async () => {
@@ -227,6 +250,406 @@ describe("StartRunDialog", () => {
     }
   );
 
+  it("keeps a shared upload until its last field is cleared", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        published_flow_version: 4,
+        tool_step_orders: [3],
+        steps_requiring_input: [
+          makeInput({ label: "Bilagor" }),
+          makeInput({ step_id: "step-2", step_order: 2, label: "Bilagor" })
+        ]
+      })
+    );
+    const deleteFile = vi.fn(() => ({ body: null }));
+    api.routes["DELETE /api/v1/flows/{id}/runtime-files/{file_id}/"] = deleteFile;
+    pickFile(dialog, new File(["a"], "brev.pdf", { type: "application/pdf" }));
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: messages.flow_runs_reuse_upload })
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /brev.pdf/ }));
+    const remove = () => within(dialog).getAllByRole("button", { name: "Ta bort brev.pdf" });
+    await waitFor(() => expect(remove()).toHaveLength(2));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = within(
+      within(dialog).getByRole("region", { name: messages.flow_runs_summary_title })
+    );
+    expect(summary.getByText("Steg 1 · Bilagor")).toBeTruthy();
+    expect(summary.getByText("Steg 2 · Bilagor")).toBeTruthy();
+    expect(summary.getByText("Samma fil som i steg 1")).toBeTruthy();
+    expect(summary.getByText("Verktygsanrop i steg 3")).toBeTruthy();
+    fireEvent.click(button(dialog, "Tillbaka"));
+    fireEvent.click(remove()[0]!);
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect(FakeUpload.sent).toHaveLength(1);
+    fireEvent.click(remove()[0]!);
+    await waitFor(() => expect(deleteFile).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps an unchecked audio file in the form and ignores its result after removal", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({
+            input_format: "audio",
+            accepted_mimetypes: ["audio/wav"],
+            max_duration_seconds: 60
+          })
+        ]
+      })
+    );
+    const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
+    pickFile(dialog, wav("one.wav"));
+    await within(dialog).findByText(/Uppladdad/);
+    const finish = holdNextDuration();
+    pickFile(dialog, wav("two.wav"));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(within(dialog).getByText(messages.flow_runs_checking_audio)).toBeTruthy();
+    expect(within(dialog).queryByText(messages.flow_runs_summary_title)).toBeNull();
+    fireEvent.click(button(dialog, "Ta bort two.wav"));
+    await act(async () => finish(30));
+    expect(FakeUpload.sent).toHaveLength(1);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await within(dialog).findByText(messages.flow_runs_summary_title);
+  });
+
+  it("shows the inherited speaker limit without turning it into a run override", async () => {
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({ input_format: "audio", accepted_mimetypes: ["audio/wav"] })
+        ],
+        transcription: {
+          live: { available: false },
+          speaker_labels: {
+            default: true,
+            selectable: true,
+            required: false,
+            unavailable_reason: null
+          },
+          max_speakers: { default: 6, form_field: null, participants_field: null }
+        }
+      })
+    );
+    pickFile(dialog, new File(["RIFF"], "möte.wav", { type: "audio/wav" }));
+    await within(dialog).findByText(/Uppladdad/);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(await within(dialog).findByText("Ja, högst 6 talare")).toBeTruthy();
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const start = api.stub.calls.find((entry) => `${entry.method} ${entry.path}` === START);
+    expect(start?.init.body).not.toHaveProperty("max_speakers");
+  });
+
+  async function groupedAudio(maxFiles: number) {
+    const opened = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({
+            input_format: "audio",
+            accepted_mimetypes: ["audio/wav"],
+            max_files: maxFiles
+          })
+        ],
+        transcription: {
+          live: { available: false },
+          single_recording: true,
+          max_speakers: null,
+          speaker_labels: {
+            default: false,
+            required: false,
+            selectable: false,
+            unavailable_reason: null
+          }
+        }
+      })
+    );
+    const { dialog } = opened;
+    const pick = (name: string) =>
+      pickFile(dialog, new File(["RIFF"], name, { type: "audio/wav" }));
+    pick("a.wav");
+    pick("b.wav");
+    const grouping = () => within(dialog).getByLabelText(messages.flow_runs_single_recording);
+    await waitFor(() => expect(grouping()).toBeTruthy());
+    fireEvent.click(grouping());
+    return { ...opened, pick, grouping };
+  }
+
+  it("waits for all audio parts before grouping and clears the choice for a new selection", async () => {
+    const { dialog, pick, grouping } = await groupedAudio(3);
+    FakeUpload.hold = true;
+    pick("c.wav");
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(3));
+    expect(within(dialog).queryByLabelText(messages.flow_runs_single_recording)).toBeNull();
+    act(() => FakeUpload.sent[2]!.finish());
+    await waitFor(() => expect((grouping() as HTMLInputElement).checked).toBe(false));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(await within(dialog).findByText("3 separata inspelningar")).toBeTruthy();
+  });
+
+  it("groups only the selected audio parts, regardless of order or a refused extra file", async () => {
+    const { dialog, onStarted, pick, grouping } = await groupedAudio(2);
+    pick("extra.wav");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Ta bort extra.wav" }));
+    expect((grouping() as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(button(dialog, "Flytta upp b.wav, plats 2"));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(await within(dialog).findByText("En inspelning i 2 delar")).toBeTruthy();
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    const call = api.stub.calls.find((entry) => `${entry.method} ${entry.path}` === START);
+    expect(call?.init.body).toMatchObject({
+      step_inputs: { "step-1": { file_ids: ["file-2", "file-1"], single_recording: true } }
+    });
+  });
+
+  function timedAudio(maxFiles: number) {
+    return openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({
+            input_format: "audio",
+            accepted_mimetypes: ["audio/wav"],
+            max_duration_seconds: 60,
+            max_files: maxFiles
+          })
+        ]
+      })
+    );
+  }
+
+  it("checks the next clip when earlier pending selections are removed", async () => {
+    const { dialog } = await timedAudio(2);
+    const first = holdNextDuration();
+    const second = holdNextDuration();
+    const clips = ["one.wav", "two.wav", "three.wav"].map(
+      (name) => new File(["a"], name, { type: "audio/wav" })
+    );
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: clips } });
+    fireEvent.click(button(dialog, "Ta bort one.wav"));
+    fireEvent.click(button(dialog, "Ta bort two.wav"));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    await act(async () => {
+      first(10);
+      second(10);
+    });
+    expect(FakeUpload.sent.map(({ body }) => body.get("upload_file"))).toEqual([clips[2]]);
+  });
+
+  it.each([30, 65])(
+    "admits audio in picker order when the first duration check finishes last (%i seconds)",
+    async (duration) => {
+      const { dialog } = await timedAudio(2);
+      const finish = holdNextDuration();
+      const finishSecond = holdNextDuration();
+      const clips = ["one.wav", "two.wav", "three.wav"].map(
+        (name) => new File(["RIFF"], name, { type: "audio/wav" })
+      );
+      pickFile(dialog, ...clips);
+      await act(async () => finishSecond(30));
+      expect(FakeUpload.sent).toHaveLength(0);
+      expect(within(dialog).queryByText(/Steget tar högst|Filer: 3 av 2/)).toBeNull();
+      await act(async () => finish(duration));
+      await within(dialog).findByText("Filer: 2 av 2");
+      const overlong = duration > 60;
+      const rejected = overlong ? "one.wav" : "three.wav";
+      expect(within(dialog).getByText(overlong ? /one.wav är/ : /Steget tar högst/)).toBeTruthy();
+      fireEvent.click(button(dialog, "Ta bort " + rejected));
+      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+      expect(FakeUpload.sent).toHaveLength(2);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const summary = await within(dialog).findByRole("region", {
+        name: messages.flow_runs_summary_title
+      });
+      expect(
+        within(summary)
+          .getAllByText(/\.wav$/)
+          .map((item) => item.textContent)
+      ).toEqual(overlong ? ["two.wav", "three.wav"] : ["one.wav", "two.wav"]);
+    }
+  );
+
+  it("releases a place immediately when a pending audio file is removed between picks", async () => {
+    const { dialog } = await timedAudio(2);
+    const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
+    const finish = holdNextDuration();
+    pickFile(dialog, wav("one.wav"), wav("two.wav"));
+    await waitFor(() =>
+      expect(within(dialog).getAllByText(messages.flow_runs_checking_audio)).toHaveLength(2)
+    );
+    const next = wav("three.wav");
+    pickFile(dialog, next);
+    fireEvent.click(button(dialog, "Ta bort one.wav"));
+    await waitFor(() => expect(FakeUpload.sent[1]?.body.get("upload_file")).toBe(next));
+    await act(async () => finish(30));
+    expect(FakeUpload.sent).toHaveLength(2);
+    expect(within(dialog).queryByText("one.wav")).toBeNull();
+  });
+
+  it.each(["accepted", "overlong", "removed"])(
+    "keeps retry available after a competing clip leaves a two-file step (%s)",
+    async (outcome) => {
+      const { dialog } = await timedAudio(2);
+      const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
+      pickFile(dialog, wav("one.wav"));
+      await within(dialog).findByText(/Uppladdad/);
+      const original = wav("two.wav");
+      FakeUpload.hold = true;
+      pickFile(dialog, original);
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+      act(() => FakeUpload.sent[1]!.fail());
+      FakeUpload.hold = false;
+      const name = messages.flow_transcript_upload_retry.replace("{name}", original.name);
+      const retry = await within(dialog).findByRole("button", { name });
+      const finish = holdNextDuration();
+      pickFile(dialog, wav("extra.wav"));
+      fireEvent.click(retry);
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(FakeUpload.sent).toHaveLength(2);
+      expect(
+        within(dialog)
+          .getByRole("button", { name, description: messages.flow_runs_retry_checking })
+          .getAttribute("aria-disabled")
+      ).toBe("true");
+      if (outcome === "removed") fireEvent.click(button(dialog, "Ta bort extra.wav"));
+      await act(async () => finish(outcome === "overlong" ? 65 : 30));
+      if (outcome === "accepted") {
+        await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+        expect(
+          within(dialog)
+            .getByRole("button", { name, description: messages.flow_runs_retry_full })
+            .getAttribute("aria-disabled")
+        ).toBe("true");
+      } else {
+        expect(button(dialog, name).getAttribute("aria-disabled")).not.toBe("true");
+      }
+      if (outcome !== "removed") fireEvent.click(button(dialog, "Ta bort extra.wav"));
+      fireEvent.click(button(dialog, name));
+      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+      expect(FakeUpload.sent).toHaveLength(outcome === "accepted" ? 4 : 3);
+      expect(FakeUpload.sent.at(-1)?.body.get("upload_file")).toBe(original);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const summary = await within(dialog).findByRole("region", {
+        name: messages.flow_runs_summary_title
+      });
+      expect(within(summary).getByText("two.wav")).toBeTruthy();
+    }
+  );
+
+  it("supersedes a pending check and keeps the original until the new upload succeeds", async () => {
+    const { dialog } = await timedAudio(1);
+    const pick = (name: string) => pickFile(dialog, new File(["a"], name, { type: "audio/wav" }));
+    pick("one.wav");
+    await within(dialog).findByText(/Uppladdad/);
+    const finish = holdNextDuration();
+    pick("two.wav");
+    FakeUpload.hold = true;
+    vi.mocked(measureAudioSeconds).mockResolvedValueOnce(null);
+    pick("three.wav");
+    await act(async () => finish(10));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+    expect((FakeUpload.sent[1]!.body.get("upload_file") as File).name).toBe("three.wav");
+    expect(within(dialog).queryByText("two.wav")).toBeNull();
+    act(() => FakeUpload.sent[1]!.fail());
+    const retry = messages.flow_transcript_upload_retry.replace("{name}", "three.wav");
+    const button = await within(dialog).findByRole("button", { name: retry });
+    expect(within(dialog).getByText("one.wav")).toBeTruthy();
+    FakeUpload.hold = false;
+    fireEvent.click(button);
+    await waitFor(() => expect(within(dialog).queryByText("one.wav")).toBeNull());
+    expect(within(dialog).getByText("three.wav")).toBeTruthy();
+  });
+
+  it.each(["before", "during"])(
+    "keeps a retryable audio upload that failed %s the replacement check",
+    async (when) => {
+      const { dialog } = await timedAudio(1);
+      FakeUpload.hold = true;
+      const original = new File(["a"], "one.wav", { type: "audio/wav" });
+      pickFile(dialog, original);
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+      const retry = messages.flow_transcript_upload_retry.replace("{name}", original.name);
+      async function fail() {
+        act(() => FakeUpload.sent[0]!.fail());
+        await within(dialog).findByRole("button", { name: retry });
+      }
+      if (when === "before") await fail();
+      const finish = holdNextDuration();
+      pickFile(dialog, new File(["b"], "two.wav", { type: "audio/wav" }));
+      if (when === "during") await fail();
+      FakeUpload.hold = false;
+      fireEvent.click(button(dialog, retry));
+      await waitFor(() => expect(FakeUpload.sent[1]?.body.get("upload_file")).toBe(original));
+      await act(async () => finish(65));
+      fireEvent.click(button(dialog, "Ta bort two.wav"));
+      await within(dialog).findByText(/Uppladdad/);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      const summary = await within(dialog).findByRole("region", {
+        name: messages.flow_runs_summary_title
+      });
+      expect(within(summary).getByText("one.wav")).toBeTruthy();
+    }
+  );
+
+  it.each([false, true])(
+    "preserves the original recording when a replacement exceeds the time limit (upload in flight: %s)",
+    async (inFlight) => {
+      const { dialog } = await timedAudio(1);
+      FakeUpload.hold = inFlight;
+      pickFile(dialog, new File(["a"], "one.wav", { type: "audio/wav" }));
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+      if (!inFlight) await within(dialog).findByText(/Uppladdad/);
+      vi.mocked(measureAudioSeconds).mockResolvedValueOnce(65);
+      pickFile(dialog, new File(["b"], "two.wav", { type: "audio/wav" }));
+      await within(dialog).findByText(/Dela upp ljudet/);
+      expect(FakeUpload.sent).toHaveLength(1);
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      expect(within(dialog).queryByText(messages.flow_runs_summary_title)).toBeNull();
+      fireEvent.click(button(dialog, "Ta bort two.wav"));
+      if (inFlight) {
+        act(() => FakeUpload.sent[0]!.finish());
+        await within(dialog).findByText(/Uppladdad/);
+      }
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      await within(dialog).findByText(messages.flow_runs_summary_title);
+      const summary = within(dialog).getByRole("region", {
+        name: messages.flow_runs_summary_title
+      });
+      expect(within(summary).getByText("one.wav")).toBeTruthy();
+      expect(within(summary).queryByText("two.wav")).toBeNull();
+    }
+  );
+
+  it("starts with pasted text and no attachment when the file field is optional", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        form_fields: [
+          { name: "underlag", label: "Underlag", type: "text", required: true, order: 1 }
+        ],
+        steps_requiring_input: [makeInput({ label: "Bilagor", required: false })]
+      })
+    );
+    const text = "Yttrande om förslaget till ny detaljplan.";
+    fireEvent.change(within(dialog).getByLabelText(/^Underlag/), { target: { value: text } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = await within(dialog).findByRole("region", {
+      name: messages.flow_runs_summary_title
+    });
+    expect(within(summary).getByText(text)).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    const body = api.stub.calls.find((entry) => `${entry.method} ${entry.path}` === START)?.init
+      .body;
+    expect(body).toMatchObject({ input_payload_json: { underlag: text } });
+    expect(body).not.toHaveProperty("step_inputs");
+    expect(FakeUpload.sent).toHaveLength(0);
+  });
+
   it("uploads the files, sums up what is sent and starts the run pinned to the published version", async () => {
     const run = makeRunSummary({ id: "run-9", status: "queued" });
     api.routes[START] = () => ({ status: 201, body: run });
@@ -245,6 +668,11 @@ describe("StartRunDialog", () => {
     expect(document.activeElement).toBe(heading);
     expect(within(dialog).getByText(messages.flow_runs_start_part_review)).toBeTruthy();
     const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    const scrollArea = within(dialog).getByRole("region", {
+      name: messages.flow_runs_start_part_review
+    });
+    expect(scrollArea.tabIndex).toBe(0);
+    expect(scrollArea.contains(summary)).toBe(true);
     // What is sent is the content here: no notice stands before it.
     expect(within(summary).queryByText(messages.flow_runs_start_ready_title)).toBeNull();
     expect(within(summary).queryByText(NO_INPUT)).toBeNull();
@@ -268,11 +696,7 @@ describe("StartRunDialog", () => {
       input_payload_json: { arende: "Bygglov", prio: null },
       step_inputs: { "step-1": { file_ids: ["file-1"] } }
     });
-    expect(
-      (call?.init as { params?: { header?: Record<string, string> } }).params?.header?.[
-        "Idempotency-Key"
-      ]
-    ).toBeTruthy();
+    expect(call?.init.params?.header?.["Idempotency-Key"]).toBeTruthy();
   });
 
   it("downloads a file already uploaded to the form through a link signed for its owner", async () => {
@@ -511,10 +935,48 @@ describe("StartRunDialog", () => {
     });
   });
 
+  it("explains how to start a tool that needs JSON without offering a text-only start", async () => {
+    const { dialog } = await openDialog(
+      makeContract({ uses_flow_input: true, requires_json_input: true, tool_step_orders: [1] })
+    );
+    expect(within(dialog).getByText(messages.flow_runs_json_input_help)).toBeTruthy();
+    expect(within(dialog).queryByText(messages.flow_runs_start_part_input)).toBeNull();
+    expect(within(dialog).queryByText(messages.flow_runs_summary_next)).toBeNull();
+    expect(dialog.querySelector("form, textarea, button[type=submit]")).toBeNull();
+    await expectNoAxeViolations(document.body);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: messages.close }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("withdraws a stale start but still protects entered text when a new version requires JSON", async () => {
+    const first = makeContract({ uses_flow_input: true });
+    const { dialog, queryClient } = await openDialog(first);
+    fireEvent.change(within(dialog).getByLabelText(/^Text/), { target: { value: "Bygglov" } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    button(dialog, messages.flow_runs_start_submit).focus();
+
+    api.routes[CONTRACT] = () => ({
+      body: { ...first, published_flow_version: 5, requires_json_input: true }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const notice = await within(dialog).findByText(messages.flow_runs_json_input_title);
+    expect(document.activeElement?.contains(notice)).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(within(dialog).queryByText(messages.flow_runs_start_submit)).toBeNull();
+    expect(within(dialog).getByText(messages.flow_runs_previous_input)).toBeTruthy();
+    expect(within(dialog).getByText("Bygglov")).toBeTruthy();
+    expect(within(dialog).queryByText(messages.flow_runs_summary_title)).toBeNull();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: messages.close }).at(-1)!);
+    expect(
+      await screen.findByRole("alertdialog", { name: messages.flow_run_dialog_close_confirm_title })
+    ).toBeTruthy();
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
   it("is ready without input when the flow reads none", async () => {
-    const { dialog } = await openDialog(makeContract(), null, [
-      makeStep(1, { input_source: "http_get" })
-    ]);
+    const { dialog } = await openDialog(makeContract({ uses_flow_input: false }));
+    expect(dialog.querySelector("textarea")).toBeNull();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
 
     const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
@@ -523,7 +985,9 @@ describe("StartRunDialog", () => {
   });
 
   it("asks for the text before the summary when a step reads it", async () => {
-    const { dialog } = await openDialog(makeContract());
+    const { dialog } = await openDialog(makeContract({ uses_flow_input: true }), null, [
+      makeStep(1, { input_source: "http_get" })
+    ]);
     const text = within(dialog).getByLabelText(
       new RegExp(`^${messages.flow_runs_free_text}`)
     ) as HTMLTextAreaElement;
@@ -626,6 +1090,108 @@ describe("StartRunDialog", () => {
       care_data_policy: { sensitive: true, pre_approval_visibility: "space_members" }
     });
     expect(within(dialog).queryByText(messages.flow_runs_sensitive_title)).toBeNull();
+  });
+
+  it.each(["network failure", "abort", "gateway timeout"])(
+    "keeps the input and reuses the start key after a %s during a tool run",
+    async (failure) => {
+      const { dialog, onStarted } = await openDialog(
+        makeContract({
+          tool_step_orders: [2],
+          form_fields: [{ name: "arende", label: "Ärende", type: "text", required: true }]
+        })
+      );
+      const submit = () => {
+        fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+        fireEvent.click(button(dialog, messages.flow_runs_start_with_tools));
+      };
+      api.routes[START] = () => {
+        if (failure === "abort") throw new DOMException("Aborted", "AbortError");
+        if (failure === "network failure") throw new TypeError("Failed to fetch");
+        return { status: 504, body: { message: "Gateway timeout", error_id: "err-7" } };
+      };
+      fireEvent.change(within(dialog).getByLabelText(/^Ärende/), { target: { value: "Bygglov" } });
+      submit();
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert.textContent).toContain(messages.flow_runs_start_unconfirmed);
+      expect(alert.textContent).toContain(messages.flow_runs_start_check_history);
+      if (failure === "gateway timeout") expect(alert.textContent).toContain("err-7");
+      expect(within(dialog).queryByText(messages.flow_runs_not_started)).toBeNull();
+      expect(within(dialog).getByDisplayValue("Bygglov")).toBeTruthy();
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      submit();
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      const keys = api.stub.calls
+        .filter((entry) => `${entry.method} ${entry.path}` === START)
+        .map(({ init }) => init.params?.header?.["Idempotency-Key"]);
+      expect(keys[0]).toBeTruthy();
+      expect(keys).toEqual([keys[0], keys[0]]);
+    }
+  );
+
+  it("requires a fresh review when a legacy contract is replaced during review", async () => {
+    const first = makeContract({ tool_step_orders: undefined, uses_flow_input: false });
+    const { dialog, queryClient } = await openDialog(first);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const review = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(review).getByText(messages.flow_runs_tool_steps_unknown)).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", {
+        name: messages.flow_runs_start_tools_unknown,
+        description: messages.flow_runs_tool_steps_unknown
+      })
+    ).toBeTruthy();
+    api.routes[CONTRACT] = () => ({
+      body: { ...first, published_flow_version: 5, tool_step_orders: [1] }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    fireEvent.click(button(dialog, messages.flow_runs_start_tools_unknown));
+    await within(dialog).findByText(messages.flow_runs_selection_changed);
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const next = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(next).getByText("Verktygsanrop i steg 1")).toBeTruthy();
+    expect(button(dialog, messages.flow_runs_start_with_tools)).toBeTruthy();
+  });
+
+  it("reviews the published tool steps again after a stale start even with an older flow detail", async () => {
+    const first = makeContract({
+      published_flow_version: 4,
+      form_fields: [{ name: "arende", label: "Ärende", type: "text", required: false }],
+      tool_step_orders: []
+    });
+    const { dialog, onStarted } = await openDialog(first, null, [
+      makeStep(1, { input_source: "tool" })
+    ]);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(within(dialog).queryByText(messages.flow_runs_fixed_tool_info)).toBeNull();
+    expect(button(dialog, messages.flow_runs_start_submit).hasAttribute("aria-describedby")).toBe(
+      false
+    );
+    api.routes[CONTRACT] = () => ({
+      body: { ...first, published_flow_version: 5, tool_step_orders: [2, 4] }
+    });
+    api.routes[START] = () => ({
+      status: 400,
+      body: { code: "flow_run_stale_version", message: "Republished" }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await within(dialog).findByText("Verktygsanrop i steg 2 och 4");
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const review = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(review).getByText("Verktygsanrop i steg 2 och 4")).toBeTruthy();
+    expect(within(review).getByText(messages.flow_runs_fixed_tool_info)).toBeTruthy();
+    const starts = () => api.stub.calls.filter((call) => `${call.method} ${call.path}` === START);
+    expect(starts()).toHaveLength(1);
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: messages.flow_runs_start_with_tools,
+        description: /Verktygsanrop i steg 2 och 4.*kan skicka uppgifter/
+      })
+    );
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(starts()[1]?.init.body).toMatchObject({ expected_flow_version: 5 });
   });
 
   it("shows the core's refusal at the field it names", async () => {

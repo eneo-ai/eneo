@@ -19,6 +19,7 @@ describe("StartRunSummary", () => {
             }
           ],
           freeText: null,
+          multipleFileInputs: false,
           files: []
         }}
         takesInput

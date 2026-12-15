@@ -1,17 +1,19 @@
 import {
   isMultiValue,
+  labelsSpeakers,
+  runRequest,
+  type RunChoices,
+  type RunInputContract,
   orderedFields,
   orderedInputs,
   takesFreeText,
   type FieldValue,
-  type FormValues,
-  type UploadsByStep
+  type FormValues
 } from "./run-contract";
 import type { RunContract, RunCreateRequest, RunFormField, RuntimeInput } from "./runs-api";
 
 /**
- * Pure rules for the start dialog's extras: the run's own name, the audio
- * check against the length one file of an input can hold, the form as a
+ * Pure rules for the start dialog's extras: the run's own name, the form as a
  * previous run filled it, and the summary shown before the run starts.
  */
 
@@ -34,38 +36,6 @@ export function fitRunLabel(text: string): { label: string; cut: boolean } {
 export function withRunLabel(body: RunCreateRequest, label: string): RunCreateRequest {
   const trimmed = label.trim();
   return trimmed ? { ...body, run_label: trimmed } : body;
-}
-
-/** An audio file longer than one file of the input can hold, by its measured length. */
-export type OverLongAudio = { name: string; seconds: number; maxSeconds: number };
-
-/**
- * Splits picked files into those to upload and audio files the input could
- * not transcribe because they run longer than `max_duration_seconds`. A file
- * whose length the browser cannot read goes on to the server, which checks
- * it too; only a length the browser measured refuses a file here.
- */
-export async function screenAudioFiles(
-  input: Pick<RuntimeInput, "input_format" | "max_duration_seconds">,
-  files: readonly File[],
-  measure: (file: File) => Promise<number | null>
-): Promise<{ accepted: File[]; refused: OverLongAudio[] }> {
-  const maxSeconds = input.max_duration_seconds;
-  if (input.input_format !== "audio" || maxSeconds == null) {
-    return { accepted: [...files], refused: [] };
-  }
-  const lengths = await Promise.all(files.map((file) => measure(file)));
-  const accepted: File[] = [];
-  const refused: OverLongAudio[] = [];
-  files.forEach((file, index) => {
-    const seconds = lengths[index];
-    if (seconds != null && Math.floor(seconds) > maxSeconds) {
-      refused.push({ name: file.name, seconds, maxSeconds });
-    } else {
-      accepted.push(file);
-    }
-  });
-  return { accepted, refused };
 }
 
 /** A value a previous run sent, as the form field holds it now. */
@@ -93,7 +63,7 @@ function reusedValue(multi: boolean, value: unknown): FieldValue {
  * again.
  */
 export function reusedInput(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">,
+  contract: RunInputContract,
   payload: Record<string, unknown> | null | undefined
 ): { values: FormValues; freeText: string | null } {
   const previous = payload ?? {};
@@ -110,9 +80,7 @@ export function reusedInput(
 }
 
 /** Whether the form has anything a previous run's input could fill: fields, or a free text. */
-export function takesReusableInput(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">
-): boolean {
+export function takesReusableInput(contract: RunInputContract): boolean {
   return (contract.form_fields ?? []).length > 0 || takesFreeText(contract);
 }
 
@@ -135,8 +103,14 @@ export type StartSummary = {
   fields: { field: RunFormField; value: string }[];
   /** The free text, or null when the form takes none or it is blank. */
   freeText: string | null;
+  speakers?: { enabled: boolean; max?: number | null };
+  multipleFileInputs: boolean;
   /** The stored files of each step that has any, in step order. */
-  files: { input: RuntimeInput; files: { key: string; name: string; size: number }[] }[];
+  files: {
+    input: RuntimeInput;
+    singleRecording?: boolean;
+    files: { key: string; name: string; size: number; sameFileAsStep?: number }[];
+  }[];
 };
 
 function shownValue(field: RunFormField, value: FieldValue | undefined): string {
@@ -150,30 +124,51 @@ function shownValue(field: RunFormField, value: FieldValue | undefined): string 
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Match settle_max_speakers without sending an inherited value as an override. */
+function speakerLimit(contract: RunContract, request: RunCreateRequest) {
+  // An explicit null requests automatic counting. Only an omitted limit inherits.
+  if (request.max_speakers !== undefined) return request.max_speakers;
+  const option = contract.transcription?.max_speakers;
+  const answer = option?.form_field ? request.input_payload_json?.[option.form_field] : null;
+  return typeof answer === "number" ? answer : option?.default;
+}
+
 /**
  * The summary before starting: the run's name, the fields given a value, the
  * free text and the files, as the start request will send them. Empty
  * optional fields are left out, as they carry no answer.
  */
 export function startSummary(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">,
-  choices: { runLabel: string; values: FormValues; freeText: string; uploads: UploadsByStep }
+  contract: RunContract,
+  choices: RunChoices & { runLabel: string }
 ): StartSummary {
   const fields = orderedFields(contract).flatMap((field) => {
     const value = shownValue(field, choices.values[field.name]);
     return value ? [{ field, value }] : [];
   });
   const freeText = takesFreeText(contract) ? choices.freeText.trim() : "";
-  const files = orderedInputs(contract).flatMap((input) => {
-    const stored = (choices.uploads[input.step_id] ?? []).flatMap((entry) =>
-      entry.state === "done" && entry.fileId
-        ? [{ key: entry.key, name: entry.name, size: entry.size }]
-        : []
-    );
-    return stored.length > 0 ? [{ input, files: stored }] : [];
+  const request = runRequest(contract, choices);
+  const firstStep = new Map<string, number>();
+  const inputs = orderedInputs(contract);
+  const files = inputs.flatMap((input) => {
+    const stored = (choices.uploads[input.step_id] ?? []).flatMap((entry) => {
+      if (entry.state !== "done" || !entry.fileId) return [];
+      const sameFileAsStep = firstStep.get(entry.fileId);
+      if (sameFileAsStep === undefined) firstStep.set(entry.fileId, input.step_order);
+      return [{ key: entry.key, name: entry.name, size: entry.size, sameFileAsStep }];
+    });
+    const singleRecording = request.step_inputs?.[input.step_id]?.single_recording === true;
+    return stored.length > 0 ? [{ input, files: stored, singleRecording }] : [];
   });
+  const enabled = labelsSpeakers(contract, choices.speakerLabels);
   return {
     runLabel: choices.runLabel.trim() || null,
+    multipleFileInputs: inputs.length > 1,
+    speakers:
+      contract.transcription?.speaker_labels &&
+      files.some((group) => group.input.input_format === "audio")
+        ? { enabled, max: enabled ? speakerLimit(contract, request) : undefined }
+        : undefined,
     fields,
     freeText: freeText || null,
     files

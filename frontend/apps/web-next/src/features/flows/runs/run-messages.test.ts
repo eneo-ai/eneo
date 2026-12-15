@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { testTranslator } from "@/test/i18n";
-import { runErrorText } from "./run-messages";
+import { EneoApiError } from "@/lib/api/errors";
+import { refusalText, runErrorText } from "./run-messages";
 
 const t = testTranslator();
+
+it("warns before a new run when the external tool may already have acted", () => {
+  const error = new EneoApiError("Refused", {
+    status: 409,
+    reason: "flow_run_retry_prefix_unsupported",
+    context: { reason: "tool_call_possible", step_order: 2 }
+  });
+  expect(refusalText(error, t)).toBe(messages.flow_runs_retry_tool_unknown);
+});
 
 describe("runErrorText", () => {
   it("only attributes a format error to a side the run identified", () => {

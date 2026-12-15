@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Literal
 
 from eneo.flows.flow_variable_definitions import (
+    FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
     PRIMARY_FLOW_INPUT_KEYS,
     RESERVED_RUNTIME_VARIABLES,
     STEP_INPUT_KEY_SHAPES,
@@ -50,6 +51,12 @@ class TemplateReference:
     path_error_code: TemplateReferencePathErrorCode | None = None
     path_error_context: dict[str, object] | None = None
 
+    @property
+    def reads_whole_flow_input(self) -> bool:
+        return (self.head == "flow_input" and not self.tail) or (
+            self.head == "flow" and self.tail in {"", "input"}
+        )
+
 
 def analyze_template(
     template: str,
@@ -86,9 +93,7 @@ def referenced_form_fields(
     form_field_names: set[str] | None = None,
 ) -> set[str]:
     if form_field_names is not None and any(
-        (reference.head == "flow_input" and not reference.tail)
-        or (reference.head == "flow" and reference.tail in {"", "input"})
-        for reference in references
+        reference.reads_whole_flow_input for reference in references
     ):
         return set(form_field_names)
     fields = {
@@ -101,6 +106,13 @@ def referenced_form_fields(
         for reference in references
         if reference.form_field_name is not None
     )
+    # Run contracts also ask about free-text payload keys. An alias reads
+    # only its underlying keys, never an unrelated field or a step label.
+    if form_field_names is not None:
+        for reference in references:
+            if reference.kind is TemplateReferenceKind.RUNTIME:
+                keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS.get(reference.head, ())
+                fields.update(form_field_names.intersection(keys))
     return fields
 
 
@@ -205,6 +217,8 @@ def _build_runtime_reference(
     path_error_context: dict[str, object] | None = None
     form_field_name = None
     root_shape = runtime_variable_shape(head)
+    if head == "flow":
+        tail = ".".join(variable_path_segments(tail))
     if head == "flow_input" or (head == "flow" and tail.startswith("input.")):
         input_tail = tail.removeprefix("input.") if head == "flow" else tail
         form_field_name = _flow_input_form_field_name(input_tail, form_field_names)

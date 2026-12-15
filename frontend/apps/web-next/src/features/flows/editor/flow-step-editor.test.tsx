@@ -8,6 +8,7 @@ import { setViewport } from "@/test/setup-dom";
 import messages from "@/lib/i18n/messages/sv.json";
 import type { SuggestionDismissal, SuggestionFix } from "../flow-suggestion-item";
 import { flowEditorKeys } from "./editor-api";
+import { documentContract } from "./step-configs";
 import type { FlowPublic } from "./step-types";
 import { makeAssistant, makeFlow, makeStep } from "./testing/fixtures";
 
@@ -185,6 +186,217 @@ describe("FlowStepEditor", () => {
     ).toBeTruthy();
   });
 
+  it("adds a document contract only when the author chooses one result per document", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: { runtime_input: { enabled: true, required: true, max_files: 4 } },
+          output_type: "json"
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    const { container } = renderEditor(flow);
+    await screen.findByText(messages.flow_step_editor_documents_create_hint);
+    fireEvent.click(screen.getByRole("radio", { name: /^Ett resultat per dokument/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    expect(screen.getByText(messages.flow_step_editor_documents_create_hint)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /^Ett resultat per dokument/ }));
+    await expectNoAxeViolations(container);
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    await screen.findByText(messages.flow_step_editor_saved);
+    expect(patchBodies()[0]).toMatchObject({
+      step_edits: [
+        {
+          changes: {
+            input_config: { runtime_input: { execution_mode: "per_source", max_files: 4 } },
+            output_contract: documentContract()
+          }
+        }
+      ]
+    });
+  });
+
+  it("drops the suggested schema if uploads are switched off before the first save", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({ user_description: "Läs ansökan" }),
+        makeStep({
+          id: "step-2",
+          step_order: 2,
+          input_type: "text",
+          input_source: "previous_step",
+          input_config: {
+            runtime_input: { enabled: true, input_format: "document", max_files: 4 }
+          },
+          output_type: "json"
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow, { stepId: "step-2" });
+    fireEvent.click(await screen.findByRole("radio", { name: /^Ett resultat per dokument/ }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: messages.flow_step_editor_uploads_enabled })
+    );
+    expect(screen.queryByText(messages.flow_step_editor_sources_title)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    await screen.findByText(messages.flow_step_editor_saved);
+    const patch = patchBodies()[0];
+    expect(patch).toMatchObject({
+      step_edits: [
+        { changes: { input_config: { runtime_input: { enabled: false, max_files: 4 } } } }
+      ]
+    });
+    expect(JSON.stringify(patch)).not.toMatch(/output_contract|per_source/);
+  });
+
+  it("saves edits to an authored single-call schema even when it contains source fields", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: { runtime_input: { enabled: true, max_files: 3 } },
+          output_type: "json",
+          output_contract: documentContract()
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow);
+    const edited = documentContract();
+    Object.assign(edited.properties.documents.items.properties.summary, {
+      description: "Beskriv beslutet kort"
+    });
+    const field = await screen.findByRole("textbox", {
+      name: new RegExp(`^${messages.flow_step_output_contract}`)
+    });
+    fireEvent.change(field, { target: { value: JSON.stringify(edited) } });
+    expect(screen.queryByText(messages.flow_step_editor_sources_title)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /^Ett resultat per dokument/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    expect(screen.queryByText(messages.flow_step_editor_sources_title)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    await screen.findByText(messages.flow_step_editor_saved);
+    expect(patchBodies()[0]).toMatchObject({
+      step_edits: [{ changes: { output_contract: edited } }]
+    });
+  });
+
+  it("reviews source fields when leaving an edited per-document draft before its first save", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: { runtime_input: { enabled: true, max_files: 3 } },
+          output_type: "json"
+        })
+      ]
+    });
+    renderEditor(flow);
+    fireEvent.click(await screen.findByRole("radio", { name: /^Ett resultat per dokument/ }));
+    const edited = documentContract();
+    Object.assign(edited.properties.documents.items.properties, { decision: { type: "string" } });
+    const field = await screen.findByRole("textbox", {
+      name: new RegExp(`^${messages.flow_step_output_contract}`)
+    });
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.change(field, { target: { value: JSON.stringify(edited) } });
+    fireEvent.click(screen.getByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    expect(screen.getByText(messages.flow_step_editor_sources_title)).toBeTruthy();
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.change(field, { target: { value: JSON.stringify(edited) } });
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(patchBodies()).toEqual([]);
+  });
+
+  it("does not ask the model to invent file identities when leaving per-document mode", async () => {
+    const contract = documentContract();
+    const item = contract.properties.documents.items;
+    Object.assign(item.properties, { decision: { type: "string" } });
+    item.required.push("decision");
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: {
+            runtime_input: { enabled: true, max_files: 3, execution_mode: "per_source" }
+          },
+          output_type: "json",
+          output_contract: contract
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow);
+    fireEvent.click(await screen.findByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    const save = () =>
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    save();
+    expect(patchBodies()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_sources_remove }));
+    expect(screen.queryByText(messages.flow_step_editor_sources_title)).toBeNull();
+    save();
+    await screen.findByText(messages.flow_step_editor_saved);
+    expect(patchBodies()[0]).toMatchObject({
+      step_edits: [
+        {
+          changes: {
+            input_config: { runtime_input: { execution_mode: "single_call" } },
+            output_contract: {
+              properties: {
+                documents: {
+                  items: {
+                    properties: { summary: { type: "string" }, decision: { type: "string" } },
+                    required: ["summary", "decision"]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    });
+    expect(JSON.stringify(patchBodies()[0])).not.toContain("source_file_id");
+    expect(item.properties.source_file_id).toEqual({ type: "string" });
+  });
+
+  it("blocks saving an incompatible stored mode and lets the author keep their own contract", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: {
+            runtime_input: { enabled: true, max_files: 2, execution_mode: "per_source" }
+          },
+          output_type: "json",
+          output_contract: { type: "object", properties: { note: { type: "string" } } }
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow);
+    fireEvent.change(await nameField(), { target: { value: "Läs dokument" } });
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    expect(patchBodies()).toEqual([]);
+    fireEvent.click(screen.getByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    expect(screen.queryByRole("radio", { name: /^Ett resultat per dokument/ })).toBeNull();
+    expect(
+      screen.getByText(messages.flow_step_editor_per_source_contract, { selector: "p" })
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    await screen.findByText(messages.flow_step_editor_saved);
+    expect(patchBodies()[0]).toMatchObject({
+      step_edits: [
+        { changes: { input_config: { runtime_input: { execution_mode: "single_call" } } } }
+      ]
+    });
+    expect(patchBodies()[0]).not.toHaveProperty("step_edits.0.changes.output_contract");
+  });
+
   it("saves manual upload format and MIME restrictions, and reads them when reopened", async () => {
     const original = makeFlow({
       steps: [
@@ -206,6 +418,7 @@ describe("FlowStepEditor", () => {
       return { body: stored };
     };
     const { unmount, container } = renderEditor(original);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "PDF" }));
     fireEvent.click(await screen.findByRole("combobox", { name: "Vad som laddas upp" }));
     fireEvent.click(
       within(await screen.findByRole("listbox", { name: "Vad som laddas upp" })).getByRole(
@@ -213,6 +426,7 @@ describe("FlowStepEditor", () => {
         { name: "Ljud" }
       )
     );
+    expect(screen.getByText(messages.flow_step_editor_transcription_turned_on)).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: "MP3" }));
     const custom = screen.getByRole("textbox", { name: /^Egna MIME-typer/ });
     fireEvent.change(custom, { target: { value: "audio/x-custom," } });
@@ -1571,6 +1785,60 @@ describe("FlowStepEditor", () => {
     },
     20_000
   );
+
+  it("keeps draft file settings when a tool source is unavailable in a personal space", async () => {
+    renderEditor(
+      makeFlow({
+        steps: [
+          makeStep({ input_config: { runtime_input: { enabled: true, input_format: "document" } } })
+        ]
+      }),
+      { space: makeSpace({ overrides: { personal: true } }) }
+    );
+    const label = await screen.findByRole("textbox", { name: /^Rubrik i körformuläret/ });
+    fireEvent.change(label, { target: { value: "Intyg" } });
+    const selector = screen.getByRole("combobox", { name: messages.flow_step_editor_input_source });
+    fireEvent.click(selector);
+    const blocked = await screen.findByRole("option", { name: /Hämta från verktyg/ });
+    expect(blocked.getAttribute("aria-disabled")).toBe("true");
+    expect(blocked.textContent).toContain(messages.flow_step_editor_tools_personal);
+    fireEvent.click(blocked);
+    expect(screen.getByDisplayValue("Intyg")).toBe(label);
+    expect(patchBodies()).toEqual([]);
+  });
+
+  it("warns before a tool replaces custom input and turns off uploads", async () => {
+    renderEditor(
+      makeFlow({
+        steps: [
+          makeStep({
+            input_bindings: { question: "Egen text" },
+            input_config: { runtime_input: { enabled: true, input_format: "document" } }
+          })
+        ]
+      })
+    );
+    const source = await screen.findByRole("combobox", {
+      name: messages.flow_step_editor_input_source
+    });
+    source.focus();
+    fireEvent.click(source);
+    fireEvent.click(await screen.findByRole("option", { name: messages.flow_input_source_tool }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(messages.flow_step_editor_tool_source_bindings);
+    expect(dialog.textContent).toContain(messages.flow_step_editor_tool_source_uploads);
+    fireEvent.click(within(dialog).getByRole("button", { name: messages.cancel }));
+    await waitFor(() => expect(document.activeElement).toBe(source));
+    expect(screen.getByRole("textbox", { name: /^Rubrik i körformuläret/ })).toBeTruthy();
+    fireEvent.click(source);
+    fireEvent.click(await screen.findByRole("option", { name: messages.flow_input_source_tool }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: messages.flow_step_editor_tool_source_confirm })
+    );
+    expect(await screen.findByText(messages.flow_step_editor_tools_none)).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: /^Rubrik i körformuläret/ })).toBeNull();
+    expect(patchBodies()).toEqual([]);
+  });
 
   it("sets a tool step's arguments, one whole reference or a typed value each", async () => {
     api.routes["GET /api/v1/flows/{id}/tool-options"] = () => ({

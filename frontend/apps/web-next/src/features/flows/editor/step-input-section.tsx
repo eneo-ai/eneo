@@ -1,3 +1,4 @@
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
@@ -5,25 +6,27 @@ import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@/components/astryx/text-input";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { useSpace } from "@/features/spaces/use-space";
-import { Anchor, EditorSection, FieldMessage, problemStatus } from "./editor-fields";
+import { Anchor, EditorSection, FieldMessage, focusAnchor, problemStatus } from "./editor-fields";
 import { TemplateTextArea } from "./reference-text-area";
 import type { FieldProblems } from "./field-problems";
-import { transcriptionEnabled } from "./step-draft";
+import { takesAudio, transcriptionEnabled } from "./step-draft";
 import {
   FILE_INPUT_TYPES,
+  hasUnderlag,
   longMaterialEligibility,
   newSourceRef,
+  perSourceProblem,
   readHttpConfig,
   readInputBindings,
   readLongMaterial,
   readRuntimeInput,
-  readsOneFileAtATime,
   uploadConflict,
   readTextProcessingMode,
   readToolConfig,
@@ -128,6 +131,7 @@ function UploadMimeTypes({
     <VStack gap={3} className="sm:col-span-2">
       <CheckboxList
         label={t("flow_runtime_input_mimetypes_label")}
+        controlClassName="[&_ul]:overflow-x-visible"
         description={t("flow_runtime_input_mimetypes_hint")}
         value={selected}
         onChange={(items) => onChange([...items, ...custom])}
@@ -175,27 +179,33 @@ function Uploads({
   formId,
   draft,
   onChange,
+  onToggleDocumentContract,
   problem
 }: {
   formId: string;
   draft: StepConfig;
   onChange: (next: StepConfig) => void;
+  onToggleDocumentContract?: (perSource: boolean) => void;
   problem?: string;
 }) {
   const t = useTranslations();
   const runtime = readRuntimeInput(draft.input_config);
-  const conflict = uploadConflict(draft);
+  const uploadIssue = uploadConflict(draft);
   const reason =
-    conflict === "item_map"
+    uploadIssue === "item_map"
       ? t("flow_step_editor_uploads_item_map")
-      : conflict === "implicit_json"
-        ? // An AI step that makes a document reads every type: as text it would run without AI.
-          t("flow_step_editor_uploads_implicit_json", {
+      : uploadIssue === "implicit_json"
+        ? t("flow_step_editor_uploads_implicit_json", {
             document: isDocument(draft.output_type) ? "yes" : "no"
           })
         : undefined;
   const fileType = FILE_INPUT_TYPES.has(draft.input_type);
-  const perFile = runtime.enabled && readsOneFileAtATime(draft.input_config);
+  const showUploadOptions = runtime.enabled && !reason;
+  const perSource = runtime.executionMode === "per_source";
+  const issue = perSourceProblem(draft, runtime);
+  const offerContract = !perSource && issue === "contract" && onToggleDocumentContract;
+  const perSourceError =
+    showUploadOptions && perSource && issue ? t(`flow_step_editor_per_source_${issue}`) : null;
   const change = (patch: RuntimeInputChange) =>
     onChange({
       ...draft,
@@ -219,19 +229,25 @@ function Uploads({
           onChange={(enabled) =>
             change(enabled ? { enabled, required: runtime.required } : { enabled })
           }
-          status={problemStatus(reason ?? problem)}
+          status={problemStatus(reason ?? (problem === perSourceError ? null : problem))}
         />
       )}
-      {perFile && (
+      {showUploadOptions && perSource && (
         <Text type="supporting" size="sm" as="p" display="block" className="m-0 max-w-prose">
           {t("flow_step_editor_uploads_per_file_description")}
         </Text>
       )}
-      {runtime.enabled && !reason && (
+      {showUploadOptions && (
         <div className="grid gap-4 sm:grid-cols-2">
           {!fileType && (
             <Selector
               label={t("flow_runtime_input_format_label")}
+              presentation="adaptive"
+              description={
+                runtime.acceptedMimetypes.length > 0
+                  ? t("flow_step_editor_uploads_format_reset")
+                  : undefined
+              }
               options={(["document", "audio", "file"] as const).map((value) => ({
                 value,
                 label: t(`flow_runtime_input_format_${value}`)
@@ -249,13 +265,17 @@ function Uploads({
           />
           <NumberInput
             label={t("flow_step_editor_uploads_max_files")}
+            description={t("flow_step_editor_uploads_max_files_hint")}
             value={runtime.maxFiles}
             onChange={(value) => change({ maxFiles: value && value > 0 ? value : null })}
             min={1}
             isIntegerOnly
             hasClear
-            isOptional
-            placeholder={t("flow_step_editor_uploads_max_files_none")}
+            isWheelEnabled={false}
+            isOptional={!perSource}
+            isRequired={perSource}
+            status={problemStatus(issue === "limit" ? perSourceError : null)}
+            placeholder={perSource ? undefined : t("flow_step_editor_uploads_max_files_none")}
           />
           <TextInput
             label={t("flow_step_editor_uploads_label")}
@@ -273,6 +293,40 @@ function Uploads({
             isOptional
             autoComplete="off"
           />
+          {perSource || !issue || offerContract ? (
+            <RadioList
+              containerClassName="min-w-0 wrap-anywhere sm:col-span-2"
+              label={t("flow_step_editor_document_processing")}
+              value={runtime.executionMode}
+              onChange={(value) => {
+                if (onToggleDocumentContract) onToggleDocumentContract(value === "per_source");
+                else change({ executionMode: value === "per_source" ? value : "single_call" });
+                // Once a conflicting setting is removed, this group disappears.
+                if (issue && value === "single_call")
+                  focusAnchor(formId, "input_config.runtime_input");
+              }}
+              status={problemStatus(issue !== "limit" ? perSourceError : null)}
+            >
+              <RadioListItem
+                value="single_call"
+                label={t("flow_step_editor_documents_together")}
+                description={t("flow_step_editor_documents_together_hint")}
+              />
+              <RadioListItem
+                value="per_source"
+                label={t("flow_step_editor_documents_separate")}
+                description={
+                  offerContract
+                    ? t("flow_step_editor_documents_create_hint")
+                    : t("flow_step_editor_documents_separate_hint")
+                }
+              />
+            </RadioList>
+          ) : issue === "limit" || issue === "contract" ? (
+            <Text type="supporting" size="sm" as="p" className="m-0 wrap-anywhere sm:col-span-2">
+              {t(`flow_step_editor_per_source_${issue}`)}
+            </Text>
+          ) : null}
           <UploadMimeTypes
             format={runtime.inputFormat}
             value={runtime.acceptedMimetypes}
@@ -280,7 +334,7 @@ function Uploads({
           />
         </div>
       )}
-      {fileType && <FieldMessage message={problem} />}
+      {fileType && problem !== perSourceError && <FieldMessage message={problem} />}
     </Anchor>
   );
 }
@@ -562,6 +616,7 @@ export function StepInputSection({
   stepOrder,
   draft,
   onChange,
+  onToggleDocumentContract,
   problems,
   groups,
   toolGroups,
@@ -574,6 +629,7 @@ export function StepInputSection({
   stepOrder: number;
   draft: StepConfig;
   onChange: (next: StepConfig) => void;
+  onToggleDocumentContract?: (perSource: boolean) => void;
   problems: FieldProblems;
   groups: VariableGroup[];
   toolGroups: VariableGroup[];
@@ -584,6 +640,16 @@ export function StepInputSection({
   const previous = stepsBefore(flow, stepOrder).at(-1) ?? null;
   const previousOutput: OutputType | null = previous?.output_type ?? null;
   const sourceOptions = inputSourceOptions(stepOrder, draft.input_source);
+  const sourceRef = useRef<HTMLButtonElement>(null);
+  const rescue = useFocusRescue();
+  const [pendingSource, setPendingSource] = useState<"tool" | "http_get" | null>(null);
+  const toolUnavailable = pendingSource === "tool" && space.personal;
+  const sourceChanges = [
+    hasUnderlag(draft.input_bindings) && t("flow_step_editor_tool_source_bindings"),
+    readRuntimeInput(draft.input_config).enabled && t("flow_step_editor_tool_source_uploads")
+  ]
+    .filter(Boolean)
+    .join(" ");
   const typeOptions = inputTypeOptions(draft, previousOutput);
   const issue = chainIssue(draft, stepOrder, previousOutput);
   const sourceIssue =
@@ -591,7 +657,7 @@ export function StepInputSection({
       ? chainIssueText(issue, t)
       : null;
   const typeIssue = issue && !sourceIssue ? chainIssueText(issue, t) : null;
-  const audio = draft.input_type === "audio";
+  const audio = takesAudio(draft);
   // What the step reads, in one line: what is chosen under "Välj själv vad
   // steget läser" replaces the source, so the line names that instead.
   const bindings = readInputBindings(draft.input_bindings);
@@ -621,19 +687,52 @@ export function StepInputSection({
       <div className="grid gap-4 sm:grid-cols-2">
         <Anchor formId={formId} anchor="input_source">
           <Selector
+            ref={sourceRef}
             label={t("flow_step_editor_input_source")}
+            presentation="adaptive"
             options={sourceOptions.map((option) => ({
               value: option.value,
+              disabled: option.invalid || (option.value === "tool" && space.personal),
+              description:
+                option.value === "tool" && space.personal
+                  ? t("flow_step_editor_tools_personal")
+                  : undefined,
               label: option.invalid
                 ? invalidOptionLabel(inputSourceLabel(option.value, t), t)
                 : inputSourceLabel(option.value, t)
             }))}
             value={draft.input_source}
-            onChange={(value) =>
-              onChange(applyInputSourceChange(draft, value as InputSource, previousOutput))
-            }
+            onChange={(value) => {
+              if (value === draft.input_source || (value === "tool" && space.personal)) return;
+              if ((value === "tool" || value === "http_get") && sourceChanges) {
+                setPendingSource(value);
+                return;
+              }
+              onChange(applyInputSourceChange(draft, value as InputSource, previousOutput));
+            }}
             status={problemStatus(problems.input_source ?? sourceIssue)}
             width="100%"
+          />
+          <ConfirmDialogControlled
+            open={pendingSource !== null}
+            returnFocusRef={sourceRef}
+            onOpenChange={() => {
+              rescue(sourceRef.current);
+              setPendingSource(null);
+            }}
+            title={t(
+              pendingSource === "http_get"
+                ? "flow_step_editor_http_source_title"
+                : "flow_step_editor_tool_source_title"
+            )}
+            description={toolUnavailable ? t("flow_step_editor_tools_personal") : sourceChanges}
+            confirmLabel={toolUnavailable ? null : t("flow_step_editor_tool_source_confirm")}
+            onConfirm={() => {
+              if (pendingSource && !toolUnavailable)
+                onChange(applyInputSourceChange(draft, pendingSource, previousOutput));
+              rescue(sourceRef.current);
+              setPendingSource(null);
+            }}
           />
         </Anchor>
         <Anchor formId={formId} anchor="input_type">
@@ -675,6 +774,7 @@ export function StepInputSection({
           formId={formId}
           draft={draft}
           onChange={onChange}
+          onToggleDocumentContract={onToggleDocumentContract}
           problem={problems["input_config.runtime_input"]}
         />
       )}

@@ -40,6 +40,8 @@ export function fieldProblemText(
         : t("flow_runs_field_required", { field: label });
     case "number":
       return t("flow_runs_field_number", { field: label });
+    case "speakerCount":
+      return t("flow_runs_field_speaker_count", { field: label });
     case "date":
       return t("flow_runs_field_date", { field: label });
     case "option":

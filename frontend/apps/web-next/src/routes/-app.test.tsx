@@ -1766,7 +1766,7 @@ it("opens Flow settings with their title and one shared settings query", async (
   await renderRoute("/admin/flow-settings", undefined, ({ queryClient }) => {
     queryClient.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } });
   });
-  await screen.findByLabelText("Antal filer per körning");
+  await screen.findByLabelText("Dokument per filfält");
   expect(document.title).toBe(`${messages.flow_admin_title} · Eneo`);
   expect(
     requestedPaths().filter((path) => path === "/api/v1/settings/flow-input-limits")
@@ -1786,7 +1786,7 @@ it("uses not-found when the Flow settings feature is disabled on the server", as
   await renderRoute("/admin/flow-settings");
   await screen.findByRole("heading", { name: messages.page_not_found });
   expect(requestedPaths()).toContain("/api/v1/settings/flow-input-limits");
-  expect(screen.queryByLabelText("Antal filer per körning")).toBeNull();
+  expect(screen.queryByLabelText("Dokument per filfält")).toBeNull();
 });
 
 it("keeps a failed Flow settings read in the page and retries it", async () => {
@@ -1803,7 +1803,7 @@ it("keeps a failed Flow settings read in the page and retries it", async () => {
   const retry = await screen.findByRole("button", { name: messages.retry });
   serveFlowSettings();
   fireEvent.click(retry);
-  await screen.findByLabelText("Antal filer per körning");
+  await screen.findByLabelText("Dokument per filfält");
   expect(document.title).toBe(`${messages.flow_admin_title} · Eneo`);
 });
 
@@ -1813,7 +1813,7 @@ it.each([
 ])("redirects legacy admin/%s to its Flow settings section", async (path, hash) => {
   serveFlowSettings();
   const { router } = await renderRoute(`/admin/${path}`);
-  await screen.findByLabelText("Antal filer per körning");
+  await screen.findByLabelText("Dokument per filfält");
   expect(router.state.location.pathname).toBe("/admin/flow-settings");
   expect(router.state.location.hash).toBe(hash);
 });
@@ -1827,7 +1827,7 @@ it.each([
   async (tab, hash) => {
     serveFlowSettings();
     const { router } = await renderRoute(`/admin/flow-settings?tab=${tab}`);
-    await screen.findByLabelText("Antal filer per körning");
+    await screen.findByLabelText("Dokument per filfält");
     expect(router.state.location.pathname).toBe("/admin/flow-settings");
     expect(router.state.location.search).toEqual({});
     expect(router.state.location.hash).toBe(hash);

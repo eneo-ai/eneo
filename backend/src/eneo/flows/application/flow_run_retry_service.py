@@ -19,15 +19,21 @@ from eneo.flows.application.flow_run_service import (
     refuse_removed_input_files,
 )
 from eneo.flows.application.flow_trace_audit import raise_flow_trace_audit_unavailable
-from eneo.flows.domain.flow import FlowRunStatus, FlowStepResultStatus
+from eneo.flows.domain.flow import FlowRun, FlowRunStatus, FlowStepResultStatus
+from eneo.flows.domain.flow_step_attempt_input import parse_flow_step_attempt_input
 from eneo.flows.domain.step_output import (
     OUTPUT_TEXT_OVERFLOW_KEY,
     FileBackedStepText,
     InlineTranscript,
 )
 from eneo.flows.domain.transcript_regeneration import FlowRunPrefixSeed
-from eneo.flows.enums import FlowRunReviewCheckpointState
+from eneo.flows.enums import (
+    FlowInputSource,
+    FlowRunReviewCheckpointState,
+    FlowStepAttemptStatus,
+)
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
+from eneo.flows.flow_error_taxonomy import FLOW_ERROR_TAXONOMY
 from eneo.flows.flow_run_input_envelope import (
     FLOW_INPUT_TRANSCRIPTION_KEY,
     TRANSCRIPT_FORMAT_UNSUPPORTED_MESSAGE,
@@ -45,6 +51,7 @@ from eneo.flows.infrastructure.flow_repo import FlowRepository
 from eneo.flows.infrastructure.flow_run_repo import (
     FlowRunRepository,
     FlowStepResultIdentity,
+    FlowToolRetryAttempt,
 )
 from eneo.flows.infrastructure.flow_run_review_checkpoint_repo import (
     FlowRunReviewCheckpointRepository,
@@ -89,6 +96,62 @@ def _unsupported(*, step_order: int, reason: str) -> NoReturn:
     )
 
 
+# Only failures unique to the checks before record_call in resolve_tool_input.
+# A connection error, for example, can also happen after sending the request.
+_TOOL_REFUSALS_BEFORE_SEND = frozenset(
+    {
+        FlowApiErrorCode.TYPED_IO_TOOL_CHANGED,
+        FlowApiErrorCode.TYPED_IO_TOOL_CLASSIFICATION_CHANGED,
+        FlowApiErrorCode.TYPED_IO_TOOL_DESTINATION_BLOCKED,
+        FlowApiErrorCode.TYPED_IO_TOOL_INVALID_ARGUMENTS,
+        FlowApiErrorCode.TYPED_IO_TOOL_INVALID_CONFIG,
+        FlowApiErrorCode.TYPED_IO_TOOL_INVALID_SCHEMA,
+        FlowApiErrorCode.TYPED_IO_TOOL_NOT_ALLOWED,
+    }
+)
+
+
+def _refused_before_tool_call(attempt: FlowToolRetryAttempt) -> bool:
+    evidence = parse_flow_step_attempt_input(attempt.input_without_call).attempt_input
+    return (
+        attempt.status == FlowStepAttemptStatus.FAILED.value
+        and attempt.error_code in _TOOL_REFUSALS_BEFORE_SEND
+        and evidence is not None
+        and evidence.tool_call_start is None
+        and evidence.start is None
+        and evidence.resolved_input is not None
+        and evidence.resolved_input.get("input_source") == FlowInputSource.TOOL.value
+    )
+
+
+def _can_retry_tool_step(
+    source: FlowRun,
+    result: FlowStepResultIdentity,
+    attempts: list[FlowToolRetryAttempt],
+) -> bool:
+    if result.status == FlowStepResultStatus.COMPLETED:
+        return False
+    # The pointer defaults to 1 even before the first attempt is created.
+    if (result.current_attempt_no or 1) > max(1, len(attempts)):
+        return False
+    if source.error is not None and source.error.step_order == result.step_order:
+        if source.error.code == FlowApiErrorCode.STEP_ATTEMPT_START_FAILED:
+            # A claim is committed separately and can precede a failure to start.
+            if not attempts:
+                return True
+        elif source.error.code not in _TOOL_REFUSALS_BEFORE_SEND:
+            return False
+    if not attempts:
+        # Terminalization marks even untouched downstream steps failed.
+        return result.started_at is None
+    return all(
+        attempt.step_order == result.step_order
+        and attempt.attempt_no == number
+        and _refused_before_tool_call(attempt)
+        for number, attempt in enumerate(attempts, start=1)
+    )
+
+
 class FlowRunRetryService:
     def __init__(
         self,
@@ -108,6 +171,32 @@ class FlowRunRetryService:
         self.flow_repo = flow_repo
         self.checkpoint_repo = checkpoint_repo
         self.audit_service = audit_service
+
+    async def _check_tool_retries(
+        self,
+        *,
+        source: FlowRun,
+        tool_orders: dict[UUID, int],
+        remaining: list[FlowStepResultIdentity],
+    ) -> None:
+        if not tool_orders:
+            return
+        history = await self.run_repo.list_tool_retry_attempts(
+            run_id=source.id, tenant_id=self.user.tenant_id, step_ids=tuple(tool_orders)
+        )
+        results = {step.step_id: step for step in remaining}
+        for step_id, order in tool_orders.items():
+            result = results.get(step_id)
+            if (
+                result is None
+                or result.step_order != order
+                or not _can_retry_tool_step(source, result, history.get(step_id, []))
+            ):
+                raise ConflictException(
+                    "Retry blocked because the tool may already have been called.",
+                    code=FlowApiErrorCode.RUN_RETRY_PREFIX_UNSUPPORTED.value,
+                    context={"step_order": order, "reason": "tool_call_possible"},
+                )
 
     async def retry_from_failed_step(
         self, *, flow_id: UUID, run_id: UUID, idempotency_key: str
@@ -173,9 +262,11 @@ class FlowRunRetryService:
                 _unsupported(step_order=step.step_order, reason="non_contiguous_prefix")
             prefix.append(step)
         if not prefix:
+            code = FlowApiErrorCode.RUN_RETRY_NOTHING_TO_REUSE
             raise ConflictException(
-                "The source run has no completed prefix to reuse. Create a new run.",
-                code=FlowApiErrorCode.RUN_RETRY_NOTHING_TO_REUSE.value,
+                "The source run has no completed prefix to reuse. "
+                + FLOW_ERROR_TAXONOMY[code].consumer_action,
+                code=code.value,
                 context={},
             )
         if len(prefix) == len(steps):
@@ -232,10 +323,19 @@ class FlowRunRetryService:
             version=source.flow_version,
             tenant_id=self.user.tenant_id,
         )
+        runtime_steps = definition.runtime_steps()
+        await self._check_tool_retries(
+            source=source,
+            tool_orders={
+                step.step_id: step.step_order
+                for step in runtime_steps
+                if step.step_order >= first_executed_step_order
+                and step.input_source == FlowInputSource.TOOL.value
+            },
+            remaining=steps[len(prefix) :],
+        )
         review_required = {
-            step.step_id
-            for step in definition.runtime_steps()
-            if step.review_policy is not None
+            step.step_id for step in runtime_steps if step.review_policy is not None
         }
         checkpoints = await self.checkpoint_repo.list_review_checkpoint_identities(
             run_id=source.id,

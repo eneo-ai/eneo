@@ -285,6 +285,33 @@ function renderDismissable(fix?: SuggestionFix) {
 }
 
 describe("FlowStepList", () => {
+  it("shows upload fields in step order and opens the step that owns the field", async () => {
+    const input = makeStep(2, {
+      user_description: "Kontrollera",
+      input_config: {
+        runtime_input: {
+          enabled: true,
+          label: "Bilagor",
+          input_format: "document",
+          max_files: 3,
+          required: true
+        }
+      }
+    });
+    const { actions } = renderList(true, null, {}, true, [makeStep(1), input]);
+    const trigger = screen.getByRole("button", { name: /^Filer vid körstart/ });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    expect(await screen.findByText("Bilagor")).toBeTruthy();
+    expect(screen.getByText("Dokument · Krävs · högst 3 filer")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Öppna steg 2"
+      })
+    );
+    expect(actions.onOpen).toHaveBeenCalledWith(input);
+  });
+
   it("checks the revision after an offline prompt resumes before showing the diagram and export", async () => {
     setViewport("phone");
     const flow = makeFlow({ steps: [makeStep(1)] });

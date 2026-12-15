@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   argumentValue,
   contentTypeHeaderPart,
+  documentContract,
   httpUrlProblemKey,
   longMaterialEligibility,
   newSourceRef,
   oneLineStart,
+  perSourceProblem,
   readHttpConfig,
   readInputBindings,
   readLongMaterial,
@@ -26,6 +28,8 @@ import {
   withToolConfig,
   writeInputBindings
 } from "./step-configs";
+import { stepConfigOf } from "./step-types";
+import { makeStep } from "./testing/fixtures";
 
 describe("underlag", () => {
   it("keeps what a chosen result stores beyond what the editor shows", () => {
@@ -57,6 +61,76 @@ describe("underlag", () => {
 });
 
 describe("uploads", () => {
+  it("keeps a legacy audio restriction when editing the field label", () => {
+    const input = { runtime_input: { enabled: true, accepted_mimetypes_override: ["audio/wav"] } };
+    const renamed = withRuntimeInput(input, "audio", { label: "Samråd" });
+    expect(readRuntimeInput(renamed).acceptedMimetypes).toEqual(["audio/wav"]);
+  });
+
+  it("resets MIME restrictions only when crossing between audio and documents", () => {
+    const stored = withRuntimeInput(null, "document", {
+      enabled: true,
+      acceptedMimetypes: ["application/pdf", "text/x-custom"]
+    });
+    const file = withRuntimeInput(stored, "file", {});
+    expect(readRuntimeInput(file).acceptedMimetypes).toEqual(["application/pdf", "text/x-custom"]);
+    const audio = withRuntimeInput(file, "text", { inputFormat: "audio" });
+    expect(readRuntimeInput(audio).acceptedMimetypes).toEqual([]);
+    const wav = withRuntimeInput(audio, "audio", { acceptedMimetypes: ["audio/wav"] });
+    expect(readRuntimeInput(withRuntimeInput(wav, "document", {})).acceptedMimetypes).toEqual([]);
+  });
+
+  it("offers per-source processing only for compatible inputs and JSON model steps", () => {
+    const step = stepConfigOf(
+      makeStep({
+        input_type: "document",
+        input_config: withRuntimeInput(null, "document", { enabled: true, maxFiles: 3 }),
+        output_type: "json",
+        output_contract: documentContract()
+      })
+    );
+    const runtime = readRuntimeInput(step.input_config);
+    expect(runtime.executionMode).toBe("single_call");
+    expect(perSourceProblem(step, runtime)).toBeNull();
+    expect(perSourceProblem({ ...step, input_type: "text" }, runtime)).toBe("input");
+    expect(perSourceProblem({ ...step, output_mode: "compose_text" }, runtime)).toBe("output");
+    expect(perSourceProblem({ ...step, output_type: "text" }, runtime)).toBe("output");
+    expect(perSourceProblem(step, { ...runtime, maxFiles: null })).toBe("limit");
+    expect(perSourceProblem(step, { ...runtime, inputFormat: "audio" })).toBe("input");
+    for (const extra of [
+      { item_map: true },
+      { item_map: { max_items: 3 } },
+      { text_processing: { mode: "summarize" } },
+      { long_material: { mode: "digest" } }
+    ]) {
+      const input_config = { ...step.input_config, ...extra };
+      expect(perSourceProblem({ ...step, input_config }, runtime)).toBe("processing");
+    }
+    const later = { ...step, input_source: "previous_step", input_type: "text" } as const;
+    expect(perSourceProblem(later, runtime)).toBeNull();
+    expect(perSourceProblem({ ...later, input_type: "json" }, runtime)).toBe("input");
+    expect(
+      perSourceProblem({ ...later, input_source: "all_previous_steps", input_type: "any" }, runtime)
+    ).toBeNull();
+  });
+
+  it("requires the mapped documents list and its runtime-managed source fields", () => {
+    const output_contract = documentContract();
+    const step = stepConfigOf(
+      makeStep({ input_type: "document", output_type: "json", output_contract })
+    );
+    const runtime = readRuntimeInput({ runtime_input: { enabled: true, max_files: 2 } });
+    const item = output_contract.properties.documents.items;
+    expect(perSourceProblem(step, runtime)).toBeNull();
+    item.required = ["summary", "source_file_id", "source_label"];
+    expect(perSourceProblem(step, runtime)).toBe("contract");
+    item.required.push("extraction_warnings");
+    item.properties.extraction_warnings.items.enum = ["unknown"];
+    expect(perSourceProblem(step, runtime)).toBe("contract");
+    const extra = { properties: { ...documentContract().properties, notes: { type: "string" } } };
+    expect(perSourceProblem({ ...step, output_contract: extra }, runtime)).toBe("contract");
+  });
+
   it("writes manual upload formats and MIME limits without changing other input configuration", () => {
     const stored = {
       future: 1,

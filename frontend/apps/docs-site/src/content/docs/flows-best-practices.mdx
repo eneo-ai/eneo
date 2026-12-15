@@ -86,6 +86,25 @@ removes the custom list and restores the supported defaults. Save the step and
 publish the flow to apply these choices to new runs. The run dialog uses the
 published input settings.
 
+In the new web app (web-next), open **Files at run start** above the steps to
+check which step asks for each file. A required field needs at least one
+file. The configured maximum applies to that field. The run form shows the
+limits after your organisation's rules are applied.
+
+- To compare documents, read them together. For a separate summary of each
+  document, choose an AI step with JSON output, set a file limit and select
+  **One result per document**. This can require more model calls. If the
+  step has no response schema, the editor offers one with a `documents`
+  list. Check the schema under **Advanced** before publishing. If you switch
+  back to reading the documents together, remove the source fields that
+  Eneo fills in for each document. Check any later steps that use them.
+- At run start, reuse an uploaded file in another compatible field without
+  uploading it again. The file counts once in each field you select it in.
+  Removing it from one field leaves the other selection in place.
+- For parts of one recording, arrange the audio files in order and mark
+  them as one recording. Leave separate meetings ungrouped. Check the order
+  and grouping in the summary before starting.
+
 ## Read from an MCP tool
 
 A step can take its material from one MCP tool instead of from the flow. In the
@@ -93,6 +112,14 @@ step editor, switch to **Advanced**, open the step's **Source** and choose
 **Fetch from a tool**. **Simple** lists the source too, but it can be chosen
 only in **Advanced**. The tool and its arguments follow right under the
 source; choose the tool and give its arguments.
+
+In web-next, choose an allowed tool in a shared space. The step uses that
+specific tool. If switching tools would clear arguments, you can cancel the
+switch. A review on the tool step happens **after** the call. To approve
+what gets sent, review an earlier step and pass its approved result to the
+tool. If a failed run may already have called the tool, check the external
+service before starting again. Eneo blocks a partial retry that might repeat
+the call.
 
 - The flow calls the tool once each time the step runs. When the step runs
   again, the tool is called again, and a tool that changes something changes

@@ -4,6 +4,7 @@ import {
   blockingTemplates,
   exceedsAggregate,
   fieldProblem,
+  fieldProblems,
   inputPayload,
   inputProblem,
   labelsSpeakers,
@@ -51,6 +52,16 @@ describe("orderedFields", () => {
 });
 
 describe("fieldProblem", () => {
+  it("only requires a positive integer when a number sets the speaker limit", () => {
+    const fields = [field({ name: "antal", type: "number", required: false })];
+    for (const antal of ["0", "-1", "2.5"]) {
+      expect(fieldProblems(fields, { antal }, "antal")).toEqual({ antal: "speakerCount" });
+      expect(fieldProblems(fields, { antal })).toEqual({});
+    }
+    expect(fieldProblems(fields, { antal: "" }, "antal")).toEqual({});
+    expect(fieldProblems(fields, { antal: "1" }, "antal")).toEqual({});
+  });
+
   it("asks for a required value, single or several", () => {
     expect(fieldProblem(field({ required: true }), "  ")).toBe("required");
     expect(fieldProblem(field({ required: true, type: "list" }), ["", " "])).toBe("required");
@@ -84,6 +95,11 @@ describe("inputPayload", () => {
     ).toEqual({ text: "Hej", antal: 3, val: null, lista: ["a", "b"] });
   });
 
+  it("omits stale text when the published flow no longer reads it", () => {
+    const contract = makeContract({ uses_flow_input: false });
+    expect(inputPayload(contract, {}, "Brevet")).toEqual({});
+  });
+
   it("sends free text when the flow has neither fields nor uploads", () => {
     const contract = makeContract({ form_fields: [], steps_requiring_input: [] });
     expect(takesFreeText(contract)).toBe(true);
@@ -99,10 +115,9 @@ describe("inputProblem", () => {
     expect(inputProblem(input, [done("a"), { ...done("b"), state: "failed" }])).toBe("failed");
   });
 
-  it("does not hold the run back for a file the form refused before sending it", () => {
-    // The row says why (the wrong type, too large, one too many); the good file goes.
+  it("requires an explicit removal before continuing with a partial selection", () => {
     const refused = { ...done("b"), state: "failed" as const, refused: true };
-    expect(inputProblem(input, [done("a"), refused])).toBeNull();
+    expect(inputProblem(input, [done("a"), refused])).toBe("refused");
   });
 
   it("asks for a required file and keeps to the step's count", () => {

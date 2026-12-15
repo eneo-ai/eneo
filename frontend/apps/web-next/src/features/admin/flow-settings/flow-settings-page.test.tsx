@@ -82,7 +82,7 @@ function enter(label: string, value: string) {
 
 async function show(appContext?: Parameters<typeof renderInApp>[1]) {
   const view = renderInApp(<FlowSettingsPage />, appContext);
-  await screen.findByLabelText("Antal filer per körning");
+  await screen.findByLabelText("Dokument per filfält");
   return view;
 }
 
@@ -131,7 +131,7 @@ describe("flow settings page", { timeout: 20_000 }, () => {
 
   it("saves only the changed fields, endpoint by endpoint, and says so", async () => {
     await show();
-    enter("Antal filer per körning", "40");
+    enter("Dokument per filfält", "40");
     enter("Största textavsnitt", "8");
     fireEvent.click(screen.getByRole("switch", { name: /Den som startade körningen/ }));
     expect(screen.getByText("3 osparade ändringar")).toBeTruthy();
@@ -223,7 +223,7 @@ describe("flow settings page", { timeout: 20_000 }, () => {
 
   it("shows a refusal at the field it names and keeps what was saved before it", async () => {
     await show();
-    enter("Antal filer per körning", "40");
+    enter("Dokument per filfält", "40");
     enter("Högsta antal samtidiga körningar", "6");
     api.PATCH.mockImplementation((path: string) =>
       path.endsWith("flow-runtime-policy")
