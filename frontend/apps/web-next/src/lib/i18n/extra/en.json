@@ -2052,6 +2052,8 @@
   "flow_step_editor_transcription_flow_settings": "The audio is transcribed with the flow's transcription settings, such as model and language.",
   "flow_step_editor_transcription_turned_on": "Transcription is turned on for the flow when you save. Choose the model and language in the flow settings before you publish.",
   "flow_step_editor_uploads_always": "Whoever runs the flow uploads files to this step. Type: {type}.",
+  "flow_step_editor_uploads_implicit_json": "A step that reads JSON directly from the previous step ignores uploads. Choose text or include the uploaded text in a custom input.",
+  "flow_step_editor_uploads_item_map": "This step reads one item at a time from the previous step and cannot accept files.",
   "flow_step_editor_uploads_enabled": "Accept files when the flow runs",
   "flow_step_editor_uploads_enabled_description": "Whoever runs the flow can upload files, and the step reads their text.",
   "flow_step_editor_uploads_required_summary": "Yes, required",
