@@ -1090,6 +1090,7 @@ describe("StartRunDialog", () => {
     Object.defineProperty(file, "arrayBuffer", {
       value: async () => new TextEncoder().encode(data).buffer
     });
+    view.getByRole("button", { name: /Läs in JSON-fil för/ }).focus();
     pickFile(dialog, file);
     const area = view.getByRole("textbox", { name: /Underlag som JSON/ }) as HTMLTextAreaElement;
     await waitFor(() => expect(area.value).toBe(data));
@@ -1100,6 +1101,24 @@ describe("StartRunDialog", () => {
     expect(view.getByRole("button", { name: /Steg 1.*Anrop med JSON/ })).toBeTruthy();
     expect(view.queryByText(messages.flow_runs_json_input_title)).toBeNull();
     await expectNoAxeViolations(document.body);
+  });
+
+  it("keeps focus in the second JSON field when the first file finishes reading", async () => {
+    const { dialog } = await openDialog({
+      ...webJson,
+      json_input: { ...webJson.json_input, keys: ["json", "structured"] }
+    });
+    const view = within(dialog);
+    const read = Promise.withResolvers<ArrayBuffer>();
+    const file = new File(["[7]"], "data.json", { type: "application/json" });
+    Object.defineProperty(file, "arrayBuffer", { value: () => read.promise });
+    view.getByRole("button", { name: /Läs in JSON-fil för.*\(json\)/ }).focus();
+    pickFile(dialog, file);
+    const second = view.getByRole("textbox", { name: /JSON \(structured\)/ });
+    second.focus();
+    read.resolve(new TextEncoder().encode("[7]").buffer);
+    await view.findByDisplayValue("[7]");
+    expect(document.activeElement).toBe(second);
   });
 
   it("keeps withdrawn JSON available to copy but does not send it under a new key", async () => {

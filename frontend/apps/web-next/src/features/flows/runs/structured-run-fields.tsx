@@ -30,6 +30,7 @@ export function StructuredRunField({
   const t = useTranslations();
   const locale = useLocale();
   const announce = useAnnounce();
+  const field = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
@@ -49,6 +50,7 @@ export function StructuredRunField({
       setReadError(t("flow_runs_json_error_source", { limit }));
       return;
     }
+    const focusAtStart = document.activeElement;
     pending.current = file;
     setReading(true);
     setReadError(null);
@@ -60,9 +62,15 @@ export function StructuredRunField({
         setReadError(t("flow_runs_json_error_required"));
         return;
       }
+      // The picker disappears on success. Pointer activation can leave focus
+      // on the enclosing dialog. Never pull it back from another control.
+      const active = document.activeElement;
+      const handOff =
+        field.current?.contains(active) ||
+        (active === focusAtStart && active?.contains(field.current));
       onChange(text);
       announce(t("flow_runs_json_loaded", { label }));
-      area.current?.focus();
+      if (handOff) area.current?.focus();
     } catch {
       if (pending.current === file) setReadError(t("flow_runs_json_file_error"));
     } finally {
@@ -74,7 +82,7 @@ export function StructuredRunField({
   }
 
   return (
-    <div id={structuredAnchor(formId, name)} className="flex min-w-0 flex-col gap-2">
+    <div ref={field} id={structuredAnchor(formId, name)} className="flex min-w-0 flex-col gap-2">
       <TextArea
         ref={area}
         label={label}
