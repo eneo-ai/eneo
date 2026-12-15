@@ -859,7 +859,7 @@ class FlowRunContractPublic(BaseModel):
         description="Whether a published step explicitly reads a json or structured payload key at run start. Free text alone cannot supply it.",
     )
     tool_step_orders: list[int] = Field(
-        default_factory=list,
+        default_factory=lambda: cast(list[int], []),
         description=(
             "Step numbers, in order from 1, whose input comes from a fixed tool "
             "in this published version. Empty when no step uses a tool as input."
