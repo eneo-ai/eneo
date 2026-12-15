@@ -514,6 +514,27 @@ describe("RunRecorder in the start dialog", () => {
     );
   });
 
+  it("offers a download when the API still needs the audio alongside JSON", async () => {
+    installBrowser();
+    grantMicrophone();
+    const audio = audioContract();
+    const { dialog, queryClient } = await openDialog(audio);
+    await recordAndStop(dialog);
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    api.routes[CONTRACT] = () => ({
+      body: { ...audio, published_flow_version: 5, requires_json_input: true }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const view = within(dialog);
+    await view.findByText(messages.flow_runs_json_input_title);
+    expect(view.getByText(/Inspelningen kan inte bifogas här/)).toBeTruthy();
+    expect(view.queryByRole("button", { name: messages.flow_runs_summary_next })).toBeNull();
+    expect(view.queryByRole("button", { name: messages.flow_runs_start_submit })).toBeNull();
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(view.getByRole("button", { name: /^Spara Inspelning, del 1 .* som fil$/ }));
+    expect(download.mock.contexts[0]).toMatchObject({ download: FakeUpload.sent[0]?.name });
+  });
+
   it("does not retry a recording for a withdrawn step when the connection returns", async () => {
     installBrowser();
     grantMicrophone();
