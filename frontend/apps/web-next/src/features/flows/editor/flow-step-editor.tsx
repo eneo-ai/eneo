@@ -48,13 +48,18 @@ import {
   contentTypeHeaderPart,
   DELIVERABLE_FILE_NAME_MAX,
   DELIVERABLE_LABEL_MAX,
+  documentContract,
   httpUrlProblemKey,
+  perSourceProblem,
   readDeliverable,
   readHttpConfig,
+  readRuntimeInput,
   readTextProcessingMode,
   readToolConfig,
   sendsRunResult,
   stepCanBeDeliverable,
+  withoutDocumentSources,
+  withRuntimeInput,
   withTidyDeliverable
 } from "./step-configs";
 import { StepControlSection } from "./step-control-section";
@@ -94,6 +99,10 @@ import {
 } from "./step-types";
 import { variableGroups } from "./step-variables";
 import { useDebouncedValue } from "./use-debounced-value";
+
+// Only this exact draft object can be undone by changing the reading mode.
+// Saved contracts and hand edits always have their own identity.
+const NEW_DOCUMENT_CONTRACT = documentContract();
 
 type EditorProps = {
   flow: FlowPublic;
@@ -661,6 +670,28 @@ function StepEditorSession({
   }
 
   const { draft, stepOrder, flow } = session;
+  const canToggleDocumentContract =
+    (draft.output_contract === null ||
+      (session.saved.output_contract === null &&
+        sameJson(draft.output_contract, NEW_DOCUMENT_CONTRACT))) &&
+    !contractDrafts.output_contract?.trim();
+  const cleanedContract = withoutDocumentSources(session.saved, draft);
+  const sourceNotice =
+    cleanedContract &&
+    (contractDrafts.output_contract === undefined ||
+      parseContract(contractDrafts.output_contract) !== undefined);
+
+  function toggleDocumentContract(perSource: boolean) {
+    setContractDrafts((drafts) => ({ ...drafts, output_contract: undefined }));
+    changeStep({
+      ...draft,
+      output_contract: perSource ? NEW_DOCUMENT_CONTRACT : null,
+      input_config: withRuntimeInput(draft.input_config, draft.input_type, {
+        executionMode: perSource ? "per_source" : "single_call"
+      })
+    });
+    if (perSource) announce(t("flow_step_editor_documents_created"));
+  }
   const usesModel = stepUsesModel(draft);
   // The step that sends the run's result reads nothing and calls no model:
   // it shows what is sent and to whom.
@@ -897,6 +928,12 @@ function StepEditorSession({
     if (current.input_source === "tool" && readToolConfig(current.input_config) === null) {
       problems["input_config.tool"] = t("flow_step_editor_tool_required");
     }
+    const uploads = readRuntimeInput(current.input_config);
+    if (uploads.enabled && uploads.executionMode === "per_source") {
+      const issue = perSourceProblem(current, uploads);
+      if (issue) problems["input_config.runtime_input"] = t(`flow_step_editor_per_source_${issue}`);
+    }
+    if (cleanedContract) problems.output_contract = t("flow_step_editor_sources_required_change");
     for (const field of ["input_contract", "output_contract"] as const) {
       const text = contractDrafts[field];
       if (text !== undefined && parseContract(text) === undefined) {
@@ -1174,6 +1211,9 @@ function StepEditorSession({
                     stepOrder={stepOrder}
                     draft={draft}
                     onChange={changeStep}
+                    onToggleDocumentContract={
+                      canToggleDocumentContract ? toggleDocumentContract : undefined
+                    }
                     problems={shownProblems}
                     groups={groups}
                     toolGroups={wholeValueGroups}
@@ -1182,6 +1222,32 @@ function StepEditorSession({
                       draft.output_mode !== "template_fill"
                     }
                   />
+
+                  {sourceNotice && (
+                    <Banner
+                      status="warning"
+                      title={t("flow_step_editor_sources_title")}
+                      description={t("flow_step_editor_sources_required_change")}
+                      collapsible={false}
+                      endContent={
+                        <Button
+                          label={t("flow_step_editor_sources_remove")}
+                          size="sm"
+                          onClick={() => {
+                            flushSync(() => {
+                              setContractDrafts((drafts) => ({
+                                ...drafts,
+                                output_contract: undefined
+                              }));
+                              changeStep({ ...draft, output_contract: cleanedContract });
+                            });
+                            focusAnchor(formId, "output_contract");
+                            announce(t("flow_step_editor_sources_removed"));
+                          }}
+                        />
+                      }
+                    />
+                  )}
 
                   <StepOutputSection
                     formId={formId}

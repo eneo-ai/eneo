@@ -144,9 +144,9 @@ async def _publish_and_fail_at_step_two(
     flow: ToolFlow,
     *,
     level: int | None = None,
-    tool_at_step_two: bool = False,
+    tool_order: int = 1,
 ) -> FlowRun:
-    """Activate the server in the space and run the two published steps."""
+    """Activate the server in the space and run through the second step."""
     if level is not None:
         await _classify_the_server(db_container, flow, level)
     async with db_container() as container:
@@ -160,15 +160,24 @@ async def _publish_and_fail_at_step_two(
             update=AssistantUpdateCommand(prompt=PromptCreate(text="Läs svaret.")),
         )
         tool = {"input_source": "tool", "input_config": {"tool": flow.tool_config}}
-        first_input = {"input_source": "flow_input"} if tool_at_step_two else tool
-        second_input = tool if tool_at_step_two else {"input_source": "previous_step"}
-        await service.update_flow(
-            flow_id=flow.flow_id,
-            steps=[
-                _composing_step(flow.assistant_id, 1, **first_input),
-                _composing_step(second.id, 2, **second_input),
-            ],
-        )
+        steps = [
+            _composing_step(
+                flow.assistant_id,
+                1,
+                **(tool if tool_order == 1 else {"input_source": "flow_input"}),
+            ),
+            _composing_step(
+                second.id,
+                2,
+                **(tool if tool_order == 2 else {"input_source": "previous_step"}),
+            ),
+        ]
+        if tool_order == 3:
+            third, _ = await service.create_flow_assistant(
+                flow_id=flow.flow_id, name="steg3"
+            )
+            steps.append(_composing_step(third.id, 3, **tool))
+        await service.update_flow(flow_id=flow.flow_id, steps=steps)
         if level is None:
             container.session().add(
                 SpacesMCPServers(space_id=flow.space_id, mcp_server_id=flow.server_id)
@@ -249,12 +258,29 @@ async def test_retry_cannot_repeat_the_failed_steps_tool_call(
 ) -> None:
     tool_calls.lose_answer = lose_answer
     source = await _publish_and_fail_at_step_two(
-        db_container, admin_user, tool_flow, tool_at_step_two=True
+        db_container, admin_user, tool_flow, tool_order=2
     )
     with pytest.raises(ConflictException) as exc:
         await _retry(db_container, source)
     assert exc.value.code == "flow_run_retry_prefix_unsupported"
     assert exc.value.context == {"step_order": 2, "reason": "tool_call_possible"}
+    assert tool_calls.arguments == [{"case_id": "A-17"}]
+
+
+async def test_retry_reaches_an_untouched_later_tool_once(
+    db_container,
+    admin_user,
+    tool_flow: ToolFlow,  # noqa: F811
+    tool_calls: ToolCalls,
+) -> None:
+    source = await _publish_and_fail_at_step_two(
+        db_container, admin_user, tool_flow, tool_order=3
+    )
+    assert tool_calls.arguments == []
+    tool_calls.fail_step_two = False
+    child = await _retry(db_container, source)
+    result = await _execute(child, admin_user)
+    assert result["status"] == "completed"
     assert tool_calls.arguments == [{"case_id": "A-17"}]
 
 
@@ -266,7 +292,7 @@ async def test_retry_can_call_the_tool_after_a_pre_send_refusal(
 ) -> None:
     tool_calls.block_destination = True
     source = await _publish_and_fail_at_step_two(
-        db_container, admin_user, tool_flow, tool_at_step_two=True
+        db_container, admin_user, tool_flow, tool_order=2
     )
     assert tool_calls.arguments == []
     tool_calls.block_destination = False

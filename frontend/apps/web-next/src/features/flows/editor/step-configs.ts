@@ -3,6 +3,7 @@ import type { components } from "@/lib/api/schema";
 import {
   isJsonObject,
   objectOf,
+  sameJson,
   type FlowStep,
   type InputType,
   type JsonObject,
@@ -136,6 +137,7 @@ export type RuntimeInput = {
   required: boolean;
   maxFiles: number | null;
   inputFormat: RuntimeInputFormat;
+  executionMode: "single_call" | "per_source";
   label: string;
   description: string;
   acceptedMimetypes: string[];
@@ -155,6 +157,7 @@ export function readRuntimeInput(inputConfig: unknown): RuntimeInput {
         ? Math.floor(value.max_files)
         : null,
     inputFormat: format === "audio" || format === "file" ? format : "document",
+    executionMode: value.execution_mode === "per_source" ? "per_source" : "single_call",
     label: typeof value.label === "string" ? value.label : "",
     description: typeof value.description === "string" ? value.description : "",
     acceptedMimetypes: Array.isArray(value.accepted_mimetypes_override)
@@ -165,15 +168,7 @@ export function readRuntimeInput(inputConfig: unknown): RuntimeInput {
   };
 }
 
-export type RuntimeInputChange = Partial<{
-  inputFormat: RuntimeInputFormat;
-  acceptedMimetypes: string[];
-  enabled: boolean;
-  required: boolean;
-  maxFiles: number | null;
-  label: string;
-  description: string;
-}>;
+export type RuntimeInputChange = Partial<RuntimeInput>;
 
 /**
  * `input_config` with its upload settings changed. File-based steps keep their
@@ -203,16 +198,143 @@ export function withRuntimeInput(
     if (value.trim()) runtime[key] = value;
     else delete runtime[key];
   }
-  if (change.inputFormat !== undefined) runtime.input_format = change.inputFormat;
+  if (change.executionMode !== undefined) runtime.execution_mode = change.executionMode;
+  const format = FILE_INPUT_TYPES.has(inputType) ? inputType : change.inputFormat;
+  if (format !== undefined) {
+    // Document and file share their MIME list. Audio uses a different picker.
+    if ((format === "audio") !== (runtime.input_format === "audio")) {
+      delete runtime.accepted_mimetypes_override;
+    }
+    runtime.input_format = format;
+  }
   if (change.acceptedMimetypes !== undefined) {
     if (change.acceptedMimetypes.length === 0) delete runtime.accepted_mimetypes_override;
     else runtime.accepted_mimetypes_override = [...change.acceptedMimetypes];
   }
-  if (FILE_INPUT_TYPES.has(inputType)) runtime.input_format = inputType;
   if (runtime.enabled === undefined) runtime.enabled = false;
   if (runtime.required === undefined) runtime.required = false;
   config.runtime_input = runtime;
   return config;
+}
+
+// The per-source reader supplies these fields after the model returns the summary.
+const EXTRACTION_WARNING = "pdf_text_likely_reversed";
+const SOURCE_FIELDS = ["source_label", "source_file_id", "extraction_warnings"];
+
+export function documentContract() {
+  const properties = {
+    summary: { type: "string" },
+    source_label: { type: "string" },
+    source_file_id: { type: "string" },
+    extraction_warnings: {
+      type: "array",
+      items: { type: "string", enum: [EXTRACTION_WARNING] }
+    }
+  };
+  return {
+    type: "object",
+    properties: {
+      documents: {
+        type: "array",
+        items: { type: "object", properties, required: Object.keys(properties) }
+      }
+    },
+    required: ["documents"]
+  };
+}
+
+/** Check only the mapping shape. General JSON schema validation belongs to the core. */
+function hasDocumentContract(contract: JsonObject | null): boolean {
+  const root = objectOf(contract?.properties);
+  const documents = objectOf(root.documents);
+  const item = objectOf(documents.items);
+  const fields = objectOf(item.properties);
+  const required = item.required;
+  const warnings = objectOf(fields.extraction_warnings);
+  const warning = objectOf(warnings.items);
+  return (
+    Object.keys(root).length === 1 &&
+    documents.type === "array" &&
+    item.type === "object" &&
+    Array.isArray(required) &&
+    SOURCE_FIELDS.every((key) => required.includes(key)) &&
+    objectOf(fields.source_label).type === "string" &&
+    objectOf(fields.source_file_id).type === "string" &&
+    warnings.type === "array" &&
+    warning.type === "string" &&
+    Array.isArray(warning.enum) &&
+    warning.enum.length === 1 &&
+    warning.enum[0] === EXTRACTION_WARNING
+  );
+}
+
+/** In the core's step_item_map an object defaults to enabled. */
+function mapsItems(value: unknown): boolean {
+  return value === true || (isJsonObject(value) && value.enabled !== false);
+}
+
+/**
+ * A normal model call cannot vouch for the file identities that the per-source
+ * reader inserts. Offer a reversible edit when leaving that mode. Never rewrite
+ * the saved contract or change an unrelated single-call step.
+ */
+export function withoutDocumentSources(saved: StepConfig, draft: StepConfig): JsonObject | null {
+  const contract = draft.output_contract;
+  if (!contract || draft.output_type !== "json" || !usesCompletionModel(draft)) return null;
+  const input = readRuntimeInput(draft.input_config);
+  if (
+    (input.enabled && input.executionMode === "per_source") ||
+    mapsItems(draft.input_config?.item_map)
+  )
+    return null;
+  const before = readRuntimeInput(saved.input_config);
+  if (
+    !(before.enabled && before.executionMode === "per_source") &&
+    (!hasDocumentContract(contract) || sameJson(saved.output_contract, contract))
+  )
+    return null;
+
+  const root = objectOf(contract.properties);
+  const documents = objectOf(root.documents);
+  const item = objectOf(documents.items);
+  const fields = objectOf(item.properties);
+  if (!SOURCE_FIELDS.some((key) => Object.hasOwn(fields, key))) return null;
+  for (const key of SOURCE_FIELDS) delete fields[key];
+  item.properties = fields;
+  if (Array.isArray(item.required)) {
+    const required = item.required.filter((key) => !SOURCE_FIELDS.includes(key));
+    if (required.length) item.required = required;
+    else delete item.required;
+  }
+  return { ...contract, properties: { ...root, documents: { ...documents, items: item } } };
+}
+
+/** The core's step_mapped_execution and publish-time document requirements. */
+export function perSourceProblem(step: StepConfig, runtime: RuntimeInput) {
+  const readsDocuments =
+    step.input_source === "flow_input"
+      ? step.input_type === "document" || step.input_type === "file"
+      : (step.input_source === "previous_step" || step.input_source === "all_previous_steps") &&
+        (step.input_type === "text" || step.input_type === "any");
+  if (!runtime.enabled || !readsDocuments || runtime.inputFormat === "audio") return "input";
+  if (
+    step.output_type !== "json" ||
+    (step.output_mode !== "pass_through" && step.output_mode !== "http_post") ||
+    !usesCompletionModel(step)
+  ) {
+    return "output";
+  }
+  const config = step.input_config;
+  if (
+    config?.text_processing != null ||
+    config?.long_material != null ||
+    mapsItems(config?.item_map)
+  ) {
+    return "processing";
+  }
+  if (runtime.maxFiles === null) return "limit";
+  if (!hasDocumentContract(step.output_contract)) return "contract";
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +371,7 @@ export function textProcessingEligibility(
   const runtime = objectOf(config.runtime_input);
   if (
     (runtime.enabled === true && runtime.execution_mode === "per_source") ||
-    objectOf(config.item_map).enabled === true
+    mapsItems(config.item_map)
   ) {
     return "mapped";
   }
@@ -295,7 +417,7 @@ export function longMaterialEligibility(
   const runtime = objectOf(config.runtime_input);
   if (
     (runtime.enabled === true && runtime.execution_mode === "per_source") ||
-    objectOf(config.item_map).enabled === true
+    mapsItems(config.item_map)
   ) {
     return "mapped";
   }

@@ -176,6 +176,22 @@
           }
         },
         {
+          "id": "flow-run-files-and-tool-steps",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Check the files and tools each step uses",
+            "sv": "Kontrollera vilka filer och verktyg stegen använder"
+          },
+          "body": {
+            "en": "In the new web app, you can see which steps take files, reuse a file in several steps and arrange audio clips before starting. When you choose a tool, you can see why some options are unavailable.",
+            "sv": "I den nya webbappen kan du se vilka steg som tar emot filer, använda samma fil i flera steg och ordna ljudklipp före start. När du väljer verktyg ser du varför vissa alternativ inte går att använda."
+          }
+        },
+        {
           "id": "flow-chat-structured-results",
           "permissions": {
             "allOf": ["flows_manage"]

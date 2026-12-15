@@ -393,6 +393,48 @@ describe("AddStepDialog", () => {
     expect(within(dialog).queryByText(messages.flow_step_editor_tools_none)).toBeNull();
   });
 
+  it("shows and announces the reason when a search only matches a refused tool step", async () => {
+    api.routes[KINDS] = textKinds;
+    const { dialog } = await openDialog(2, textFlow, { personal: true });
+    const search = within(dialog).getByRole("textbox", { name: messages.flow_add_step_search });
+    fireEvent.change(search, { target: { value: "MCP" } });
+    expect(within(dialog).queryByText(/matchar/)).toBeNull();
+    expect(within(dialog).getByText(messages.flow_step_editor_tools_personal)).toBeTruthy();
+    await waitFor(() => expect(spoken()).toBe(messages.flow_step_editor_tools_personal));
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(sent()).toBeUndefined();
+  });
+
+  it("explains a blocked tool without replacing the permitted choice", async () => {
+    api.routes[KINDS] = textKinds;
+    api.routes[EDITOR] = () => ({ body: makeFlow({ draft_revision: 5 }) });
+    const server = { mcp_server_id: "s", mcp_server_name: "Register" };
+    api.routes["GET /api/v1/flows/{id}/tool-options"] = () => ({
+      body: {
+        items: [
+          { ...server, tool_name: "Sök", tool_id: "read", refusal: null },
+          { ...server, tool_name: "Skriv", tool_id: "write", refusal: "tool_switched_off" }
+        ]
+      }
+    });
+    const { dialog } = await openDialog(2, textFlow);
+    fireEvent.click(within(dialog).getByRole("radio", { name: messages.flow_add_step_tool }));
+    const selector = within(dialog).getByRole("combobox");
+    fireEvent.click(selector);
+    fireEvent.click(await screen.findByRole("option", { name: "Sök" }));
+    fireEvent.click(selector);
+    const blocked = await screen.findByRole("option", { name: /Skriv/ });
+    expect(blocked.getAttribute("aria-disabled")).toBe("true");
+    expect(blocked.textContent).toContain(messages.flow_step_editor_tool_refusal_tool_switched_off);
+    fireEvent.click(blocked);
+    fireEvent.keyDown(selector, { key: "Escape" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till Hämta från verktyg" }));
+    await waitFor(() => expect(sent()).toBeDefined());
+    expect(sent()?.new_steps[0]?.configuration.input_config).toEqual({
+      tool: { mcp_server_id: "s", tool_id: "read", arguments: {} }
+    });
+  });
+
   it("says that nothing can be added here, with the reasons open, when the core refuses all", async () => {
     const refusal = makeKindRefusal({ message: "Nej." });
     const kinds = [

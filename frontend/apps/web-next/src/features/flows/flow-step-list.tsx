@@ -11,11 +11,12 @@ import { useTranslations } from "use-intl";
 import { Fragment, useId, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { FlowDiagramButton } from "./flow-diagram-dialog";
+import { Collapsible } from "@/components/astryx/collapsible";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { EmptyState } from "@/components/composites/empty-state";
 import { blockingError, ListError } from "@/components/composites/query-state";
 import { flowAssistantQueryOptions } from "./editor/editor-api";
-import { readDeliverable, runResultHost } from "./editor/step-configs";
+import { readDeliverable, readRuntimeInput, runResultHost } from "./editor/step-configs";
 import { useFocusHandoff } from "./use-focus-handoff";
 import { stepUsesModel } from "./editor/step-rules";
 import { flowDiagram, type DiagramResourceCounts } from "./flow-diagram";
@@ -26,6 +27,7 @@ import {
   outputTypeLabel,
   producesLabel,
   readLabel,
+  runtimeInputLabel,
   stepInputLabels,
   stepLabel
 } from "./flow-labels";
@@ -53,6 +55,64 @@ import {
   type FlowSuggestion,
   type ShownSuggestion
 } from "./flow-suggestions";
+
+function RunFileFields({
+  steps,
+  onOpen
+}: {
+  steps: readonly FlowStep[];
+  onOpen: StepActions["onOpen"];
+}) {
+  const t = useTranslations();
+  const fields = steps.flatMap((step) => {
+    const field = readRuntimeInput(step.input_config);
+    return field.enabled ? [{ step, field }] : [];
+  });
+  if (!fields.length) return null;
+  return (
+    <Collapsible
+      defaultIsOpen={false}
+      chevronPosition="start"
+      trigger={t("flows_file_fields", { count: fields.length })}
+    >
+      <div className="flex flex-col gap-2 pt-2">
+        <p className="text-ax-text-secondary m-0 text-sm">
+          {t("flow_step_editor_uploads_max_files_hint")}
+        </p>
+        <ul className="divide-ax-border m-0 list-none divide-y p-0">
+          {fields.map(({ step, field }) => {
+            const details = [
+              runtimeInputLabel(field.inputFormat, t),
+              t(field.required ? "flows_file_required" : "flows_file_optional"),
+              field.maxFiles
+                ? t("flow_runs_input_max_files", { count: field.maxFiles })
+                : t("flow_step_editor_uploads_max_files_none"),
+              field.executionMode === "per_source" ? t("flow_step_editor_documents_separate") : null
+            ].filter(Boolean);
+            const label = stepLabel(step, t);
+            const fieldName = field.label.trim();
+            const distinctName = fieldName && fieldName !== stepName(step);
+            return (
+              <li key={step.step_order} className="flex items-center justify-between gap-3 py-3">
+                <div className="flex min-w-0 flex-col gap-1 text-sm wrap-anywhere">
+                  <span className="font-medium">{distinctName ? fieldName : label}</span>
+                  {distinctName && <span>{label}</span>}
+                  <span className="text-ax-text-secondary">{details.join(" · ")}</span>
+                </div>
+                <Button
+                  size="sm"
+                  label={t("flows_file_field_open")}
+                  aria-label={t("flows_file_field_open_named", { order: step.step_order })}
+                  onClick={() => onOpen(step)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </Collapsible>
+  );
+}
 
 /** The id of a step's control, so focus can be put back on it after the list re-renders. */
 export function stepControlId(stepId: string, control: "open" | "up" | "down"): string {
@@ -554,6 +614,7 @@ export function FlowStepList({
           </div>
         ) : null}
       </div>
+      {mayEdit && <RunFileFields steps={steps} onOpen={actions.onOpen} />}
       {suggestions.isError ? (
         <ListError
           error={suggestions.error}
