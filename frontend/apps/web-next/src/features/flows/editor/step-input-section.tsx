@@ -23,6 +23,7 @@ import {
   readInputBindings,
   readLongMaterial,
   readRuntimeInput,
+  readsOneFileAtATime,
   uploadConflict,
   readTextProcessingMode,
   readToolConfig,
@@ -54,6 +55,7 @@ import {
   chainIssue,
   inputSourceOptions,
   inputTypeOptions,
+  isDocument,
   sourceTakesUploads
 } from "./step-rules";
 import { ToolFields } from "./step-tool-fields";
@@ -187,9 +189,13 @@ function Uploads({
     conflict === "item_map"
       ? t("flow_step_editor_uploads_item_map")
       : conflict === "implicit_json"
-        ? t("flow_step_editor_uploads_implicit_json")
+        ? // An AI step that makes a document reads every type: as text it would run without AI.
+          t("flow_step_editor_uploads_implicit_json", {
+            document: isDocument(draft.output_type) ? "yes" : "no"
+          })
         : undefined;
   const fileType = FILE_INPUT_TYPES.has(draft.input_type);
+  const perFile = runtime.enabled && readsOneFileAtATime(draft.input_config);
   const change = (patch: RuntimeInputChange) =>
     onChange({
       ...draft,
@@ -215,6 +221,11 @@ function Uploads({
           }
           status={problemStatus(reason ?? problem)}
         />
+      )}
+      {perFile && (
+        <Text type="supporting" size="sm" as="p" display="block" className="m-0 max-w-prose">
+          {t("flow_step_editor_uploads_per_file_description")}
+        </Text>
       )}
       {runtime.enabled && !reason && (
         <div className="grid gap-4 sm:grid-cols-2">

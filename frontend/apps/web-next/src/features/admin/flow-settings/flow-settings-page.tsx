@@ -251,7 +251,8 @@ function FlowSettingsEditor({ initial }: { initial: FlowSettings }) {
   return (
     // Whatever takes focus, a link or a section's button as much as a field, stops
     // clear of the sticky save bar (WCAG 2.4.11): the bar and its bottom-4 take
-    // 127 px on a phone, 94 px from 768 px.
+    // 127 px on a phone, 94 px from 768 px. On a window too short for it (a phone
+    // held sideways) the bar does not stick, as in PageSaveBar.
     <div className="flex flex-col gap-6 [&_*]:scroll-mb-36">
       <Text type="supporting" size="sm" as="p" display="block" className="m-0">
         <Link href={AUDIT_HREF} hasUnderline className="pointer-coarse:min-h-11">
@@ -279,7 +280,7 @@ function FlowSettingsEditor({ initial }: { initial: FlowSettings }) {
       <ExportSection kit={kit} />
       <AuthoringChatSection kit={kit} />
 
-      <div className="bg-ax-card border-ax-border rounded-ax-container shadow-ax-high sticky bottom-4 z-20 flex flex-col gap-3 border p-4">
+      <div className="bg-ax-card border-ax-border rounded-ax-container shadow-ax-high sticky bottom-4 z-20 flex flex-col gap-3 border p-4 [@media(height<31.25rem)]:static">
         {refusal ? (
           <Banner
             role="alert"

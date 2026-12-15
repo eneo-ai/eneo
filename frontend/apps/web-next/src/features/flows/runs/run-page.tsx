@@ -88,7 +88,8 @@ type Notice = RunActionNotice;
 /** Step warnings that say the run lost part of what it was given. */
 const INPUT_LOSS_CODES = new Set([
   "runtime_input_source_text_unavailable",
-  "empty_prior_step_input"
+  "empty_prior_step_input",
+  "empty_flow_input"
 ]);
 
 /** The step's diagnostic for a step that sends the run's result once the run has completed. */

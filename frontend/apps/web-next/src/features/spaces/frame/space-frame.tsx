@@ -8,7 +8,7 @@ import { useSpace } from "../use-space";
 import { Heading } from "@astryxdesign/core/Heading";
 import { lazy, Suspense } from "react";
 import { SpacePhoneHeader } from "./space-phone-header";
-import { spaceRoute, type SpaceRoute } from "./space-sections";
+import { pageNamesSpace, spaceRoute, type SpaceRoute } from "./space-sections";
 
 /**
  * A tablet's space header, loaded on a tablet only: its code (the add-member
@@ -98,7 +98,9 @@ export function SpaceFrame({ children }: { children: React.ReactNode }) {
             "flex min-w-0 flex-1 flex-col has-[[data-space-full-bleed]]:max-w-none"
           )}
         >
-          {!phone && !tablet && route.section !== "overview" ? <SpaceEyebrow /> : null}
+          {!phone && !tablet && route.section !== "overview" ? (
+            <SpaceEyebrow named={!pageNamesSpace(route)} />
+          ) : null}
           {children}
         </div>
       </div>
@@ -121,17 +123,19 @@ export function useSectionHeadingLevels(): { title: 1 | 2; sub: 2 | 3 } {
 /**
  * The space's name and security class above a section's title, shown only
  * while the shell marks the sidebar as its icon rail (`data-side-nav-rail`).
- * Not on Översikt, which names the space itself.
+ * Not on Översikt, which names the space itself. A page whose own trail names
+ * the space (`named` false) gets the class alone, and nothing without one.
  */
-function SpaceEyebrow() {
+function SpaceEyebrow({ named }: { named: boolean }) {
   const { space } = useSpace();
   const name = useSpaceDisplayName();
+  if (!named && !space.security_classification) return null;
   return (
     <p
       data-space-eyebrow=""
       className="text-ax-text-secondary mb-2 hidden min-w-0 items-center gap-2 text-sm group-has-[[data-side-nav-rail]]/shell:flex"
     >
-      <span className="truncate">{name}</span>
+      {named ? <span className="truncate">{name}</span> : null}
       <ClassificationToken variant="inline" name={space.security_classification?.name} />
     </p>
   );
