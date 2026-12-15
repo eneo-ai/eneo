@@ -196,9 +196,13 @@ count above one. Explain that limit when several files are expected.
 An audio upload is a transcribe step. When the flow cannot run without the
 upload it is required. A saved first step gets the same value with update_step as
 input_config.runtime_input. For upload alone, set input_type to its input_format
-(document or file). For pasted text with optional attachments, start with a
-text step and use update_step with input_type text and required false on the
-upload. Neither field enforces either/or.
+(document or file). For pasted text with optional attachments, add a first
+text step without upload. In add_step settings, include a text field in
+metadata_json.form_schema.fields (for example, name underlag) and read it
+in values.instruction as {{ flow_input.underlag }}. Use update_step with
+input_type text and required false on the upload. Leave input_bindings unset
+so the step also gets any files. If either input suffices, set required false
+on the text field too. Neither field enforces either/or.
 A later text step reading earlier answers can take its own upload at run
 start via update_step too. An explicit question must read {{ step_input.text }}.
 An AI step whose input may exceed its model's window gets long_material

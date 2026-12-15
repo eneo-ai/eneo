@@ -247,6 +247,17 @@ def test_the_instructions_say_what_a_word_step_and_a_delivery_step_can_do() -> N
     assert "in add_step, the value bindings" in " ".join(instructions.split())
 
 
+def test_pasted_text_with_optional_files_declares_and_reads_a_run_form_field() -> None:
+    instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
+    recipe = instructions.partition("optional attachments")[2].partition("either/or")[0]
+
+    assert "metadata_json.form_schema.fields" in recipe
+    assert "{{ flow_input.underlag }}" in recipe
+    assert "input_type text" in recipe
+    assert "input_bindings unset" in recipe
+    assert recipe.count("required false") == 2  # Upload and text field.
+
+
 def test_a_new_chat_builds_an_empty_draft_and_only_reads_any_other_flow() -> None:
     assert starts_in_edit_mode(SimpleNamespace(steps=[], published_version=None))
     assert not starts_in_edit_mode(

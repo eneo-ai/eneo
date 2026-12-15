@@ -110,6 +110,7 @@ function UploadRow({
   const t = useTranslations();
   const locale = useLocale();
   const percent = Math.round((entry.progress ?? 0) * 100);
+  const canMove = order && !entry.recording;
   const retryMessage =
     retryBlock === "recording"
       ? t("flow_runs_recording_reserved")
@@ -166,9 +167,9 @@ function UploadRow({
         align="center"
         justify="end"
         gap={2}
-        className={order || onRetry ? "phone:col-span-full" : undefined}
+        className={canMove || onRetry ? "phone:col-span-full" : undefined}
       >
-        {order && (
+        {canMove && (
           <HStack gap={2} className="phone:me-auto wide:me-2">
             <IconButton
               label={t("flow_runs_file_earlier", { name: entry.name, position: order.position })}
@@ -296,7 +297,7 @@ export function RunFileInput({
     input.input_format === "audio" &&
     entries.length > 1 &&
     entries.length === ready &&
-    !entries.some((entry) => entry.recording);
+    entries.some((entry) => !entry.recording);
   // A removed row takes its button with it: focus goes back to the field, not to the page.
   const rescue = useFocusRescue();
   const fieldControl = () =>

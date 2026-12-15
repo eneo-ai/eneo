@@ -410,13 +410,13 @@ describe("StartRunDialog", () => {
     async (duration) => {
       const { dialog } = await timedAudio(2);
       const finish = holdNextDuration();
+      const finishSecond = holdNextDuration();
       const clips = ["one.wav", "two.wav", "three.wav"].map(
         (name) => new File(["RIFF"], name, { type: "audio/wav" })
       );
       pickFile(dialog, ...clips);
-      await within(dialog).findByText(/Uppladdad/);
-      expect(FakeUpload.sent).toHaveLength(1);
-      expect(FakeUpload.sent[0]?.body.get("upload_file")).toBe(clips[1]);
+      await act(async () => finishSecond(30));
+      expect(FakeUpload.sent).toHaveLength(0);
       expect(within(dialog).queryByText(/Steget tar högst|Filer: 3 av 2/)).toBeNull();
       await act(async () => finish(duration));
       await within(dialog).findByText("Filer: 2 av 2");
@@ -443,7 +443,9 @@ describe("StartRunDialog", () => {
     const wav = (name: string) => new File(["RIFF"], name, { type: "audio/wav" });
     const finish = holdNextDuration();
     pickFile(dialog, wav("one.wav"), wav("two.wav"));
-    await within(dialog).findByText(/Uppladdad/);
+    await waitFor(() =>
+      expect(within(dialog).getAllByText(messages.flow_runs_checking_audio)).toHaveLength(2)
+    );
     const next = wav("three.wav");
     pickFile(dialog, next);
     fireEvent.click(button(dialog, "Ta bort one.wav"));
@@ -588,6 +590,32 @@ describe("StartRunDialog", () => {
       expect(within(summary).queryByText("two.wav")).toBeNull();
     }
   );
+
+  it("starts with pasted text and no attachment when the file field is optional", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        form_fields: [
+          { name: "underlag", label: "Underlag", type: "text", required: true, order: 1 }
+        ],
+        steps_requiring_input: [makeInput({ label: "Bilagor", required: false })]
+      })
+    );
+    const text = "Yttrande om förslaget till ny detaljplan.";
+    fireEvent.change(within(dialog).getByLabelText(/^Underlag/), { target: { value: text } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = await within(dialog).findByRole("region", {
+      name: messages.flow_runs_summary_title
+    });
+    expect(within(summary).getByText(text)).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    const body = api.stub.calls.find((entry) => `${entry.method} ${entry.path}` === START)?.init
+      .body;
+    expect(body).toMatchObject({ input_payload_json: { underlag: text } });
+    expect(body).not.toHaveProperty("step_inputs");
+    expect(FakeUpload.sent).toHaveLength(0);
+  });
 
   it("uploads the files, sums up what is sent and starts the run pinned to the published version", async () => {
     const run = makeRunSummary({ id: "run-9", status: "queued" });

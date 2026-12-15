@@ -433,6 +433,36 @@ describe("RunRecorder in the start dialog", () => {
     });
   });
 
+  it("moves picked clips across microphone parts without reversing the recorded parts", async () => {
+    installBrowser();
+    grantMicrophone();
+    const { dialog, onStarted } = await openDialog(audioContract());
+    await recordAndStop(dialog);
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_continue));
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: messages.flow_transcript_rec_stop })
+    );
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+    vi.spyOn(audioLength, "measureAudioSeconds").mockResolvedValue(10);
+    const clips = ["end.webm", "start.webm"].map(
+      (name) => new File(["a"], name, { type: "audio/webm" })
+    );
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: clips } });
+    const group = await within(dialog).findByLabelText(messages.flow_runs_single_recording);
+    fireEvent.click(group);
+    expect(within(dialog).queryByRole("button", { name: /Flytta upp Inspelning/ })).toBeNull();
+    for (const position of [4, 3, 2]) {
+      fireEvent.click(button(dialog, "Flytta upp start.webm, plats " + position));
+    }
+    expect(group).toHaveProperty("checked", true);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(startBody()?.step_inputs).toEqual({
+      "step-1": { file_ids: ["file-4", "file-1", "file-2", "file-3"], single_recording: true }
+    });
+  });
+
   it("numbers the next part after a part the core refused, so its copy on the device stays its own", async () => {
     installBrowser();
     grantMicrophone();
@@ -656,6 +686,36 @@ describe("RunRecorder in the start dialog", () => {
     await waitFor(() => expect(microphone).toHaveBeenCalled());
     return { clip, finish };
   }
+
+  it("keeps the first picked clip when a recording takes the other place during checks", async () => {
+    installBrowser();
+    grantMicrophone();
+    const { dialog, onStarted } = await openDialog(audioContract(false, 1_800, 2));
+    let finish!: (seconds: number) => void;
+    const measure = vi
+      .spyOn(audioLength, "measureAudioSeconds")
+      .mockResolvedValue(30)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+    const clips = ["first.webm", "second.webm"].map(
+      (name) => new File(["a"], name, { type: "audio/webm" })
+    );
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: clips } });
+    await waitFor(() => expect(measure).toHaveBeenCalledTimes(2));
+    await recordAndStop(dialog);
+    await act(async () => finish(30));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+    expect(FakeUpload.sent[0]?.name).toMatch(/^recording-/);
+    expect(FakeUpload.sent[1]).toBe(clips[0]);
+    fireEvent.click(button(dialog, "Ta bort second.webm"));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(startBody()?.step_inputs).toEqual({ "step-1": { file_ids: ["file-2", "file-1"] } });
+  });
 
   it("keeps a checked clip when microphone access is denied", async () => {
     installBrowser();

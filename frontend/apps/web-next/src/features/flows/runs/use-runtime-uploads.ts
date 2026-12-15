@@ -404,10 +404,13 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const occupied = first.replaces ? rows.filter((entry) => entry.key !== first.replaces) : rows;
     const { remaining: slots } = uploadCapacity(input, occupied, reservations.current[stepId]);
     let admitted = 0;
-    for (const entry of pending.slice(0, Math.max(0, slots))) {
+    // Measure in parallel. A faster check must not take an earlier clip's place.
+    for (const [index, entry] of pending.entries()) {
+      if (index >= slots) break;
       const kept = files.current.get(entry.key);
       if (!kept || kept.duration === "measuring") continue;
       if (kept.duration === "valid") {
+        if (index !== admitted) continue;
         admitted++;
         update(stepId, entry.key, { state: "uploading" });
         void upload(input, entry, kept.file);
@@ -563,7 +566,8 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const rows = [...(current.current[stepId] ?? [])];
     const from = rows.findIndex((row) => row.key === key);
     const to = from + delta;
-    if (from < 0 || !rows[to] || rows.some((row) => row.recording || row.state !== "done")) return;
+    if (from < 0 || rows[from]?.recording || !rows[to] || rows.some((row) => row.state !== "done"))
+      return;
     const [item] = rows.splice(from, 1);
     rows.splice(to, 0, item!);
     replace({ ...current.current, [stepId]: rows });
