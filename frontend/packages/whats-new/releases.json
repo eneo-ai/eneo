@@ -176,6 +176,22 @@
           }
         },
         {
+          "id": "flow-step-upload-conflicts",
+          "permissions": {
+            "anyOf": ["flows_manage"]
+          },
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "See which flow steps can read uploaded files",
+            "sv": "Se vilka flödessteg som kan läsa uppladdade filer"
+          },
+          "body": {
+            "en": "The flow editor explains when a step would ignore uploaded files and stops you from publishing it. To read files alongside the previous result, choose text as the input type.",
+            "sv": "Flödeseditorn förklarar när ett steg skulle ignorera uppladdade filer och stoppar publiceringen. Välj text som indatatyp för att läsa filer tillsammans med föregående resultat."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",

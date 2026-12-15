@@ -8145,6 +8145,8 @@
   "flow_step_editor_transcription_flow_settings": "Ljudet transkriberas med flödets inställningar för transkribering, som modell och språk.",
   "flow_step_editor_transcription_turned_on": "Transkribering slås på för flödet när du sparar. Välj modell och språk i flödets inställningar innan du publicerar.",
   "flow_step_editor_uploads_always": "Den som kör flödet laddar upp filer till steget. Typ: {type}.",
+  "flow_step_editor_uploads_implicit_json": "När steget läser JSON direkt från föregående steg använder det inga uppladdade filer. Välj text eller infoga filernas text i ett eget underlag.",
+  "flow_step_editor_uploads_item_map": "Steget läser ett objekt i taget från föregående steg och kan inte ta emot filer.",
   "flow_step_editor_uploads_enabled": "Ta emot filer när flödet körs",
   "flow_step_editor_uploads_enabled_description": "Den som kör flödet kan ladda upp filer, och steget läser deras text.",
   "flow_step_editor_uploads_required_summary": "Ja, krävs",

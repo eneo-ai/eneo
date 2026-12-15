@@ -156,6 +156,34 @@ afterEach(() => {
 });
 
 describe("FlowStepEditor", () => {
+  it("lets an author remove a conflicting upload without offering it again", async () => {
+    const { container } = renderEditor(
+      makeFlow({
+        steps: [
+          makeStep({ output_type: "json" }),
+          makeStep({
+            id: "step-2",
+            step_order: 2,
+            input_source: "previous_step",
+            input_type: "json",
+            input_config: { runtime_input: { enabled: true } }
+          })
+        ]
+      }),
+      { stepId: "step-2" }
+    );
+    const name = messages.flow_step_editor_uploads_enabled;
+    const toggle = await screen.findByRole("switch", { name });
+    expect(
+      within(container).getByText(messages.flow_step_editor_uploads_implicit_json)
+    ).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+    expect(
+      within(container).getByText(messages.flow_step_editor_uploads_implicit_json)
+    ).toBeTruthy();
+  });
+
   it("saves manual upload format and MIME restrictions, and reads them when reopened", async () => {
     const original = makeFlow({
       steps: [

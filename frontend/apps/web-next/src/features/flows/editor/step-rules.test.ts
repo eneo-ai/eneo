@@ -4,7 +4,8 @@ import {
   readHttpConfig,
   readLongMaterial,
   readRuntimeInput,
-  supportsCitations
+  supportsCitations,
+  uploadConflict
 } from "./step-configs";
 import {
   applyHttpOutputChange,
@@ -88,6 +89,26 @@ describe("changing one setting keeps the step valid", () => {
     const toTool = applyInputSourceChange(labelled, "tool", null);
     expect(toTool.input_type).toBe("text");
     expect(toTool.input_config?.runtime_input).toMatchObject({ enabled: false, label: "Ansökan" });
+  });
+
+  it("requires an explicit binding to take uploads beside JSON", () => {
+    const json = later({ input_type: "json" });
+    expect(uploadConflict(json)).toBe("implicit_json");
+    expect(
+      uploadConflict({ ...json, input_bindings: { question: "{{ step_input.text }}" } })
+    ).toBeNull();
+    expect(uploadConflict(later({ input_type: "text" }))).toBeNull();
+  });
+
+  it("blocks uploads for enabled item maps, including the default enabled flag", () => {
+    for (const item_map of [true, { max_items: 2 }, { enabled: true }]) {
+      expect(uploadConflict(later({ input_type: "json", input_config: { item_map } }))).toBe(
+        "item_map"
+      );
+    }
+    expect(
+      uploadConflict(later({ input_type: "text", input_config: { item_map: { enabled: false } } }))
+    ).toBeNull();
   });
 
   it("keeps a later step's uploads until its source leaves the flow", () => {
