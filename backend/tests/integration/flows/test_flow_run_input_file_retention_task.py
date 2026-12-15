@@ -40,6 +40,7 @@ from eneo.flows.application.flow_run_history_retention_task import (
 from eneo.flows.application.flow_run_input_file_retention_task import (
     FLOW_RUN_INPUT_FILES_TASK,
 )
+from eneo.flows.infrastructure.flow_run_repo import FlowRunRepository
 from eneo.main.config import get_settings
 from eneo.main.retention_tasks import retention_task_registrations
 from tests.integration.data_retention.retention_support import (
@@ -503,3 +504,42 @@ async def test_the_run_goes_by_its_own_time_after_its_file(
         select(FlowRuns.id).where(FlowRuns.id == fixture.run.id)
     )
     assert not await _file_exists(session, fixture.generated_file.id)
+
+
+@pytest.mark.parametrize("retry", [True, False], ids=["retry", "regeneration"])
+async def test_replay_and_removal_serialize(
+    retention_session: AsyncSession, test_tenant, admin_user, space, assistant, retry
+):
+    session = retention_session
+    fixture = await _run_with_upload(
+        session,
+        tenant=test_tenant,
+        user=admin_user,
+        space=space,
+        assistant=assistant,
+        days_old=3,
+    )
+    run_id, tenant_id = fixture.run.id, test_tenant.id
+    file_id = fixture.runtime_input_file.id
+    await session.commit()
+
+    async def read_replay_step(reader: AsyncSession):
+        repo = FlowRunRepository(reader)
+        await repo.lock_step_results_for_replay(run_id=run_id, tenant_id=tenant_id)
+        read = repo.list_step_result_identities if retry else repo.list_step_results
+        [step] = await read(run_id=run_id, tenant_id=tenant_id)
+        return step
+
+    async with sessionmanager.session() as replay, replay.begin():
+        assert (await read_replay_step(replay)).runtime_input_files_removed_at is None
+        report = await _retain(session)
+        assert _blocked(report) == {"input_files.input_file_locked": 1}
+        assert await _uses(replay, file_id) == 2
+
+    await _retain(session)
+    await session.commit()
+    async with sessionmanager.session() as replay, replay.begin():
+        assert (
+            await read_replay_step(replay)
+        ).runtime_input_files_removed_at is not None
+        assert await _uses(replay, file_id) == 0

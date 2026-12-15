@@ -811,6 +811,7 @@ async def test_a_later_step_without_its_removed_files_stops_the_regeneration(con
     with pytest.raises(ConflictException) as refused:
         await context.service.regenerate(**context.request)
 
+    context.service.run_repo.lock_step_results_for_replay.assert_awaited_once()
     assert refused.value.code == "flow_run_input_files_removed"
     assert refused.value.context == {"step_order": 3}
     context.service.run_service.create_run.assert_not_awaited()

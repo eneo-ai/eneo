@@ -2095,6 +2095,24 @@ class FlowRunRepository:
                 answers[step_order] = source
         return answers
 
+    async def lock_step_results_for_replay(
+        self, *, run_id: UUID, tenant_id: UUID
+    ) -> None:
+        """Keep removal stamps and bindings stable until the child is persisted.
+
+        The upload purge locks every affected result with FOR UPDATE SKIP LOCKED
+        before deleting bindings. Concurrent replays can share these locks.
+        """
+        await self.session.execute(
+            sa.select(FlowStepResults.id)
+            .where(
+                FlowStepResults.flow_run_id == run_id,
+                FlowStepResults.tenant_id == tenant_id,
+            )
+            .order_by(FlowStepResults.step_order, FlowStepResults.id)
+            .with_for_update(read=True)
+        )
+
     async def list_step_result_identities(
         self, *, run_id: UUID, tenant_id: UUID
     ) -> list[FlowStepResultIdentity]:

@@ -291,6 +291,9 @@ class FlowTranscriptRegenerationService:
         )
         # The versioned view carries step annotations only; the prefix replay
         # needs the persisted output payloads, so read the complete rows here.
+        await self.run_repo.lock_step_results_for_replay(
+            run_id=source.id, tenant_id=self.user.tenant_id
+        )
         step_results = await self.run_repo.list_step_results(
             run_id=source.id, tenant_id=self.user.tenant_id
         )

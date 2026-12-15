@@ -156,6 +156,9 @@ class FlowRunRetryService:
                     "published_version": flow.published_version,
                 },
             )
+        await self.run_repo.lock_step_results_for_replay(
+            run_id=source.id, tenant_id=self.user.tenant_id
+        )
         steps = sorted(
             await self.run_repo.list_step_result_identities(
                 run_id=source.id, tenant_id=self.user.tenant_id

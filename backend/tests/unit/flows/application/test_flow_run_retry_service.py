@@ -609,6 +609,7 @@ async def test_a_step_that_would_run_again_without_its_removed_files_is_refused(
     with pytest.raises(ConflictException) as exc:
         await context.service.retry_from_failed_step(**context.request)
 
+    context.service.run_repo.lock_step_results_for_replay.assert_awaited_once()
     assert exc.value.code == "flow_run_input_files_removed"
     assert exc.value.context == {"step_order": step.step_order}
     context.service.run_service.create_run.assert_not_awaited()
