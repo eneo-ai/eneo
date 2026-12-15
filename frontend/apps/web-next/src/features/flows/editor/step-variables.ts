@@ -152,8 +152,6 @@ export function variableGroups(params: {
   if (fields.length > 0) groups.push({ type: "fields", entries: fields });
 
   const run: VariableEntry[] = [];
-  // The start dialog collects standalone text and JSON only without a form or
-  // file inputs. A step named like an alias takes precedence in the resolver.
   const steps = currentStep
     ? [...flow.steps.filter((step) => step.step_order !== currentStep.step_order), currentStep]
     : flow.steps;
@@ -162,7 +160,10 @@ export function variableGroups(params: {
       readRuntimeInput(step.input_config).enabled ||
       (step.input_source === "flow_input" && FILE_INPUT_TYPES.has(step.input_type))
   );
+  // The start dialog collects standalone text and JSON only without a form or file inputs.
   if (!formFields.length && !hasFiles) {
+    // Template analysis checks step names first, but a supplied input alias wins
+    // at runtime. Keep ambiguous aliases out of the picker.
     const names = new Set(steps.map((step) => step.user_description?.trim()));
     if (!names.has("indata_text")) run.push({ token: "indata_text", kind: { type: "input_text" } });
     if (!names.has("indata_json")) run.push({ token: "indata_json", kind: { type: "input_json" } });

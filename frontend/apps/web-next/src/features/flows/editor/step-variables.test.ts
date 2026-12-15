@@ -37,7 +37,7 @@ describe("variableGroups", () => {
     expect(startEntries({ flow: withFiles, currentStep: makeStep(2) })).toHaveLength(2);
   });
 
-  it("does not offer an alias that would resolve to a named step", () => {
+  it("omits a run input alias that matches a step name", () => {
     const currentStep = makeStep(2, { user_description: " indata_json " });
     expect(startEntries({ currentStep }).map((entry) => entry.token)).toEqual(["indata_text"]);
   });
