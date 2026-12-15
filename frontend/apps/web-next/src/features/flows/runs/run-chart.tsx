@@ -94,6 +94,12 @@ function Plot({ chart }: { chart: RunChartSpec }) {
   const tick = (entry: number) => format.number(entry);
   const tooltip = (
     <Tooltip
+      // Recharts' own hover mark is a light grey that glares in dark mode.
+      cursor={
+        chart.type === "bar"
+          ? { fill: "var(--accent)", stroke: "none" }
+          : { stroke: "var(--border)" }
+      }
       formatter={(entry) => value(entry)}
       contentStyle={{
         background: "var(--popover)",
