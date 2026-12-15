@@ -159,6 +159,16 @@ export function readRuntimeInput(inputConfig: unknown): RuntimeInput {
   };
 }
 
+/**
+ * Whether the step reads its uploaded files one at a time, with an answer per
+ * file (`runtime_input.execution_mode`, the core's `step_mapped_execution.py`),
+ * and not all of them at once.
+ */
+export function readsOneFileAtATime(inputConfig: unknown): boolean {
+  const runtime = objectOf(objectOf(inputConfig).runtime_input);
+  return runtime.enabled === true && runtime.execution_mode === "per_source";
+}
+
 export type RuntimeInputChange = Partial<{
   inputFormat: RuntimeInputFormat;
   acceptedMimetypes: string[];

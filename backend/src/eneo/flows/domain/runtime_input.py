@@ -12,8 +12,6 @@ from eneo.files.mime_support import (
 from eneo.flows.domain.flow import FlowRuntimeInputConfig
 from eneo.main.exceptions import BadRequestException
 
-_DEFAULT_RUNTIME_LABEL = "Indata"
-
 
 def parse_runtime_input_config(
     input_config: dict[str, Any] | None,
@@ -47,8 +45,6 @@ def build_runtime_input_config(
     config = parse_runtime_input_config(step_input_config)
     if not config.enabled:
         return config
-    if config.label is None:
-        config = config.model_copy(update={"label": _DEFAULT_RUNTIME_LABEL})
     if default_required and not config.required:
         config = config.model_copy(update={"required": True})
     return config

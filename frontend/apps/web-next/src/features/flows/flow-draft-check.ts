@@ -12,11 +12,14 @@ import { stepConnections } from "./chat/connections";
 import { httpAnchor, type FieldAnchor } from "./editor/field-problems";
 import { readMeaning, readTone, type ReadMeaning, type TextPlace } from "./editor/request-preview";
 import {
+  FILE_INPUT_TYPES,
   hasHttpConfig,
+  hasUnderlag,
   headerSent,
   isStructuredTemplateBinding,
   readHttpConfig,
   readInputBindings,
+  readRuntimeInput,
   readSpeakerMapping,
   readTemplateFill,
   readTextProcessingMode,
@@ -41,6 +44,7 @@ import {
   type StepClassification,
   type ToolOption
 } from "./editor/step-types";
+import { formFieldsOf } from "./editor/step-variables";
 import type { FlowPublic, FlowStep } from "./flows-api";
 import { flowDeliverables } from "./flow-deliverables";
 import { tokensOf } from "./flow-steps";
@@ -470,6 +474,31 @@ export function checkDraft(
       .map((step) => ({ step, problems: stepProblems(step, flow, ordered, facts) }))
       .filter((entry) => entry.problems.length > 0)
   };
+}
+
+/**
+ * The first step when the run can give it nothing: it reads what the flow is
+ * sent, but the form has no field, the step takes no files, and a later step
+ * does. With no upload anywhere the run form offers a free text instead
+ * (`takesFreeText`). It stops no publishing, since a step can work from its
+ * instruction alone.
+ */
+export function stepWithoutInput(
+  flow: Pick<FlowPublic, "steps" | "metadata_json">
+): FlowStep | null {
+  const ordered = [...flow.steps].sort((a, b) => a.step_order - b.step_order);
+  const first = ordered[0];
+  if (
+    !first ||
+    first.input_source !== "flow_input" ||
+    FILE_INPUT_TYPES.has(first.input_type) ||
+    hasUnderlag(first.input_bindings) ||
+    readRuntimeInput(first.input_config).enabled ||
+    formFieldsOf(flow).length > 0
+  ) {
+    return null;
+  }
+  return ordered.some((step) => readRuntimeInput(step.input_config).enabled) ? first : null;
 }
 
 export function problemCount(check: DraftCheck): number {

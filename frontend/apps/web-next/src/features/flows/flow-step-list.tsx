@@ -18,6 +18,7 @@ import {
   FILE_INPUT_TYPES,
   readDeliverable,
   readRuntimeInput,
+  readsOneFileAtATime,
   runResultHost
 } from "./editor/step-configs";
 import { stepUsesModel } from "./editor/step-rules";
@@ -313,6 +314,9 @@ function StepCard({
                     format: uploads.inputFormat,
                     required: uploads.required ? "yes" : "no"
                   })}
+            {uploads.enabled && readsOneFileAtATime(step.input_config)
+              ? ` · ${t("flow_step_editor_uploads_per_file")}`
+              : null}
           </MetadataListItem>
           <MetadataListItem label={t("flows_step_produces")}>
             {producesLabel(step, t)}

@@ -1822,6 +1822,32 @@ async def test_resolve_step_input_previous_step_missing_prior_returns_empty_text
     assert "resolved to empty text" in resolved.diagnostics[0].message
 
 
+@pytest.mark.parametrize(
+    ("payload", "codes"),
+    [
+        (None, ["empty_flow_input"]),
+        ({"text": " "}, ["empty_flow_input"]),
+        ({"a": "b"}, []),
+    ],
+)
+async def test_resolve_step_input_warns_when_the_run_gave_the_step_nothing(
+    user, payload, codes
+):
+    executor, _, _, _ = _build_executor(user)
+    run = _run(status=FlowRunStatus.RUNNING, user=user)
+    run.input_payload_json = payload
+    step = _runtime_step(step_order=1, input_source="flow_input", input_type="text")
+
+    resolved = await executor._resolve_step_input(
+        step=step,
+        context=executor.variable_resolver.build_context(payload, []),
+        run=run,
+        prior_results=[],
+    )
+
+    assert [d.code for d in resolved.diagnostics] == codes
+
+
 @pytest.mark.asyncio
 async def test_resolve_step_input_all_previous_steps_empty_content_sets_warning(user):
     executor, _, _, _ = _build_executor(user)
