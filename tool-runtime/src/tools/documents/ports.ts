@@ -18,6 +18,8 @@ export type DocumentImage = FileSource & {
   handle?: string;
   caption?: string;
   widthPercent?: number;
+  /** Literal chart data including the header row. */
+  table?: string[][];
 };
 export type DocumentSpec =
   | {

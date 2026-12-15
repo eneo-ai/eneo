@@ -85,12 +85,13 @@ class DocumentRenderService:
         )
 
         blocks = normalize_document_headings(list(blocks))
-        ensure_blocks_within_limits(blocks, limits=self._limits)
+        table_budget = ensure_blocks_within_limits(blocks, limits=self._limits)
         return await self._render(
             blocks_to_markdown(blocks),
             output_type,
             title,
             charts=document_charts(blocks),
+            table_budget=table_budget,
         )
 
     async def _render(
@@ -99,7 +100,8 @@ class DocumentRenderService:
         output_type: str,
         title: str,
         *,
-        charts: Sequence[DocumentChart] = (),
+        charts: Sequence[DocumentChart],
+        table_budget: dict[str, int],
     ) -> tuple[bytes, str]:
         if output_type not in {"docx", "pdf"}:
             raise TypedIOValidationException(
@@ -111,6 +113,7 @@ class DocumentRenderService:
                 content=content,
                 title=title,
                 output_type=output_type,
+                table_budget=table_budget,
                 charts=[
                     {"id": chart.id, "chart": chart.chart, "table": chart.table}
                     for chart in charts

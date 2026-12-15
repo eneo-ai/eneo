@@ -196,6 +196,7 @@ async def render_document(
     template: bytes | None = None,
     values: dict[str, str] | None = None,
     charts: list[dict[str, Any]] | None = None,
+    table_budget: dict[str, int] | None = None,
 ) -> tuple[bytes, str]:
     """Render Markdown, or fill a Word template's fields, in the runtime.
 
@@ -226,6 +227,8 @@ async def render_document(
         # on a runtime from before charts as well.
         if charts:
             payload["charts"] = charts
+            if table_budget is not None:
+                payload["table_budget"] = table_budget
     else:
         payload["values"] = values
     if template is not None:

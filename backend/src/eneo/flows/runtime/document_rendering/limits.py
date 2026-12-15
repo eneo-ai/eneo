@@ -117,7 +117,8 @@ def ensure_blocks_within_limits(
     *,
     limits: DocumentRenderLimits = DEFAULT_DOCUMENT_RENDER_LIMITS,
     additional_text_chars: int = 0,
-) -> None:
+) -> dict[str, int]:
+    """Check authored blocks and return the budget for runtime-generated tables."""
     if len(blocks) > limits.max_blocks:
         _raise_document_too_large("blocks", len(blocks), limits.max_blocks)
 
@@ -174,6 +175,15 @@ def ensure_blocks_within_limits(
             total_text_chars += len(block.text)
 
         _check_text_limit(total_text_chars, limits)
+
+    return {
+        "blocks": limits.max_blocks - len(blocks),
+        "rows": limits.max_table_rows - total_table_rows,
+        "columns": limits.max_table_columns,
+        "cells": limits.max_table_cells - total_table_cells,
+        "cell_chars": limits.max_cell_chars,
+        "text_chars": limits.max_text_chars - total_text_chars,
+    }
 
 
 def _reject_reused_container(

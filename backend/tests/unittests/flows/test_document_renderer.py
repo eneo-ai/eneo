@@ -219,6 +219,25 @@ async def test_render_pdf_draws_a_chart():
     assert mimetype == "application/pdf"
     with pdfplumber.open(io.BytesIO(blob)) as pdf:
         assert len(pdf.pages[0].images) == 1
+        assert "Sundsvall" in pdf.pages[0].extract_text()
+
+
+async def test_chart_tables_share_the_document_row_limit():
+    # Two authored rows plus three chart rows, including both headers.
+    text = "\n".join(["| A | B |", "|---|---|", "| a | b |", "", *_CHART_FENCE])
+    service = DocumentRenderService(limits=DocumentRenderLimits(max_table_rows=4))
+    with pytest.raises(TypedIOValidationException, match="chart1.*table rows"):
+        await service.render_document(text, "docx", step_order=1, title="Rapport")
+
+    without_table = text.replace('{"type"', '{"table": false, "type"')
+    blob, _ = await service.render_document(
+        without_table, "docx", step_order=1, title="Rapport"
+    )
+    assert len(docx_tables(Document(io.BytesIO(blob)))) == 1
+
+    exact = DocumentRenderService(limits=DocumentRenderLimits(max_table_rows=5))
+    blob, _ = await exact.render_document(text, "docx", step_order=1, title="Rapport")
+    assert len(docx_tables(Document(io.BytesIO(blob)))) == 2
 
 
 async def test_render_says_which_chart_was_refused_and_why():

@@ -10,6 +10,7 @@ the runtime checks the chart itself, draws it and writes the table.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -75,10 +76,19 @@ def _chart(chart_id: str, source: str) -> DocumentChart:
     )
 
 
+def _finite_number(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise DocumentStructureError("Chart numbers must be finite.")
+    return value
+
+
 def _read(source: str) -> dict[str, Any]:
     try:
-        value = json.loads(source)
-    except ValueError:
+        value = json.loads(
+            source, parse_constant=_finite_number, parse_float=_finite_number
+        )
+    except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
         raise DocumentStructureError(

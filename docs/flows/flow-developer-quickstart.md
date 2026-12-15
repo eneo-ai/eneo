@@ -619,7 +619,10 @@ figures that is otherwise written under it. The core only admits the block and
 gives it a place (`document_rendering/chart_blocks.py`): the Markdown it sends
 has an `![title](image:chartN)` line where the chart stands, and the charts
 travel beside it in the render request. The runtime checks each chart, draws
-it and writes the table. A document holds at most eight charts; a chart inside
+it and writes the table directly after the chart. The values must be finite.
+Chart tables share the document's limits with authored tables, including the
+header row.
+A document holds at most eight charts; a chart inside
 a list, a body that is not one JSON object and a chart the runtime refuses each
 fail the step with a typed error that says which chart and why. A template
 section takes no charts: there the same fence is code. The step's model is told

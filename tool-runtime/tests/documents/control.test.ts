@@ -144,22 +144,53 @@ describe("deterministic backend document control", () => {
   });
   test("writes a chart's figures as a table in the document's language", () => {
     const bars = chartSpecSchema.parse({ ...population, x_label: "Kommun" });
-    expect(chartTable(bars, "sv").split("\n")).toEqual([
-      "| Kommun | Kvinnor (st) | Män (st) |",
-      "| --- | --- | --- |",
-      "| Sundsvall | 49\u00a0800 | 50\u00a0100 |",
-      "| Ånge | 4\u00a0600 | - |",
+    expect(chartTable(bars, "sv")).toEqual([
+      ["Kommun", "Kvinnor (st)", "Män (st)"],
+      ["Sundsvall", "49\u00a0800", "50\u00a0100"],
+      ["Ånge", "4\u00a0600", "-"],
     ]);
     const scatter = chartSpecSchema.parse({
       type: "scatter",
       series: [{ name: "A|B *", values: [1.5, 2], x: [10, 20] }],
     });
-    expect(chartTable(scatter, "en").split("\n")).toEqual([
-      "| Series | x | y |",
-      "| --- | --- | --- |",
-      "| A\\|B \\* | 10 | 1.5 |",
-      "| A\\|B \\* | 20 | 2 |",
+    expect(chartTable(scatter, "en")).toEqual([
+      ["Series", "x", "y"],
+      ["A|B *", "10", "1.5"],
+      ["A|B *", "20", "2"],
     ]);
+  });
+  test("a code example cannot capture a chart table", async () => {
+    const content = ["~~~", "![Example](image:chart1)", "~~~", "", withChart.content].join("\n");
+    const { xml } = await wordParts(await request({ ...withChart, content }));
+    expect(xml).toContain("![Example](image:chart1)");
+    expect(xml.indexOf("<w:tbl>")).toBeGreaterThan(xml.indexOf("<w:drawing>"));
+    expect(xml).not.toContain("| Kategori");
+  });
+  test("charges all tables before drawing the first chart", async () => {
+    let calls = 0;
+    const render = documentControlRenderer(fileRenderer(executeRender), 1024, async (job) => {
+      calls++;
+      return executeChart(job);
+    });
+    const data = {
+      ...withChart,
+      content: withChart.content + "\n\n![Second](image:chart2)",
+      charts: [...withChart.charts, { id: "chart2", chart: population }],
+    };
+    const limits = { blocks: 2, rows: 6, columns: 3, cells: 18, cell_chars: 50, text_chars: 500 };
+    for (const key of Object.keys(limits) as (keyof typeof limits)[]) {
+      const remaining = {
+        ...limits,
+        [key]: key === "cell_chars" || key === "text_chars" ? 1 : limits[key] - 1,
+      };
+      await expect(render({ ...data, table_budget: remaining })).rejects.toThrow("document limit");
+    }
+    const points = Array.from({ length: 2000 }, (_, i) => i);
+    const scatter = { type: "scatter", series: [{ name: "A", values: points, x: points }] };
+    const charts = ["a", "b", "c"].map((id) => ({ id, chart: scatter }));
+    const content = charts.map(({ id }) => `![A](image:${id})`).join("\n\n");
+    await expect(render({ ...body, content, charts })).rejects.toThrow("table rows");
+    expect(calls).toBe(0);
   });
   test("requires the backend bearer and refuses browser-origin calls", async () => {
     expect((await request(body, { authorization: "Bearer wrong" })).status).toBe(401);

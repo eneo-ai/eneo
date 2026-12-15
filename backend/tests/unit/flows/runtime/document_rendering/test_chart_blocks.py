@@ -89,3 +89,10 @@ def test_more_charts_than_a_document_holds_are_refused() -> None:
     assert len(document_charts(blocks[:MAX_DOCUMENT_CHARTS])) == MAX_DOCUMENT_CHARTS
     with pytest.raises(TypedIOValidationException, match="at most 8 charts"):
         document_charts(blocks)
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e400", "-1e400"])
+def test_non_finite_chart_numbers_are_typed_errors(number: str) -> None:
+    with pytest.raises(TypedIOValidationException, match="finite") as failure:
+        chart_block(json.dumps(_BARS).replace("49800", number))
+    assert failure.value.code == "typed_io_render_failed"

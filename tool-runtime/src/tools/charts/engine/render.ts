@@ -39,7 +39,7 @@ export function renderSvg(
   const chart = init(null, null, { renderer: "svg", ssr: true, width, height });
   try {
     const style = imageStyle(width, options.locale, options.textScale);
-    chart.setOption(imageOptions(spec, style, { width, height }));
+    chart.setOption(imageOptions(spec, style, { width, height }, measureText));
     return chart.renderToSVGString();
   } finally {
     chart.dispose();

@@ -3,12 +3,7 @@ import { z } from "zod";
 import { ToolError } from "../../errors";
 import { chartConfigSchema } from "../charts/config";
 import type { ChartRunner } from "../charts/tool";
-import {
-  ChartSpecError,
-  chartSpecSchema,
-  validateChartSpec,
-  type ChartSpec,
-} from "../charts/spec";
+import { ChartSpecError, chartSpecSchema, validateChartSpec, type ChartSpec } from "../charts/spec";
 import type { DocumentImage } from "./ports";
 import type { Renderer } from "./tool";
 import { MIME_BY_FORMAT } from "./filename";
@@ -23,6 +18,18 @@ const template = z
   .string()
   .max(Math.ceil(MAX_TEMPLATE_BYTES / 3) * 4)
   .optional();
+const count = z.number().int().nonnegative();
+const tableBudget = z
+  .object({
+    blocks: count,
+    rows: count,
+    columns: count,
+    cells: count,
+    cell_chars: count,
+    text_chars: count,
+  })
+  .strict();
+
 const requestSchema = z.discriminatedUnion("mode", [
   z
     .object({
@@ -33,6 +40,7 @@ const requestSchema = z.discriminatedUnion("mode", [
       include_title: z.boolean().default(true),
       language: z.enum(["sv", "en"]).default("sv"),
       template,
+      table_budget: tableBudget.optional(),
       // Each chart is drawn here and stands where the content has its ![alt](image:ID) line.
       // The chart itself is checked apart from the request, so a refusal can name the chart.
       charts: z
@@ -87,17 +95,14 @@ function chartSpec(id: string, value: unknown, maxPoints: number): ChartSpec {
   return parsed.data;
 }
 
-// A label is data: what Markdown reads as syntax inside a table cell stays text, and a cell
-// stays one line. Only those characters are escaped, since each escape starts a new run of
-// text in the document. A no-break space is kept: it holds a number's digit groups together.
-const cell = (text: string) =>
-  text.replace(/[ \t\n\r\f\v]+/g, " ").replace(/([\\`*_[\]<~|&])/g, "\\$1");
+// Keep each cell on one line. The renderer receives literal data, never Markdown.
+const cell = (text: string) => text.replace(/[ \t\n\r\f\v]+/g, " ");
 
 /**
- * The figures of a chart as a Markdown table, so a reader who cannot see the picture gets
+ * The figures of a chart as table rows, so a reader who cannot see the picture gets
  * the same values. Numbers follow the document's language, as they do in the picture.
  */
-export function chartTable(spec: ChartSpec, language: "sv" | "en"): string {
+export function chartTable(spec: ChartSpec, language: "sv" | "en"): string[][] {
   const numbers = new Intl.NumberFormat(LOCALE[language], { maximumFractionDigits: 12 });
   const number = (value: number | null | undefined) =>
     typeof value === "number" ? cell(numbers.format(value)) : "-";
@@ -125,14 +130,31 @@ export function chartTable(spec: ChartSpec, language: "sv" | "en"): string {
             ...spec.series.map((series) => number(series.values[index])),
           ]),
         ];
-  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
-  return [line(rows[0]!), line(rows[0]!.map(() => "---")), ...rows.slice(1).map(line)].join("\n");
+  return rows;
 }
 
-/** The content with `table` as a block of its own after the line that places chart `id`. */
-function withTableAfter(content: string, id: string, table: string): string {
-  const placed = new RegExp(`^!\\[[^\\]\\n]*\\]\\(image:${id}\\)[ \\t]*$`, "m");
-  return content.replace(placed, (line) => `${line}\n\n${table}\n`);
+// The backend has already charged the authored blocks against these limits.
+function chargeTable(id: string, rows: string[][], budget: z.infer<typeof tableBudget>) {
+  const fail = (metric: string) => {
+    throw new ToolError(
+      "INVALID_CHART",
+      `Chart ${id}: the table exceeds the document limit for ${metric}.`,
+    );
+  };
+  if (--budget.blocks < 0) fail("blocks");
+  budget.rows -= rows.length;
+  if (budget.rows < 0) fail("table rows");
+  for (const row of rows) {
+    if (row.length > budget.columns) fail("table columns");
+    budget.cells -= row.length;
+    if (budget.cells < 0) fail("table cells");
+    for (const value of row) {
+      const length = Array.from(value).length;
+      if (length > budget.cell_chars) fail("cell length");
+      budget.text_chars -= length;
+      if (budget.text_chars < 0) fail("text length");
+    }
+  }
 }
 
 export function documentControlRenderer(
@@ -163,7 +185,6 @@ export function documentControlRenderer(
       throw new ToolError("INVALID_INPUT", "The template values exceed their limits.");
     const sources: Buffer[] = bytes ? [bytes] : [];
     const images: DocumentImage[] = [];
-    let content = request.mode === "render" ? request.content : "";
     if (request.mode === "render" && request.charts.length) {
       if (new Set(request.charts.map((entry) => entry.id)).size !== request.charts.length)
         throw new ToolError("INVALID_INPUT", "Every chart of a document needs an id of its own.");
@@ -176,16 +197,29 @@ export function documentControlRenderer(
       const specs = request.charts.map((entry) =>
         chartSpec(entry.id, entry.chart, config.max_points),
       );
+      // Callers without a remaining budget still get the default document ceilings.
+      const budget = request.table_budget ?? {
+        blocks: 2000,
+        rows: 5000,
+        columns: 50,
+        cells: 50000,
+        cell_chars: 20000,
+        text_chars: 500000,
+      };
+      const tables = request.charts.map((entry, index) => {
+        if (!entry.table) return undefined;
+        const rows = chartTable(specs[index]!, request.language);
+        chargeTable(entry.id, rows, budget);
+        return rows;
+      });
       // One at a time: each drawing is a sandbox child, and a document has few charts.
       for (const [index, entry] of request.charts.entries()) {
         const spec = specs[index]!;
         const drawn = await drawChart({ kind: "render_chart", spec, includeSvg: false, config });
         if (!("png_base64" in drawn))
           throw new ToolError("RENDER_FAILED", "The chart could not be rendered.");
-        images.push({ index: sources.length, id: entry.id });
+        images.push({ index: sources.length, id: entry.id, table: tables[index] });
         sources.push(Buffer.from(drawn.png_base64, "base64"));
-        if (entry.table)
-          content = withTableAfter(content, entry.id, chartTable(spec, request.language));
       }
     }
     const document =
@@ -194,7 +228,7 @@ export function documentControlRenderer(
         : {
             kind: "markdown" as const,
             title: request.title,
-            content,
+            content: request.content,
             language: request.language,
             includeTitle: request.include_title,
             ...(images.length ? { images } : {}),
