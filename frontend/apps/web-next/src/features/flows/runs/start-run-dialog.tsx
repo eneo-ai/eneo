@@ -22,6 +22,7 @@ import { flushSync } from "react-dom";
 import { useAppContext } from "@/components/providers/app-context";
 import { blockingError, ListError, RefreshError } from "@/components/composites/query-state";
 import { LoadingState } from "@/components/composites/loading-state";
+import { EneoApiError, errorReferenceLines } from "@/lib/api/errors";
 import { PHONE_QUERY, usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
@@ -278,7 +279,7 @@ function StartRunForm({
   const [maxSpeakers, setMaxSpeakers] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [server, setServer] = useState<ServerProblems>(NO_SERVER_PROBLEMS);
-  const [formProblem, setFormProblem] = useState<string | null>(null);
+  const [formProblem, setFormProblem] = useState<{ title: string; message: string } | null>(null);
 
   const fields = orderedFields(contract);
   const inputs = orderedInputs(contract);
@@ -327,8 +328,8 @@ function StartRunForm({
     setServer((current) => ({ ...current, inputs: without(current.inputs, stepId) }));
   }
 
-  function showFormProblem(message: string) {
-    flushSync(() => setFormProblem(message));
+  function showFormProblem(message: string, title = t("flow_runs_not_started")) {
+    flushSync(() => setFormProblem({ title, message }));
     summaryRef.current?.focus();
   }
 
@@ -370,11 +371,20 @@ function StartRunForm({
       onStarted(run);
     },
     onError: (error) => {
+      onReview(null);
+      // A lost response can follow a successful start, including a tool call.
+      if (!(error instanceof EneoApiError) || error.status === 408 || error.status >= 500) {
+        void queryClient.invalidateQueries({ queryKey: runKeys.list(flow.id) });
+        showFormProblem(
+          [t("flow_runs_start_check_history"), ...errorReferenceLines(error, t)].join(" · "),
+          t("flow_runs_start_unconfirmed")
+        );
+        return;
+      }
       const message = refusalText(error, t);
       const targets = refusalTargets(error, contract);
       const first = targets[0];
       // The person fixes what the core refused in the form.
-      onReview(null);
       if (first?.kind === "field") {
         flushSync(() =>
           setServer((current) => ({
@@ -650,9 +660,9 @@ function StartRunForm({
           <Banner
             role="alert"
             status="error"
-            title={t("flow_runs_not_started")}
+            title={formProblem?.title ?? t("flow_runs_not_started")}
             description={
-              formProblem ??
+              formProblem?.message ??
               t("flow_runs_too_many_files_in_all", { count: contract.aggregate_max_files ?? 0 })
             }
             collapsible={false}

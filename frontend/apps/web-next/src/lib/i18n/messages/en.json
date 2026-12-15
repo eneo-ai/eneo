@@ -9325,6 +9325,8 @@
   "flow_runs_start_tools_unknown": "Start – tools may be called",
   "flow_runs_started": "The run has started.",
   "flow_runs_not_started": "The run did not start",
+  "flow_runs_start_unconfirmed": "We couldn’t confirm whether the flow started",
+  "flow_runs_start_check_history": "Check the Runs list first. If you change the inputs or reopen the form, trying again may start a duplicate run.",
   "flow_runs_contract_loading": "Loading what the flow needs…",
   "flow_runs_contract_failed": "Could not load what the flow needs",
   "flow_runs_classification_title": "Information class: {name}",

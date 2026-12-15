@@ -3244,6 +3244,8 @@
   "flow_runs_start_tools_unknown": "Starta – verktyg kan anropas",
   "flow_runs_started": "Körningen har startat.",
   "flow_runs_not_started": "Körningen startade inte",
+  "flow_runs_start_unconfirmed": "Det är oklart om flödet startade",
+  "flow_runs_start_check_history": "Kontrollera först listan Körningar. Om du ändrar uppgifterna eller öppnar formuläret på nytt kan nästa försök starta en extra körning.",
   "flow_runs_contract_loading": "Läser in vad flödet behöver…",
   "flow_runs_contract_failed": "Det gick inte att läsa in vad flödet behöver",
   "flow_runs_classification_title": "Informationsklass: {name}",

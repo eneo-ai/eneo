@@ -692,11 +692,7 @@ describe("StartRunDialog", () => {
       input_payload_json: { arende: "Bygglov", prio: null },
       step_inputs: { "step-1": { file_ids: ["file-1"] } }
     });
-    expect(
-      (call?.init as { params?: { header?: Record<string, string> } }).params?.header?.[
-        "Idempotency-Key"
-      ]
-    ).toBeTruthy();
+    expect(call?.init.params?.header?.["Idempotency-Key"]).toBeTruthy();
   });
 
   it("downloads a file already uploaded to the form through a link signed for its owner", async () => {
@@ -1051,6 +1047,43 @@ describe("StartRunDialog", () => {
     });
     expect(within(dialog).queryByText(messages.flow_runs_sensitive_title)).toBeNull();
   });
+
+  it.each(["network failure", "abort", "gateway timeout"])(
+    "keeps the input and reuses the start key after a %s during a tool run",
+    async (failure) => {
+      const { dialog, onStarted } = await openDialog(
+        makeContract({
+          tool_step_orders: [2],
+          form_fields: [{ name: "arende", label: "Ärende", type: "text", required: true }]
+        })
+      );
+      const submit = () => {
+        fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+        fireEvent.click(button(dialog, messages.flow_runs_start_with_tools));
+      };
+      api.routes[START] = () => {
+        if (failure === "abort") throw new DOMException("Aborted", "AbortError");
+        if (failure === "network failure") throw new TypeError("Failed to fetch");
+        return { status: 504, body: { message: "Gateway timeout", error_id: "err-7" } };
+      };
+      fireEvent.change(within(dialog).getByLabelText(/^Ärende/), { target: { value: "Bygglov" } });
+      submit();
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert.textContent).toContain(messages.flow_runs_start_unconfirmed);
+      expect(alert.textContent).toContain(messages.flow_runs_start_check_history);
+      if (failure === "gateway timeout") expect(alert.textContent).toContain("err-7");
+      expect(within(dialog).queryByText(messages.flow_runs_not_started)).toBeNull();
+      expect(within(dialog).getByDisplayValue("Bygglov")).toBeTruthy();
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      submit();
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      const keys = api.stub.calls
+        .filter((entry) => `${entry.method} ${entry.path}` === START)
+        .map(({ init }) => init.params?.header?.["Idempotency-Key"]);
+      expect(keys[0]).toBeTruthy();
+      expect(keys).toEqual([keys[0], keys[0]]);
+    }
+  );
 
   it("requires a fresh review when a legacy contract is replaced during review", async () => {
     const first = makeContract({ tool_step_orders: undefined, uses_flow_input: false });
