@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
 from sqlalchemy.orm import InstrumentedAttribute, defer, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
+from eneo.authentication.principal import CreatorColumns
 from eneo.database.affected_rows import affected_row_count
 from eneo.database.database import AsyncSession
 from eneo.database.repositories.base import BaseRepositoryDelegate
@@ -890,10 +891,26 @@ class InfoBlobRepository:
 
         return info_blob_updated
 
-    async def get_by_user(self, user_id: UUID):
+    @staticmethod
+    def _made_by(creator: CreatorColumns, tenant_id: UUID) -> ColumnElement[bool]:
+        """The rows a caller made in its organisation: a person's by the
+        person, a service key's by its service principal, which stays the
+        same when the key is rotated. A caller that is recorded as nobody,
+        such as a space doing its own work, made none."""
+        if creator["user_id"] is not None:
+            made_by = InfoBlobs.user_id == creator["user_id"]
+        elif creator["created_by_service_id"] is not None:
+            made_by = (
+                InfoBlobs.created_by_service_id == creator["created_by_service_id"]
+            )
+        else:
+            return sa.false()
+        return sa.and_(made_by, InfoBlobs.tenant_id == tenant_id)
+
+    async def get_by_creator(self, creator: CreatorColumns, *, tenant_id: UUID):
         query = (
             sa.select(InfoBlobs)
-            .where(InfoBlobs.user_id == user_id, active_info_blob_version())
+            .where(self._made_by(creator, tenant_id), active_info_blob_version())
             .order_by(InfoBlobs.created_at)
             .options(selectinload(InfoBlobs.group))
             .options(selectinload(InfoBlobs.embedding_model))
@@ -902,10 +919,10 @@ class InfoBlobRepository:
         items = await self.delegate.get_records_from_query(query)
         return [InfoBlobInDBNoText.model_validate(record) for record in items]
 
-    async def get_by_user_and_space(
-        self, user_id: UUID, space_ids: list[UUID]
+    async def get_by_creator_and_space(
+        self, creator: CreatorColumns, *, tenant_id: UUID, space_ids: list[UUID]
     ) -> list[InfoBlobInDBNoText]:
-        """User-scoped info blobs filtered to specific spaces (SQL-level).
+        """A caller's own info blobs filtered to specific spaces (SQL-level).
 
         Resolves space membership via group/website/integration_knowledge joins.
         """
@@ -948,7 +965,7 @@ class InfoBlobRepository:
 
         query = (
             sa.select(InfoBlobs)
-            .where(InfoBlobs.user_id == user_id, active_info_blob_version())
+            .where(self._made_by(creator, tenant_id), active_info_blob_version())
             .where(sa.or_(*space_conditions))
             .order_by(InfoBlobs.created_at)
             .options(selectinload(InfoBlobs.group))
