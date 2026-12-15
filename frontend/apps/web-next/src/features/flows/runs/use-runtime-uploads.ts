@@ -13,6 +13,7 @@ import { measureAudioSeconds } from "./audio-length";
 import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
+  excludedRecordingParts,
   stays,
   uploadCapacity,
   type RecordingPartInfo,
@@ -631,6 +632,17 @@ export function useRuntimeUploads(
     return () => window.removeEventListener("online", resend);
   }, [retries]);
 
+  function isCurrent(snapshot: UploadsByStep): boolean {
+    const latest = current.current;
+    if (latest === snapshot) return true;
+    if (!inputs || inputs.some(({ step_id }) => latest[step_id] !== snapshot[step_id]))
+      return false;
+    // The person reviewed which recordings are left behind, not their retry timers.
+    const before = excludedRecordingParts(inputs, snapshot);
+    const after = excludedRecordingParts(inputs, latest);
+    return before.length === after.length && before.every((part, i) => part.key === after[i]?.key);
+  }
+
   /** Files can be shared across steps, but a recorded part belongs to one step. */
   function claim(stepInputs: RunCreateRequest["step_inputs"]) {
     const parts: { stepId: string; recording: RecordingPartInfo }[] = [];
@@ -655,6 +667,6 @@ export function useRuntimeUploads(
     move,
     fileOf,
     claim,
-    isCurrent: (snapshot: UploadsByStep) => current.current === snapshot
+    isCurrent
   };
 }

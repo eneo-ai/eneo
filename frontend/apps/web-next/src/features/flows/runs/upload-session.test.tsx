@@ -56,6 +56,27 @@ async function uploadFiles(count = 1) {
   return hook;
 }
 
+it("invalidates a review for a changed active step or a new excluded recording", async () => {
+  const active = makeInput({ step_id: "step-1" });
+  const hook = renderHookInApp(() => useRuntimeUploads("flow-1", undefined, [active]));
+  const before = hook.result.current.uploads;
+  act(() =>
+    hook.result.current.add(active, [new File(["data"], "file.pdf", { type: "application/pdf" })])
+  );
+  await waitFor(() => expect(UploadRequest.sent).toHaveLength(1));
+  act(() => UploadRequest.sent[0]!.answer(201, { id: "original" }));
+  await waitFor(() => expect(hook.result.current.uploads["step-1"]?.[0]?.state).toBe("done"));
+  expect(hook.result.current.isCurrent(before)).toBe(false);
+  const reviewed = hook.result.current.uploads;
+  const withdrawn = makeInput({ step_id: "step-2", accepted_mimetypes: ["audio/webm"] });
+  act(() =>
+    hook.result.current.add(withdrawn, [new File(["audio"], "part.webm", { type: "audio/webm" })], {
+      recording: { sessionId: "rec-2", index: 0, durationMs: 1000, streamed: false }
+    })
+  );
+  expect(hook.result.current.isCurrent(reviewed)).toBe(false);
+});
+
 it("releases unused files but keeps an upload claimed through a different step", async () => {
   const hook = await uploadFiles(2);
   act(() => {

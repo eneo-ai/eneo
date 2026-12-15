@@ -470,9 +470,11 @@ describe("RunRecorder in the start dialog", () => {
   it("asks on each review before leaving behind audio that could not be saved on the device", async () => {
     installBrowser();
     grantMicrophone();
+    FakeUpload.failNext = true;
     device.db.putPart = () => Promise.reject(new DOMException("full", "QuotaExceededError"));
     const { dialog, queryClient, onStarted } = await openDialog(audioContract());
     await recordAndStop(dialog);
+    await within(dialog).findByText(/^Nytt försök kl/);
     api.routes[CONTRACT] = () => ({
       body: makeContract({
         published_flow_version: 5,
@@ -498,9 +500,18 @@ describe("RunRecorder in the start dialog", () => {
     expect((consent() as HTMLInputElement).checked).toBe(false);
     expect(start().getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(consent());
+    // Canceling a withdrawn step's retry changes no reviewed input or consent.
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(FakeUpload.sent).toHaveLength(0);
+    expect((consent() as HTMLInputElement).checked).toBe(true);
     fireEvent.click(start());
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
-    expect(startBody()?.step_inputs).toBeUndefined();
+    expect(startBody()).toEqual({ expected_flow_version: 5, input_payload_json: { json: [7] } });
+    expect(api.stub.calls.filter((call) => `${call.method} ${call.path}` === START)).toHaveLength(
+      1
+    );
   });
 
   it("does not retry a recording for a withdrawn step when the connection returns", async () => {
