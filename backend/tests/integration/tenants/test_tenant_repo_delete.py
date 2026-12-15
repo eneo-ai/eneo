@@ -319,6 +319,8 @@ async def test_deleting_an_organisation_removes_what_its_service_keys_left(
         assert await _existing(session, ApiKeysV2, [key]) == set()
         assert await _existing(session, Files, [file]) == set()
         assert await _existing(session, AppRuns, [app_run]) == set()
+        # Another organisation keeps its principal and what was done in that
+        # principal's name.
         assert await _existing(session, ServicePrincipals, [kept_principal]) == {
             kept_principal
         }
