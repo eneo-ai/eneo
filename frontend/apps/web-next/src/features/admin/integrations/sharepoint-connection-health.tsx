@@ -98,23 +98,26 @@ function HealthCheck({
   const Icon = STATE_ICONS[state];
   return (
     <li className="border-ax-border flex flex-wrap items-start gap-3 border-b px-4 py-4 last:border-b-0">
-      <span
-        aria-hidden="true"
-        className={cn(
-          "flex size-7 shrink-0 items-center justify-center rounded-full",
-          STATE_STYLES[state]
-        )}
-      >
-        <Icon className={state === "unknown" ? "size-3" : "size-3.5"} />
-      </span>
-      <div className="flex min-w-0 flex-[1_1_18rem] flex-col gap-1">
-        <p className="font-medium">
-          <VisuallyHidden>{t(STATE_LABEL_KEYS[state])}: </VisuallyHidden>
-          {title}
-        </p>
-        {children}
+      {/* The icon stays beside its check; only the actions wrap below. */}
+      <div className="flex min-w-0 flex-[1_1_18rem] items-start gap-3">
+        <span
+          aria-hidden="true"
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-full",
+            STATE_STYLES[state]
+          )}
+        >
+          <Icon className={state === "unknown" ? "size-3" : "size-3.5"} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <p className="font-medium">
+            <VisuallyHidden>{t(STATE_LABEL_KEYS[state])}: </VisuallyHidden>
+            {title}
+          </p>
+          {children}
+        </div>
       </div>
-      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap gap-2 ps-10">{actions}</div> : null}
       {extra ? <div className="min-w-0 basis-full">{extra}</div> : null}
     </li>
   );
@@ -136,12 +139,43 @@ export function SharePointAuthBadge({ config }: { config: Pick<SharePointApp, "a
   );
 }
 
-export function MicrosoftAuthErrorGuidance({ message }: { message?: string | null }) {
-  const t = useTranslations();
+/**
+ * What a failed Microsoft sign-in means for the admin: the Swedish guidance
+ * when the error is a known one, else the message as it came. Shown and
+ * announced alike, so a screen reader never leads with Microsoft's English.
+ */
+export function microsoftErrorText(
+  t: ReturnType<typeof useTranslations>,
+  message: string | null | undefined,
+  fallback: string
+): string {
   const guidance = classifyMicrosoftAuthError(message);
-  return guidance ? (
-    <p className="text-ax-text-secondary text-sm">{t(`sharepoint_auth_guidance_${guidance}`)}</p>
-  ) : null;
+  return guidance ? t(`sharepoint_auth_guidance_${guidance}`) : message || fallback;
+}
+
+/** A failed test's message: the error and whatever details the backend adds. */
+export function testFailureMessage(
+  result: Pick<Schema<"TenantAppTestResult">, "error_message" | "details">
+): string {
+  return [result.error_message, result.details].filter(Boolean).join(" ");
+}
+
+/** The error as recorded, behind "Tekniska detaljer"; a recognised Microsoft one is English. */
+export function MicrosoftErrorDetails({ message }: { message: string }) {
+  const t = useTranslations();
+  return (
+    <details className="text-ax-text-secondary text-xs">
+      <summary className="focus-visible:outline-ring rounded-ax-inner w-fit cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:py-3.5">
+        {t("sharepoint_auth_error_details")}
+      </summary>
+      <p
+        lang={classifyMicrosoftAuthError(message) ? "en" : undefined}
+        className="mt-1 font-mono break-words"
+      >
+        {message}
+      </p>
+    </details>
+  );
 }
 
 export function useServiceAccountReauthentication() {
@@ -198,12 +232,7 @@ function SignInCheck({ config, onEdit }: { config: SharePointApp; onEdit: () => 
           </p>
           <p className="text-ax-text-secondary text-sm">{t("sharepoint_health_sign_in_impact")}</p>
           {config.last_auth_error ? (
-            <details className="text-ax-text-secondary text-xs">
-              <summary className="focus-visible:outline-ring rounded-ax-inner w-fit cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2">
-                {t("sharepoint_auth_error_details")}
-              </summary>
-              <p className="mt-1 font-mono break-words">{config.last_auth_error}</p>
-            </details>
+            <MicrosoftErrorDetails message={config.last_auth_error} />
           ) : null}
         </>
       ) : (
@@ -315,7 +344,7 @@ export function useStoredSharePointConnectionTest() {
       announce(
         outcome.success
           ? t("sharepoint_health_test_ok")
-          : (outcome.error_message ?? t("sharepoint_health_state_error"))
+          : microsoftErrorText(t, testFailureMessage(outcome), t("sharepoint_health_state_error"))
       );
     },
     onError: (error) => {
@@ -334,6 +363,7 @@ function ConnectionTestCheck() {
   const t = useTranslations();
   const { result, runTest } = useStoredSharePointConnectionTest();
   const state: HealthState = result === null ? "unknown" : result.success ? "ok" : "error";
+  const failure = result && !result.success ? testFailureMessage(result) : "";
 
   return (
     <HealthCheck
@@ -357,10 +387,12 @@ function ConnectionTestCheck() {
           : result?.success
             ? t("sharepoint_health_test_ok")
             : result
-              ? (result.error_message ?? t("sharepoint_health_state_error"))
+              ? microsoftErrorText(t, failure, t("sharepoint_health_state_error"))
               : t("sharepoint_health_test_description")}
       </p>
-      {!result?.success && <MicrosoftAuthErrorGuidance message={result?.error_message} />}
+      {!runTest.isPending && classifyMicrosoftAuthError(failure) ? (
+        <MicrosoftErrorDetails message={failure} />
+      ) : null}
     </HealthCheck>
   );
 }
@@ -369,7 +401,8 @@ function ConnectionTestCheck() {
  * The SharePoint connection as a checklist: the app registration, the
  * Microsoft sign-in, the change notifications and an on-demand connection
  * test, each with the action that fixes it. The badge sums up the sign-in and
- * the notifications; the test only says something once it has run.
+ * the notifications; the test only says something once it has run. It has no
+ * frame of its own: it is the body of the SharePoint card.
  */
 export function SharePointConnectionHealth({
   config,
@@ -385,10 +418,7 @@ export function SharePointConnectionHealth({
   const overall = worstHealth([signInHealth(config), watch.state]);
 
   return (
-    <section
-      aria-labelledby={headingId}
-      className="border-ax-border bg-ax-card rounded-ax-container border"
-    >
+    <section aria-labelledby={headingId}>
       <div className="border-ax-border flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <h3 id={headingId} className="font-semibold">
           {t("sharepoint_health_heading")}

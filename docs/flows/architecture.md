@@ -177,6 +177,27 @@ dead-lettered audit delivery and on legal holds, and leave an audit record (the
 engine's batch and run events, or the purge receipt).
 There is no classification policy plane or retention tombstone.
 
+A Flow may also set a time in hours for the files uploaded to its runs
+(`flows.flow_run_input_file_retention_hours`, rule
+`RetentionRule.FLOW_RUN_INPUT_FILES`, Flow level only). It counts from the
+upload, may not exceed the time that applies to the Flow's runs (code 9086,
+checked when it is saved) and needs no space time. The task
+`flows.run_input_files` removes each due upload every five minutes: the file
+goes whole through the Files owner (`FileUsageRepository.delete_unused_root`),
+with its bindings to steps, its upload row and any live text bound to it, and
+each step that read it is marked (`flow_step_results.runtime_input_files_removed_at`).
+The timestamp records the first removal. The step API reports partial
+removal while bindings remain. Historical input can still contain file
+names, checksums and extracted text until the run is removed. Retry and
+transcript regeneration take shared locks on the source step results before
+reading them. The purge skips locked steps and retries on a later pass.
+An upload waits while a step that reads it is
+queued or running, and while a legal hold covers its Flow or a run that used
+it; a run awaiting review does not keep it. A child run that reuses the marked
+steps copies the mark and needs no files; a retry or a transcript regeneration
+that would run a marked step again is refused with 409
+`flow_run_input_files_removed`.
+
 ## Tenancy and audit invariants
 
 - Every repository operation proves `tenant_id`; identifiers alone are never an

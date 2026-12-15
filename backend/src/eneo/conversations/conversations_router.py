@@ -466,6 +466,7 @@ async def chat(
             version=_answering_version(version),
             require_tool_approval=request.require_tool_approval,
             allow_questions=request.allow_questions,
+            test_draft_specialists=request.test_draft_specialists,
             flow_draft_editing_allowed=request.flow_draft_editing_allowed,
             flow_sketch_enabled=request.flow_sketch_enabled,
             disabled_mcp_server_ids=request.disabled_mcp_server_ids,
@@ -509,7 +510,12 @@ async def get_chat_turn_diagnostics(
     )
     if partner is None or partner.group_chat_id is not None:
         raise NotFoundException("Conversation not found.")
-    if partner.assistant_id is None:
+    if partner.assistant_id is None or (
+        partner.test_draft_specialists
+        and not await container.session_service().can_read_draft_tests(
+            partner.assistant_id
+        )
+    ):
         raise NotFoundException("Conversation not found.")
 
     try:

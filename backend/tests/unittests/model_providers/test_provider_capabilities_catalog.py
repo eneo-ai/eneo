@@ -21,6 +21,7 @@ from eneo.model_providers.infrastructure.provider_type_support import (
 from eneo.model_providers.presentation.model_provider_router import (
     ModelCostInfo,
     ProviderCapabilities,
+    get_model_defaults,
     get_provider_capabilities,
 )
 from eneo.tenants.provider_field_config import get_canonical_provider_type
@@ -295,3 +296,52 @@ async def test_a_moved_bucket_row_still_resolves_its_defaults() -> None:
             )
             is not None
         ), (provider, name)
+
+
+_REASONING_ROWS = cast(
+    dict[str, ModelCostInfo],
+    {
+        "openai/gpt-5.2": {
+            "litellm_provider": "openai",
+            "mode": "chat",
+            "supports_reasoning": True,
+            "supports_minimal_reasoning_effort": True,
+            "supports_max_reasoning_effort": True,
+        },
+        "openai/gpt-4o": {"litellm_provider": "openai", "mode": "chat"},
+    },
+)
+
+
+async def test_the_catalog_carries_each_models_reasoning_levels() -> None:
+    providers = await _catalog(_REASONING_ROWS)
+
+    levels = {
+        model["name"]: model.get("reasoning_effort_options")
+        for model in providers["openai"]["models"]["completion"]
+    }
+    assert levels == {
+        "gpt-5.2": ["minimal", "low", "medium", "high", "max"],
+        "gpt-4o": [],
+    }
+
+
+async def test_model_defaults_carry_the_reasoning_levels() -> None:
+    with patch("litellm.model_cost", _REASONING_ROWS):
+        known = await get_model_defaults(
+            "gpt-5.2", _user=MagicMock(), provider_type="openai"
+        )
+        unknown = await get_model_defaults(
+            "my-own-model", _user=MagicMock(), provider_type="hosted_vllm"
+        )
+
+    assert known["reasoning_effort_options"] == [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "max",
+    ]
+    # Nothing is said of a model the registry does not list: the form starts
+    # its level boxes empty.
+    assert unknown == {"found": False}

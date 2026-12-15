@@ -849,3 +849,53 @@ async def test_files_of_other_steps_are_not_measured() -> None:
 
     assert admitted == {}
     repo.audio_seconds_by_file.assert_not_awaited()
+
+
+def _required_runtime_step() -> RuntimeStep:
+    step = _runtime_step()
+    return replace(
+        step,
+        input_config={
+            "runtime_input": {**step.input_config["runtime_input"], "required": True}
+        },
+    )
+
+
+async def _validate_without_files(step: RuntimeStep, **kwargs) -> None:
+    await validate_submitted_step_inputs(
+        flow_id=uuid4(),
+        steps=[step],
+        specs=build_runtime_step_input_specs(
+            steps=[step],
+            limits=FlowInputLimits(
+                file_max_size_bytes=10_000, audio_max_size_bytes=10_000
+            ),
+        ),
+        normalized_step_inputs={},
+        file_repo=AsyncMock(),
+        runtime_upload_repo=AsyncMock(),
+        principal=_principal(uuid4()),
+        tenant_id=uuid4(),
+        **kwargs,
+    )
+
+
+async def test_a_step_that_must_have_files_is_refused_without_them() -> None:
+    step = _required_runtime_step()
+
+    with pytest.raises(BadRequestException) as refused:
+        await _validate_without_files(step)
+
+    assert refused.value.code == "flow_run_required_step_input_missing"
+    assert refused.value.context == {"step_ids": [str(step.step_id)]}
+
+
+async def test_a_step_whose_result_is_imported_needs_no_files() -> None:
+    """Its files may have been removed since it read them; another step that
+    must run is still held to its own."""
+    step = _required_runtime_step()
+
+    await _validate_without_files(step, reused_step_ids=frozenset({step.step_id}))
+
+    with pytest.raises(BadRequestException):
+        await _validate_without_files(step, reused_step_ids=frozenset({uuid4()}))

@@ -55,6 +55,17 @@ function renderList(items: WidgetOverviewItem[]) {
 }
 
 describe("WidgetOverviewList", () => {
+  test.each(["draft", "paused"] as const)(
+    "describes future specialist access before activating a %s widget",
+    async (status) => {
+      renderList([item({ status })]);
+      const name = status === "paused" ? "widget_admin_resume" : "widget_admin_activate";
+      await expect
+        .element(page.getByRole("button", { name }))
+        .toHaveAccessibleDescription("widget_admin_visitor_access_specialists");
+    }
+  );
+
   test("an active widget that is not serving as configured is flagged on its card", async () => {
     renderList([item({ activation_blockers: ["target_not_published"] })]);
     await expect

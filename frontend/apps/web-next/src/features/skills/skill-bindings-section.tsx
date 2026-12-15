@@ -1,8 +1,12 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Button as ActionButton } from "@astryxdesign/core/Button";
+import { Banner } from "@astryxdesign/core/Banner";
+import { ArrowDown, ArrowUp, Plus, RefreshCw, Unlink } from "lucide-react";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { LeaveConfirmation } from "@/components/composites/leave-confirmation";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { useSetSaveStatus } from "@/components/composites/save-status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -32,10 +36,11 @@ import { useSpace } from "@/features/spaces/use-space";
 import {
   candidateRevisionId,
   candidateRevisionNumber,
-  getSkillPreview,
+  type SkillPreviewTarget,
   getSkillPreviewForRevision,
   isAttachable,
   loadSkillBindingCatalog,
+  SkillPublicationChanged,
   type SkillCandidate
 } from "./skill-binding-catalog";
 import {
@@ -75,7 +80,13 @@ type EditorProps = {
   selectiveActivationEnabled?: boolean;
 };
 
-type Preview = Awaited<ReturnType<typeof getSkillPreview>>;
+type Preview = Awaited<ReturnType<typeof getSkillPreviewForRevision>>;
+type ReviewTarget = SkillPreviewTarget & { displayName: string; action: "add" | "upgrade" };
+type PreviewState = { target: ReviewTarget } & (
+  | { status: "loading" }
+  | { status: "ready"; preview: Preview }
+  | { status: "error"; error: unknown }
+);
 type DraftSnapshot = { source: unknown; baseline: Binding[]; draft: Binding[] };
 
 function runtimeMessage(
@@ -108,6 +119,7 @@ export function SkillBindingsSection(props: ResourceProps) {
   const { space, can } = useSpace();
   return (
     <SkillBindingsEditor
+      key={props.resourceId}
       {...props}
       spaceId={space.id}
       organizationSpace={space.organization}
@@ -178,18 +190,20 @@ export function SkillBindingsEditor({
   const [showPicker, setShowPicker] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [created, setCreated] = useState<SkillCandidate[]>([]);
-  const [previewCandidate, setPreviewCandidate] = useState<SkillCandidate | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [previewError, setPreviewError] = useState<unknown>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [review, setReview] = useState<PreviewState | null>(null);
+  const preview = review?.status === "ready" ? review.preview : null;
+  const previewError = review?.status === "error" ? review.error : null;
+  const saveStatusId = useId();
+  const reviewTitle = useRef<HTMLHeadingElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const rescue = useFocusRescue();
   const [createOpen, setCreateOpen] = useState(false);
   const [createDirty, setCreateDirty] = useState(false);
-  const [upgradeBusy, setUpgradeBusy] = useState<string | null>(null);
-  const [upgradeError, setUpgradeError] = useState<unknown>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
   const [revisionMetadata, setRevisionMetadata] = useState<Preview[]>([]);
 
   function setDraft(next: Binding[] | ((current: Binding[]) => Binding[])) {
-    // What was announced (saved, nothing to save) no longer holds.
+    // The last announcement no longer describes the draft.
     setAnnouncement("");
     if (resource === "personal_chat") {
       onChange?.(typeof next === "function" ? next(bindings ?? []) : next);
@@ -255,67 +269,55 @@ export function SkillBindingsEditor({
       ? selectiveActivationEnabled === true
       : resource === "assistant" && runtime?.fallback_reason === null;
 
-  async function openPreview(skill: SkillCandidate) {
-    setPreviewCandidate(skill);
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(true);
+  function moveRow(button: HTMLButtonElement, name: string, index: number, direction: -1 | 1) {
+    const position = index + direction;
+    if (!canEdit || position < 0 || position >= draft.length) return;
+    rescue(() => button);
+    setDraft((current) => moveBinding(current, index, direction));
+    setAnnouncement(
+      t("skills_moved_to_position", { name, position: position + 1, total: draft.length })
+    );
+  }
+
+  async function openPreview(target: ReviewTarget) {
+    // Each opening owns its response, even when the same skill is reopened.
+    const request: PreviewState = { target, status: "loading" };
+    setReview(request);
     try {
-      setPreview(await getSkillPreview(spaceId, skill));
-    } catch (cause) {
-      setPreviewError(cause);
-    } finally {
-      setPreviewLoading(false);
+      const result = await getSkillPreviewForRevision(spaceId, target);
+      setReview((current) =>
+        current === request ? { target, status: "ready", preview: result } : current
+      );
+    } catch (error) {
+      setReview((current) => (current === request ? { target, status: "error", error } : current));
     }
   }
 
-  function attachPreview() {
-    if (
-      !previewCandidate ||
-      !preview ||
-      preview.revisionId !== candidateRevisionId(previewCandidate)
-    )
-      return;
-    setDraft((value) => appendBinding(value, previewCandidate, resource !== "app"));
-    setAnnouncement(t("skills_added_to_draft_announcement", { name: preview.displayName }));
-    setPreviewCandidate(null);
-    setPreview(null);
-    setShowPicker(false);
-  }
-
-  async function upgradeToLatest(summary: BindingSummary, revisionId: string) {
-    if (upgradeBusy !== null) return;
-    setUpgradeBusy(summary.skill_id);
-    setUpgradeError(null);
-    try {
-      const exact = await getSkillPreviewForRevision(spaceId, {
-        id: summary.skill_id,
-        source: summary.source,
-        revisionId
-      });
-      setRevisionMetadata((value) => [...value.filter((item) => item.id !== exact.id), exact]);
-      setDraft((value) => reviseBinding(value, summary.skill_id, exact.revisionId));
+  function applyPreview() {
+    if (review?.status !== "ready" || !canEdit) return;
+    const { target, preview } = review;
+    if (target.action === "upgrade") {
+      setDraft((value) => reviseBinding(value, preview.id, preview.revisionId));
       setAnnouncement(
         t("skills_revision_upgraded_announcement", {
-          name: summary.display_name,
-          revision: String(exact.revisionNumber)
+          name: preview.displayName,
+          revision: String(preview.revisionNumber)
         })
       );
-    } catch (cause) {
-      setUpgradeError(cause);
-    } finally {
-      setUpgradeBusy(null);
+      rescue(() => saveButton.current ?? addButton.current);
+    } else {
+      setDraft((value) => appendBinding(value, preview, resource !== "app"));
+      setAnnouncement(t("skills_added_to_draft_announcement", { name: preview.displayName }));
+      rescue(() => addButton.current);
+      setShowPicker(false);
     }
+    setRevisionMetadata((value) => [...value.filter((item) => item.id !== preview.id), preview]);
+    setReview(null);
   }
 
-  // Save and Discard stay enabled, so they keep focus: busy, a second press
-  // is ignored; with nothing changed they say so.
+  // Keep the focused action mounted when a save or discard clears the draft.
   async function saveDraft() {
-    if (saving || !save) return;
-    if (!dirty) {
-      setAnnouncement(t("form_nothing_to_save"));
-      return;
-    }
+    if (saving || !save || !canEdit || !dirty) return;
     setSaving(true);
     setSaveError(null);
     const submitted = draft.map((binding) => ({ ...binding }));
@@ -336,7 +338,8 @@ export function SkillBindingsEditor({
   }
 
   function discardDraft() {
-    setAnnouncement(t(dirty ? "form_changes_discarded" : "form_nothing_to_discard"));
+    if (!dirty || saving) return;
+    setAnnouncement(t("form_changes_discarded"));
     setEditing(null);
     setSaveError(null);
   }
@@ -350,7 +353,13 @@ export function SkillBindingsEditor({
     );
     const candidate = { ...skill, source: "space" as const };
     setCreated((current) => [...current.filter((item) => item.id !== skill.id), candidate]);
-    setDraft((current) => appendBinding(current, candidate, resource !== "app"));
+    setDraft((current) =>
+      appendBinding(
+        current,
+        { id: skill.id, revisionId: skill.current_revision_id },
+        resource !== "app"
+      )
+    );
     setCreateDirty(false);
     setCreateOpen(false);
     setAnnouncement(
@@ -442,9 +451,6 @@ export function SkillBindingsEditor({
           </AlertDescription>
         </Alert>
       )}
-      {upgradeError != null && (
-        <ListError error={upgradeError} title={t("skills_preview_load_error")} />
-      )}
       {draft.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t("skills_no_bindings")}</p>
       ) : (
@@ -479,6 +485,12 @@ export function SkillBindingsEditor({
             const attachableNumber =
               summary?.attachable_revision_number ??
               (candidate ? candidateRevisionNumber(candidate) : null);
+            const newerRevision =
+              attachableId &&
+              attachableId !== binding.skill_revision_id &&
+              (!metadata ||
+                attachableNumber === null ||
+                attachableNumber > metadata.revisionNumber);
             const blocked = summary?.execution_blocked ?? false;
             const active = summary?.is_active ?? (candidate ? isAttachable(candidate) : true);
             return (
@@ -508,16 +520,13 @@ export function SkillBindingsEditor({
                     ) : !active ? (
                       <Badge variant="outline">{t("skills_unavailable_status")}</Badge>
                     ) : null}
-                    {attachableId &&
-                      attachableId !== binding.skill_revision_id &&
-                      attachableNumber !== null &&
-                      !blocked && (
-                        <Badge variant="secondary">
-                          {t("skills_newer_revision_available", {
-                            revision: String(attachableNumber)
-                          })}
-                        </Badge>
-                      )}
+                    {newerRevision && attachableNumber !== null && !blocked && (
+                      <Badge variant="secondary">
+                        {t("skills_newer_revision_available", {
+                          revision: String(attachableNumber)
+                        })}
+                      </Badge>
+                    )}
                   </div>
                   {blocked && (
                     <p className="text-muted-foreground text-xs">
@@ -559,51 +568,70 @@ export function SkillBindingsEditor({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1 sm:justify-end">
-                  {attachableId &&
-                    attachableId !== binding.skill_revision_id &&
-                    active &&
-                    !blocked &&
-                    summary && (
-                      // Busy, it stays enabled so it keeps focus; while one
-                      // upgrade loads, presses are ignored.
+                  {newerRevision && active && !blocked && summary && (
+                    <ActionButton
+                      size="sm"
+                      icon={<RefreshCw aria-hidden="true" />}
+                      isDisabled={!canEdit}
+                      label={t("skills_review_latest")}
+                      aria-label={t("skills_review_latest_aria", { name })}
+                      onClick={() =>
+                        void openPreview({
+                          action: "upgrade",
+                          id: summary.skill_id,
+                          source: summary.source,
+                          revisionId: attachableId,
+                          displayName: name
+                        })
+                      }
+                    />
+                  )}
+                  {draft.length > 1 && (
+                    <>
                       <Button
-                        size="sm"
-                        variant="outline"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t("skills_move_up_aria", { name })}
                         disabled={!canEdit}
-                        aria-busy={upgradeBusy === binding.skill_id || undefined}
-                        onClick={() => void upgradeToLatest(summary, attachableId)}
+                        aria-disabled={index === 0 || undefined}
+                        className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+                        onClick={(event) => moveRow(event.currentTarget, name, index, -1)}
                       >
-                        {upgradeBusy !== binding.skill_id && <RefreshCw className="size-4" />}
-                        {t("skills_use_latest_revision")}
+                        <ArrowUp className="size-4" />
                       </Button>
-                    )}
-                  <Button
-                    size="icon"
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t("skills_move_down_aria", { name })}
+                        disabled={!canEdit}
+                        aria-disabled={index === draft.length - 1 || undefined}
+                        className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+                        onClick={(event) => moveRow(event.currentTarget, name, index, 1)}
+                      >
+                        <ArrowDown className="size-4" />
+                      </Button>
+                    </>
+                  )}
+                  <ActionButton
+                    size="sm"
                     variant="ghost"
-                    aria-label={t("skills_move_up_aria", { name })}
-                    disabled={!canEdit || index === 0}
-                    onClick={() => setDraft((current) => moveBinding(current, index, -1))}
-                  >
-                    <ArrowUp className="size-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t("skills_move_down_aria", { name })}
-                    disabled={!canEdit || index === draft.length - 1}
-                    onClick={() => setDraft((current) => moveBinding(current, index, 1))}
-                  >
-                    <ArrowDown className="size-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t("skills_remove_aria", { name })}
-                    disabled={!canEdit}
-                    onClick={() => setDraft((current) => removeBinding(current, binding.skill_id))}
-                  >
-                    <Trash2 className="size-4" />
-                  </Button>
+                    icon={<Unlink aria-hidden="true" />}
+                    label={t("organization_skills_adoption_detach_selected")}
+                    aria-label={t(`skills_detach_from_${resource}`, { name })}
+                    isDisabled={!canEdit}
+                    onClick={(event) => {
+                      const row = event.currentTarget.closest("li");
+                      const neighbour = row?.nextElementSibling ?? row?.previousElementSibling;
+                      rescue(
+                        () =>
+                          neighbour?.querySelector<HTMLButtonElement>("[data-detach-skill]") ??
+                          addButton.current
+                      );
+                      setDraft((current) => removeBinding(current, binding.skill_id));
+                      setAnnouncement(t("skills_detached_from_draft", { name }));
+                    }}
+                    data-detach-skill=""
+                  />
                 </div>
               </li>
             );
@@ -612,8 +640,12 @@ export function SkillBindingsEditor({
       )}
       {canEdit && (
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => setShowPicker((value) => !value)}>
-            <Plus className="size-4" />
+          <Button
+            ref={addButton}
+            aria-expanded={showPicker}
+            variant="outline"
+            onClick={() => setShowPicker((value) => !value)}
+          >
             {t("skills_add_existing")}
           </Button>
           {canCreate && (
@@ -646,7 +678,15 @@ export function SkillBindingsEditor({
                       <button
                         type="button"
                         className="hover:bg-muted w-full rounded-md p-3 text-left"
-                        onClick={() => void openPreview(skill)}
+                        onClick={() =>
+                          void openPreview({
+                            action: "add",
+                            id: skill.id,
+                            source: skill.source,
+                            revisionId: candidateRevisionId(skill),
+                            displayName: skill.display_name
+                          })
+                        }
                       >
                         <span className="font-medium">{skill.display_name}</span>
                         <span className="text-muted-foreground ml-2 text-xs">
@@ -675,18 +715,28 @@ export function SkillBindingsEditor({
       {resource !== "personal_chat" && (
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
           <Button
+            ref={saveButton}
             disabled={!canEdit}
+            variant={dirty ? "default" : "secondary"}
+            className="aria-disabled:hover:bg-secondary aria-disabled:cursor-default"
+            aria-disabled={!dirty || undefined}
+            aria-describedby={!dirty ? saveStatusId : undefined}
             aria-busy={saving || undefined}
             onClick={() => void saveDraft()}
           >
             {saving ? t("saving") : t("skills_bindings_save")}
           </Button>
-          <Button variant="ghost" disabled={saving} onClick={discardDraft}>
+          <Button
+            variant="ghost"
+            className="aria-disabled:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
+            aria-disabled={!dirty || saving || undefined}
+            onClick={discardDraft}
+          >
             {t("discard_changes")}
           </Button>
-          {dirty && (
-            <span className="text-muted-foreground text-sm">{t("skills_form_unsaved_status")}</span>
-          )}
+          <span id={saveStatusId} className={dirty ? "text-muted-foreground text-sm" : "sr-only"}>
+            {t(dirty ? "skills_form_unsaved_status" : "form_nothing_to_save")}
+          </span>
         </div>
       )}
       {resource !== "personal_chat" && saveError != null && (
@@ -695,26 +745,41 @@ export function SkillBindingsEditor({
       <p role="status" className={announcement ? "text-sm" : "sr-only"}>
         {announcement}
       </p>
+      {resource !== "personal_chat" && (
+        <LeaveConfirmation active={dirty && !(createOpen && createDirty)} pathnameOnly />
+      )}
       <Dialog
-        open={previewCandidate !== null}
+        open={review !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setPreviewCandidate(null);
-            setPreview(null);
-          }
+          if (!open) setReview(null);
         }}
       >
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle ref={reviewTitle}>
               {t("skills_preview_title", {
-                name: preview?.displayName ?? previewCandidate?.display_name ?? t("skills")
+                name: preview?.displayName ?? review?.target.displayName ?? t("skills")
               })}
             </DialogTitle>
-            <DialogDescription>{t("skills_preview_description")}</DialogDescription>
+            <DialogDescription>
+              {t(
+                review?.target.action === "upgrade"
+                  ? "skills_review_update_description"
+                  : "skills_preview_description"
+              )}
+            </DialogDescription>
           </DialogHeader>
-          {previewLoading ? (
-            <p>{t("loading")}</p>
+          {review?.status === "loading" ? (
+            <p role="status">{t("loading")}</p>
+          ) : previewError instanceof SkillPublicationChanged ? (
+            <Banner
+              role="alert"
+              status="warning"
+              title={t("skills_preview_changed")}
+              description={t("skills_preview_changed_description", {
+                version: previewError.latest.revision_number
+              })}
+            />
           ) : previewError != null ? (
             <ListError error={previewError} title={t("skills_preview_load_error")} />
           ) : (
@@ -724,19 +789,45 @@ export function SkillBindingsEditor({
                 <Badge variant="outline">
                   {t("skills_revision_label", { revision: String(preview.revisionNumber) })}
                 </Badge>
-                <pre className="bg-muted/40 max-h-[50dvh] overflow-y-auto rounded-lg border p-4 font-mono text-sm whitespace-pre-wrap">
+                <pre
+                  role="region"
+                  aria-label={t("skills_preview_scroll_region")}
+                  tabIndex={0}
+                  className="bg-muted/40 max-h-[50dvh] overflow-y-auto rounded-lg border p-4 font-mono text-sm wrap-anywhere whitespace-pre-wrap"
+                >
                   {preview.instructions}
                 </pre>
               </div>
             )
           )}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setPreviewCandidate(null)}>
-              {t("cancel")}
-            </Button>
-            <Button disabled={!preview} onClick={attachPreview}>
-              {t("skills_add_to_draft")}
-            </Button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <ActionButton label={t("cancel")} onClick={() => setReview(null)} />
+            {previewError instanceof SkillPublicationChanged && review ? (
+              <ActionButton
+                variant="primary"
+                label={t("skills_review_latest")}
+                onClick={() => {
+                  reviewTitle.current?.focus();
+                  if (showPicker) void catalogue.refetch();
+                  void openPreview({
+                    ...review.target,
+                    revisionId: previewError.latest.id,
+                    displayName: previewError.latest.display_name
+                  });
+                }}
+              />
+            ) : (
+              <ActionButton
+                variant="primary"
+                isDisabled={!preview || !canEdit}
+                onClick={applyPreview}
+                label={t(
+                  review?.target.action === "upgrade"
+                    ? "skills_apply_revision_to_draft"
+                    : "skills_add_to_draft"
+                )}
+              />
+            )}
           </div>
         </DialogContent>
       </Dialog>

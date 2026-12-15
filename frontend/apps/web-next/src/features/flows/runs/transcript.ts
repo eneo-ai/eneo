@@ -37,7 +37,11 @@ export type TranscriptTarget = {
   stepId: string;
   stepOrder: number;
   attemptNo: number;
-  fileIds: string[];
+  /** Segment indices refer to the original order. Missing parts leave holes. */
+  fileIds: (string | null)[];
+  partiallyRemoved?: boolean;
+  /** When retention removed the audio, so the transcript says why nothing plays. */
+  filesRemovedAt?: string;
 };
 
 export type TranscriptSegment = {
@@ -86,12 +90,24 @@ export function transcriptTargets(
       ) {
         return [];
       }
+      const partial = step.runtime_input_file_removal_status === "partial";
+      const remaining = new Set(step.runtime_input_file_ids);
+      // A continuous recording uses one timeline across its chunks. Seeking
+      // into a truncated copy would play the wrong part of the conversation.
+      const fileIds =
+        step.runtime_input_files_removed_at && (!partial || step.runtime_input_single_recording)
+          ? []
+          : files.map((id) =>
+              typeof id === "string" && (!partial || remaining.has(id)) ? id : null
+            );
       return [
         {
           stepId: step.step_id,
           stepOrder: step.step_order,
           attemptNo,
-          fileIds: files.filter((id): id is string => typeof id === "string")
+          fileIds,
+          partiallyRemoved: partial || undefined,
+          filesRemovedAt: step.runtime_input_files_removed_at ?? undefined
         }
       ];
     })

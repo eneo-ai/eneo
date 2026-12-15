@@ -17,6 +17,7 @@ vi.mock("@/features/spaces/use-space", async () => {
 });
 
 import { SourcesList } from "./sources-table";
+import sv from "@/lib/i18n/messages/sv.json";
 import { groupIntegrationSources, type QueuedIds } from "./sources";
 import type { IntegrationSyncProgress, ProgressById } from "./sync-progress";
 
@@ -100,6 +101,36 @@ afterEach(() => {
 });
 
 describe("SourcesList", () => {
+  it("links a failed source to its reason and keeps mixed failures distinct from missing setup", () => {
+    const missing = {
+      size: 0,
+      last_sync_status: "error",
+      last_sync_error:
+        "SharePoint OAuth not configured. Please configure a SharePoint app in the admin panel."
+    } as const;
+    const wrapped = { wrapper_id: "w1", wrapper_name: "Blandad källa" };
+    renderInApp(
+      list({}, NOTHING_QUEUED, [
+        { ...avtal, metadata: missing },
+        { ...policy, ...wrapped, metadata: missing },
+        {
+          ...avtal,
+          ...wrapped,
+          id: "i3",
+          metadata: { ...missing, last_sync_error: "Graph timeout" }
+        }
+      ])
+    );
+    expect(
+      screen
+        .getByRole("link", { name: new RegExp(sv.integration_problem_setup_missing_title) })
+        .getAttribute("href")
+    ).toBe("/spaces/space-1/knowledge/integrations/i1?tab=problems");
+    expect(
+      screen.getByRole("link", { name: /Visa problem.*Blandad källa/ }).getAttribute("href")
+    ).toBe("/spaces/space-1/knowledge/integrations/wrapper/w1?tab=problems");
+  });
+
   it("shows a source whose sync was queued from here as queued, among the syncing ones", async () => {
     const { container } = renderInApp(list({}, new Set(["i1"])));
 

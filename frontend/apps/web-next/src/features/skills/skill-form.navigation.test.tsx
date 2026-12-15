@@ -9,7 +9,14 @@ import { SkillForm } from "./skill-form";
 
 vi.unmock("@/lib/link");
 
-async function renderForm(onSubmit = vi.fn(async () => {})) {
+const saved = {
+  id: "r2",
+  revision_number: 2,
+  display_name: "Changed",
+  description: "Description",
+  instructions: "Instructions"
+};
+async function renderForm(onSubmit = vi.fn(async () => saved)) {
   return renderWithRouter(<Link href="/done">Leave editor</Link>, {
     route: "/edit",
     routes: (root) => [
@@ -20,6 +27,8 @@ async function renderForm(onSubmit = vi.fn(async () => {})) {
           <SkillForm
             mode="revision"
             initialValue={{
+              id: "r1",
+              revision_number: 1,
               display_name: "Original",
               description: "Description",
               instructions: "Instructions"
@@ -71,18 +80,18 @@ it("keeps skill edits on Cancel or Escape and leaves only after confirmation", a
 });
 
 it("retains the guard after a failed save and releases it after a successful retry", async () => {
-  const onSubmit = vi.fn(async () => {}).mockRejectedValueOnce(new Error("Unavailable"));
+  const onSubmit = vi.fn(async () => saved).mockRejectedValueOnce(new Error("Unavailable"));
   await renderForm(onSubmit);
   edit();
-  await click("Spara ändringar");
+  await click("Spara version");
   await screen.findByRole("alert");
   await leave();
   await screen.findByRole("alertdialog");
   await click("Avbryt");
   expect((screen.getByRole("textbox", { name: "Namn" }) as HTMLInputElement).value).toBe("Changed");
-  await click("Spara ändringar");
+  await click("Spara version");
   await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Kassera alla ändringar" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Ångra textändringar" })).toBeNull()
   );
   expect(onSubmit).toHaveBeenCalledTimes(2);
   await leave();

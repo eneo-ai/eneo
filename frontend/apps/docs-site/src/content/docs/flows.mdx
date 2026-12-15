@@ -214,6 +214,8 @@ That endpoint is the canonical way for a client to discover what a published flo
 
 SDK-specific idempotency helpers are covered in the <a href="/guides/flows-api-guide">Flow Runtime API Reference</a>.
 
+To read an uploaded file alongside the previous step’s result, choose `text` or `any` as the input type. A step that reads JSON directly from the previous step cannot accept uploads. If you need JSON, define an explicit input that uses `step_input.text` and resolves to valid JSON. A step that processes one item at a time (`item_map`) cannot accept uploads.
+
 Runtime files are uploaded through step-scoped paths and passed to run creation in `step_inputs[step_id].file_ids`. A file id can be reused for multiple compatible steps in the same run. Orphan uploads can be deleted before run creation through `DELETE /api/v1/flows/{id}/runtime-files/{file_id}/`; after a file is attached to run input or output state, deletion returns HTTP 409 instead of mutating persisted execution history.
 
 The same run contract also tells clients whether the flow can pause for human review through `steps_requiring_review`, what final output shape to expect through `final_output`, and which runtime upload timeout policy to apply through `runtime_upload_policy`.
@@ -842,7 +844,8 @@ Flow retention settings decide when Flow data becomes due:
 - Tenant `flow_settings.retention_policy.run_debug_evidence_days` is saved, but removes nothing in this version. `flow_runtime_upload_abandonment_days` sets when live text never bound to a run expires; the explicit purge removes such expired live text.
 - Runs that start while their space has a time are removed automatically once due, by the shared retention engine's task `flows.run_history`, every five minutes. Runs that started while the space had no time are never removed automatically. Legal holds and audit/webhook blockers keep a run.
 - No screen offers a Flow run-history purge. The explicit purge is an API call with `retention_manage`: it previews with `dry_run`, runs in bounded tenant-scoped batches, removes any due run, respects legal holds and audit/webhook blockers, and leaves an audit receipt.
-- No scheduled task removes runtime uploads never attached to a run, and neither does the explicit purge. When a run is removed, its debug evidence (step results with their stored prompts) is removed with it, and so are its files that nothing else uses.
+- A Flow may set a time in hours for the files uploaded to its runs, such as a recording. The task `flows.run_input_files` then removes them before the run, also uploads never attached to a run, while the run and what it wrote stay. See [A shorter time for uploaded files](/guides/flows/retention-policy#uploaded-files).
+- Without such a time, no scheduled task removes runtime uploads never attached to a run, and neither does the explicit purge. When a run is removed, its debug evidence (step results with their stored prompts) is removed with it, and so are its files that nothing else uses.
 
 Reusable runtime uploads that are still owned outside a completed run are not deleted by the run-history purge. If a workflow needs upload-library cleanup independent of run history, that needs a separate file-lifecycle policy.
 

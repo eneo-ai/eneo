@@ -1,3 +1,4 @@
+import { reasoningEffortLabel } from "@/features/chat/reasoning-effort";
 import type { Schema } from "@/lib/api/models";
 
 /**
@@ -58,19 +59,9 @@ export function modelKwargLabel(name: ModelKwargName, t: (key: string) => string
   }
 }
 
+/** A select option's name. Reasoning effort and verbosity name their levels alike. */
 export function modelKwargOptionLabel(option: string, t: (key: string) => string): string {
-  switch (option) {
-    case "none":
-      return t("none");
-    case "low":
-      return t("parameter_option_low");
-    case "medium":
-      return t("parameter_option_medium");
-    case "high":
-      return t("parameter_option_high");
-    default:
-      return option;
-  }
+  return reasoningEffortLabel(option, t);
 }
 
 export function kwargCapability(

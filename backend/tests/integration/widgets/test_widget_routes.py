@@ -20,17 +20,7 @@ from eneo.database.tables.mcp_server_table import (
     SpacesMCPServers,
 )
 from eneo.main.exceptions import ErrorCodes
-from eneo.main.models import ModelId
-from eneo.roles.permissions import Permission
-from eneo.roles.role import RoleCreate
 from eneo.users.user import UserAdd, UserState
-
-
-@pytest.fixture
-async def admin_token(db_container, patch_auth_service_jwt):
-    async with db_container() as container:
-        user = await container.user_repo().get_user_by_email("test@example.com")
-        return container.auth_service().create_access_token_for_user(user)
 
 
 @pytest.fixture
@@ -47,37 +37,6 @@ async def regular_user_token(db_container, patch_auth_service_jwt):
             )
         )
         return container.auth_service().create_access_token_for_user(user)
-
-
-@pytest.fixture
-async def widget_editor(db_container, patch_auth_service_jwt):
-    """A user who manages widgets but is not a tenant admin: token and id.
-
-    Managing a space's widgets needs edit rights on its assistants, which the
-    space actor grants a member only with the tenant's assistants permission.
-    """
-    async with db_container() as container:
-        admin = await container.user_repo().get_user_by_email("test@example.com")
-        role = await container.role_repo().create_role(
-            RoleCreate(
-                name=f"widget-editor-{uuid4().hex[:8]}",
-                permissions=[Permission.WIDGETS, Permission.ASSISTANTS],
-                tenant_id=admin.tenant_id,
-            )
-        )
-        user = await container.user_repo().add(
-            UserAdd(
-                email=f"widget-editor-{uuid4().hex[:8]}@example.com",
-                username=f"widget_editor_{uuid4().hex[:8]}",
-                state=UserState.ACTIVE,
-                tenant_id=admin.tenant_id,
-                roles=[ModelId(id=role.id)],
-            )
-        )
-        return SimpleNamespace(
-            token=container.auth_service().create_access_token_for_user(user),
-            id=user.id,
-        )
 
 
 @pytest.fixture

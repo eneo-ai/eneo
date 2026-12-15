@@ -35,8 +35,8 @@ export type ChartViewState = {
  * The image is always drawn light, in a font the image carries, and on white: it ends up on
  * the page of a document as often as in the chat.
  */
-export function imageStyle(width: number, locale: string): ChartStyle {
-  const scale = Math.min(1.6, Math.max(0.8, width / 1200));
+export function imageStyle(width: number, locale: string, textScale = 1): ChartStyle {
+  const scale = Math.min(1.6, Math.max(0.8, width / 1200)) * textScale;
   return {
     dark: false,
     locale,
@@ -219,6 +219,7 @@ export function imageOptions(
   spec: ChartSpec,
   style: ChartStyle,
   size: { width: number; height: number },
+  measure: (text: string, font: string) => { width: number },
 ): EChartsCoreOption {
   const { width, height } = size;
   const text = style.textSize;
@@ -271,21 +272,36 @@ export function imageOptions(
   const names = spec.series.length > 1 ? spec.series.map((series) => clean(series.name)) : [];
   let legend: Record<string, unknown> = { show: false };
   if (names.length) {
-    const swatch = Math.round(12 * scale);
-    const gap = Math.round(20 * scale);
-    let rows = 1;
-    let x = 0;
-    for (const name of names) {
-      const entry = swatch + 6 * scale + textWidth(name, text) + gap;
-      if (x > 0 && x + entry > width - 2 * edge) {
-        rows++;
-        x = 0;
+    // ECharts uses itemGap horizontally AND vertically. Use its own text
+    // metrics and reserve space for each wrapped row, including the gaps.
+    const available = width - 2 * edge;
+    let fontSize = text;
+    let swatch = 0;
+    let gap = 0;
+    let legendHeight = 0;
+    for (; ; fontSize--) {
+      swatch = Math.ceil(fontSize * 1.1);
+      gap = Math.ceil(fontSize * 0.6);
+      let rows = 1;
+      let used = 0;
+      let widest = 0;
+      for (const name of names) {
+        const entry = swatch + 6 + Math.ceil(measure(name, `${fontSize}px ${style.font}`).width);
+        widest = Math.max(widest, entry);
+        if (used && used + gap + entry > available) {
+          rows++;
+          used = 0;
+        }
+        used += (used ? gap : 0) + entry;
       }
-      x += entry;
+      legendHeight = rows * swatch + (rows - 1) * gap;
+      // Leave at least half the image for the axes, labels and data.
+      if (fontSize <= 10 || (widest <= available && top + legendHeight <= height / 2)) break;
     }
     legend = {
       show: true,
       data: names,
+      padding: 0,
       top,
       left: edge,
       right: edge,
@@ -294,9 +310,9 @@ export function imageOptions(
       itemWidth: swatch,
       itemHeight: swatch,
       itemGap: gap,
-      textStyle: { color: style.ink, fontSize: text },
+      textStyle: { color: style.ink, fontSize },
     };
-    top += Math.round(rows * text * 2.1 + text * 0.6);
+    top += legendHeight + gap;
   }
 
   const drawn = seriesData(spec);
@@ -310,6 +326,9 @@ export function imageOptions(
   const groups = spec.labels.length;
   const bars = groups * (spec.stacked ? 1 : spec.series.length);
   const valueLabels = spec.type === "bar" && bars <= 16;
+  // A bar that reaches the top of the axis has its value written above the plot: that line
+  // gets room of its own, or it runs into the legend.
+  if (valueLabels && names.length) top += Math.round(text * 1.4);
   const label = {
     show: true,
     position: "top",

@@ -31,7 +31,7 @@ describe("audited reads", () => {
     expect(runDetailQueryOptions(browserApi, "flow-1", "run-1", "v1").staleTime).toBe(Infinity);
   });
 
-  it("keep a settled run's content for good: nothing changes it any more", () => {
+  it("keep a settled run’s content for the same input file revision", () => {
     for (const options of content(true)) {
       expect(options.staleTime, String(options.queryKey)).toBe(Infinity);
     }

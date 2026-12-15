@@ -34,6 +34,18 @@ describe("PolicyDraft", () => {
             }
           },
           {
+            id: "second-reasoning-model",
+            name: "Second reasoning model",
+            can_access: true,
+            supported_model_kwargs: {
+              reasoning_effort: {
+                supported: true,
+                control: "select",
+                options: ["none", "minimal", "low"]
+              }
+            }
+          },
+          {
             id: "inaccessible-reasoning-model",
             name: "Inaccessible reasoning model",
             can_access: false,
@@ -56,7 +68,8 @@ describe("PolicyDraft", () => {
 
     draft.defaultReasoningEffort = "high";
     draft.allowUserReasoningEffort = true;
-    expect(draft.reasoningOptions).toEqual(["low", "medium", "high", "xhigh"]);
+    // Least to most effort, whichever model lists a level first.
+    expect(draft.reasoningOptions).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"]);
     draft.save();
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());

@@ -245,9 +245,6 @@
             })
           }
         : undefined;
-    // Approval controls external MCP servers only. Eneo's read-only internal
-    // knowledge/files tools are core capabilities and always auto-execute.
-    const toolApprovalEnabled = !autoAcceptTools && (hasMcpTools || hasDelegatedTools);
     // The question is echoed in the conversation as soon as the backend
     // confirms it, so clear the composer now instead of showing it dimmed
     // behind a spinner until the answer finishes. The full draft (mention
@@ -268,7 +265,7 @@
         questionText,
         files,
         tools,
-        toolApprovalEnabled,
+        !autoAcceptTools,
         controller,
         disabledMcpServerIds.size > 0 ? Array.from(disabledMcpServerIds) : undefined
       );
@@ -475,9 +472,7 @@
   const hasMcpTools = $derived(generalMcpServers.length + capabilityServers.length > 0);
   // An assistant with specialists consults them with their own tools, so the
   // approval switch covers those tools even when the assistant has none itself.
-  const hasDelegatedTools = $derived(
-    chat.partner?.type !== "group-chat" && (chat.partner?.specialists?.length ?? 0) > 0
-  );
+  const hasDelegatedTools = $derived(supportsToolCalling && chat.hasDelegatedTools);
 
   // Knowledge sources attached to the partner (read-only indicator; knowledge
   // cannot be toggled per conversation the way MCP servers can).

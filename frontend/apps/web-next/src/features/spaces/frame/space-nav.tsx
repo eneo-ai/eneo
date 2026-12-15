@@ -28,7 +28,7 @@ import {
   type LucideIcon
 } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { blockingError } from "@/components/composites/query-state";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
@@ -153,17 +153,6 @@ function useSwitcherPopover() {
 }
 
 /**
- * Astryx handles these on the heading's popover as well as on its menu, so left
- * to both an arrow moves two rows. Every other key goes on: Tab to the focus
- * trap, ⌘K to the palette, Escape to the popover.
- */
-const LIST_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
-
-function keepListKeyInMenu(event: KeyboardEvent) {
-  if (LIST_KEYS.has(event.key)) event.stopPropagation();
-}
-
-/**
  * Svelte's space selector (`SpaceSelector.svelte`): "Dina ytor", every
  * shared space (the current one checked) and "Skapa en ny yta" for those who
  * may. Picking a space opens its overview. The spaces scroll between the two,
@@ -180,7 +169,7 @@ function SwitcherMenu({ currentId }: { currentId: string | null }) {
   );
 
   return (
-    <NavHeadingMenu onKeyDown={keepListKeyInMenu}>
+    <NavHeadingMenu>
       <span ref={marker} hidden />
       <NavHeadingMenuItem label={t("your_spaces")} href="/spaces/list" onClick={close} />
       {blockingError(query) && (

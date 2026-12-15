@@ -131,17 +131,56 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
 - **Fix an Astryx gap in one place**, never at each call site: a wrapper in
   `src/components/astryx/` (lint sends imports there), or the bun patch for
   what a wrapper can't reach (How it is wired → Packages). Known gaps in
-  Astryx 0.7.12:
+  Astryx 0.7.17:
   - A `Banner` has no live region unless it is given one. A banner for
     something that just happened (a refusal, a list that failed to load) gets
     `role="alert"`; a page-level notice that may change gets `role="status"`;
     a notice about a state that lasts, shown on every visit to its page or
     tab, gets no role, and what is new is announced politely with
-    `useAnnounce`. Astryx puts `role="alert"` on the title and description
-    only: what must be read out with it goes there, not in the children or
-    `endContent`.
+    `useAnnounce`. Astryx puts the role on the banner's title and
+    description, so its buttons are beside the live region, not in it.
+  - A Dialog or AlertDialog whose opener is gone when it closes, or hidden by
+    a layout the screen has since changed to, gets its focus from Astryx: a
+    stand-in for the opener (its neighbour, an ancestor, `main`) that the app
+    cannot choose. `src/components/ui/dialog-focus.ts` reports it, and the
+    page's `useFocusRescue` target takes focus instead, or `main` for a hidden
+    opener. The wrappers in `@/components/astryx/dialog` and
+    `@/components/astryx/alert-dialog` make that report (lint sends both
+    imports there); `Dialog` from `@/components/ui/dialog` renders through the
+    first.
+  - On a touch screen Astryx scrolls a focused TextInput, TextArea or
+    NumberInput into view itself (it keeps the field above the on-screen
+    keyboard) and measures against the scroller's box, not its
+    `scroll-padding`: a field reached from further down lands under the sticky
+    page bar. `src/lib/field-reveal.ts` moves it back inside the padding
+    (WCAG 2.4.11; `tests/responsive-contract.spec.ts` Tabs through each screen).
+    It leaves a field in a dialog, a popover or a fixed or stuck bar alone:
+    scrolling the page does not move those.
+  - Menus and select lists open as a finger presses, and pick on release
+    (ACCESSIBILITY.md rule 9). Only DropdownMenu and MoreMenu can be told
+    otherwise (`presentation="popover"`); we follow Astryx.
+  - A disabled Button, nav item or pager button keeps its Tab stop and says
+    `aria-disabled`; it has no `disabled` attribute. Give it its reason with
+    `tooltip`, never a focusable wrapper, leave it out of a "first control"
+    selector (`:not([aria-disabled="true"])`), and assert `aria-disabled` in
+    tests.
+  - A searchable Selector names its trigger by its label and its value's
+    text: pass the plain label, never a composed one, and hide a value from
+    sight with `sr-only`, not `hidden`.
+  - A `role="alert"` on a Banner covers its title and description, not its
+    children: a banner whose children are the message goes inside a
+    `<div role="alert">`.
+  - On a coarse pointer Astryx's text follows the reader's text size (Dynamic
+    Type, Android's font scale). `globals.css` points `text-sm` and `text-xs`
+    at the same sizes; other Tailwind sizes stay fixed.
+  - When the side nav narrows to its rail, Astryx moves lost focus to the
+    rail's nearest row; only its own `SideNavCollapseButton` would be picked
+    before that. Widening is still ours (`side-nav.tsx`).
   - `Typeahead` and `Tokenizer` leave the `KEYBOARD` attributes out of their
-    types: use the wrappers in `@/components/astryx/`.
+    types, and a Tokenizer turns into a button with a bottom sheet on a phone
+    unless it is told `presentation="popover"` (the sheet takes no keyboard
+    preset, draws no `hasEntriesOnFocus` and reports changes only at its
+    Save): use the wrappers in `@/components/astryx/`.
   - A `Collapsible` jumps open and shut unless it is given a
     `useAnimatedLayout` handle: the wrapper in `@/components/astryx/collapsible`
     takes the one the page panel provides (`AnimatedLayoutScope`). The chat
@@ -162,9 +201,10 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     end a menu row's label in an ellipsis: `globals.css` (section 12d) wraps
     it. A start-aligned menu gets only the room right of its button: align a
     button near the right edge `end`, and one whose place varies `center`.
-  - Absolutely positioned (screen-reader-only) cell content escapes Table's
-    scroll box and widens the page: `globals.css` (section 9) makes the scroll
-    box `relative`.
+  - Table names the scroll region of an unnamed table just "Tabell"
+    (`@/components/astryx/table` requires a name), and absolutely positioned
+    (screen-reader-only) cell content escaped its scroll box and widened the
+    page: `globals.css` (section 9) makes the scroll box `relative`.
   - A `SideNavItem` with children holds its rows in a one-row grid sized to
     the longest label, so a long nested label pushed its row past the nav
     instead of ending in an ellipsis: `globals.css` (section 12e) lets the
@@ -172,6 +212,14 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
   - ScrollableArea's `axis="inline"` adds an `inline` class that collides with
     Tailwind's display utility. `globals.css` restores block layout for its
     viewport so overflowing content stays contained and keyboard-scrollable.
+  - A field with a status (error, warning, success) keeps the status colour
+    on its border while focused, and drew its only sign of focus, the inset
+    ring, in the muted accent (1.2:1): a form that moved focus to its first
+    invalid field showed no focus there. `globals.css` (section 11b) draws
+    that ring in the accent for every field. A theme override cannot: it has
+    no focus state, and the token on the frame would also repaint the
+    selected row of a Typeahead's or Tokenizer's list. A new field type goes
+    in that rule (`field-status-focus.test.tsx` fails until it does).
   - DateInput's calendar toggle is its 16 px icon, below the 24 px target
     size: `globals.css` (section 11) grows it. DateRangeInput's toggle
     (`astryx-date-range-input-toggle-icon`) is as small; extend section 11
@@ -204,10 +252,10 @@ truncated); from 1024 px they are a sticky list beside the form, under the
 sections' groups, still inside the editor page (no other sidebar in the space
 navigation). Keep conditional sections in that list so a link never points to
 hidden or unavailable settings. Use `SettingsGroup` for each card's heading
-and rows. From 768 px a card's heading row is `bg-ax-muted`, so a section is
-easy to find; the form itself stays on the page's white surface (a grey ground
-behind the cards read as the whole page having turned grey). A phone's
-sections have no cards.
+and rows; its heading row is tinted from 768 px (Styling, "Card headings").
+The form itself stays on the page's white surface (a grey ground behind the
+cards read as the whole page having turned grey). A phone's sections have no
+cards.
 Anchors and focused controls stay clear of the sticky header through its
 measured height (`--editor-header-h`); check keyboard navigation and narrow
 widths when changing the shared layout. A page under a frame's
@@ -232,9 +280,12 @@ open), so the index has no bar of its own and names itself with a heading.
 ## How it is wired
 
 - **Packages** (beta, pinned exactly; upgrade together, then run
-  `bunx astryx upgrade` and `bun run theme:build`): `@astryxdesign/core`,
+  `bunx astryx upgrade --from <old version> --apply` and
+  `bun run theme:build`): `@astryxdesign/core`,
   `@astryxdesign/theme-neutral`, `@stylexjs/stylex` (runtime only), dev
-  `@astryxdesign/cli`. `frontend/patches/@astryxdesign%2Fcore@0.7.12.patch`
+  `@astryxdesign/cli`. bun installs only releases at least 7 days old
+  (`frontend/bunfig.toml`), so the newest Astryx may have to wait.
+  `frontend/patches/@astryxdesign%2Fcore@0.7.17.patch`
   makes CommandPalette mark the highlighted option as selected, and gives
   the layers' slide-rule `<style>` the page's CSP nonce. After an upgrade bun silently skips
   the stale patch and the guard tests in `src/components/astryx/` fail:
@@ -423,7 +474,8 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 - `border-ax-border` and `-strong` are decorative (dividers, container edges)
   and below 3:1. Inputs, selects, checkboxes, radios and switch tracks use the
   control border; Astryx controls get it from the theme's `components`
-  overrides.
+  overrides. The chat composer is the exception and keeps the lighter border
+  (`ACCESSIBILITY.md`, section 5).
 - `--color-*` custom properties are Astryx tokens (`--color-accent` is the blue);
   `--accent` is the shadcn hover tint. Don't mix them up in `var()`.
 - Filled controls darken on hover with `bg-ax-hover-overlay` (an overlay on the
@@ -432,6 +484,16 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 focus-visible:outline-offset-2 focus-visible:outline-ring`);
   `eneo/no-weak-focus-indicator` rejects translucent rings (`ring-ring/50`) and
   `outline-none` without a replacement.
+- Card headings: from 768 px the row that holds a card's own title is
+  `bg-ax-muted` on every page (editors, account, administration), so a card is
+  easy to find on the white page. `SettingsGroup` has it; a card built by hand
+  adds `CARD_HEADING_TINT` (`settings-rows.tsx`) to that row, its first child.
+  Left plain: a heading alone in its card, a sub-heading inside a card
+  (SharePoint's connection health), a card that is muted as a whole, and every
+  heading on a phone. `bg-secondary`, `bg-muted` and `bg-ax-muted` are the
+  tint's own colour: a pill or tile with one of them on that row adds
+  `CARD_HEADING_FILL`, or it disappears into the tint. Astryx's neutral Badge
+  and secondary Button are overlays and show on it as they are.
 - Page layout: the app shell (`src/components/shell/app-shell.tsx`) fills
   the window edge to edge on `bg-ax-surface`: no backdrop, margin, radius or
   shadow around it, and no divider between the top bar's wordmark cell, the
@@ -445,6 +507,13 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
   it, outside Konto, the full-screen editors, the chat's column and a
   document's prose); a form or reading page may cap itself narrower
   (`max-w-4xl`) and so starts on the same edge. Konto keeps its own frame.
+- Unsaved changes and their Save on a page: `PageSaveBar`
+  (`src/components/composites/page-save-bar.tsx`), a raised Astryx `Card`
+  that floats above the bottom of `main#main-content`, as wide as the page's
+  own column, so Save ends where the page's content does. Render it last in
+  that column; don't build a sticky footer or a floating card of your own,
+  and no bar across the panel's whole width (it starts beside the side
+  navigation).
 
 ## Tables
 
@@ -476,8 +545,8 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
   sets it (and runs edge to edge on a phone); a table on the page sets
   `[--table-sticky-background:var(--color-ax-surface)]`.
 - Every table is named: `aria-labelledby` its visible heading, or a translated
-  `aria-label` (the wrapper's type requires one). The wrapper gives the
-  table's horizontal scroll region the same name; Astryx would call it just
+  `aria-label` (the wrapper's type requires one). Astryx gives the table's
+  horizontal scroll region the same name; without one it would call it just
   "Tabell". Tables in answer content (Markdown) are the exception.
 - In children mode (`TableHeader` / `TableRow` / `TableHeaderCell`), header
   cells truncate with `max-width: 0`, which cancels a plain `w-*`: the column
@@ -545,7 +614,8 @@ Shared behaviour outside `composites`:
 
 - Removing something from a list: `useRemovalMutation` + `RemovalFocusScope`
   (`src/features/spaces/removal.tsx`) wait for the refetch, close the dialog and
-  move focus to the list's heading or panel, so focus never falls to `<body>`.
+  move focus to the list's heading or panel, so focus never falls to `<body>`
+  or stays on the stand-in Astryx picks for an opener that is gone.
   The scope owns that rescue (`useFocusRescue`, `src/lib/focus-rescue.ts`);
   other actions that may remove the focused element call the hook in the
   list or page that survives the change, never in the row.
@@ -575,9 +645,12 @@ build served by FastAPI. Never loosen the policy.
 - Astryx parts that still inject `<style>` at runtime and are blocked in
   production: `CodeBlock`/`CodeEditor` syntax colours (don't use them; code
   fences render through Streamdown's `@streamdown/code`) and `DateInput`'s
-  engine probe (falls back to a pointer heuristic). Chat's stream-scroll rule
-  is in `index.html` with the response nonce; Astryx skips its
-  own injection when that element is there.
+  engine probe (falls back to a pointer heuristic). The scroll-anchoring rule
+  (chat's stream scroll turns the browser's own anchoring off) is in
+  `index.html` with the response nonce; Astryx skips its own injection when
+  that element is there (`src/index-html.test.ts`). Its gesture and
+  dynamic-type rules go into constructed stylesheets
+  (`adoptedStyleSheets`), which the policy does not govern.
 - Zod probes for eval on its first object parse; `src/main.tsx`
   sets `jitless` so it doesn't (Zod's switch for strict CSPs).
 - Sonner injects its stylesheet at runtime unless patched:
@@ -766,7 +839,7 @@ and with the text size at 130 %.
 
 <!-- ASTRYX:START -->
 
-Astryx 0.7.12 quick reference for this app (edited for web-next; see above).
+Astryx 0.7.17 quick reference for this app (edited for web-next; see above).
 
 - Discover: `bunx astryx search "<q>"`, `bunx astryx component <Name> --dense`,
   `bunx astryx build "<idea>"`, `bunx astryx docs layout`.

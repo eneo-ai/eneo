@@ -230,6 +230,8 @@ describe("AuditConfig", () => {
     expect(screen.getByRole("button", { name: "Återställ" }).getAttribute("aria-disabled")).toBe(
       "true"
     );
+    // A press on it leaves the draft alone.
+    reset();
     expect(enabled("Administratörsåtgärder")).toBe("false");
     failRefresh = false;
     fireEvent.click(

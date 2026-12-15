@@ -171,6 +171,10 @@ class ConversationRequest(_ConversationTarget):
     files: list[ModelId] = Field(default=[])
     stream: bool = False
     tools: Optional[UseTools] = None
+    test_draft_specialists: bool = Field(
+        default=False,
+        description="Start a separate assistant editor conversation including readable drafts.",
+    )
     require_tool_approval: bool = False
     flow_draft_editing_allowed: bool | None = Field(
         default=None,
@@ -199,6 +203,14 @@ class ConversationRequest(_ConversationTarget):
     disabled_capabilities: list[CapabilityPurpose] = Field(
         default_factory=list[CapabilityPurpose]
     )
+
+    @model_validator(mode="after")
+    def _test_starts_with_an_assistant(self) -> "ConversationRequest":
+        if self.test_draft_specialists and self.assistant_id is None:
+            raise ValueError(
+                "A specialist test must start a new assistant conversation."
+            )
+        return self
 
 
 class ConversationRenameRequest(BaseModel):

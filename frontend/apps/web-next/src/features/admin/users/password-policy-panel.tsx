@@ -7,10 +7,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
 import { LoadingState } from "@/components/composites/loading-state";
+import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import {
   ADMIN_PASSWORD_POLICY_KEY,
   adminPasswordPolicyQueryOptions,
@@ -116,7 +118,9 @@ export function PasswordPolicyPanel() {
       data-tour="admin-password-policy"
       className="bg-ax-card border-ax-border rounded-ax-container border"
     >
-      <div className="border-ax-border flex flex-col gap-1 border-b px-5 py-4">
+      <div
+        className={cn("border-ax-border flex flex-col gap-1 border-b px-5 py-4", CARD_HEADING_TINT)}
+      >
         <Heading level={2} id={headingId} className="text-base">
           {t("admin_password_policy_title")}
         </Heading>

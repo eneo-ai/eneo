@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
-import { openMenuOnRelease, tap } from "@/test/menus";
+import { openMenuByTouch, tap } from "@/test/menus";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 import { reportResize, setViewport } from "@/test/setup-dom";
 import { replaceUrl, router } from "@/test/navigation";
@@ -113,7 +113,7 @@ const menuOf = (name: string) => screen.getByRole("button", { name: `Fler åtgä
 
 /** Opens a flow's menu and chooses Delete; returns the dialog that asks. */
 async function chooseDelete(name: string) {
-  const menu = await openMenuOnRelease(menuOf(name));
+  const menu = await openMenuByTouch(menuOf(name));
   tap(within(menu).getByRole("menuitem", { name: "Ta bort" }));
   return screen.findByRole("alertdialog", { name: `Ta bort ”${name}”?` });
 }
@@ -156,7 +156,7 @@ describe("FlowsPage", () => {
     renderPage(dated(), ["flows_view"]);
     expect(shown()).toEqual(["Mötesprotokoll", "Remissvar", "Medborgarbrev"]);
     const sort = screen.getByRole("button", { name: /^Sortera: Senast ändrad · Fallande/ });
-    const menu = await openMenuOnRelease(sort);
+    const menu = await openMenuByTouch(sort);
     tap(within(menu).getByRole("menuitemradio", { name: /^Namn · Stigande/ }));
     await waitFor(() => expect(shown()).toEqual(["Medborgarbrev", "Mötesprotokoll", "Remissvar"]));
   });
@@ -165,7 +165,7 @@ describe("FlowsPage", () => {
     renderPage(dated(), ["flows_view"]);
     expect(screen.queryByRole("region")).toBeNull();
     expect(screen.queryByText("Utkast")).toBeNull();
-    const menu = await openMenuOnRelease(screen.getByRole("button", { name: /^Sortera/ }));
+    const menu = await openMenuByTouch(screen.getByRole("button", { name: /^Sortera/ }));
     expect(within(menu).queryByRole("menuitemradio", { name: /^Status/ })).toBeNull();
   });
 
@@ -174,7 +174,7 @@ describe("FlowsPage", () => {
     const headings = () =>
       screen.getAllByRole("region").map((region) => region.getAttribute("aria-labelledby"));
     const before = headings();
-    const menu = await openMenuOnRelease(screen.getByRole("button", { name: /^Sortera/ }));
+    const menu = await openMenuByTouch(screen.getByRole("button", { name: /^Sortera/ }));
     tap(within(menu).getByRole("menuitemradio", { name: /^Status · Fallande/ }));
     await waitFor(() => expect(headings()).toEqual([...before].reverse()));
   });

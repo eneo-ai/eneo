@@ -528,7 +528,9 @@ export function ReviewPanel({
           baseId={baseId}
           speakers={draft.speakers}
           onChange={(speakers) => setDraft({ ...draft, speakers })}
-          onListen={transcript ? (label) => listen.current?.play(label) : null}
+          onListen={
+            transcript && !transcript.filesRemovedAt ? (label) => listen.current?.play(label) : null
+          }
         />
       ) : draft.kind === "fields" ? (
         <FieldsEditor
@@ -582,7 +584,7 @@ export function ReviewPanel({
             onUnsavedChange={setTranscriptUnsaved}
             draftRef={transcriptDraft}
             proposedNames={typedNames}
-            listenRef={listen}
+            listenRef={transcript.filesRemovedAt ? undefined : listen}
           />
         </div>
       ) : null}

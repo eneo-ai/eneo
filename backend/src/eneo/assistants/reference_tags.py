@@ -76,11 +76,18 @@ class InlineReferenceStripper:
     def __init__(self) -> None:
         self._held = ""
 
+    def hold_partial(self, text: str) -> str:
+        """Release whole tags so visibility can be checked once per citation."""
+        return self._release(self._held + text, strip_spaces=False)
+
     def strip(self, text: str) -> str:
-        window = _without_citations(self._held + text)
+        return self._release(_without_citations(self._held + text))
+
+    def _release(self, window: str, *, strip_spaces: bool = True) -> str:
         tag = window.rfind("<")
         end = tag if tag != -1 and _may_become_citation(window[tag:]) else len(window)
-        end = len(window[:end].rstrip(" \t"))
+        if strip_spaces or end < len(window):
+            end = len(window[:end].rstrip(" \t"))
         self._held = window[end:]
         return window[:end]
 

@@ -7,6 +7,8 @@ from eneo.embedding_models.presentation.embedding_model_models import (
     EmbeddingModelPublic,
 )
 from eneo.main.models import BaseResponse, ResourcePermissionsMixin
+from eneo.widgets.domain.widget_repo import WidgetExposureAssessment
+from eneo.widgets.presentation.widget_models import WidgetExposureStatus
 
 if TYPE_CHECKING:
     from eneo.collections.domain.collection import Collection
@@ -39,6 +41,21 @@ class CollectionPublic(ResourcePermissionsMixin, BaseResponse):
             ),
             permissions=collection.permissions,
             space_id=collection.space_id,
+        )
+
+
+class CollectionDetailsPublic(CollectionPublic, WidgetExposureStatus):
+    @classmethod
+    def from_domain(
+        cls,
+        collection: "Collection",
+        *,
+        exposure: WidgetExposureAssessment = WidgetExposureAssessment(),
+    ):
+        return cls(
+            **CollectionPublic.from_domain(collection).model_dump(),
+            widget_exposure=exposure.current,
+            exposed_on_publication=exposure.exposed_on_publication,
         )
 
 

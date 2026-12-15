@@ -135,6 +135,40 @@ def test_draft_save_keeps_a_mapped_step_without_its_contracts() -> None:
     validate_steps([_reader(None), _item_map(None, None)])
 
 
+@pytest.mark.parametrize("required", [False, True])
+def test_implicit_json_cannot_take_uploads(required: bool) -> None:
+    step = _step(
+        2,
+        input_type="json",
+        input_config={"runtime_input": {"enabled": True, "required": required}},
+    )
+    with pytest.raises(FlowStepValidationError, match="Implicit JSON input"):
+        _publish([_reader(_DOCUMENTS), step])
+
+
+def test_explicit_json_can_read_uploads() -> None:
+    step = _step(
+        2,
+        input_type="json",
+        input_bindings={"question": "{{ step_input.text }}"},
+        input_config={"runtime_input": {"enabled": True}},
+    )
+    _publish([_reader(_DOCUMENTS), step])
+
+
+def test_item_map_cannot_take_uploads() -> None:
+    step = _item_map(_DOCUMENTS, _ITEMS).model_copy(
+        update={
+            "input_config": {
+                "item_map": {"max_items": 2},
+                "runtime_input": {"enabled": True},
+            }
+        }
+    )
+    with pytest.raises(FlowStepValidationError, match="item_map reads only"):
+        _publish([_reader(_DOCUMENTS), step])
+
+
 def _later_reader(**updates: object) -> FlowStep:
     return _step(
         2,

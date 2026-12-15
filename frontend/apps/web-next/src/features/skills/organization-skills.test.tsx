@@ -74,6 +74,7 @@ describe("organisation skill catalogue", () => {
   it("heads an empty list one level under the page's title", async () => {
     get.mockImplementation(() => ok({ items: [], next_cursor: null }));
     show("list");
+    expect(screen.queryByRole("link", { name: "skills_library_create" })).toBeNull();
     // Beside the sidebar the page's Skills is the h1.
     expect(await screen.findByRole("heading", { level: 1, name: "skills" })).toBeTruthy();
     expect(
@@ -154,18 +155,19 @@ describe("organisation skill catalogue", () => {
     );
     show("list");
     await screen.findByText("Search reports");
-    fireEvent.click(screen.getByRole("button", { name: "organization_skills_remove_aria" }));
+    fireEvent.click(screen.getByRole("button", { name: "ui_more_actions_for" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "organization_skills_remove_action" })
+    );
     const dialog = screen.getByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("checkbox"));
+    expect((within(dialog).getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
     expect(
       within(dialog)
         .getByRole("button", { name: "organization_skills_remove_action" })
         .hasAttribute("disabled")
     ).toBe(true);
     fireEvent.click(within(dialog).getByRole("checkbox"));
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "organization_skills_remove_action" })
-    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "skills_detach_known_and_remove" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/v1/skills/organization/remove/", {
         body: { skill_ids: ["skill-1"], detach_bindings: true }

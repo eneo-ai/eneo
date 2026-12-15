@@ -23,6 +23,7 @@ import {
   readInputBindings,
   readLongMaterial,
   readRuntimeInput,
+  uploadConflict,
   readTextProcessingMode,
   readToolConfig,
   sourceRefKey,
@@ -181,6 +182,13 @@ function Uploads({
 }) {
   const t = useTranslations();
   const runtime = readRuntimeInput(draft.input_config);
+  const conflict = uploadConflict(draft);
+  const reason =
+    conflict === "item_map"
+      ? t("flow_step_editor_uploads_item_map")
+      : conflict === "implicit_json"
+        ? t("flow_step_editor_uploads_implicit_json")
+        : undefined;
   const fileType = FILE_INPUT_TYPES.has(draft.input_type);
   const change = (patch: RuntimeInputChange) =>
     onChange({
@@ -189,22 +197,26 @@ function Uploads({
     });
   return (
     <Anchor formId={formId} anchor="input_config.runtime_input">
-      {fileType ? (
+      {reason && !runtime.enabled ? (
+        <Text type="supporting" size="sm" as="p" display="block" className="m-0">
+          {reason}
+        </Text>
+      ) : fileType ? (
         <Text type="supporting" size="sm" as="p" display="block" className="m-0">
           {t("flow_step_editor_uploads_always", { type: inputTypeLabel(draft.input_type, t) })}
         </Text>
       ) : (
         <Switch
           label={t("flow_step_editor_uploads_enabled")}
-          description={t("flow_step_editor_uploads_enabled_description")}
+          description={reason ? undefined : t("flow_step_editor_uploads_enabled_description")}
           value={runtime.enabled}
           onChange={(enabled) =>
             change(enabled ? { enabled, required: runtime.required } : { enabled })
           }
-          status={problemStatus(problem)}
+          status={problemStatus(reason ?? problem)}
         />
       )}
-      {runtime.enabled && (
+      {runtime.enabled && !reason && (
         <div className="grid gap-4 sm:grid-cols-2">
           {!fileType && (
             <Selector

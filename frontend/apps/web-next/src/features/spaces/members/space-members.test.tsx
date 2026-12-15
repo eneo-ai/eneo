@@ -225,9 +225,7 @@ it("searches the group picker and adds the chosen group with its role", async ()
   fireEvent.change(search, { target: { value: "miljö" } });
   expect(screen.queryByRole("option", { name: "HR" })).toBeNull();
   fireEvent.click(await screen.findByRole("option", { name: "Miljöenheten" }));
-  expect(
-    within(dialog).getByRole("button", { name: /Användargrupper.*Miljöenheten/ })
-  ).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Användargrupper Miljöenheten" })).toBeTruthy();
   fireEvent.click(add);
   await waitFor(() =>
     expect(api.POST).toHaveBeenCalledWith("/api/v1/spaces/{id}/group-members/", {

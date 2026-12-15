@@ -162,7 +162,7 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
         <SpecialistsSection
           key={assistant.id}
           assistant={assistant}
-          supportsTools={ai.toolModel?.supports_tool_calling === true}
+          supportsTools={ai.savedToolModel?.supports_tool_calling === true}
         />
       )
     },

@@ -113,15 +113,22 @@ async def test_an_oversized_attachment_refuses_the_visitor_turn_before_any_row(
     assert "do not fit" in logger.warning.call_args.args[0]
 
 
-async def test_inlined_attachments_need_no_decision(monkeypatch):
+async def test_inline_attachments_are_checked_against_the_current_window():
     attachment = _attachment()
+    attachment.text = " Avgift" * 10000
     assistant = _assistant(attachment, open_with_tool=False)
-    fit = MagicMock()
-    monkeypatch.setattr(
-        assistant_service_mod, "assert_prompt_and_files_fit_context", fit
-    )
+    with pytest.raises(BadRequestException, match="context window"):
+        await _service()._inline_attachments_for_visitor(
+            assistant, MODEL, "Svara kort."
+        )
 
-    await _service()._inline_attachments_for_visitor(assistant, MODEL, "Svara kort.")
 
-    fit.assert_not_called()
-    assert assistant.url_only_attachment_ids(MODEL) == set()
+async def test_an_image_without_a_vision_model_is_refused_before_the_turn():
+    attachment = _attachment()
+    attachment.file_type = FileType.IMAGE
+    attachment.mimetype = "image/png"
+    assistant = _assistant(attachment, open_with_tool=False)
+    with pytest.raises(BadRequestException, match="support vision"):
+        await _service()._inline_attachments_for_visitor(
+            assistant, MODEL, "Svara kort."
+        )

@@ -47,7 +47,11 @@ export function KnowledgePage({
   const phone = usePhoneScreen();
 
   const tabs = KNOWLEDGE_TABS.filter((tab) => can("read", tab.resource)).map((tab) => tab.id);
-  const tab = readKnowledgeTab(searchParams, tabs);
+  const fixtureParam = searchParams.get("sharepoint_fixture");
+  const tab =
+    fixtureParam !== null && !searchParams.get("tab") && tabs.includes("integrations")
+      ? "integrations"
+      : readKnowledgeTab(searchParams, tabs);
 
   function selectTab(next: KnowledgeTab) {
     const url = new URL(window.location.href);
@@ -130,6 +134,7 @@ export function KnowledgePage({
                   <WebsitesTab canCreate={can("create", "website")} name={name("websites")} />
                 ) : (
                   <IntegrationsTab
+                    fixtureParam={fixtureParam}
                     canCreate={can("create", "integrationKnowledge")}
                     integrationRequestFormUrl={integrationRequestFormUrl}
                     name={name("integrations")}

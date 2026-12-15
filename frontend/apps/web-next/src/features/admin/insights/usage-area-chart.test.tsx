@@ -34,9 +34,15 @@ describe("overview chart", () => {
     const next = screen.getByRole("button", { name: "Senare dagar" });
     expect(previous.getAttribute("aria-disabled")).toBeNull();
     expect(next.getAttribute("aria-disabled")).toBe("true");
-    expect(within(screen.getByRole("table")).getAllByRole("row").length).toBeLessThanOrEqual(46);
+    const table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row").length).toBeLessThanOrEqual(46);
+    // The newest days are showing: a press on "later" changes nothing.
+    const newest = table.textContent;
+    fireEvent.click(next);
+    expect(table.textContent).toBe(newest);
     fireEvent.click(previous);
-    expect(within(screen.getByRole("table")).getByText("3")).toBeTruthy();
+    expect(table.textContent).not.toBe(newest);
+    expect(within(table).getByText("3")).toBeTruthy();
     expect(next.getAttribute("aria-disabled")).toBeNull();
     expect(screen.getByText(/Första registrerade aktivitet i vald period/)).toBeTruthy();
   });

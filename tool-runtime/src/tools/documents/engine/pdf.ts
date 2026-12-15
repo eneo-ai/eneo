@@ -106,7 +106,7 @@ export async function preparePdf(
       segment.parts = segment.parts.map((part) =>
         typeof part === "string" ? part.replaceAll(markers.title, document.title) : part,
       );
-  const blocks = parseMarkdown(document.content);
+  const blocks = parseMarkdown(document.content, document.images);
   const lead =
     document.includeTitle !== false && !(blocks[0]?.type === "heading" && blocks[0].level === 1);
   const zip = await openWordTemplate(docx);

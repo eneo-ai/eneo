@@ -611,6 +611,24 @@ list. Mixed bullet/number nesting, nesting beyond three levels, nested numbered
 lists that do not start at one, and parent-item text after a nested list are
 refused with a typed error.
 
+A Word or PDF step can hold charts. In the step's Markdown a chart is a fenced
+block marked `chart` whose body is one JSON object: the chart as the runtime's
+chart engine takes it (`type` of `bar`, `line`, `pie` or `scatter`, `title`,
+`labels`, `series`), plus `"table": false` to leave out the table of its
+figures that is otherwise written under it. The core only admits the block and
+gives it a place (`document_rendering/chart_blocks.py`): the Markdown it sends
+has an `![title](image:chartN)` line where the chart stands, and the charts
+travel beside it in the render request. The runtime checks each chart, draws
+it and writes the table directly after the chart. The values must be finite.
+Chart tables share the document's limits with authored tables, including the
+header row.
+A document holds at most eight charts; a chart inside
+a list, a body that is not one JSON object and a chart the runtime refuses each
+fail the step with a typed error that says which chart and why. A template
+section takes no charts: there the same fence is code. The step's model is told
+to add a chart only when the step's instructions ask for one, so a flow without
+such an instruction renders as before.
+
 `render_verbatim` renders into the runtime's built-in template: styles,
 Swedish language, the document title and page numbering in the footer, no
 organisation name or logo. Publishing a flow with a Word or PDF step, or
