@@ -60,6 +60,7 @@
               "maximum": null,
               "step": null,
               "options": null,
+              "manual": false,
               "unknown": false
             },
             "top_p": {
@@ -69,6 +70,7 @@
               "maximum": null,
               "step": null,
               "options": null,
+              "manual": false,
               "unknown": false
             },
             "reasoning_effort": {
@@ -78,6 +80,7 @@
               "maximum": null,
               "step": null,
               "options": null,
+              "manual": false,
               "unknown": false
             },
             "verbosity": {
@@ -87,6 +90,7 @@
               "maximum": null,
               "step": null,
               "options": null,
+              "manual": false,
               "unknown": false
             },
             "presence_penalty": {
@@ -96,6 +100,7 @@
               "maximum": null,
               "step": null,
               "options": null,
+              "manual": false,
               "unknown": false
             },
             "frequency_penalty": {
@@ -105,6 +110,7 @@
               "maximum": null,
               "step": null,
               "options": null,
+              "manual": false,
               "unknown": false
             },
             "top_k": {
@@ -114,6 +120,7 @@
               "maximum": null,
               "step": null,
               "options": null,
+              "manual": false,
               "unknown": false
             }
           }
@@ -233,6 +240,7 @@
                   "maximum": null,
                   "step": null,
                   "options": null,
+                  "manual": false,
                   "unknown": false
                 },
                 "top_p": {
@@ -242,6 +250,7 @@
                   "maximum": null,
                   "step": null,
                   "options": null,
+                  "manual": false,
                   "unknown": false
                 },
                 "reasoning_effort": {
@@ -251,6 +260,7 @@
                   "maximum": null,
                   "step": null,
                   "options": null,
+                  "manual": false,
                   "unknown": false
                 },
                 "verbosity": {
@@ -260,6 +270,7 @@
                   "maximum": null,
                   "step": null,
                   "options": null,
+                  "manual": false,
                   "unknown": false
                 },
                 "presence_penalty": {
@@ -269,6 +280,7 @@
                   "maximum": null,
                   "step": null,
                   "options": null,
+                  "manual": false,
                   "unknown": false
                 },
                 "frequency_penalty": {
@@ -278,6 +290,7 @@
                   "maximum": null,
                   "step": null,
                   "options": null,
+                  "manual": false,
                   "unknown": false
                 },
                 "top_k": {
@@ -287,6 +300,7 @@
                   "maximum": null,
                   "step": null,
                   "options": null,
+                  "manual": false,
                   "unknown": false
                 }
               }

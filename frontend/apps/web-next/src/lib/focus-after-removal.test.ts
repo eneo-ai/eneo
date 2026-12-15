@@ -57,3 +57,12 @@ it("skips a disabled control, also an aria-disabled one that keeps focus", () =>
   ul.children[0]!.remove();
   expect(next()?.textContent).toBe("Öppna b");
 });
+
+it("skips a button Astryx disabled, which keeps its Tab stop but does nothing", () => {
+  const ul = list(["a", "b"]);
+  ul.children[1]!.querySelector("a")!.remove();
+  menu("b").setAttribute("aria-disabled", "true");
+  const first = focusAfterRemoval(menu("a"));
+  ul.children[0]!.remove();
+  expect(first()).toBeNull();
+});

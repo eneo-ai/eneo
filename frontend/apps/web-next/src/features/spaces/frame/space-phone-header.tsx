@@ -9,8 +9,14 @@ import { flowQueryOptions } from "@/features/flows/flows-api";
 import { browserApi } from "@/lib/api/browser";
 import { useSpace } from "../use-space";
 import { useSpaceDisplayName } from "../space-display-name";
+import { useSearchParams } from "@/lib/navigation";
 import { useSpaceSections } from "./use-space-sections";
-import { phoneSections, spaceLandingHref, type SpaceRoute } from "./space-sections";
+import {
+  skillCreationChatHref,
+  phoneSections,
+  spaceLandingHref,
+  type SpaceRoute
+} from "./space-sections";
 import { SpaceTabs } from "./space-tabs";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +45,11 @@ export function SpacePhoneHeader({
   const t = useTranslations();
   const { space, routeId, can } = useSpace();
   const name = useSpaceDisplayName();
+  const search = useSearchParams();
+  const chatParent =
+    route.section === "skills" && segments.length === 2 && segments[1] === "new"
+      ? skillCreationChatHref(space, routeId, search)
+      : null;
   // The sections the sidebar lists: flows are among them where the tenant has them.
   const sections = useSpaceSections();
   const { tabs, manage } = phoneSections(sections);
@@ -87,7 +98,7 @@ export function SpacePhoneHeader({
       {parent ? (
         <PageBar
           until="phone"
-          parent={parent}
+          parent={chatParent ? { label: t("chat"), href: chatParent } : parent}
           title={
             tabbed ? name : route.isSectionRoot && route.section ? t(route.section) : undefined
           }

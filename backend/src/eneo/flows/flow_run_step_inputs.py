@@ -311,6 +311,7 @@ async def validate_submitted_step_inputs(
     principal: FlowPrincipal,
     tenant_id: UUID,
     inline_payload: object = None,
+    reused_step_ids: frozenset[UUID] = frozenset(),
 ) -> None:
     step_by_id = {step.step_id: step for step in steps}
     aggregate_count = 0
@@ -470,10 +471,13 @@ async def validate_submitted_step_inputs(
             inline_payload=inline_payload,
         )
 
+    # A step whose result the run imports reads nothing, so it needs no file:
+    # the files it once read may have been removed since.
     required_missing = [
         str(step_id)
         for step_id, spec in specs.items()
         if spec.runtime_input.required
+        and step_id not in reused_step_ids
         and len(normalized_step_inputs.get(step_id, [])) == 0
     ]
     if required_missing:

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openMenuOnRelease, tap } from "@/test/menus";
+import { finger, openMenuByTouch, tap } from "@/test/menus";
 import { router } from "@/test/navigation";
 import { renderInApp, testAppContext } from "@/test/render";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -32,14 +32,12 @@ afterEach(() => {
 });
 
 describe("CreateChatAppMenu", () => {
-  it("names the split button's menu after what it offers, and opens it on release", async () => {
+  it("names the split button's menu after what it offers, and opens it under a finger", async () => {
     renderInApp(<CreateChatAppMenu />, {
       appContext: testAppContext({ settings: { using_templates: true } })
     });
 
-    const menu = await openMenuOnRelease(
-      screen.getByRole("button", { name: "Fler sätt att skapa" })
-    );
+    const menu = await openMenuByTouch(screen.getByRole("button", { name: "Fler sätt att skapa" }));
     expect(
       within(menu)
         .getAllByRole("menuitem")
@@ -88,6 +86,41 @@ describe("CreateChatAppMenu", () => {
       );
       cleanup();
     }
+  });
+
+  it("creates from a menu row on release only, and not for a finger that slid off it (2.5.2)", async () => {
+    api.POST.mockReturnValue(created("a-new"));
+    renderInApp(<CreateChatAppMenu />, { appContext: testAppContext() });
+    const more = screen.getByRole("button", { name: "Fler sätt att skapa" });
+    const row = () =>
+      within(document.getElementById(more.getAttribute("aria-controls")!)!).getByRole("menuitem", {
+        name: "Skapa ny assistent"
+      });
+    /** Lets a create that was started reach the API before it is counted. */
+    const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+    await openMenuByTouch(more);
+    finger.press(row());
+    finger.slideTo(document.body);
+    finger.lift(document.body);
+    await settled();
+    expect(api.POST).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+
+    // Nothing was picked, so the menu is still up for another try.
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const picked = row();
+    finger.press(picked);
+    await settled();
+    expect(api.POST).not.toHaveBeenCalled();
+    finger.lift(picked);
+    // The browser's own click for the same tap must not create a second one.
+    fireEvent.click(picked, { detail: 1 });
+
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/spaces/space-1/assistants/a-new/edit")
+    );
+    expect(api.POST).toHaveBeenCalledTimes(1);
   });
 
   it("creates the assistant as 'Ny assistent' at once and opens its editor", async () => {
@@ -210,7 +243,7 @@ describe("CreateChatAppMenu", () => {
       // A tap: the menu closes and leaves focus on its own hidden list, which
       // the dialog would otherwise return focus to.
       tap(
-        within(await openMenuOnRelease(more)).getByRole("menuitem", { name: "Skapa ny gruppchatt" })
+        within(await openMenuByTouch(more)).getByRole("menuitem", { name: "Skapa ny gruppchatt" })
       );
       const dialog = await screen.findByRole("dialog", { name: "Skapa en ny gruppchatt" });
 

@@ -83,14 +83,14 @@ class WidgetAuthenticationService:
             raise WidgetNotActiveError() from exc
         return user
 
-    async def authenticate_internal(
+    async def revalidate_execution_scope(
         self, scope: WidgetVisitorContext, *, assistant_id: UUID
     ) -> "UserInDB":
-        """Revalidate a signed delegation; never resolve it as an account.
+        """Resolve the live authority for a visitor's model or internal tool call.
 
-        The caller must verify the internal MCP signature/audience/expiry
-        first. Live scope and generation checks keep a running completion
-        from using an old grant after the widget is changed or revoked.
+        The public ask pipeline supplies its authenticated request scope. The
+        MCP receiver verifies the signed token before passing its claims here.
+        Both paths use the same current widget, tenant and published link.
         """
         widget = await self.widget_repo.get(scope.widget_id)
         if widget is None:
@@ -99,7 +99,15 @@ class WidgetAuthenticationService:
             widget.tenant_id != scope.tenant_id
             or widget.space_id != scope.space_id
             or widget.target_id != scope.target_id
-            or assistant_id != widget.target_id
+            or (
+                assistant_id != widget.target_id
+                and not (
+                    widget.can_consult_specialists(preview=scope.preview)
+                    and await self.widget_repo.is_published_specialist(
+                        widget, assistant_id
+                    )
+                )
+            )
         ):
             raise VisitorTokenInvalidError("Internal tool scope does not match widget.")
         if widget.token_generation != scope.token_generation:

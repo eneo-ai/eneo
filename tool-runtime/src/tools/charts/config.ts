@@ -13,6 +13,9 @@ export const chartConfigSchema = z
       .max(400 * 1024)
       .default(384 * 1024),
     number_locale: z.enum(["sv-SE", "en-GB"]).default("sv-SE"),
+    // Text of the image as a factor of its usual size. A page shows the image at about a third
+    // of its width in pixels, so a chart drawn for a document needs larger text to be read.
+    text_scale: z.number().min(1).max(2.5).default(1),
   })
   .strict();
 export type ChartConfig = z.infer<typeof chartConfigSchema>;

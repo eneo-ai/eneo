@@ -35,6 +35,7 @@ from eneo.integration.presentation.assemblers.integration_knowledge_assembler im
 from eneo.main.config import get_settings
 from eneo.mcp_servers.presentation.assemblers.mcp_server_assembler import (
     MCPServerAssembler,
+    sees_connection_details,
 )
 from eneo.prompts.api.prompt_assembler import PromptAssembler
 from eneo.questions.question import ToolAssistant, UseTools
@@ -146,7 +147,9 @@ class AssistantAssembler:
             available_mcp_servers=[
                 cast(
                     MCPServerPublicDict,
-                    MCPServerAssembler.to_dict_with_tools(server),
+                    MCPServerAssembler.to_dict_with_tools(
+                        server, with_address=sees_connection_details(self.user)
+                    ),
                 )
                 for server in effective_config.available_mcp_servers
             ],
@@ -191,6 +194,8 @@ class AssistantAssembler:
                 handle=specialist.name,
                 default_description=specialist.default_description,
                 user_description=specialist.user_description,
+                available_in_chat=specialist.available_in_chat
+                and specialist.id not in help_specialist_ids,
                 is_help_assistant=specialist.id in help_specialist_ids,
             )
             for specialist in assistant.specialists
@@ -229,7 +234,12 @@ class AssistantAssembler:
             )
 
         mcp_servers: list[MCPServerPublicDict] = [
-            cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(server))
+            cast(
+                MCPServerPublicDict,
+                MCPServerAssembler.to_dict_with_tools(
+                    server, with_address=sees_connection_details(self.user)
+                ),
+            )
             for server in assistant.mcp_servers
         ]
 

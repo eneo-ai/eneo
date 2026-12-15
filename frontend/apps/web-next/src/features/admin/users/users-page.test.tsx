@@ -554,7 +554,9 @@ describe("AdminUsersPage paging", () => {
     fireEvent.click(next);
 
     expect(await screen.findByText("sida2@kommun.se")).toBeTruthy();
+    // Disabled through aria-disabled, not the attribute a browser drops focus for.
     expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(next.hasAttribute("disabled")).toBe(false);
     expect(document.activeElement).toBe(next);
   });
 

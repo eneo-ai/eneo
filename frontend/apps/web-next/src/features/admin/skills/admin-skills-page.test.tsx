@@ -13,6 +13,7 @@ vi.mock("use-intl", () => ({
 }));
 
 import { AdminSkillsPage } from "./admin-skills-page";
+import { bannerOf } from "@/test/banners";
 
 const policy = {
   selective_activation_enabled: false,
@@ -57,7 +58,9 @@ describe("admin skill runtime policy", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("query_error_title");
 
-    fireEvent.click(screen.getByRole("button", { name: "retry" }));
+    // The alert is the banner's message; its retry sits beside it in the same banner.
+    const banner = bannerOf(alert);
+    fireEvent.click(within(banner).getByRole("button", { name: "retry" }));
     expect(
       await screen.findByRole("switch", { name: "skills_runtime_policy_selective_title" })
     ).toBeTruthy();
@@ -208,9 +211,11 @@ describe("admin skill runtime policy", () => {
 
     const title = await screen.findByText("skills_runtime_policy_save_error");
     expect(title.closest('[role="alert"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { expanded: false }));
-    expect(screen.getByText("error_id: 8bc91e0a")).toBeTruthy();
-    expect(screen.getByText("trace_id: trace-1")).toBeTruthy();
+    // The references are the banner's details, behind its toggle and outside the alert.
+    const banner = bannerOf(title);
+    fireEvent.click(banner.querySelector<HTMLElement>("[aria-expanded]")!);
+    expect(within(banner).getByText("error_id: 8bc91e0a")).toBeTruthy();
+    expect(within(banner).getByText("trace_id: trace-1")).toBeTruthy();
   });
 
   it("requires confirmation to reset the policy", async () => {

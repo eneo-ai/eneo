@@ -195,7 +195,7 @@ describe("SpaceNav", () => {
     expect(shell.openCreateSpace).toHaveBeenCalled();
   });
 
-  it("moves one row per arrow key, however many handlers Astryx stacks", () => {
+  it("moves one row per arrow key", () => {
     renderNav("/spaces/s1/overview");
     fireEvent.click(screen.getByRole("button", { name: "Upphandling, Öppna meny" }));
     const [yours, current, other] = screen.getAllByRole("menuitem");
@@ -206,18 +206,27 @@ describe("SpaceNav", () => {
     expect(document.activeElement).toBe(other);
   });
 
-  it("leaves every other key to the page: Tab to the focus trap, ⌘K to the palette", () => {
+  it("leaves Tab to the focus trap and ⌘K to the palette while the switcher is open", () => {
     renderNav("/spaces/s1/overview");
     fireEvent.click(screen.getByRole("button", { name: "Upphandling, Öppna meny" }));
-    const seen: string[] = [];
-    const listen = (event: Event) => void seen.push((event as globalThis.KeyboardEvent).key);
+    const seen: { key: string; taken: boolean }[] = [];
+    const listen = (event: Event) =>
+      void seen.push({
+        key: (event as globalThis.KeyboardEvent).key,
+        taken: event.defaultPrevented
+      });
     document.addEventListener("keydown", listen);
     const row = screen.getByRole("menuitem", { name: "Socialtjänst" });
-    for (const key of ["Tab", "k", "ArrowDown", "ArrowUp", "Home", "End"]) {
+    for (const key of ["Tab", "k", "ArrowDown"]) {
       fireEvent.keyDown(row, { key, metaKey: key === "k" });
     }
     document.removeEventListener("keydown", listen);
-    expect(seen).toEqual(["Tab", "k"]);
+    // The menu takes its own list keys and nothing else.
+    expect(seen).toEqual([
+      { key: "Tab", taken: false },
+      { key: "k", taken: false },
+      { key: "ArrowDown", taken: true }
+    ]);
   });
 
   it("leaves out the spaces' scroll area when it has no rows: an empty Tab stop", () => {

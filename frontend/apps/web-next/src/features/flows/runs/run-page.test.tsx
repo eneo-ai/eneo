@@ -1867,6 +1867,72 @@ describe("FlowRunPage", () => {
     expect(calls(STATUS)).toHaveLength(reads);
   });
 
+  it("refreshes steps and open evidence only when retention changes a finished run's files", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    function answerFiles(ids: string[]) {
+      answerRun(makeRunSummary({ input_files_revision: ids.join("-") || "empty" }));
+      state.routes[STEPS] = () => ({
+        body: [
+          makeRunStep(1, {
+            runtime_input_file_ids: ids,
+            runtime_input_files: ids.map((file_id) => ({
+              file_id,
+              name: file_id + ".pdf",
+              mimetype: "application/pdf"
+            })),
+            runtime_input_file_removal_status:
+              ids.length === 2 ? "none" : ids.length ? "partial" : "complete",
+            runtime_input_files_removed_at: ids.length === 2 ? null : "2026-12-07T08:30:00Z"
+          }),
+          makeRunStep(2)
+        ]
+      });
+    }
+    answerFiles(["first", "second"]);
+    answerEvidence();
+    renderRun();
+    await screen.findByText("first.pdf");
+    fireEvent.click(
+      await screen.findByRole("button", { name: messages.flow_run_extras_trace_show })
+    );
+    await screen.findByRole("button", { name: messages.flow_run_extras_debug_copy });
+
+    answerFiles(["second"]);
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await screen.findByText(/^Gallringen av filerna började/);
+    expect(screen.queryByText("first.pdf")).toBeNull();
+    expect(screen.getByText("second.pdf")).toBeTruthy();
+    expect(calls(EVIDENCE)).toHaveLength(2);
+
+    answerFiles([]);
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await screen.findByText(/^Alla filer har tagits bort/);
+    expect(screen.queryByText("second.pdf")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(calls(STEPS)).toHaveLength(3);
+    expect(calls(EVIDENCE)).toHaveLength(3);
+    expect(calls(DETAIL)).toHaveLength(1);
+  });
+
+  it("refreshes a waiting run's files without restarting the review", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const waiting = makeRunSummary({
+      status: "awaiting_review",
+      finished_at: null,
+      input_files_revision: "before"
+    });
+    answerRun(waiting);
+    state.routes[REVIEW] = () => ({ body: makeCheckpoint() });
+    renderRun(["flows_view", "flows_manage"]);
+    await screen.findByRole("region", { name: "Granska steg 2: Skriv svar" });
+    state.routes[STATUS] = () => ({ body: { ...waiting, input_files_revision: "after" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    expect(calls(STEPS)).toHaveLength(2);
+    expect(calls(REVIEW)).toHaveLength(1);
+    expect(calls(DETAIL)).toHaveLength(1);
+    expect(calls(EVIDENCE)).toHaveLength(0);
+  });
+
   it("reads the trace once more when the run it was read from ends, and keeps it from then on", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const running = makeRunSummary({ status: "running", finished_at: null, revision: 2 });

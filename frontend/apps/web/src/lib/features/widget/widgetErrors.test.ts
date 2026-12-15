@@ -56,6 +56,12 @@ describe("widget errors", () => {
       "widget_error_budget"
     );
     expect(describeWidgetError(error(404, "widget_not_active"))).toBe("widget_error_unavailable");
+    expect(describeWidgetError(error(503, "rate_limit_unavailable"))).toBe(
+      "widget_error_unavailable"
+    );
+    expect(describeWidgetError(error(400, "no_available_specialists"))).toBe(
+      "widget_error_specialists_unavailable"
+    );
     expect(describeWidgetError(error(503, "answer_unavailable"))).toBe("widget_error_unavailable");
     expect(describeWidgetError(error(400, "challenge_expired"))).toBe("widget_error_verification");
     // Retrying the same conversation can never succeed; the visitor must start a new one.

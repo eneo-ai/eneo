@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -233,6 +233,37 @@ class TestExportJsonl:
         ]
         for field in expected_fields:
             assert field in parsed
+
+    @pytest.mark.asyncio
+    async def test_export_jsonl_writes_compact_unescaped_text(
+        self, export_service, mock_repository
+    ):
+        """A row as the database returns it keeps the text the exports have held.
+
+        Native datetime and UUID values, nested lists and non-ASCII letters, in
+        the buffered export and the streamed one.
+        """
+        row = {
+            "timestamp": datetime(2024, 1, 15, 10, 30, 0, tzinfo=timezone.utc),
+            "actor_id": UUID("11111111-1111-1111-1111-111111111111"),
+            "description": "Skapade assistenten Räksmörgås",
+            "metadata": {"changes": [["name", "old", "new"], [1, 2.5, None, True]]},
+        }
+        mock_repository.stream_logs_raw = make_stream_mock([row])
+
+        result = await export_service.export_jsonl(tenant_id=uuid4())
+        chunks = [
+            chunk
+            async for chunk in export_service.export_jsonl_stream(tenant_id=uuid4())
+        ]
+
+        assert result == (
+            '{"timestamp":"2024-01-15T10:30:00+00:00",'
+            '"actor_id":"11111111-1111-1111-1111-111111111111",'
+            '"description":"Skapade assistenten Räksmörgås",'
+            '"metadata":{"changes":[["name","old","new"],[1,2.5,null,true]]}}\n'
+        )
+        assert b"".join(chunks) == result.encode("utf-8")
 
     @pytest.mark.asyncio
     async def test_export_jsonl_empty_result(self, export_service, mock_repository):

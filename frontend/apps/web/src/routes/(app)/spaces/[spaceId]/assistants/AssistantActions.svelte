@@ -3,11 +3,11 @@
   import { IconEdit } from "@eneo/icons/edit";
   import { IconTrash } from "@eneo/icons/trash";
   import { IconEllipsis } from "@eneo/icons/ellipsis";
-  import { IconMove } from "@eneo/icons/move";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { specialistNotices } from "$lib/features/assistants/specialists/specialistNotices";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
-  import MoveToSpaceDialog from "$lib/features/spaces/components/MoveToSpaceDialog.svelte";
   import { getEneo } from "$lib/core/Eneo";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
   import { writable } from "svelte/store";
@@ -31,13 +31,8 @@
     refreshCurrentSpace("applications");
   }
 
-  async function moveAssistant(targetSpace: { id: string }) {
-    await eneo.assistants.transfer({ assistant, targetSpace });
-    refreshCurrentSpace();
-  }
-
   let showDeleteDialog = false;
-  let showMoveDialog = false;
+  $: deleteNotices = showDeleteDialog ? specialistNotices(assistant, "delete", $currentSpace) : [];
   const showPublishDialog = writable(false);
 
   let showActions = (["edit", "publish", "delete"] as const).some((permission) =>
@@ -94,14 +89,8 @@
         </DropdownMenu.Item>
       {/if}
       {#if assistant.permissions?.includes("delete")}
-        <DropdownMenu.Item
-          onSelect={() => {
-            showMoveDialog = true;
-          }}
-        >
-          <IconMove size="sm" />
-          {m.move()}
-        </DropdownMenu.Item>
+        <!-- Moving an assistant to another space is not offered until the move is
+             reworked; MoveToSpaceDialog and the transfer endpoint remain. -->
         <DropdownMenu.Item
           variant="destructive"
           onSelect={() => {
@@ -118,20 +107,20 @@
 <ConfirmDialog
   bind:open={showDeleteDialog}
   title={m.delete_assistant()}
-  description={m.confirm_delete_assistant({ name: assistant.name })}
   confirmLabel={m.delete()}
   pendingLabel={m.deleting()}
   errorContext={m.could_not_delete_assistant()}
   onConfirm={deleteAssistant}
-/>
-
-<MoveToSpaceDialog
-  bind:open={showMoveDialog}
-  title={m.move_assistant()}
-  submitLabel={m.move_assistant()}
-  hint={m.move_assistant_knowledge_hint()}
-  onMove={moveAssistant}
-/>
+>
+  <AlertDialog.Description class="wrap-anywhere">
+    {m.confirm_delete_assistant({ name: assistant.name })}
+    {#each deleteNotices as notice (notice)}
+      <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
+        >{notice}</span
+      >
+    {/each}
+  </AlertDialog.Description>
+</ConfirmDialog>
 
 <PublishingDialog
   resource={assistant}

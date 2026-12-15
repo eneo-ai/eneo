@@ -6,13 +6,28 @@ Explicit persisted capability evidence is the request-shape authority.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
-from typing import Literal
+from collections.abc import Mapping, Sequence
+from typing import Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
 
 logger = logging.getLogger(__name__)
+
+ReasoningEffortLevel = Literal[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max"
+]
+
+# Least to most effort: the order a model's levels are stored and listed in.
+REASONING_EFFORT_LEVELS: tuple[ReasoningEffortLevel, ...] = (
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
 
 
 class ModelKwargCapability(BaseModel):
@@ -24,6 +39,8 @@ class ModelKwargCapability(BaseModel):
     maximum: FiniteFloat | None = None
     step: FiniteFloat | None = None
     options: list[str] | None = None
+    # Set by an administrator instead of discovered: a refreshed snapshot keeps it.
+    manual: bool = False
     # The route's metadata could not tell which values it accepts (LiteLLM
     # forwards the parameter but does not know the model). Not offered, so a
     # request sends what it sends for an unsupported setting, but recorded
@@ -203,12 +220,37 @@ def request_may_think(*, reasoning_effort: object, route_reasons: bool) -> bool:
     return route_reasons
 
 
+def order_reasoning_effort_levels(options: Sequence[str]) -> list[str]:
+    """Order levels from least to most effort, each once.
+
+    A level this module has no name for comes after the named ones, in the
+    order it was given: there is nothing to rank it by.
+    """
+    given = list(dict.fromkeys(options))
+    named = [level for level in REASONING_EFFORT_LEVELS if level in given]
+    return named + [level for level in given if level not in named]
+
+
 def reasoning_effort_options_from_model_info(
     model_info: Mapping[str, object],
 ) -> list[str]:
     """Project LiteLLM reasoning levels, using its standard levels as fallback."""
     if model_info.get("supports_reasoning") is not True:
         return []
+
+    # The registry's own list of a model's levels says more than the flags,
+    # which cannot leave out `medium` or `high`. It is taken as written, so a
+    # level LiteLLM adds reaches the model without a change here. An empty
+    # list is left to the flags: it does not say why no level is listed.
+    listed = model_info.get("reasoning_effort_levels")
+    if isinstance(listed, list):
+        levels = [
+            level
+            for level in cast("list[object]", listed)
+            if isinstance(level, str) and level
+        ]
+        if levels:
+            return order_reasoning_effort_levels(levels)
 
     options: list[str] = []
     if model_info.get("supports_none_reasoning_effort") is True:
@@ -318,6 +360,44 @@ def snapshot_supported_model_kwargs(
     return snapshot
 
 
+def manual_reasoning_effort_options(
+    model_kwargs_capabilities: object | None,
+) -> list[str] | None:
+    """The levels an administrator set by hand; None when they are discovered."""
+    snapshot = coerce_model_kwargs_capabilities(
+        model_kwargs_capabilities,
+        completion_model_id=None,
+        tenant_id=None,
+    )
+    if snapshot is None or not snapshot.reasoning_effort.manual:
+        return None
+    return list(snapshot.reasoning_effort.options or [])
+
+
+def with_manual_reasoning_effort_options(
+    snapshot: SupportedModelKwargs,
+    options: Sequence[str],
+) -> SupportedModelKwargs:
+    """Replace a snapshot's discovered reasoning levels with an administrator's.
+
+    An empty list is a choice too: the model reasons but takes no level, so no
+    level is offered and none is sent.
+    """
+    ordered: list[str] = [
+        level for level in REASONING_EFFORT_LEVELS if level in options
+    ]
+    return snapshot.model_copy(
+        update={
+            "reasoning_effort": ModelKwargCapability(
+                supported=bool(ordered),
+                control="select" if ordered else None,
+                options=ordered,
+                manual=True,
+            )
+        }
+    )
+
+
 def _apply_model_capability_flags(
     supported_model_kwargs: SupportedModelKwargs,
     *,
@@ -388,6 +468,32 @@ def coerce_model_kwargs_capabilities(
 
     return SupportedModelKwargs.model_validate(
         persisted.model_dump(exclude={"evidence"})
+    )
+
+
+def with_reasoning_levels_from(
+    stored: object | None,
+    refreshed: dict[str, object] | None,
+) -> dict[str, object] | None:
+    """A stored snapshot with only its reasoning levels taken from a refreshed one.
+
+    The other controls stay as stored, and so does their evidence: they may be
+    ranges an administrator sent, which discovery cannot give back. Without a
+    usable stored snapshot the refreshed one stands.
+    """
+    try:
+        persisted = _PersistedSupportedModelKwargs.model_validate(stored)
+    except ValidationError:
+        persisted = _legacy_discovered_snapshot(stored)
+    if persisted is None:
+        return refreshed
+    levels = (
+        _PersistedSupportedModelKwargs.model_validate(refreshed).reasoning_effort
+        if refreshed is not None
+        else ModelKwargCapability()
+    )
+    return persisted.model_copy(update={"reasoning_effort": levels}).model_dump(
+        by_alias=True
     )
 
 

@@ -1,4 +1,4 @@
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import { Button } from "@astryxdesign/core/Button";
 import { Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";

@@ -750,10 +750,10 @@ class Container(containers.DeclarativeContainer):
 
     # MCP assemblers
     mcp_server_assembler = providers.Factory(
-        MCPServerAssembler, encryption_service=encryption_service
+        MCPServerAssembler, encryption_service=encryption_service, user=user
     )
     mcp_server_settings_assembler = providers.Factory(
-        MCPServerSettingsAssembler, encryption_service=encryption_service
+        MCPServerSettingsAssembler, encryption_service=encryption_service, user=user
     )
     mcp_server_tool_assembler = providers.Factory(MCPServerToolAssembler)
 
@@ -1526,7 +1526,12 @@ class Container(containers.DeclarativeContainer):
         object_content=object_content_service,
     )
     prompt_service = providers.Factory(
-        PromptService, user=user, repo=prompt_repo, factory=prompt_factory
+        PromptService,
+        user=user,
+        repo=prompt_repo,
+        factory=prompt_factory,
+        space_repo=space_repo,
+        actor_manager=actor_manager,
     )
     prompt_library_service = providers.Factory(
         PromptLibraryService,
@@ -1550,18 +1555,6 @@ class Container(containers.DeclarativeContainer):
         upload_admission=upload_admission,
         audit_service=audit_service,
     )
-    widget_service = providers.Factory(
-        WidgetService,
-        user=user,
-        repo=widget_repo,
-        template_repo=widget_template_repo,
-        space_service=space_service,
-        actor_manager=actor_manager,
-        tenant_service=tenant_service,
-        icon_repo=icon_repo,
-        space_repo=space_repo,
-        token_service=widget_visitor_token_service,
-    )
     widget_template_service = providers.Factory(
         WidgetTemplateService,
         user=user,
@@ -1584,6 +1577,8 @@ class Container(containers.DeclarativeContainer):
     session_service = providers.Factory(
         SessionService,
         user=user,
+        space_repo=space_repo,
+        actor_manager=actor_manager,
         question_repo=question_repo,
         session_repo=session_repo,
         file_service=file_service,
@@ -1629,6 +1624,29 @@ class Container(containers.DeclarativeContainer):
         mcp_server_settings_service=mcp_server_settings_service,
         skill_service=skill_service,
     )
+    user_service = providers.Factory(
+        UserService,
+        user_repo=user_repo,
+        auth_service=auth_service,
+        api_key_auth_resolver=api_key_auth_resolver,
+        api_key_v2_repo=api_key_v2_repo,
+        audit_service=audit_service,
+        settings_repo=settings_repo,
+        tenant_repo=tenant_repo,
+        info_blob_repo=info_blob_repo,
+        api_key_rate_limiter=api_key_rate_limiter,
+        feature_flag_service=feature_flag_service,
+        session=session,
+        browser_session_service=browser_session_service,
+        identity_binding_repo=identity_binding_repo,
+    )
+    widget_authentication_service = providers.Factory(
+        WidgetAuthenticationService,
+        widget_repo=widget_repo,
+        tenant_repo=tenant_repo,
+        user_service=user_service,
+        visitor_tokens=widget_visitor_token_service,
+    )
     assistant_service = providers.Factory(
         AssistantService,
         user=user,
@@ -1642,6 +1660,7 @@ class Container(containers.DeclarativeContainer):
         prompt_service=prompt_service,
         file_service=file_service,
         assistant_template_service=assistant_template_service,
+        widget_authentication=widget_authentication_service,
         session_service=session_service,
         actor_manager=actor_manager,
         integration_knowledge_repo=integration_knowledge_repo,
@@ -1656,8 +1675,23 @@ class Container(containers.DeclarativeContainer):
         skill_service=skill_service,
         rerank_service=rerank_service,
     )
+    widget_service = providers.Factory(
+        WidgetService,
+        assistant_service=assistant_service,
+        rerank_service=rerank_service,
+        user=user,
+        repo=widget_repo,
+        template_repo=widget_template_repo,
+        space_service=space_service,
+        actor_manager=actor_manager,
+        tenant_service=tenant_service,
+        icon_repo=icon_repo,
+        space_repo=space_repo,
+        token_service=widget_visitor_token_service,
+    )
     widget_ask_service = providers.Factory(
         WidgetAskService,
+        widget_repo=widget_repo,
         user=user,
         assistant_service=assistant_service,
         session_service=session_service,
@@ -1874,29 +1908,6 @@ class Container(containers.DeclarativeContainer):
     )
     user_group_service = providers.Factory(
         UserGroupsService, user=user, repo=user_groups_repo
-    )
-    user_service = providers.Factory(
-        UserService,
-        user_repo=user_repo,
-        auth_service=auth_service,
-        api_key_auth_resolver=api_key_auth_resolver,
-        api_key_v2_repo=api_key_v2_repo,
-        audit_service=audit_service,
-        settings_repo=settings_repo,
-        tenant_repo=tenant_repo,
-        info_blob_repo=info_blob_repo,
-        api_key_rate_limiter=api_key_rate_limiter,
-        feature_flag_service=feature_flag_service,
-        session=session,
-        browser_session_service=browser_session_service,
-        identity_binding_repo=identity_binding_repo,
-    )
-    widget_authentication_service = providers.Factory(
-        WidgetAuthenticationService,
-        widget_repo=widget_repo,
-        tenant_repo=tenant_repo,
-        user_service=user_service,
-        visitor_tokens=widget_visitor_token_service,
     )
     module_auth_broker = providers.Factory(
         ModuleAuthBroker,

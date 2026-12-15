@@ -3,9 +3,12 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from eneo.data_retention.domain.rules import RetentionExceedsSpaceError
 from eneo.flows.domain.flow_run_retention_policy import (
+    FlowRunInputFileRetention,
     FlowRunRetentionPolicy,
     FlowRunRetentionPolicySettings,
+    require_input_files_within_run_time,
     resolve_flow_run_retention_policy,
 )
 
@@ -64,3 +67,54 @@ def test_the_settings_response_names_only_the_flow_scope() -> None:
     scope = FlowRunRetentionPolicySettings.model_json_schema()["properties"]["scope"]
 
     assert scope.get("const", scope.get("enum")) in ("flow", ["flow"])
+
+
+@pytest.mark.parametrize("hours", [0, 61321])
+def test_hours_for_uploaded_files_span_an_hour_to_the_longest_run_time(
+    hours: int,
+) -> None:
+    with pytest.raises(ValidationError):
+        FlowRunInputFileRetention(hours=hours)
+    assert FlowRunInputFileRetention(hours=1).hours == 1
+    assert FlowRunInputFileRetention(hours=61320).hours == 61320
+
+
+@pytest.mark.parametrize(
+    ("space_days", "flow_days", "hours"),
+    [
+        (7, None, 168),
+        (7, 2, 48),
+        (None, 3, 72),
+        (None, None, 61320),
+        (7, 2, None),
+    ],
+)
+def test_uploaded_files_may_stay_as_long_as_the_run(
+    space_days: int | None, flow_days: int | None, hours: int | None
+) -> None:
+    require_input_files_within_run_time(
+        space_days=space_days, flow_days=flow_days, hours=hours
+    )
+
+
+@pytest.mark.parametrize(
+    ("space_days", "flow_days", "hours", "cap_days", "cap_origin"),
+    [
+        (7, None, 169, 7, "space"),
+        (7, 2, 49, 2, "flow"),
+        (7, 30, 169, 7, "space"),
+        (None, 3, 73, 3, "flow"),
+    ],
+)
+def test_uploaded_files_may_not_outlive_the_run(
+    space_days: int | None,
+    flow_days: int | None,
+    hours: int,
+    cap_days: int,
+    cap_origin: str,
+) -> None:
+    with pytest.raises(RetentionExceedsSpaceError) as refused:
+        require_input_files_within_run_time(
+            space_days=space_days, flow_days=flow_days, hours=hours
+        )
+    assert refused.value.context == {"cap_days": cap_days, "cap_origin": cap_origin}

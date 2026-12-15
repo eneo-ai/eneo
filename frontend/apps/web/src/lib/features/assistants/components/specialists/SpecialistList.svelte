@@ -3,6 +3,8 @@
 -->
 
 <script lang="ts">
+  import { specialistAvailability } from "@eneo/eneo-js/assistants/specialist-publication";
+  import { availabilityNotice } from "$lib/features/assistants/specialists/specialistNotices";
   import { tick } from "svelte";
   import { IconAssistant } from "@eneo/icons/assistant";
   import { IconTrash } from "@eneo/icons/trash";
@@ -13,24 +15,37 @@
   import SpecialistEditDialog from "./SpecialistEditDialog.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
 
+  import PublishingDialog from "$lib/features/publishing/components/PublishingDialog.svelte";
+  import type { PublishableResourceEndpoints } from "$lib/features/publishing/Publisher";
+
   type Specialist = NonNullable<Assistant["specialists"]>[number];
   type Props = {
     specialists: NonNullable<Assistant["specialists"]>;
     /** Assistants that can never be specialists here, such as the assistant itself. */
     excludeIds?: string[];
+    supportsTools?: boolean;
+    assistantName?: string;
+    preview?: boolean;
+    publishing?: PublishableResourceEndpoints;
   };
 
-  let { specialists = $bindable([]), excludeIds = [] }: Props = $props();
+  let {
+    specialists = $bindable([]),
+    excludeIds = [],
+    supportsTools = false,
+    assistantName,
+    preview = false,
+    publishing
+  }: Props = $props();
 
   const {
     state: { currentSpace }
   } = getSpacesManager();
 
   const availableSpecialists: Specialist[] = $derived.by(() => {
+    const excluded = new Set([...excludeIds, ...specialists.map(({ id }) => id)]);
     return $currentSpace.applications.assistants
-      .filter(
-        ({ id }) => !excludeIds.includes(id) && !specialists.some(({ id: _id }) => id === _id)
-      )
+      .filter(({ id }) => !excluded.has(id))
       .map(({ name, id, description }) => {
         return {
           id,
@@ -39,6 +54,30 @@
           user_description: null
         };
       });
+  });
+
+  const draftsById = $derived(
+    new Map(
+      $currentSpace.applications.assistants
+        .filter((item) => !$currentSpace.personal && item.published === false)
+        .map((item) => [item.id, item])
+    )
+  );
+
+  const notice = $derived.by(() => {
+    const ids = specialists.map(({ id }) => id);
+    const count = ids.filter((id) => draftsById.has(id)).length;
+    if (supportsTools && count > 0 && count === ids.length && !preview) {
+      return m.specialists_all_drafts_warning();
+    }
+    if (assistantName && supportsTools) {
+      return availabilityNotice(
+        specialistAvailability(ids, $currentSpace, supportsTools),
+        assistantName,
+        preview
+      );
+    }
+    return count ? m.specialists_drafts_notice({ count, total: ids.length }) : undefined;
   });
 
   function updateSpecialist(updated: Specialist) {
@@ -64,13 +103,30 @@
   }
 </script>
 
+{#if notice}
+  <p role="status" class="text-warning-stronger mb-2 text-sm wrap-anywhere">{notice}</p>
+{/if}
+
 <ul bind:this={list} class="flex flex-col" aria-label={m.specialists()}>
   {#each specialists as specialist, index (specialist.id)}
+    {@const draft = draftsById.get(specialist.id)}
     <li class="item">
       <IconAssistant></IconAssistant>
       <span class="truncate px-2">
         {specialist.handle}
       </span>
+      {#if draft}
+        <span class="text-muted text-sm">{m.draft()}</span>
+        {#if publishing && draft.permissions?.includes("publish")}
+          <PublishingDialog
+            resource={draft}
+            endpoints={publishing}
+            resourceKind="assistant"
+            includeTrigger
+            awaitUpdate
+          />
+        {/if}
+      {/if}
       <div class="flex-grow"></div>
       <SpecialistEditDialog {specialist} {updateSpecialist}></SpecialistEditDialog>
       <Button
@@ -86,7 +142,8 @@
 
 <div class="h-2"></div>
 
-<SpecialistAddDialog {addSpecialist} {availableSpecialists}></SpecialistAddDialog>
+<SpecialistAddDialog {addSpecialist} {availableSpecialists} isDraft={(id) => draftsById.has(id)}
+></SpecialistAddDialog>
 
 <style lang="postcss">
   @reference "@eneo/ui/styles";

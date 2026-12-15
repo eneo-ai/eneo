@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { useTranslations } from "use-intl";
 import { ConfirmDialog } from "@/components/composites/confirm-dialog";
 import { QueryStateBoundary } from "@/components/composites/query-state";
@@ -33,6 +33,7 @@ function IntegrationCard({
   const t = useTranslations();
   const tenantAppMissing = integration.tenant_app_configured === false;
   const connectionId = integration.id;
+  const reasonId = useId();
 
   const disconnect = useMutation({
     mutationFn: (id: string) =>
@@ -59,11 +60,14 @@ function IntegrationCard({
         </div>
         <p className="text-muted-foreground text-sm">{integration.description}</p>
         {tenantAppMissing && (
-          <p className="text-warning text-sm">{t("contact_admin_to_configure")}</p>
+          <p id={reasonId} className="text-warning text-sm">
+            {t("contact_admin_to_configure")}
+          </p>
         )}
       </div>
       {tenantAppMissing ? (
-        <Button label={t("not_available")} isDisabled />
+        // A disabled Button keeps its Tab stop: it says why through the text beside it.
+        <Button label={t("not_available")} isDisabled aria-describedby={reasonId} />
       ) : integration.connected && connectionId ? (
         <ConfirmDialog
           trigger={<Button label={t("disconnect")} />}

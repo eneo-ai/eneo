@@ -47,6 +47,29 @@ describe("chart specification", () => {
   });
 });
 describe("chart image", () => {
+  test("a wrapped document legend stays above the plot and its value labels", () => {
+    const spec = chartSpecSchema.parse({
+      type: "bar",
+      title: "Resultat",
+      labels: ["A", "B"],
+      series: Array.from({ length: 8 }, (_, i) => ({
+        name: "Antal inkomna ärenden under kvartal för verksamhetsområde " + i,
+        values: [i + 1, 8 - i],
+      })),
+    });
+    const svg = renderSvg(spec, { width: 1200, height: 675, locale: "sv-SE", textScale: 2 });
+    const legendBottom = [
+      ...svg.matchAll(
+        /<text [^>]* y="([\d.]+)" transform="translate\([\d.]+ ([\d.]+)\)"[^>]*>Antal inkomna/g,
+      ),
+    ].map(([, middle, top]) => Number(top) + 2 * Number(middle));
+    const grid = [...svg.matchAll(/<path d="M[\d.]+ ([\d.]+)L[^>]+stroke="#e6e5e1"/g)].map(
+      ([, y]) => Number(y),
+    );
+    expect(legendBottom).toHaveLength(8);
+    expect(grid.length).toBeGreaterThan(1);
+    expect(Math.max(...legendBottom) + 22).toBeLessThan(Math.min(...grid));
+  });
   test("escapes user text, names every series and keeps the palette order", () => {
     const svg = renderSvg(bars, { width: 1200, height: 675, locale: "sv-SE" });
     expect(svg).toContain("&lt;b&gt;&quot;2025&quot;&lt;/b&gt;");
@@ -301,13 +324,16 @@ describe("interactive charts", () => {
     expect(app.ui).toEqual({ prefersBorder: true });
     expect(app.html).not.toMatch(/<(?:script|link)\b[^>]*(?:src|href)=["']https?:\/\//i);
   });
+  test("an image's text grows with the scale a document asks for", () => {
+    expect(imageStyle(1200, "sv-SE").textSize).toBe(11);
+    expect(imageStyle(1200, "sv-SE", 2).textSize).toBe(22);
+  });
   test("maps nulls, stacks and scatter coordinates to ECharts without accepting raw options", () => {
     const style = { ...imageStyle(1200, "en-GB"), textSize: 12 };
-    const option = chartOptions(
-      { ...bars, stacked: true },
-      style,
-      { selected: { Män: false }, zoom: { start: 10, end: 70 } },
-    );
+    const option = chartOptions({ ...bars, stacked: true }, style, {
+      selected: { Män: false },
+      zoom: { start: 10, end: 70 },
+    });
     expect(option).toMatchObject({
       color: [...PALETTE.light],
       tooltip: { renderMode: "richText" },

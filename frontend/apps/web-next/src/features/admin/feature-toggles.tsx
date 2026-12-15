@@ -16,11 +16,13 @@ import {
 import { useTranslations } from "use-intl";
 import { useId, useState, type ReactNode } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
+import { CARD_HEADING_TINT } from "@/components/composites/settings-rows";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { sessionKeys } from "@/lib/api/session";
 import { TaskWorkersStatus, taskWorkersQuery, workersAnnouncement } from "./task-workers-status";
+import { cn } from "@/lib/utils";
 import { useSettingSwitch } from "./use-setting-switch";
 
 type ToggleKey = "templates" | "audit-logging" | "provisioning" | "whats-new" | "flows";
@@ -228,7 +230,7 @@ export function FeatureToggles() {
       aria-labelledby={headingId}
       className="bg-ax-card border-ax-border rounded-ax-container border"
     >
-      <div className="border-ax-border border-b px-5 py-4">
+      <div className={cn("border-ax-border border-b px-5 py-4", CARD_HEADING_TINT)}>
         <Heading level={2} id={headingId} className="text-base">
           {t("features")}
         </Heading>

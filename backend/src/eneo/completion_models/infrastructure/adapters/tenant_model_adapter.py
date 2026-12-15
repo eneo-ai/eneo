@@ -35,6 +35,7 @@ from opentelemetry.trace import Status, StatusCode
 from typing_extensions import override
 
 from eneo.ai_models.completion_models.completion_model import (
+    UNKNOWN_FINISH_REASON,
     Completion,
     GeneratedFile,
     McpToolReference,
@@ -159,6 +160,10 @@ from eneo.tokens.token_utils import (
     count_tokens,
     measure_provider_input_reserve,
     measure_provider_input_tokens,
+)
+from eneo.widgets.application.widget_question_tokens import (
+    current_widget_question_tokens,
+    finish_widget_model_call,
 )
 
 logger = get_logger(__name__)
@@ -614,6 +619,7 @@ async def _acompletion_call(**kwargs: Any) -> Any:
     )
 
     budget = current_execution_budget()
+    input_bytes = 0
     if budget is not None:
         budget.check_active()
         await authorize_current_execution()
@@ -621,9 +627,36 @@ async def _acompletion_call(**kwargs: Any) -> Any:
             {"messages": kwargs.get("messages"), "tools": kwargs.get("tools")},
             ensure_ascii=False,
         )
-        budget.reserve_model_request(len(payload.encode("utf-8")))
+        input_bytes = len(payload.encode("utf-8"))
     kwargs.setdefault("timeout", get_settings().completion_request_timeout_seconds)
-    return await litellm_transport.acompletion(**kwargs)
+    question = current_widget_question_tokens()
+    # A standalone assistant and a widget activated before packages keep their
+    # existing provider settings. Only an orchestrated widget turn has both scopes.
+    if question is None or budget is None:
+        if budget is not None:
+            budget.reserve_model_request(input_bytes)
+        return await litellm_transport.acompletion(**kwargs)
+
+    prompt = measure_provider_input_tokens(
+        kwargs["messages"], kwargs.get("tools") or [], kwargs["model"]
+    ).tokens
+    output_param = (
+        "max_completion_tokens"
+        if kwargs.get("max_completion_tokens") is not None
+        else "max_tokens"
+    )
+    maximum = kwargs.get(output_param) or 4096
+    call = question.admit(prompt, maximum, budget=budget, input_bytes=input_bytes)
+    kwargs[output_param] = call.output_tokens
+    # Each retry must pass admission. The selected output limit must reach the provider.
+    kwargs["num_retries"] = 0
+    kwargs["allowed_openai_params"] = [
+        *(kwargs.get("allowed_openai_params") or []),
+        output_param,
+    ]
+    response = await litellm_transport.acompletion(**kwargs)
+    call.response = response
+    return response
 
 
 async def _settled_provider_stream(
@@ -2608,6 +2641,9 @@ class TenantModelAdapter(CompletionModelAdapter):
             request_output_tokens, request_output_was_estimated = (
                 self._resolve_request_output_tokens(response=response)
             )
+            finish_widget_model_call(
+                response, request_input_tokens, request_output_tokens
+            )
             cumulative_output_tokens += request_output_tokens
             used_output_estimate = used_output_estimate or request_output_was_estimated
             context_output_token_estimate = (
@@ -2701,6 +2737,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                     )
                     request_output_tokens, request_output_was_estimated = (
                         self._resolve_request_output_tokens(response=response)
+                    )
+                    finish_widget_model_call(
+                        response, request_input_tokens, request_output_tokens
                     )
                     cumulative_output_tokens += request_output_tokens
                     used_output_estimate = (
@@ -3428,7 +3467,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     self.assistant_content: list[str] = []
                     self.raw_text_bytes: int | None = None
                     self.raw_text_hasher = hashlib.sha256()
-                    self.finish_reason: str | None = None
+                    self.finish_reason: str = UNKNOWN_FINISH_REASON
                     self.usage: TokenUsage | None = None
                     self.drained_a_stream: bool = False
                     self.cumulative_input_tokens = 0
@@ -3451,6 +3490,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         response_type=None if stop else ResponseType.TOKEN_USAGE,
                         text="",
                         stop=stop,
+                        finish_reason=self.finish_reason if stop else None,
                         usage=usage,
                         input_token_estimate=(
                             self.cumulative_input_tokens
@@ -3489,13 +3529,17 @@ class TenantModelAdapter(CompletionModelAdapter):
                 thinking_stripped = False
                 pending_emitted: set[int] = set()
                 argument_deltas = _ArgumentDeltas()
-                stream_usage: TokenUsage | None = None
+                request_usage: TokenUsage | None = None
+                request_prompt_tokens = 0
+                provider_reported_prompt_tokens = False
+                request_completion_tokens = 0
+                provider_reported_completion_tokens = False
                 res.has_tool_calls = False
                 res.tool_calls_acc = {}
                 res.assistant_content = []
                 res.raw_text_bytes = None
                 res.raw_text_hasher = hashlib.sha256()
-                res.finish_reason = None
+                res.finish_reason = UNKNOWN_FINISH_REASON
                 res.reasoning_content = []
                 res.answer_rounds.start_round()
                 res.reasoning_rounds.start_round()
@@ -3511,9 +3555,24 @@ class TenantModelAdapter(CompletionModelAdapter):
                     # Capture usage from final chunk (when stream_options include_usage is set)
                     chunk_usage_obj = getattr(chunk, "usage", None)
                     if chunk_usage_obj:
-                        # LiteLLM usage chunks are cumulative snapshots. Retain
-                        # the latest snapshot, then fold once when the stream ends.
-                        stream_usage = self._extract_usage(chunk)
+                        chunk_usage = self._extract_usage(chunk)
+                        if chunk_usage:
+                            # Provider usage chunks are snapshots of this round. Some
+                            # omit unchanged fields, including reasoning on the last chunk.
+                            if request_usage is None:
+                                request_usage = chunk_usage
+                            else:
+                                request_usage = request_usage.model_copy(
+                                    update=chunk_usage.model_dump(exclude_none=True)
+                                )
+                            if chunk_usage.prompt_tokens is not None:
+                                request_prompt_tokens = chunk_usage.prompt_tokens
+                                provider_reported_prompt_tokens = True
+                            if chunk_usage.completion_tokens is not None:
+                                request_completion_tokens = (
+                                    chunk_usage.completion_tokens
+                                )
+                                provider_reported_completion_tokens = True
 
                     if not chunk.choices:
                         continue
@@ -3660,27 +3719,14 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 yield Completion(text=res.answer_rounds.join(cleaned))
                         buffer = ""
 
-                for idx in sorted(pending_emitted):
-                    acc = res.tool_calls_acc[idx]
-                    piece = argument_deltas.next(
-                        idx, acc["function"]["arguments"], flush=True
-                    )
-                    if piece:
-                        yield Completion(
-                            response_type=ResponseType.TOOL_CALL_DELTA,
-                            tool_call_id=acc["id"],
-                            arguments_delta=piece,
-                        )
-
                 res.usage = (
-                    self._combine_usage(res.usage, stream_usage)
+                    self._combine_usage(res.usage, request_usage)
                     if res.drained_a_stream
-                    else stream_usage
+                    else request_usage
                 )
                 res.drained_a_stream = True
-
-                if stream_usage is not None and stream_usage.prompt_tokens is not None:
-                    res.cumulative_input_tokens += stream_usage.prompt_tokens
+                if provider_reported_prompt_tokens:
+                    res.cumulative_input_tokens += request_prompt_tokens
                     res.context_input_token_estimate = None
                 elif request_messages is not None:
                     measurement = measure_provider_input_tokens(
@@ -3688,15 +3734,13 @@ class TenantModelAdapter(CompletionModelAdapter):
                         provider_tools or [],
                         self.litellm_model,
                     )
+                    request_prompt_tokens = measurement.tokens
                     res.cumulative_input_tokens += measurement.tokens
                     res.used_input_estimate = True
                     res.context_input_token_estimate = measurement.tokens
 
-                if (
-                    stream_usage is not None
-                    and stream_usage.completion_tokens is not None
-                ):
-                    res.cumulative_output_tokens += stream_usage.completion_tokens
+                if provider_reported_completion_tokens:
+                    res.cumulative_output_tokens += request_completion_tokens
                     res.context_output_token_estimate = None
                 else:
                     tool_call_payload = (
@@ -3713,9 +3757,25 @@ class TenantModelAdapter(CompletionModelAdapter):
                         reasoning_content="".join(res.reasoning_content) or None,
                         tool_call_payload=tool_call_payload,
                     )
+                    request_completion_tokens = request_output_tokens
                     res.cumulative_output_tokens += request_output_tokens
                     res.used_output_estimate = True
                     res.context_output_token_estimate = request_output_tokens
+                finish_widget_model_call(
+                    s, request_prompt_tokens, request_completion_tokens
+                )
+                for idx in sorted(pending_emitted):
+                    acc = res.tool_calls_acc[idx]
+                    piece = argument_deltas.next(
+                        idx, acc["function"]["arguments"], flush=True
+                    )
+                    if piece:
+                        yield Completion(
+                            response_type=ResponseType.TOOL_CALL_DELTA,
+                            tool_call_id=acc["id"],
+                            arguments_delta=piece,
+                        )
+
                 if current_execution_budget() is not None:
                     # Keep completed model-round usage before a child blocks in
                     # a tool or approval. Cancellation must not erase that work.
