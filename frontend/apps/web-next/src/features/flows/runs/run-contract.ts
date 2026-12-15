@@ -76,7 +76,10 @@ export function stays(entry: UploadEntry): boolean {
   return entry.state !== "failed" || Boolean(entry.recording && entry.retryable);
 }
 
-/** A pending clip reserves a place but does not count as an accepted file yet. */
+/**
+ * Duration checks can delay retries of picked files but leave recording slots free.
+ * `reserved` counts microphone parts the recorder has yet to hand over.
+ */
 export function uploadCapacity(input: RuntimeInput, entries: readonly UploadEntry[], reserved = 0) {
   let counted = 0;
   let checking = 0;
