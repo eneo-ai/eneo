@@ -1,5 +1,4 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog } from "@astryxdesign/core/Dialog";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { useMediaQuery, useMergedRefs } from "@astryxdesign/core/hooks";
@@ -20,12 +19,10 @@ import {
   type RefObject
 } from "react";
 import { createPortal } from "react-dom";
+import { Dialog } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import { confirmationMatches } from "./confirmation-match";
-// Not shadcn: the focus return every Astryx Dialog in the app shares (menu
-// openers, Safari's unfocused clicks, an opener that is gone).
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 
 /** Astryx AlertDialog's breakpoint for stacking its actions. */
 const SMALL_SCREEN_QUERY = "(max-width: 640px)";
@@ -44,6 +41,8 @@ type ConfirmSurfaceProps = {
   onConfirm: () => void;
   dialogId: string;
   triggerRef: RefObject<HTMLElement | null>;
+  /** Warnings that belong to the description: read out with it. */
+  notices?: readonly string[];
   children?: ReactNode;
 };
 
@@ -74,6 +73,7 @@ function ConfirmSurface({
   onConfirm,
   dialogId,
   triggerRef,
+  notices = [],
   children
 }: ConfirmSurfaceProps) {
   const t = useTranslations();
@@ -82,8 +82,6 @@ function ConfirmSurface({
   const isSmallScreen = useMediaQuery(SMALL_SCREEN_QUERY);
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
-  useReturnFocus(open, triggerRef);
-
   if (!mounted) return null;
 
   const cancel = (
@@ -120,6 +118,7 @@ function ConfirmSurface({
     <Dialog
       id={dialogId}
       isOpen={open}
+      triggerRef={triggerRef}
       onOpenChange={(next) => {
         if (!next) onRequestClose();
       }}
@@ -135,12 +134,20 @@ function ConfirmSurface({
         content={
           <LayoutContent>
             <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2 wrap-anywhere">
                 <Heading level={2} id={titleId}>
                   {title}
                 </Heading>
                 <Text type="body" color="secondary" as="p" id={descriptionId}>
                   {description}
+                  {notices.map((notice) => (
+                    <span
+                      key={notice}
+                      className="bg-ax-warning-muted text-ax-text mt-3 block rounded-lg px-3 py-2"
+                    >
+                      {notice}
+                    </span>
+                  ))}
                 </Text>
               </div>
               {children}
@@ -171,8 +178,10 @@ function ConfirmSurface({
  * confirmation a caller opens itself. While `pending`, neither Cancel, Escape
  * nor an outside click closes it, and the confirm button stays enabled (so it
  * keeps focus) but ignores a press. `children` renders under the description
- * (an impact or risk list, a hint). `returnFocusRef` names where focus goes back
- * when nothing focused opened it (a field whose blur asked, after a click elsewhere).
+ * (an impact or risk list, a hint). `notices` are warnings that belong to the
+ * description, so the dialog announces them with it. `returnFocusRef` names where
+ * focus goes back when nothing focused opened it (a field whose blur asked, after
+ * a click elsewhere).
  */
 export function ConfirmDialogControlled({
   open,
@@ -184,6 +193,7 @@ export function ConfirmDialogControlled({
   variant = "destructive",
   pending,
   onConfirm,
+  notices = [],
   children,
   returnFocusRef
 }: {
@@ -196,6 +206,7 @@ export function ConfirmDialogControlled({
   variant?: "default" | "destructive";
   pending?: boolean;
   onConfirm: () => void;
+  notices?: readonly string[];
   children?: ReactNode;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
@@ -216,6 +227,7 @@ export function ConfirmDialogControlled({
       onConfirm={onConfirm}
       dialogId={dialogId}
       triggerRef={returnFocusRef ?? noTrigger}
+      notices={notices}
     >
       {children}
     </ConfirmSurface>

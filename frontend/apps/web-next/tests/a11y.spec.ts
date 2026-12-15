@@ -547,7 +547,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("organization Skills: create, saved detail and catalogue", async ({ page }) => {
       const name = uniqueName(`Organization Skill ${colorScheme}`);
       await page.goto("/spaces/organization/skills");
-      await page.getByRole("link", { name: /^(Skapa skill|Create skill)$/i }).click();
+      await page
+        .getByRole("link", { name: /^(Skapa (din första )?skill|Create (your first )?skill)$/i })
+        .click();
       await expect(page).toHaveURL(/\/spaces\/organization\/skills\/new$/);
       await expect(
         page.getByRole("textbox", { name: /^(Instruktioner|Instructions)$/ })
@@ -1120,6 +1122,13 @@ test.describe("reflow at 320 px (1.4.10)", () => {
       page.getByRole("heading", { level: 2, name: /^(Kunskap|Knowledge)$/ })
     ).toBeVisible();
     await expectNoSidewaysPageScroll(page);
+  });
+
+  test("SharePoint recovery demo", async ({ page }) => {
+    await page.goto("/spaces/personal/knowledge?sharepoint_fixture=recovery");
+    await expect(page.getByRole("region", { name: sv.sharepoint_demo_source_title })).toBeVisible();
+    await expectNoSidewaysPageScroll(page);
+    await expectNoAxeViolations(page);
   });
 
   test("admin users", async ({ page }) => {

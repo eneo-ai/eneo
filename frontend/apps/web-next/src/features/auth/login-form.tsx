@@ -2,10 +2,9 @@ import { Button } from "@astryxdesign/core/Button";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
-import { Banner } from "@astryxdesign/core/Banner";
 import { PasswordInput } from "@/components/astryx/password-input";
 import { TextInput } from "@/components/astryx/text-input";
-import { CorrelationReference } from "./login-diagnostics-alert";
+import { LoginErrorBanner } from "./login-diagnostics-alert";
 import { submitPasswordLogin, type LoginFormState } from "./password-login";
 
 const ERROR_KEYS: Record<NonNullable<LoginFormState["error"]>, string> = {
@@ -46,8 +45,7 @@ export function LoginForm({ next }: { next?: string }) {
     >
       {state.error ? (
         <div id={errorId} ref={errorRef} tabIndex={-1}>
-          <Banner
-            status="error"
+          <LoginErrorBanner
             title={
               blocked
                 ? minutes !== null
@@ -58,10 +56,8 @@ export function LoginForm({ next }: { next?: string }) {
             description={
               attempts != null ? t("login_attempts_remaining", { count: attempts }) : undefined
             }
-            collapsible={false}
-          >
-            {state.traceId ? <CorrelationReference id={state.traceId} /> : null}
-          </Banner>
+            referenceId={state.traceId}
+          />
         </div>
       ) : null}
       {/* Both fields are required, the default and unmarked (decision 40). */}

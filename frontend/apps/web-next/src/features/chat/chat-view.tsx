@@ -62,7 +62,7 @@ import { finishedToolCallIds, newlyFinishedToolCalls } from "./finished-tool-cal
 import { SidePanelProvider, useSidePanel } from "./side-panel/use-side-panel";
 import { GroupChatDeprecationLine } from "@/features/group-chats/deprecation-notice";
 import { appViewSubject, appViewTitle, messageAppViewCalls } from "@/features/mcp-apps/mcp-apps";
-import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
+import { previewKindOf, type PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { useAnswerFeedback } from "./answer-feedback";
 import { disabledCapabilitiesForRequest } from "./chat-capabilities";
 import { matchesUpload } from "./chat-attachment-plan";
@@ -219,6 +219,7 @@ type ChatViewProps = {
   onDebugReadyChange?: (ready: boolean) => void;
   partner: ChatPartner;
   initialSessionId?: string | null;
+  testDraftSpecialists?: boolean;
   initialMessages?: EneoUIMessage[];
   /**
    * Replaces a conversation that was just deleted: the control that deleted it
@@ -239,8 +240,6 @@ type ChatViewProps = {
   modelSelector?: ReactNode;
   /** The personal chat: its Skills share the composer's Verktyg control. */
   withSkills?: boolean;
-  /** Start state for the personal assistant: the assistant selector inside the composer. */
-  partnerToken?: ReactNode;
   activity: ActivityState | null;
   onActivityChange: (next: ActivityState | null) => void;
   /** The row the side panel measures, and whether the conversation is on screen. */
@@ -293,6 +292,7 @@ function ConversationView({
   onDebugReadyChange,
   partner,
   initialSessionId = null,
+  testDraftSpecialists = false,
   initialMessages = [],
   focusComposerIfLost = false,
   onSessionCreated,
@@ -301,7 +301,6 @@ function ConversationView({
   onStartedChange,
   modelSelector,
   withSkills = false,
-  partnerToken,
   activity,
   onActivityChange,
   layout,
@@ -341,7 +340,7 @@ function ConversationView({
   const approvals = useToolApprovalState();
   const [timings] = useState(() => new ActivityTimings());
   useSyncExternalStore(timings.subscribe, timings.getVersion);
-  const toolChoices = useToolChoices(partner);
+  const toolChoices = useToolChoices(partner, testDraftSpecialists);
 
   const [input, setInput] = useChatDraft(
     chatDraftOwner(tenant.id, user.id),
@@ -712,6 +711,15 @@ function ConversationView({
       arrivedFiles.current.add(file.id);
       const call = liveCalls.find((candidate) => candidate.toolCallId === file.toolCallId);
       if (call?.purpose !== "file_creation" || !panel.canPreview(file)) continue;
+      // A call for a Word or PDF file leaves its text as a Markdown document
+      // too. That document is what the panel shows; the file is its download.
+      const text = liveFiles.find(
+        (candidate) =>
+          candidate.id &&
+          candidate.toolCallId === file.toolCallId &&
+          previewKindOf(candidate) === "markdown"
+      );
+      if (text && text.id !== file.id) continue;
       const changed = editedPassage(call.input);
       panel.arrive(file, changed ? { text: changed, locator: null } : null, call.toolCallId);
     }
@@ -830,8 +838,6 @@ function ConversationView({
         : undefined;
     const mcpOptions = mcpConversationOptions({
       servers: toolChoices.mcpServers,
-      hasSpecialists: toolChoices.hasSpecialists,
-      capabilities: toolChoices.capabilities,
       disabledServerIds: toolChoices.disabledMcpServerIds,
       autoAcceptTools: toolChoices.autoAcceptTools,
       supportsToolApproval: partner.type !== "group-chat"
@@ -1308,12 +1314,7 @@ function ConversationView({
                   className="flex w-full flex-col gap-3"
                 >
                   {errorNotice}
-                  <Composer
-                    {...composerProps}
-                    variant="start"
-                    partnerToken={partnerToken}
-                    inputRef={startInputRef}
-                  />
+                  <Composer {...composerProps} variant="start" inputRef={startInputRef} />
                 </div>
               )
             }
@@ -1329,12 +1330,7 @@ function ConversationView({
               className="mx-auto flex w-full max-w-[680px] flex-col gap-3"
             >
               {errorNotice}
-              <Composer
-                {...composerProps}
-                beforeAnswer
-                partnerToken={partnerToken}
-                inputRef={startDockInputRef}
-              />
+              <Composer {...composerProps} beforeAnswer inputRef={startDockInputRef} />
             </div>
           </ComposerDock>
         )}

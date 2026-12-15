@@ -1140,6 +1140,9 @@ async def test_service_preflight_measures_the_outgoing_package(package_case, str
             get_allowed_tool_names=lambda: {"server__lookup"},
             prepare_tools_for_context=AsyncMock(),
             allow_file_references=lambda urls: None,
+            keep_document_text=lambda: None,
+            note_conversation_documents=lambda file_ids: None,
+            note_assistant_attachments=lambda file_ids: None,
             close=AsyncMock(),
         )
         service._mcp_proxy_factory = SimpleNamespace(

@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@a991567569de
+translationSource: guides/upgrade-notes.mdx@3c0857749eed
 ---
 
 import { Callout } from "nextra/components";
@@ -10,6 +10,8 @@ import { Callout } from "nextra/components";
 Den här sidan är till för driftansvariga, administratörer och API-konsumenter som uppgraderar från 2.3 till nästa version. Gå igenom checklistan först och läs sedan tabellen för ditt område: "Inget" i kolumnen Gör kräver inget av dig, och en länkad ändring har ett detaljavsnitt längre ned.
 
 Den allmänna uppdateringsrutinen finns i [Uppgradera och återställ](/guides/deployment#uppgradera-och-återställ). Ändringarna i 2.3.0–2.3.2 finns i deras [versionsanteckningar](https://github.com/eneo-ai/eneo/releases); ändringar fram till 2.2 finns i [Uppgradera till 2.2.0](/guides/upgrade-2-2-0) och [Uppgradera till 1.7.0](/guides/upgrade-1-7-0).
+
+Stoppa applikationen och dess workers före återställning från en version med utkasttester för specialister. En äldre backend kan visa sparade tester som vanliga samtal. Sessionsmigreringen stoppar en nedgradering om utkasttester finns kvar. Återställ den matchande säkerhetskopian från före uppgraderingen, eller kontrollera att databasen saknar utkasttester, innan den äldre backenden startas.
 
 ## Gör detta före uppgraderingen [#before-you-upgrade]
 
@@ -135,6 +137,7 @@ flowchart TB
 | [Ett felformat](#error-envelope) | API-konsumenter, genererade klienter | Läs `code` och `message` |
 | [Ikoner](#icons) | API-konsumenter för ikoner, administratörer med flera organisationer | Driftsätt backend och båda frontends tillsammans |
 | Granskningshändelsen `user_access_token_issued` registrerar varje token som driftansvarig tar ut för en användare med super-API-nyckeln, alltid och innan tokenet lämnas ut | Klienter med en fast lista över granskningshändelser | Godta det nya värdet |
+| Alla vägar under `/api/v1/audit/logs` kräver en åtkomstsession för granskningsloggen. En användares loggar, båda exportsätten samt en exports status, nedladdning och avbrytande svarar nu `401` med `X-Error-Code: AUDIT_SESSION_REQUIRED` utan session, precis som logglistan redan gjorde | API-klienter som läser en användares granskningsloggar eller exporterar granskningsloggen | Skapa först en session med `POST /api/v1/audit/access-session` och skicka med kakan `audit_session_id` i varje anrop. Se [Access model and justification](/docs/audit-logging#access-model-and-justification) |
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar. Inte påslaget än: stegen för utgång, oanvända nycklar och rotationsfrist i nattens underhåll är inte påslagna; det gäller när de har slagits på |
 | Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |

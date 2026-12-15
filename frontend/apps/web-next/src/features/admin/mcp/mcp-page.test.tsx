@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openMenuOnRelease } from "@/test/menus";
+import { openMenuByTouch } from "@/test/menus";
 import { renderInApp } from "@/test/render";
 
 type Tool = {
@@ -246,10 +246,10 @@ describe("McpServersPage", () => {
     expect(screen.getByRole("button", { name: "Fler åtgärder för Kartan" })).toBeTruthy();
   });
 
-  it("opens a server's menu on release; its items link the server or its tools", async () => {
+  it("opens a server's menu under a finger; its items link the server or its tools", async () => {
     renderInApp(<McpServersPage />);
     const more = await screen.findByRole("button", { name: "Fler åtgärder för Diariet" });
-    const menu = await openMenuOnRelease(more);
+    const menu = await openMenuByTouch(more);
     expect(
       within(menu).getByRole("menuitem", { name: "MCP-serververktyg" }).getAttribute("href")
     ).toBe("/admin/mcp-servers/diariet?tab=tools");

@@ -12510,7 +12510,7 @@ export interface paths {
     put?: never;
     /**
      * Ask Widget
-     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search; specialists, image generation, images returned by tools and uploads are not available to visitors. The stream never carries the model, reasoning or tool results; references and tool calls follow the widget's `show_sources` and `show_tool_activity`.
+     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search. An activated specialist package may consult published specialists. One visitor message covers the whole question. Specialist details, references and tool activity follow the widget's `show_specialist_answers`, `show_sources` and `show_tool_activity`. Images, uploads, private handoffs, reasoning and tool results are excluded.
      */
     post: operations["ask_widget_api_v1_widgets__public_id__ask__post"];
     delete?: never;
@@ -14403,6 +14403,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /** AskResponse */
     AskResponse: {
@@ -14437,6 +14439,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * AssistantActivityStats
@@ -14905,6 +14909,11 @@ export interface components {
        */
       completion_model_id?: string | null;
       completion_model_kwargs?: components["schemas"]["ModelKwargs"] | null;
+      /**
+       * Configured Specialist Ids
+       * @description Saved links, including readable drafts, for interactive editors in the space applications list. Null when configuration is not exposed. Use specialist_ids for ordinary chat.
+       */
+      configured_specialist_ids?: string[] | null;
       /** Created At */
       created_at?: string | null;
       /** Description */
@@ -14975,6 +14984,12 @@ export interface components {
     };
     /** AssistantSpecialistPublic */
     AssistantSpecialistPublic: {
+      /**
+       * Available In Chat
+       * @description Available through this link in ordinary chat under its publication policy.
+       * @default false
+       */
+      available_in_chat?: boolean;
       /** Default Description */
       default_description?: string | null;
       /** Handle */
@@ -15192,11 +15207,15 @@ export interface components {
     AssistantType: "assistant" | "default-assistant";
     /** AssistantWidgetStatus */
     AssistantWidgetStatus: {
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
       /**
-       * Serves Active Widget
-       * @description Whether an active web widget publishes this assistant to visitors. Visitors get the assistant as configured, so changes to its MCP servers and capabilities reach them immediately.
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
        */
-      serves_active_widget: boolean;
+      widget_exposure?: components["schemas"]["WidgetExposure"];
     };
     /** AttachmentLimits */
     AttachmentLimits: {
@@ -15813,6 +15832,41 @@ export interface components {
       | "flow_step_tool_arguments_classification_write_down"
       | "flow_step_security_classification_mismatch"
       | "flow_step_output_classification_write_down";
+    /** CollectionDetailsPublic */
+    CollectionDetailsPublic: {
+      /** Created At */
+      created_at?: string | null;
+      embedding_model: components["schemas"]["EmbeddingModelPublic"];
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      metadata: components["schemas"]["CollectionMetadata"];
+      /** Name */
+      name: string;
+      /**
+       * Permissions
+       * @default []
+       */
+      permissions?: components["schemas"]["ResourcePermission"][];
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
+      /**
+       * Space Id
+       * Format: uuid
+       */
+      space_id: string;
+      /** Updated At */
+      updated_at?: string | null;
+      /**
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
+       */
+      widget_exposure?: components["schemas"]["WidgetExposure"];
+    };
     /** CollectionMetadata */
     CollectionMetadata: {
       /** Num Info Blobs */
@@ -16663,6 +16717,12 @@ export interface components {
        * @default false
        */
       stream?: boolean;
+      /**
+       * Test Draft Specialists
+       * @description Start a separate assistant editor conversation including readable drafts.
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       tools?: components["schemas"]["UseTools"] | null;
     };
     /** Counts */
@@ -33784,6 +33844,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * MessageFeedback
@@ -33885,6 +33947,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /** MetadataCount */
     MetadataCount: {
@@ -33983,6 +34047,11 @@ export interface components {
     ModelKwargCapability: {
       /** Control */
       control?: ("slider" | "select") | null;
+      /**
+       * Manual
+       * @default false
+       */
+      manual?: boolean;
       /** Maximum */
       maximum?: number | null;
       /** Minimum */
@@ -38277,6 +38346,8 @@ export interface components {
        * @default null
        */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * SSEReasoning
@@ -38386,6 +38457,22 @@ export interface components {
       session_id: string;
       /** Tool Call Id */
       tool_call_id: string;
+    };
+    /** SSEWidgetSpecialistAnswer */
+    SSEWidgetSpecialistAnswer: {
+      /**
+       * Eneo Event Type
+       * @default widget_specialist_answer
+       * @constant
+       */
+      eneo_event_type?: "widget_specialist_answer";
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /** Widget Specialist Answers */
+      widget_specialist_answers: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * ScheduleState
@@ -38819,6 +38906,11 @@ export interface components {
       messages: components["schemas"]["Message"][];
       /** Name */
       name: string;
+      /**
+       * Test Draft Specialists
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       /** Updated At */
       updated_at?: string | null;
     };
@@ -41090,6 +41182,12 @@ export interface components {
        * @default false
        */
       reasoning?: boolean;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand for a model whose levels cannot be discovered (a self-hosted one, say). Needs `reasoning`. An empty list means the model reasons but takes no level. Left out, the levels are discovered. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       security_classification?: components["schemas"]["ModelId"] | null;
       /**
        * Supports Strict Tool Schema
@@ -41138,6 +41236,12 @@ export interface components {
       output_cost_per_token?: number | string | null;
       /** Reasoning */
       reasoning?: boolean | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand. Needs a model marked as reasoning. An empty list means the model reasons but takes no level; `null` goes back to the discovered levels. Left out, levels set by hand are kept for as long as the model stays marked as reasoning. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       security_classification?: components["schemas"]["ModelId"] | null;
       /** Stability */
       stability?: string | null;
@@ -44248,6 +44352,11 @@ export interface components {
       /** Revision */
       revision: number;
     };
+    /**
+     * WidgetExposure
+     * @enum {string}
+     */
+    WidgetExposure: "none" | "on_publication" | "active" | "unavailable" | "unknown";
     /** WidgetExternalToolPublic */
     WidgetExternalToolPublic: {
       /**
@@ -44578,6 +44687,11 @@ export interface components {
       revision: number;
       /** Show Sources */
       show_sources: boolean;
+      /**
+       * Show Specialist Answers
+       * @default false
+       */
+      show_specialist_answers?: boolean;
       /** Show Tool Activity */
       show_tool_activity: boolean;
       /**
@@ -44585,6 +44699,11 @@ export interface components {
        * Format: uuid
        */
       space_id: string;
+      /**
+       * Specialists Enabled
+       * @default false
+       */
+      specialists_enabled?: boolean;
       status: components["schemas"]["WidgetStatus"];
       /**
        * Target Id
@@ -44603,6 +44722,13 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+      /**
+       * Visitor Capabilities
+       * @description Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.
+       */
+      visitor_capabilities?: (
+        "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
+      )[];
     };
     /**
      * WidgetPublicConfig
@@ -44636,6 +44762,11 @@ export interface components {
        */
       show_sources: boolean;
       /**
+       * Show Specialist Answers
+       * @default false
+       */
+      show_specialist_answers?: boolean;
+      /**
        * Show Tool Activity
        * @description False when the tools and MCP servers behind an answer stay out of the visitor's view; the tools run either way.
        */
@@ -44649,6 +44780,26 @@ export interface components {
       theme: components["schemas"]["WidgetTheme"];
       /** Token Generation */
       token_generation: number;
+    };
+    /** WidgetSpecialistAnswer */
+    WidgetSpecialistAnswer: {
+      /** Activity */
+      activity?: string[];
+      /** Answer */
+      answer: string;
+      /** Name */
+      name: string;
+      /** Ordinal */
+      ordinal: number;
+      /** Sources */
+      sources?: components["schemas"]["WidgetSpecialistSource"][];
+    };
+    /** WidgetSpecialistSource */
+    WidgetSpecialistSource: {
+      /** Title */
+      title: string;
+      /** Url */
+      url?: string | null;
     };
     /**
      * WidgetStatus
@@ -44886,6 +45037,8 @@ export interface components {
       revision: number;
       /** Show Sources */
       show_sources?: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers?: boolean;
       /** Show Tool Activity */
       show_tool_activity?: boolean;
       /**
@@ -57774,6 +57927,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Updated At */
             updated_at?: string | null;
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             $defs: {
               /** CompletionModelPublic */
               CompletionModelPublic: {
@@ -58114,6 +58269,11 @@ export interface operations {
               ModelKwargCapability: {
                 /** Control */
                 control?: ("slider" | "select") | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
                 /** Maximum */
                 maximum?: number | null;
                 /** Minimum */
@@ -58225,6 +58385,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Activity */
+                activity?: string[];
+                /** Answer */
+                answer: string;
+                /** Name */
+                name: string;
+                /** Ordinal */
+                ordinal: number;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -58393,6 +58573,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Updated At */
             updated_at?: string | null;
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             $defs: {
               /** CompletionModelPublic */
               CompletionModelPublic: {
@@ -58733,6 +58915,11 @@ export interface operations {
               ModelKwargCapability: {
                 /** Control */
                 control?: ("slider" | "select") | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
                 /** Maximum */
                 maximum?: number | null;
                 /** Minimum */
@@ -58844,6 +59031,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Activity */
+                activity?: string[];
+                /** Answer */
+                answer: string;
+                /** Name */
+                name: string;
+                /** Ordinal */
+                ordinal: number;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -59498,6 +59705,15 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -59547,6 +59763,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ExportJobResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
         };
       };
       /** @description Forbidden */
@@ -59608,6 +59833,15 @@ export interface operations {
           "application/json": components["schemas"]["GeneralError"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -59660,6 +59894,15 @@ export interface operations {
       };
       /** @description Bad Request */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
         headers: {
           [name: string]: unknown;
         };
@@ -59788,6 +60031,15 @@ export interface operations {
           "application/json": components["schemas"]["ExportJobStatusResponse"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -59845,6 +60097,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AuditLogListResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
         };
       };
       /** @description Forbidden */
@@ -61380,6 +61641,8 @@ export interface operations {
                 tools: components["schemas"]["UseTools"];
                 /** Updated At */
                 updated_at?: string | null;
+                /** Widget Specialist Answers */
+                widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
                 $defs: {
                   /** CompletionModelPublic */
                   CompletionModelPublic: {
@@ -61721,6 +61984,11 @@ export interface operations {
                   ModelKwargCapability: {
                     /** Control */
                     control?: ("slider" | "select") | null;
+                    /**
+                     * Manual
+                     * @default false
+                     */
+                    manual?: boolean;
                     /** Maximum */
                     maximum?: number | null;
                     /** Minimum */
@@ -61832,6 +62100,26 @@ export interface operations {
                   UseTools: {
                     /** Assistants */
                     assistants: components["schemas"]["ToolAssistant"][];
+                  };
+                  /** WidgetSpecialistAnswer */
+                  WidgetSpecialistAnswer: {
+                    /** Activity */
+                    activity?: string[];
+                    /** Answer */
+                    answer: string;
+                    /** Name */
+                    name: string;
+                    /** Ordinal */
+                    ordinal: number;
+                    /** Sources */
+                    sources?: components["schemas"]["WidgetSpecialistSource"][];
+                  };
+                  /** WidgetSpecialistSource */
+                  WidgetSpecialistSource: {
+                    /** Title */
+                    title: string;
+                    /** Url */
+                    url?: string | null;
                   };
                 };
               }
@@ -71705,7 +71993,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["CollectionPublic"];
+          "application/json": components["schemas"]["CollectionDetailsPublic"];
         };
       };
       /** @description Not Found */
@@ -89604,6 +89892,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Updated At */
             updated_at?: string | null;
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             $defs: {
               /** CompletionModelPublic */
               CompletionModelPublic: {
@@ -89944,6 +90234,11 @@ export interface operations {
               ModelKwargCapability: {
                 /** Control */
                 control?: ("slider" | "select") | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
                 /** Maximum */
                 maximum?: number | null;
                 /** Minimum */
@@ -90055,6 +90350,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Activity */
+                activity?: string[];
+                /** Answer */
+                answer: string;
+                /** Name */
+                name: string;
+                /** Ordinal */
+                ordinal: number;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };

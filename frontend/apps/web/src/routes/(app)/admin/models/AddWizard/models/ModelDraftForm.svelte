@@ -28,6 +28,7 @@
 
   import HelpTooltip from "$lib/components/HelpTooltip.svelte";
   import { speaksRealtimeDialect } from "../../modelProviderCapabilities";
+  import ReasoningLevelsChoice from "./ReasoningLevelsChoice.svelte";
   import {
     IMAGE_QUALITIES,
     IMAGE_SIZES,
@@ -35,6 +36,7 @@
     imageSizeLabel
   } from "$lib/features/ai-models/imageModelOptions";
   import {
+    lookedUpReasoningLevels,
     MAX_COST_INPUT,
     declareStrictToolSchema,
     isStrictToolSchemaDeclared,
@@ -112,6 +114,7 @@
         max_output_tokens?: number | null;
         supports_vision?: boolean;
         supports_reasoning?: boolean;
+        reasoning_effort_options?: string[];
         supports_function_calling?: boolean;
         input_cost_per_token?: number | null;
         output_cost_per_token?: number | null;
@@ -126,6 +129,7 @@
         applyCatalogueCeilings(draft, result);
         draft.vision = result.supports_vision ?? false;
         draft.reasoning = result.supports_reasoning ?? false;
+        Object.assign(draft, lookedUpReasoningLevels(result.reasoning_effort_options));
         draft.supportsToolCalling = result.supports_function_calling ?? false;
       } else if (modelType === "embedding") {
         if (result.max_input_tokens != null) draft.maxInputStr = String(result.max_input_tokens);
@@ -290,6 +294,11 @@
         </Field.Label>
       </Field.Field>
     </div>
+    {#if draft.reasoning}
+      <div class="mt-3">
+        <ReasoningLevelsChoice bind:draft />
+      </div>
+    {/if}
   </fieldset>
 {/if}
 

@@ -44,14 +44,37 @@ it("says sign-in is unavailable when the credentials were never checked", async 
   expect(await screen.findByText(messages.login_unavailable)).toBeTruthy();
 });
 
-it("shows the trace id of a failed attempt with a copy button for support", async () => {
-  vi.mocked(submitPasswordLogin).mockResolvedValue({ error: "unavailable", traceId: "trace-abc" });
+it("confirms the copied reference and offers to copy a new one after another attempt", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  vi.mocked(submitPasswordLogin)
+    .mockResolvedValueOnce({
+      error: "invalid_credentials",
+      attemptsRemaining: 4,
+      traceId: "trace-abc"
+    })
+    .mockResolvedValueOnce({
+      error: "invalid_credentials",
+      attemptsRemaining: 3,
+      traceId: "trace-def"
+    });
   renderInApp(<LoginForm />);
   fireEvent.change(screen.getByLabelText(/^E-post/), { target: { value: "person@example.test" } });
   fireEvent.change(screen.getByLabelText(/^Lösenord/), { target: { value: "secret" } });
-  fireEvent.click(screen.getByRole("button", { name: "Logga in" }));
+  const submit = screen.getByRole("button", { name: "Logga in" });
+  fireEvent.click(submit);
   expect(await screen.findByText("trace-abc")).toBeTruthy();
-  expect(screen.getByRole("button", { name: messages.copy_correlation_id })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: messages.copy_correlation_id }));
+  const copied = await screen.findByRole("button", { name: messages.copied });
+  expect(copied.querySelector("[data-success-mark]")).toBeTruthy();
+  expect(writeText).toHaveBeenCalledWith("trace-abc");
+  expect(submitPasswordLogin).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(submit);
+  expect(await screen.findByText("trace-def")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: messages.copied })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: messages.copy_correlation_id }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("trace-def"));
 });
 
 it("reveals a password without submitting the form", async () => {

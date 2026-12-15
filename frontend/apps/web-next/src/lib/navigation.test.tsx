@@ -3,6 +3,9 @@ import { createRoute, Outlet, type AnyRootRoute } from "@tanstack/react-router";
 import { act, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { SpaceProvider } from "@/features/spaces/use-space";
+import { makeSpace } from "@/features/spaces/testing/space-fixture";
+import { testQueryClient } from "@/test/render";
 import { SpaceFrame } from "@/features/spaces/frame/space-frame";
 import { readCached } from "@/lib/api/query";
 import { renderWithRouter } from "@/test/router";
@@ -98,10 +101,18 @@ describe("while the next page loads", () => {
 
   it("keeps the space's chrome", async () => {
     setViewport(PHONE_VIEWPORT);
-    const { router } = await renderWithRouter(<SpaceFrame>{null}</SpaceFrame>, {
-      route: "/spaces/s1/chat",
-      routes
-    });
+    const queryClient = testQueryClient();
+    queryClient.setQueryData(["spaces", "s1"], makeSpace());
+    const { router } = await renderWithRouter(
+      <SpaceProvider routeId="s1">
+        <SpaceFrame>{null}</SpaceFrame>
+      </SpaceProvider>,
+      {
+        queryClient,
+        route: "/spaces/s1/chat",
+        routes
+      }
+    );
     expect(screen.queryByText("Space header")).toBeNull();
 
     act(() => void router.navigate({ href: "/spaces/s1/overview" }));

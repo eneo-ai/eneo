@@ -46,6 +46,7 @@ import {
   isEmbeddingFamily,
   isHostingRegion
 } from "./model-metadata-options";
+import { reasoningEffortLabel } from "@/features/chat/reasoning-effort";
 import { modelProvidersQueryOptions, realtimeRefusalKey } from "./model-providers";
 import {
   type AdminModel,
@@ -54,6 +55,11 @@ import {
   type ModelKind,
   updateTenantModel
 } from "./models";
+import {
+  ReasoningLevelList,
+  reasoningLevelsPatch,
+  storedReasoningLevels
+} from "./reasoning-levels";
 import {
   isCandidateSetting,
   RERANK_CANDIDATE_FACTOR,
@@ -204,6 +210,12 @@ function EditModelForm({
   );
   const [strictTouched, setStrictTouched] = useState(false);
   const strictDeclared = strictRoute !== null && strictRoute === litellmName.trim();
+  const storedLevels = storedReasoningLevels("supported_model_kwargs" in model ? model : {});
+  const [ownLevels, setOwnLevels] = useState(storedLevels.isOwn);
+  // Ticked from the start with what the model offers today, so that taking over
+  // the levels changes nothing until a box is touched; none for a model that
+  // has none.
+  const [levels, setLevels] = useState(storedLevels.levels);
   const [classificationId, setClassificationId] = useState(
     model.security_classification?.id ?? "__none__"
   );
@@ -305,6 +317,12 @@ function EditModelForm({
         reasoning,
         supports_tool_calling: tools,
         ...(strictTouched ? { supports_strict_tool_schema: strictDeclared } : {}),
+        ...reasoningLevelsPatch({
+          reasoning,
+          own: ownLevels,
+          levels,
+          stored: storedLevels
+        }),
         ...defaultPatch,
         security_classification
       });
@@ -759,6 +777,31 @@ function EditModelForm({
                 {t("reasoning")}
                 <Switch checked={reasoning} onCheckedChange={setReasoning} />
               </Label>
+              {reasoning && (
+                <div className="flex flex-col gap-3 ps-4">
+                  <Label className="flex items-center justify-between gap-2 font-normal">
+                    {t("model_reasoning_levels_own")}
+                    <Switch
+                      checked={ownLevels}
+                      onCheckedChange={setOwnLevels}
+                      aria-describedby={ownLevels ? undefined : "model-reasoning-levels-help"}
+                    />
+                  </Label>
+                  {ownLevels ? (
+                    <ReasoningLevelList value={levels} onChange={setLevels} />
+                  ) : (
+                    <p id="model-reasoning-levels-help" className="text-muted-foreground text-xs">
+                      {!storedLevels.isOwn && storedLevels.levels.length > 0
+                        ? t("model_reasoning_levels_auto_now", {
+                            levels: storedLevels.levels
+                              .map((level) => reasoningEffortLabel(level, t))
+                              .join(", ")
+                          })
+                        : t("model_reasoning_levels_auto")}
+                    </p>
+                  )}
+                </div>
+              )}
               <Label className="flex items-center justify-between gap-2 font-normal">
                 {t("model_label_tool_calling")}
                 <Switch checked={tools} onCheckedChange={setTools} />

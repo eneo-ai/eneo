@@ -541,7 +541,7 @@ describe("UserEditorDialog user groups", () => {
     // Ekonomi is assigned already, so only Arkiv is offered.
     expect(screen.queryByRole("option", { name: "Ekonomi" })).toBeNull();
     fireEvent.click(await screen.findByRole("option", { name: "Arkiv" }));
-    // The trigger's name carries the pick (Astryx names it by its label alone).
+    // The trigger's name carries the pick, once.
     expect(within(dialog).getByRole("button", { name: "Användargrupper Arkiv" })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Tilldela" }));
 

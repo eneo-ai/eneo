@@ -4,11 +4,13 @@ import json
 from dataclasses import replace
 from datetime import datetime, timezone
 from time import perf_counter
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 
 from eneo.ai_models.completion_models.completion_model import (
+    AssistantConsultation,
     Completion,
     McpToolReference,
     ResponseType,
@@ -25,6 +27,7 @@ from eneo.info_blobs.info_blob import (
     SourceMetadataEntry,
 )
 from eneo.questions.question import (
+    ConsultationInfo,
     McpToolReferencePublic,
     Question,
     ToolAssistant,
@@ -1011,3 +1014,132 @@ def test_a_streamed_knowledge_reference_names_only_the_document():
     assert set(reference) == set(_sse(chunk)["references"][0])
     # The pipeline's own event is not touched: persistence reads it.
     assert chunk.reference_chunks == [blob]
+
+
+@pytest.mark.parametrize(
+    "sources, activity", [(False, True), (True, False), (False, False)]
+)
+async def test_live_specialist_details_respect_restrictions(sources, activity):
+    widget = _widget(show_specialist_answers=True)
+    view = VisitorView(widget)
+    ref = _mcp_ref()
+    item = AssistantConsultation(
+        id=uuid4(),
+        ordinal=1,
+        assistant_id=uuid4(),
+        assistant_name="Library",
+        question="Private assignment",
+        status="complete",
+        answer=f'Open today <inref id="{str(ref.id)[:8]}"/>.',
+        step_ids=[uuid4()],
+        tool_calls=[_tool_call()],
+        references=[ref],
+    )
+    event = Completion(response_type=ResponseType.CONSULTATION, consultations=[item])
+    repo = AsyncMock()
+    repo.get.return_value = widget.model_copy(
+        update={"show_sources": sources, "show_tool_activity": activity}
+    )
+    [visible] = await view.stream_events(event, repo)
+    [answer] = visible.widget_specialist_answers
+    assert bool(answer.sources) == sources
+    assert bool(answer.activity) == activity
+    assert widget.show_sources and widget.show_tool_activity
+
+
+async def test_hiding_sources_also_withholds_previously_buffered_tool_references():
+    widget = _widget()
+    view = VisitorView(widget)
+    ref = _mcp_ref()
+    repo = AsyncMock()
+    repo.get.return_value = widget
+    tool = Completion(response_type=ResponseType.TOOL_CALL, mcp_tool_references=[ref])
+    assert await view.stream_events(tool, repo) == []
+    repo.get.return_value = widget.model_copy(update={"show_sources": False})
+    [text] = await view.stream_events(
+        _text(f'Open <inref id="{str(ref.id)[:8]}"/>.'), repo
+    )
+    assert text.text == "Open."
+    assert text.reference_chunks is None
+
+
+async def test_switching_off_sources_in_the_middle_of_a_citation_withholds_the_whole_tag():
+    widget = _widget()
+    view = VisitorView(widget)
+    repo = AsyncMock()
+    repo.get.return_value = widget
+    [start] = await view.stream_events(_text('Open <inref id="abcd'), repo)
+    repo.get.return_value = widget.model_copy(update={"show_sources": False})
+    [end] = await view.stream_events(_text('1234"/>.'), repo)
+    assert start.text + end.text == "Open."
+    assert view.finish() == []
+
+
+@pytest.mark.parametrize("show_answers", [False, True])
+@pytest.mark.parametrize("show_sources", [False, True])
+@pytest.mark.parametrize("show_activity", [False, True])
+@pytest.mark.parametrize("injected", [False, True])
+@pytest.mark.parametrize("status", ["complete", "incomplete"])
+def test_specialist_visibility_is_identical_in_stream_and_history(
+    show_answers, show_sources, show_activity, status, injected
+):
+    view = VisitorView(
+        _widget(
+            show_specialist_answers=show_answers,
+            show_sources=show_sources,
+            show_tool_activity=show_activity,
+        )
+    )
+    ref = _mcp_ref()
+    public_url = ref.uri
+    if injected:
+        ref = replace(
+            ref,
+            uri=f"eneo://info-blob/{ref.id}",
+            meta={"title": "IT policy", "url": public_url},
+        )
+    item = AssistantConsultation(
+        id=uuid4(),
+        ordinal=1,
+        assistant_id=uuid4(),
+        assistant_name="Library",
+        question="Private assignment",
+        status=status,
+        answer=f'Open today <inref id="{str(ref.id)[:8]}"/>.',
+        step_ids=[uuid4()],
+        tool_calls=[_tool_call()],
+        references=[ref],
+        input_tokens=314,
+    )
+    session = _stored_session()
+    session.questions[0].consultations = [ConsultationInfo.from_execution(item)]
+    [message] = to_session_public(view.session(session)).messages
+    chunks = view.events(
+        Completion(response_type=ResponseType.CONSULTATION, consultations=[item])
+    )
+    streamed = [
+        a
+        for chunk in chunks
+        for a in json.loads(assistant_protocol.to_sse_response(chunk, session.id).data)[
+            "widget_specialist_answers"
+        ]
+    ]
+    assert message.consultations == []
+    assert streamed == [
+        answer.model_dump() for answer in message.widget_specialist_answers
+    ]
+    assert streamed == (
+        [
+            {
+                "ordinal": 1,
+                "name": "Library",
+                "answer": "Open today.",
+                "sources": [{"title": ref.meta["title"], "url": public_url}]
+                if show_sources
+                else [],
+                "activity": ["Search case files"] if show_activity else [],
+            }
+        ]
+        if show_answers and status == "complete"
+        else []
+    )

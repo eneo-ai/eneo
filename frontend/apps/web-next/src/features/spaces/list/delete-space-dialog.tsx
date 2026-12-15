@@ -1,7 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";

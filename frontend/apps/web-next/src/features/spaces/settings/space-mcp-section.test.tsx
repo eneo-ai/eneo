@@ -480,3 +480,82 @@ it.each(["failed", "saved"])(
     });
   }
 );
+
+it("lists an unselected server's tools and keeps them locked until the server is on", async () => {
+  const added = server("added", "Ny server", [tool("new", "Nytt verktyg", "added")]);
+  completeServers.push(added);
+  catalog.push(added);
+  renderInApp(<SpaceSettings />);
+  const group = await expand("Ny server");
+  const locked = within(group).getByRole("switch", { name: "Nytt verktyg" });
+  expect(locked).toHaveProperty("checked", false);
+  expect(locked.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    within(group).getByText(messages.space_mcp_tools_enable_server_first, { selector: "p" })
+  ).toBeTruthy();
+  await expectNoAxeViolations(group);
+  fireEvent.click(locked);
+  expect(api.PATCH).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("switch", { name: "Ny server" }));
+  await waitFor(() => expect(api.PATCH).toHaveBeenCalledTimes(1));
+  expect(api.PATCH.mock.calls[0]?.[1].body.mcp_tools).toContainEqual({
+    tool_id: "new",
+    is_enabled: true
+  });
+  await waitFor(() =>
+    expect(within(group).getByRole("switch", { name: "Nytt verktyg" })).toHaveProperty(
+      "checked",
+      true
+    )
+  );
+  expect(
+    within(group).getByRole("switch", { name: "Nytt verktyg" }).getAttribute("aria-disabled")
+  ).not.toBe("true");
+  expect(
+    within(group).queryByText(messages.space_mcp_tools_enable_server_first, { selector: "p" })
+  ).toBeNull();
+});
+
+it("reads an incomplete tool catalog when an unselected server is opened", async () => {
+  const added = server("added", "Ny server", [tool("new", "Nytt verktyg", "added")]);
+  completeServers.push(added);
+  catalog.push({ ...added, tools: undefined });
+  renderInApp(<SpaceSettings />);
+  const group = await expand("Ny server");
+  expect(await within(group).findByRole("switch", { name: "Nytt verktyg" })).toHaveProperty(
+    "checked",
+    false
+  );
+  expect(api.GET).toHaveBeenCalledWith("/api/v1/mcp-servers/{id}/tools/", {
+    params: { path: { id: "added" } }
+  });
+  expect(api.PATCH).not.toHaveBeenCalled();
+});
+
+it("turns on a server clicked while its opened tool list is still being read", async () => {
+  const added = server("added", "Ny server", [tool("new", "Nytt verktyg", "added")]);
+  completeServers.push(added);
+  catalog.push({ ...added, tools: undefined });
+  const read = api.GET.getMockImplementation()!;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  api.GET.mockImplementation(async (path: string, options?: unknown) => {
+    if (path === "/api/v1/mcp-servers/{id}/tools/") await held;
+    return read(path, options);
+  });
+  renderInApp(<SpaceSettings />);
+  await expand("Ny server");
+  await waitFor(() =>
+    expect(api.GET).toHaveBeenCalledWith("/api/v1/mcp-servers/{id}/tools/", expect.anything())
+  );
+  fireEvent.click(screen.getByRole("switch", { name: "Ny server" }));
+  release();
+  await waitFor(() => expect(api.PATCH).toHaveBeenCalledTimes(1));
+  expect(api.PATCH.mock.calls[0]?.[1].body.mcp_tools).toContainEqual({
+    tool_id: "new",
+    is_enabled: true
+  });
+});

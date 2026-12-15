@@ -207,7 +207,7 @@ describe("summarizeSource", () => {
     expect(summary).toMatchObject({
       documentCount: 5,
       lastSyncedAt: "2026-10-02T10:00:00Z",
-      credentialsFailed: true,
+      setupIssue: "credentials",
       progress: null
     });
     expect(summary.failedItems.map((i) => i.id)).toEqual(["b"]);
@@ -231,7 +231,7 @@ describe("summarizeSource", () => {
       ],
       {}
     );
-    expect(summary.credentialsFailed).toBe(false);
+    expect(summary.setupIssue).toBeNull();
   });
 });
 

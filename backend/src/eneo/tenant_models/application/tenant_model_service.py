@@ -15,6 +15,7 @@ logging — live as private helpers on the module.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -35,10 +36,14 @@ from eneo.completion_models.domain.completion_model_repo import (
 )
 from eneo.completion_models.domain.model_kwargs_capabilities import (
     ModelKwargCapability,
+    SupportedModelKwargs,
+    manual_reasoning_effort_options,
     persist_discovered_model_kwargs_capabilities,
     persist_explicit_model_kwargs_capabilities,
     reasoning_effort_options_from_model_info,
     snapshot_supported_model_kwargs,
+    with_manual_reasoning_effort_options,
+    with_reasoning_levels_from,
 )
 from eneo.database.tables.ai_models_table import (
     CompletionModels,
@@ -175,10 +180,32 @@ async def _unset_other_defaults(
     await session.execute(stmt)
 
 
+_LEVELS_NEED_REASONING = "Reasoning levels need a model that is marked as reasoning"
+
+
 def _snapshot_completion_capabilities(
     provider_type: str,
     model_name: str,
+    *,
+    manual_reasoning_effort_options: Sequence[str] | None = None,
 ) -> dict[str, object] | None:
+    """The controls discovered for a route, with levels set by hand on top.
+
+    None when nothing could be discovered and no level was set by hand.
+    """
+    snapshot = _discovered_completion_capabilities(provider_type, model_name)
+    if manual_reasoning_effort_options is not None:
+        snapshot = with_manual_reasoning_effort_options(
+            snapshot or SupportedModelKwargs(), manual_reasoning_effort_options
+        )
+    if snapshot is None:
+        return None
+    return persist_discovered_model_kwargs_capabilities(snapshot)
+
+
+def _discovered_completion_capabilities(
+    provider_type: str, model_name: str
+) -> SupportedModelKwargs | None:
     model_route = resolve_model_route(
         provider_type=provider_type,
         model_name=model_name,
@@ -220,7 +247,29 @@ def _snapshot_completion_capabilities(
         snapshot = snapshot.model_copy(
             update={"reasoning_effort": ModelKwargCapability(unknown=True)}
         )
-    return persist_discovered_model_kwargs_capabilities(snapshot)
+    return snapshot
+
+
+def _manual_levels_after_update(
+    *,
+    reasoning: bool,
+    provided: bool,
+    payload_levels: Sequence[str] | None,
+    stored_capabilities: object | None,
+) -> Sequence[str] | None:
+    """The reasoning levels set by hand that a model has once an update is applied.
+
+    They outlive a refresh of the snapshot, unless the model stops reasoning or
+    the payload replaces them (`null`: discover again). None when the levels
+    are discovered.
+    """
+    if not reasoning:
+        if provided and payload_levels is not None:
+            raise BadRequestException(_LEVELS_NEED_REASONING)
+        return None
+    if provided:
+        return payload_levels
+    return manual_reasoning_effort_options(stored_capabilities)
 
 
 def _ensure_tenant_owned(model: Any) -> None:
@@ -293,6 +342,12 @@ class TenantCompletionModelService:
         self.audit_service = audit_service
 
     async def create(self, payload: "TenantCompletionModelCreate") -> "CompletionModel":
+        if (
+            payload.model_kwargs_capabilities is None
+            and payload.reasoning_effort_options is not None
+            and not payload.reasoning
+        ):
+            raise BadRequestException(_LEVELS_NEED_REASONING)
         provider = await _validate_active_provider(
             self.session, payload.provider_id, self.user.tenant_id
         )
@@ -348,6 +403,7 @@ class TenantCompletionModelService:
             else _snapshot_completion_capabilities(
                 provider.provider_type,
                 payload.name,
+                manual_reasoning_effort_options=payload.reasoning_effort_options,
             )
         )
         new_model.input_cost_per_token = payload.input_cost_per_token
@@ -441,25 +497,9 @@ class TenantCompletionModelService:
             model.input_cost_per_token = payload.input_cost_per_token
         if "output_cost_per_token" in provided:
             model.output_cost_per_token = payload.output_cost_per_token
-        # Name or reasoning changes replace the route-specific capability snapshot.
-        # An explicit capability payload below still wins over the discovered value.
-        if (
-            renames_route or payload.reasoning is not None
-        ) and "model_kwargs_capabilities" not in provided:
-            if model.provider_id is None:
-                raise BadRequestException(
-                    "Tenant completion model is missing its provider"
-                )
-            provider_repo = ModelProviderRepository(
-                session=self.session,
-                tenant_id=self.user.tenant_id,
-            )
-            provider = await provider_repo.get_by_id(model.provider_id)
-            model.model_kwargs_capabilities = _snapshot_completion_capabilities(
-                provider.provider_type,
-                model.name,
-            )
         if "model_kwargs_capabilities" in provided:
+            # A capability payload is the whole snapshot: it wins over
+            # discovery and over reasoning levels sent with it.
             model.model_kwargs_capabilities = (
                 persist_explicit_model_kwargs_capabilities(
                     payload.model_kwargs_capabilities
@@ -467,6 +507,40 @@ class TenantCompletionModelService:
                 if payload.model_kwargs_capabilities is not None
                 else None
             )
+        else:
+            levels_provided = "reasoning_effort_options" in provided
+            manual_levels = _manual_levels_after_update(
+                reasoning=model.reasoning,
+                provided=levels_provided,
+                payload_levels=payload.reasoning_effort_options,
+                stored_capabilities=model.model_kwargs_capabilities,
+            )
+            # A new route or a reasoning change invalidates the stored
+            # capability snapshot; re-discover with the fields settled. Levels
+            # on their own replace only their member of it.
+            invalidated = renames_route or payload.reasoning is not None
+            if invalidated or levels_provided:
+                if model.provider_id is None:
+                    raise BadRequestException(
+                        "Tenant completion model is missing its provider"
+                    )
+                provider_repo = ModelProviderRepository(
+                    session=self.session,
+                    tenant_id=self.user.tenant_id,
+                )
+                provider = await provider_repo.get_by_id(model.provider_id)
+                refreshed = _snapshot_completion_capabilities(
+                    provider.provider_type,
+                    model.name,
+                    manual_reasoning_effort_options=manual_levels,
+                )
+                model.model_kwargs_capabilities = (
+                    refreshed
+                    if invalidated
+                    else with_reasoning_levels_from(
+                        model.model_kwargs_capabilities, refreshed
+                    )
+                )
         if "is_default" in provided and payload.is_default is not None:
             if payload.is_default:
                 await _unset_other_defaults(

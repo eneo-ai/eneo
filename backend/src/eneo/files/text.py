@@ -389,30 +389,128 @@ class TextExtractor:
         return "\n\n".join(parts)
 
     @classmethod
-    def _layout_page_texts(cls, pdf: Any) -> Iterator[str]:
-        for page in pdf.pages:
-            try:
+    def _layout_page_texts(
+        cls, pdf: Any, filepath: Path, max_page_objects: int
+    ) -> Iterator[str]:
+        import pypdfium2  # pyright: ignore[reportMissingTypeStubs]  # no stubs published
+
+        text_layer: Any = None
+        try:
+            text_layer = pypdfium2.PdfDocument(filepath)
+        except Exception as e:
+            # The two parsers do not accept exactly the same files. One that
+            # only the layout parser reads keeps its layout parsing.
+            logger.warning(
+                "PDF pages cannot be measured before layout parsing (%s)",
+                type(e).__name__,
+            )
+        dense_pages = 0
+        try:
+            for index, page in enumerate(pdf.pages):
+                page_text = cls._dense_page_text(text_layer, index, max_page_objects)
+                if page_text is not None:
+                    dense_pages += 1
+                    yield page_text
+                    continue
                 try:
-                    page_text = cls._extract_pdf_page(page)
-                except PdfExtractionLimitExceeded:
-                    raise
-                except Exception as e:
-                    logger.warning(
-                        "Table-aware extraction failed on page %s (%s), "
-                        "falling back to plain text",
-                        page.page_number,
-                        type(e).__name__,
-                    )
-                    page_text = str(page.extract_text() or "")
+                    try:
+                        page_text = cls._extract_pdf_page(page)
+                    except PdfExtractionLimitExceeded:
+                        raise
+                    except Exception as e:
+                        logger.warning(
+                            "Table-aware extraction failed on page %s (%s), "
+                            "falling back to plain text",
+                            page.page_number,
+                            type(e).__name__,
+                        )
+                        page_text = str(page.extract_text() or "")
+                finally:
+                    # pdfplumber keeps every parsed page's objects alive until
+                    # the document closes; releasing them per page keeps memory
+                    # flat instead of growing by megabytes per page.
+                    page.close()
+                yield page_text
+        finally:
+            if text_layer is not None:
+                text_layer.close()
+            if dense_pages:
+                logger.info(
+                    "PDF has %s pages with over %s objects; read their text "
+                    "layer without table detection",
+                    dense_pages,
+                    max_page_objects,
+                )
+
+    @classmethod
+    def _dense_page_text(
+        cls, text_layer: Any, index: int, max_page_objects: int
+    ) -> str | None:
+        """The text layer of a page too dense for layout parsing, else None."""
+        if text_layer is None:
+            return None
+        try:
+            page = text_layer[index]
+            try:
+                if cls._page_object_count(page, max_page_objects) <= max_page_objects:
+                    return None
+                return cls._text_layer_page_text(page)
             finally:
-                # pdfplumber keeps every parsed page's objects alive until the
-                # document closes; releasing them per page keeps memory flat
-                # instead of growing by megabytes per page.
                 page.close()
-            yield page_text
+        except Exception as e:
+            logger.warning(
+                "PDF page %s cannot be measured before layout parsing (%s)",
+                index + 1,
+                type(e).__name__,
+            )
+            return None
 
     @staticmethod
-    def _text_layer_page_texts(filepath: Path) -> Iterator[str]:
+    def _page_object_count(page: Any, stop_after: int) -> int:
+        """Count a page's objects, those inside forms included.
+
+        Counting stops once it passes ``stop_after``, so a dense page costs no
+        more to measure than a page just over that number.
+        """
+        import pypdfium2.raw as raw  # pyright: ignore[reportMissingTypeStubs]  # no stubs published
+
+        pdfium: Any = raw
+        total = 0
+        # A form is one object to its parent and holds further objects itself.
+        containers: list[tuple[Any, Any, Any]] = [
+            (page.raw, pdfium.FPDFPage_CountObjects, pdfium.FPDFPage_GetObject)
+        ]
+        while containers:
+            container, count_objects, get_object = containers.pop()
+            count = max(int(count_objects(container)), 0)
+            total += count
+            if total > stop_after:
+                break
+            for position in range(count):
+                item = get_object(container, position)
+                if pdfium.FPDFPageObj_GetType(item) == pdfium.FPDF_PAGEOBJ_FORM:
+                    containers.append(
+                        (
+                            item,
+                            pdfium.FPDFFormObj_CountObjects,
+                            pdfium.FPDFFormObj_GetObject,
+                        )
+                    )
+        return total
+
+    @staticmethod
+    def _text_layer_page_text(page: Any) -> str:
+        text_page = page.get_textpage()
+        try:
+            text = str(text_page.get_text_bounded())
+        finally:
+            text_page.close()
+        # PDFium ends lines with CRLF and marks a hyphen that breaks a word
+        # across lines as U+0002; write both the way the layout path does.
+        return text.replace("\r\n", "\n").replace("\x02", "-\n")
+
+    @classmethod
+    def _text_layer_page_texts(cls, filepath: Path) -> Iterator[str]:
         import pypdfium2  # pyright: ignore[reportMissingTypeStubs]  # no stubs published
 
         document: Any = pypdfium2.PdfDocument(filepath)
@@ -420,17 +518,10 @@ class TextExtractor:
             for index in range(len(document)):
                 page = document[index]
                 try:
-                    text_page = page.get_textpage()
-                    try:
-                        text = str(text_page.get_text_bounded())
-                    finally:
-                        text_page.close()
+                    text = cls._text_layer_page_text(page)
                 finally:
                     page.close()
-                # PDFium ends lines with CRLF and marks a hyphen that breaks a
-                # word across lines as U+0002; write both the way the layout
-                # path does.
-                yield text.replace("\r\n", "\n").replace("\x02", "-\n")
+                yield text
         finally:
             document.close()
 
@@ -450,14 +541,14 @@ class TextExtractor:
                 timeout_seconds=math.ceil(limits.timeout_seconds),
             )
         )
+        layout_limits = limits or get_file_extraction_limits()
         with cls._pdf_errors():
             try:
                 return cls._extract_pdf_text(
                     filepath,
                     pdf_limits,
-                    layout_max_pages=(
-                        limits or get_file_extraction_limits()
-                    ).pdf_layout_max_pages,
+                    layout_max_pages=layout_limits.pdf_layout_max_pages,
+                    layout_max_page_objects=layout_limits.pdf_layout_max_page_objects,
                 )
             except PdfExtractionLimitExceeded as exc:
                 # Background extraction reports every ceiling as one limit error;
@@ -531,6 +622,7 @@ class TextExtractor:
                     filepath,
                     limits,
                     get_file_extraction_limits().pdf_layout_max_pages,
+                    get_file_extraction_limits().pdf_layout_max_page_objects,
                     started + limits.timeout_seconds,
                     result_path,
                 ),
@@ -602,6 +694,7 @@ class TextExtractor:
         filepath: Path,
         limits: PdfExtractionLimits,
         layout_max_pages: int,
+        layout_max_page_objects: int,
         deadline: float,
         result_path: Path,
     ) -> None:
@@ -615,7 +708,10 @@ class TextExtractor:
         result: str | _PdfLimitResult | _PdfErrorResult
         try:
             result = cls._extract_pdf_text(
-                filepath, limits, layout_max_pages=layout_max_pages
+                filepath,
+                limits,
+                layout_max_pages=layout_max_pages,
+                layout_max_page_objects=layout_max_page_objects,
             )
         except PdfExtractionLimitExceeded as exc:
             result = _PdfLimitResult(
@@ -636,6 +732,7 @@ class TextExtractor:
         limits: PdfExtractionLimits | None,
         *,
         layout_max_pages: int,
+        layout_max_page_objects: int,
     ) -> str:
         with pdfplumber.open(filepath) as pdf:
             page_count = len(pdf.pages)
@@ -649,7 +746,7 @@ class TextExtractor:
                 )
                 texts = cls._text_layer_page_texts(filepath)
             else:
-                texts = cls._layout_page_texts(pdf)
+                texts = cls._layout_page_texts(pdf, filepath, layout_max_page_objects)
             page_texts: list[str] = []
             extracted_bytes = 0
             has_content = False

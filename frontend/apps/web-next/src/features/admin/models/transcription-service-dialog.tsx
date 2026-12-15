@@ -1,7 +1,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -12,7 +12,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import { TextInput } from "@/components/astryx/text-input";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import {
   highestFirst,
   type SecurityClassification
@@ -71,9 +70,6 @@ export function TranscriptionServiceDialog({
   const t = useTranslations();
   const announce = useAnnounce();
   const formId = useId();
-  // The menu item that opened the dialog is gone once it is open.
-  const noTrigger = useRef<HTMLElement>(null);
-  useReturnFocus(open, noTrigger);
   const nameRef = useRef<HTMLInputElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);

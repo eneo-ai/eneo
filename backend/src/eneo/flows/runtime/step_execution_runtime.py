@@ -11,7 +11,11 @@ from dataclasses import dataclass, replace
 from typing import Any, Awaitable, Callable, Final, Literal, Protocol, Sequence, cast
 from uuid import UUID
 
-from eneo.ai_models.completion_models.completion_model import Completion, ModelKwargs
+from eneo.ai_models.completion_models.completion_model import (
+    UNKNOWN_FINISH_REASON,
+    Completion,
+    ModelKwargs,
+)
 from eneo.completion_models.domain.model_capacity import UnknownModelCapacityError
 from eneo.completion_models.domain.request_preflight import (
     DEFAULT_USEFUL_OUTPUT_RESERVE_TOKENS,
@@ -1196,7 +1200,7 @@ def infer_finish_reason(
     tool_calls: list[dict[str, Any]] | None,
 ) -> str | None:
     if isinstance(completion, Completion):
-        if completion.finish_reason is not None:
+        if completion.finish_reason not in (None, UNKNOWN_FINISH_REASON):
             return completion.finish_reason
         if completion.stop:
             return "stop"

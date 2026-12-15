@@ -59,7 +59,10 @@ describe("AppShellFrame", () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
     });
-    expect(await screen.findByRole("dialog", { name: "Sök i Eneo" })).toBeTruthy();
+    // The module's first import is cold here, so it gets longer than the default second.
+    expect(
+      await screen.findByRole("dialog", { name: "Sök i Eneo" }, { timeout: 5000 })
+    ).toBeTruthy();
     expect(paletteImported).toHaveBeenCalledOnce();
   });
 

@@ -32,8 +32,14 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Vite API transports", () => {
-  it.each(["/api/v1/auth/federation-status", "/api/v1/auth/tenants"])(
-    "loads public discovery %s without cookies or a session-generation response",
+  it.each([
+    "/api/v1/auth/federation-status",
+    "/api/v1/auth/tenants",
+    "/api/v1/integrations/sharepoint/fixtures/empty/preview/",
+    "/api/v1/integrations/sharepoint/fixtures/large_tenant/tree/?site_id=example",
+    "/api/v1/integrations/sharepoint/fixtures/representative/search/?q=rutin"
+  ])(
+    "loads the public endpoint %s without cookies or a session-generation response",
     async (path) => {
       const request = await transport.onBrowserApiRequest({
         request: new Request(new URL(path, window.location.href))
@@ -51,7 +57,10 @@ describe("Vite API transports", () => {
     ["POST", "/api/v1/auth/federation-status"],
     ["POST", "/api/v1/auth/tenants"],
     ["GET", "/api/v1/auth/tenants/private"],
-    ["GET", "/api/v1/auth/federation-status/private"]
+    ["GET", "/api/v1/auth/federation-status/private"],
+    ["POST", "/api/v1/integrations/sharepoint/fixtures/representative/preview/"],
+    ["GET", "/api/v1/integrations/sharepoint/fixtures/representative/other/"],
+    ["GET", "/api/v1/integrations/live-connection/sharepoint/tree/"]
   ])("keeps %s %s under the authenticated response contract", async (method, path) => {
     const request = await transport.onBrowserApiRequest({
       request: new Request(new URL(path, window.location.href), { method })

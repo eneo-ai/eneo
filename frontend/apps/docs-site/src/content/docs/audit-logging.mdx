@@ -6,7 +6,7 @@ The audit log records who did what, and when, in each tenant. This page explains
 
 - Events are written through `AuditService` (`log_async` is preferred and queues an ARQ job) and stored in the PostgreSQL table `audit_logs`. Run terminal and review transitions are recorded through the Flow audit outbox ([details](#high-level-architecture)).
 - Logging is switched on or off per tenant with the `audit_logging_enabled` feature flag, with category and action overrides. Changes apply to new events only. Required Flow events bypass these controls.
-- Reading the log requires an access justification session (`POST /api/v1/audit/access-session`). A session lasts one hour, and a user can open at most five per hour.
+- Reading or exporting the log requires an access justification session (`POST /api/v1/audit/access-session`). A session lasts one hour from its latest use, and a user can open at most five per hour.
 - Retention is set per tenant; the default is 365 days (range 1–2555), and a daily job deletes older entries.
 - A synchronous export stops at 50,000 records (at most 100,000 with `max_records`) and marks a cut-off result with the `X-Records-Truncated` header. For more, request an async export; its files are kept for 24 hours.
 
@@ -100,15 +100,19 @@ controls are disabled.
 
 ## Access model and justification
 
-Viewing audit logs requires an access justification session, created with `POST /api/v1/audit/access-session`. The access event itself is logged, including:
+Every route under `/api/v1/audit/logs` requires an access justification session, created with `POST /api/v1/audit/access-session`: the log list, one user's logs, both kinds of export, and an export's status, download and cancellation. Without a session the answer is `401` with the header `X-Error-Code: AUDIT_SESSION_REQUIRED`; with one that has ended or belongs to someone else it is `401` with `AUDIT_SESSION_EXPIRED`. Retention and configuration routes need no session.
+
+Each access is logged, including:
 
 - reason category
 - justification text
 - access time and actor
 
-This provides traceability for who accessed audit logs and why.
+This provides traceability for who accessed audit logs and why. The log list, one user's logs, an export and the download of a finished export file each leave an entry that carries the session's reason under `access_justification`.
 
-The justification is stored server-side (Redis) and referenced by an HTTP-only cookie; it is never carried in URLs. A session lasts one hour, and each user can create at most five sessions per hour (`429` when exceeded).
+The justification is stored server-side (Redis) and referenced by an HTTP-only cookie named `audit_session_id`; it is never carried in URLs. A session lasts one hour from its latest use, and each user can create at most five sessions per hour (`429` when exceeded).
+
+An API client reads and exports the log the same way: it creates the session with its API key and sends the `audit_session_id` cookie from that answer with each later request.
 
 ## Query and search behavior
 
@@ -604,7 +608,7 @@ Endpoint: `POST /api/v1/audit/logs/export/async`
 
 Async exports are streamed and resilient for large datasets. Each tenant can have at most two async exports running at once. Export files are retained for 24 hours before cleanup.
 
-For a completed export, the admin-protected status response includes `download_url`, the authenticated `/download` endpoint for API clients, usable while the export exists. It also includes `signed_download_url`, valid for 60 seconds, for browsers. Request fresh status when the user downloads the file. This signed URL streams only that export in its tenant and does not use the browser's session cookie. Treat the URL as a temporary credential: signing out does not revoke it before its expiry.
+For a completed export, the admin-protected status response includes `download_url`, the authenticated `/download` endpoint for API clients, usable while the export exists and the caller has an access session. It also includes `signed_download_url`, valid for 60 seconds, for browsers. Request fresh status when the user downloads the file. This signed URL streams only that export in its tenant and does not use the browser's session cookie. It works only while the access session it was issued under lasts, and its download is logged for the administrator it was issued to. Treat the URL as a temporary credential: signing out does not revoke it before its expiry.
 
 ## UI behavior notes
 

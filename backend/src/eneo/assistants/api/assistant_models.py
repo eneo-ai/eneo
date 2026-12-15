@@ -55,6 +55,7 @@ from eneo.skills.domain.skill import MAX_SKILL_ATTACHMENT_LIMIT
 from eneo.skills.presentation.skill_models import AssistantSkillBindingInput
 from eneo.users.user import UserSparse
 from eneo.websites.presentation.website_models import WebsitePublic
+from eneo.widgets.presentation.widget_models import WidgetExposureStatus
 
 
 class AssistantType(str, Enum):
@@ -124,6 +125,10 @@ class AssistantSpecialistInput(ModelId):
 
 
 class AssistantSpecialistPublic(ToolAssistant):
+    available_in_chat: bool = Field(
+        default=False,
+        description="Available through this link in ordinary chat under its publication policy.",
+    )
     default_description: Optional[str] = None
     user_description: Optional[str] = None
     is_help_assistant: bool = Field(
@@ -477,16 +482,18 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
             "Consulting needs a model that supports tool calling."
         ),
     )
-
-
-class AssistantWidgetStatus(BaseModel):
-    serves_active_widget: bool = Field(
+    configured_specialist_ids: list[UUID] | None = Field(
+        default=None,
         description=(
-            "Whether an active web widget publishes this assistant to visitors. "
-            "Visitors get the assistant as configured, so changes to its MCP "
-            "servers and capabilities reach them immediately."
-        )
+            "Saved links, including readable drafts, for interactive editors in "
+            "the space applications list. Null when configuration is not exposed. "
+            "Use specialist_ids for ordinary chat."
+        ),
     )
+
+
+class AssistantWidgetStatus(WidgetExposureStatus):
+    pass
 
 
 class AssistantPublic(InDB, ResourcePermissionsMixin):

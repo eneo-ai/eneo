@@ -179,7 +179,7 @@ async def internal_tool_context(
         async def authenticated_scope() -> ToolContext:
             container = request_container(session=providers.Object(session))
             if claims.widget_visitor is not None:
-                user = await container.widget_authentication_service().authenticate_internal(
+                user = await container.widget_authentication_service().revalidate_execution_scope(
                     claims.widget_visitor, assistant_id=claims.assistant_id
                 )
             else:

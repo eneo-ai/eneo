@@ -18,7 +18,10 @@
 
 import { invalidate } from "$app/navigation";
 import { getErrorMessage } from "$lib/core/errors";
-import { getModelKwargOptionLabel } from "$lib/features/ai-models/ModelKwargCapabilities";
+import {
+  getModelKwargOptionLabel,
+  orderReasoningEfforts
+} from "$lib/features/ai-models/ModelKwargCapabilities";
 import { m } from "$lib/paraglide/messages";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import type { AssistantSkillBindingInput, AssistantSkillBindingSummary, Eneo } from "@eneo/eneo-js";
@@ -345,7 +348,9 @@ export class PolicyDraft {
       if (!capability?.supported || capability.control !== "select") continue;
       for (const option of capability.options ?? []) options.add(option);
     }
-    return Array.from(options);
+    // Least to most effort: met in the models' order, "none" of a second model
+    // came after "high" of the first.
+    return orderReasoningEfforts(options);
   });
   // ---- Dirty tracking (against the last-saved baseline) --------------------
   #initialModelIds = $derived(

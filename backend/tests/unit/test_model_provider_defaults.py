@@ -102,6 +102,7 @@ async def test_get_model_defaults_endpoint_returns_found_payload():
         "supports_vision": False,
         "supports_function_calling": True,
         "supports_reasoning": True,
+        "reasoning_effort_options": ["low", "medium", "high"],
         "input_cost_per_token": None,
         "output_cost_per_token": None,
         "cost_per_minute": None,

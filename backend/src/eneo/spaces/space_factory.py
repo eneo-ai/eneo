@@ -15,7 +15,7 @@ from eneo.database.tables.collections_table import CollectionsTable
 from eneo.database.tables.group_chats_table import GroupChatsTable
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.spaces_table import Spaces
-from eneo.files.file_models import File
+from eneo.files.file_models import File, FileMetadata
 from eneo.group_chat.domain.factories.group_chat_factory import GroupChatFactory
 from eneo.integration.domain.entities.integration_knowledge import (
     IntegrationKnowledge,
@@ -298,7 +298,7 @@ class SpaceFactory:
         | None = None,
         mcp_servers: Sequence["MCPServer"] | None = None,
         assistants_in_db: Sequence["Assistants"] | None = None,
-        assistant_attachments: Mapping[UUID, Sequence[File]] | None = None,
+        assistant_attachments: Mapping[UUID, Sequence[File] | None] | None = None,
         group_chats_in_db: Sequence["GroupChatsTable"] | None = None,
         apps_in_db: Sequence["Apps"] | None = None,
         app_attachments: Mapping[UUID, Sequence[File]] | None = None,
@@ -532,7 +532,7 @@ class SpaceFactory:
             item_kind="assistant",
             build_fn=lambda assistant: self.assistant_factory.create_space_assistant_from_db(
                 assistant_in_db=assistant,
-                attachments=assistant_attachments.get(assistant.id, ()),
+                attachments=assistant_attachments.get(assistant.id) or (),
                 completion_models=completion_models,
                 collections=space_collections,
                 websites=space_websites,
@@ -548,12 +548,20 @@ class SpaceFactory:
             record = records_by_id.get(assistant.id)
             if record is None:
                 continue
+            if record.attachments and assistant_attachments[record.id] is None:
+                # Preserve the complete link set until a caller needs the files.
+                assistant.deferred_attachment_metadata = tuple(
+                    FileMetadata.model_validate(link.file)
+                    for link in record.attachments
+                )
             assistant.specialists = [
                 AssistantSpecialist(
                     id=row.specialist_id,
                     name=records_by_id[row.specialist_id].name,
                     default_description=records_by_id[row.specialist_id].description,
                     user_description=row.description,
+                    available_in_chat=space_in_db.user_id is not None
+                    or records_by_id[row.specialist_id].published,
                 )
                 for row in record.assistant_specialists
                 if row.specialist_id in records_by_id
