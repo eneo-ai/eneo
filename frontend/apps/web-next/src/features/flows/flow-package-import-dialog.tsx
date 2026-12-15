@@ -2,7 +2,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { IconTile } from "@/components/composites/icon-tile";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";

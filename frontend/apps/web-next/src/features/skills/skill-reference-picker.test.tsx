@@ -78,6 +78,8 @@ describe("instruction references", () => {
     const insert = screen.getByRole("button", { name: "Infoga referens" });
     await screen.findByRole("button", { name: "Försök igen" });
     expect(insert.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(insert);
+    expect(onSelect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
     await screen.findByText("Använd korta meningar.");
     expect(screen.queryByRole("textbox", { name: "Sök referens" })).toBeNull();

@@ -27,7 +27,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { getChatService } from "../../ChatService.svelte";
-  import { editedPassage } from "../../documentVersions";
+  import { documentOf, editedPassage } from "../../documentVersions";
   import { chatCapabilityAvailable } from "../../chatCapabilities";
   import { initMcpAppPane } from "../../mcp-apps/McpAppPane.svelte";
   import McpAppPanel from "../../mcp-apps/McpAppPanel.svelte";
@@ -224,10 +224,19 @@
     if (!call) return;
     newestFileId = newest.id;
     if (!opensFilePanel(call)) return;
+    // A call for a Word or PDF file leaves its text as a Markdown document
+    // too. That document is what the panel shows; the file is its download.
+    const made = chat.generatedFileIdsOf(call);
+    const document =
+      documentOf(
+        (chat.currentConversation.messages?.at(-1)?.generated_files ?? []).filter(
+          (file) => made.includes(file.id) && filePreview.canPreview(file)
+        )
+      ) ?? newest;
     untrack(() => {
       const changed = editedPassage(call?.arguments);
       filePreview.arrive(
-        newest,
+        document,
         changed ? { text: changed, locator: null } : null,
         call.tool_call_id
       );

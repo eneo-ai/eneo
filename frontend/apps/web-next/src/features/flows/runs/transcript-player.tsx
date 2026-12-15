@@ -193,8 +193,13 @@ export function useTranscriptPlayback({
   /** Whether the file goes on playing once it has loaded. */
   const pendingPlay = useRef(true);
   const resigned = useRef(false);
-  const [file, setFile] = useState(0);
-  const [src, setSrc] = useState<string | null>(null);
+  const first = target.fileIds.findIndex(Boolean);
+  const [selected, setFile] = useState(first);
+  const file = target.fileIds[selected] ? selected : first;
+  const previous = target.fileIds.slice(0, file).findLastIndex(Boolean);
+  const next = target.fileIds.findIndex((id, index) => index > file && !!id);
+  const [loaded, setSrc] = useState<string | null>(null);
+  const src = file === selected ? loaded : null;
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -254,6 +259,7 @@ export function useTranscriptPlayback({
   }
 
   function seek(fileIndex: number, time: number, until?: number) {
+    if (!target.fileIds[fileIndex]) return;
     stopAt.current = until ?? null;
     const element = audio.current;
     if (!element || !src || fileIndex !== file) {
@@ -370,7 +376,7 @@ export function useTranscriptPlayback({
     }
   }
 
-  if (fileCount === 0) return null;
+  if (first < 0) return null;
 
   const player = (
     <div
@@ -417,7 +423,7 @@ export function useTranscriptPlayback({
             onSeeked={(event) => track(event.currentTarget)}
             onEnded={() => {
               // A recording in parts plays on into its next part.
-              if (file + 1 < fileCount) void load(file + 1, 0);
+              if (next >= 0) void load(next, 0);
             }}
             onError={(event) => {
               // A signed link that ran out: sign again once and go on where it was.
@@ -439,7 +445,7 @@ export function useTranscriptPlayback({
             isLoading={loading}
             isInterruptible
             onClick={() => {
-              if (!loading) void load(0, 0);
+              if (!loading) void load(first, 0);
             }}
           />
         )}
@@ -468,16 +474,16 @@ export function useTranscriptPlayback({
               icon={<ChevronLeft aria-hidden="true" />}
               variant="ghost"
               size="sm"
-              isDisabled={!src || file === 0}
-              onClick={() => goToPart(file - 1)}
+              isDisabled={!src || previous < 0}
+              onClick={() => goToPart(previous)}
             />
             <Button
               label={t("flow_transcript_audio_next_part")}
               endContent={<ChevronRight aria-hidden="true" />}
               variant="ghost"
               size="sm"
-              isDisabled={!src || file + 1 >= fileCount}
-              onClick={() => goToPart(file + 1)}
+              isDisabled={!src || next < 0}
+              onClick={() => goToPart(next)}
             />
           </>
         ) : null}

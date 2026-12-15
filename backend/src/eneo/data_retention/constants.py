@@ -5,6 +5,10 @@
 # web widgets have their own range.
 MIN_RETENTION_DAYS = 1
 MAX_RETENTION_DAYS = 2555
+# A period chosen in hours spans the same range, for content that must be
+# gone within days of its arrival.
+MIN_RETENTION_HOURS = 1
+MAX_RETENTION_HOURS = MAX_RETENTION_DAYS * 24
 
 
 def validate_retention_days(days: int, context: str = "retention") -> int:

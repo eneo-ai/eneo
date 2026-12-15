@@ -7,6 +7,7 @@ import pytest
 from eneo.flows.enums import FlowOutputType
 from eneo.flows.runtime.document_rendering.guidance import (
     document_markdown_guidance,
+    section_markdown_guidance,
 )
 from eneo.flows.runtime.output_formats import OUTPUT_FORMAT_SPECS, resolve_format_spec
 from eneo.flows.runtime.output_formats.base import append_output_format_instructions
@@ -154,6 +155,11 @@ def test_document_output_prompt_without_schema_matches_current_instructions(
     )
     assert "begin with the document title as a level-1 heading" in prompt
     assert "Never write bracketed placeholders" in prompt
+    assert "fenced code block marked chart" in prompt
+
+
+def test_a_template_section_is_not_told_about_charts() -> None:
+    assert "chart" not in section_markdown_guidance()
 
 
 @pytest.mark.parametrize(

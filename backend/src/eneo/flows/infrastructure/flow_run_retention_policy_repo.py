@@ -17,6 +17,7 @@ from eneo.database.tables.spaces_table import Spaces
 from eneo.database.tables.tenant_table import Tenants
 from eneo.flows.domain.flow_retention_hold import FlowRetentionHoldReviewLimit
 from eneo.flows.domain.flow_run_retention_policy import (
+    FlowRunInputFileRetention,
     FlowRunRetentionFlowTarget,
     FlowRunRetentionFlowTargetPage,
     FlowRunRetentionPolicy,
@@ -24,6 +25,7 @@ from eneo.flows.domain.flow_run_retention_policy import (
     FlowRunRetentionSpaceTarget,
     FlowRunRetentionSpaceTargetPage,
     flow_run_retention_policy_settings,
+    require_input_files_within_run_time,
     require_within_space_cap,
 )
 from eneo.flows.flow_retention_policy import (
@@ -176,6 +178,7 @@ class FlowRunRetentionPolicyRepository:
                     Flows.id,
                     Spaces.data_retention_days.label("space_days"),
                     Flows.flow_run_history_retention_days.label("flow_days"),
+                    Flows.flow_run_input_file_retention_hours.label("input_file_hours"),
                 )
                 .join(
                     Spaces,
@@ -191,7 +194,10 @@ class FlowRunRetentionPolicyRepository:
         if row is None:
             raise NotFoundException("Flow not found.")
         return flow_run_retention_policy_settings(
-            flow_id=row.id, space_days=row.space_days, flow_days=row.flow_days
+            flow_id=row.id,
+            space_days=row.space_days,
+            flow_days=row.flow_days,
+            input_file_hours=row.input_file_hours,
         )
 
     async def replace_flow(
@@ -238,6 +244,43 @@ class FlowRunRetentionPolicyRepository:
                 .values(
                     flow_run_history_retention_days=(
                         policy.days if policy is not None else None
+                    )
+                )
+            )
+        return FlowRunRetentionPolicyChange(
+            before=before,
+            after=await self.get_flow(tenant_id=tenant_id, flow_id=flow_id),
+        )
+
+    async def replace_flow_input_files(
+        self,
+        *,
+        tenant_id: UUID,
+        flow_id: UUID,
+        input_files: FlowRunInputFileRetention | None,
+    ) -> FlowRunRetentionPolicyChange:
+        """Store the Flow's time for uploaded run files, or clear it.
+
+        The lock is the one the removal holds shared, so a pass never works
+        from a time that is being replaced."""
+        await acquire_exclusive(self.session, GallringSubject.FLOW_HISTORY)
+        await self._lock_flow(tenant_id=tenant_id, flow_id=flow_id)
+        before = await self.get_flow(tenant_id=tenant_id, flow_id=flow_id)
+        if before.input_files != input_files:
+            require_input_files_within_run_time(
+                space_days=(
+                    before.inherited_policy.days if before.inherited_policy else None
+                ),
+                flow_days=before.local_policy.days if before.local_policy else None,
+                hours=input_files.hours if input_files is not None else None,
+            )
+            await self.session.execute(
+                sa.update(Flows)
+                .where(Flows.id == flow_id)
+                .where(Flows.tenant_id == tenant_id)
+                .values(
+                    flow_run_input_file_retention_hours=(
+                        input_files.hours if input_files is not None else None
                     )
                 )
             )

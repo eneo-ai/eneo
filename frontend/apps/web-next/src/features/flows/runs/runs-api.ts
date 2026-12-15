@@ -56,8 +56,8 @@ const AUDITED_READ = { staleTime: Infinity } as const;
  * How long a run's steps and evidence are kept. While the run is live or
  * awaits review: the app's default, since a review checkpoint's edit or
  * approval changes them without moving the run's progress. Once the run is
- * settled (`isTerminal`, which their keys name): for good, since nothing
- * changes them any more. Transcript corrections and their history always keep
+ * settled, keep them for the current input file revision. Retention
+ * can change their bindings after the run ends. Transcript corrections and their history always keep
  * the default: they are saved, and speakers named, on a settled run too,
  * without moving it. So do the active review and its edits, which exist only
  * while a review is open.
@@ -79,14 +79,22 @@ export const runKeys = {
   /** `version`: what the content-free reads said about the run when this was read. */
   detail: (flowId: string, runId: string, version: string) =>
     ["flows", flowId, "runs", runId, "detail", version] as const,
-  steps: (flowId: string, runId: string, version: string) =>
-    ["flows", flowId, "runs", runId, "steps", version] as const,
+  steps: (flowId: string, runId: string, version: string, filesRevision?: string | null) =>
+    ["flows", flowId, "runs", runId, "steps", version, filesRevision ?? null] as const,
   reviews: (flowId: string, runId: string) => ["flows", flowId, "runs", runId, "review"] as const,
   review: (flowId: string, runId: string, version: string) =>
     [...runKeys.reviews(flowId, runId), version] as const,
   /** `settled`: whether the run had settled (`isTerminal`) when this was read. */
-  evidence: (flowId: string, runId: string, settled: boolean) =>
-    ["flows", flowId, "runs", runId, "evidence", settled ? "settled" : "live"] as const,
+  evidence: (flowId: string, runId: string, settled: boolean, filesRevision?: string | null) =>
+    [
+      "flows",
+      flowId,
+      "runs",
+      runId,
+      "evidence",
+      settled ? "settled" : "live",
+      filesRevision ?? null
+    ] as const,
   corrections: (flowId: string, runId: string) =>
     ["flows", flowId, "runs", runId, "transcript-corrections"] as const,
   revisions: (flowId: string, runId: string, stepId: string) =>
@@ -232,10 +240,11 @@ export function runStepsQueryOptions(
   flowId: string,
   runId: string,
   version: string,
-  settled: boolean
+  settled: boolean,
+  filesRevision?: string | null
 ) {
   return queryOptions({
-    queryKey: runKeys.steps(flowId, runId, version),
+    queryKey: runKeys.steps(flowId, runId, version, filesRevision),
     queryFn: ({ signal }): Promise<RunStep[]> =>
       unwrap(
         browserApi.GET("/api/v1/flows/{id}/runs/{run_id}/steps/", {
@@ -266,9 +275,14 @@ export function getRunGraph(flowId: string, runId: string, signal?: AbortSignal)
   );
 }
 
-export function runEvidenceQueryOptions(flowId: string, runId: string, settled: boolean) {
+export function runEvidenceQueryOptions(
+  flowId: string,
+  runId: string,
+  settled: boolean,
+  filesRevision?: string | null
+) {
   return queryOptions({
-    queryKey: runKeys.evidence(flowId, runId, settled),
+    queryKey: runKeys.evidence(flowId, runId, settled, filesRevision),
     queryFn: ({ signal }): Promise<RunEvidence> =>
       unwrap(
         browserApi.GET("/api/v1/flows/{id}/runs/{run_id}/evidence/", {

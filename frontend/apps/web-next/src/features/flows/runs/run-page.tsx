@@ -470,9 +470,12 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   const settled = progress.data ? isTerminal(progress.data.status.status) : false;
   // The run's latest delivery as its status last said it: sent after the run, it moves on without it.
   const latestDelivery = progress.data?.status.result_delivery ?? null;
+  // Retention changes steps and evidence independently of the run lifecycle.
+  // Keep the detail and open review on their existing keys to preserve edits.
+  const filesRevision = progress.data?.status.input_files_revision;
   const steps = useShownRead(
     useRunRead({
-      ...runStepsQueryOptions(flowId, runId, readSignature ?? "", settled),
+      ...runStepsQueryOptions(flowId, runId, readSignature ?? "", settled, filesRevision),
       enabled: readSignature !== null
     })
   );
@@ -1013,6 +1016,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
                   runId={runId}
                   steps={stepViews}
                   runSettled={settled}
+                  filesRevision={filesRevision}
                 />
               </FoldSection>
             ) : null}

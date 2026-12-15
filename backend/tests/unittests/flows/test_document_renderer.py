@@ -16,11 +16,14 @@ from eneo.flows.runtime.document_rendering.limits import DocumentRenderLimits
 from eneo.flows.runtime.document_rendering.markdown_blocks import (
     parse_markdown_blocks,
 )
+from eneo.flows.runtime.document_rendering.markdown_projection import (
+    blocks_to_markdown,
+)
 from eneo.flows.runtime.document_rendering.service import (
     DocumentRenderService,
     default_document_render_service,
 )
-from eneo.main.exceptions import TypedIOValidationException
+from eneo.main.exceptions import BadRequestException, TypedIOValidationException
 from tests.docx_template_fixtures import docx_paragraphs, docx_tables
 
 pytestmark = pytest.mark.usefixtures("shared_document_runtime")
@@ -135,6 +138,143 @@ def test_markdown_blocks_keep_code_block_content_verbatim():
     )
 
     assert blocks == [DocumentBlock(kind="code", text="**not bold**\n---")]
+
+
+_CHART = (
+    '{"type": "bar", "title": "Befolkning 2025", "labels": ["Sundsvall", "Ånge"], '
+    '"series": [{"name": "Kvinnor", "values": [49800, 4600]}]}'
+)
+_CHART_FENCE = ["```chart", _CHART, "```"]
+
+
+def test_markdown_blocks_take_a_chart_fence_as_a_chart_only_for_a_whole_document():
+    assert parse_markdown_blocks(_CHART_FENCE, charts=True) == [
+        DocumentBlock(kind="chart", text=_CHART)
+    ]
+    # A template section has no charts: there the fence is code like any other.
+    assert parse_markdown_blocks(_CHART_FENCE) == [
+        DocumentBlock(kind="code", text=_CHART)
+    ]
+
+
+def test_markdown_blocks_refuse_a_chart_inside_a_list():
+    lines = ["- Punkt", "", *(f"  {line}" for line in _CHART_FENCE)]
+
+    with pytest.raises(TypedIOValidationException, match="inside a list"):
+        parse_markdown_blocks(lines, charts=True)
+
+
+def test_a_chart_block_is_written_as_the_line_that_places_it():
+    blocks = parse_markdown_blocks(
+        ["Före", "", *_CHART_FENCE, "", "Efter"], charts=True
+    )
+
+    assert blocks_to_markdown(blocks) == (
+        "Före\n\n![Befolkning 2025](image:chart1)\n\nEfter"
+    )
+
+
+async def test_render_docx_draws_a_chart_and_writes_its_figures_under_it():
+    text = "\n".join(
+        [
+            "# Rapport",
+            "",
+            "Före diagrammet.",
+            "",
+            *_CHART_FENCE,
+            "",
+            "Efter diagrammet.",
+        ]
+    )
+
+    blob, _ = await _render_service.render_document(
+        text, "docx", step_order=1, title="Rapport"
+    )
+
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        pictures = [
+            name
+            for name in archive.namelist()
+            if name.startswith("word/media/") and not name.endswith("/")
+        ]
+    assert len(pictures) == 1
+    doc = Document(io.BytesIO(blob))
+    (table,) = docx_tables(doc)
+    assert [cell.text for cell in table.rows[0].cells] == ["Kategori", "Kvinnor"]
+    assert [cell.text for cell in table.rows[1].cells] == ["Sundsvall", "49\u00a0800"]
+    texts = [paragraph.text for paragraph in docx_paragraphs(doc)]
+    assert texts.index("Före diagrammet.") < texts.index("Efter diagrammet.")
+    # The chart's JSON is drawn, never written out.
+    assert not any("series" in paragraph for paragraph in texts)
+
+
+async def test_render_pdf_draws_a_chart():
+    blob, mimetype = await _render_service.render_document(
+        "\n".join(["# Rapport", "", *_CHART_FENCE]),
+        "pdf",
+        step_order=1,
+        title="Rapport",
+    )
+
+    assert mimetype == "application/pdf"
+    with pdfplumber.open(io.BytesIO(blob)) as pdf:
+        assert len(pdf.pages[0].images) == 1
+        assert "Sundsvall" in pdf.pages[0].extract_text()
+
+
+async def test_chart_tables_share_the_document_row_limit():
+    # Two authored rows plus three chart rows, including both headers.
+    text = "\n".join(["| A | B |", "|---|---|", "| a | b |", "", *_CHART_FENCE])
+    service = DocumentRenderService(limits=DocumentRenderLimits(max_table_rows=4))
+    with pytest.raises(TypedIOValidationException, match="chart1.*table rows"):
+        await service.render_document(text, "docx", step_order=1, title="Rapport")
+
+    without_table = text.replace('{"type"', '{"table": false, "type"')
+    blob, _ = await service.render_document(
+        without_table, "docx", step_order=1, title="Rapport"
+    )
+    assert len(docx_tables(Document(io.BytesIO(blob)))) == 1
+
+    exact = DocumentRenderService(limits=DocumentRenderLimits(max_table_rows=5))
+    blob, _ = await exact.render_document(text, "docx", step_order=1, title="Rapport")
+    assert len(docx_tables(Document(io.BytesIO(blob)))) == 2
+
+
+async def test_render_says_which_chart_was_refused_and_why():
+    mismatched = _CHART.replace('["Sundsvall", "Ånge"]', '["Sundsvall"]')
+
+    with pytest.raises(TypedIOValidationException) as refusal:
+        await _render_service.render_document(
+            "\n".join(["# Rapport", "", "```chart", mismatched, "```"]),
+            "docx",
+            step_order=1,
+            title="Rapport",
+        )
+
+    assert refusal.value.code == "typed_io_render_failed"
+    message = str(refusal.value)
+    assert message.startswith("A chart in the document could not be drawn.")
+    assert "chart1" in message
+    assert "2 values but there are 1 labels" in message
+
+
+async def test_render_says_when_the_runtime_does_not_take_charts(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def runtime_before_charts(**_: object) -> tuple[bytes, str]:
+        raise BadRequestException("refused", context={"runtime_code": "INVALID_INPUT"})
+
+    monkeypatch.setattr(runtime_client, "render_document", runtime_before_charts)
+
+    with pytest.raises(TypedIOValidationException, match="does not draw charts"):
+        await _render_service.render_document(
+            "\n".join(_CHART_FENCE), "docx", step_order=1, title="Rapport"
+        )
+    # Without charts the same refusal keeps its general wording.
+    with pytest.raises(TypedIOValidationException, match="within its limits"):
+        await _render_service.render_document(
+            "Text", "docx", step_order=1, title="Rapport"
+        )
 
 
 def test_markdown_blocks_treat_setext_marker_as_rule_not_heading():

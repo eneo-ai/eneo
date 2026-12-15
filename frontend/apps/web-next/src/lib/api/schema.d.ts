@@ -8938,7 +8938,7 @@ export interface paths {
     };
     /**
      * Get a Flow run-history retention policy
-     * @description Return the Flow's own time, its Space's time and the time that applies. The Space's time caps every Flow in the Space, and a Flow may choose a shorter one: with the Space at 60 days, a Flow can keep 30, and a stored 90 applies as 60. Reading the policy never deletes run data. A deleted Flow is accepted.
+     * @description Return the Flow's own time, its Space's time and the time that applies. The Space's time caps every Flow in the Space, and a Flow may choose a shorter one: with the Space at 60 days, a Flow can keep 30, and a stored 90 applies as 60. `input_files` is the Flow's time, in hours, for files uploaded as input to its runs. Reading the policy never deletes run data. A deleted Flow is accepted.
      */
     get: operations["get_flow_run_retention_policy"];
     /**
@@ -8946,6 +8946,26 @@ export interface paths {
      * @description Replace the Flow's own time, or clear it to follow the Space. Operational retention remains editable after a Flow definition is published because it does not mutate the published definition. A run that started while its shared Space had a time is removed automatically once the shorter of the Space's and the Flow's time has passed, as long as the Space keeps its time. Without a Space time, only an explicit administrator purge removes runs. A deleted Flow is accepted. The change waits for an open history deletion to finish. A change sent with `expected_effective_days` is refused when the time that applies is another, and one sent with `expected_inherited_days` when the Space's time is another (409 `retention_time_changed`).
      */
     put: operations["replace_flow_run_retention_policy"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace a Flow's retention time for uploaded run files
+     * @description Replace the Flow's time for files uploaded as input to its runs, or clear it to keep them as long as the run. The time is in hours and counted from the upload. A file older than the time is removed automatically, also one uploaded before the time was set and one that was never used in a run. The run, its transcript and what its steps produced stay until the run's own time. A file waits while a step that reads it is queued or running, and while a legal hold covers the Flow or a run that used it. The first removal is recorded in `runtime_input_files_removed_at`. A deleted Flow is accepted. The change waits for an open history deletion to finish.
+     */
+    put: operations["replace_flow_run_input_file_retention"];
     post?: never;
     delete?: never;
     options?: never;
@@ -12490,7 +12510,7 @@ export interface paths {
     put?: never;
     /**
      * Ask Widget
-     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search; specialists, image generation, images returned by tools and uploads are not available to visitors. The stream never carries the model, reasoning or tool results; references and tool calls follow the widget's `show_sources` and `show_tool_activity`.
+     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search. An activated specialist package may consult published specialists. One visitor message covers the whole question. Specialist details, references and tool activity follow the widget's `show_specialist_answers`, `show_sources` and `show_tool_activity`. Images, uploads, private handoffs, reasoning and tool results are excluded.
      */
     post: operations["ask_widget_api_v1_widgets__public_id__ask__post"];
     delete?: never;
@@ -14383,6 +14403,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /** AskResponse */
     AskResponse: {
@@ -14417,6 +14439,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * AssistantActivityStats
@@ -14885,6 +14909,11 @@ export interface components {
        */
       completion_model_id?: string | null;
       completion_model_kwargs?: components["schemas"]["ModelKwargs"] | null;
+      /**
+       * Configured Specialist Ids
+       * @description Saved links, including readable drafts, for interactive editors in the space applications list. Null when configuration is not exposed. Use specialist_ids for ordinary chat.
+       */
+      configured_specialist_ids?: string[] | null;
       /** Created At */
       created_at?: string | null;
       /** Description */
@@ -14955,6 +14984,12 @@ export interface components {
     };
     /** AssistantSpecialistPublic */
     AssistantSpecialistPublic: {
+      /**
+       * Available In Chat
+       * @description Available through this link in ordinary chat under its publication policy.
+       * @default false
+       */
+      available_in_chat?: boolean;
       /** Default Description */
       default_description?: string | null;
       /** Handle */
@@ -15172,11 +15207,15 @@ export interface components {
     AssistantType: "assistant" | "default-assistant";
     /** AssistantWidgetStatus */
     AssistantWidgetStatus: {
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
       /**
-       * Serves Active Widget
-       * @description Whether an active web widget publishes this assistant to visitors. Visitors get the assistant as configured, so changes to its MCP servers and capabilities reach them immediately.
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
        */
-      serves_active_widget: boolean;
+      widget_exposure?: components["schemas"]["WidgetExposure"];
     };
     /** AttachmentLimits */
     AttachmentLimits: {
@@ -15793,6 +15832,41 @@ export interface components {
       | "flow_step_tool_arguments_classification_write_down"
       | "flow_step_security_classification_mismatch"
       | "flow_step_output_classification_write_down";
+    /** CollectionDetailsPublic */
+    CollectionDetailsPublic: {
+      /** Created At */
+      created_at?: string | null;
+      embedding_model: components["schemas"]["EmbeddingModelPublic"];
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      metadata: components["schemas"]["CollectionMetadata"];
+      /** Name */
+      name: string;
+      /**
+       * Permissions
+       * @default []
+       */
+      permissions?: components["schemas"]["ResourcePermission"][];
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
+      /**
+       * Space Id
+       * Format: uuid
+       */
+      space_id: string;
+      /** Updated At */
+      updated_at?: string | null;
+      /**
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
+       */
+      widget_exposure?: components["schemas"]["WidgetExposure"];
+    };
     /** CollectionMetadata */
     CollectionMetadata: {
       /** Num Info Blobs */
@@ -16654,6 +16728,12 @@ export interface components {
        * @default false
        */
       stream?: boolean;
+      /**
+       * Test Draft Specialists
+       * @description Start a separate assistant editor conversation including readable drafts.
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       tools?: components["schemas"]["UseTools"] | null;
     };
     /** Counts */
@@ -19315,6 +19395,7 @@ export interface components {
       | "flow_run_retry_source_version_stale"
       | "flow_run_retry_nothing_to_reuse"
       | "flow_run_retry_prefix_unsupported"
+      | "flow_run_input_files_removed"
       | "flow_run_required_step_input_missing"
       | "flow_document_runtime_required"
       | "flow_step_read_lost_producer"
@@ -21365,6 +21446,7 @@ export interface components {
      *         "source": "flow",
      *         "state": "configured"
      *       },
+     *       "run_input_file_retention_hours": 70,
      *       "space_id": "00000000-0000-0000-0000-000000000020",
      *       "space_name": "HR",
      *       "step_count": 2,
@@ -21440,6 +21522,11 @@ export interface components {
       run_history_retention:
         | components["schemas"]["FlowRunRetentionOff"]
         | components["schemas"]["FlowRunRetentionConfigured"];
+      /**
+       * Run Input File Retention Hours
+       * @description Hours after the upload at which a file uploaded as input to a run of the Flow is removed automatically, while the run and what it produced stay until the run's own time. Null when uploaded files stay as long as the run.
+       */
+      run_input_file_retention_hours?: number | null;
       /**
        * Space Id
        * Format: uuid
@@ -24218,6 +24305,7 @@ export interface components {
      *             "runtime_input_file_ids": [
      *               "00000000-0000-0000-0000-000000000701"
      *             ],
+     *             "runtime_input_file_removal_status": "none",
      *             "started_at": "2026-03-17T10:05:05Z",
      *             "status": "completed",
      *             "step_id": "00000000-0000-0000-0000-000000000101",
@@ -24240,7 +24328,7 @@ export interface components {
      *           }
      *         ]
      *       },
-     *       "content_hash": "9a108ff7ef46fdb5eb4ec83a7af89ec0e01aeac5450854ebeec8d0518e98bd4e",
+     *       "content_hash": "079fa0a402993c58c99c9efc04ec82de876fdd88591ff768566f746631a945f7",
      *       "generated_at": "2026-03-31T12:00:00Z",
      *       "manifest": {
      *         "actor": {
@@ -24276,7 +24364,7 @@ export interface components {
      *           "total_size_bytes": 14012,
      *           "tracking_state": "tracked"
      *         },
-     *         "content_hash": "9a108ff7ef46fdb5eb4ec83a7af89ec0e01aeac5450854ebeec8d0518e98bd4e",
+     *         "content_hash": "079fa0a402993c58c99c9efc04ec82de876fdd88591ff768566f746631a945f7",
      *         "content_hash_input": "redacted",
      *         "detail_mode": "redacted",
      *         "export_reason": "support_debug",
@@ -24942,6 +25030,7 @@ export interface components {
      *           "runtime_input_file_ids": [
      *             "00000000-0000-0000-0000-000000000701"
      *           ],
+     *           "runtime_input_file_removal_status": "none",
      *           "started_at": "2026-03-17T10:05:05Z",
      *           "status": "completed",
      *           "step_id": "00000000-0000-0000-0000-000000000101",
@@ -25101,6 +25190,31 @@ export interface components {
        * @description Exact terminal text produced by the published final step.
        */
       text: string;
+    };
+    /**
+     * FlowRunInputFileRetention
+     * @example {
+     *       "hours": 70
+     *     }
+     */
+    FlowRunInputFileRetention: {
+      /**
+       * Hours
+       * @description Age in hours, counted from the upload, after which a file uploaded as input to a run of the Flow is removed. The run and what it produced stay until the run's own time. At most the run's time, when it has one.
+       */
+      hours: number;
+    };
+    /**
+     * FlowRunInputFileRetentionReplaceRequest
+     * @example {
+     *       "input_files": {
+     *         "hours": 70
+     *       }
+     *     }
+     */
+    FlowRunInputFileRetentionReplaceRequest: {
+      /** @description The Flow's time for files uploaded as input to its runs, or null to keep them as long as the run. */
+      input_files: components["schemas"]["FlowRunInputFileRetention"] | null;
     };
     /**
      * FlowRunLifecycleSource
@@ -25789,6 +25903,9 @@ export interface components {
      *       "inherited_policy": {
      *         "days": 7
      *       },
+     *       "input_files": {
+     *         "hours": 70
+     *       },
      *       "local_policy": {
      *         "days": 3
      *       },
@@ -25806,6 +25923,8 @@ export interface components {
         | components["schemas"]["FlowRunRetentionConfigured"];
       /** @description The Space's time, which caps this Flow, or null when the Space has none. */
       inherited_policy: components["schemas"]["FlowRunRetentionPolicy"] | null;
+      /** @description The Flow's time for files uploaded as input to its runs, or null when they stay as long as the run. It is the Flow's alone: no other level sets it. */
+      input_files: components["schemas"]["FlowRunInputFileRetention"] | null;
       /** @description The Flow's own time, or null when it follows its Space. */
       local_policy: components["schemas"]["FlowRunRetentionPolicy"] | null;
       /**
@@ -26821,6 +26940,11 @@ export interface components {
        */
       id: string;
       /**
+       * Input Files Revision
+       * @description Opaque cache key for the run's input file bindings. When it changes, refresh steps and evidence even if the run has finished.
+       */
+      input_files_revision?: string | null;
+      /**
        * Job Id
        * @description Background job that owns the current execution attempt. Diagnostic only; it is not addressable through the public API.
        */
@@ -26949,6 +27073,7 @@ export interface components {
      *       "runtime_input_file_ids": [
      *         "00000000-0000-0000-0000-000000000701"
      *       ],
+     *       "runtime_input_file_removal_status": "none",
      *       "runtime_input_files": [
      *         {
      *           "file_id": "00000000-0000-0000-0000-000000000701",
@@ -27158,14 +27283,25 @@ export interface components {
       result_files?: components["schemas"]["FlowRunStepResultFile"][];
       /**
        * Runtime Input File Ids
-       * @description File ids submitted as runtime input for the current attempt of this step result.
+       * @description Remaining runtime input file IDs for the current attempt, in submission order.
        */
       runtime_input_file_ids?: string[];
+      /**
+       * Runtime Input File Removal Status
+       * @description Whether retention has removed none, some or all of the step's input files.
+       * @enum {string}
+       */
+      readonly runtime_input_file_removal_status: "none" | "partial" | "complete";
       /**
        * Runtime Input Files
        * @description Name and MIME type of each file in `runtime_input_file_ids`, in the same order, for files in the run's tenant. Read by the step outputs endpoint; null in evidence reads, which carry the same names in `input_payload_json.runtime_input.files`.
        */
       runtime_input_files?: components["schemas"]["FlowRunStepInputFilePublic"][] | null;
+      /**
+       * Runtime Input Files Removed At
+       * @description Time of the first input file removal for this step, or null before any removal. Historical input may retain file names, other metadata and extracted text.
+       */
+      runtime_input_files_removed_at?: string | null;
       /**
        * Runtime Input Live Transcript Id
        * @description The live transcript the run submitted for this step (`live_transcript_id`), whether or not it could be used. Send it again beside `streamed` when starting a new run with the same files in the same order. Read by the step outputs endpoint; null in evidence reads.
@@ -28312,6 +28448,7 @@ export interface components {
      *         "source": "flow",
      *         "state": "configured"
      *       },
+     *       "run_input_file_retention_hours": 70,
      *       "space_id": "00000000-0000-0000-0000-000000000020",
      *       "space_name": "HR",
      *       "step_count": 2,
@@ -28356,6 +28493,11 @@ export interface components {
       run_history_retention:
         | components["schemas"]["FlowRunRetentionOff"]
         | components["schemas"]["FlowRunRetentionConfigured"];
+      /**
+       * Run Input File Retention Hours
+       * @description Hours after the upload at which a file uploaded as input to a run of the Flow is removed automatically, while the run and what it produced stay until the run's own time. Null when uploaded files stay as long as the run.
+       */
+      run_input_file_retention_hours?: number | null;
       /**
        * Space Id
        * Format: uuid
@@ -29978,6 +30120,7 @@ export interface components {
      *           "source": "flow",
      *           "state": "configured"
      *         },
+     *         "run_input_file_retention_hours": 70,
      *         "space_id": "00000000-0000-0000-0000-000000000020",
      *         "space_name": "HR",
      *         "step_count": 2,
@@ -33734,6 +33877,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * MessageFeedback
@@ -33835,6 +33980,8 @@ export interface components {
       tools: components["schemas"]["UseTools"];
       /** Updated At */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /** MetadataCount */
     MetadataCount: {
@@ -33933,6 +34080,11 @@ export interface components {
     ModelKwargCapability: {
       /** Control */
       control?: ("slider" | "select") | null;
+      /**
+       * Manual
+       * @default false
+       */
+      manual?: boolean;
       /** Maximum */
       maximum?: number | null;
       /** Minimum */
@@ -38227,6 +38379,8 @@ export interface components {
        * @default null
        */
       updated_at?: string | null;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * SSEReasoning
@@ -38336,6 +38490,22 @@ export interface components {
       session_id: string;
       /** Tool Call Id */
       tool_call_id: string;
+    };
+    /** SSEWidgetSpecialistAnswer */
+    SSEWidgetSpecialistAnswer: {
+      /**
+       * Eneo Event Type
+       * @default widget_specialist_answer
+       * @constant
+       */
+      eneo_event_type?: "widget_specialist_answer";
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /** Widget Specialist Answers */
+      widget_specialist_answers: components["schemas"]["WidgetSpecialistAnswer"][];
     };
     /**
      * ScheduleState
@@ -38769,6 +38939,11 @@ export interface components {
       messages: components["schemas"]["Message"][];
       /** Name */
       name: string;
+      /**
+       * Test Draft Specialists
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       /** Updated At */
       updated_at?: string | null;
     };
@@ -41040,6 +41215,12 @@ export interface components {
        * @default false
        */
       reasoning?: boolean;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand for a model whose levels cannot be discovered (a self-hosted one, say). Needs `reasoning`. An empty list means the model reasons but takes no level. Left out, the levels are discovered. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       security_classification?: components["schemas"]["ModelId"] | null;
       /**
        * Supports Strict Tool Schema
@@ -41088,6 +41269,12 @@ export interface components {
       output_cost_per_token?: number | string | null;
       /** Reasoning */
       reasoning?: boolean | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand. Needs a model marked as reasoning. An empty list means the model reasons but takes no level; `null` goes back to the discovered levels. Left out, levels set by hand are kept for as long as the model stays marked as reasoning. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       security_classification?: components["schemas"]["ModelId"] | null;
       /** Stability */
       stability?: string | null;
@@ -44198,6 +44385,11 @@ export interface components {
       /** Revision */
       revision: number;
     };
+    /**
+     * WidgetExposure
+     * @enum {string}
+     */
+    WidgetExposure: "none" | "on_publication" | "active" | "unavailable" | "unknown";
     /** WidgetExternalToolPublic */
     WidgetExternalToolPublic: {
       /**
@@ -44528,6 +44720,11 @@ export interface components {
       revision: number;
       /** Show Sources */
       show_sources: boolean;
+      /**
+       * Show Specialist Answers
+       * @default false
+       */
+      show_specialist_answers?: boolean;
       /** Show Tool Activity */
       show_tool_activity: boolean;
       /**
@@ -44535,6 +44732,11 @@ export interface components {
        * Format: uuid
        */
       space_id: string;
+      /**
+       * Specialists Enabled
+       * @default false
+       */
+      specialists_enabled?: boolean;
       status: components["schemas"]["WidgetStatus"];
       /**
        * Target Id
@@ -44553,6 +44755,13 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+      /**
+       * Visitor Capabilities
+       * @description Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.
+       */
+      visitor_capabilities?: (
+        "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
+      )[];
     };
     /**
      * WidgetPublicConfig
@@ -44586,6 +44795,11 @@ export interface components {
        */
       show_sources: boolean;
       /**
+       * Show Specialist Answers
+       * @default false
+       */
+      show_specialist_answers?: boolean;
+      /**
        * Show Tool Activity
        * @description False when the tools and MCP servers behind an answer stay out of the visitor's view; the tools run either way.
        */
@@ -44599,6 +44813,26 @@ export interface components {
       theme: components["schemas"]["WidgetTheme"];
       /** Token Generation */
       token_generation: number;
+    };
+    /** WidgetSpecialistAnswer */
+    WidgetSpecialistAnswer: {
+      /** Activity */
+      activity?: string[];
+      /** Answer */
+      answer: string;
+      /** Name */
+      name: string;
+      /** Ordinal */
+      ordinal: number;
+      /** Sources */
+      sources?: components["schemas"]["WidgetSpecialistSource"][];
+    };
+    /** WidgetSpecialistSource */
+    WidgetSpecialistSource: {
+      /** Title */
+      title: string;
+      /** Url */
+      url?: string | null;
     };
     /**
      * WidgetStatus
@@ -44836,6 +45070,8 @@ export interface components {
       revision: number;
       /** Show Sources */
       show_sources?: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers?: boolean;
       /** Show Tool Activity */
       show_tool_activity?: boolean;
       /**
@@ -57724,6 +57960,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Updated At */
             updated_at?: string | null;
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             $defs: {
               /** CompletionModelPublic */
               CompletionModelPublic: {
@@ -58064,6 +58302,11 @@ export interface operations {
               ModelKwargCapability: {
                 /** Control */
                 control?: ("slider" | "select") | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
                 /** Maximum */
                 maximum?: number | null;
                 /** Minimum */
@@ -58175,6 +58418,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Activity */
+                activity?: string[];
+                /** Answer */
+                answer: string;
+                /** Name */
+                name: string;
+                /** Ordinal */
+                ordinal: number;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -58343,6 +58606,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Updated At */
             updated_at?: string | null;
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             $defs: {
               /** CompletionModelPublic */
               CompletionModelPublic: {
@@ -58683,6 +58948,11 @@ export interface operations {
               ModelKwargCapability: {
                 /** Control */
                 control?: ("slider" | "select") | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
                 /** Maximum */
                 maximum?: number | null;
                 /** Minimum */
@@ -58794,6 +59064,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Activity */
+                activity?: string[];
+                /** Answer */
+                answer: string;
+                /** Name */
+                name: string;
+                /** Ordinal */
+                ordinal: number;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -59448,6 +59738,15 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -59497,6 +59796,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ExportJobResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
         };
       };
       /** @description Forbidden */
@@ -59558,6 +59866,15 @@ export interface operations {
           "application/json": components["schemas"]["GeneralError"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -59610,6 +59927,15 @@ export interface operations {
       };
       /** @description Bad Request */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
         headers: {
           [name: string]: unknown;
         };
@@ -59738,6 +60064,15 @@ export interface operations {
           "application/json": components["schemas"]["ExportJobStatusResponse"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -59795,6 +60130,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AuditLogListResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
         };
       };
       /** @description Forbidden */
@@ -61330,6 +61674,8 @@ export interface operations {
                 tools: components["schemas"]["UseTools"];
                 /** Updated At */
                 updated_at?: string | null;
+                /** Widget Specialist Answers */
+                widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
                 $defs: {
                   /** CompletionModelPublic */
                   CompletionModelPublic: {
@@ -61671,6 +62017,11 @@ export interface operations {
                   ModelKwargCapability: {
                     /** Control */
                     control?: ("slider" | "select") | null;
+                    /**
+                     * Manual
+                     * @default false
+                     */
+                    manual?: boolean;
                     /** Maximum */
                     maximum?: number | null;
                     /** Minimum */
@@ -61782,6 +62133,26 @@ export interface operations {
                   UseTools: {
                     /** Assistants */
                     assistants: components["schemas"]["ToolAssistant"][];
+                  };
+                  /** WidgetSpecialistAnswer */
+                  WidgetSpecialistAnswer: {
+                    /** Activity */
+                    activity?: string[];
+                    /** Answer */
+                    answer: string;
+                    /** Name */
+                    name: string;
+                    /** Ordinal */
+                    ordinal: number;
+                    /** Sources */
+                    sources?: components["schemas"]["WidgetSpecialistSource"][];
+                  };
+                  /** WidgetSpecialistSource */
+                  WidgetSpecialistSource: {
+                    /** Title */
+                    title: string;
+                    /** Url */
+                    url?: string | null;
                   };
                 };
               }
@@ -64661,6 +65032,7 @@ export interface operations {
            *             "source": "flow",
            *             "state": "configured"
            *           },
+           *           "run_input_file_retention_hours": 70,
            *           "space_id": "00000000-0000-0000-0000-000000000020",
            *           "space_name": "HR",
            *           "step_count": 2,
@@ -71654,7 +72026,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["CollectionPublic"];
+          "application/json": components["schemas"]["CollectionDetailsPublic"];
         };
       };
       /** @description Not Found */
@@ -78645,6 +79017,89 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+    };
+  };
+  replace_flow_run_input_file_retention: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        flow_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FlowRunInputFileRetentionReplaceRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FlowRunRetentionPolicySettings"];
+        };
+      };
+      /** @description The time is longer than the time that applies to the Flow's runs (`retention_exceeds_space`). `context` names that time in days and the level it comes from. Nothing changed. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "retention_exceeds_space",
+           *       "eneo_error_code": 9086,
+           *       "message": "The retention period is longer than the limit that applies here."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Caller lacks retention_manage (`retention_permission_required`), or used an API key: retention is changed or stopped by signed-in people only (`retention_person_required`). A Flow's time also needs the role that sets retention in its Space: a space admin in a shared space, or in a personal space its owner with the right to edit Flows (`forbidden_action`). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "retention_permission_required",
+           *       "eneo_error_code": 9001,
+           *       "message": "Need permission retention_manage."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Flow not found in the administrator's Organization. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "not_found",
+           *       "eneo_error_code": 9000,
+           *       "message": "Flow not found."
+           *     }
+           */
           "application/json": components["schemas"]["GeneralError"];
         };
       };
@@ -89470,6 +89925,8 @@ export interface operations {
             tools: components["schemas"]["UseTools"];
             /** Updated At */
             updated_at?: string | null;
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             $defs: {
               /** CompletionModelPublic */
               CompletionModelPublic: {
@@ -89810,6 +90267,11 @@ export interface operations {
               ModelKwargCapability: {
                 /** Control */
                 control?: ("slider" | "select") | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
                 /** Maximum */
                 maximum?: number | null;
                 /** Minimum */
@@ -89921,6 +90383,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Activity */
+                activity?: string[];
+                /** Answer */
+                answer: string;
+                /** Name */
+                name: string;
+                /** Ordinal */
+                ordinal: number;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };

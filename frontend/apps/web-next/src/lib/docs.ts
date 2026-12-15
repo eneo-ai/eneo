@@ -16,7 +16,8 @@ const INTRODUCED_BY = {
   "guides/assistant-specialists": "assistant-specialists",
   "guides/embed-widget": "web-widgets",
   "guides/flows/integrating-flows": "flows",
-  "guides/oidc-federation/single-tenant": "admin-sign-in-settings"
+  "guides/oidc-federation/single-tenant": "admin-sign-in-settings",
+  "guides/sharepoint-integration": "sharepoint-credential-health"
 } as const;
 
 /** Public docs keep English at existing URLs; Swedish is a sibling route. */

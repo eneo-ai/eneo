@@ -129,6 +129,21 @@ export function hasUnderlag(bindings: unknown): boolean {
 // Uploads when the flow runs: `input_config.runtime_input`.
 // ---------------------------------------------------------------------------
 
+export function uploadConflict(
+  step: Pick<StepConfig, "input_source" | "input_type" | "input_config" | "input_bindings">
+): "item_map" | "implicit_json" | null {
+  const map = objectOf(step.input_config).item_map;
+  if (map === true || (isJsonObject(map) && map.enabled !== false)) return "item_map";
+  if (
+    step.input_source === "previous_step" &&
+    step.input_type === "json" &&
+    !hasUnderlag(step.input_bindings)
+  ) {
+    return "implicit_json";
+  }
+  return null;
+}
+
 export type RuntimeInputFormat = "document" | "audio" | "file";
 
 export type RuntimeInput = {

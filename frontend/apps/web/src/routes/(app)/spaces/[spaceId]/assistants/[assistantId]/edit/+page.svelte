@@ -75,8 +75,11 @@
         activation_mode: binding.activation_mode
       })),
       eneo: data.eneo,
-      onUpdateDone(_assistant, changes) {
-        void refreshCurrentSpace("applications");
+      onUpdateDone(assistant, changes) {
+        // The default assistant is returned separately from the space application list.
+        void refreshCurrentSpace(
+          assistant.id === $currentSpace.default_assistant?.id ? undefined : "applications"
+        );
         if (changes.skill_bindings !== undefined || changes.completion_model !== undefined) {
           void invalidate("space:skills").catch((error) => {
             console.error("Failed to refresh Assistant Skill runtime", error);
@@ -216,6 +219,17 @@
 
   <Page.Main>
     <Settings.Page>
+      {#if data.servesActiveWidget}
+        <WidgetPublishedNotice
+          href={hasPermission(data.user)("admin") ? localizeHref("/admin/widgets") : undefined}
+        />
+      {:else if data.exposedOnPublication}
+        <p class="text-secondary text-sm">{m.widget_specialist_publish_notice()}</p>
+      {:else if data.widgetExposure === "unavailable"}
+        <p class="text-secondary text-sm">{m.widget_link_unavailable()}</p>
+      {:else if data.widgetExposure === "unknown"}
+        <p class="text-secondary text-sm">{m.widget_link_unknown()}</p>
+      {/if}
       <Settings.Group title={m.general()}>
         <Settings.Row
           title={m.name()}
@@ -489,17 +503,7 @@
       </Settings.Group>
 
       <Settings.Group title={m.tools()}>
-        {#if data.servesActiveWidget}
-          <WidgetPublishedNotice
-            href={hasPermission(data.user)("widgets")
-              ? localizeHref(
-                  `/spaces/${$currentSpace.routeId}/assistants/${data.assistant.id}/widget`
-                )
-              : hasPermission(data.user)("admin")
-                ? localizeHref("/admin/widgets")
-                : undefined}
-          />
-        {:else}
+        {#if !data.servesActiveWidget && !data.exposedOnPublication && (!data.widgetExposure || data.widgetExposure === "none")}
           <p class="text-secondary text-sm">
             {#if data.servesActiveWidget === null}{m.widget_admin_assistant_status_unknown()}{/if}
             {m.widget_admin_assistant_notice_conditional()}
@@ -551,7 +555,26 @@
           {#if toolModel && !toolModel.supports_tool_calling}
             <p class="text-warning-stronger mb-3 text-sm">{m.specialists_need_tool_model()}</p>
           {/if}
-          <SpecialistList bind:specialists={$update.specialists} excludeIds={[$resource.id]} />
+          <SpecialistList
+            bind:specialists={$update.specialists}
+            supportsTools={toolModel?.supports_tool_calling === true}
+            excludeIds={[$resource.id]}
+            publishing={data.eneo.assistants}
+            assistantName={$resource.name}
+            preview={$currentChanges.diff.specialists !== undefined ||
+              $currentChanges.diff.completion_model !== undefined}
+          />
+          {#if !$currentSpace.personal && toolModel?.supports_tool_calling && $resource.specialists?.length && !$currentChanges.hasUnsavedChanges}
+            <Button
+              class="mt-2"
+              variant="outline"
+              href={localizeHref(
+                `/spaces/${$currentSpace.routeId}/chat/?type=assistant&id=${$resource.id}&test_specialists=1`
+              )}
+            >
+              {m.specialists_test_with_drafts()}
+            </Button>
+          {/if}
           <p class="text-muted mt-2 text-xs">{m.specialists_depth_note()}</p>
         </Settings.Row>
       </Settings.Group>
@@ -634,6 +657,7 @@
           {#if data.assistant.permissions?.includes("publish")}
             <Settings.Row title={m.status()} description={m.publishing_description()}>
               <PublishingSetting
+                resourceKind="assistant"
                 endpoints={data.eneo.assistants}
                 resource={data.assistant}
                 hasUnsavedChanges={$currentChanges.hasUnsavedChanges}

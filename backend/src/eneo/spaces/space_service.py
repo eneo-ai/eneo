@@ -297,6 +297,12 @@ class SpaceService:
 
         return await self.repo.add(space)
 
+    async def get_actor_for_read(self, space_id: UUID) -> "SpaceActor":
+        facts = await self.repo.get_space_access_facts(space_id)
+        actor = self.actor_manager.get_space_actor(facts)
+        _require_space_read(actor)
+        return actor
+
     async def get_space(self, id: UUID) -> Space:
         space = await self.repo.one(id)
         _require_space_read(self._get_actor(space))
@@ -421,7 +427,11 @@ class SpaceService:
                 require_retention_manage(self.user)
                 await acquire_exclusive(self.repo.session, GallringSubject.FLOW_HISTORY)
                 changes_retention = True
-        if changes_retention or is_provided(icon_id):
+        if (
+            changes_retention
+            or is_provided(icon_id)
+            or is_provided(security_classification)
+        ):
             await self.repo.lock(id)
         space = await self.get_space(id)
         actor = self._get_actor(space)
@@ -629,7 +639,7 @@ class SpaceService:
             )
 
         # Read before the update: the stored links follow the domain's rule.
-        changes_security_level = is_provided(
+        level_changed = is_provided(
             security_classification
         ) and space.changes_security_level(space_security_classification)
         space.update(
@@ -668,7 +678,7 @@ class SpaceService:
                 else NOT_PROVIDED,
                 minimum_security_level=(
                     space.security_classification.security_level
-                    if changes_security_level
+                    if level_changed
                     and space.security_classification
                     and space.security_classification.security_enabled
                     else None
@@ -729,6 +739,15 @@ class SpaceService:
                 security_classification_id
             )
         )
+        # The same rule as the update: the same level removes nothing.
+        if not space.changes_security_level(security_classification):
+            return SpaceSecurityClassificationImpactAnalysis(
+                space=space,
+                affected_completion_models=[],
+                affected_embedding_models=[],
+                affected_transcription_models=[],
+            )
+
         # The linked lists: a model already below the classification is
         # removed by the change too, so the preview names it.
         current_completion_models = space.linked_completion_models
@@ -1234,16 +1253,7 @@ class SpaceService:
 
         actor = self._get_actor(space)
 
-        if not actor.can_read_space():
-            raise UnauthorizedException(
-                "You do not have permission to read this space.",
-                code="forbidden_action",
-                context={
-                    "resource_type": "space",
-                    "action": "read",
-                    "auth_layer": "domain_policy",
-                },
-            )
+        _require_space_read(actor)
 
         return space
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
@@ -74,7 +74,7 @@ it("offers the integrations as a radio group; one not connected says why", async
       : ok({ items: [] })
   );
   renderInApp(<ImportKnowledgeDialog open onOpenChange={() => {}} />);
-  const dialog = await screen.findByRole("dialog", { name: "Importera kunskap" });
+  const dialog = await screen.findByRole("dialog", { name: "Välj källa" });
 
   const choices = await within(dialog).findByRole("radiogroup", { name: "Integrationer" });
   const intranet = within(choices).getByRole("radio", { name: /Intranät/ });
@@ -104,16 +104,43 @@ it("offers SharePoint only, and continues with the integration chosen", async ()
       : ok({ items: [] })
   );
   renderInApp(<ImportKnowledgeDialog open onOpenChange={() => {}} />);
-  const dialog = await screen.findByRole("dialog", { name: "Importera kunskap" });
-  const archive = await within(dialog).findByRole("radio", { name: /Arkiv/ });
+  const dialog = await screen.findByRole("dialog", { name: "Välj källa" });
+  const intranet = await within(dialog).findByRole("radio", { name: /Intranät/ });
   expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
   expect(within(dialog).queryByRole("radio", { name: /Confluence/ })).toBeNull();
 
-  fireEvent.click(archive);
-  expect((archive as HTMLInputElement).checked).toBe(true);
+  expect((intranet as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(intranet);
   fireEvent.click(within(dialog).getByRole("button", { name: "Fortsätt" }));
 
+  const sites = await screen.findByRole("dialog", { name: "Välj webbplats eller OneDrive" });
+  expect(within(sites).getByText("Intranät")).toBeTruthy();
+  fireEvent.click(within(sites).getByRole("button", { name: "Tillbaka" }));
   expect(
-    await screen.findByRole("dialog", { name: "Importera kunskap från SharePoint / OneDrive" })
-  ).toBeTruthy();
+    ((await screen.findByRole("radio", { name: /Intranät/ })) as HTMLInputElement).checked
+  ).toBe(true);
+});
+
+it("keeps a single connection open through a refresh and offers new choices on reopening", async () => {
+  space.current = makeSpace({ overrides: { personal: true } });
+  const primary = integration("sp", "Intranät", "sharepoint", true);
+  let connections = [primary];
+  api.GET.mockImplementation((path: string) =>
+    path.endsWith("/available/") ? ok({ items: connections }) : ok({ items: [] })
+  );
+  const show = (open: boolean) => <ImportKnowledgeDialog open={open} onOpenChange={() => {}} />;
+  const { queryClient, rerender } = renderInApp(show(true));
+  const sites = await screen.findByRole("dialog", { name: "Välj webbplats eller OneDrive" });
+  const search = within(sites).getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "policy" } });
+  await act(async () => {
+    connections = [primary, integration("archive", "Arkiv", "sharepoint", true)];
+    await queryClient.invalidateQueries();
+  });
+  expect(within(sites).getByRole("searchbox")).toHaveProperty("value", "policy");
+  expect(within(sites).getByRole("button", { name: "Avbryt" })).toBeTruthy();
+  rerender(show(false));
+  rerender(show(true));
+  const picker = await screen.findByRole("dialog", { name: "Välj källa" });
+  expect(within(picker).getAllByRole("radio")).toHaveLength(2);
 });

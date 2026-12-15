@@ -192,6 +192,8 @@ it("downloads stored bytes with the captured filename and limits the built-in do
   const client = show();
   const builtin = await screen.findByRole("button", { name: "document_template_download_builtin" });
   expect(builtin.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(builtin);
+  expect(get.mock.calls.some(([path]) => String(path).endsWith("/builtin/"))).toBe(false);
   expect(screen.getByText("document_template_builtin_unavailable")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "actions: Municipal report" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "document_template_download" }));
@@ -389,11 +391,9 @@ it.each([
       files: [new File([new Uint8Array(size)], name)]
     }
   });
-  expect(
-    within(dialog)
-      .getByRole("button", { name: "document_template_save" })
-      .getAttribute("aria-disabled")
-  ).toBe("true");
+  const save = within(dialog).getByRole("button", { name: "document_template_save" });
+  expect(save.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(save);
   expect(await within(dialog).findByText(message)).toBeTruthy();
   await waitFor(() => expect(dialog.querySelector('[aria-invalid="true"]')).not.toBeNull());
   expect(post).not.toHaveBeenCalled();

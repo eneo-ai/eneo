@@ -8,7 +8,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from eneo.database.tables.flow_tables import FlowRetentionHolds, FlowRuns, Flows
+from eneo.database.tables.flow_tables import (
+    FlowRetentionHolds,
+    FlowRuns,
+    FlowRunStepInputFiles,
+    Flows,
+)
 from eneo.database.tables.tenant_table import Tenants
 from eneo.flows.domain.flow_retention_hold import (
     FlowRetentionHold,
@@ -66,6 +71,42 @@ def flow_run_held_predicate(
         )
         .exists()
     )
+
+
+def flow_runtime_upload_held_predicate(
+    *,
+    file_id: sa.ColumnElement[UUID] | Any,
+    flow_id: sa.ColumnElement[UUID] | Any,
+) -> sa.ColumnElement[bool]:
+    """True while any active hold covers a file uploaded to a Flow's runs.
+
+    A Flow hold covers every file of the Flow, also one no run has used; a run
+    hold covers the files that run received. The removal of uploaded files
+    excludes the files for which this is true, in its selection and its
+    recheck.
+    """
+    held_flow = (
+        sa.select(sa.literal(1))
+        .select_from(FlowRetentionHolds)
+        .where(flow_retention_hold_is_active())
+        .where(
+            FlowRetentionHolds.flow_run_id.is_(None),
+            FlowRetentionHolds.flow_id == flow_id,
+        )
+        .exists()
+    )
+    held_run = (
+        sa.select(sa.literal(1))
+        .select_from(FlowRunStepInputFiles)
+        .join(
+            FlowRetentionHolds,
+            FlowRetentionHolds.flow_run_id == FlowRunStepInputFiles.flow_run_id,
+        )
+        .where(FlowRunStepInputFiles.file_id == file_id)
+        .where(flow_retention_hold_is_active())
+        .exists()
+    )
+    return sa.or_(held_flow, held_run)
 
 
 def flow_has_active_hold(flow_id: sa.ColumnElement[UUID] | Any) -> sa.Exists:

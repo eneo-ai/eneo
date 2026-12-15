@@ -13,7 +13,7 @@ import {
 import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
 import { ListError, QueryStateBoundary } from "@/components/composites/query-state";
-import { SettingsGroup } from "@/components/composites/settings-rows";
+import { CARD_HEADING_FILL, SettingsGroup } from "@/components/composites/settings-rows";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -213,7 +213,10 @@ function PolicyEditor({
       title={t("skills_runtime_policy_title")}
       description={t("skills_runtime_policy_description")}
       headerEnd={
-        <Badge variant={policy.selective_activation_enabled ? "secondary" : "outline"}>
+        <Badge
+          variant={policy.selective_activation_enabled ? "secondary" : "outline"}
+          className={policy.selective_activation_enabled ? CARD_HEADING_FILL : undefined}
+        >
           {t(
             policy.selective_activation_enabled
               ? "admin_skills_runtime_summary_on"

@@ -2,6 +2,7 @@
   import { Page } from "$lib/components/layout";
   import BlobUpload from "./BlobUpload.svelte";
   import BlobCreate from "./BlobCreate.svelte";
+  import CollectionWidgetNotices from "./CollectionWidgetNotices.svelte";
   import BlobTable from "./BlobTable.svelte";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
   import { derived } from "svelte/store";
@@ -62,6 +63,7 @@
     {/if}
   </Page.Header>
   <Page.Main>
+    <CollectionWidgetNotices collection={data.collection} />
     <BlobTable blobs={data.blobs} canEdit={!data.readonly}></BlobTable>
   </Page.Main>
 </Page.Root>

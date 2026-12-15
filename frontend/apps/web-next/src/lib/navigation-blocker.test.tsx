@@ -123,7 +123,7 @@ it("tells the editor when the user stays, so it can place focus, and not when th
 });
 
 it("can keep a draft across tabs without losing protection when leaving the page", async () => {
-  const { router } = await renderWithRouter(<LeaveConfirmation active preserveOnSearchChange />, {
+  const { router } = await renderWithRouter(<LeaveConfirmation active pathnameOnly />, {
     route: "/a",
     routes
   });

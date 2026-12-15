@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 
 from eneo.flows.runtime.document_rendering.blocks import DocumentBlock, InlineRuns
+from eneo.flows.runtime.document_rendering.chart_blocks import document_charts
 
 
 def _literal(text: str) -> str:
@@ -41,9 +42,16 @@ def _inline(text: str, runs: InlineRuns = ()) -> str:
 
 
 def blocks_to_markdown(blocks: Sequence[DocumentBlock]) -> str:
+    """The Markdown the runtime renders. A chart is written as the line that
+    places it; the charts themselves travel beside the Markdown, in the order
+    and under the ids ``document_charts`` gives them."""
     output: list[str] = []
+    placements = iter(chart.placement for chart in document_charts(blocks))
     for block in blocks:
         if block.kind == "empty":
+            continue
+        if block.kind == "chart":
+            output.append(next(placements))
             continue
         if block.kind == "heading":
             output.append("#" * block.level + " " + _inline(block.text, block.runs))

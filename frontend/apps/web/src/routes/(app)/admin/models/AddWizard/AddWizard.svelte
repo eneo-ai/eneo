@@ -406,6 +406,9 @@
         max_input_tokens: model.maxInputTokens,
         max_output_tokens: model.maxOutputTokens,
         ...completionCreateCapabilities(model),
+        ...(model.reasoningEffortOptions !== undefined
+          ? { reasoning_effort_options: model.reasoningEffortOptions }
+          : {}),
         hosting: model.hosting ?? "swe",
         is_active: true,
         description: model.description ?? null,

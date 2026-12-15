@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { Suspense, useEffect, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
-import { openMenuOnRelease, tap } from "@/test/menus";
+import { openMenuByTouch, tap } from "@/test/menus";
 import type { Permission } from "@/lib/auth/permissions";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 import { resetNavigation, setRoute } from "@/test/navigation";
@@ -1036,7 +1036,7 @@ describe("FlowPage", () => {
   it("keeps the export in Fler åtgärder, where it opens the export", async () => {
     renderPage();
     expect(screen.queryByRole("button", { name: "Exportera" })).toBeNull();
-    const menu = await openMenuOnRelease(screen.getByRole("button", { name: "Fler åtgärder" }));
+    const menu = await openMenuByTouch(screen.getByRole("button", { name: "Fler åtgärder" }));
     tap(within(menu).getByRole("menuitem", { name: "Exportera som paket" }));
     expect(await screen.findByRole("dialog", { name: /Exportera/ })).toBeTruthy();
   });

@@ -47,8 +47,8 @@ def assert_prompt_and_files_fit_context(
     prompt_text: str,
     files: Sequence[File],
     alternative_prompts: Sequence[tuple[str, str]] = (),
-) -> None:
-    """Check the baseline first, then each named alternative against one ceiling."""
+) -> int:
+    """Validate all variants and return the baseline cost, excluding the reserve."""
     ceiling = attachment_token_ceiling(max_input_tokens)
     attachment_tokens = _attachment_tokens(files, model_name)
     baseline_used = count_tokens(prompt_text, model_name) + attachment_tokens
@@ -67,3 +67,4 @@ def assert_prompt_and_files_fit_context(
                 f"but only {ceiling} fit this model's context window. Remove "
                 f"content or choose a model with a larger context."
             )
+    return baseline_used

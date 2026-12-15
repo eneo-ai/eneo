@@ -29,9 +29,10 @@ export type TableProps<T extends Record<string, unknown>> = AstryxTableProps<T> 
   };
 
 /**
- * Astryx Table that has to be named: Astryx gives its scroll region the
- * table's name, or only "Tabell" when the table has none. Lint sends every
- * Table import here.
+ * Astryx Table that has to be named. Astryx gives the table's horizontal
+ * scroll region the table's own name, and calls the region of an unnamed
+ * table just "Tabell", which is all a keyboard user tabbing to a table that
+ * scrolls would hear. Lint sends every Table import here.
  *
  * `pinnedColumn` and `pinnedEndColumn` hold a column in view at either end
  * (Astryx's sticky columns). They cover

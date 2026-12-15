@@ -984,9 +984,10 @@ describe("WrapperDetail documents", () => {
     const next = screen.getByRole("button", { name: "Gå till nästa sida" });
     next.focus();
     fireEvent.click(next);
-    // The last page is known from the first one: the button turns disabled at
-    // once and keeps focus.
+    // The last page is known from the first one: the button turns disabled at once,
+    // through aria-disabled, not the attribute a browser drops focus for.
     expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(next.hasAttribute("disabled")).toBe(false);
 
     expect(await screen.findByRole("button", { name: /Dokument 51\.docx/ })).toBeTruthy();
     expect(document.activeElement).toBe(next);
@@ -1005,7 +1006,11 @@ describe("WrapperDetail documents", () => {
     await screen.findByRole("button", { name: /Dokument 1\.docx/ });
     const announcements = recordAnnouncements();
 
-    fireEvent.click(screen.getByRole("button", { name: "Storlek" }));
+    fireEvent.click(
+      within(screen.getByRole("columnheader", { name: "Storlek" })).getByRole("button", {
+        name: "Storlek"
+      })
+    );
     await waitFor(() => expect(announcements.said).toEqual(["Visar 1–50 av 60"]));
 
     // A sync wrote a new revision: the rows are replaced without a word.
@@ -1040,7 +1045,9 @@ describe("WrapperDetail documents", () => {
       target: { value: "dokument" }
     });
 
-    await waitFor(() => expect(liveRegion()).toBe("Visar 1–50 av 60"));
+    // The search debounce, the request and Astryx's announcement delay take over
+    // half of the default second between them.
+    await waitFor(() => expect(liveRegion()).toBe("Visar 1–50 av 60"), { timeout: 3000 });
     expect(state.requests.filter((request) => request.startsWith("documents i1"))).toHaveLength(2);
   });
 

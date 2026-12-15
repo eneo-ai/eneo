@@ -41,7 +41,12 @@
   import AsyncImage from "$lib/components/AsyncImage.svelte";
   import GeneratedFileChip from "./GeneratedFileChip.svelte";
   import { getFilePreview } from "$lib/features/file-preview/FilePreview.svelte";
-  import { isDocument, revisedDocumentName, revisedFileId } from "../../documentVersions";
+  import {
+    documentOf,
+    isDocument,
+    revisedDocumentName,
+    revisedFileId
+  } from "../../documentVersions";
   import { m } from "$lib/paraglide/messages";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Check from "@lucide/svelte/icons/check";
@@ -200,8 +205,8 @@
       );
       // The document the call created, if any: the step names it and opens it.
       const fileIds = chat.generatedFileIdsOf(tc);
-      const file = message.generated_files.find(
-        (candidate) => isDocument(candidate) && fileIds.includes(candidate.id)
+      const file = documentOf(
+        message.generated_files.filter((candidate) => fileIds.includes(candidate.id))
       );
       const createsFile = tc.purpose === "file_creation";
       // The view of the call's result, once the panel can show it: the step
@@ -356,14 +361,16 @@
   // it never folds away with the others.
   const createdDocument = (step: (typeof tracedSteps)[number]) =>
     step.document !== null && step.status === "complete";
-  // Documents no step of this answer accounts for (an answer saved before
-  // calls recorded their files) keep a card, so each stays reachable. A
+  // Documents no step of this answer shows keep a card, so each stays
+  // reachable: those of an answer saved before calls recorded their files,
+  // the text a call kept when its Word or PDF file could not be made, and
+  // the Word or PDF file beside the document it was rendered from. A
   // version a reader saved belongs to the document it revises, which the
   // step that made the document opens at its newest version.
   const unclaimedDocumentIds = $derived.by(() => {
     const claimed = new Set(
       tracedSteps.flatMap((step) =>
-        step.kind !== "external" && step.document
+        step.kind !== "external" && createdDocument(step) && step.document
           ? [
               step.document.file.id,
               ...chat.documents.versionsOf(step.document.file.id).map((version) => version.id)

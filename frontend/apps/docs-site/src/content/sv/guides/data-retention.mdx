@@ -1,6 +1,6 @@
 ---
 title: Gallring
-translationSource: guides/data-retention.mdx@aedb3c3772ca
+translationSource: guides/data-retention.mdx@063b6319599e
 ---
 
 # Gallring
@@ -241,6 +241,7 @@ skapades. Nästa schemalagda körning tar bort det.
 | Namn och feedbacktext | Konversationens period | Sparas | Varje natt, med chattarna |
 | Konversationer i webbwidgetar | Widgeten, inom widgetpolicyn | 30 dagar | Varje natt, 03:30 |
 | Körningar i Flöden som startade medan ytan hade en tid | Ytan, eller Flödets kortare tid | Sparas | Var femte minut (`flows.run_history`) |
+| Filer som laddas upp till ett Flödes körningar, till exempel inspelningar | Flödet, i timmar, högst körningens tid | Sparas lika länge som körningen | Var femte minut (`flows.run_input_files`) |
 
 #### Städning av rester [#cleanup-of-leftovers]
 

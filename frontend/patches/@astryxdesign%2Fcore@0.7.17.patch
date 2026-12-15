@@ -1,8 +1,8 @@
 diff --git a/dist/CommandPalette/CommandPaletteItem.js b/dist/CommandPalette/CommandPaletteItem.js
-index e365e44..b56cc87 100644
+index 861bd9aba0826b5dfc86f8e6a32bb2ced3fd69b2..b0b92c78a40ddc1bd7292ab630946370f68cc546 100644
 --- a/dist/CommandPalette/CommandPaletteItem.js
 +++ b/dist/CommandPalette/CommandPaletteItem.js
-@@ -144,7 +144,10 @@ export function CommandPaletteItem({
+@@ -145,7 +145,10 @@ export function CommandPaletteItem({
      ...props,
      id: ctx && itemIndex >= 0 ? ctx.getItemId(itemIndex) : idProp,
      role: "option",
@@ -15,7 +15,7 @@ index e365e44..b56cc87 100644
      "data-value": value,
      ...pressable,
 diff --git a/dist/Layer/layerSlideRules.js b/dist/Layer/layerSlideRules.js
-index 0724b74..d1bf2a5 100644
+index ccb45e75c47e9b754f151f026c792b830db64a82..0d7e5229c3edd37285a6ee2933f4a624656203d8 100644
 --- a/dist/Layer/layerSlideRules.js
 +++ b/dist/Layer/layerSlideRules.js
 @@ -213,6 +213,15 @@ export function ensureSlideRules(doc) {
@@ -36,10 +36,10 @@ index 0724b74..d1bf2a5 100644
  }
 \ No newline at end of file
 diff --git a/src/CommandPalette/CommandPaletteItem.tsx b/src/CommandPalette/CommandPaletteItem.tsx
-index 1f8fb6e..ff6f0f1 100644
+index 7afe8def723f6658ca52701e20ccf5dd8ab184df..aab710eb4c69c209099ab745c83e1c49876655f4 100644
 --- a/src/CommandPalette/CommandPaletteItem.tsx
 +++ b/src/CommandPalette/CommandPaletteItem.tsx
-@@ -195,7 +195,10 @@ export function CommandPaletteItem({
+@@ -196,7 +196,10 @@ export function CommandPaletteItem({
        {...props}
        id={ctx && itemIndex >= 0 ? ctx.getItemId(itemIndex) : idProp}
        role="option"
@@ -52,10 +52,10 @@ index 1f8fb6e..ff6f0f1 100644
        data-value={value}
        {...pressable}
 diff --git a/src/Layer/layerSlideRules.ts b/src/Layer/layerSlideRules.ts
-index 6e1ee52..cadfd84 100644
+index 017dd4d1892de175dc7e29c518e7da8242c37f18..6895b519d48f05e7a869efdd8fb1ad8d831abfa2 100644
 --- a/src/Layer/layerSlideRules.ts
 +++ b/src/Layer/layerSlideRules.ts
-@@ -266,6 +266,17 @@ export function ensureSlideRules(doc: Document): void {
+@@ -254,6 +254,17 @@ export function ensureSlideRules(doc: Document): void {
    }
    const style = doc.createElement('style');
    style.id = SLIDE_RULES_ID;

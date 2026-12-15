@@ -12,7 +12,12 @@ from pydantic import (
     computed_field,
 )
 
-from eneo.data_retention.constants import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS
+from eneo.data_retention.constants import (
+    MAX_RETENTION_DAYS,
+    MAX_RETENTION_HOURS,
+    MIN_RETENTION_DAYS,
+    MIN_RETENTION_HOURS,
+)
 from eneo.data_retention.domain.rules import (
     RetentionExceedsSpaceError,
     RetentionRule,
@@ -39,6 +44,28 @@ class FlowRunRetentionPolicy(BaseModel):
                 "eligible for an explicit administrator purge. At most the Space's "
                 "time, which caps every Flow in the Space. Eligibility alone never "
                 "deletes data."
+            ),
+        ),
+    ]
+
+
+class FlowRunInputFileRetention(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        json_schema_extra={"example": {"hours": 70}},
+    )
+
+    hours: Annotated[
+        StrictInt,
+        Field(
+            ge=MIN_RETENTION_HOURS,
+            le=MAX_RETENTION_HOURS,
+            description=(
+                "Age in hours, counted from the upload, after which a file "
+                "uploaded as input to a run of the Flow is removed. The run and "
+                "what it produced stay until the run's own time. At most the "
+                "run's time, when it has one."
             ),
         ),
     ]
@@ -106,6 +133,7 @@ class FlowRunRetentionPolicySettings(BaseModel):
                     "source": "flow",
                     "contributors": {"space": {"days": 7}, "flow": {"days": 3}},
                 },
+                "input_files": {"hours": 70},
             }
         },
     )
@@ -126,6 +154,13 @@ class FlowRunRetentionPolicySettings(BaseModel):
         description=(
             "The time that applies: the Flow's own when it is at most the Space's, "
             "otherwise the Space's."
+        )
+    )
+    input_files: FlowRunInputFileRetention | None = Field(
+        description=(
+            "The Flow's time for files uploaded as input to its runs, or null "
+            "when they stay as long as the run. It is the Flow's alone: no "
+            "other level sets it."
         )
     )
 
@@ -256,8 +291,29 @@ def require_within_space_cap(*, space_days: int | None, days: int | None) -> Non
     )
 
 
+def require_input_files_within_run_time(
+    *, space_days: int | None, flow_days: int | None, hours: int | None
+) -> None:
+    """Refuse a time for uploaded files longer than the run's; equal is allowed.
+
+    A run without a time caps nothing. The cap is the run's time as it applies
+    when the files' time is saved: a run time shortened later removes the files
+    with the run."""
+    if hours is None:
+        return
+    period = flow_run_history_period(space_days=space_days, flow_days=flow_days)
+    if period.value is None or hours <= period.value * 24:
+        return
+    assert period.origin is not None
+    raise RetentionExceedsSpaceError(cap_days=period.value, cap_origin=period.origin)
+
+
 def flow_run_retention_policy_settings(
-    *, flow_id: UUID, space_days: int | None, flow_days: int | None
+    *,
+    flow_id: UUID,
+    space_days: int | None,
+    flow_days: int | None,
+    input_file_hours: int | None,
 ) -> FlowRunRetentionPolicySettings:
     return FlowRunRetentionPolicySettings(
         scope=FlowRunRetentionScope.FLOW,
@@ -266,5 +322,10 @@ def flow_run_retention_policy_settings(
         inherited_policy=_policy(space_days),
         effective=resolve_flow_run_retention_policy(
             space_days=space_days, flow_days=flow_days
+        ),
+        input_files=(
+            None
+            if input_file_hours is None
+            else FlowRunInputFileRetention(hours=input_file_hours)
         ),
     )

@@ -19,9 +19,11 @@ from eneo.authentication.auth_models import (
 )
 from eneo.flows.api.flow_models import (
     FLOW_RUN_REDISPATCH_RESPONSE_EXAMPLE,
+    FLOW_RUN_STEP_PUBLIC_EXAMPLE,
     FlowCreateRequest,
     FlowRunRedispatchRequest,
     FlowRunRedispatchResponse,
+    FlowRunStepPublic,
     FlowStepCreateRequest,
 )
 from eneo.flows.api.flow_run_status_capability_models import (
@@ -556,6 +558,7 @@ REQUIRED_PATHS: dict[str, set[str]] = {
     "/api/v1/settings/flow-evidence-policy": {"get", "patch"},
     "/api/v1/settings/flow-retention-policy": {"get", "patch"},
     "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}": {"get", "put"},
+    "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files": {"put"},
     "/api/v1/settings/flow-run-retention-policy/purge": {"post"},
     "/api/v1/settings/flow-run-retention-policy/spaces/{space_id}/purge": {"post"},
     "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/purge": {"post"},
@@ -695,6 +698,10 @@ NON_RUNTIME_REQUIRED_OPERATION_IDS: dict[tuple[str, str], str] = {
         "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}",
         "put",
     ): "replace_flow_run_retention_policy",
+    (
+        "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
+        "put",
+    ): "replace_flow_run_input_file_retention",
 }
 
 REQUIRED_OPERATION_IDS: dict[tuple[str, str], str] = {
@@ -866,6 +873,10 @@ REQUIRED_ERROR_RESPONSES: dict[tuple[str, str], set[str]] = {
         "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}",
         "put",
     ): {"400", "403", "404", "422"},
+    (
+        "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
+        "put",
+    ): {"400", "403", "404", "422"},
 }
 
 FLOW_SETTINGS_INVALID_PAYLOAD_MESSAGES: dict[str, str] = {
@@ -990,6 +1001,10 @@ REQUIRED_TYPED_ERROR_CODES: dict[tuple[str, str], set[str]] = {
     ): {"403", "404"},
     (
         "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}",
+        "put",
+    ): {"400", "403", "404"},
+    (
+        "/api/v1/settings/flow-run-retention-policy/flows/{flow_id}/input-files",
         "put",
     ): {"400", "403", "404"},
 }
@@ -3313,6 +3328,9 @@ def test_openapi_flow_read_models_expose_discriminated_retention_projection(
     for schema_name in ("FlowSparsePublic", "FlowPublic"):
         flow_schema = schemas[schema_name]
         assert "run_history_retention" in flow_schema.get("required", [])
+        files_time = flow_schema["properties"]["run_input_file_retention_hours"]
+        assert _schema_allows_null(files_time)
+        assert "flow_run_input_file_retention_hours" not in flow_schema["properties"]
         projection = flow_schema["properties"]["run_history_retention"]
         assert projection["discriminator"] == {
             "propertyName": "state",
@@ -3667,6 +3685,20 @@ def test_openapi_flow_run_step_public_database_id_stays_nullable(
     assert _schema_allows_null(id_property)
 
 
+def test_step_removal_status_uses_current_bindings_and_first_removal():
+    step = FlowRunStepPublic.model_validate(FLOW_RUN_STEP_PUBLIC_EXAMPLE)
+    assert step.model_dump()["runtime_input_file_removal_status"] == "none"
+    partial = FlowRunStepPublic.model_validate(
+        {
+            **FLOW_RUN_STEP_PUBLIC_EXAMPLE,
+            "runtime_input_files_removed_at": "2026-12-07T08:30:00Z",
+        }
+    )
+    assert partial.model_dump()["runtime_input_file_removal_status"] == "partial"
+    complete = partial.model_copy(update={"runtime_input_file_ids": []})
+    assert complete.model_dump()["runtime_input_file_removal_status"] == "complete"
+
+
 def test_openapi_flow_run_step_public_exposes_runtime_input_file_ids(
     openapi_spec: dict,
 ) -> None:
@@ -3680,8 +3712,7 @@ def test_openapi_flow_run_step_public_exposes_runtime_input_file_ids(
     assert "runtime_input_file_ids" not in step_result.get("required", [])
     assert runtime_input_file_ids.get("type") == "array"
     assert runtime_input_file_ids.get("description") == (
-        "File ids submitted as runtime input for the current attempt of this step "
-        "result."
+        "Remaining runtime input file IDs for the current attempt, in submission order."
     )
     assert items.get("type") == "string"
     assert items.get("format") == "uuid"

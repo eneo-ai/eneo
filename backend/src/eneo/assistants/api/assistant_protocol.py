@@ -39,6 +39,7 @@ from eneo.sessions.session import (
     SSEToolApprovalTimeout,
     SSEToolCall,
     SSEToolCallDelta,
+    SSEWidgetSpecialistAnswer,
     TokenUsageEvent,
     ToolCallInfo,
 )
@@ -197,7 +198,12 @@ def to_ask_conversation_response(
 
 
 def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
-    if chunk.response_type == ResponseType.CONSULTATION:
+    if chunk.response_type == ResponseType.WIDGET_SPECIALIST_ANSWER:
+        data = SSEWidgetSpecialistAnswer(
+            session_id=session_id,
+            widget_specialist_answers=chunk.widget_specialist_answers or [],
+        )
+    elif chunk.response_type == ResponseType.CONSULTATION:
         data = SSEConsultation(
             session_id=session_id,
             consultations=[

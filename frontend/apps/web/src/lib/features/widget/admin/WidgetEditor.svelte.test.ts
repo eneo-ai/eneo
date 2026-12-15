@@ -134,6 +134,41 @@ function leavingAsks(): boolean {
 }
 
 describe("WidgetEditor", () => {
+  test("the specialist answer switch starts off and saves independently", async () => {
+    const { update } = renderEditor(widget());
+    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_content/ }));
+    const toggle = page.getByRole("switch", { name: "widget_admin_show_specialist_answers" });
+    await expect.element(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({ show_specialist_answers: true })
+        })
+      )
+    );
+  });
+
+  test("pause remains visible when its separate readiness check fails", async () => {
+    const current = widget();
+    const paused = { ...current, status: "paused", activation_blockers: ["package_not_checked"] };
+    const pause = vi.fn().mockResolvedValue(paused);
+    const get = vi.fn().mockRejectedValue(new Error("read temporarily unavailable"));
+    renderEditor(current, {}, { pause, get });
+    click(page.getByRole("button", { name: "widget_admin_pause" }));
+    await vi.waitFor(() => expect(get).toHaveBeenCalledWith({ id: current.id }));
+    await expect
+      .element(page.getByText("widget_admin_status_paused", { exact: true }))
+      .toBeVisible();
+    const status = page.getByRole("region", { name: "widget_admin_status", exact: true });
+    await expect
+      .element(status.getByText("widget_admin_blocker_package_not_checked"))
+      .toBeVisible();
+    await expect
+      .element(status.getByRole("button", { name: "widget_admin_resume" }))
+      .toHaveAttribute("aria-disabled", "true");
+  });
+
   test("an edit made while the widget pauses is saved with the revision the pause returned", async () => {
     const current = widget({ revision: 3 });
     let finishPause!: (paused: Widget) => void;
@@ -477,12 +512,13 @@ describe("WidgetEditor", () => {
   test("visitor access lists what visitors get and what they never get", async () => {
     renderEditor(
       widget({
+        visitor_capabilities: ["web_search"],
         external_tools: [
           { id: "m1", name: "Kommunens ärenden", tools: [{ id: "t1", name: "Sök ärende" }] }
         ]
       } as unknown as Partial<Widget>),
       {
-        enabled_capabilities: ["web_search", "image_generation"]
+        enabled_capabilities: ["image_generation"]
       } as unknown as Partial<Assistant>
     );
     await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
@@ -553,8 +589,8 @@ describe("WidgetEditor", () => {
   });
 
   test("tools that run with activity off are marked as not shown", async () => {
-    renderEditor(widget({ show_tool_activity: false }), {
-      enabled_capabilities: ["web_search"]
+    renderEditor(widget({ show_tool_activity: false, visitor_capabilities: ["web_search"] }), {
+      enabled_capabilities: []
     } as unknown as Partial<Assistant>);
     await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
     await expect

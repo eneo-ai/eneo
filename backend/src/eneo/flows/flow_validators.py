@@ -3267,11 +3267,31 @@ def _validate_step_mapped_execution(*, step: FlowStepValidationView) -> None:
                 step_order=step.step_order,
                 code=FlowGraphIssueCode.FLOW_STEP_INVALID.value,
             )
+    # Implicit JSON replaces combined text with the producer's structured
+    # result. An item map supplies its own input for every call.
+    per_item = (
+        mapped_execution is not None and mapped_execution.execution_mode == "per_item"
+    )
+    implicit_json = (
+        step.input_source == "previous_step"
+        and step.input_type == "json"
+        and not has_explicit_underlag(step.input_bindings)
+    )
+    if (per_item or implicit_json) and takes_runtime_files(step.input_config):
+        reason = (
+            "item_map reads only the previous step's items. Turn off uploads."
+            if per_item
+            else "Implicit JSON input ignores uploaded files. Choose text input "
+            "or explicitly bind step_input.text."
+        )
+        raise FlowStepValidationError(
+            f"Step {step.step_order}: {reason}",
+            step_order=step.step_order,
+            context={"field": "input_config.runtime_input"},
+        )
     if mapped_execution is None:
         return
-    if mapped_execution.execution_mode == "per_item" and has_explicit_underlag(
-        step.input_bindings
-    ):
+    if per_item and has_explicit_underlag(step.input_bindings):
         raise FlowStepValidationError(
             f"Step {step.step_order}: item_map reads the previous step's items; "
             "explicit input_bindings are not supported on a mapped step.",

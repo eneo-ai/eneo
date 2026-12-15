@@ -83,16 +83,11 @@ function hasToolsRequiringApproval(
 
 export function mcpConversationOptions({
   servers,
-  capabilities,
   disabledServerIds,
-  hasSpecialists = false,
   autoAcceptTools,
   supportsToolApproval
 }: {
-  hasSpecialists?: boolean;
   servers: McpServerSummary[];
-  /** Web search, image generation, …: external tools the backend asks approval for too. */
-  capabilities: ChatCapability[];
   disabledServerIds: Set<string>;
   autoAcceptTools: boolean;
   /** False for a group chat: the backend refuses an approval request there. */
@@ -102,12 +97,8 @@ export function mcpConversationOptions({
     servers.some((server) => server.id === id)
   );
   return {
-    require_tool_approval:
-      supportsToolApproval &&
-      hasToolsRequiringApproval(servers, capabilities, hasSpecialists) &&
-      !autoAcceptTools
-        ? true
-        : undefined,
+    // A specialist can call external tools even if the parent advertises none.
+    require_tool_approval: supportsToolApproval && !autoAcceptTools ? true : undefined,
     disabled_mcp_server_ids: disabledIds.length > 0 ? disabledIds : undefined
   };
 }

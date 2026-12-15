@@ -18,6 +18,7 @@ class RetentionRule(StrEnum):
     CONVERSATION_HISTORY = "conversation_history"
     WIDGET_CONVERSATIONS = "widget_conversations"
     FLOW_RUN_HISTORY = "flow_run_history"
+    FLOW_RUN_INPUT_FILES = "flow_run_input_files"
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +71,14 @@ RETENTION_RULES: Mapping[str, RuleTask | RuleExemption] = MappingProxyType(
             task="flows.run_history",
             levels=(PolicyLevel.SPACE, PolicyLevel.FLOW),
             bounding=frozenset({PolicyLevel.SPACE, PolicyLevel.FLOW}),
+        ),
+        # Files uploaded to a flow's runs, by their upload. Only the flow
+        # chooses, in hours, and the choice reaches the files it already has.
+        # The runs stay until their own time; a file never used by a run goes
+        # by the same time.
+        RetentionRule.FLOW_RUN_INPUT_FILES: RuleTask(
+            task="flows.run_input_files",
+            levels=(PolicyLevel.FLOW,),
         ),
     }
 )

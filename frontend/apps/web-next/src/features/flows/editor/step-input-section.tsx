@@ -27,6 +27,7 @@ import {
   readInputBindings,
   readLongMaterial,
   readRuntimeInput,
+  uploadConflict,
   readTextProcessingMode,
   readToolConfig,
   sourceRefKey,
@@ -188,11 +189,20 @@ function Uploads({
 }) {
   const t = useTranslations();
   const runtime = readRuntimeInput(draft.input_config);
+  const uploadIssue = uploadConflict(draft);
+  const reason =
+    uploadIssue === "item_map"
+      ? t("flow_step_editor_uploads_item_map")
+      : uploadIssue === "implicit_json"
+        ? t("flow_step_editor_uploads_implicit_json")
+        : undefined;
   const fileType = FILE_INPUT_TYPES.has(draft.input_type);
+  const showUploadOptions = runtime.enabled && !reason;
   const perSource = runtime.executionMode === "per_source";
   const issue = perSourceProblem(draft, runtime);
   const offerContract = !perSource && issue === "contract" && onToggleDocumentContract;
-  const conflict = perSource && issue ? t(`flow_step_editor_per_source_${issue}`) : null;
+  const perSourceError =
+    showUploadOptions && perSource && issue ? t(`flow_step_editor_per_source_${issue}`) : null;
   const change = (patch: RuntimeInputChange) =>
     onChange({
       ...draft,
@@ -200,22 +210,26 @@ function Uploads({
     });
   return (
     <Anchor formId={formId} anchor="input_config.runtime_input">
-      {fileType ? (
+      {reason && !runtime.enabled ? (
+        <Text type="supporting" size="sm" as="p" display="block" className="m-0">
+          {reason}
+        </Text>
+      ) : fileType ? (
         <Text type="supporting" size="sm" as="p" display="block" className="m-0">
           {t("flow_step_editor_uploads_always", { type: inputTypeLabel(draft.input_type, t) })}
         </Text>
       ) : (
         <Switch
           label={t("flow_step_editor_uploads_enabled")}
-          description={t("flow_step_editor_uploads_enabled_description")}
+          description={reason ? undefined : t("flow_step_editor_uploads_enabled_description")}
           value={runtime.enabled}
           onChange={(enabled) =>
             change(enabled ? { enabled, required: runtime.required } : { enabled })
           }
-          status={problemStatus(problem === conflict ? null : problem)}
+          status={problemStatus(reason ?? (problem === perSourceError ? null : problem))}
         />
       )}
-      {runtime.enabled && (
+      {showUploadOptions && (
         <div className="grid gap-4 sm:grid-cols-2">
           {!fileType && (
             <Selector
@@ -252,7 +266,7 @@ function Uploads({
             isWheelEnabled={false}
             isOptional={!perSource}
             isRequired={perSource}
-            status={problemStatus(issue === "limit" ? conflict : null)}
+            status={problemStatus(issue === "limit" ? perSourceError : null)}
             placeholder={perSource ? undefined : t("flow_step_editor_uploads_max_files_none")}
           />
           <TextInput
@@ -283,7 +297,7 @@ function Uploads({
                 if (issue && value === "single_call")
                   focusAnchor(formId, "input_config.runtime_input");
               }}
-              status={problemStatus(issue !== "limit" ? conflict : null)}
+              status={problemStatus(issue !== "limit" ? perSourceError : null)}
             >
               <RadioListItem
                 value="single_call"
@@ -312,7 +326,7 @@ function Uploads({
           />
         </div>
       )}
-      {fileType && problem !== conflict && <FieldMessage message={problem} />}
+      {fileType && problem !== perSourceError && <FieldMessage message={problem} />}
     </Anchor>
   );
 }

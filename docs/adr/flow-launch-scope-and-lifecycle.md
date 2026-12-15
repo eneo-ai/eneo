@@ -572,6 +572,19 @@ WI-MKT-02.
   five-minute check with nothing due records nothing. Operators switch the task
   off with `RETENTION_FLOW_RUN_HISTORY_ENABLED`. The explicit purge remains for any due
   run. The rest of this decision records the launch design.
+- **Revised again (uploaded files):** One time for a whole run could not meet
+  a rule that a recording must go within days while the minutes written from
+  it are kept for months. A Flow may therefore set a second time, in hours
+  from the upload, for the files uploaded to its runs. It is at most the time
+  that applies to the Flow's runs, is set on the Flow only, and does not need
+  a Space time. The task `flows.run_input_files`, every five minutes, removes
+  each due upload whole, also one never used in a run and one of a run
+  awaiting review, and marks the steps that read it; the run and what it wrote
+  stay until the run's own time. The file is removed rather than emptied,
+  because a file row without content is invisible to the file layer. Legal
+  holds on the Flow or on a run that used the file keep it, and so does a
+  queued or running step that reads it. Operators switch the task off with
+  `RETENTION_FLOW_RUN_INPUT_FILES_ENABLED`.
 - **Decision:** An Organization administrator may set a complete `{mode, days}`
   policy at Organization, Space, or individual Flow scope. Resolution checks
   Flow, then Space, then Organization; the first complete policy wins. A child
