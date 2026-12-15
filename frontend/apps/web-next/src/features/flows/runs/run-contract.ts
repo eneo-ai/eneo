@@ -68,6 +68,17 @@ export type RecordingPartInfo = {
 
 export type UploadsByStep = Record<string, readonly UploadEntry[]>;
 
+export function excludedRecordingParts(inputs: readonly RuntimeInput[], uploads: UploadsByStep) {
+  const steps = new Set(inputs.map((input) => input.step_id));
+  return Object.entries(uploads).flatMap(([stepId, entries]) =>
+    steps.has(stepId)
+      ? []
+      : entries.flatMap(({ key, name, recording }) =>
+          recording ? [{ stepId, key, name, recording }] : []
+        )
+  );
+}
+
 /**
  * Whether a file stays on the form and takes one of the step's slots: one
  * that did not fail, or a recorded part whose upload will be sent again (it
@@ -351,12 +362,16 @@ export function inputProblems(
 
 /** More files in all than the flow takes (`aggregate_max_files`; null is unbounded). */
 export function exceedsAggregate(
-  contract: Pick<RunContract, "aggregate_max_files">,
+  contract: Pick<RunContract, "aggregate_max_files" | "steps_requiring_input">,
   uploads: UploadsByStep
 ): boolean {
   const limit = contract.aggregate_max_files;
   if (limit == null) return false;
-  const total = Object.values(uploads).reduce((sum, entries) => sum + doneFiles(entries).length, 0);
+  // Count the same steps as runRequest, even when a previous version took more files.
+  const total = (contract.steps_requiring_input ?? []).reduce(
+    (sum, input) => sum + doneFiles(uploads[input.step_id]).length,
+    0
+  );
   return total > limit;
 }
 

@@ -10,7 +10,7 @@ import { setViewport } from "@/test/setup-dom";
 import { makeFlow } from "../../flow-fixtures";
 import * as audioLength from "../audio-length";
 import { makeContract, makeInput } from "../run-fixtures";
-import type { RunContract, RunPublic } from "../runs-api";
+import { runKeys, type RunContract, type RunPublic } from "../runs-api";
 import { memoryRecordings, type StoredPart } from "./recording-store";
 import { fakeLocks } from "./testing/fake-locks";
 import { FakeNode, FakeSocket } from "./testing/live-fakes";
@@ -240,13 +240,13 @@ async function openDialog(contract: RunContract, userId = "user-1") {
   api.routes[CONTRACT] = () => ({ body: contract });
   api.routes[START] = () => ({ status: 201, body: { id: "run-1", status: "queued" } });
   const onStarted = vi.fn();
-  renderInApp(<Harness onStarted={onStarted} />, {
+  const { queryClient } = renderInApp(<Harness onStarted={onStarted} />, {
     appContext: testAppContext({ user: { id: userId } })
   });
   fireEvent.click(screen.getByRole("button", { name: "Kör" }));
   const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
   await within(dialog).findByText(/^Mötet/);
-  return { dialog, onStarted };
+  return { dialog, onStarted, queryClient };
 }
 
 const button = (dialog: HTMLElement, name: string) => within(dialog).getByRole("button", { name });
@@ -409,6 +409,125 @@ describe("RunRecorder in the start dialog", () => {
     fireEvent.click(button(dialog, messages.flow_runs_start_submit));
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
     expect(startBody()?.step_inputs).toEqual({ "step-1": { file_ids: ["file-1"] } });
+    await waitFor(() => expect(device.db.parts.size).toBe(0));
+    cleanup();
+    expect(api.stub.calls.some((call) => call.method === "DELETE")).toBe(false);
+  });
+
+  it("keeps a recording the new JSON version did not take and releases its temporary upload", async () => {
+    installBrowser();
+    grantMicrophone();
+    const { dialog, onStarted } = await openDialog(audioContract());
+    await recordAndStop(dialog);
+    await waitFor(() => expect(device.db.parts.size).toBe(1));
+    const original = [...device.db.parts.values()][0];
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    api.routes[CONTRACT] = () => ({
+      body: makeContract({
+        published_flow_version: 5,
+        requires_json_input: true,
+        aggregate_max_files: 0,
+        json_input: { keys: ["json"], requires_text: false, max_bytes: 4096 }
+      })
+    });
+    api.routes[START] = () => ({
+      status: 400,
+      body: { code: "flow_run_stale_version", message: "Republished" }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    const area = await within(dialog).findByRole("textbox", { name: /Underlag som JSON/ });
+    const save = () =>
+      within(dialog).getByRole("button", { name: /^Spara Inspelning, del 1 .* som fil$/ });
+    expect(within(dialog).getByText(messages.flow_runs_recording_excluded)).toBeTruthy();
+    expect(save()).toBeTruthy();
+    fireEvent.change(area, { target: { value: "[7]" } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(save());
+    expect(download).toHaveBeenCalledOnce();
+    expect(download.mock.contexts[0]).toMatchObject({ download: FakeUpload.sent[0]?.name });
+    api.routes[START] = () => ({ status: 201, body: { id: "run-1", status: "queued" } });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const starts = api.stub.calls.filter(
+      (call) => call.method === "POST" && call.path.endsWith("/runs/")
+    );
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.init.body).toEqual({
+      expected_flow_version: 5,
+      input_payload_json: { json: [7] }
+    });
+    cleanup();
+    expect([...device.db.parts.values()]).toEqual([original]);
+    expect(
+      api.stub.calls.filter((call) => call.method === "DELETE").map((call) => call.init)
+    ).toEqual([{ params: { path: { id: "flow-1", file_id: "file-1" } } }]);
+    // The device offers the part to its owner if the audio step returns.
+    const reopened = await openDialog(audioContract());
+    await within(reopened.dialog).findByText(messages.flow_transcript_resume_title);
+  });
+
+  it("asks on each review before leaving behind audio that could not be saved on the device", async () => {
+    installBrowser();
+    grantMicrophone();
+    device.db.putPart = () => Promise.reject(new DOMException("full", "QuotaExceededError"));
+    const { dialog, queryClient, onStarted } = await openDialog(audioContract());
+    await recordAndStop(dialog);
+    api.routes[CONTRACT] = () => ({
+      body: makeContract({
+        published_flow_version: 5,
+        requires_json_input: true,
+        aggregate_max_files: 0,
+        json_input: { keys: ["json"], requires_text: false, max_bytes: 4096 }
+      })
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const area = await within(dialog).findByRole("textbox", { name: /Underlag som JSON/ });
+    fireEvent.change(area, { target: { value: "[7]" } });
+    const review = () => fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const consent = () => within(dialog).getByRole("checkbox", { name: /ljud.*kan gå förlorat/ });
+    const start = () => button(dialog, messages.flow_runs_start_submit);
+    review();
+    expect(start().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.submit(area.closest("form")!);
+    expect(startBody()).toBeUndefined();
+    fireEvent.click(consent());
+    expect(start().getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(button(dialog, messages.back));
+    review();
+    expect((consent() as HTMLInputElement).checked).toBe(false);
+    expect(start().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(consent());
+    fireEvent.click(start());
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(startBody()?.step_inputs).toBeUndefined();
+  });
+
+  it("does not retry a recording for a withdrawn step when the connection returns", async () => {
+    installBrowser();
+    grantMicrophone();
+    FakeUpload.failNext = true;
+    const { dialog, queryClient } = await openDialog(audioContract());
+    await recordAndStop(dialog);
+    await within(dialog).findByText(/^Nytt försök kl/);
+    api.routes[CONTRACT] = () => ({
+      body: makeContract({ published_flow_version: 5, requires_json_input: true })
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    await within(dialog).findByText(messages.flow_runs_recording_excluded);
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(FakeUpload.sent).toHaveLength(0);
+    expect(device.db.parts.size).toBe(1);
+    api.routes[CONTRACT] = () => ({ body: audioContract() });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const manual = await within(dialog).findByRole("button", {
+      name: /^Försök igen med Inspelning/
+    });
+    expect(within(dialog).queryByText(/^Nytt försök kl/)).toBeNull();
+    fireEvent.click(manual);
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
   });
 
   it("sends a second recording on the same step as the parts of one recording", async () => {

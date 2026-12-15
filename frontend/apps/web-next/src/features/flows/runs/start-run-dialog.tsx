@@ -43,6 +43,7 @@ import {
   type StructuredErrors,
   doneKeys,
   exceedsAggregate,
+  excludedRecordingParts,
   fieldLabel,
   fieldProblems,
   inputProblems,
@@ -60,6 +61,7 @@ import {
   type FormValues
 } from "./run-contract";
 import {
+  ExcludedRecordings,
   inputAnchorId,
   inputFileAnchorId,
   inputProblemText,
@@ -221,6 +223,8 @@ type Review = {
   contract: RunContract;
   choices: RunChoices;
   summary: StartSummary;
+  /** Null unless the browser could not confirm a local copy of omitted audio. */
+  audioLossAccepted: boolean | null;
 };
 
 function StartRunForm({
@@ -228,6 +232,8 @@ function StartRunForm({
   contract,
   contractCurrent,
   formId,
+  summaryHeading,
+  toolNoticeId,
   reviewed,
   onReview,
   onPendingChange,
@@ -239,6 +245,8 @@ function StartRunForm({
   contract: RunContract;
   contractCurrent: boolean;
   formId: string;
+  summaryHeading: Ref<HTMLHeadingElement>;
+  toolNoticeId: string;
   /** The summary shows: the form is hidden, and sending it starts the run. */
   reviewed: Review | null;
   /** Shows the summary of what the form sends, or (null) the form again. */
@@ -263,8 +271,9 @@ function StartRunForm({
     }
   }, [apiOnly, contract, contractCurrent, flow]);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
+  const inputs = apiOnly ? [] : orderedInputs(contract);
   const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent, reserve, reserved } =
-    useRuntimeUploads(flow.id, contract.runtime_upload_policy);
+    useRuntimeUploads(flow.id, contract.runtime_upload_policy, inputs);
   // Each audio step's recorder, asked from the event handlers below.
   const recorders = useRef(new Map<string, RecorderHandle>());
   const [waitingForText, setWaitingForText] = useState(false);
@@ -282,6 +291,10 @@ function StartRunForm({
   // Only the signed-in person's recordings are kept and offered: others may use this browser.
   const { user } = useAppContext();
   const [keeper] = useState(() => new RecordingKeeper(flow.id, user.id));
+  const excludedParts = excludedRecordingParts(
+    reviewed && !apiOnly ? orderedInputs(reviewed.contract) : inputs,
+    uploads
+  );
 
   function recorderRef(stepId: string) {
     return (handle: RecorderHandle | null) => {
@@ -316,7 +329,6 @@ function StartRunForm({
   if (!contract.requires_json_input && lastForm !== contract) setLastForm(contract);
 
   const fields = orderedFields(contract);
-  const inputs = orderedInputs(contract);
   const freeTextForm = takesFreeText(contract);
   const labels = contract.transcription?.speaker_labels;
   const blocked = blockingTemplates(contract).length > 0 || speakersBlockRun(contract);
@@ -399,10 +411,10 @@ function StartRunForm({
     mutationFn: send,
     onMutate: () => onPendingChange(true),
     onSettled: () => onPendingChange(false),
-    onSuccess: (run) => {
-      claim();
-      // The run took the recordings: nothing is left to continue on this device.
-      void keeper.forgetAll();
+    onSuccess: (run, request) => {
+      for (const { stepId, recording } of claim(request.step_inputs)) {
+        void keeper.forgetPart(stepId, recording.sessionId, recording.index);
+      }
       onStarted(run);
     },
     onError: (error) => {
@@ -463,7 +475,7 @@ function StartRunForm({
     event.preventDefault();
     if (!contractCurrent || start.isPending || waitingForText) return;
     if (reviewed) {
-      void startNow(reviewed);
+      if (reviewed.audioLossAccepted !== false) void startNow(reviewed);
       return;
     }
     const checked = structured ? checkStructuredInput(structured, jsonDraft) : null;
@@ -521,7 +533,16 @@ function StartRunForm({
       speakerLabels,
       maxSpeakers
     };
-    onReview({ contract, choices, summary: startSummary(contract, { ...choices, runLabel }) });
+    const atRisk = excludedParts.some(
+      ({ stepId, recording }) =>
+        keeper.keeping(stepId, recording.sessionId, recording.index) !== "device"
+    );
+    onReview({
+      contract,
+      choices,
+      summary: startSummary(contract, { ...choices, runLabel }),
+      audioLossAccepted: atRisk ? false : null
+    });
   }
 
   async function startNow(review: Review) {
@@ -588,6 +609,8 @@ function StartRunForm({
     />
   ));
 
+  const excludedRecordings = <ExcludedRecordings parts={excludedParts} fileOf={fileOf} />;
+
   if (apiOnly) {
     const previous =
       lastForm.requires_json_input && !structuredInputFor(lastForm)
@@ -610,6 +633,7 @@ function StartRunForm({
         >
           <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
         </div>
+        {excludedRecordings}
         {previousInputs.length || (previous && !summaryIsEmpty(previous)) ? (
           <h3 className="text-ax-text m-0 text-base font-semibold">
             {t("flow_runs_previous_input")}
@@ -788,46 +812,75 @@ function StartRunForm({
   );
 
   return (
-    // Kept while the summary shows: the uploads and recordings live in it.
-    <form
-      id={formId}
-      hidden={reviewed !== null}
-      noValidate
-      onSubmit={submit}
-      className="flex flex-col gap-5 [&_:focus]:scroll-my-4"
-    >
-      <ContractNotices flow={flow} contract={contract} />
-      {/* Only there with a problem: an empty box would add a second gap to the form's rhythm. */}
-      {formProblem || tooManyInAll ? (
-        <div
-          ref={summaryRef}
-          tabIndex={-1}
-          className="focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2"
-        >
-          <Banner
-            role="alert"
-            status="error"
-            title={formProblem?.title ?? t("flow_runs_not_started")}
-            description={
-              formProblem?.message ??
-              t("flow_runs_too_many_files_in_all", { count: contract.aggregate_max_files ?? 0 })
-            }
-            collapsible={false}
-          />
-        </div>
+    <>
+      {reviewed ? (
+        <StartRunSummary
+          summary={reviewed.summary}
+          showFieldUsage={reviewed.contract === contract && contractCurrent}
+          takesInput={takesInput(flow, reviewed.contract)}
+          headingRef={summaryHeading}
+          notices={
+            <>
+              {excludedRecordings}
+              {reviewed.audioLossAccepted !== null && (
+                <CheckboxInput
+                  label={t("flow_runs_recording_accept_loss")}
+                  value={reviewed.audioLossAccepted}
+                  isDisabled={start.isPending || waitingForText}
+                  onChange={(accepted) => onReview({ ...reviewed, audioLossAccepted: accepted })}
+                />
+              )}
+              <ContractNotices
+                flow={flow}
+                contract={reviewed.contract}
+                toolNoticeId={toolNoticeId}
+              />
+            </>
+          }
+        />
       ) : null}
+      {/* Kept while the summary shows: the uploads and recordings live in it. */}
+      <form
+        id={formId}
+        hidden={reviewed !== null}
+        noValidate
+        onSubmit={submit}
+        className="flex flex-col gap-5 [&_:focus]:scroll-my-4"
+      >
+        {!reviewed && excludedRecordings}
+        <ContractNotices flow={flow} contract={contract} />
+        {/* Only there with a problem: an empty box would add a second gap to the form's rhythm. */}
+        {formProblem || tooManyInAll ? (
+          <div
+            ref={summaryRef}
+            tabIndex={-1}
+            className="focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            <Banner
+              role="alert"
+              status="error"
+              title={formProblem?.title ?? t("flow_runs_not_started")}
+              description={
+                formProblem?.message ??
+                t("flow_runs_too_many_files_in_all", { count: contract.aggregate_max_files ?? 0 })
+              }
+              collapsible={false}
+            />
+          </div>
+        ) : null}
 
-      {/* Keyed: a contract read again keeps each block, and a running recording, mounted. */}
-      {inputsFirst ? [inputsBlock, fieldsBlock] : [fieldsBlock, inputsBlock]}
-      {structured && (
-        <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
-      )}
-      {/* What the run is called is optional: it comes last, so the form opens with the input. A
+        {/* Keyed: a contract read again keeps each block, and a running recording, mounted. */}
+        {inputsFirst ? [inputsBlock, fieldsBlock] : [fieldsBlock, inputsBlock]}
+        {structured && (
+          <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
+        )}
+        {/* What the run is called is optional: it comes last, so the form opens with the input. A
           form field that names the run (its run_label role) already asks it. */}
-      {formFieldsOf(flow.metadata_json).some((field) => field.role === "run_label") ? null : (
-        <RunLabelField value={runLabel} onChange={setRunLabel} />
-      )}
-    </form>
+        {formFieldsOf(flow.metadata_json).some((field) => field.role === "run_label") ? null : (
+          <RunLabelField value={runLabel} onChange={setRunLabel} />
+        )}
+      </form>
+    </>
   );
 }
 
@@ -908,7 +961,7 @@ export function StartRunDialog({
 
   function review(next: Review | null) {
     flushSync(() => setReviewed(next));
-    if (next) summaryHeading.current?.focus();
+    if (next && !reviewed) summaryHeading.current?.focus();
   }
 
   function backToForm() {
@@ -953,26 +1006,13 @@ export function StartRunDialog({
           <div id={refreshErrorId} className="mb-5 empty:hidden">
             <RefreshError queries={[contract]} />
           </div>
-          {reviewed && !apiOnly ? (
-            <StartRunSummary
-              summary={reviewed.summary}
-              showFieldUsage={reviewed.contract === contract.data && contractCurrent}
-              takesInput={takesInput(flow, reviewed.contract)}
-              headingRef={summaryHeading}
-              notices={
-                <ContractNotices
-                  flow={flow}
-                  contract={reviewed.contract}
-                  toolNoticeId={toolNoticeId}
-                />
-              }
-            />
-          ) : null}
           <StartRunForm
             flow={flow}
             contract={contract.data}
             contractCurrent={contractCurrent}
             formId={formId}
+            summaryHeading={summaryHeading}
+            toolNoticeId={toolNoticeId}
             reviewed={reviewed}
             onReview={review}
             onPendingChange={setPending}
@@ -1022,7 +1062,7 @@ export function StartRunDialog({
               ? toolNoticeId
               : undefined
         }
-        isDisabled={!contractCurrent}
+        isDisabled={!contractCurrent || reviewed?.audioLossAccepted === false}
         isLoading={pending}
         isInterruptible
       />

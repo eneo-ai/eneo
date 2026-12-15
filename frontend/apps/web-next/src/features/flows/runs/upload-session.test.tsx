@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHookInApp } from "@/test/render";
 import { UPLOAD_RETRY_DELAYS_MS } from "./recording/upload-retry";
 import { makeInput, UploadRequest } from "./run-fixtures";
+import { deleteRuntimeFile } from "./runs-api";
 import { useRuntimeUploads } from "./use-runtime-uploads";
 
 const hooks = vi.hoisted(() => ({
@@ -54,6 +55,21 @@ async function uploadFiles(count = 1) {
   await waitFor(() => expect(UploadRequest.sent).toHaveLength(count));
   return hook;
 }
+
+it("releases unused files but keeps an upload claimed through a different step", async () => {
+  const hook = await uploadFiles(2);
+  act(() => {
+    UploadRequest.sent[0]!.answer(201, { id: "shared" });
+    UploadRequest.sent[1]!.answer(201, { id: "unused" });
+  });
+  await waitFor(() => expect(hook.result.current.uploads["step-1"]?.[1]?.state).toBe("done"));
+  const entry = hook.result.current.uploads["step-1"]![0]!;
+  act(() => hook.result.current.reuse(makeInput({ step_id: "step-2" }), entry));
+  expect(hook.result.current.uploads["step-2"]?.[0]?.fileId).toBe("shared");
+  hook.result.current.claim({ "step-2": { file_ids: ["shared"] } });
+  hook.unmount();
+  expect(deleteRuntimeFile).toHaveBeenCalledExactlyOnceWith("flow-1", "unused");
+});
 
 it("uses the shared request and response contract before accepting a runtime file", async () => {
   const hook = await uploadFiles();

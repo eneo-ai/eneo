@@ -333,19 +333,21 @@ export class RecordingKeeper {
     return keeping;
   }
 
-  /** A part taken off the form: nor is it offered again after a reload. */
+  /** An upload can finish before the device write. Remove only the part taken by the run or user. */
   async forgetPart(stepId: string, sessionId: string, index: number): Promise<void> {
     const address: PartAddress = { flowId: this.#flowId, stepId, sessionId, index };
-    this.#keeping.delete(partKey(address));
+    const key = partKey(address);
+    await this.#storing.get(key)?.catch(() => undefined);
+    this.#storing.delete(key);
+    this.#keeping.delete(key);
     this.#changed();
-    try {
-      await this.#db?.deletePart(address);
-    } catch {
-      // Offered again after a reload, where it can be discarded.
-    }
+    // Drain queued writes first. Even if the journal could not be dropped,
+    // deletePart removes both the audio and its recovery data atomically.
+    await this.#journal?.discard(address).catch(() => undefined);
+    await this.#db?.deletePart(address).catch(() => undefined);
   }
 
-  /** A recording thrown away, or taken by a started run: nothing of it stays. */
+  /** A recording explicitly thrown away: nothing of it stays. */
   async forgetSession(stepId: string, sessionId: string): Promise<boolean> {
     const key = `${stepId}::${sessionId}`;
     this.#forgotten.add(key);
