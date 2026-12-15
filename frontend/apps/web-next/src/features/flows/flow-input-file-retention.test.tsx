@@ -72,6 +72,11 @@ describe("parseRetentionHours", () => {
 });
 
 describe("the time for uploaded files", () => {
+  it("opens with focus in the field", () => {
+    const { field } = open();
+    expect(document.activeElement).toBe(field);
+  });
+
   it("names the cap the run's time gives, and what an empty field means", () => {
     open();
     expect(

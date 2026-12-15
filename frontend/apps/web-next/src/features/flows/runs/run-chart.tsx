@@ -100,7 +100,10 @@ function Plot({ chart }: { chart: RunChartSpec }) {
           ? { fill: "var(--accent)", stroke: "none" }
           : { stroke: "var(--border)" }
       }
-      formatter={(entry) => value(entry)}
+      // The unit belongs to the figures, not to where a point stands along the x axis.
+      formatter={(entry, _name, item) =>
+        item.dataKey === "x" ? format.number(Number(entry)) : value(entry)
+      }
       contentStyle={{
         background: "var(--popover)",
         border: "1px solid var(--border)",
@@ -140,10 +143,20 @@ function Plot({ chart }: { chart: RunChartSpec }) {
     return (
       <ScatterChart accessibilityLayer={false} margin={MARGIN}>
         {grid}
-        <XAxis type="number" dataKey="x" domain={["auto", "auto"]} tickFormatter={tick} {...AXIS} />
+        <XAxis
+          type="number"
+          dataKey="x"
+          name={chart.xLabel ?? "x"}
+          // Whole numbers, such as years or months, are not marked in between.
+          allowDecimals={!chart.series.every((series) => series.x.every(Number.isInteger))}
+          domain={["auto", "auto"]}
+          tickFormatter={tick}
+          {...AXIS}
+        />
         <YAxis
           type="number"
           dataKey="y"
+          name={chart.yLabel ?? "y"}
           width="auto"
           domain={["auto", "auto"]}
           tickFormatter={tick}
