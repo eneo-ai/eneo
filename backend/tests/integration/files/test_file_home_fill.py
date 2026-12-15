@@ -15,13 +15,14 @@ from eneo.files.file_home_fill import FillProgress, fill_all, read_status
 from eneo.files.file_models import FileType
 
 
-async def _file(session, admin_user) -> UUID:
+async def _file(session, admin_user, *, parent_id: UUID | None = None) -> UUID:
     file = Files(
         name="minutes.txt",
         mimetype="text/plain",
         file_type=FileType.TEXT.value,
         tenant_id=admin_user.tenant_id,
         owner_user_id=admin_user.id,
+        parent_file_id=parent_id,
     )
     session.add(file)
     await session.flush()
@@ -29,9 +30,10 @@ async def _file(session, admin_user) -> UUID:
 
 
 async def _used_before_homes_existed(
-    session, admin_user, file_id: UUID, *, assistant_id: UUID
+    session, admin_user, file_id: UUID, *, assistant_id: UUID | None
 ) -> None:
-    """A use written the way earlier releases wrote it: no home is taken."""
+    """A use written the way earlier releases wrote it: no home is taken.
+    Without an assistant the conversation leads to no space."""
     conversation = Sessions(
         user_id=admin_user.id, name="Meeting", assistant_id=assistant_id
     )
@@ -101,3 +103,37 @@ async def test_the_fill_places_what_one_space_uses_and_lists_the_rest_once(
     assert after.files_with_home - before.files_with_home == progress.placed
     assert before.in_use_without_home - after.in_use_without_home == progress.placed
     assert after.drafts == before.drafts
+
+
+async def test_the_fill_lists_once_a_file_that_no_space_leads_to(
+    db_container, admin_user
+) -> None:
+    async with db_container() as container:
+        session = container.session()
+        nowhere = await _file(session, admin_user)
+        derived = await _file(session, admin_user, parent_id=nowhere)
+        draft = await _file(session, admin_user)
+        # Both files of the family are used, and only where no space is.
+        for file_id in (nowhere, derived):
+            await _used_before_homes_existed(
+                session, admin_user, file_id, assistant_id=None
+            )
+
+    # A batch of one meets the family's two files in different batches.
+    one_at_a_time = await fill_all(
+        sessionmanager, FillProgress(), limit=1, pause_seconds=0
+    )
+    together = await fill_all(sessionmanager, FillProgress(), pause_seconds=0)
+
+    assert one_at_a_time.pass_complete
+    assert one_at_a_time.unresolved[nowhere] == "no_space"
+    # Listed by its root, and the draft is not in use so it is not listed.
+    assert derived not in one_at_a_time.unresolved
+    assert draft not in one_at_a_time.unresolved
+    assert one_at_a_time.unresolved_total == together.unresolved_total
+    assert one_at_a_time.unresolved == together.unresolved
+    # Nothing was placed, split or copied: the same files, still without a home.
+    async with db_container() as container:
+        assert await FileHomes(container.session()).homes_of(
+            [nowhere, derived, draft]
+        ) == {nowhere: None, derived: None, draft: None}

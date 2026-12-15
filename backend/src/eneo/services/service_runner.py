@@ -6,6 +6,7 @@ from eneo.assistants.references import ReferencesService
 from eneo.collections.domain.collection import Collection
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.completion_models.infrastructure.context_builder import count_tokens
+from eneo.files.file_home import FileHomes
 from eneo.files.file_models import FilePublic
 from eneo.files.file_service import FileService, require_requested_files
 from eneo.main.exceptions import PydanticParseError
@@ -27,6 +28,7 @@ class ServiceRunner:
         service: Service,
         completion_service: CompletionService,
         file_service: FileService,
+        file_homes: FileHomes,
         output_parser: OutputParserBase,
         references_service: ReferencesService,
         question_repo: QuestionRepository,
@@ -41,6 +43,7 @@ class ServiceRunner:
         self.question_repo = question_repo
         self.prompt = prompt
         self.file_service = file_service
+        self.file_homes = file_homes
 
     async def run(
         self,
@@ -55,6 +58,12 @@ class ServiceRunner:
         effective_file_ids = [file.id for file in file_ids or []]
         files = await self.file_service.get_files_by_ids(effective_file_ids)
         require_requested_files(effective_file_ids, files)
+        # A file that may not be used in the service's space is refused here,
+        # before the model reads it. Saving the question checks again, in the
+        # transaction that places the files.
+        await self.file_homes.require_attachable_to_service(
+            effective_file_ids, service_id=self.service.id
+        )
 
         assert self.service.completion_model is not None, (
             "Service must have a completion model"

@@ -526,6 +526,63 @@ class FileHomes:
         if set(roots) != set(ids):
             raise FileHomeError("The file does not exist.")
         root_of = await self._usage.lock_families(set(roots.values()))
+        placing = await self._families_to_place(
+            root_of, space_id=space_id, tenant_id=tenant_id
+        )
+        if not placing:
+            return
+        await self._session.execute(
+            sa.update(Files)
+            .where(
+                Files.id == sa.any_(_ids("placing", sorted(placing))),
+                Files.home_space_id.is_(None),
+            )
+            .values(home_space_id=space_id)
+        )
+
+    async def require_attachable(
+        self, file_ids: Iterable[UUID], *, space_id: UUID
+    ) -> None:
+        """Refuse the Files ``attach`` would refuse in the space; write nothing.
+
+        For Files that are about to leave the database, to a model for
+        example, before the attachment itself is written: what has been sent
+        cannot be taken back by a refusal afterwards. Nothing is locked, so
+        ``attach`` still decides when the attachment is written.
+        """
+        ids = sorted(set(file_ids))
+        if not ids:
+            return
+        tenant_id = await self._session.scalar(
+            sa.select(Spaces.tenant_id).where(Spaces.id == space_id)
+        )
+        if tenant_id is None:
+            raise FileHomeSpaceNotFoundError("The space does not exist.")
+        roots = await self._roots_of(ids)
+        if set(roots) != set(ids):
+            raise FileHomeError("The file does not exist.")
+        root_of = await self._members_of(set(roots.values()))
+        await self._families_to_place(root_of, space_id=space_id, tenant_id=tenant_id)
+
+    async def require_attachable_to_service(
+        self, file_ids: Iterable[UUID], *, service_id: UUID
+    ) -> None:
+        """``require_attachable`` in the space of a service. A service that
+        leads to no space refuses nothing, as its questions place nothing."""
+        ids = sorted(set(file_ids))
+        if not ids:
+            return
+        space_id = await self._session.scalar(
+            space_of_conversation(session_id=None, service_id=service_id)
+        )
+        if space_id is not None:
+            await self.require_attachable(ids, space_id=space_id)
+
+    async def _families_to_place(
+        self, root_of: dict[UUID, UUID], *, space_id: UUID, tenant_id: UUID
+    ) -> dict[UUID, UUID]:
+        """The members ``attach`` gives the space as their home, each mapped
+        to its root; raises for a family the space may not take."""
         rows = (
             await self._session.execute(
                 sa.select(Files.id, Files.tenant_id, Files.home_space_id).where(
@@ -548,7 +605,7 @@ class FileHomes:
             )
         to_place = {root for root, homes in homes_of_root.items() if None in homes}
         if not to_place:
-            return
+            return {}
         placing = {member: root for member, root in root_of.items() if root in to_place}
         # A family that has no home at all is a draft or a File from before
         # homes existed; where it is used decides whether this space may take it.
@@ -566,14 +623,7 @@ class FileHomes:
                 f"{len(claimed)} file(s) are already used outside this space and "
                 "cannot be attached here. Upload them again for this space."
             )
-        await self._session.execute(
-            sa.update(Files)
-            .where(
-                Files.id == sa.any_(_ids("placing", sorted(placing))),
-                Files.home_space_id.is_(None),
-            )
-            .values(home_space_id=space_id)
-        )
+        return placing
 
     async def fill_in_space(
         self, space_id: UUID, *, after: UUID | None = None, limit: int = 500
@@ -657,6 +707,68 @@ class FileHomes:
             placed=len(set(placing.values())),
             unresolved=unresolved,
             next_after=used_here[-1] if len(used_here) == limit else None,
+        )
+
+    async def list_used_in_no_space(
+        self, *, after: UUID | None = None, limit: int = 500
+    ) -> FileHomeFill:
+        """Report the families in use that no space leads to, one batch.
+
+        ``fill_in_space`` starts from what a space uses, so a family whose
+        every use leads to no space, such as a conversation whose assistant
+        is gone, is met in no space. This walks the Files that are in use
+        without a home instead and reports those families as unresolved.
+        Nothing is written and nothing is locked.
+
+        A family with a use in some space is left to ``fill_in_space``, which
+        places or reports it, and drafts are not in use. Each family is
+        reported once, in the batch that holds the first of its Files in
+        use. ``after`` continues where the batch before ended.
+        """
+        in_use = sa.or_(
+            *(sa.exists().where(column == Files.id) for _, column in FILE_USAGE_COLUMNS)
+        )
+        candidates = (
+            sa.select(Files.id)
+            .where(Files.home_space_id.is_(None), in_use)
+            .order_by(Files.id)
+            .limit(limit)
+        )
+        if after is not None:
+            candidates = candidates.where(Files.id > after)
+        used = (await self._session.scalars(candidates)).all()
+        if not used:
+            return FileHomeFill(placed=0, unresolved={}, next_after=None)
+
+        root_of = await self._members_of(set((await self._roots_of(used)).values()))
+        use = await self.use_of_families(root_of)
+        nowhere = {
+            root_id
+            for root_id, family_use in use.items()
+            if family_use.unplaced and not family_use.space_ids
+        }
+        first_in_use: dict[UUID, UUID] = {}
+        if nowhere:
+            members = sorted(m for m, root in root_of.items() if root in nowhere)
+            rows = await self._session.scalars(
+                sa.select(Files.id)
+                .where(
+                    Files.id == sa.any_(_ids("members", members)),
+                    Files.home_space_id.is_(None),
+                    in_use,
+                )
+                .order_by(Files.id.desc())
+            )
+            # Descending, so the smallest id of each family is what stays.
+            first_in_use = {root_of[member]: member for member in rows.all()}
+        return FileHomeFill(
+            placed=0,
+            unresolved={
+                root_id: FileHomeUnresolved.NO_SPACE
+                for root_id, first in first_in_use.items()
+                if after is None or first > after
+            },
+            next_after=used[-1] if len(used) == limit else None,
         )
 
     async def inherit(self, file_id: UUID, *, from_file_id: UUID) -> None:
@@ -1092,6 +1204,24 @@ class FileHomes:
             sa.select(up.c.start_id, up.c.id).where(up.c.parent_file_id.is_(None))
         )
         return {start_id: root_id for start_id, root_id in rows.tuples()}
+
+    async def _members_of(self, root_ids: Iterable[UUID]) -> dict[UUID, UUID]:
+        """Every member of the families mapped to its root, read without locks."""
+        down = (
+            sa.select(Files.id.label("root_id"), Files.id.label("id"))
+            .where(
+                Files.id == sa.any_(_ids("root_ids", sorted(set(root_ids)))),
+                Files.parent_file_id.is_(None),
+            )
+            .cte("file_descendants", recursive=True)
+        )
+        down = down.union_all(
+            sa.select(down.c.root_id, Files.id).join(
+                down, Files.parent_file_id == down.c.id
+            )
+        )
+        rows = await self._session.execute(sa.select(down.c.id, down.c.root_id))
+        return {member_id: root_id for member_id, root_id in rows.tuples()}
 
     async def _homes_of_members(self, root_of: dict[UUID, UUID]) -> set[UUID | None]:
         return set(

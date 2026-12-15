@@ -1748,6 +1748,7 @@ class Container(containers.DeclarativeContainer):
         references_service=references_service,
         question_repo=question_repo,
         file_service=file_service,
+        file_homes=providers.Factory(FileHomes, session=session),
     )
     analysis_service = providers.Factory(
         AnalysisService,

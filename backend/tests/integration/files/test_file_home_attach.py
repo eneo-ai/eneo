@@ -25,6 +25,7 @@ from eneo.database.database import sessionmanager
 from eneo.database.tables.app_table import AppRuns
 from eneo.database.tables.assistant_table import AssistantsFiles
 from eneo.database.tables.files_table import Files
+from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.spaces_table import Spaces, SpacesCompletionModels
 from eneo.files.file_home import (
     FileHomeConflictError,
@@ -74,8 +75,12 @@ async def two_spaces(
 
 
 @pytest.fixture
-def answered(monkeypatch) -> None:
+def answered(monkeypatch) -> list[dict[str, Any]]:
+    """The model answers every request; what it was asked is kept."""
+    requests: list[dict[str, Any]] = []
+
     async def fake_get_response(self: CompletionService, **kwargs: Any):
+        requests.append(kwargs)
         return CompletionModelResponse(
             completion=Completion(text="answer", response_type=ResponseType.TEXT),
             model=kwargs["model"],
@@ -85,6 +90,7 @@ def answered(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(CompletionService, "get_response", fake_get_response)
+    return requests
 
 
 async def _upload(client, headers) -> str:
@@ -358,6 +364,81 @@ async def test_a_file_asked_about_lives_in_the_space_of_the_assistant(
             sa.select(sa.func.count()).select_from(Files).where(Files.id == file_id)
         )
     assert still_there == 1
+
+
+async def _service(client, headers, space_id: str) -> str:
+    service = await client.post(
+        f"/api/v1/spaces/{space_id}/applications/services/",
+        json={"name": f"s-{uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    assert service.status_code == 201, service.text
+    return service.json()["id"]
+
+
+async def _runs_saved(db_container, service_id: str) -> int:
+    async with db_container() as container:
+        return (
+            await container.session().scalar(
+                sa.select(sa.func.count())
+                .select_from(Questions)
+                .where(Questions.service_id == UUID(service_id))
+            )
+            or 0
+        )
+
+
+async def test_a_file_a_service_is_run_with_lives_in_the_services_space(
+    client, db_container, two_spaces, answered
+) -> None:
+    headers, _, economy, _ = two_spaces
+    file_id = await _upload(client, headers)
+    service_id = await _service(client, headers, economy)
+
+    ran = await client.post(
+        f"/api/v1/services/{service_id}/run/",
+        json={"input": "Classify", "files": [{"id": file_id}]},
+        headers=headers,
+    )
+
+    assert ran.status_code == 200, ran.text
+    assert len(answered) == 1
+    assert await _home(db_container, file_id) == economy
+    assert await _runs_saved(db_container, service_id) == 1
+
+
+@pytest.mark.parametrize("held", ["by its home", "by a use from before homes"])
+async def test_a_service_does_not_send_its_model_a_file_from_another_space(
+    client, db_container, two_spaces, answered, held: str
+) -> None:
+    headers, meetings, economy, model_id = two_spaces
+    file_id = await _upload(client, headers)
+    elsewhere = await _assistant(client, headers, meetings, model_id)
+    if held == "by its home":
+        assert (await _attach(client, headers, elsewhere, [file_id])).status_code == 200
+        code = "file_home_conflict"
+    else:
+        # Attached the way an earlier release wrote it: in use, and no home.
+        async with db_container() as container:
+            container.session().add(
+                AssistantsFiles(assistant_id=UUID(elsewhere), file_id=UUID(file_id))
+            )
+        code = "file_in_use_elsewhere"
+    home_before = await _home(db_container, file_id)
+    service_id = await _service(client, headers, economy)
+
+    refused = await client.post(
+        f"/api/v1/services/{service_id}/run/",
+        json={"input": "Classify", "files": [{"id": file_id}]},
+        headers=headers,
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == code
+    # Refused before the model was asked: nothing was sent and no run is saved.
+    assert answered == []
+    assert await _runs_saved(db_container, service_id) == 0
+    assert await _home(db_container, file_id) == home_before
 
 
 async def test_an_upload_that_names_its_space_lives_there_from_the_start(

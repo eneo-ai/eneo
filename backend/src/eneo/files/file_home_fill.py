@@ -8,7 +8,9 @@ For each space, a file family that is used in that space and nowhere else
 gets the space as its home. A family that is used in several spaces, or
 whose use leads to no space, cannot be placed: it keeps working as before,
 stays without a home, and is listed as unresolved for an administrator to
-decide about. Uploads that are not used anywhere (drafts) are left alone.
+decide about. A family that no space uses at all, such as one attached in a
+conversation whose assistant is gone, is found after the spaces and listed
+the same way. Uploads that are not used anywhere (drafts) are left alone.
 No id changes and nothing is split or copied.
 
 Run inside the worker environment, at a quiet time:
@@ -16,7 +18,8 @@ Run inside the worker environment, at a quiet time:
     python -m eneo.files.file_home_fill run
 
 `run` walks the spaces in id order and fills in a batch of files at a time,
-each batch in its own short transaction. Progress goes to stderr, one JSON
+each batch in its own short transaction, and then reads what is still in use
+without a home in batches of the same size. Progress goes to stderr, one JSON
 result to stdout. It can be stopped (Ctrl-C or SIGTERM) and run again at any
 time: a file that has its home is not looked at again.
 
@@ -43,6 +46,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from eneo.database.database import DatabaseSessionManager
+    from eneo.files.file_home import FileHomeFill
 
 BATCH_SIZE = 200
 SPACE_PAGE_SIZE = 500
@@ -98,7 +102,8 @@ async def fill_all(
     limit: int = BATCH_SIZE,
     pause_seconds: float = PAUSE_SECONDS,
 ) -> FillProgress:
-    """One pass over every space, committing after each batch of files.
+    """One pass over every space, committing after each batch of files, and
+    then over the files in use that no space leads to.
 
     `progress` is the caller's, so it still holds the committed work when a
     later batch raises.
@@ -113,6 +118,7 @@ async def fill_all(
                 page = page.where(Spaces.id > progress.last_space_id)
             space_ids = (await session.scalars(page)).all()
         if not space_ids:
+            await _list_used_in_no_space(database, progress, limit=limit)
             progress.pass_complete = True
             return progress
         for space_id in space_ids:
@@ -123,12 +129,7 @@ async def fill_all(
                         space_id, after=after, limit=limit
                     )
                 progress.placed += batch.placed
-                for root_id, reason in batch.unresolved.items():
-                    if root_id in progress.unresolved:
-                        continue
-                    progress.unresolved_total += 1
-                    if len(progress.unresolved) < UNRESOLVED_LISTED:
-                        progress.unresolved[root_id] = reason.value
+                _note_unresolved(progress, batch)
                 after = batch.next_after
                 if batch.placed:
                     await asyncio.sleep(pause_seconds)
@@ -142,6 +143,39 @@ async def fill_all(
             f"{progress.unresolved_total} unresolved, "
             f"through space {progress.last_space_id}"
         )
+
+
+def _note_unresolved(progress: FillProgress, batch: "FileHomeFill") -> None:
+    for root_id, reason in batch.unresolved.items():
+        if root_id in progress.unresolved:
+            continue
+        progress.unresolved_total += 1
+        if len(progress.unresolved) < UNRESOLVED_LISTED:
+            progress.unresolved[root_id] = reason.value
+
+
+async def _list_used_in_no_space(
+    database: "DatabaseSessionManager", progress: FillProgress, *, limit: int
+) -> None:
+    """The families the walk over the spaces cannot meet: in use, and no use
+    of theirs leads to a space. Read in batches; nothing is written."""
+    from eneo.files.file_home import FileHomes
+
+    before = progress.unresolved_total
+    after: UUID | None = None
+    while True:
+        async with _bounded(database) as session:
+            batch = await FileHomes(session).list_used_in_no_space(
+                after=after, limit=limit
+            )
+        _note_unresolved(progress, batch)
+        after = batch.next_after
+        if after is None:
+            break
+    _log(
+        f"{progress.unresolved_total - before} file families are in use where "
+        "no space leads to them"
+    )
 
 
 async def read_status(database: "DatabaseSessionManager") -> FillStatus:
