@@ -36,8 +36,10 @@ _CHART_BLOCK = (
     'name", "values": [one number per label, null for a missing value]}]}. '
     "Use at most 8 series; a pie takes one series of at most 12 slices with no "
     'negative values; a scatter series also takes "x" with one number per '
-    'value and uses no labels. Optional: "x_label", "y_label", "unit" (such '
-    'as "%" or "kr"), "stacked": true (bar only) and "table": false to leave '
+    'value and uses no labels. Always give "x_label", in the language of your '
+    'answer: what the labels are, such as "Month", which heads the first '
+    'column of the table of figures. Optional: "y_label", "unit" (such as '
+    '"%" or "kr"), "stacked": true (bar only) and "table": false to leave '
     "out the table of the chart's figures that is otherwise written under it. "
     "Use only figures from your material, and do not repeat them in a table "
     f"of your own. At most {MAX_DOCUMENT_CHARTS} charts per document."

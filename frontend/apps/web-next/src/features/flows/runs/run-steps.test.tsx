@@ -445,6 +445,21 @@ describe("RunSteps input and output", () => {
     expect(repeats).toEqual([]);
   });
 
+  it("says in words that a step was sent nothing, or read its files one at a time", () => {
+    const empty = openInput(textInput(""));
+    expect(empty.querySelector("[data-json-block]")).toBeNull();
+    expect(within(empty).getByText(messages.flow_runs_input_empty)).toBeTruthy();
+    cleanup();
+    const perFile = openInput(
+      textInput("[per-source runtime input: 3 source calls]", {
+        source_text: "",
+        runtime_input: { execution_mode: "per_source", files_count: 3 }
+      })
+    );
+    expect(perFile.querySelector("[data-json-block]")).toBeNull();
+    expect(within(perFile).getByText("Steget läste 3 filer, en i taget.")).toBeTruthy();
+  });
+
   it("keeps the JSON when the input says more than its text", () => {
     for (const input of [
       textInput("Ärendet.", { source_text: "Originalet." }),
@@ -456,6 +471,41 @@ describe("RunSteps input and output", () => {
       expect(card.querySelector("[data-json-block]")).not.toBeNull();
       cleanup();
     }
+  });
+
+  it("draws a chart in a step's result, with its figures, and leaves a broken one as code", async () => {
+    const chart = (body: string) => `\`\`\`chart\n${body}\n\`\`\``;
+    const text = [
+      "# Ärenden",
+      chart(
+        JSON.stringify({
+          type: "bar",
+          title: "Ärenden per månad",
+          labels: ["Januari", "Februari"],
+          series: [{ name: "Antal", values: [22, 31] }],
+          x_label: "Månad",
+          unit: "st"
+        })
+      ),
+      "Det var allt.",
+      chart('{"type": "bar"}')
+    ].join("\n\n");
+    const steps = runStepViews(
+      makeRunGraph([{ order: 1, label: "Skapa dokument", status: "completed" }]),
+      [makeRunStep(1, { output_payload_json: { text } })]
+    );
+    const { container } = renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stegets resultat/ }));
+
+    const figure = await screen.findByRole("figure", { name: "Ärenden per månad" });
+    const table = within(figure).getByRole("table", { name: "Ärenden per månad" });
+    expect(within(table).getByRole("columnheader", { name: "Månad" })).toBeTruthy();
+    expect(within(table).getByRole("columnheader", { name: "Antal (st)" })).toBeTruthy();
+    expect(within(table).getByRole("cell", { name: "31" })).toBeTruthy();
+    expect(screen.getAllByRole("figure")).toHaveLength(1);
+    expect(container.textContent).toContain("Det var allt.");
+    expect(container.textContent).toContain('"type"');
+    await expectNoAxeViolations(container);
   });
 
   it("offers no input when the card already shows all of it", () => {
