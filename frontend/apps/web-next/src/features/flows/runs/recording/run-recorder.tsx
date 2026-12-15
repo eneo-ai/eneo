@@ -342,7 +342,7 @@ export function RunRecorder({
   input: RuntimeInput;
   live: NonNullable<RunContract["transcription"]>["live"] | undefined;
   entries: readonly UploadEntry[];
-  reserve: (stepId: string, parts: number | "requesting") => void;
+  reserve: (stepId: string, count: number) => void;
   /** Adds a finished part to the step's files and answers its entry key. */
   onPart: (file: File, recording: RecordingPartInfo, label: string) => string | undefined;
   /** Keeps the form's recordings on the device, and finds those kept before. */
@@ -423,7 +423,6 @@ export function RunRecorder({
     latestEntries.current = entries;
     recorder.setCallbacks({
       onPart: (part: RecordedPart) => {
-        reserve(stepId, recorder.pendingParts);
         // Kept on the device while it uploads: a reload meanwhile still finds it.
         void keeper.keepPart(stepId, {
           sessionId: part.sessionId,
@@ -498,10 +497,7 @@ export function RunRecorder({
   // count each part until it has been handed to the form, including during rotation.
   useEffect(() => {
     const unsubscribe = recorder.subscribe(() => {
-      reserve(
-        stepId,
-        recorder.getSnapshot().phase === "starting" ? "requesting" : recorder.pendingParts
-      );
+      reserve(stepId, recorder.getSnapshot().phase === "starting" ? 1 : recorder.pendingParts);
     });
     return () => {
       unsubscribe();

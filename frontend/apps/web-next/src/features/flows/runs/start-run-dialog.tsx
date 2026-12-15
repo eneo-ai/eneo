@@ -9,7 +9,15 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "use-intl";
-import { Fragment, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import {
+  Fragment,
+  useCallback,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref
+} from "react";
 import { flushSync } from "react-dom";
 import { useAppContext } from "@/components/providers/app-context";
 import { blockingError, ListError, RefreshError } from "@/components/composites/query-state";
@@ -220,6 +228,13 @@ function StartRunForm({
   const [waitingForText, setWaitingForText] = useState(false);
   // The step whose recording ran when the person tried to start the run.
   const [stopFirst, setStopFirst] = useState<string | null>(null);
+  const reserveRecording = useCallback(
+    (stepId: string, count: number) => {
+      reserve(stepId, count);
+      if (!count) setStopFirst((current) => (current === stepId ? null : current));
+    },
+    [reserve]
+  );
 
   // The form's recordings, kept on the device until the run takes them or they are thrown away.
   // Only the signed-in person's recordings are kept and offered: others may use this browser.
@@ -536,14 +551,13 @@ function StartRunForm({
           recorder={
             input.input_format === "audio" ? (
               <RunRecorder
-                reserve={reserve}
+                reserve={reserveRecording}
                 flowId={flow.id}
                 input={input}
                 live={contract.transcription?.live}
                 entries={uploads[input.step_id] ?? []}
                 onPart={(file, recording, label) => {
                   clearInputProblem(input.step_id);
-                  setStopFirst((current) => (current === input.step_id ? null : current));
                   return add(input, [file], { recording, label })[0]?.key;
                 }}
                 keeper={keeper}

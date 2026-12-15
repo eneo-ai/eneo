@@ -9404,6 +9404,7 @@
   "flow_runs_reused_file": "Step {step} also uses {name}.",
   "flow_runs_input_checking": "Wait while the audio length is checked in {input}.",
   "flow_runs_input_refused": "Some files in {input} could not be added. Remove the flagged files to continue.",
+  "flow_runs_waiting_for_recording": "Waiting for the recording to finish.",
   "flow_runs_checking_audio": "Checking audio length…",
   "flow_runs_upload_processing": "Transferred. Waiting for a response…",
   "flow_runs_ready_files": "{ready} of {count} files ready",

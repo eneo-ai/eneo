@@ -90,6 +90,7 @@ async function downloadUploaded(
 
 function UploadRow({
   entry,
+  recordingFull,
   order,
   onRemove,
   onRetry,
@@ -98,6 +99,7 @@ function UploadRow({
   onDownload
 }: {
   entry: UploadEntry;
+  recordingFull: boolean;
   order?: { position: number; total: number; move: (delta: number) => void };
   onRemove: () => void;
   onRetry: (() => void) | null;
@@ -134,7 +136,7 @@ function UploadRow({
         </span>
         <span className="text-ax-text-secondary text-xs">
           {entry.state === "checking"
-            ? t("flow_runs_checking_audio")
+            ? t(recordingFull ? "flow_runs_waiting_for_recording" : "flow_runs_checking_audio")
             : entry.state === "uploading"
               ? percent === 100
                 ? t("flow_runs_upload_processing")
@@ -382,6 +384,7 @@ export function RunFileInput({
             <UploadRow
               key={entry.key}
               entry={entry}
+              recordingFull={recordingFull}
               order={
                 canOrder && onMove
                   ? {

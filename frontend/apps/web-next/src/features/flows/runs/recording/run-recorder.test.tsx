@@ -642,6 +642,21 @@ describe("RunRecorder in the start dialog", () => {
     await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
   });
 
+  async function recordDuringClipCheck(dialog: HTMLElement) {
+    let finish!: (seconds: number) => void;
+    vi.spyOn(audioLength, "measureAudioSeconds").mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const clip = new File(["a"], "extra.webm", { type: "audio/webm" });
+    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: [clip] } });
+    expect(within(dialog).getByText(messages.flow_runs_checking_audio)).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+    await waitFor(() => expect(microphone).toHaveBeenCalled());
+    return { clip, finish };
+  }
+
   it("keeps a checked clip when microphone access is denied", async () => {
     installBrowser();
     let deny!: (reason: Error) => void;
@@ -651,21 +666,39 @@ describe("RunRecorder in the start dialog", () => {
       })
     );
     const { dialog } = await openDialog(audioContract(false, 1_800, 1));
-    let finish!: (seconds: number) => void;
-    vi.spyOn(audioLength, "measureAudioSeconds").mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve;
-      })
-    );
-    const clip = new File(["a"], "meeting.webm", { type: "audio/webm" });
-    fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: [clip] } });
-    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
-    await waitFor(() => expect(microphone).toHaveBeenCalled());
+    const { clip, finish } = await recordDuringClipCheck(dialog);
     await act(async () => finish(30));
     expect(FakeUpload.sent).toHaveLength(0);
     await act(async () => deny(new DOMException("denied", "NotAllowedError")));
     await waitFor(() => expect(FakeUpload.sent).toEqual([clip]));
     expect(within(dialog).queryByText(messages.flow_runs_recording_reserved)).toBeNull();
+  });
+
+  it("sends the checked clip when stopping the microphone produces no audio", async () => {
+    installBrowser();
+    grantMicrophone();
+    vi.spyOn(FakeMediaRecorder.prototype, "stop").mockImplementation(function (
+      this: FakeMediaRecorder
+    ) {
+      this.state = "inactive";
+      queueMicrotask(() => this.onstop?.(new Event("stop")));
+    });
+    const { dialog, onStarted } = await openDialog(audioContract(false, 1_800, 1));
+    const { clip, finish } = await recordDuringClipCheck(dialog);
+    const stop = await within(dialog).findByRole("button", {
+      name: messages.flow_transcript_rec_stop
+    });
+    await act(async () => finish(30));
+    expect(FakeUpload.sent).toHaveLength(0);
+    expect(within(dialog).getByText(messages.flow_runs_waiting_for_recording)).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(stop);
+    await waitFor(() => expect(FakeUpload.sent).toEqual([clip]));
+    expect(within(dialog).queryByText(messages.flow_transcript_rec_stop_first)).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(startBody()?.step_inputs).toEqual({ "step-1": { file_ids: ["file-1"] } });
   });
 
   it("checks the latest capacity before splitting a recording into more parts", async () => {
@@ -698,16 +731,7 @@ describe("RunRecorder in the start dialog", () => {
       installBrowser();
       grantMicrophone();
       const { dialog, onStarted } = await openDialog(audioContract(false, 1_800, 1));
-      let finish!: (seconds: number) => void;
-      vi.spyOn(audioLength, "measureAudioSeconds").mockReturnValueOnce(
-        new Promise((resolve) => {
-          finish = resolve;
-        })
-      );
-      const clip = new File(["a"], "extra.webm", { type: "audio/webm" });
-      fireEvent.change(dialog.querySelector("input[type=file]")!, { target: { files: [clip] } });
-      expect(within(dialog).getByText(messages.flow_runs_checking_audio)).toBeTruthy();
-      fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+      const { finish } = await recordDuringClipCheck(dialog);
       const stop = await within(dialog).findByRole("button", {
         name: messages.flow_transcript_rec_stop
       });
@@ -715,11 +739,7 @@ describe("RunRecorder in the start dialog", () => {
       fireEvent.click(stop);
       await waitFor(() => expect(FakeUpload.sent[0]?.name).toMatch(/^recording-/));
       if (stopFirst) await act(async () => finish(seconds));
-      const refusal = await within(dialog).findByText(
-        stopFirst
-          ? /Steget tar högst|Steget kan transkribera/
-          : messages.flow_runs_recording_reserved
-      );
+      const refusal = await within(dialog).findByText(/Steget tar högst|Steget kan transkribera/);
       expect(refusal.closest("li")?.textContent).toContain("extra.webm");
       expect(FakeUpload.sent).toHaveLength(1);
       fireEvent.click(button(dialog, "Ta bort extra.webm"));

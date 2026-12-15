@@ -783,6 +783,8 @@ export class AudioRecorder {
             this.#log.add("part_empty", `part ${part.index + 1}`);
             journal?.discard(part.journal);
           }
+          // A real part must be on the form before its reservation is released.
+          this.#notify();
         }
         handOver();
       });
@@ -979,6 +981,10 @@ export class AudioRecorder {
 
   #set(next: RecorderSnapshot) {
     this.#snapshot = next;
+    this.#notify();
+  }
+
+  #notify() {
     for (const listener of this.#listeners) listener();
   }
 }

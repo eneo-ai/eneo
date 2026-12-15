@@ -9404,6 +9404,7 @@
   "flow_runs_reused_file": "{name} används också i steg {step}.",
   "flow_runs_input_checking": "Vänta medan ljudets längd kontrolleras i {input}.",
   "flow_runs_input_refused": "Alla filer i {input} kunde inte läggas till. Ta bort de markerade filerna för att fortsätta.",
+  "flow_runs_waiting_for_recording": "Filen väntar på att inspelningen ska bli klar.",
   "flow_runs_checking_audio": "Kontrollerar ljudets längd…",
   "flow_runs_upload_processing": "Överförd. Väntar på svar…",
   "flow_runs_ready_files": "{ready} av {count} filer klara",

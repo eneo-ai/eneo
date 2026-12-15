@@ -261,20 +261,13 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
   // Async metadata checks must see a microphone start before React paints the next frame.
   const [reserved, setReserved] = useState<Record<string, number>>({});
   const reservations = useRef(reserved);
-  const permission = useRef(new Map<string, (() => void) | null>());
-  const reserve = useCallback((stepId: string, parts: number | "requesting") => {
-    const count = parts === "requesting" ? 1 : parts;
-    if ((reservations.current[stepId] ?? 0) !== count) {
-      reservations.current = { ...reservations.current, [stepId]: count };
-      setReserved(reservations.current);
-    }
-    if (parts === "requesting") {
-      if (!permission.current.has(stepId)) permission.current.set(stepId, null);
-    } else if (permission.current.has(stepId)) {
-      const resume = permission.current.get(stepId);
-      permission.current.delete(stepId);
-      resume?.();
-    }
+  const waitingForRecorder = useRef(new Map<string, () => void>());
+  const reserve = useCallback((stepId: string, count: number) => {
+    const previous = reservations.current[stepId] ?? 0;
+    if (count === previous) return;
+    reservations.current = { ...reservations.current, [stepId]: count };
+    setReserved(reservations.current);
+    if (count < previous) waitingForRecorder.current.get(stepId)?.();
   }, []);
   const inFlight = useRef(new Map<string, AbortController>());
   const files = useRef(new Map<string, LocalFile>());
@@ -398,6 +391,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
 
   /** Reserve the first free places in picker order. A long clip frees its place for the next one. */
   function checkPendingAudio(stepId: string) {
+    waitingForRecorder.current.delete(stepId);
     if (!mounted.current) return;
     const rows = current.current[stepId] ?? [];
     const pending = rows.filter((entry) => entry.state === "checking");
@@ -423,14 +417,12 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     }
 
     if (admitted < slots || admitted === pending.length || input.max_files == null) return;
-    // The browser may still deny microphone access. Keep the selection until it answers.
-    if (permission.current.has(stepId)) {
-      permission.current.set(stepId, () => checkPendingAudio(stepId));
+    // A microphone reservation can end without a file, even after permission is granted.
+    if (reservations.current[stepId]) {
+      waitingForRecorder.current.set(stepId, () => checkPendingAudio(stepId));
       return;
     }
-    const problem = reservations.current[stepId]
-      ? t("flow_runs_recording_reserved")
-      : t("flow_runs_upload_too_many", { count: input.max_files });
+    const problem = t("flow_runs_upload_too_many", { count: input.max_files });
     const excess = pending.slice(admitted);
     for (const entry of excess) files.current.delete(entry.key);
     replace({
