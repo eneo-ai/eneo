@@ -36,7 +36,10 @@ from eneo.database.tables.users_table import Users
 from eneo.integration.domain.entities.sharepoint_subscription import (
     SharePointSubscription,
 )
-from eneo.integration.domain.task_params import SharepointContentTaskParam
+from eneo.integration.domain.task_params import (
+    SharepointContentTaskParam,
+    SharePointSyncRetry,
+)
 from eneo.integration.infrastructure.clients.sharepoint_content_client import (
     DeltaTokenExpiredException,
 )
@@ -48,6 +51,7 @@ from eneo.integration.infrastructure.content_service.sharepoint_results import (
 )
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_catch_up_key,
+    sync_lock_key,
     sync_pending_full_key,
     sync_queued_key,
 )
@@ -72,7 +76,9 @@ class _Dispatches:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, UUID]] = []
-        self.deliveries: list[tuple[UUID, SharepointContentTaskParam]] = []
+        self.deliveries: list[
+            tuple[UUID, SharepointContentTaskParam | SharePointSyncRetry]
+        ] = []
         self._changed = asyncio.Event()
 
     async def record(self, task, job_id, params) -> None:
@@ -221,6 +227,10 @@ async def test_only_sources_that_can_still_sync_are_candidates(db_container):
     async with db_container() as container:
         personal = await _source(container)
         unauthenticated = await _source(container, authenticated=False)
+        missing_token, token_id = await _personal_sync_source(container)
+        await container.session().execute(
+            sa.delete(OauthTokenDB).where(OauthTokenDB.id == token_id)
+        )
         no_resource = await _source(container, site_id=None)
         confluence = await _source(container, integration_type="confluence")
         organization = await _source(
@@ -234,6 +244,7 @@ async def test_only_sources_that_can_still_sync_are_candidates(db_container):
     assert personal in candidates
     assert organization in candidates
     assert unauthenticated not in candidates
+    assert missing_token not in candidates
     assert no_resource not in candidates
     assert confluence not in candidates
 
@@ -623,13 +634,161 @@ async def test_failed_baseline_recovers_without_a_notification(
         assert (await _catch_up_now())["queued"] == 0
     assert dispatches.calls == [("pull_sharepoint_content", source_id)]
     job_id, params = dispatches.deliveries[0]
-    assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    with freeze_time(
+        datetime.now(timezone.utc) + timedelta(hours=2), real_asyncio=True
+    ):
+        assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
     async with db_container() as c:
         recovered = await c.session().get(IntegrationKnowledgeDB, source_id)
         assert recovered.delta_token == "delta-token"
         assert recovered.last_sync_status == "success"
         assert recovered.full_sync_retry_at is None
         assert recovered.full_sync_retry_count == 0
+
+
+@pytest.fixture
+async def due_retry(db_container, dispatches, app):
+    async with db_container() as c:
+        source_id, token_id = await _personal_sync_source(c)
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        source.last_sync_status = "error"
+        source.last_sync_attempted_at = STALE
+        source.full_sync_retry_count = 1
+        source.full_sync_retry_at = STALE
+    assert (await _catch_up_now())["retries"] == 1
+    await dispatches.wait_for(1)
+    job_id, params = dispatches.deliveries[0]
+    assert isinstance(params, SharePointSyncRetry)
+    return {"job_id": str(job_id)}, params, token_id
+
+
+@pytest.fixture
+def retry_graph(monkeypatch):
+    graph = mock_graph_client(MagicMock())
+    monkeypatch.setattr(
+        SharePointContentService, "_graph_client", MagicMock(return_value=graph)
+    )
+    return graph
+
+
+@pytest.mark.parametrize(
+    "event",
+    ["inactive", "disconnected", "suspended", "recovered", "rescheduled", "rotated"],
+)
+async def test_retry_uses_the_current_binding_and_schedule(
+    db_container, due_retry, retry_graph, event
+):
+    ctx, params, old_token_id = due_retry
+    source_id = params.integration_knowledge_id
+    async with db_container() as c:
+        session = c.session()
+        source = await session.get(IntegrationKnowledgeDB, source_id)
+        if event == "inactive":
+            (await session.get(Users, params.user_id)).state = "inactive"
+        elif event == "suspended":
+            (await session.get(Tenants, source.tenant_id)).state = "suspended"
+        elif event == "disconnected":
+            (await session.get(UserIntegrationDB, params.id)).authenticated = False
+        elif event == "rescheduled":
+            source.full_sync_retry_at = datetime.now(timezone.utc) + timedelta(hours=6)
+            source.full_sync_retry_count = 2
+        elif event == "rotated":
+            await session.execute(
+                sa.delete(OauthTokenDB).where(OauthTokenDB.id == old_token_id)
+            )
+            session.add(
+                OauthTokenDB(
+                    access_token="replacement",
+                    token_type="sharepoint",
+                    refresh_token="replacement",
+                    resources={},
+                    user_integration_id=params.id,
+                )
+            )
+        else:
+            await c.sharepoint_content_service().pull_content(
+                token_id=old_token_id,
+                integration_knowledge_id=source_id,
+                site_id="site-1",
+            )
+            assert retry_graph.get_drive_root_children.await_count > 0
+            retry_graph.reset_mock()
+
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        before = (
+            source.last_sync_attempted_at,
+            source.last_sync_status,
+            source.delta_token,
+            source.full_sync_retry_at,
+            source.full_sync_retry_count,
+        )
+    assert await pull_sharepoint_content(ctx, params)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        if event == "rotated":
+            assert source.last_sync_status == "success"
+            assert source.delta_token == "delta-token"
+            assert source.full_sync_retry_at is None
+            return
+        retry_graph.get_drive_root_children.assert_not_awaited()
+        retry_graph.initialize_delta_token.assert_not_awaited()
+        assert (
+            source.last_sync_attempted_at,
+            source.last_sync_status,
+            source.delta_token,
+            source.full_sync_retry_at,
+            source.full_sync_retry_count,
+        ) == before
+
+
+async def test_an_org_retry_is_skipped_when_the_app_is_disabled(
+    db_container, app, dispatches, retry_graph
+):
+    async with db_container() as c:
+        app_id = await _tenant_app(c, active=True)
+        source_id = await _source(c, auth_type="tenant_app", tenant_app_id=app_id)
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        source.delta_token = None
+        source.full_sync_retry_at = STALE
+        source.full_sync_retry_count = 1
+    assert (await _catch_up_now())["retries"] == 1
+    await dispatches.wait_for(1)
+    job_id, params = dispatches.deliveries[0]
+    async with db_container() as c:
+        (await c.session().get(TenantSharePointApp, app_id)).is_active = False
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    retry_graph.initialize_delta_token.assert_not_awaited()
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        assert source.full_sync_retry_at == STALE
+
+
+@pytest.mark.parametrize("manual_request", [True, False])
+async def test_busy_retry_does_not_change_a_manual_request(
+    db_container, due_retry, manual_request
+):
+    from eneo.integration.tasks import integration_task
+
+    ctx, params, _ = due_retry
+    source_id = str(params.integration_knowledge_id)
+    redis = await integration_task._open_redis()
+    try:
+        await redis.set(sync_lock_key(source_id), "busy", ex=60)
+        if manual_request:
+            await redis.set(sync_pending_full_key(source_id), "manual", ex=60)
+        assert await pull_sharepoint_content(ctx, params)
+        assert await redis.get(sync_pending_full_key(source_id)) == (
+            "manual" if manual_request else None
+        )
+        async with db_container() as c:
+            source = await c.session().get(
+                IntegrationKnowledgeDB, params.integration_knowledge_id
+            )
+            assert source.full_sync_retry_at == STALE
+    finally:
+        await redis.delete(sync_lock_key(source_id), sync_pending_full_key(source_id))
+        await redis.aclose()
 
 
 @pytest.mark.parametrize("status", [401, 403, 404])

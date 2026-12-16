@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.database.tables.integration_table import (
     Integration,
+    OauthToken,
     TenantIntegration,
 )
 from eneo.database.tables.integration_table import (
@@ -32,7 +33,10 @@ from eneo.integration.domain.repositories.oauth_token_repo import OauthTokenRepo
 from eneo.integration.domain.repositories.sharepoint_subscription_repo import (
     SharePointSubscriptionRepository,
 )
-from eneo.integration.domain.task_params import SharepointContentTaskParam
+from eneo.integration.domain.task_params import (
+    SharepointContentTaskParam,
+    SharePointSyncRetry,
+)
 from eneo.integration.infrastructure.connection_owner import owner_can_sign_in
 from eneo.integration.infrastructure.content_service.types import (
     SharePointWebhookNotification,
@@ -545,36 +549,14 @@ class SharepointWebhookService:
             knowledge_db, user_integration_db, context=_QueueContext(), full=full
         )
 
-    async def _queue_sync(
+    async def _sync_params(
         self,
         knowledge_db: IntegrationKnowledgeDBModel,
         user_integration_db: UserIntegrationDBModel,
-        *,
-        context: "_QueueContext",
-        full: bool = False,
-        fallback_resource: tuple[str, str] | None = None,
-    ) -> Task | None:
-        """Queue one sync job for a knowledge row; None when nothing was queued.
-
-        The job runs with the connection's own credentials: the tenant app,
-        or the OAuth token of the person who connected. ``fallback_resource``
-        is the notified subscription's (kind, id), used when the row lacks
-        its own site or drive id.
-        """
-        knowledge_id_str = str(knowledge_db.id)
-        # Validate that user_integration_db.id is not None before proceeding
-        # (id is always populated from DB; this guards against unexpected None)
-        ui_id = user_integration_db.id
-        if ui_id is None:  # pyright: ignore[reportUnnecessaryComparison]  # defensive guard: DB id is non-null in practice
-            logger.error(
-                "user_integration_db.id is None for knowledge %s; skipping",
-                knowledge_db.id,
-            )
-            return None
-
-        # Determine authentication method and fetch appropriate credentials
-        # For tenant_app integrations: use tenant_app_id, no OAuth token
-        # For user_oauth integrations: use OAuth token, no tenant_app_id
+        user_id_for_job: UUID,
+        resource_type: str,
+        resource_id: str | None,
+    ) -> SharepointContentTaskParam | None:
         token_id: UUID | None = None
         tenant_app_id: UUID | None = None
 
@@ -607,6 +589,63 @@ class SharepointWebhookService:
                 f"Using OAuth token {token_id} for integration {user_integration_db.id}"
             )
 
+        site_id_value = (
+            knowledge_db.site_id if isinstance(knowledge_db.site_id, str) else None
+        )
+        drive_id_value = (
+            knowledge_db.drive_id if isinstance(knowledge_db.drive_id, str) else None
+        )
+        resource_type_value = (
+            knowledge_db.resource_type
+            if isinstance(knowledge_db.resource_type, str)
+            and knowledge_db.resource_type in {"site", "onedrive"}
+            else None
+        )
+        site_id_param = site_id_value or (
+            resource_id if resource_type == "site" else None
+        )
+        drive_id_param = drive_id_value or (
+            resource_id if resource_type == "drive" else None
+        )
+        if not site_id_param and not drive_id_param:
+            logger.warning(
+                "Knowledge %s has no site or drive to sync; skipping",
+                knowledge_db.id,
+            )
+            return None
+
+        return SharepointContentTaskParam(
+            user_id=user_id_for_job,
+            id=user_integration_db.id,
+            token_id=token_id,  # None for tenant_app, UUID for user_oauth
+            tenant_app_id=tenant_app_id,  # UUID for tenant_app, None for user_oauth
+            integration_knowledge_id=knowledge_db.id,
+            site_id=site_id_param,
+            drive_id=drive_id_param,
+            folder_id=knowledge_db.folder_id,
+            folder_path=knowledge_db.folder_path,
+            resource_type=resource_type_value
+            or ("onedrive" if resource_type == "drive" else "site"),
+        )
+
+    async def _queue_sync(
+        self,
+        knowledge_db: IntegrationKnowledgeDBModel,
+        user_integration_db: UserIntegrationDBModel,
+        *,
+        context: "_QueueContext",
+        full: bool = False,
+        fallback_resource: tuple[str, str] | None = None,
+        retry_at: datetime | None = None,
+    ) -> Task | None:
+        """Queue one sync job for a knowledge row; None when nothing was queued.
+
+        The job runs with the connection's own credentials: the tenant app,
+        or the OAuth token of the person who connected. ``fallback_resource``
+        is the notified subscription's (kind, id), used when the row lacks
+        its own site or drive id.
+        """
+        knowledge_id_str = str(knowledge_db.id)
         # Determine which user to use for job creation
         # For tenant_app integrations (user_id=None), use a tenant admin
         # For user_oauth integrations, use the specific user
@@ -667,44 +706,25 @@ class SharepointWebhookService:
             if knowledge_db.resource_type == "onedrive"
             else ("site", knowledge_db.site_id)
         )
-        site_id_value = (
-            knowledge_db.site_id if isinstance(knowledge_db.site_id, str) else None
-        )
-        drive_id_value = (
-            knowledge_db.drive_id if isinstance(knowledge_db.drive_id, str) else None
-        )
-        resource_type_value = (
-            knowledge_db.resource_type
-            if isinstance(knowledge_db.resource_type, str)
-            and knowledge_db.resource_type in {"site", "onedrive"}
-            else None
-        )
-        site_id_param = site_id_value or (
-            resource_id if resource_type == "site" else None
-        )
-        drive_id_param = drive_id_value or (
-            resource_id if resource_type == "drive" else None
-        )
-        if not site_id_param and not drive_id_param:
-            logger.warning(
-                "Knowledge %s has no site or drive to sync; skipping",
-                knowledge_id_str,
+        params: SharePointSyncRetry | SharepointContentTaskParam
+        if retry_at is not None:
+            params = SharePointSyncRetry(
+                user_id=user_id_for_job,
+                id=user_integration_db.id,
+                integration_knowledge_id=knowledge_db.id,
+                expected_retry_at=retry_at,
             )
-            return None
-
-        params = SharepointContentTaskParam(
-            user_id=user_id_for_job,
-            id=ui_id,
-            token_id=token_id,  # None for tenant_app, UUID for user_oauth
-            tenant_app_id=tenant_app_id,  # UUID for tenant_app, None for user_oauth
-            integration_knowledge_id=knowledge_db.id,
-            site_id=site_id_param,
-            drive_id=drive_id_param,
-            folder_id=knowledge_db.folder_id,
-            folder_path=knowledge_db.folder_path,
-            resource_type=resource_type_value
-            or ("onedrive" if resource_type == "drive" else "site"),
-        )
+        else:
+            resolved = await self._sync_params(
+                knowledge_db,
+                user_integration_db,
+                user_id_for_job,
+                resource_type,
+                resource_id,
+            )
+            if resolved is None:
+                return None
+            params = resolved
 
         if job_service_key not in context.job_services:
             context.job_services[job_service_key] = JobService(
@@ -715,11 +735,15 @@ class SharepointWebhookService:
         # Use delta sync if we have a delta token, otherwise do full sync
         task_type = (
             Task.SYNC_SHAREPOINT_DELTA
-            if knowledge_db.delta_token and not full
+            if knowledge_db.delta_token and not full and retry_at is None
             else Task.PULL_SHAREPOINT_CONTENT
         )
 
         if not await claim_sync_queue_slot(self.redis_client, knowledge_id_str):
+            if retry_at is not None:
+                # The durable schedule remains due. Never turn a conditional
+                # attempt into an unconditional full-sync marker.
+                return None
             # The queued job starts after this change and its pass covers it,
             # removing the marker as it starts. The marker stays if that job
             # never runs (lost delivery, worker gone), and the catch-up serves
@@ -829,7 +853,10 @@ class SharepointWebhookService:
                         knowledge,
                         connection,
                         context=context,
-                        full=state.full_requested or reason == "retries",
+                        full=state.full_requested,
+                        retry_at=candidate.full_sync_retry_at
+                        if reason == "retries"
+                        else None,
                     )
             except Exception as exc:
                 log_error(
@@ -846,22 +873,16 @@ class SharepointWebhookService:
             summary[reason] += 1
         return summary
 
-    async def _catch_up_candidates(self) -> list[_CatchUpCandidate]:
+    @staticmethod
+    def _eligible_sources() -> sa.Select[
+        tuple[IntegrationKnowledgeDBModel, UserIntegrationDBModel]
+    ]:
+        """The same background-sync policy at periodic selection and execution."""
         knowledge = IntegrationKnowledgeDBModel
         connection = UserIntegrationDBModel
-        last_activity = sa.func.coalesce(
-            sa.func.greatest(
-                knowledge.last_sync_attempted_at, knowledge.last_synced_at
-            ),
-            knowledge.created_at,
-        )
-        stmt = (
-            sa.select(
-                knowledge.id,
-                knowledge.delta_token.is_not(None).label("has_delta_token"),
-                knowledge.full_sync_retry_at,
-                last_activity.label("last_activity"),
-            )
+        return (
+            sa.select(knowledge, connection)
+            .select_from(knowledge)
             .join(connection, knowledge.user_integration_id == connection.id)
             .join(
                 TenantIntegration,
@@ -875,12 +896,15 @@ class SharepointWebhookService:
             .outerjoin(Users, connection.user_id == Users.id)
             .where(
                 Integration.integration_type == "sharepoint",
+                knowledge.tenant_id == connection.tenant_id,
+                TenantIntegration.tenant_id == connection.tenant_id,
                 connection.authenticated.is_(True),
                 Tenants.state == TenantState.ACTIVE.value,
                 sa.or_(knowledge.site_id.is_not(None), knowledge.drive_id.is_not(None)),
                 sa.or_(
                     sa.and_(
                         connection.auth_type == "tenant_app",
+                        TenantSharePointApp.tenant_id == connection.tenant_id,
                         TenantSharePointApp.is_active.is_(True),
                         # As TenantSharePointApp.auth_status: the credentials
                         # failed last. A sync now would fail the same way; the
@@ -899,10 +923,60 @@ class SharepointWebhookService:
                     ),
                     sa.and_(
                         connection.auth_type == "user_oauth",
+                        Users.tenant_id == connection.tenant_id,
+                        sa.exists().where(
+                            OauthToken.user_integration_id == connection.id,
+                            OauthToken.token_type == "sharepoint",
+                        ),
                         owner_can_sign_in(),
                     ),
                 ),
             )
+        )
+
+    async def resolve_sync_retry(
+        self, request: SharePointSyncRetry, user: UserInDB
+    ) -> SharepointContentTaskParam | None:
+        """Resolve the binding after taking the lease. A superseded job is harmless."""
+        knowledge = IntegrationKnowledgeDBModel
+        if request.user_id != user.id or request.expected_retry_at > datetime.now(
+            timezone.utc
+        ):
+            return None
+        stmt = self._eligible_sources().where(
+            knowledge.id == request.integration_knowledge_id,
+            knowledge.tenant_id == user.tenant_id,
+            knowledge.user_integration_id == request.id,
+            knowledge.delta_token.is_(None),
+            knowledge.full_sync_retry_at == request.expected_retry_at,
+        )
+        pair = (await self.session.execute(stmt)).tuples().one_or_none()
+        if pair is None:
+            return None
+        source, connection = pair
+        if connection.auth_type == "tenant_app":
+            # Use the current administrator selected for background work,
+            # independent of who originally imported this source.
+            if (await self._get_tenant_admin(connection.tenant_id)).id != user.id:
+                return None
+        elif connection.user_id != user.id:
+            return None
+        kind = "drive" if source.resource_type == "onedrive" else "site"
+        return await self._sync_params(source, connection, user.id, kind, None)
+
+    async def _catch_up_candidates(self) -> list[_CatchUpCandidate]:
+        knowledge = IntegrationKnowledgeDBModel
+        last_activity = sa.func.coalesce(
+            sa.func.greatest(
+                knowledge.last_sync_attempted_at, knowledge.last_synced_at
+            ),
+            knowledge.created_at,
+        )
+        stmt = self._eligible_sources().with_only_columns(
+            knowledge.id,
+            knowledge.delta_token.is_not(None).label("has_delta_token"),
+            knowledge.full_sync_retry_at,
+            last_activity.label("last_activity"),
         )
         result = await self.session.execute(stmt)
         return [
@@ -1039,8 +1113,11 @@ class SharepointWebhookService:
                 == UserIntegrationDBModel.id,
             )
             .outerjoin(Users, UserIntegrationDBModel.user_id == Users.id)
+            .join(Tenants, UserIntegrationDBModel.tenant_id == Tenants.id)
             .where(
                 condition,
+                Tenants.state == TenantState.ACTIVE.value,
+                UserIntegrationDBModel.authenticated.is_(True),
                 sa.or_(
                     UserIntegrationDBModel.auth_type == "tenant_app",
                     owner_can_sign_in(),

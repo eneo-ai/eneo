@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from eneo.database.database import sessionmanager
 from eneo.database.tables.model_providers_table import ModelProviders
 from eneo.database.transaction_callbacks import after_outer_transaction
+from eneo.integration.domain.task_params import SharePointSyncRetry
 from eneo.integration.infrastructure.detached_tasks import run_detached
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     leave_marker,
@@ -207,7 +208,7 @@ async def _queue_follow_up(redis_client: "redis.Redis", knowledge_id: UUID) -> N
 
 @asynccontextmanager
 async def _sync_lease(
-    container: "Container", params: "SharepointContentTaskParam"
+    container: "Container", params: "SharepointContentTaskParam | SharePointSyncRetry"
 ) -> AsyncGenerator[tuple["redis.Redis", bool]]:
     """Open Redis and take the knowledge's sync lease for the block.
 
@@ -238,14 +239,14 @@ async def _sync_lease(
             )
         )
     except BaseException:
-        await redis_client.close()
+        await redis_client.aclose()
         raise
     if not acquired:
         try:
             yield redis_client, False
         finally:
             await lease.aclose()
-            await redis_client.close()
+            await redis_client.aclose()
         return
 
     async def release() -> None:
@@ -273,7 +274,7 @@ async def _sync_lease(
                 error=exc,
             )
         finally:
-            await redis_client.close()
+            await redis_client.aclose()
 
     def release_detached() -> None:
         run_detached(release())
@@ -480,7 +481,7 @@ async def _run_full_sync(
 
 @worker.task(channel_type=ChannelType.PULL_SHAREPOINT_CONTENT)
 async def pull_sharepoint_content(
-    params: "SharePointImport | SharepointContentTaskParam",
+    params: "SharePointImport | SharepointContentTaskParam | SharePointSyncRetry",
     container: "Container",
     **kw: object,
 ):
@@ -498,6 +499,18 @@ async def pull_sharepoint_content(
                 params
             )
         async with _sync_lease(container, params) as (redis_client, acquired):
+            if isinstance(params, SharePointSyncRetry):
+                if not acquired:
+                    # The schedule survives until the holder records its outcome.
+                    return "Skipped: another sync of this source is running"
+                current = (
+                    await container.sharepoint_webhook_service().resolve_sync_retry(
+                        params, container.user()
+                    )
+                )
+                if current is None:
+                    return "Skipped: this SharePoint retry is no longer applicable"
+                params = current
             if acquired:
                 return await _run_full_sync(
                     redis_client, knowledge_id_str, container, params

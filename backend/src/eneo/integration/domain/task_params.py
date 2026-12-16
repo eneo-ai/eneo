@@ -1,5 +1,6 @@
 """What a queued integration sync job carries to the worker."""
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Optional, Self
 from uuid import UUID
 
@@ -15,6 +16,13 @@ class ConfluenceContentTaskParam(ResourceTaskParams):
     token_id: UUID
     space_key: str
     integration_knowledge_id: UUID
+
+
+class SharePointSyncRetry(ResourceTaskParams):
+    """The specific scheduled attempt, resolved only under the source lease."""
+
+    integration_knowledge_id: UUID
+    expected_retry_at: datetime
 
 
 class SharepointContentTaskParam(ResourceTaskParams):
