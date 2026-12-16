@@ -4969,7 +4969,7 @@
   "widget_admin_review_reload": "Hämta aktuella uppgifter",
   "widget_admin_review_previous": "Uppgifter du granskade",
   "widget_admin_review_current": "Aktuella uppgifter",
-  "widget_admin_review_flags": "Version {revision} · Visa verktygsaktivitet {tools} · Spara fritextåterkoppling {feedback}",
+  "widget_admin_review_flags": "Version {revision} · Visa källor {sources} · Visa specialistsvar {specialists} · Visa verktygsaktivitet {tools} · Spara fritextåterkoppling {feedback}",
   "widget_admin_effective_values": "Fälten visar de sparade värdena. För nya samtal gäller {days} dagars lagring, högst {budget} token per dag och botskydd {protection}.",
   "widget_admin_overview_budget_stopped": "Dagsbudgeten räcker inte för att starta nästa svar.",
   "widget_admin_title": "Webbwidget",

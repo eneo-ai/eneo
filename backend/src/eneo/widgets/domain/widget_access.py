@@ -78,6 +78,8 @@ class WidgetAccessReview(BaseModel):
     daily_token_budget: int
     bot_protection: str
     allowed_origins: list[str]
+    show_sources: bool
+    show_specialist_answers: bool
     show_tool_activity: bool
     store_feedback_text: bool
 

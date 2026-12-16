@@ -617,8 +617,13 @@ async def test_pending_large_attachment_does_not_hide_an_approved_specialist(
         r for group in detail["access_review"]["assistants"] for r in group["resources"]
     ]
     assert any(r["kind"] == "specialist" and r["state"] == "allowed" for r in resources)
+    assert "pending.txt" not in str(detail)
+    assert "pending.txt" not in str(overview)
     assert any(
-        r["name"] == "pending.txt" and r["state"] == "pending" for r in resources
+        r["kind"] == "attachment"
+        and r["grant"]["resource_id"] == upload.json()["id"]
+        and r["state"] == "pending"
+        for r in resources
     )
     events = await _ask(client, active_widget["public_id"], token)
     assert any(kind == "widget_specialist_answer" for kind, _ in events)

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reviewRows } from "@eneo/eneo-js/widgets/access-review";
   import type { Widget, WidgetOverviewItem } from "@eneo/eneo-js";
   import { m } from "$lib/paraglide/messages";
   import { intlLocale } from "$lib/core/formatting/dateTime";
@@ -38,6 +39,8 @@
     <p>
       {m.widget_admin_review_flags({
         revision: String(widget.revision),
+        sources: review.show_sources ? m.yes() : m.no(),
+        specialists: review.show_specialist_answers ? m.yes() : m.no(),
         tools: review.show_tool_activity ? m.yes() : m.no(),
         feedback: review.store_feedback_text ? m.yes() : m.no()
       })}
@@ -50,9 +53,14 @@
         <p class="font-medium">{assistant.name}</p>
         {#if assistant.resources.length}
           <ul class="list-disc space-y-1 pl-5">
-            {#each assistant.resources as resource (resource.grant ? JSON.stringify(resource.grant) : resource.kind)}
+            {#each reviewRows(assistant.resources) as resource (resource.key)}
               <li>
-                {[kind[resource.kind], resource.server_name, resource.name, state[resource.state]]
+                {[
+                  kind[resource.kind],
+                  resource.server,
+                  resource.count ? number.format(resource.count) : resource.name,
+                  state[resource.state]
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </li>

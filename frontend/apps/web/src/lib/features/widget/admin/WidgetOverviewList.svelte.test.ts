@@ -62,12 +62,23 @@ function renderList(items: WidgetOverviewItem[], activate = vi.fn(), latest = vi
 }
 
 describe("WidgetOverviewList", () => {
+  test("keeps archived history without either editor link", async () => {
+    renderList([item({ id: "old", name: "Historik", status: "archived" }), item({})]);
+    await expect.element(page.getByRole("heading", { name: /Historik/ })).toBeVisible();
+    expect(document.querySelectorAll('a[href*="widget=old"]')).toHaveLength(0);
+    expect(document.querySelectorAll('a[href*="widget=w1"]')).toHaveLength(2);
+  });
   test("compares changed access from the overview without requiring space membership", async () => {
     const paused = item({ status: "paused", revision: 2 });
     const updated = item({
       ...paused,
       revision: 3,
-      access_review: { ...accessReview(), allowed_origins: ["https://new.example.org"] }
+      access_review: {
+        ...accessReview(),
+        show_sources: false,
+        show_specialist_answers: true,
+        allowed_origins: ["https://new.example.org"]
+      }
     });
     const activate = vi.fn().mockRejectedValue(
       new EneoError("changed", "RESPONSE", 409, 0, {
@@ -79,6 +90,8 @@ describe("WidgetOverviewList", () => {
     await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
     await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
     const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText(/widget_admin_review_flags\(3\|no\|yes/)).toBeVisible();
+    await expect.element(dialog.getByText(/widget_admin_review_flags\(2\|yes\|no/)).toBeVisible();
     await expect
       .element(dialog.getByText(/widget_admin_review_embed.*new.example.org/))
       .toBeVisible();

@@ -53,6 +53,14 @@ afterEach(() => {
 });
 
 describe("WidgetsAdminPage", () => {
+  it("keeps archived history without either editor link", async () => {
+    showPage({
+      items: [overviewItem({ id: "old", name: "Historik", status: "archived" }), overviewItem()]
+    });
+    await screen.findByRole("heading", { name: /Historik/ });
+    expect(document.querySelectorAll('a[href*="widget=old"]')).toHaveLength(0);
+    expect(document.querySelectorAll('a[href*="widget=w1"]')).toHaveLength(2);
+  });
   it("compares changed access from the overview without space membership", async () => {
     const paused = overviewItem({ status: "paused", revision: 2 });
     showPage({ items: [paused] });
@@ -61,7 +69,12 @@ describe("WidgetsAdminPage", () => {
     const updated = overviewItem({
       ...paused,
       revision: 3,
-      access_review: { ...accessReview(), allowed_origins: ["https://new.example.org"] }
+      access_review: {
+        ...accessReview(),
+        show_sources: false,
+        show_specialist_answers: true,
+        allowed_origins: ["https://new.example.org"]
+      }
     });
     api.POST.mockResolvedValue({
       error: { detail: { code: "widget_revision_conflict" } },
@@ -75,6 +88,8 @@ describe("WidgetsAdminPage", () => {
     fireEvent.click(confirm);
     const dialog = within(screen.getByRole("dialog"));
     await dialog.findByText(/Kan bäddas in på https:\/\/new.example.org/);
+    expect(dialog.getByText(/Visa källor Nej · Visa specialistsvar Ja/)).toBeTruthy();
+    expect(dialog.getByText(/Visa källor Ja · Visa specialistsvar Nej/)).toBeTruthy();
     expect(dialog.getByText(/Kan bäddas in på https:\/\/www.kommun.se/)).toBeTruthy();
     expect(api.POST).toHaveBeenCalledOnce();
   });

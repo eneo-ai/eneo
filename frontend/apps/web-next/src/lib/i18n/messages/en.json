@@ -4969,7 +4969,7 @@
   "widget_admin_review_reload": "Load current details",
   "widget_admin_review_previous": "Details you reviewed",
   "widget_admin_review_current": "Current details",
-  "widget_admin_review_flags": "Revision {revision} · Show tool activity {tools} · Save written feedback {feedback}",
+  "widget_admin_review_flags": "Revision {revision} · Show sources {sources} · Show specialist answers {specialists} · Show tool activity {tools} · Save written feedback {feedback}",
   "widget_admin_effective_values": "The fields show the saved values. New conversations use {days} days of retention, a daily budget of {budget} tokens and bot protection {protection}.",
   "widget_admin_overview_budget_stopped": "The daily budget cannot cover the next reply.",
   "widget_admin_title": "Web widget",

@@ -116,11 +116,15 @@
             <Card.Header class="border-b">
               <Card.Title>
                 <h2 class="flex flex-wrap items-center gap-2">
-                  <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
-                  <a class="underline-offset-2 hover:underline" href={widgetHref(item)}
-                    >{item.name}</a
-                  >
-                  <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                  {#if item.status === "archived"}
+                    {item.name}
+                  {:else}
+                    <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
+                    <a class="underline-offset-2 hover:underline" href={widgetHref(item)}
+                      >{item.name}</a
+                    >
+                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                  {/if}
                   <Badge
                     variant={item.status === "active"
                       ? "default"
@@ -138,18 +142,20 @@
                       count: number.format(item.allowed_origins.length)
                     })}
               </Card.Description>
-              <Card.Action>
-                <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
-                <a
-                  class="text-accent-default inline-flex items-center gap-1 text-sm underline-offset-2 hover:underline"
-                  href={widgetHref(item)}
-                  aria-label={m.widget_admin_overview_open({ name: item.name })}
-                >
-                  {m.widget_admin_open()}
-                  <ArrowRight class="size-4" aria-hidden="true" />
-                </a>
-                <!-- eslint-enable svelte/no-navigation-without-resolve -->
-              </Card.Action>
+              {#if item.status !== "archived"}
+                <Card.Action>
+                  <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
+                  <a
+                    class="text-accent-default inline-flex items-center gap-1 text-sm underline-offset-2 hover:underline"
+                    href={widgetHref(item)}
+                    aria-label={m.widget_admin_overview_open({ name: item.name })}
+                  >
+                    {m.widget_admin_open()}
+                    <ArrowRight class="size-4" aria-hidden="true" />
+                  </a>
+                  <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                </Card.Action>
+              {/if}
             </Card.Header>
             <Card.Content class="flex flex-col gap-4">
               {#if item.status === "active" && blockedReason(item)}

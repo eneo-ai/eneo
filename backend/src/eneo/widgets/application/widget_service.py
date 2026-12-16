@@ -485,6 +485,8 @@ class WidgetService:
         return WidgetAccessReview(
             assistants=groups,
             allowed_origins=served.allowed_origins,
+            show_sources=served.show_sources,
+            show_specialist_answers=served.show_specialist_answers,
             show_tool_activity=served.show_tool_activity,
             store_feedback_text=served.privacy.store_feedback_text
             and not served.privacy.never_persists,
@@ -552,7 +554,9 @@ class WidgetService:
         for integration in assistant.integration_knowledge_list:
             add("integration", integration.id, integration.name)
         for file in assistant.deferred_attachment_metadata or assistant.attachments:
-            add("attachment", file.id, file.name)
+            # Admin reviews cross space boundaries. Bind the approval to the
+            # attachment ID without disclosing document titles in any response.
+            add("attachment", file.id, "")
         if (
             assistant.completion_model
             and assistant.completion_model.supports_tool_calling

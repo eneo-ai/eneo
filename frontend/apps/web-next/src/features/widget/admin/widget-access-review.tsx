@@ -1,3 +1,4 @@
+import { reviewRows } from "@eneo/eneo-js/widgets/access-review";
 import { useLocale, useTranslations } from "use-intl";
 import type { Widget } from "./queries";
 import type { WidgetOverviewItem } from "./org/queries";
@@ -45,6 +46,8 @@ export function WidgetAccessReview({ widget }: { widget: Widget | WidgetOverview
       <p>
         {t("widget_admin_review_flags", {
           revision: String(widget.revision),
+          sources: review.show_sources ? t("yes") : t("no"),
+          specialists: review.show_specialist_answers ? t("yes") : t("no"),
           tools: review.show_tool_activity ? t("yes") : t("no"),
           feedback: review.store_feedback_text ? t("yes") : t("no")
         })}
@@ -57,9 +60,14 @@ export function WidgetAccessReview({ widget }: { widget: Widget | WidgetOverview
           <p className="font-medium">{assistant.name}</p>
           {assistant.resources.length ? (
             <ul className="list-disc space-y-1 pl-5">
-              {assistant.resources.map((resource) => (
-                <li key={resource.grant ? JSON.stringify(resource.grant) : resource.kind}>
-                  {[kind[resource.kind], resource.server_name, resource.name, state[resource.state]]
+              {reviewRows(assistant.resources).map((resource) => (
+                <li key={resource.key}>
+                  {[
+                    kind[resource.kind],
+                    resource.server,
+                    resource.count ? number.format(resource.count) : resource.name,
+                    state[resource.state]
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </li>

@@ -26758,6 +26758,10 @@ export interface components {
       bot_protection: string;
       /** Allowed Origins */
       allowed_origins: string[];
+      /** Show Sources */
+      show_sources: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers: boolean;
       /** Show Tool Activity */
       show_tool_activity: boolean;
       /** Store Feedback Text */

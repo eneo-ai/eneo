@@ -20,6 +20,7 @@ from eneo.widgets.domain.exceptions import (
     WidgetAdminRequiredError,
     WidgetPolicyViolationError,
     WidgetPreviewUnavailableError,
+    WidgetRevisionConflictError,
     WidgetServingBlockedError,
 )
 from eneo.widgets.domain.widget import BotProtection, Widget, WidgetStatus, WidgetUpdate
@@ -407,6 +408,75 @@ async def test_update_enforces_tenant_policy(assistant):
         )
     assert exc.value.code == "widget_policy_violation"
     assert exc.value.details() == {"violations": ["daily_token_budget_exceeds_policy"]}
+
+
+async def test_admin_review_hides_filenames_but_checks_replaced_attachments(assistant):
+    def replace_file():
+        assistant.deferred_attachment_metadata = (
+            SimpleNamespace(id=uuid4(), name="confidential.pdf"),
+        )
+
+    replace_file()
+    space, _ = _space(uuid4(), assistant)
+    owner = _user(Permission.ADMIN, Permission.WIDGETS)
+    editor = _service(owner, space)
+    created = await editor.create_widget(
+        space_id=space.id, target_id=assistant.id, name="Public"
+    )
+    wid = created.widget.id
+    updated = await editor.update_widget(
+        wid,
+        WidgetUpdate.model_validate(
+            {"revision": created.widget.revision, "allowed_origins": ["https://a.se"]}
+        ),
+    )
+    assert "confidential.pdf" not in updated.access_review.model_dump_json()
+    admin = _user(Permission.ADMIN)
+    admin.tenant_id = owner.tenant_id
+    outsider = _service(admin, space, repo=editor.repo)
+    outsider.space_service.get_actor_for_read = AsyncMock(
+        side_effect=UnauthorizedException()
+    )
+    outsider.space_service.get_space = AsyncMock(side_effect=UnauthorizedException())
+
+    async def review():
+        details = await outsider.overview_details_of([updated.widget])
+        return details[wid].access_review
+
+    original = await review()
+    assert "confidential.pdf" not in original.model_dump_json()
+    assert (
+        original.grants()[0].resource_id == assistant.deferred_attachment_metadata[0].id
+    )
+    replace_file()
+    with pytest.raises(WidgetRevisionConflictError):
+        await outsider.activate_widget(
+            wid,
+            revision=updated.widget.revision,
+            access_fingerprint=original.fingerprint,
+        )
+    current = await review()
+    activated = await outsider.activate_widget(
+        wid, revision=updated.widget.revision, access_fingerprint=current.fingerprint
+    )
+    assert activated.widget.status == WidgetStatus.ACTIVE
+    assert "confidential.pdf" not in activated.access_review.model_dump_json()
+
+
+@pytest.mark.parametrize("flag", ["show_sources", "show_specialist_answers"])
+async def test_review_includes_each_visitor_visibility_setting(assistant, flag):
+    space, _ = _space(uuid4(), assistant)
+    service = _service(_user(Permission.ADMIN, Permission.WIDGETS), space)
+    view = await service.create_widget(
+        space_id=space.id, target_id=assistant.id, name="w"
+    )
+    value = not getattr(view.widget, flag)
+    changed = await service.update_widget(
+        view.widget.id,
+        WidgetUpdate.model_validate({"revision": view.widget.revision, flag: value}),
+    )
+    assert getattr(changed.access_review, flag) is value
+    assert changed.access_review.fingerprint != view.access_review.fingerprint
 
 
 async def test_admin_runs_the_lifecycle_outside_their_own_spaces(assistant):
