@@ -10,6 +10,7 @@ subscription maintenance, admin tests) reports the same way.
 from __future__ import annotations
 
 import re
+from copy import copy
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Awaitable, Callable, Optional, cast
 
@@ -38,6 +39,13 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 AccessTokenProvider = Callable[[], Awaitable[str]]
+
+
+class SharePointAuthUnavailableError(Exception):
+    """The database could not confirm the credentials for this request."""
+
+    def __init__(self) -> None:
+        super().__init__("Could not verify the SharePoint sign-in. Please retry.")
 
 
 class SharePointCredentialsChangedError(Exception):
@@ -207,10 +215,43 @@ class OrgTokenProvider:
         """
         if not app.is_active:
             raise SharePointCredentialsChangedError()
-        # A cached success must never clear a later refusal. Recheck with
-        # Microsoft before reporting recovery.
+        version = app.auth_version
+        try:
+            return await self._acquire(app, force_refresh=force_refresh)
+        except SharePointCredentialsChangedError:
+            if not app.is_service_account():
+                raise
+            # Another worker may have rotated this very grant. Discard our
+            # result and try once against the winner, never a new sign-in.
+            current = await self._same_sign_in(app)
+            if current.auth_status != AUTH_STATUS_OK or current.auth_version <= version:
+                raise
+            token = await self._acquire(current, force_refresh=False)
+            app.apply_auth_outcome(current)
+            return token
+
+    async def _same_sign_in(self, app: TenantSharePointApp) -> TenantSharePointApp:
+        try:
+            current = await self.tenant_app_repo.get_by_id(app.id)
+        except Exception as exc:
+            raise SharePointAuthUnavailableError() from exc
+        if (
+            current is None
+            or not current.is_active
+            or current.credential_revision != app.credential_revision
+        ):
+            raise SharePointCredentialsChangedError()
+        return current
+
+    async def _acquire(
+        self, source: TenantSharePointApp, *, force_refresh: bool
+    ) -> str:
+        # Keep the version used for the request even if overlapping Graph
+        # callbacks share the source object. Publish only accepted outcomes.
+        app = copy(source)
         force_refresh = force_refresh or app.auth_status == AUTH_STATUS_ERROR
         rotated = False
+        token_data = None
         try:
             if app.is_service_account():
                 token_data = (
@@ -220,12 +261,12 @@ class OrgTokenProvider:
                 )
                 access_token = token_data["access_token"]
                 new_refresh_token = token_data.get("refresh_token")
-                rotated = bool(
+                if (
                     new_refresh_token
                     and new_refresh_token != app.service_account_refresh_token
-                )
-                if rotated:
+                ):
                     app.update_refresh_token(new_refresh_token)
+                    rotated = True
             else:
                 access_token = await self.tenant_app_auth_service.get_access_token(
                     app, force_refresh=force_refresh
@@ -235,20 +276,31 @@ class OrgTokenProvider:
             if detail is None:
                 raise
             await self._record_failure(app, detail)
+            source.apply_auth_outcome(app)
             raise SharePointCredentialsInvalidError(detail) from exc
         if self._mark_success(app) or rotated:
             await self._persist(app, rotated=rotated)
-        elif not await self.tenant_app_repo.is_current(app):
+        elif not await self._is_current(app):
             # A recent success skips the health write, but a response for
             # credentials replaced in the meantime must still be rejected.
             raise SharePointCredentialsChangedError()
+        source.apply_auth_outcome(app)
+        if token_data is not None:
+            self.service_account_auth_service.cache_accepted_token(app, token_data)
         return access_token
+
+    async def _is_current(self, app: TenantSharePointApp) -> bool:
+        try:
+            return await self.tenant_app_repo.is_current(app)
+        except Exception as exc:
+            raise SharePointAuthUnavailableError() from exc
 
     def access_token_provider(self, app: TenantSharePointApp) -> AccessTokenProvider:
         """A callback that re-acquires a fresh token, for Graph clients on 401."""
 
         async def provide() -> str:
-            return await self.get_access_token(app, force_refresh=True)
+            current = await self._same_sign_in(app) if app.is_service_account() else app
+            return await self.get_access_token(current, force_refresh=True)
 
         return provide
 
@@ -282,13 +334,19 @@ class OrgTokenProvider:
         try:
             saved = await self.tenant_app_repo.record_auth_outcome(app, rotated=rotated)
         except Exception as exc:
-            # Keep the original result on database failure. Never log SQL
-            # parameters or replace a credential refusal with a logging error.
+            # A failed health stamp can be skipped. A lost rotation or an
+            # unverified sign-in cannot. Never log SQL parameters.
             logger.warning(
                 "Could not record SharePoint credential outcome for app %s (%s)",
                 app.id,
                 type(exc).__name__,
             )
+            if app.auth_status == AUTH_STATUS_ERROR:
+                return
+            if not await self._is_current(app):
+                raise SharePointCredentialsChangedError() from exc
+            if rotated:
+                raise SharePointAuthUnavailableError() from exc
             return
         if not saved:
             raise SharePointCredentialsChangedError()

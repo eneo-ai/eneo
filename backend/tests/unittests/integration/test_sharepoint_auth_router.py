@@ -11,6 +11,9 @@ from eneo.integration.domain.value_objects import IntegrationType
 from eneo.integration.infrastructure.auth_service.org_token_provider import (
     OrgTokenProvider,
 )
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+)
 from eneo.main.exceptions import BadRequestException
 from eneo.spaces.api.space_models import SpaceMember, SpaceRoleValue
 
@@ -27,7 +30,7 @@ def token_router(integration_access):
     oauth.get_oauth_token_by_user_integration.return_value = token
     app_auth = AsyncMock()
     app_auth.get_access_token.return_value = "organization-token"
-    account_auth = AsyncMock()
+    account_auth = AsyncMock(spec=ServiceAccountAuthService)
     account_auth.refresh_access_token.return_value = {
         "access_token": "service-account-token",
         "refresh_token": "rotated-refresh",

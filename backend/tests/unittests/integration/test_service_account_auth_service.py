@@ -362,6 +362,7 @@ class TestAccessTokenCache:
 
         with patch("httpx.AsyncClient", return_value=client):
             first = await service.refresh_access_token(mock_tenant_app)
+            service.cache_accepted_token(mock_tenant_app, first)
             second = await service.refresh_access_token(mock_tenant_app)
 
         assert first["refresh_token"] == "new-refresh-token-abc"
@@ -390,7 +391,8 @@ class TestAccessTokenCache:
         )
 
         with patch("httpx.AsyncClient", return_value=client):
-            await service.refresh_access_token(mock_tenant_app)
+            first = await service.refresh_access_token(mock_tenant_app)
+            service.cache_accepted_token(mock_tenant_app, first)
             if miss == "secret-changed":
                 mock_tenant_app.client_secret = "rotated-secret"
             elif miss == "account-changed":

@@ -45,6 +45,7 @@ def _credentials_fingerprint(app: "TenantSharePointApp") -> str:
             app.client_secret,
             app.service_account_email or "",
             str(app.credential_revision),
+            str(app.auth_version),
         )
     )
     return hashlib.sha256(material.encode()).hexdigest()
@@ -267,13 +268,8 @@ class ServiceAccountAuthService:
     ) -> TokenResponse:
         """An access token for the service account, refreshed when needed.
 
-        Microsoft rotates the refresh token on every refresh, so refreshing on
-        each acquisition would rotate it for every page browsed, sync run and
-        subscription renewed. A token minted earlier in this process is reused
-        until it is about to expire; such a response carries no refresh_token,
-        so callers persist a rotation only when one happened. The cache is per
-        process and keyed by a credential fingerprint, so a reconfigured secret
-        or another signed-in account is never a hit.
+        A cache hit carries no rotation. Only OrgTokenProvider can confirm a
+        token response against the stored sign-in and admit it to the cache.
 
         Raises:
             ValueError: If tenant_app is not configured for service account
@@ -298,18 +294,25 @@ class ServiceAccountAuthService:
         ):
             return cast(TokenResponse, {"access_token": cached.access_token})
 
-        token_data = await self._refresh(tenant_app)
+        return await self._refresh(tenant_app)
+
+    def cache_accepted_token(
+        self, tenant_app: "TenantSharePointApp", token_data: TokenResponse
+    ) -> None:
+        """Publish the access token under the version accepted by the database."""
+        # A cache hit must not extend its own lifetime.
+        if "expires_in" not in token_data and "refresh_token" not in token_data:
+            return
         try:
             lifetime = int(token_data.get("expires_in") or 0)
         except (TypeError, ValueError):
             lifetime = 0
-        self._token_cache[cache_key] = TenantAppToken(
+        self._token_cache[str(tenant_app.id)] = TenantAppToken(
             access_token=token_data["access_token"],
             expires_at=datetime.now(timezone.utc)
             + timedelta(seconds=lifetime or _DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS),
-            credentials_fingerprint=fingerprint,
+            credentials_fingerprint=_credentials_fingerprint(tenant_app),
         )
-        return token_data
 
     async def _refresh(self, tenant_app: "TenantSharePointApp") -> TokenResponse:
         # Refresh token flow doesn't require redirect_uri

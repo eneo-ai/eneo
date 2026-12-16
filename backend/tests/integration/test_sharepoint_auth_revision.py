@@ -151,35 +151,109 @@ async def test_late_refusal_preserves_the_verified_configuration(
         assert current.auth_status == "ok"
 
 
-async def test_late_rotation_from_the_same_sign_in_cannot_win(
-    db_container, monkeypatch
+@pytest.mark.parametrize("scenario", ["parallel", "graph_401"])
+async def test_late_rotation_can_only_continue_with_the_winning_grant(
+    db_container, monkeypatch, scenario
 ):
     async with db_container() as first:
         await _sign_in(first, "initial")
 
     async with db_container() as worker:
         older = await _read_app(worker)
+        provider = worker.org_token_provider()
+        on_unauthorized = provider.access_token_provider(older)
         async with db_container() as other:
-            provider = other.org_token_provider()
+            winner = other.org_token_provider()
             monkeypatch.setattr(
-                provider.service_account_auth_service,
-                "refresh_access_token",
+                winner.service_account_auth_service,
+                "_refresh",
                 AsyncMock(
                     return_value={"access_token": "a", "refresh_token": "winner"}
                 ),
             )
-            await provider.get_access_token(await _read_app(other), force_refresh=True)
+            await winner.get_access_token(await _read_app(other), force_refresh=True)
+
+        calls = []
+
+        async def refresh(app):
+            calls.append(app.service_account_refresh_token)
+            if app.service_account_refresh_token == "initial":
+                return {"access_token": "discarded", "refresh_token": "late"}
+            assert app.service_account_refresh_token == "winner"
+            return {"access_token": "accepted", "expires_in": "3600"}
+
+        monkeypatch.setattr(provider.service_account_auth_service, "_refresh", refresh)
+        if scenario == "parallel":
+            assert (
+                await provider.get_access_token(older, force_refresh=True) == "accepted"
+            )
+        else:
+            assert await on_unauthorized() == "accepted"
+        current = await _read_app(worker)
+        assert current.service_account_refresh_token == "winner"
+        assert await provider.get_access_token(current) == "accepted"
+        assert calls == (
+            ["initial", "winner"] if scenario == "parallel" else ["winner"]
+        )
+
+
+async def test_rejected_sign_in_stops_an_older_success_from_retrying(
+    db_container, monkeypatch
+):
+    async with db_container() as first:
+        await _sign_in(first, "old")
+    async with db_container() as worker:
         provider = worker.org_token_provider()
+        old = await _read_app(worker)
+        async with db_container() as other:
+            rejecting = other.org_token_provider()
+            monkeypatch.setattr(
+                rejecting.service_account_auth_service,
+                "_refresh",
+                AsyncMock(
+                    side_effect=SharePointCredentialsInvalidError("invalid_grant")
+                ),
+            )
+            with pytest.raises(SharePointCredentialsInvalidError):
+                await rejecting.get_access_token(await _read_app(other))
         monkeypatch.setattr(
             provider.service_account_auth_service,
-            "refresh_access_token",
-            AsyncMock(return_value={"access_token": "b", "refresh_token": "late"}),
+            "_refresh",
+            AsyncMock(
+                return_value={"access_token": "discarded", "refresh_token": "late"}
+            ),
         )
         with pytest.raises(SharePointCredentialsChangedError):
-            await provider.get_access_token(older, force_refresh=True)
+            await provider.get_access_token(old)
+        current = await _read_app(worker)
+        assert current.auth_status == "error"
+        assert current.service_account_refresh_token == "old"
 
-    async with db_container() as reader:
-        assert (await _read_app(reader)).service_account_refresh_token == "winner"
+
+async def test_failed_write_cannot_approve_a_replaced_sign_in(
+    db_container, monkeypatch
+):
+    async with db_container() as first:
+        await _sign_in(first, "old")
+    async with db_container() as worker:
+        provider = worker.org_token_provider()
+        app = await _read_app(worker)
+
+        async def refresh(app):
+            async with db_container() as admin:
+                await _sign_in(admin, "reconnected")
+            return {"access_token": "before-reconnect", "refresh_token": "rotation"}
+
+        monkeypatch.setattr(provider.service_account_auth_service, "_refresh", refresh)
+        monkeypatch.setattr(
+            provider.tenant_app_repo,
+            "record_auth_outcome",
+            AsyncMock(side_effect=TimeoutError()),
+        )
+        with pytest.raises(SharePointCredentialsChangedError):
+            await provider.get_access_token(app, force_refresh=True)
+        assert app.service_account_refresh_token == "old"
+        assert (await _read_app(worker)).service_account_refresh_token == "reconnected"
 
 
 async def test_changed_grant_rejects_success_even_during_health_write_throttle(

@@ -20,9 +20,13 @@ from eneo.integration.domain.entities.tenant_sharepoint_app import (
 from eneo.integration.infrastructure.auth_service.org_token_provider import (
     CREDENTIALS_INVALID_MESSAGE,
     OrgTokenProvider,
+    SharePointAuthUnavailableError,
     SharePointCredentialsInvalidError,
     loggable_token_reason,
     summarize_token_endpoint_error,
+)
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
 )
 from eneo.integration.infrastructure.mappers.tenant_sharepoint_app_mapper import (
     TenantSharePointAppMapper,
@@ -133,7 +137,7 @@ async def _empty_transaction():
 
 class TestSuccess:
     async def test_service_account_round_trip_marks_ok_and_persists_rotation(self):
-        account_auth = AsyncMock()
+        account_auth = AsyncMock(spec=ServiceAccountAuthService)
         account_auth.refresh_access_token.return_value = {
             "access_token": "at",
             "refresh_token": "refresh-2",
@@ -178,7 +182,7 @@ class TestSuccess:
     async def test_service_account_success_writes_the_row_only_when_it_changes(
         self, previous, rotated, persisted
     ):
-        account_auth = AsyncMock()
+        account_auth = AsyncMock(spec=ServiceAccountAuthService)
         account_auth.refresh_access_token.return_value = {
             "access_token": "at",
             "refresh_token": "refresh-2" if rotated else "refresh-1",
@@ -261,8 +265,8 @@ class TestSuccess:
         ]
         assert logged and all("enc:ciphertext" not in line for line in logged)
 
-    async def test_failed_success_write_does_not_fail_the_acquisition(self):
-        account_auth = AsyncMock()
+    async def test_failed_rotation_is_never_published(self):
+        account_auth = AsyncMock(spec=ServiceAccountAuthService)
         account_auth.refresh_access_token.return_value = {
             "access_token": "at",
             "refresh_token": "refresh-2",
@@ -272,10 +276,27 @@ class TestSuccess:
         app = _app(AUTH_METHOD_SERVICE_ACCOUNT)
 
         with patch(f"{_REPO}.sessionmanager", _FakeSessionManager(fail=True)):
-            assert await provider.get_access_token(app) == "at"
+            with pytest.raises(SharePointAuthUnavailableError):
+                await provider.get_access_token(app)
+        assert app.service_account_refresh_token == "refresh-1"
+        assert app.auth_status == "unknown"
 
-        assert app.service_account_refresh_token == "refresh-2"
-        repo.execute.assert_awaited()
+    @pytest.mark.parametrize("readable", [True, False])
+    async def test_optional_health_write_still_requires_a_current_sign_in(
+        self, readable
+    ):
+        app_auth = AsyncMock()
+        app_auth.get_access_token.return_value = "verified"
+        provider, repo = _provider(app_auth=app_auth)
+        repo.execute.side_effect = RuntimeError("write failed")
+        if not readable:
+            repo.scalar.side_effect = RuntimeError("read failed")
+        with patch(f"{_REPO}.sessionmanager", _FakeSessionManager(fail=True)):
+            if readable:
+                assert await provider.get_access_token(_app()) == "verified"
+            else:
+                with pytest.raises(SharePointAuthUnavailableError):
+                    await provider.get_access_token(_app())
 
 
 class TestFailure:
@@ -348,7 +369,7 @@ class TestFailure:
     async def test_credential_refusal_is_recorded_on_its_own_connection(
         self, status, body, detail
     ):
-        account_auth = AsyncMock()
+        account_auth = AsyncMock(spec=ServiceAccountAuthService)
         account_auth.refresh_access_token.side_effect = _token_error(status, body)
         provider, repo = _provider(account_auth=account_auth)
         app = _app(
@@ -430,7 +451,7 @@ class TestFailure:
 
 class TestTestConnection:
     async def test_reports_refusal_detail_without_raising(self):
-        account_auth = AsyncMock()
+        account_auth = AsyncMock(spec=ServiceAccountAuthService)
         account_auth.refresh_access_token.side_effect = _token_error(
             400, {"error": "invalid_grant", "error_description": "AADSTS50173: revoked"}
         )
@@ -445,7 +466,7 @@ class TestTestConnection:
         assert app.auth_status == "error"
 
     async def test_reports_success(self):
-        account_auth = AsyncMock()
+        account_auth = AsyncMock(spec=ServiceAccountAuthService)
         account_auth.refresh_access_token.return_value = {"access_token": "at"}
         provider, _ = _provider(account_auth=account_auth)
         app = _app(AUTH_METHOD_SERVICE_ACCOUNT)
@@ -461,12 +482,15 @@ class TestTestConnection:
 async def test_access_token_provider_forces_a_fresh_token(auth_method):
     app_auth = AsyncMock()
     app_auth.get_access_token.return_value = "fresh"
-    account_auth = AsyncMock()
+    account_auth = AsyncMock(spec=ServiceAccountAuthService)
     account_auth.refresh_access_token.return_value = {"access_token": "fresh"}
     provider, _ = _provider(app_auth=app_auth, account_auth=account_auth)
     app = _app(auth_method, last_auth_success_at=_NOW)
 
-    with patch(f"{_REPO}.sessionmanager", _FakeSessionManager()):
+    with (
+        patch.object(provider.tenant_app_repo, "get_by_id", return_value=app),
+        patch(f"{_REPO}.sessionmanager", _FakeSessionManager()),
+    ):
         assert await provider.access_token_provider(app)() == "fresh"
     if auth_method == AUTH_METHOD_SERVICE_ACCOUNT:
         account_auth.refresh_access_token.assert_awaited_once_with(

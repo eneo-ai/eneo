@@ -11,6 +11,7 @@ import httpx
 
 from eneo.integration.domain.skip_reasons import SkippedDetail, skipped_by_code
 from eneo.integration.infrastructure.auth_service.org_token_provider import (
+    SharePointAuthUnavailableError,
     SharePointCredentialsChangedError,
 )
 from eneo.integration.infrastructure.content_service.types import (
@@ -157,7 +158,14 @@ def retryable_full_sync_failure(failure: BaseException) -> bool:
         failure = failure.__cause__
     if isinstance(failure, SyncAccessDenied):
         return False
-    if isinstance(failure, (SyncItemsFailed, SharePointCredentialsChangedError)):
+    if isinstance(
+        failure,
+        (
+            SyncItemsFailed,
+            SharePointCredentialsChangedError,
+            SharePointAuthUnavailableError,
+        ),
+    ):
         return True
     if isinstance(failure, aiohttp.ClientResponseError):
         return failure.status in TRANSIENT_STATUS_CODES

@@ -126,6 +126,19 @@ class TenantSharePointApp(Entity):
         self.last_auth_error = error[:_MAX_AUTH_ERROR_LENGTH]
         self.last_auth_error_at = at
 
+    def apply_auth_outcome(self, outcome: "TenantSharePointApp") -> None:
+        """Keep the caller's snapshot usable without reverting a later outcome."""
+        if (
+            self.credential_revision != outcome.credential_revision
+            or self.auth_version > outcome.auth_version
+        ):
+            return
+        self.service_account_refresh_token = outcome.service_account_refresh_token
+        self.auth_version = outcome.auth_version
+        self.last_auth_success_at = outcome.last_auth_success_at
+        self.last_auth_error = outcome.last_auth_error
+        self.last_auth_error_at = outcome.last_auth_error_at
+
     def update_refresh_token(self, refresh_token: str) -> None:
         """Update the service account refresh token (called after token refresh)."""
         self.service_account_refresh_token = refresh_token

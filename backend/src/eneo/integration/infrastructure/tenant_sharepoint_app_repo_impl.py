@@ -64,8 +64,10 @@ class TenantSharePointAppRepositoryImpl(
     @override
     async def get_by_id(self, app_id: UUID) -> Optional[TenantSharePointApp]:
         """Get SharePoint app by ID."""
-        stmt = sa.select(TenantSharePointAppDBModel).where(
-            TenantSharePointAppDBModel.id == app_id
+        stmt = (
+            sa.select(TenantSharePointAppDBModel)
+            .where(TenantSharePointAppDBModel.id == app_id)
+            .execution_options(populate_existing=True)
         )
         result = await self.session.execute(stmt)
         db_obj = result.scalar_one_or_none()
