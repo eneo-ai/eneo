@@ -168,7 +168,7 @@ flowchart TB
 | `MCP_APP_CONTENT_BASE_URL` is validated at startup | Installations that set it | Nothing; typical values pass |
 | The date and year Eneo fills into a Word template are those of the new setting `DEFAULT_TIMEZONE` (an IANA name, default `Europe/Stockholm`) instead of UTC, so a document created just after midnight is no longer dated the day before. The backend refuses to start with a name it cannot resolve | Installations outside Swedish time | Set `DEFAULT_TIMEZONE`; others nothing |
 | [SharePoint](#sharepoint) | SharePoint installations | Let syncs finish; review Problems; re-import personal sources of deactivated owners |
-| [Web widgets](#widgets) | Operators | Run the sessions check before upgrading |
+| [Web widgets](#widgets) | Operators and API clients | Check sessions before upgrading and send the reviewed revision when activating a widget |
 | New permission Own Skills (`personal_skills`) for Owner roles | Administrators | Nothing; grant it to other roles if wanted |
 | [Every model request states today's date](#date-and-time-stated), and a chat message also the time | Everyone; installations with an MCP server for date and time | Set `DEFAULT_TIMEZONE` outside Swedish time; remove a time server used only for date and time |
 
@@ -442,7 +442,13 @@ The first nightly run empties the name and feedback text of every conversation o
 
 **Do:** set `TRUSTED_PROXY_COUNT`. Before the upgrade, run `SELECT count(*) FROM sessions WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1` against the 2.3 database; it must return 0. A session it counts stops `db-init`: the new schema allows exactly one of a user, an API key or a widget per session. After the upgrade the query also counts widget conversations, so it no longer applies.
 
-**Rollback:** downgrades delete widget sessions and tables.
+If you already use widgets on a development build, upgrade the API and both web clients together. Run the migrations before serving traffic. Existing widget conversations inherit the retention limit in force at upgrade. A later policy change cannot extend this limit. Preview usage is counted separately from the upgrade onwards and still uses the shared daily budget.
+
+Clients calling `POST /api/v1/widgets/{id}/activate/` must send the reviewed `revision` in the JSON body. Send `access_review.fingerprint` as `access_fingerprint` too. It is required when the organisation requires approval of new resources. On HTTP 409, fetch the current review and ask the administrator to confirm again. Do not retry activation automatically.
+
+Web search is allowed by default, independently of other external tools. Requiring [approval for new resources](/guides/embed-widget#tenant-policy) is optional. When enabled, it immediately restricts existing widgets. Pause and reactivate each widget that needs its resources approved.
+
+**Rollback:** downgrades delete widget sessions and tables. Rolling back just the new widget migrations discards approvals, preview counters and conversation retention limits. Pause affected widgets before switching to a server that does not enforce these approvals.
 
 ### Every model request states today's date [#date-and-time-stated]
 

@@ -29,8 +29,8 @@
             "sv": "Publicera en assistent som webbwidget"
           },
           "body": {
-            "en": "Editors create a chat widget for a published assistant under Publishing, preview it, test it inside Eneo and copy the install snippet for the organisation's website. Administrators set the policy, activate widgets and keep house-style templates. Visitors chat anonymously without cookies, with citations, bot protection, limits and a daily budget built in. Activation lets widgets consult linked specialists, including those published later. You can show visitors their completed answers. Collections show whether a widget can use them now and warn when publishing a linked draft could make them available.",
-            "sv": "Redaktörer skapar en chattwidget för en publicerad assistent under Publicering, förhandsgranskar den, testar den i Eneo och kopierar installationskoden till organisationens webbplats. Administratörer sätter policyn, aktiverar widgetar och underhåller mallar för husstilen. Besökare chattar anonymt utan kakor och ser källorna i svaren; botskydd, begränsningar och en daglig budget ingår. Efter aktivering kan widgeten rådfråga kopplade specialister, även dem som publiceras senare. Du kan välja att visa deras färdiga svar för besökarna. Kunskapssamlingar visar om en widget kan använda dem nu och varnar när publicering av ett kopplat utkast kan göra dem tillgängliga."
+            "en": "Editors can create a chat widget for a published assistant, try it inside Eneo and copy the install snippet. An administrator activates the widget. Visitors chat anonymously without cookies. If several widgets use one assistant, choose which to edit. Set separate message limits per visitor and IP address. Usage shows test questions, tokens in use and whether the daily budget can cover the next question. You can show visitors sources and completed specialist answers.",
+            "sv": "Redaktörer kan skapa en chattwidget för en publicerad assistent, testa den i Eneo och kopiera installationskoden. En administratör aktiverar widgeten. Besökarna chattar anonymt utan kakor. Om flera widgetar använder samma assistent väljer du vilken du vill redigera. Ange separata gränser per besökare och IP-adress. Statistiken visar testfrågor, tokenanvändning och om dagsbudgeten räcker för nästa fråga. Du kan visa besökarna källor och färdiga specialistsvar."
           }
         },
         {
@@ -41,12 +41,12 @@
           "type": "improved",
           "area": "assistants",
           "title": {
-            "en": "Widgets follow the assistant’s tool selection",
-            "sv": "Widgeten följer assistentens verktygsval"
+            "en": "Review visitor access before activating a widget",
+            "sv": "Granska besökarnas åtkomst innan du aktiverar en widget"
           },
           "body": {
-            "en": "An active widget follows the assistant’s saved MCP tool selection. Pilots upgrading from per-widget tool approval should review active assistants before upgrading. Previously unconfirmed tools that are enabled on the assistant become available to visitors at upgrade if the organisation’s policy permits them. Eneo logs every approved attempt to call one of those tools, including attempts the MCP proxy stops locally. Web search tools are reviewed separately by the organisation. The widget policy can refuse such tools altogether, and while a widget is active only an administrator can change its allowed websites, privacy, bot protection or template.",
-            "sv": "En aktiv widget följer assistentens sparade val av MCP-verktyg. Piloter som har använt separat verktygsgodkännande per widget bör granska aktiva assistenter före uppgradering. Tidigare obekräftade verktyg som är påslagna i assistenten blir tillgängliga för besökare vid uppgraderingen om organisationens policy tillåter dem. Eneo loggar varje godkänt försök att anropa ett sådant verktyg, även när MCP-proxyn stoppar det lokalt. Organisationen granskar webbsökningens verktyg separat. Widgetpolicyn kan avböja sådana verktyg helt, och medan en widget är aktiv kan bara en administratör ändra dess tillåtna webbplatser, integritet, botskydd eller mall."
+            "en": "Check the websites, knowledge, specialists and tools before activating or resuming a widget. If the version changes, review the new settings first. By default, saved tool changes apply to active widgets. Teams upgrading from per-widget tool approval should review enabled tools before upgrading. Administrators can control web search separately and require approval for new resources. Enabling this immediately limits existing widgets to approved resources. Pause and reactivate widgets that have no approval.",
+            "sv": "Granska webbplatser, kunskap, specialister och verktyg när du aktiverar eller återupptar en widget. Om versionen ändras behöver du granska de nya uppgifterna. Som standard gäller assistentens sparade verktygsval även i aktiva widgetar. Ni som tidigare godkänt verktyg per widget bör se över valen före uppgradering. Administratörer kan styra webbsökning separat och kräva godkännande av nya resurser. Det begränsar direkt befintliga widgetar till godkända resurser. Pausa och aktivera widgetar som saknar godkännande."
           }
         },
         {
