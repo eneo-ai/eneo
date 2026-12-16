@@ -7,7 +7,7 @@
 <script lang="ts">
   import type { ConversationSparse } from "@eneo/eneo-js";
   import { getInsightsService } from "../InsightsService.svelte";
-  import { Button } from "$lib/components/ui/button/index.js";
+  import MarkableButton from "./MarkableButton.svelte";
   import { m } from "$lib/paraglide/messages";
 
   const insights = getInsightsService();
@@ -17,21 +17,16 @@
 </script>
 
 <div class="flex w-full items-center justify-start">
-  <Button
-    variant="ghost"
+  <div
+    class="bg-accent-dimmer absolute inset-0 z-[-1] hidden mix-blend-multiply"
+    class:hidden={!isSelected}
+  ></div>
+
+  <MarkableButton
+    text={conversation.name || m.chat_history_untitled()}
+    textClass="truncate py-1.5"
     onclick={() => insights.loadConversationPreview(conversation)}
-    class="max-w-full px-0 select-text"
     data-selected={isSelected}
     aria-pressed={isSelected}
-  >
-    <div
-      class="bg-accent-dimmer absolute inset-0 z-[-1] hidden mix-blend-multiply"
-      class:hidden={!isSelected}
-    ></div>
-
-    <!-- The padding sits on the text, not the button: marking cannot start in a button's padding -->
-    <span class="truncate px-2.5 py-1.5 overflow-ellipsis">
-      {conversation.name || m.chat_history_untitled()}
-    </span>
-  </Button>
+  />
 </div>

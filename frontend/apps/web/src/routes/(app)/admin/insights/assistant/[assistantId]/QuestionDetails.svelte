@@ -6,9 +6,10 @@
   import { getEneo } from "$lib/core/Eneo";
   import CodeBlock from "$lib/components/CodeBlock.svelte";
   import CopyButton from "$lib/components/CopyButton.svelte";
-  import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
+  import { buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { dialogLayout } from "$lib/components/dialogLayout.js";
+  import MarkableButton from "$lib/features/insights/components/MarkableButton.svelte";
   import { m } from "$lib/paraglide/messages";
   import { EneoError } from "@eneo/eneo-js";
 
@@ -50,39 +51,17 @@
   }
 
   let isOpen = false;
-
-  let pressedAt = { x: 0, y: 0 };
-
-  function handleTriggerClick(event: MouseEvent) {
-    // Marking the question with the mouse ends in a click: keep the text marked, open nothing
-    const wasDragged =
-      event.detail > 0 &&
-      Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) > 4 &&
-      getSelection()?.isCollapsed === false;
-    if (wasDragged) {
-      event.preventDefault();
-      return;
-    }
-    void loadLog();
-  }
 </script>
 
 <Dialog.Root bind:open={isOpen}>
-  <Dialog.Trigger
-    onpointerdown={(event) => (pressedAt = { x: event.clientX, y: event.clientY })}
-    onclick={handleTriggerClick}
-  >
+  <Dialog.Trigger onclick={loadLog}>
     {#snippet child({ props })}
-      <Button
+      <MarkableButton
         {...props}
-        variant="ghost"
-        class="-ml-1.5 h-auto justify-start px-0 text-left whitespace-normal select-text"
-      >
-        <!-- The padding sits on the text, not the button: marking cannot start in a button's padding -->
-        <span class="px-2.5 py-1">
-          {message.question === "" ? m.untitled() : message.question}
-        </span>
-      </Button>
+        text={message.question || m.untitled()}
+        class="-ml-1.5 w-fit"
+        textClass="py-1 whitespace-normal"
+      />
     {/snippet}
   </Dialog.Trigger>
   <Dialog.Content class={dialogLayout.content("medium")} closeLabel={m.close()}>
