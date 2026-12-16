@@ -1117,11 +1117,11 @@ class TestCreateSpaceIntegrationKnowledge:
         oauth_token_repo.one.assert_called_once_with(
             user_integration_id=user_integration_user_oauth.id
         )
-        # Verify job was queued with token_id
-        job_service.queue_job.assert_called_once()
-        call_kwargs = job_service.queue_job.call_args
-        assert call_kwargs.kwargs["task_params"].token_id == oauth_token.id
-        assert call_kwargs.kwargs["task_params"].tenant_app_id is None
+        assert job_service.queue_job.call_args.kwargs["task_params"].model_dump() == {
+            "id": user_integration_user_oauth.id,
+            "user_id": TEST_USER.id,
+            "integration_knowledge_id": created_knowledge.id,
+        }
 
     async def test_create_knowledge_tenant_app_uses_tenant_app_auth(
         self,
@@ -1197,14 +1197,11 @@ class TestCreateSpaceIntegrationKnowledge:
         tenant_app_auth_service.get_access_token.assert_called_once_with(
             tenant_app_client_credentials, force_refresh=False
         )
-        # Verify job was queued with tenant_app_id
-        job_service.queue_job.assert_called_once()
-        call_kwargs = job_service.queue_job.call_args
-        assert call_kwargs.kwargs["task_params"].token_id is None
-        assert (
-            call_kwargs.kwargs["task_params"].tenant_app_id
-            == tenant_app_client_credentials.id
-        )
+        assert job_service.queue_job.call_args.kwargs["task_params"].model_dump() == {
+            "id": user_integration_tenant_app.id,
+            "user_id": TEST_USER.id,
+            "integration_knowledge_id": created_knowledge.id,
+        }
 
     async def test_create_knowledge_service_account_uses_service_account_auth(
         self,

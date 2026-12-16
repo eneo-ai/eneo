@@ -111,6 +111,19 @@
           }
         },
         {
+          "id": "sharepoint-import-recovery",
+          "type": "fixed",
+          "area": "knowledge",
+          "title": {
+            "en": "Keep your queued SharePoint import",
+            "sv": "Behåll din köade SharePoint-import"
+          },
+          "body": {
+            "en": "If a queued SharePoint import fails to reach the worker, Eneo tries to start the same job again. You can leave it in the queue without adding the source a second time.",
+            "sv": "Om en köad SharePoint-import inte når fram försöker Eneo starta samma jobb igen. Du kan låta importen stå kvar i kön utan att lägga till källan en gång till."
+          }
+        },
+        {
           "id": "sharepoint-imported-documents",
           "type": "new",
           "area": "knowledge",

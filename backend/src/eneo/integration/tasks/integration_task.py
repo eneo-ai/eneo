@@ -27,6 +27,7 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_pending_key as _pending_key,
 )
+from eneo.jobs.task_models import SharePointImport
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.exceptions import NotFoundException
@@ -479,7 +480,9 @@ async def _run_full_sync(
 
 @worker.task(channel_type=ChannelType.PULL_SHAREPOINT_CONTENT)
 async def pull_sharepoint_content(
-    params: "SharepointContentTaskParam", container: "Container", **kw: Any
+    params: "SharePointImport | SharepointContentTaskParam",
+    container: "Container",
+    **kw: object,
 ):
     """Run a full sync, or leave it for after the sync holding the lease.
 
@@ -490,6 +493,10 @@ async def pull_sharepoint_content(
     knowledge_id_str = str(params.integration_knowledge_id)
 
     try:
+        if isinstance(params, SharePointImport):
+            params = await container.integration_knowledge_service().resolve_sharepoint_import(
+                params
+            )
         async with _sync_lease(container, params) as (redis_client, acquired):
             if acquired:
                 return await _run_full_sync(

@@ -1,0 +1,204 @@
+"""The import request, transaction boundary and worker use the same job."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import sqlalchemy as sa
+
+from eneo.database.tables.integration_table import (
+    IntegrationKnowledge,
+    OauthToken,
+    UserIntegration,
+)
+from eneo.database.tables.job_table import Jobs
+from eneo.database.tables.users_table import Users
+from eneo.integration.infrastructure.content_service.sharepoint_content_service import (
+    SharePointContentService,
+)
+from eneo.integration.infrastructure.sharepoint_subscription_service import (
+    SharePointSubscriptionService,
+)
+from eneo.integration.infrastructure.sharepoint_subscription_worker import (
+    fail_stale_sharepoint_sync_jobs,
+)
+from eneo.integration.tasks.integration_task import pull_sharepoint_content
+from eneo.jobs.durable_dispatch import DISPATCH_STALE_AFTER, redispatch_stale_jobs
+from eneo.jobs.job_manager import job_manager
+from eneo.jobs.job_models import Task
+from tests.integration.spaces import test_integration_knowledge_writes as writes
+from tests.unittests.integration.infrastructure.content_service.helpers import (
+    mock_graph_client,
+)
+
+import_spaces = writes.setup
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.usefixtures("sharepoint_webhook_configured"),
+]
+
+
+@pytest.fixture
+async def lost_import(
+    db_container, client, admin_user, patch_auth_service_jwt, import_spaces, monkeypatch
+):
+    attempted = asyncio.get_running_loop().create_future()
+
+    async def lose_delivery(task, job_id, params):
+        if task == Task.PULL_SHAREPOINT_CONTENT:
+            attempted.set_result((job_id, params))
+            raise ConnectionError("Queue delivery failed")
+
+    monkeypatch.setattr(job_manager, "enqueue", lose_delivery)
+    monkeypatch.setattr(
+        SharePointSubscriptionService,
+        "ensure_subscription_for_site",
+        AsyncMock(return_value=None),
+    )
+    async with db_container() as c:
+        owner_token = c.auth_service().create_access_token_for_user(admin_user)
+        c.session().add(
+            OauthToken(
+                access_token="access",
+                token_type="sharepoint",
+                refresh_token="refresh",
+                resources={},
+                user_integration_id=import_spaces.connection,
+            )
+        )
+    response = await client.post(
+        f"/api/v1/spaces/{import_spaces.personal_space}/knowledge/integrations/add/{import_spaces.connection}/batch/",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={
+            "items": [
+                {
+                    "name": "Reports",
+                    "key": "contoso.sharepoint.com,site,web",
+                    "selected_item_type": "site_root",
+                    "resource_type": "site",
+                    "url": "https://contoso.sharepoint.com/sites/Reports",
+                }
+            ],
+            "embedding_model": {"id": str(import_spaces.embedding_model)},
+        },
+    )
+    assert response.status_code == 202
+    assert response.json()["created_count"] == 1
+    return await asyncio.wait_for(attempted, timeout=5)
+
+
+@pytest.mark.parametrize("change", ["rotate", "disconnect", "delete", "deactivate"])
+async def test_recover_import_after_commit(
+    db_container, lost_import, monkeypatch, change
+):
+    job_id, original = lost_import
+    source_id = original.integration_knowledge_id
+    enqueue = AsyncMock()
+    now = datetime.now(timezone.utc)
+    async with db_container() as c:
+        session = c.session()
+        assert (
+            await redispatch_stale_jobs(session, enqueue=enqueue, now=now)
+        ).claimed == 0
+        if change == "delete":
+            await session.execute(
+                sa.delete(IntegrationKnowledge).where(
+                    IntegrationKnowledge.id == source_id
+                )
+            )
+        elif change == "deactivate":
+            await session.execute(
+                sa.update(Users)
+                .where(Users.id == original.user_id)
+                .values(state="inactive")
+            )
+        elif change == "disconnect":
+            await session.execute(
+                sa.update(UserIntegration)
+                .where(UserIntegration.id == original.id)
+                .values(authenticated=False)
+            )
+        else:
+            await session.execute(
+                sa.delete(OauthToken).where(
+                    OauthToken.user_integration_id == original.id
+                )
+            )
+            session.add(
+                OauthToken(
+                    access_token="replacement",
+                    token_type="sharepoint",
+                    refresh_token="new-refresh",
+                    resources={},
+                    user_integration_id=original.id,
+                )
+            )
+
+    due = now + DISPATCH_STALE_AFTER
+    async with db_container() as c:
+        session = c.session()
+        job = await session.get(Jobs, job_id)
+        before = job.updated_at
+        result = await redispatch_stale_jobs(session, enqueue=enqueue, now=due)
+        assert result.enqueued == 1
+        await session.refresh(job)
+        assert job.updated_at == before
+        assert set(job.dispatch_envelope["params"]) == {
+            "user_id",
+            "id",
+            "integration_knowledge_id",
+        }
+        assert (
+            await redispatch_stale_jobs(session, enqueue=enqueue, now=due)
+        ).claimed == 0
+    task, delivery_id, params = enqueue.await_args.args
+    assert (task, delivery_id, params) == (
+        Task.PULL_SHAREPOINT_CONTENT,
+        job_id,
+        original,
+    )
+    graph = mock_graph_client(MagicMock())
+    monkeypatch.setattr(
+        SharePointContentService, "_graph_client", MagicMock(return_value=graph)
+    )
+    ctx = {"job_id": str(job_id)}
+    assert await pull_sharepoint_content(ctx, params) == (change == "rotate")
+    assert not await pull_sharepoint_content(ctx, original)
+    async with db_container() as c:
+        job = await c.session().get(Jobs, job_id)
+        assert job.dispatch_envelope is None
+        if change == "rotate":
+            assert job.status == "complete"
+            assert (
+                await c.session().get(IntegrationKnowledge, source_id)
+            ).delta_token == "delta-token"
+            graph.initialize_delta_token.assert_awaited_once()
+        else:
+            assert job.status == "failed"
+            graph.initialize_delta_token.assert_not_awaited()
+
+
+async def test_repeated_delivery_does_not_extend_the_job_deadline(
+    db_container, lost_import
+):
+    job_id, params = lost_import
+    expired = datetime.now(timezone.utc) - timedelta(hours=3)
+    async with db_container() as c:
+        session = c.session()
+        await session.execute(
+            sa.update(Jobs)
+            .where(Jobs.id == job_id)
+            .values(created_at=expired, updated_at=expired)
+        )
+        result = await redispatch_stale_jobs(
+            session, enqueue=AsyncMock(return_value=None)
+        )
+        assert result.claimed == 1
+    assert (await fail_stale_sharepoint_sync_jobs({}))["failed_stale_jobs"] == 1
+    assert not await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    async with db_container() as c:
+        job = await c.session().get(Jobs, job_id)
+        assert job.status == "failed"
+        assert job.dispatch_envelope is None

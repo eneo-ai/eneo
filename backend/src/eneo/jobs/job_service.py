@@ -18,6 +18,7 @@ from eneo.jobs.job_repo import ACTIVE_JOB_STATUSES, JobRepository
 from eneo.jobs.job_staging import job_staging_path
 from eneo.jobs.task_models import (
     AppDispatchEnvelope,
+    SharePointImport,
     TaskParams,
     Transcription,
     UploadInfoBlob,
@@ -73,6 +74,20 @@ class JobService:
         if task in KNOWLEDGE_TASKS:
             raise ValueError(f"Knowledge task {task.value} requires durable dispatch")
         job = Job(task=task, name=name, status=Status.QUEUED, user_id=self.user.id)
+        if isinstance(task_params, SharePointImport):
+            # One savepoint per item. The importer registers dispatch after
+            # the savepoint succeeds, outside it, in the outer transaction.
+            if (
+                enqueue
+                or dispatch_envelope is not None
+                or task_params.user_id != self.user.id
+            ):
+                raise ValueError("An import must be staged by its submitting user")
+            return await self.job_repo.add_durable_job(
+                job,
+                job_id=uuid4(),
+                dispatch_envelope=build_dispatch_envelope(task, task_params),
+            )
         if dispatch_envelope is None:
             job_in_db = await self.job_repo.add_job(job=job)
         else:

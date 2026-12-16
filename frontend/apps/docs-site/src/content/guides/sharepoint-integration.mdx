@@ -432,6 +432,8 @@ The reasons are the ones listed under [Supported File Types](#supported-file-typ
 
 #### After an import
 
+If delivery to the worker is interrupted, Eneo can send the same queued job again after five minutes. You can leave the import in the queue. When it starts, Eneo checks that the source still uses the original connection and that you still have permission to import. A job that stays queued for more than two hours can be marked as failed.
+
 The import dialog's last step is **Import queued**: _N items were queued. The first sync runs in the background and you get a notice when the import finishes._ If some items could not be queued, the step adds _N items could not be queued._ **Show the import** closes the dialog and opens the source page, or the **Integrations** tab when the items do not form one source.
 
 When an item's first synchronization finishes, a notice reports the result: _Name is ready. Indexed: N, skipped: N_, with a **Show** button that opens the source page with the item's folder selected, on the **Problems** tab if nothing was indexed but files were skipped. A first synchronization that fails shows _Name: the first sync failed_ followed by the error text; when the organization's SharePoint sign-in was refused, the notice says that instead. An import of several folders gets one notice once all of its folders have finished: _Name is ready: N folders. Indexed: N, skipped: N_, or _Name: the first sync failed for N of M folders_ with **Show** opening the source's **Problems** tab. The notice appears while you are in the space the import belongs to; if you have moved to another space, it waits until you return.

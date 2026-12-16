@@ -1,9 +1,14 @@
 """What a queued integration sync job carries to the worker."""
 
-from typing import Optional
+from typing import TYPE_CHECKING, Optional, Self
 from uuid import UUID
 
 from eneo.jobs.task_models import ResourceTaskParams
+
+if TYPE_CHECKING:
+    from eneo.integration.domain.entities.integration_knowledge import (
+        IntegrationKnowledge,
+    )
 
 
 class ConfluenceContentTaskParam(ResourceTaskParams):
@@ -21,3 +26,25 @@ class SharepointContentTaskParam(ResourceTaskParams):
     folder_id: Optional[str] = None
     folder_path: Optional[str] = None
     resource_type: str = "site"  # "site" for SharePoint, "onedrive" for OneDrive
+
+    @classmethod
+    def for_knowledge(
+        cls,
+        knowledge: "IntegrationKnowledge",
+        *,
+        user_id: UUID,
+        token_id: UUID | None,
+        tenant_app_id: UUID | None,
+    ) -> Self:
+        return cls(
+            user_id=user_id,
+            id=knowledge.user_integration.id,
+            token_id=token_id,
+            tenant_app_id=tenant_app_id,
+            integration_knowledge_id=knowledge.id,
+            site_id=knowledge.site_id,
+            drive_id=knowledge.drive_id,
+            folder_id=knowledge.folder_id,
+            folder_path=knowledge.folder_path,
+            resource_type=knowledge.resource_type or "site",
+        )

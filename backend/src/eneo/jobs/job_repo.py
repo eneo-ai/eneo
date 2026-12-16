@@ -104,7 +104,11 @@ class JobRepository:
             # Knowledge jobs retain their envelope until staging cleanup.
             stmt = stmt.values(
                 dispatch_envelope=sa.case(
-                    (Jobs.task == Task.RUN_APP, sa.null()), else_=Jobs.dispatch_envelope
+                    (
+                        Jobs.task.in_((Task.RUN_APP, Task.PULL_SHAREPOINT_CONTENT)),
+                        sa.null(),
+                    ),
+                    else_=Jobs.dispatch_envelope,
                 )
             )
         if from_statuses:
@@ -277,6 +281,10 @@ class JobRepository:
                 status=Status.FAILED.value,
                 finished_at=sa.func.now(),
                 updated_at=sa.func.now(),
+                dispatch_envelope=sa.case(
+                    (Jobs.task == Task.PULL_SHAREPOINT_CONTENT, sa.null()),
+                    else_=Jobs.dispatch_envelope,
+                ),
             )
             .returning(Jobs)
         )
