@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@d90b36da58f4
+translationSource: guides/embed-widget.mdx@8813f164fdc8
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -87,7 +87,7 @@ Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token fr�
   assistenten, med en länk till widgeten för dem som hanterar widgetar.
 </Callout>
 
-Fliken **Publicera** och organisationens widgetöversikt visar samma underlag. Granska specialister, samlingar, webbplatser, integrationer, bilagor och verktyg. Där ser du också vilka resurser som är blockerade av organisationen, vilka som väntar på godkännande och om webbsökning saknar leverantör.
+Fliken **Publicera** och organisationens widgetöversikt visar samma underlag. Granska specialister, samlingar, webbplatser, integrationer och verktyg. För bilagor ser du antalet per åtkomststatus. Filnamnen visas inte. Du ser även om besökarna får se källor och färdiga specialistsvar. Där ser du också vilka resurser som är blockerade av organisationen, vilka som väntar på godkännande och om webbsökning saknar leverantör. Arkiverade widgetar ligger kvar i översikten med sin historik utan länkar till redigeraren.
 
 Alla svar och återlästa konversationer passerar samma filter på servern.
 Filtret tar bort intern metadata om modellen, resonemang, bakomliggande
@@ -465,6 +465,8 @@ till den enskilda assistenten och ingår aldrig i mallen. Låst språk och
 utseende når installerade webbplatser som vilken ändring som helst, utan ny
 installationskod.
 
+Om någon ändrar utkastet eller vilka widgetar som följer mallen stoppas publiceringen. Granska den uppdaterade mallen och antalet anslutna widgetar. Välj sedan **Publicera** igen.
+
 Mallsidan visar hur många widgetar som följer mallen och om utkastet har
 opublicerade ändringar; mallistan markerar mallar som ännu inte är publicerade.
 Bara publicerade mallar erbjuds när en widget skapas eller kopplas, och
@@ -673,7 +675,7 @@ Widgeten använder inga kakor. När besökaren skickar sitt första meddelande
 sparar ramen en slumpmässig besökaridentitet från Eneo, ett tillhörande bevis,
 aktuell token med dess giltighetstid och konversationens id i sin `localStorage`.
 Själva samtalstexten sparas inte där. Det kan göra att samtalet fortsätter när
-besökaren byter sida. Med lagringstid `0` sparas inget konversations-id och
+besökaren byter sida. Om ett tillfälligt nätfel hindrar chatten från att öppna samtalet kan besökaren försöka igen eller starta ett nytt. Med lagringstid `0` sparas inget konversations-id och
 samtalet kan inte fortsätta. Webbläsare kan dela upp, rensa eller blockera
 lagring i tredjepartsramar, så fortsättningen är inte garanterad. Redan när
 chattsidan laddas håller webbramverket också sidans rullningsläge i ramens

@@ -446,6 +446,8 @@ If you already use widgets on a development build, upgrade the API and both web 
 
 Clients calling `POST /api/v1/widgets/{id}/activate/` must send the reviewed `revision` in the JSON body. Send `access_review.fingerprint` as `access_fingerprint` too. It is required when the organisation requires approval of new resources. On HTTP 409, fetch the current review and ask the administrator to confirm again. Do not retry activation automatically.
 
+When publishing a widget template, send the reviewed template's `publication_fingerprint` in the JSON body of `POST /api/v1/admin/widget-templates/{id}/publish/`. The value covers the draft, previous release and linked widgets. On HTTP 409, fetch the updated template and ask the administrator to review it again. Never retry publication automatically.
+
 Web search is allowed by default, independently of other external tools. Requiring [approval for new resources](/guides/embed-widget#tenant-policy) is optional. When enabled, it immediately restricts existing widgets. Pause and reactivate each widget that needs its resources approved.
 
 **Rollback:** downgrades delete widget sessions and tables. Rolling back just the new widget migrations discards approvals, preview counters and conversation retention limits. Pause affected widgets before switching to a server that does not enforce these approvals.
