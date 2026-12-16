@@ -50,16 +50,38 @@
   }
 
   let isOpen = false;
+
+  let pressedAt = { x: 0, y: 0 };
+
+  function handleTriggerClick(event: MouseEvent) {
+    // Marking the question with the mouse ends in a click: keep the text marked, open nothing
+    const wasDragged =
+      event.detail > 0 &&
+      Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) > 4 &&
+      getSelection()?.isCollapsed === false;
+    if (wasDragged) {
+      event.preventDefault();
+      return;
+    }
+    void loadLog();
+  }
 </script>
 
 <Dialog.Root bind:open={isOpen}>
-  <Dialog.Trigger onclick={loadLog}>
+  <Dialog.Trigger
+    onpointerdown={(event) => (pressedAt = { x: event.clientX, y: event.clientY })}
+    onclick={handleTriggerClick}
+  >
     {#snippet child({ props })}
       <Button
         {...props}
         variant="ghost"
-        class="-ml-1.5 h-auto justify-start py-1 text-left whitespace-normal"
-        >{message.question === "" ? m.untitled() : message.question}
+        class="-ml-1.5 h-auto justify-start px-0 text-left whitespace-normal select-text"
+      >
+        <!-- The padding sits on the text, not the button: marking cannot start in a button's padding -->
+        <span class="px-2.5 py-1">
+          {message.question === "" ? m.untitled() : message.question}
+        </span>
       </Button>
     {/snippet}
   </Dialog.Trigger>

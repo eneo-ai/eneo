@@ -20,7 +20,7 @@
   <Button
     variant="ghost"
     onclick={() => insights.loadConversationPreview(conversation)}
-    class="max-w-full"
+    class="max-w-full px-0 select-text"
     data-selected={isSelected}
     aria-pressed={isSelected}
   >
@@ -29,7 +29,8 @@
       class:hidden={!isSelected}
     ></div>
 
-    <span class="truncate overflow-ellipsis">
+    <!-- The padding sits on the text, not the button: marking cannot start in a button's padding -->
+    <span class="truncate px-2.5 py-1.5 overflow-ellipsis">
       {conversation.name || m.chat_history_untitled()}
     </span>
   </Button>
