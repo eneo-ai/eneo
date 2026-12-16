@@ -145,6 +145,9 @@ class SyncStateRecorder:
                 "last_sync_status": knowledge.last_sync_status,
                 "last_sync_error": knowledge.last_sync_error,
             }
+            # Failure can precede started(), for example during validation.
+            if knowledge.last_sync_attempted_at != started_at:
+                fields["last_sync_attempted_at"] = started_at
             if summary_counts is not None:
                 knowledge.last_sync_summary = summary_counts
                 fields["last_sync_summary"] = summary_counts

@@ -29,7 +29,9 @@ from eneo.database.tables.integration_table import (
     UserIntegration as UserIntegrationDB,
 )
 from eneo.database.tables.job_table import Jobs
+from eneo.database.tables.model_providers_table import ModelProviders
 from eneo.database.tables.spaces_table import Spaces
+from eneo.database.tables.sync_log_table import SyncLog
 from eneo.database.tables.tenant_sharepoint_app_table import TenantSharePointApp
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.users_table import Users
@@ -51,6 +53,7 @@ from eneo.integration.infrastructure.content_service.sharepoint_results import (
 )
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_catch_up_key,
+    sync_catch_up_marker_key,
     sync_lock_key,
     sync_pending_full_key,
     sync_queued_key,
@@ -789,6 +792,101 @@ async def test_busy_retry_does_not_change_a_manual_request(
     finally:
         await redis.delete(sync_lock_key(source_id), sync_pending_full_key(source_id))
         await redis.aclose()
+
+
+async def test_disabled_provider_stops_scheduled_attempts_until_manual_recovery(
+    db_container,
+    redis_client,
+    due_retry,
+    retry_graph,
+    dispatches,
+):
+    ctx, params, _ = due_retry
+    source_id = params.integration_knowledge_id
+    async with db_container() as c:
+        session = c.session()
+        source = await session.get(IntegrationKnowledgeDB, source_id)
+        provider = ModelProviders(
+            tenant_id=source.tenant_id,
+            name="offline",
+            provider_type="openai",
+            credentials={},
+            is_active=False,
+        )
+        session.add(provider)
+        await session.flush()
+        provider_id = provider.id
+        model = await session.get(EmbeddingModels, source.embedding_model_id)
+        model.provider_id = provider_id
+        model.tenant_id = source.tenant_id
+
+    assert not await pull_sharepoint_content(ctx, params)
+    retry_graph.initialize_delta_token.assert_not_awaited()
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        assert source.last_sync_status == "error"
+        assert "provider" in source.last_sync_error
+        assert source.last_sync_attempted_at > STALE
+        assert source.full_sync_retry_at is None
+        assert source.full_sync_retry_count == 0
+        assert (await c.session().get(Jobs, ctx["job_id"])).status == "failed"
+
+    # No new jobs even after Redis forgets the queue slot and cooldown.
+    await redis_client.delete(
+        sync_queued_key(str(source_id)), sync_catch_up_marker_key(str(source_id))
+    )
+    assert (await _catch_up_now())["queued"] == 0
+    async with db_container() as c:
+        (await c.session().get(ModelProviders, provider_id)).is_active = True
+        await c.sharepoint_webhook_service().queue_sync_for_knowledge(
+            source_id, full=True
+        )
+    await dispatches.wait_for(2)
+    job_id, manual = dispatches.deliveries[1]
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, manual)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        assert source.last_sync_status == "success"
+        assert source.last_sync_error is None
+        assert source.delta_token == "delta-token"
+
+
+@pytest.mark.parametrize("failure_at", ["preparation", "graph"])
+async def test_a_transient_failure_spends_one_retry_and_writes_one_log(
+    db_container,
+    due_retry,
+    retry_graph,
+    monkeypatch,
+    failure_at,
+):
+    ctx, params, _ = due_retry
+    if failure_at == "preparation":
+
+        async def unavailable(*args):
+            raise TimeoutError("provider temporarily unreachable")
+
+        monkeypatch.setattr(
+            "eneo.integration.tasks.integration_task._validate_embedding_provider",
+            unavailable,
+        )
+    else:
+        retry_graph.initialize_delta_token.side_effect = http_error(503, "unavailable")
+    assert not await pull_sharepoint_content(ctx, params)
+    async with db_container() as c:
+        source = await c.session().get(
+            IntegrationKnowledgeDB, params.integration_knowledge_id
+        )
+        log = (
+            await c.session().scalars(
+                sa.select(SyncLog).where(SyncLog.integration_knowledge_id == source.id)
+            )
+        ).one()
+        assert log.status == "error"
+        assert log.sync_metadata["trigger"] == "retry"
+        assert log.started_at == source.last_sync_attempted_at
+        assert source.last_sync_status == "error"
+        assert source.full_sync_retry_count == 2
+        assert source.full_sync_retry_at == log.completed_at + timedelta(hours=6)
 
 
 @pytest.mark.parametrize("status", [401, 403, 404])

@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -300,14 +301,14 @@ async def _sync_lease(
 
 async def _prepare_sharepoint_sync(
     container: "Container", params: "SharepointContentTaskParam"
-) -> tuple["IntegrationKnowledge", "SharePointContentService"]:
+) -> "IntegrationKnowledge":
     knowledge = await _get_knowledge_with_retry(
         container, params.integration_knowledge_id
     )
     assert knowledge is not None
     await _validate_embedding_provider(container, knowledge)
     await _link_subscription_if_missing(container, knowledge)
-    return knowledge, container.sharepoint_content_service()
+    return knowledge
 
 
 async def _link_subscription_if_missing(
@@ -451,6 +452,8 @@ async def _run_full_sync(
     knowledge_id_str: str,
     container: "Container",
     params: "SharepointContentTaskParam",
+    *,
+    trigger: str = "manual",
 ) -> str:
     # This sync starts after every change announced so far, so it serves the
     # markers already left; a job that fails before reading them must not
@@ -459,9 +462,20 @@ async def _run_full_sync(
         _pending_full_key(knowledge_id_str), _pending_key(knowledge_id_str)
     )
     logger.info(f"Acquired sync lock for knowledge {knowledge_id_str}")
-    knowledge, service = await _prepare_sharepoint_sync(container, params)
+    service = container.sharepoint_content_service()
+    started_at = datetime.now(timezone.utc)
+    try:
+        knowledge = await _prepare_sharepoint_sync(container, params)
+    except Exception as exc:
+        # Only the preparation belongs here. Once pull_content starts it
+        # records its own outcome, including any partial indexing.
+        await service.record_full_sync_failure(
+            params.integration_knowledge_id, exc, started_at=started_at, trigger=trigger
+        )
+        raise
 
     result = await service.pull_content(
+        sync_trigger=trigger,
         token_id=params.token_id,
         tenant_app_id=params.tenant_app_id,
         integration_knowledge_id=knowledge.id,
@@ -494,6 +508,7 @@ async def pull_sharepoint_content(
     knowledge_id_str = str(params.integration_knowledge_id)
 
     try:
+        trigger = "retry" if isinstance(params, SharePointSyncRetry) else "manual"
         if isinstance(params, SharePointImport):
             params = await container.integration_knowledge_service().resolve_sharepoint_import(
                 params
@@ -513,7 +528,7 @@ async def pull_sharepoint_content(
                 params = current
             if acquired:
                 return await _run_full_sync(
-                    redis_client, knowledge_id_str, container, params
+                    redis_client, knowledge_id_str, container, params, trigger=trigger
                 )
             await _leave_marker_or_fail(redis_client, knowledge_id_str, full=True)
         # The holder reads the markers after releasing the lease; one that
@@ -521,7 +536,7 @@ async def pull_sharepoint_content(
         async with _sync_lease(container, params) as (redis_client, acquired):
             if acquired:
                 return await _run_full_sync(
-                    redis_client, knowledge_id_str, container, params
+                    redis_client, knowledge_id_str, container, params, trigger=trigger
                 )
         logger.info(
             "Sync lease for knowledge %s is held by another sync; the full sync "
@@ -558,7 +573,8 @@ async def sync_sharepoint_delta(
                 # This pass starts after every change announced so far.
                 await redis_client.delete(pending_key)
                 logger.info(f"Acquired sync lock for knowledge {knowledge_id_str}")
-                knowledge, service = await _prepare_sharepoint_sync(container, params)
+                knowledge = await _prepare_sharepoint_sync(container, params)
+                service = container.sharepoint_content_service()
                 result = await _run_delta(service, params, knowledge)
                 await _drain_pending_delta(
                     redis_client, knowledge_id_str, container, service, params
@@ -577,7 +593,8 @@ async def sync_sharepoint_delta(
             # is nothing to do, and preparing a sync (embedding validation)
             # must not be what fails this job.
             if acquired and await redis_client.exists(pending_key):
-                _, service = await _prepare_sharepoint_sync(container, params)
+                await _prepare_sharepoint_sync(container, params)
+                service = container.sharepoint_content_service()
                 drained = await _drain_pending_delta(
                     redis_client,
                     knowledge_id_str,

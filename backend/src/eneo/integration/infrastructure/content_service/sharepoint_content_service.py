@@ -426,31 +426,51 @@ class SharePointContentService:
             return sync_results.format_summary_for_job(summary_stats)
 
         except Exception as e:
-            summary = sync_results.failure_summary(e)
-            await self._sync_state.failed(
+            await self.record_full_sync_failure(
                 resolved_integration_knowledge_id,
                 e,
-                sync_type="full",
                 started_at=started_at,
-                summary_counts=sync_results.summary_counts(summary)
-                if summary
-                else None,
-                # What was indexed or deleted before the error is committed with
-                # it, so the log records it.
-                metadata=sync_results.sync_metadata(
-                    summary or sync_results.build_summary_stats(stats),
-                    trigger=sync_trigger,
-                    recovery=recovery,
-                ),
-                clear_delta_token=isinstance(e, SyncItemsFailed)
-                and token_after_failure is None,
-                delta_token=token_after_failure,
-                retry_full_sync=sync_results.retryable_full_sync_failure(e),
+                trigger=sync_trigger,
+                recovery=recovery,
+                stats=stats,
+                token_after_failure=token_after_failure,
             )
             _log_pass_failure("Error in pull_content", e)
             raise
         finally:
             await self._progress.end()
+
+    async def record_full_sync_failure(
+        self,
+        knowledge_id: UUID | None,
+        failure: Exception,
+        *,
+        started_at: datetime,
+        trigger: str,
+        recovery: str | None = None,
+        stats: SyncStats | None = None,
+        token_after_failure: str | None = None,
+    ) -> None:
+        """One outcome for a failed preparation or pass, including its retry decision."""
+        summary = sync_results.failure_summary(failure)
+        # Committed partial work belongs in the log. Preparation has no item counts.
+        completed = summary
+        if completed is None and stats is not None:
+            completed = sync_results.build_summary_stats(stats)
+        await self._sync_state.failed(
+            knowledge_id,
+            failure,
+            sync_type="full",
+            started_at=started_at,
+            summary_counts=sync_results.summary_counts(summary) if summary else None,
+            metadata=sync_results.sync_metadata(
+                completed, trigger=trigger, recovery=recovery
+            ),
+            clear_delta_token=isinstance(failure, SyncItemsFailed)
+            and token_after_failure is None,
+            delta_token=token_after_failure,
+            retry_full_sync=sync_results.retryable_full_sync_failure(failure),
+        )
 
     async def process_delta_changes(
         self,
