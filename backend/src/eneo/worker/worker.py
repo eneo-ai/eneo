@@ -32,6 +32,7 @@ from eneo.redis.connection import build_arq_redis_settings
 from eneo.server.dependencies import lifespan
 from eneo.worker.task_manager import (
     JobCheckpointError,
+    JobStartDeferred,
     TaskManager,
     WorkerConfig,
     publish_task_status,
@@ -508,6 +509,21 @@ class Worker:
 
                         success = task_manager.successful()
                 except (Exception, asyncio.CancelledError) as exc:
+                    if (
+                        isinstance(exc, JobStartDeferred)
+                        and claim_before_run is None
+                        and keep_result == 0
+                    ):
+                        # The transaction rolled back the QUEUED -> IN_PROGRESS
+                        # claim, including its timestamp. A retained ARQ result
+                        # would block redelivery under this same job id.
+                        logger.warning(
+                            "Job %s deferred before start for durable redelivery",
+                            job_id,
+                        )
+                        if task_manager is not None:
+                            await task_manager.publish_status(Status.QUEUED)
+                        return False
                     if await self._record_job_failure(
                         job_id, user_id, exc, only_if_queued=claim_pending
                     ):

@@ -12,6 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional, cast
 
+import sqlalchemy as sa
 from dependency_injector import providers
 
 from eneo.database.database import sessionmanager
@@ -28,7 +29,7 @@ from eneo.integration.infrastructure.sharepoint_webhook_service import (
     LIFECYCLE_SUBSCRIPTION_REMOVED,
     SubscriptionMaintenance,
 )
-from eneo.jobs.task_models import SharePointImportDispatchEnvelope
+from eneo.jobs.job_models import JobFailureCode
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.logging import get_logger
@@ -509,7 +510,11 @@ SHAREPOINT_SYNC_TASKS = ["pull_sharepoint_content", "sync_sharepoint_delta"]
 SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES = 120
 
 
-@worker.cron_job(minute={15, 45})  # Every 30 minutes, offset from renewal
+_REAPER_PAGE_SIZE = 100
+_REAPER_MAX_PAGES = 20
+
+
+@worker.cron_job(minute={15, 45}, manages_own_session=True)
 async def fail_stale_sharepoint_sync_jobs(container: Container):
     """Fail SharePoint sync jobs stuck QUEUED/IN_PROGRESS past the stale timeout.
 
@@ -522,28 +527,55 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
         minutes=SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES
     )
     job_repo = container.job_repo()
-    failed_jobs = await job_repo.mark_stale_jobs_failed(
-        tasks=SHAREPOINT_SYNC_TASKS,
-        stale_before=stale_before,
-    )
-
-    if failed_jobs:
-        imports = [
-            envelope.params
-            for envelope in failed_jobs.values()
-            if isinstance(envelope, SharePointImportDispatchEnvelope)
-        ]
-        if imports:
-            await fail_unstarted_sharepoint_imports(
-                cast("AsyncSession", container.session()), imports
+    session = cast("AsyncSession", container.session())
+    failed = 0
+    for _ in range(_REAPER_MAX_PAGES):
+        async with session.begin():
+            ids = await job_repo.mark_stale_jobs_failed(
+                tasks=SHAREPOINT_SYNC_TASKS,
+                stale_before=stale_before,
+                limit=_REAPER_PAGE_SIZE,
+                failure_code=JobFailureCode.TIMED_OUT,
             )
-        logger.warning(
-            "Failed %d stale SharePoint sync job(s) (QUEUED/IN_PROGRESS): %s",
-            len(failed_jobs),
-            [str(job_id) for job_id in failed_jobs],
-        )
+        failed += len(ids)
+        if len(ids) < _REAPER_PAGE_SIZE:
+            break
 
-    return {"failed_stale_jobs": len(failed_jobs)}
+    # A crash between phases leaves a failed job with its original dispatch.
+    # Only reconciliation may consume it now, including on the next sweep.
+    async with session.begin():
+        cutoff = (
+            await session.execute(
+                sa.select(sa.func.clock_timestamp(type_=sa.DateTime(timezone=True)))
+            )
+        ).scalar_one()
+    deferred = 0
+    for _ in range(_REAPER_MAX_PAGES):
+        async with session.begin():
+            page = await job_repo.claim_timed_out_sharepoint_imports(
+                before=cutoff, limit=_REAPER_PAGE_SIZE
+            )
+            waiting = await fail_unstarted_sharepoint_imports(
+                session, [item for item in page.values() if item is not None]
+            )
+            await job_repo.clear_timed_out_sharepoint_imports(
+                [
+                    job_id
+                    for job_id, item in page.items()
+                    if item is None or item.integration_knowledge_id not in waiting
+                ]
+            )
+            deferred += len(waiting)
+        if len(page) < _REAPER_PAGE_SIZE:
+            break
+
+    if failed or deferred:
+        logger.warning(
+            "Failed %d stale SharePoint jobs, %d source updates deferred by locks",
+            failed,
+            deferred,
+        )
+    return {"failed_stale_jobs": failed}
 
 
 @worker.cron_job(

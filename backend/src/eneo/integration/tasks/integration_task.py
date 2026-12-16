@@ -40,6 +40,7 @@ from eneo.observability.error_log import log_error
 from eneo.observability.error_text import user_visible_error
 from eneo.redis.connection import build_redis_pool_kwargs, build_redis_url
 from eneo.worker.redis import redis_lease
+from eneo.worker.task_manager import JobStartDeferred
 from eneo.worker.worker import Worker
 
 if TYPE_CHECKING:
@@ -56,6 +57,10 @@ if TYPE_CHECKING:
 
 worker = Worker()
 logger = get_logger(__name__)
+
+
+class _SyncStartUnavailable(Exception):
+    """Redis could not coordinate a pass that has not started yet."""
 
 
 class IntegrationSyncError(Exception):
@@ -181,6 +186,8 @@ async def _leave_marker_or_fail(
     the change as handled.
     """
     if not await leave_marker(redis_client, knowledge_id_str, full=full):
+        if full:
+            raise _SyncStartUnavailable("Could not defer the full sync")
         raise RuntimeError("Could not leave the pending sync marker")
 
 
@@ -229,8 +236,9 @@ async def _sync_lease(
     """
     knowledge_id_str = str(params.integration_knowledge_id)
     lease = AsyncExitStack()
-    redis_client = await _open_redis()
+    redis_client = None
     try:
+        redis_client = await _open_redis()
         await release_sync_queue_slot(redis_client, knowledge_id_str)
         acquired = await lease.enter_async_context(
             redis_lease(
@@ -239,8 +247,11 @@ async def _sync_lease(
                 ttl_seconds=SHAREPOINT_SYNC_LOCK_TTL_SECONDS,
             )
         )
-    except BaseException:
-        await redis_client.aclose()
+    except BaseException as exc:
+        if redis_client is not None:
+            await redis_client.aclose()
+        if isinstance(exc, (RedisError, OSError)):
+            raise _SyncStartUnavailable("Could not acquire the sync lease") from exc
         raise
     if not acquired:
         try:
@@ -249,6 +260,8 @@ async def _sync_lease(
             await lease.aclose()
             await redis_client.aclose()
         return
+
+    follow_up = True
 
     async def release() -> None:
         # The lease goes before the markers are read: a marker's setter checks
@@ -264,7 +277,8 @@ async def _sync_lease(
                 error=exc,
             )
         try:
-            await _queue_follow_up(redis_client, params.integration_knowledge_id)
+            if follow_up:
+                await _queue_follow_up(redis_client, params.integration_knowledge_id)
         except Exception as exc:
             log_error(
                 logger,
@@ -282,6 +296,11 @@ async def _sync_lease(
 
     try:
         yield redis_client, True
+    except _SyncStartUnavailable:
+        # A failed acknowledgement leaves its marker in place. Immediate
+        # follow-ups would loop on it. Redelivery or catch-up will retry.
+        follow_up = False
+        raise
     finally:
         session = container.session()
         if isinstance(session, AsyncSession):
@@ -316,7 +335,12 @@ async def _prepare_sharepoint_sync(
     # A valid attempt consumes it before validation, or a disabled provider
     # would immediately queue itself again on every lease release.
     if served_markers:
-        await redis_client.delete(*served_markers)
+        try:
+            await redis_client.delete(*served_markers)
+        except (RedisError, OSError) as exc:
+            raise _SyncStartUnavailable(
+                "Could not acknowledge the sync request"
+            ) from exc
     await _validate_embedding_provider(container, knowledge)
     await _link_subscription_if_missing(container, knowledge)
     return knowledge
@@ -477,7 +501,7 @@ async def _run_full_sync(
             _pending_full_key(knowledge_id_str),
             _pending_key(knowledge_id_str),
         )
-    except (UnauthorizedException, RedisError):
+    except (UnauthorizedException, _SyncStartUnavailable):
         # No attempt was accepted. Leave any existing retry schedule intact.
         raise
     except Exception as exc:
@@ -507,7 +531,7 @@ async def _run_full_sync(
     return result
 
 
-@worker.task(channel_type=ChannelType.PULL_SHAREPOINT_CONTENT)
+@worker.task(channel_type=ChannelType.PULL_SHAREPOINT_CONTENT, keep_result=0)
 async def pull_sharepoint_content(
     params: "SharePointImport | SharepointContentTaskParam | SharePointSyncRetry",
     container: "Container",
@@ -521,6 +545,7 @@ async def pull_sharepoint_content(
     """
     knowledge_id_str = str(params.integration_knowledge_id)
 
+    initial_import = isinstance(params, SharePointImport)
     try:
         trigger = "retry" if isinstance(params, SharePointSyncRetry) else "manual"
         if isinstance(params, SharePointImport):
@@ -560,6 +585,10 @@ async def pull_sharepoint_content(
         return DEFERRED_FULL_SYNC_RESULT
 
     except Exception as exc:
+        if initial_import and isinstance(exc, _SyncStartUnavailable):
+            # Only first imports have durable delivery instructions. The
+            # original deadline still applies even during a Redis outage.
+            raise JobStartDeferred() from exc
         log_error(
             logger,
             logging.ERROR,

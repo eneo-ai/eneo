@@ -9,6 +9,8 @@ import pytest
 import sqlalchemy as sa
 from arq.jobs import Job as ArqJob
 from arq.jobs import JobStatus
+from arq.worker import create_worker
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from eneo.database.tables.integration_table import (
     IntegrationKnowledge,
@@ -17,11 +19,17 @@ from eneo.database.tables.integration_table import (
 )
 from eneo.database.tables.job_table import Jobs
 from eneo.database.tables.users_table import Users
+from eneo.integration.infrastructure import (
+    sharepoint_subscription_worker as maintenance,
+)
 from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
     TenantAppAuthService,
 )
 from eneo.integration.infrastructure.content_service.sharepoint_content_service import (
     SharePointContentService,
+)
+from eneo.integration.infrastructure.repo_impl.integration_knowledge_repo_impl import (
+    fail_unstarted_sharepoint_imports,
 )
 from eneo.integration.infrastructure.sharepoint_subscription_service import (
     SharePointSubscriptionService,
@@ -29,11 +37,17 @@ from eneo.integration.infrastructure.sharepoint_subscription_service import (
 from eneo.integration.infrastructure.sharepoint_subscription_worker import (
     fail_stale_sharepoint_sync_jobs,
 )
+from eneo.integration.infrastructure.sharepoint_sync_keys import (
+    sync_lock_key,
+    sync_pending_full_key,
+)
+from eneo.integration.tasks import integration_task
 from eneo.integration.tasks.integration_task import pull_sharepoint_content
 from eneo.jobs.durable_dispatch import DISPATCH_STALE_AFTER, redispatch_stale_jobs
 from eneo.jobs.job_manager import JobManager, job_manager
 from eneo.jobs.job_models import Task
-from eneo.jobs.task_models import SharePointImport
+from eneo.jobs.task_models import SharePointImport, build_dispatch_envelope
+from eneo.worker.arq import WorkerSettings
 from tests.integration.spaces import test_integration_knowledge_writes as writes
 from tests.unittests.integration.infrastructure.content_service.helpers import (
     mock_graph_client,
@@ -217,6 +231,87 @@ async def test_redis_redelivery_keeps_the_original_import_identity(
         await manager.close()
 
 
+@pytest.mark.parametrize("failure", ["lease", "markers"])
+async def test_failed_redis_start_can_be_delivered_again_with_the_same_id(
+    db_container, redis_client, lost_import, monkeypatch, failure
+):
+    """Run ARQ itself. A cached result would block redelivery of this id."""
+    job_id, params = lost_import
+    sid = params.integration_knowledge_id
+    graph = mock_graph_client(MagicMock())
+    monkeypatch.setattr(
+        SharePointContentService, "_graph_client", MagicMock(return_value=graph)
+    )
+    marker = sync_pending_full_key(str(sid))
+    await redis_client.set(marker, "1", ex=300)
+    manager = JobManager()
+    await manager.init()
+    try:
+        job = ArqJob(str(job_id), redis=manager._redis)
+        worker = create_worker(
+            WorkerSettings, redis_pool=manager._redis, handle_signals=False, max_jobs=1
+        )
+
+        async def deliver():
+            await worker.start_jobs([str(job_id).encode()])
+            await worker.tasks[str(job_id)]
+
+        async with db_container() as c:
+            original = (await c.session().get(Jobs, job_id)).updated_at
+        await manager.enqueue(Task.PULL_SHAREPOINT_CONTENT, job_id, params)
+        client = await integration_task._open_redis()
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                integration_task, "_open_redis", AsyncMock(return_value=client)
+            )
+            if failure == "lease":
+                patch.setattr(
+                    client, "set", AsyncMock(side_effect=RedisConnectionError())
+                )
+            else:
+                delete = client.delete
+
+                async def fail_ack(*keys):
+                    if sync_pending_full_key(str(sid)) in keys:
+                        raise RedisConnectionError()
+                    return await delete(*keys)
+
+                patch.setattr(client, "delete", fail_ack)
+            await deliver()
+        async with asyncio.timeout(5):
+            while await redis_client.exists(sync_lock_key(str(sid))):
+                await asyncio.sleep(0.01)
+        assert await job.status() == JobStatus.not_found
+        assert await redis_client.exists(marker)
+        graph.initialize_delta_token.assert_not_awaited()
+        async with db_container() as c:
+            stored = await c.session().get(Jobs, job_id)
+            source = await c.session().get(IntegrationKnowledge, sid)
+            assert stored.status == "queued" and stored.updated_at == original
+            assert stored.dispatch_envelope is not None
+            assert (
+                source.last_sync_attempted_at is None
+                and source.full_sync_retry_count == 0
+            )
+            result = await redispatch_stale_jobs(
+                c.session(),
+                enqueue=manager.enqueue,
+                now=datetime.now(timezone.utc) + DISPATCH_STALE_AFTER,
+            )
+            assert result.enqueued == 1
+        await deliver()
+        async with db_container() as c:
+            stored = await c.session().get(Jobs, job_id)
+            assert stored.status == "complete" and stored.dispatch_envelope is None
+            assert (
+                await c.session().get(IntegrationKnowledge, sid)
+            ).last_sync_status == "success"
+        graph.initialize_delta_token.assert_awaited_once()
+        assert not await redis_client.exists(marker)
+    finally:
+        await manager.close()
+
+
 async def test_repeated_delivery_does_not_extend_the_job_deadline(
     db_container, lost_import
 ):
@@ -246,6 +341,156 @@ async def test_repeated_delivery_does_not_extend_the_job_deadline(
         assert "Full Sync" in source.last_sync_error
         assert source.last_sync_attempted_at is None
         assert source.full_sync_retry_at is None
+
+
+@pytest.mark.parametrize(
+    "writer", ["rename", "rollback", "success", "scheduled", "deleted"]
+)
+async def test_timeout_waits_for_the_source_but_never_restarts_the_job(
+    db_container, lost_import, writer
+):
+    job_id, params = lost_import
+    sid = params.integration_knowledge_id
+    now = datetime.now(timezone.utc)
+    async with db_container() as c:
+        (await c.session().get(Jobs, job_id)).updated_at = now - timedelta(hours=3)
+
+    async with db_container() as other:
+        session = other.session()
+        await other.integration_knowledge_repo().rename(sid, "Renamed")
+        if writer == "deleted":
+            await other.integration_knowledge_repo().remove(sid)
+        elif writer == "success":
+            await other.integration_knowledge_repo().update_sync_state(
+                sid, last_sync_status="success", last_synced_at=now, delta_token="later"
+            )
+        elif writer == "scheduled":
+            await other.integration_knowledge_repo().update_sync_state(
+                sid,
+                last_sync_status="error",
+                last_sync_error="later",
+                full_sync_retry_at=now + timedelta(hours=1),
+            )
+
+        async with asyncio.timeout(5):
+            assert (await fail_stale_sharepoint_sync_jobs({}))["failed_stale_jobs"] == 1
+            assert not await pull_sharepoint_content({"job_id": str(job_id)}, params)
+            async with db_container() as c:
+                job = await c.session().get(Jobs, job_id)
+                assert job.status == "failed" and job.failure_code == "timed_out"
+                assert job.dispatch_envelope is not None
+                assert (
+                    await redispatch_stale_jobs(c.session(), enqueue=AsyncMock())
+                ).claimed == 0
+        if writer == "rollback":
+            await session.rollback()
+
+    assert (await fail_stale_sharepoint_sync_jobs({}))["failed_stale_jobs"] == 0
+    async with db_container() as c:
+        assert (await c.session().get(Jobs, job_id)).dispatch_envelope is None
+        src = await c.session().get(IntegrationKnowledge, sid)
+        if writer == "deleted":
+            assert src is None
+        elif writer == "success":
+            assert src.last_sync_status == "success" and src.delta_token == "later"
+        elif writer == "scheduled":
+            assert (
+                src.last_sync_error == "later"
+                and src.full_sync_retry_at == now + timedelta(hours=1)
+            )
+        else:
+            assert src.name == ("Renamed" if writer == "rename" else "Reports")
+            assert (
+                src.last_sync_status == "error" and "Full Sync" in src.last_sync_error
+            )
+
+
+async def test_large_import_batch_keeps_source_identity_and_user_together(
+    db_container, lost_import
+):
+    """Three SQL parameters per import would exceed the driver limit."""
+    _, params = lost_import
+    async with db_container() as c:
+        imports = [
+            params.model_copy(update={"integration_knowledge_id": uuid4()})
+            for _ in range(11000)
+        ]
+        imports.append(params.model_copy(update={"user_id": uuid4()}))
+        assert not await fail_unstarted_sharepoint_imports(c.session(), imports)
+        source = await c.session().get(
+            IntegrationKnowledge, params.integration_knowledge_id
+        )
+        assert source.last_sync_status == "never"
+        assert not await fail_unstarted_sharepoint_imports(c.session(), [params])
+        await c.session().refresh(source)
+        assert source.last_sync_status == "error"
+
+
+async def test_stale_job_pages_progress_past_a_locked_source_and_leave_recent_jobs(
+    db_container, lost_import, monkeypatch
+):
+    job_id, params = lost_import
+    now = datetime.now(timezone.utc)
+    second = uuid4()
+    async with db_container() as c:
+        session = c.session()
+        (await session.get(Jobs, job_id)).updated_at = now - timedelta(hours=4)
+        src = await session.get(IntegrationKnowledge, params.integration_knowledge_id)
+        session.add(
+            IntegrationKnowledge(
+                id=second,
+                name="Second",
+                space_id=src.space_id,
+                embedding_model_id=src.embedding_model_id,
+                user_integration_id=src.user_integration_id,
+                tenant_id=src.tenant_id,
+                site_id="site-2",
+            )
+        )
+        session.add(
+            Jobs(
+                user_id=params.user_id,
+                task=Task.PULL_SHAREPOINT_CONTENT,
+                status="queued",
+                updated_at=now - timedelta(hours=3),
+                dispatch_envelope=build_dispatch_envelope(
+                    Task.PULL_SHAREPOINT_CONTENT,
+                    params.model_copy(update={"integration_knowledge_id": second}),
+                ).model_dump(mode="json"),
+            )
+        )
+        for age in (121, 119):
+            session.add(
+                Jobs(
+                    user_id=params.user_id,
+                    task=Task.SYNC_SHAREPOINT_DELTA,
+                    status="in progress",
+                    updated_at=now - timedelta(minutes=age),
+                )
+            )
+    monkeypatch.setattr(maintenance, "_REAPER_PAGE_SIZE", 1)
+    monkeypatch.setattr(maintenance, "_REAPER_MAX_PAGES", 1)
+    async with db_container() as writer:
+        await writer.integration_knowledge_repo().rename(
+            params.integration_knowledge_id, "Held"
+        )
+        # Even with a one-page budget, the locked row moves behind the other import.
+        for expected in [1, 1, 1, 0]:
+            assert (await fail_stale_sharepoint_sync_jobs({}))[
+                "failed_stale_jobs"
+            ] == expected
+        async with db_container() as c:
+            assert (
+                await c.session().get(IntegrationKnowledge, second)
+            ).last_sync_status == "error"
+            assert (await c.session().get(Jobs, job_id)).dispatch_envelope is not None
+            deltas = await c.session().scalars(
+                sa.select(Jobs.status).where(Jobs.task == Task.SYNC_SHAREPOINT_DELTA)
+            )
+            assert sorted(deltas) == ["failed", "in progress"]
+    await fail_stale_sharepoint_sync_jobs({})
+    async with db_container() as c:
+        assert (await c.session().get(Jobs, job_id)).dispatch_envelope is None
 
 
 @pytest.mark.parametrize(

@@ -65,14 +65,26 @@ def _lock_not_available(error: DBAPIError) -> bool:
 
 async def fail_unstarted_sharepoint_imports(
     session: "AsyncSession", imports: Sequence["SharePointImport"]
-) -> None:
-    """Finish the matching initial imports in the reaper's transaction.
+) -> set["UUID"]:
+    """Return only untouched sources still waiting on another writer."""
+    # The worker already pages jobs. Keep the three binds per source below
+    # asyncpg's parameter limit even for a larger caller or page size.
+    batch_size = 1000
+    waiting: set[UUID] = set()
+    for start in range(0, len(imports), batch_size):
+        waiting.update(
+            await _fail_import_batch(session, imports[start : start + batch_size])
+        )
+    return waiting
 
-    A scheduled or manual sync may already have taken over. Skip its locked
-    row and never replace a newer outcome or its retry schedule.
+
+async def _fail_import_batch(
+    session: "AsyncSession", imports: Sequence["SharePointImport"]
+) -> set["UUID"]:
+    """A plain read after the conditional update sees the pre-commit version
+    of a locked row without blocking. A newer outcome or deletion needs no
+    more work. A rollback or rename leaves the original import eligible.
     """
-    if not imports:
-        return
     source = IntegrationKnowledgeDBModel
     connection = UserIntegrationDBModel
     pending = (
@@ -106,17 +118,20 @@ async def fail_unstarted_sharepoint_imports(
             source.delta_token.is_(None),
             source.full_sync_retry_at.is_(None),
         )
-        .with_for_update(of=source, skip_locked=True)
     )
-    await session.execute(
+    changed = await session.scalars(
         sa.update(source)
-        .where(source.id.in_(pending))
+        .where(source.id.in_(pending.with_for_update(of=source, skip_locked=True)))
         .values(
             last_sync_status=SYNC_STATUS_ERROR,
             last_sync_error="The first SharePoint import timed out. Choose Full Sync to try again.",
         )
+        .returning(source.id)
         .execution_options(synchronize_session=False)
     )
+    if len(changed.all()) == len(imports):
+        return set()
+    return set(await session.scalars(pending))
 
 
 class IntegrationKnowledgeRepoImpl(
