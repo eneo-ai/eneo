@@ -40,6 +40,7 @@ from eneo.model_providers.domain.outbound_headers import (
     request_headers,
     supports_outbound_headers,
 )
+from eneo.model_providers.infrastructure import litellm_transport
 
 if TYPE_CHECKING:
     from eneo.settings.encryption_service import EncryptionService
@@ -231,6 +232,11 @@ def apply_outbound_headers(
             outbound_headers.reject(name, "adapter_header_collision")
     _warn_once_if_litellm_debug_logging()
     kwargs["extra_headers"] = {**existing, **headers}
+    # LiteLLM's own clients follow redirects, which would carry the headers to
+    # another host.
+    kwargs["client"] = litellm_transport.client_without_redirects(
+        outbound_headers.provider_type
+    )
 
 
 def mask_outbound_headers(params: dict[str, Any]) -> dict[str, Any]:
