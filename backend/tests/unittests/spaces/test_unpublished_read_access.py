@@ -50,6 +50,7 @@ def shared_space(resource):
 
 def assistant_service(actor, space) -> AssistantService:
     service = AssistantService.__new__(AssistantService)
+    service.user = actor.user
     service.actor_manager = MagicMock()
     service.actor_manager.get_space_actor_from_space.return_value = actor
     service.space_repo = AsyncMock()
