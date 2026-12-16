@@ -58422,6 +58422,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Another administrator changed the SharePoint configuration. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -58844,6 +58851,13 @@ export interface operations {
       };
       /** @description Admin permissions required */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The SharePoint configuration changed during sign-in. */
+      409: {
         headers: {
           [name: string]: unknown;
         };
