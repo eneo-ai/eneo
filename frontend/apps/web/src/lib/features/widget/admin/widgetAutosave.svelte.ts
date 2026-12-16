@@ -43,8 +43,9 @@ export class Autosave<Resource extends object, Update extends object> {
   #baseline: Resource;
   #replacement = 0;
   #delay: number;
-  #pending: Update = {} as Update;
-  #refused: Update = {} as Update;
+  // unsaved can short-circuit on either group, even when status stays unchanged.
+  #pending = $state.raw<Update>({} as Update);
+  #refused = $state.raw<Update>({} as Update);
   #timer: ReturnType<typeof setTimeout> | null = null;
   #inflight: Promise<void> | null = null;
   #dirtyWhileSaving = false;

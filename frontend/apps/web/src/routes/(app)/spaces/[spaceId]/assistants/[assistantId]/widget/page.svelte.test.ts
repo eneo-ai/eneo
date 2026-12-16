@@ -126,6 +126,25 @@ describe("assistant widget page", () => {
     await expect.element(name).toHaveValue("My draft name");
   });
 
+  test("a conflict with an archive removes the selected editor and offers a way back", async () => {
+    const update = vi.fn().mockRejectedValue(
+      new EneoError("conflict", "RESPONSE", 409, 0, {
+        detail: { code: "widget_revision_conflict" }
+      })
+    );
+    const get = vi.fn(async () => ({ ...widget, status: "archived" as const, revision: 3 }));
+    render(WidgetPage, {
+      data: { ...routeData("a1", widget, { update, get }), selectedWidgetId: widget.id }
+    });
+    await userEvent.fill(page.getByLabelText("name", { exact: true }), "Changed");
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_reload_discard" }));
+    await expect.element(page.getByText("widget_admin_archived_note")).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "widget_admin_title" }))
+      .toHaveAttribute("href", "/spaces/s1/assistants/a1/widget");
+    expect(page.getByLabelText("name", { exact: true }).query()).toBeNull();
+  });
+
   test("discarding a conflict clears a held numeric error", async () => {
     const update = vi.fn().mockRejectedValue(
       new EneoError("conflict", "RESPONSE", 409, 0, {
@@ -148,26 +167,29 @@ describe("assistant widget page", () => {
     expect(budget.element().getAttribute("aria-invalid")).not.toBe("true");
   });
 
-  test("navigation to another assistant sends edits and archive to its widget", async () => {
-    const next = { ...widget, id: "22222222-2222-4222-8222-222222222222", name: "Second widget" };
-    const update = vi.fn(async ({ update }: Parameters<Eneo["widgets"]["update"]>[0]) => ({
-      ...next,
-      ...update,
-      revision: 3
-    }));
-    const archive = vi.fn(async () => ({ ...next, status: "archived" as const }));
-    const widgets = { update, archive };
-    const screen = render(WidgetPage, { data: routeData("a1", widget, widgets) });
+  test.each(["a1", "a2"])(
+    "navigation to another widget of %s sends edits and archive to that widget",
+    async (assistantId) => {
+      const next = { ...widget, id: "22222222-2222-4222-8222-222222222222", name: "Second widget" };
+      const update = vi.fn(async ({ update }: Parameters<Eneo["widgets"]["update"]>[0]) => ({
+        ...next,
+        ...update,
+        revision: 3
+      }));
+      const archive = vi.fn(async () => ({ ...next, status: "archived" as const }));
+      const widgets = { update, archive };
+      const screen = render(WidgetPage, { data: routeData("a1", widget, widgets) });
 
-    await screen.rerender({ data: routeData("a2", next, widgets) });
-    const name = page.getByLabelText("name", { exact: true });
-    await expect.element(name).toHaveValue("Second widget");
-    await userEvent.fill(name, "Changed second widget");
-    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-    expect(update.mock.calls[0][0].widget.id).toBe(next.id);
-    await confirmArchive();
-    await vi.waitFor(() => expect(archive).toHaveBeenCalledWith({ id: next.id }));
-  });
+      await screen.rerender({ data: routeData(assistantId, next, widgets) });
+      const name = page.getByLabelText("name", { exact: true });
+      await expect.element(name).toHaveValue("Second widget");
+      await userEvent.fill(name, "Changed second widget");
+      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      expect(update.mock.calls[0][0].widget.id).toBe(next.id);
+      await confirmArchive();
+      await vi.waitFor(() => expect(archive).toHaveBeenCalledWith({ id: next.id }));
+    }
+  );
 
   test.each(["success", "error"] as const)(
     "a late create %s cannot replace another assistant's widget or show an error",
@@ -191,6 +213,22 @@ describe("assistant widget page", () => {
       expect(toastError).not.toHaveBeenCalled();
     }
   );
+
+  test("an outstanding creation cannot replace a missing direct link on the same assistant", async () => {
+    const request = deferred<Widget>();
+    const create = vi.fn(() => request.promise);
+    const initial = routeData("a1", null, { create });
+    const screen = render(WidgetPage, { data: initial });
+    click(page.getByRole("button", { name: "widget_admin_create", exact: true }));
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await screen.rerender({ data: { ...initial, selectedWidgetId: "missing" } });
+    request.resolve(widget);
+    await request.promise;
+    await expect
+      .element(page.getByRole("link", { name: "widget_admin_widget_missing" }))
+      .toBeVisible();
+    expect(page.getByLabelText("name", { exact: true }).query()).toBeNull();
+  });
 
   test("returning to an assistant starts a fresh create state and ignores its old request", async () => {
     const oldRequest = deferred<Widget>();

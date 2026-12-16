@@ -77,7 +77,11 @@ async function createWidget(page: Page, activate: boolean): Promise<Widget> {
       subtitle: "Du chattar med en AI-assistent. Svaren kan innehålla fel."
     }
   });
-  return activate ? apiPostJson<Widget>(page, `/widgets/${draft.id}/activate/`, {}) : configured;
+  if (!activate) return configured;
+  return apiPostJson<Widget>(page, `/widgets/${configured.id}/activate/`, {
+    revision: configured.revision,
+    access_fingerprint: configured.access_review?.fingerprint
+  });
 }
 
 test.beforeAll(async ({ baseURL }) => {

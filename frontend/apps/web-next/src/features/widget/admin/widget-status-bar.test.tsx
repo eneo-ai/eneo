@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { accessReview } from "./org/fixtures";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ function widget(overrides: Partial<Widget> = {}): Widget {
     activated_at: null,
     allowed_origins: ["https://www.kommun.se"],
     activation_blockers: [],
+    access_review: accessReview(),
     external_tools: [],
     ...overrides
   } as unknown as Widget;
@@ -80,11 +82,11 @@ function press(button: HTMLElement) {
 describe("WidgetStatusBar activation notice", () => {
   it.each(["draft", "paused"] as const)("describes %s activation to an admin", (status) => {
     renderBar(widget({ status }));
-    const note = screen.getByText(/Widgeten följer assistentens verktygsval/);
+    const note = screen.getByText(/Kontrollera vilka källor/);
     const action = screen.getByRole("button", {
       name: status === "draft" ? "Aktivera" : "Återuppta"
     });
-    expect(note.textContent).toMatch(/utan ny aktivering/);
+    expect(note.textContent).toMatch(/anonyma besökare/);
     expect(note.id).toBeTruthy();
     expect(action.getAttribute("aria-describedby")?.split(" ")).toContain(note.id);
   });
@@ -95,7 +97,7 @@ describe("WidgetStatusBar activation notice", () => {
     ["paused", false]
   ] as const)("omits the activation notice for %s with admin=%s", (status, isAdmin) => {
     renderBar(widget({ status }), { isAdmin });
-    expect(screen.queryByText(/Widgeten följer assistentens verktygsval/)).toBeNull();
+    expect(screen.queryByText(/Kontrollera vilka källor/)).toBeNull();
   });
 });
 
@@ -126,6 +128,8 @@ describe("WidgetStatusBar focus", () => {
       onPause.mockImplementation(done);
 
       press(screen.getByRole("button", { name: button }));
+      if (button === "Aktivera")
+        press(await screen.findByRole("button", { name: "Godkänn och aktivera" }));
       await screen.findByRole("button", { name: next });
       await waitFor(() =>
         expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Status" }))

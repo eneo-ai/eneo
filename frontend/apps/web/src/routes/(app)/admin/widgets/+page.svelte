@@ -470,6 +470,38 @@
                     onCheckedChange={(checked) => patch({ allow_external_tools: checked })}
                   />
                 </Field.Field>
+                <Field.Field orientation="horizontal" class="md:col-span-3">
+                  <Field.Content>
+                    <Field.Label for="policy-allow-web-search"
+                      >{m.widget_admin_policy_allow_web_search()}</Field.Label
+                    >
+                    <Field.Description id="policy-allow-web-search-help"
+                      >{m.widget_admin_policy_allow_web_search_description()}</Field.Description
+                    >
+                  </Field.Content>
+                  <Switch
+                    id="policy-allow-web-search"
+                    aria-describedby="policy-allow-web-search-help"
+                    checked={policy.allow_web_search ?? true}
+                    onCheckedChange={(checked) => patch({ allow_web_search: checked })}
+                  />
+                </Field.Field>
+                <Field.Field orientation="horizontal" class="md:col-span-3">
+                  <Field.Content>
+                    <Field.Label for="policy-require-access-approval"
+                      >{m.widget_admin_policy_require_access_approval()}</Field.Label
+                    >
+                    <Field.Description id="policy-require-access-approval-help"
+                      >{m.widget_admin_policy_require_access_approval_description()}</Field.Description
+                    >
+                  </Field.Content>
+                  <Switch
+                    id="policy-require-access-approval"
+                    aria-describedby="policy-require-access-approval-help"
+                    checked={policy.require_access_approval ?? false}
+                    onCheckedChange={(checked) => patch({ require_access_approval: checked })}
+                  />
+                </Field.Field>
               </Field.Group>
             </Card.Content>
           </Card.Root>

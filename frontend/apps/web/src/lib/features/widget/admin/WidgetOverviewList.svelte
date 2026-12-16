@@ -6,6 +6,8 @@
 -->
 <script lang="ts">
   import type { Eneo, WidgetOverview, WidgetOverviewItem } from "@eneo/eneo-js";
+  import WidgetAccessReview from "./WidgetAccessReview.svelte";
+  import WidgetActivation from "./WidgetActivation.svelte";
   import { invalidateAll } from "$app/navigation";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import Pause from "@lucide/svelte/icons/pause";
@@ -29,23 +31,18 @@
 
   let { overview, eneo }: Props = $props();
 
-  // Pausing a live widget is the kill switch, so it asks first; resuming and
-  // activating are safe to do straight away. The list is reloaded afterwards.
+  let review = $state.raw<WidgetOverviewItem | null>(null);
   let toPause = $state<WidgetOverviewItem | null>(null);
   let busyId = $state<string | null>(null);
 
-  async function run(item: WidgetOverviewItem, action: "pause" | "activate") {
+  async function pause(item: WidgetOverviewItem) {
     busyId = item.id;
     try {
-      if (action === "pause") await eneo.widgets.pause({ id: item.id });
-      else await eneo.widgets.activate({ id: item.id });
+      await eneo.widgets.pause({ id: item.id });
       toPause = null;
       await invalidateAll();
     } catch (error) {
-      toastWidgetError(
-        error,
-        action === "pause" ? m.widget_admin_could_not_pause() : m.widget_admin_could_not_activate()
-      );
+      toastWidgetError(error, m.widget_admin_could_not_pause());
     } finally {
       busyId = null;
     }
@@ -75,7 +72,9 @@
   }
 
   function widgetHref(item: WidgetOverviewItem) {
-    return localizeHref(`/spaces/${item.space_id}/assistants/${item.target_id}/widget`);
+    return localizeHref(
+      `/spaces/${item.space_id}/assistants/${item.target_id}/widget?widget=${item.id}`
+    );
   }
 
   function externalTools(item: WidgetOverviewItem): string[] {
@@ -167,6 +166,12 @@
                   })}
                 </p>
               {/if}
+              <details>
+                <summary class="cursor-pointer text-sm font-medium"
+                  >{m.widget_admin_review_access()}</summary
+                >
+                <div class="mt-2"><WidgetAccessReview widget={item} /></div>
+              </details>
               <dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
                 <div>
                   <dt class="text-secondary text-xs">{m.widget_admin_overview_questions_7d()}</dt>
@@ -236,11 +241,18 @@
                   <div
                     class={[
                       "h-full rounded-full",
-                      budgetPercent(item) >= 90 ? "bg-negative-default" : "bg-accent-default"
+                      !item.budget_allows_question || budgetPercent(item) >= 90
+                        ? "bg-negative-default"
+                        : "bg-accent-default"
                     ]}
                     style:width="{budgetPercent(item)}%"
                   ></div>
                 </div>
+                {#if item.status === "active" && !item.budget_allows_question}<p
+                    class="text-warning-stronger text-sm"
+                  >
+                    {m.widget_admin_overview_budget_stopped()}
+                  </p>{/if}
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -274,7 +286,7 @@
                         aria-describedby={reason
                           ? `widget-overview-blocked-${item.id}`
                           : "widget-overview-specialists"}
-                        onclick={() => run(item, "activate")}
+                        onclick={() => (review = item)}
                       >
                         <Play aria-hidden="true" data-icon="inline-start" />
                         {item.status === "paused"
@@ -301,6 +313,31 @@
   {/if}
 </div>
 
+{#if review}
+  {@const selected = review}
+  <WidgetActivation
+    widget={selected}
+    close={() => {
+      review = null;
+    }}
+    latest={async () => {
+      // The tenant administrator may not be a member of this space.
+      const current = await eneo.widgets.overview();
+      return current.items.find((item) => item.id === selected.id) ?? null;
+    }}
+    reload={invalidateAll}
+    confirm={async () => {
+      if (!selected.access_review) return;
+      await eneo.widgets.activate({
+        id: selected.id,
+        revision: selected.revision,
+        access_fingerprint: selected.access_review.fingerprint
+      });
+      await invalidateAll();
+    }}
+  />
+{/if}
+
 <AlertDialog.Root open={toPause !== null} onOpenChange={(open) => !open && (toPause = null)}>
   <AlertDialog.Content>
     <AlertDialog.Header>
@@ -317,7 +354,7 @@
         disabled={busyId !== null}
         onclick={(event) => {
           event.preventDefault();
-          if (toPause) void run(toPause, "pause");
+          if (toPause) void pause(toPause);
         }}>{m.widget_admin_pause()}</AlertDialog.Action
       >
     </AlertDialog.Footer>

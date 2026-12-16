@@ -97,6 +97,20 @@ function renderPage(
 }
 
 describe("widget policy page", () => {
+  test.each([
+    ["allow_web_search", false],
+    ["require_access_approval", true]
+  ] as const)("saves %s independently", async (key, value) => {
+    const update = vi.fn(async (patch: Partial<WidgetPolicy>) => ({ ...policy, ...patch }));
+    renderPage(update);
+    const toggle = page.getByRole("switch", { name: "widget_admin_policy_" + key });
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith({ [key]: value }), {
+      timeout: 3000
+    });
+  });
+
   test("keeps an edit made during a slow save and saves it afterwards", async () => {
     let resolveFirst!: (value: WidgetPolicy) => void;
     const update = vi

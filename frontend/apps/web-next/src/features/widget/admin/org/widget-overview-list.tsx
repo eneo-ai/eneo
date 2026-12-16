@@ -5,6 +5,8 @@ import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Pause, Play } from "lucide-react";
+import { WidgetAccessReview } from "../widget-access-review";
+import { WidgetActivation } from "../widget-activation";
 import { AlertDialog } from "@/components/astryx/alert-dialog";
 import Link from "@/lib/link";
 import { browserApi } from "@/lib/api/browser";
@@ -14,7 +16,12 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { blockerLabel } from "../blockers";
 import { toastWidgetError } from "../errors";
 import { spaceWidgetsQueryOptions, widgetApi } from "../queries";
-import { WIDGET_OVERVIEW_KEY, type WidgetOverview, type WidgetOverviewItem } from "./queries";
+import {
+  widgetOverviewQueryOptions,
+  WIDGET_OVERVIEW_KEY,
+  type WidgetOverview,
+  type WidgetOverviewItem
+} from "./queries";
 
 /**
  * The organisation's widgets at a glance, one card each: where it lives,
@@ -32,27 +39,27 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
   const number = new Intl.NumberFormat(intlLocale);
   const day = new Intl.DateTimeFormat(intlLocale, { day: "numeric", month: "short" });
 
-  // Pausing a live widget is the kill switch, so it asks first; resuming and
-  // activating are safe to do straight away. The list is reloaded afterwards.
+  // Keep the reviewed item stable even when the overview refreshes.
+  const [review, setReview] = useState<WidgetOverviewItem | null>(null);
   const [toPause, setToPause] = useState<WidgetOverviewItem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [onlyActive, setOnlyActive] = useState(false);
 
-  async function run(item: WidgetOverviewItem, action: "pause" | "activate") {
+  async function refresh(item: WidgetOverviewItem) {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: WIDGET_OVERVIEW_KEY }),
+      queryClient.invalidateQueries({
+        queryKey: spaceWidgetsQueryOptions(browserApi, item.space_id).queryKey
+      })
+    ]);
+  }
+  async function pause(item: WidgetOverviewItem) {
     if (busyId) return;
     setBusyId(item.id);
     try {
-      if (action === "pause") await widgetApi.pause(item.id);
-      else await widgetApi.activate(item.id);
+      await widgetApi.pause(item.id);
       setToPause(null);
-      // The editor reads the space's widgets from a cache of its own; the
-      // lifecycle change bumped the revision a stale copy would send back.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: WIDGET_OVERVIEW_KEY }),
-        queryClient.invalidateQueries({
-          queryKey: spaceWidgetsQueryOptions(browserApi, item.space_id).queryKey
-        })
-      ]);
+      await refresh(item);
     } catch (error) {
       toastWidgetError(error, t);
     } finally {
@@ -73,7 +80,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
           ? t("widget_admin_status_archived")
           : t("widget_admin_status_draft");
   const widgetHref = (item: WidgetOverviewItem) =>
-    `/spaces/${item.space_id}/assistants/${item.target_id}/widget`;
+    `/spaces/${item.space_id}/assistants/${item.target_id}/widget?widget=${item.id}`;
   const externalTools = (item: WidgetOverviewItem) => item.external_tools ?? [];
   const blockedReason = (item: WidgetOverviewItem) => {
     const reasons = (item.activation_blockers ?? []).map((code) => blockerLabel(code, t));
@@ -166,6 +173,12 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                   </p>
                 )}
 
+                <details>
+                  <summary className="cursor-pointer py-1 text-sm font-medium">
+                    {t("widget_admin_review_access")}
+                  </summary>
+                  <WidgetAccessReview widget={item} />
+                </details>
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
                   <div>
                     <dt className="text-ax-text-secondary text-xs">
@@ -218,7 +231,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                   label={t("widget_admin_overview_budget_today")}
                   value={percent}
                   max={100}
-                  variant={percent >= 90 ? "error" : "accent"}
+                  variant={!item.budget_allows_question || percent >= 90 ? "error" : "accent"}
                   hasValueLabel
                   formatValueLabel={() =>
                     item.status === "active"
@@ -231,7 +244,11 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                         })
                   }
                 />
-
+                {item.status === "active" && !item.budget_allows_question && (
+                  <p className="text-ax-text text-sm font-medium">
+                    {t("widget_admin_overview_budget_stopped")}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-ax-text-secondary text-xs">
                     {t("widget_admin_overview_last_activity")}:{" "}
@@ -267,7 +284,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                             tooltip={reason || undefined}
                             isLoading={busyId === item.id}
                             isInterruptible
-                            clickAction={() => run(item, "activate")}
+                            onClick={() => setReview(item)}
                           />
                           {reason && (
                             <p className="text-ax-orange text-xs">
@@ -285,6 +302,26 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
         })}
       </ul>
 
+      {review && (
+        <WidgetActivation
+          widget={review}
+          close={() => setReview(null)}
+          latest={async () => {
+            // A tenant administrator may have no access to the editor's space.
+            const current = await queryClient.query({
+              ...widgetOverviewQueryOptions(browserApi),
+              staleTime: 0
+            });
+            return current.items.find((item) => item.id === review.id) ?? null;
+          }}
+          reload={() => refresh(review)}
+          confirm={async () => {
+            if (!review.access_review) return;
+            await widgetApi.activate(review.id, review.revision, review.access_review.fingerprint);
+            await refresh(review);
+          }}
+        />
+      )}
       <AlertDialog
         isOpen={toPause !== null}
         onOpenChange={(open) => {
@@ -297,7 +334,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
         actionVariant="destructive"
         isActionLoading={busyId !== null}
         onAction={() => {
-          if (toPause) void run(toPause, "pause");
+          if (toPause) void pause(toPause);
         }}
       />
     </div>

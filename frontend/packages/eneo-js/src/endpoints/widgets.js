@@ -76,13 +76,14 @@ export function initWidgets(client) {
 
     /**
      * Tenant admins only; fails with the blockers when configuration is incomplete.
-     * @param {{id: string}} widget
+     * @param {{id: string, revision: number, access_fingerprint: string}} widget
      * @returns {Promise<Widget>}
      * @throws {EneoError}
      */
-    activate: async ({ id }) => {
+    activate: async ({ id, revision, access_fingerprint }) => {
       const res = await client.fetch("/api/v1/widgets/{id}/activate/", {
         method: "post",
+        requestBody: { "application/json": { revision, access_fingerprint } },
         params: { path: { id } }
       });
       return res;

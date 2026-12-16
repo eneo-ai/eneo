@@ -25,6 +25,8 @@ it("labels each row with the calendar day the API sent", async () => {
         {
           day: "2026-11-04",
           questions: 3,
+          preview_questions: 1,
+          preview_tokens: 100,
           input_tokens: 120,
           output_tokens: 40,
           blocked_budget: 0,
@@ -34,6 +36,9 @@ it("labels each row with the calendar day the API sent", async () => {
         }
       ],
       budget_used_today: 0,
+      reserved_today: 0,
+      budget_allows_question: true,
+      next_reservation: 8000,
       daily_token_budget: 500000
     },
     response: new Response("{}")

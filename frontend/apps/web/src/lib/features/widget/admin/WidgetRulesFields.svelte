@@ -25,6 +25,11 @@
   let { autosave, policy, isAdmin = true }: Props = $props();
 
   const widget = $derived(autosave.widget);
+  const singleTurn = $derived(
+    widget.privacy.retention_days === 0 ||
+      policy?.max_retention_days === 0 ||
+      widget.access_review?.retention_days === 0
+  );
   // Allowed websites, privacy and bot protection are what a tenant admin
   // reviewed at activation. The API refuses an editor's change to them on an
   // active widget; the fields say so instead of failing a save.
@@ -37,17 +42,22 @@
     autosave.patch({ limits: { ...widget.limits, ...change } });
   }
   function privacy(change: Partial<Widget["privacy"]>) {
+    if (change.retention_days === 0) {
+      delete rangeErrors.turns;
+      delete pendingNumbers.turns;
+    }
     autosave.patch({ privacy: { ...widget.privacy, ...change } });
   }
   // Numbers are committed when the field is left, never per keystroke: a
   // half-typed budget must not reach the API as "2". Out-of-range values
   // stay in the field with an error instead of a failed save.
   let rangeErrors = $state<Record<string, string>>({});
-  // A number typed but not yet committed (blur) is an edit too.
-  let pendingNumbers = $state<Record<string, boolean>>({});
+  // Keep typed values through a server response to a previous edit, including an empty field.
+  let pendingNumbers = $state<Record<string, string>>({});
   const typedNumber = (key: string, saved: number | null | undefined) => (event: Event) => {
     const raw = (event.currentTarget as HTMLInputElement).value;
-    pendingNumbers = { ...pendingNumbers, [key]: raw !== String(saved ?? "") };
+    if (raw === String(saved ?? "")) delete pendingNumbers[key];
+    else pendingNumbers[key] = raw;
   };
   function commitNumber(
     event: Event,
@@ -59,8 +69,6 @@
     // valueAsNumber is NaN for an empty field. Number("") is 0, which would
     // silently switch retention to "do not persist" when the policy permits 0.
     const value = (event.currentTarget as HTMLInputElement).valueAsNumber;
-    const { [key]: _typed, ...pending } = pendingNumbers;
-    pendingNumbers = pending;
     if (!Number.isInteger(value) || value < min || value > max) {
       rangeErrors = {
         ...rangeErrors,
@@ -71,6 +79,7 @@
       };
       return;
     }
+    delete pendingNumbers[key];
     const { [key]: _cleared, ...rest } = rangeErrors;
     rangeErrors = rest;
     apply(value);
@@ -157,7 +166,7 @@
   $effect(() => {
     autosave.markDraft(
       "rule-numbers",
-      Object.keys(rangeErrors).length > 0 || Object.values(pendingNumbers).some(Boolean)
+      Object.keys(rangeErrors).length > 0 || Object.keys(pendingNumbers).length > 0
     );
     return () => autosave.markDraft("rule-numbers", false);
   });
@@ -184,10 +193,21 @@
     altcha: m.widget_admin_bot_protection_altcha(),
     none: m.widget_admin_bot_protection_none()
   });
+  const review = $derived(widget.access_review);
   const noneAllowed = $derived(policy ? policy.allow_bot_protection_none : true);
 </script>
 
 <div class="grid gap-6">
+  {#if !autosave.unsaved && review && (review.retention_days !== widget.privacy.retention_days || review.daily_token_budget !== widget.limits.daily_token_budget || review.bot_protection !== widget.bot_protection)}
+    <p class="bg-secondary rounded-lg px-3 py-2 text-sm">
+      {m.widget_admin_effective_values({
+        days: String(review.retention_days),
+        budget: review.daily_token_budget.toLocaleString(intlLocale()),
+        protection:
+          review.bot_protection === "altcha" ? "ALTCHA" : m.widget_admin_bot_protection_none()
+      })}
+    </p>
+  {/if}
   {#if governedLocked}
     <p
       id="widget-rules-governed"
@@ -245,7 +265,7 @@
             min={1000}
             step={1000}
             max={budgetMax}
-            value={widget.limits.daily_token_budget}
+            value={pendingNumbers["budget"] ?? widget.limits.daily_token_budget}
             oninput={typedNumber("budget", widget.limits.daily_token_budget)}
             aria-invalid={!!budgetProblem}
             aria-describedby={describedBy("budget", "widget-budget-help", budgetProblem)}
@@ -265,6 +285,31 @@
               : m.widget_admin_daily_budget_description()}
           </Field.Description>
         </Field.Field>
+        <Field.Field data-invalid={rangeErrors["visitor-rate"] ? true : undefined}>
+          <Field.Label for="widget-visitor-rate"
+            >{m.widget_admin_messages_per_visitor()}</Field.Label
+          >
+          <Input
+            id="widget-visitor-rate"
+            type="number"
+            min={1}
+            max={100}
+            value={pendingNumbers["visitor-rate"] ?? widget.limits.messages_per_visitor_10min}
+            oninput={typedNumber("visitor-rate", widget.limits.messages_per_visitor_10min)}
+            aria-invalid={!!rangeErrors["visitor-rate"]}
+            aria-describedby={describedBy("visitor-rate", "widget-visitor-rate-help")}
+            onchange={(event) =>
+              commitNumber(event, "visitor-rate", 1, 100, (value) =>
+                limits({ messages_per_visitor_10min: value })
+              )}
+          />
+          {#if rangeErrors["visitor-rate"]}
+            <Field.Error id="widget-visitor-rate-error">{rangeErrors["visitor-rate"]}</Field.Error>
+          {/if}
+          <Field.Description id="widget-visitor-rate-help"
+            >{m.widget_admin_messages_per_visitor_description()}</Field.Description
+          >
+        </Field.Field>
         <Field.Field data-invalid={rangeErrors["ip-rate"] ? true : undefined}>
           <Field.Label for="widget-ip-rate">{m.widget_admin_messages_per_ip()}</Field.Label>
           <Input
@@ -272,7 +317,7 @@
             type="number"
             min={1}
             max={1000}
-            value={widget.limits.messages_per_ip_hour}
+            value={pendingNumbers["ip-rate"] ?? widget.limits.messages_per_ip_hour}
             oninput={typedNumber("ip-rate", widget.limits.messages_per_ip_hour)}
             aria-invalid={!!rangeErrors["ip-rate"]}
             aria-describedby={describedBy("ip-rate", "widget-ip-rate-help")}
@@ -298,7 +343,7 @@
             min={100}
             max={8000}
             step={100}
-            value={widget.limits.max_question_chars}
+            value={pendingNumbers["question-chars"] ?? widget.limits.max_question_chars}
             oninput={typedNumber("question-chars", widget.limits.max_question_chars)}
             aria-invalid={!!rangeErrors["question-chars"]}
             aria-describedby={describedBy("question-chars", "widget-question-chars-help")}
@@ -318,23 +363,30 @@
         </Field.Field>
         <Field.Field data-invalid={rangeErrors.turns ? true : undefined}>
           <Field.Label for="widget-turns">{m.widget_admin_max_turns()}</Field.Label>
-          <Input
-            id="widget-turns"
-            type="number"
-            min={1}
-            max={100}
-            value={widget.limits.max_session_turns}
-            oninput={typedNumber("turns", widget.limits.max_session_turns)}
-            aria-invalid={!!rangeErrors.turns}
-            aria-describedby={describedBy("turns", "widget-turns-help")}
-            onchange={(event) =>
-              commitNumber(event, "turns", 1, 100, (value) => limits({ max_session_turns: value }))}
-          />
+          {#key singleTurn}
+            <Input
+              id="widget-turns"
+              disabled={singleTurn}
+              type="number"
+              min={1}
+              max={100}
+              value={pendingNumbers["turns"] ?? widget.limits.max_session_turns}
+              oninput={typedNumber("turns", widget.limits.max_session_turns)}
+              aria-invalid={!!rangeErrors.turns}
+              aria-describedby={describedBy("turns", "widget-turns-help")}
+              onchange={(event) =>
+                commitNumber(event, "turns", 1, 100, (value) =>
+                  limits({ max_session_turns: value })
+                )}
+            />
+          {/key}
           {#if rangeErrors.turns}
             <Field.Error id="widget-turns-error">{rangeErrors.turns}</Field.Error>
           {/if}
           <Field.Description id="widget-turns-help"
-            >{m.widget_admin_max_turns_description()}</Field.Description
+            >{singleTurn
+              ? m.widget_admin_single_turn_help()
+              : m.widget_admin_max_turns_description()}</Field.Description
           >
         </Field.Field>
       </Field.Group>
@@ -357,7 +409,7 @@
             disabled={governedLocked}
             min={policy?.min_retention_days ?? 0}
             max={policy?.max_retention_days ?? 3650}
-            value={widget.privacy.retention_days}
+            value={pendingNumbers["retention"] ?? widget.privacy.retention_days}
             oninput={typedNumber("retention", widget.privacy.retention_days)}
             aria-invalid={!!retentionProblem}
             aria-describedby={governed(
@@ -390,13 +442,15 @@
               >{m.widget_admin_store_feedback_text()}</Field.Label
             >
             <Field.Description id="widget-feedback-text-help"
-              >{m.widget_admin_store_feedback_text_description()}</Field.Description
+              >{singleTurn
+                ? m.widget_admin_single_turn_help()
+                : m.widget_admin_store_feedback_text_description()}</Field.Description
             >
           </Field.Content>
           <Switch
             id="widget-feedback-text"
             aria-describedby={governed("widget-feedback-text-help")}
-            disabled={governedLocked}
+            disabled={governedLocked || singleTurn}
             checked={widget.privacy.store_feedback_text ?? false}
             onCheckedChange={(checked) => privacy({ store_feedback_text: checked })}
           />

@@ -9,7 +9,9 @@ import { useFocusRescue } from "@/lib/focus-rescue";
 import { toastApiError } from "@/lib/api/toast";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
 import { blockerLabel } from "./blockers";
-import { toastWidgetError, widgetErrorMessage } from "./errors";
+import { widgetApi } from "./queries";
+import { WidgetActivation } from "./widget-activation";
+import { widgetErrorMessage } from "./errors";
 
 /**
  * Lifecycle of one widget: status, save state, why it cannot be activated
@@ -29,7 +31,7 @@ export function WidgetStatusBar({
   autosave: WidgetAutosave;
   state: AutosaveSnapshot<Widget>;
   isAdmin: boolean;
-  onActivate: () => Promise<void>;
+  onActivate: (reviewed: Widget) => Promise<void>;
   onPause: () => Promise<void>;
   onArchive: () => Promise<void>;
   onReload: () => Promise<void>;
@@ -39,26 +41,19 @@ export function WidgetStatusBar({
   const widget = state.widget;
   const blockers = widget.activation_blockers ?? [];
   const refusals = [...new Set(Object.values(state.refusals))];
-  const canActivate = isAdmin && blockers.length === 0 && !state.hasPending;
+  const canActivate = isAdmin && !state.unsaved && blockers.length === 0;
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
-  const [busy, setBusy] = useState<"activate" | "pause" | null>(null);
+  const [busy, setBusy] = useState<"pause" | null>(null);
+  const [review, setReview] = useState<Widget | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const rescueFocus = useFocusRescue();
 
   async function activate() {
-    if (busy) return;
-    setBusy("activate");
-    try {
-      await autosave.flush();
-      if (autosave.hasPending) return;
-      await onActivate();
-      rescueFocus(heading.current);
-    } catch (error) {
-      toastWidgetError(error, t);
-    } finally {
-      setBusy(null);
-    }
+    await autosave.flush();
+    if (!review || autosave.unsaved || autosave.widget.activation_blockers?.length) return;
+    await onActivate(review);
+    rescueFocus(heading.current);
   }
 
   async function pause() {
@@ -116,7 +111,7 @@ export function WidgetStatusBar({
       : null;
   // The tooltip never opens on touch, so the reason is also written out below.
   const adminOnlyNote =
-    isAdmin || blockers.length > 0
+    state.unsaved || isAdmin || blockers.length > 0
       ? null
       : widget.status === "draft"
         ? t("widget_admin_ready_for_admin")
@@ -203,11 +198,19 @@ export function WidgetStatusBar({
               variant="primary"
               label={activateLabel}
               isDisabled={!canActivate}
-              isLoading={busy === "activate"}
-              isInterruptible
               tooltip={activateTooltip ?? undefined}
-              aria-describedby={externalToolsNote ? externalToolsNoteId : undefined}
-              onClick={() => void activate()}
+              aria-describedby={
+                blockers.length
+                  ? "widget-status-blockers"
+                  : state.unsaved
+                    ? "widget-status-edits"
+                    : adminOnlyNote
+                      ? "widget-status-admin-only"
+                      : externalToolsNote
+                        ? externalToolsNoteId
+                        : undefined
+              }
+              onClick={() => setReview(widget)}
             />
           ) : null}
           {isAdmin && widget.status !== "archived" && (
@@ -246,6 +249,10 @@ export function WidgetStatusBar({
             ))}
           </ul>
         </div>
+      ) : state.unsaved && (widget.status === "draft" || widget.status === "paused") ? (
+        <p id="widget-status-edits" className="text-ax-text-secondary text-sm">
+          {t("widget_admin_finish_edits")}
+        </p>
       ) : adminOnlyNote ? (
         <p id="widget-status-admin-only" className="text-ax-text-secondary text-sm">
           {adminOnlyNote}
@@ -256,6 +263,15 @@ export function WidgetStatusBar({
         </p>
       ) : null}
 
+      {review && (
+        <WidgetActivation
+          widget={review}
+          latest={() => widgetApi.get(review.id)}
+          confirm={activate}
+          close={() => setReview(null)}
+          reload={onReload}
+        />
+      )}
       <AlertDialog
         isOpen={archiveOpen}
         onOpenChange={(open) => {

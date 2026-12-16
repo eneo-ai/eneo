@@ -1,6 +1,7 @@
-import { page } from "vitest/browser";
+import { accessReview } from "./widgetReviewFixture";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import type { WidgetOverview, WidgetOverviewItem } from "@eneo/eneo-js";
+import { EneoError, type WidgetOverview, type WidgetOverviewItem } from "@eneo/eneo-js";
 import { describe, expect, test, vi } from "vitest";
 import "../../../../app.css";
 
@@ -24,6 +25,7 @@ import WidgetOverviewList from "./WidgetOverviewList.svelte";
 function item(overrides: Partial<WidgetOverviewItem>): WidgetOverviewItem {
   return {
     id: "w1",
+    revision: 1,
     name: "Kontaktchatt",
     status: "active",
     space_id: "s1",
@@ -32,8 +34,10 @@ function item(overrides: Partial<WidgetOverviewItem>): WidgetOverviewItem {
     assistant_name: "Kontakt",
     allowed_origins: ["https://www.kommun.se"],
     activation_blockers: [],
+    access_review: accessReview(),
     daily_token_budget: 1000,
     budget_used_today: 0,
+    budget_allows_question: true,
     questions_7d: 0,
     questions_30d: 0,
     input_tokens_30d: 0,
@@ -46,15 +50,73 @@ function item(overrides: Partial<WidgetOverviewItem>): WidgetOverviewItem {
   } as WidgetOverviewItem;
 }
 
-function renderList(items: WidgetOverviewItem[]) {
+function renderList(items: WidgetOverviewItem[], activate = vi.fn(), latest = vi.fn()) {
   const overview = {
     totals: { widgets: items.length, active: 0, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 },
     items
   } as unknown as WidgetOverview;
-  render(WidgetOverviewList, { overview, eneo: {} as never });
+  render(WidgetOverviewList, {
+    overview,
+    eneo: { widgets: { activate, overview: latest } } as never
+  });
 }
 
 describe("WidgetOverviewList", () => {
+  test("compares changed access from the overview without requiring space membership", async () => {
+    const paused = item({ status: "paused", revision: 2 });
+    const updated = item({
+      ...paused,
+      revision: 3,
+      access_review: { ...accessReview(), allowed_origins: ["https://new.example.org"] }
+    });
+    const activate = vi.fn().mockRejectedValue(
+      new EneoError("changed", "RESPONSE", 409, 0, {
+        detail: { code: "widget_revision_conflict" }
+      })
+    );
+    const latest = vi.fn().mockResolvedValue({ items: [item({ id: "unrelated" }), updated] });
+    renderList([paused], activate, latest);
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
+    const dialog = page.getByRole("alertdialog");
+    await expect
+      .element(dialog.getByText(/widget_admin_review_embed.*new.example.org/))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByText(/widget_admin_review_embed.*www.kommun.se/))
+      .toBeVisible();
+    expect(activate).toHaveBeenCalledOnce();
+  });
+
+  test("requires confirmation of the reviewed item from the overview", async () => {
+    const activate = vi.fn();
+    renderList([item({ status: "paused", revision: 12 })], activate);
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
+    expect(activate).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
+    await vi.waitFor(() =>
+      expect(activate).toHaveBeenCalledWith({ id: "w1", revision: 12, access_fingerprint: "abc" })
+    );
+  });
+  test("a small remaining balance can already block the next question", async () => {
+    renderList([item({ budget_used_today: 400, budget_allows_question: false })]);
+    await expect.element(page.getByText("widget_admin_overview_budget_stopped")).toBeVisible();
+  });
+
+  test("opens the selected widget when two cards share an assistant", async () => {
+    renderList([
+      item({ id: "first", name: "Live" }),
+      item({ id: "second", name: "New", status: "draft" })
+    ]);
+    for (const [name, id] of [
+      ["Live", "first"],
+      ["New", "second"]
+    ]) {
+      await expect
+        .element(page.getByRole("link", { name, exact: true }))
+        .toHaveAttribute("href", `/spaces/s1/assistants/a1/widget?widget=${id}`);
+    }
+  });
   test.each(["draft", "paused"] as const)(
     "describes future specialist access before activating a %s widget",
     async (status) => {

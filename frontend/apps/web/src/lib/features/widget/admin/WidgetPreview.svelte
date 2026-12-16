@@ -164,6 +164,7 @@
             pinnedScheme === "dark" ? m.widget_admin_scheme_dark() : m.widget_admin_scheme_light()
         })
       : m.widget_admin_preview_description()}
+    {m.widget_admin_preview_cost()}
   </p>
   {#if externalToolsWithheld}
     <p class="text-secondary text-sm">{m.widget_admin_preview_external_tools_withheld()}</p>

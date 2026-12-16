@@ -26,7 +26,7 @@
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import { untrack } from "svelte";
   import { blockerLabel } from "./blockers";
-  import { getCapability } from "$lib/features/mcp/capabilities";
+  import WidgetAccessReview from "./WidgetAccessReview.svelte";
   import { urlTab } from "./tabState.svelte";
   import type { LoaderRelease } from "@eneo/eneo-js/widgets/snippet";
   import { isGroupLocked, lockedTextFields } from "@eneo/eneo-js/widgets/template-locks";
@@ -224,17 +224,9 @@
   });
 
   const blockers = $derived(current.activation_blockers ?? []);
-  const visitorServers = $derived(current.external_tools ?? []);
-  const externalToolsAllowed = $derived(!blockers.includes("external_tools_not_allowed"));
-  const reachableServers = $derived(externalToolsAllowed ? visitorServers : []);
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
   const detachLocked = $derived(current.status === "active" && !isAdmin);
-  const visitorCapabilities = $derived(
-    (current.visitor_capabilities ?? []).map(
-      (purpose) => getCapability(purpose)?.label() ?? purpose
-    )
-  );
   const showPreview = $derived(tab.value === "content" || tab.value === "appearance");
 </script>
 
@@ -254,7 +246,16 @@
       autosave.reload(saved);
       completed(saved);
     }}
-    onActivate={lifecycle(eneo.widgets.activate)}
+    latest={() => eneo.widgets.get({ id: widget.id })}
+    onActivate={(reviewed) =>
+      autosave.exclusive(async () => {
+        if (autosave.unsaved || !reviewed.access_review) return null;
+        return eneo.widgets.activate({
+          id: reviewed.id,
+          revision: reviewed.revision,
+          access_fingerprint: reviewed.access_review.fingerprint
+        });
+      })}
     onPause={lifecycle(eneo.widgets.pause)}
     onArchive={async () => {
       const completed = onArchived;
@@ -580,7 +581,9 @@
               </Card.Description>
             </Card.Header>
             <Card.Content>
-              {#if blockers.length === 0}
+              {#if autosave.unsaved && current.status !== "active"}
+                <p class="text-secondary text-sm">{m.widget_admin_finish_edits()}</p>
+              {:else if blockers.length === 0}
                 <p class="text-positive-default text-sm">
                   {current.status === "active"
                     ? m.widget_admin_publish_live()
@@ -598,31 +601,10 @@
                   {m.widget_admin_visitor_access()}
                 </h3>
                 <p class="text-secondary text-sm">{m.widget_admin_visitor_access_description()}</p>
-                <ul class="mt-1 list-disc pl-5 text-sm">
-                  <li>{m.widget_admin_visitor_access_knowledge()}</li>
-                  {#if !externalToolsAllowed}
-                    <li class="text-secondary">{m.widget_admin_visitor_access_not_allowed()}</li>
-                  {/if}
-                  {#each reachableServers as server (server.id)}
-                    <li>
-                      {m.widget_admin_visitor_access_server_tools({
-                        name: server.name,
-                        tools: server.tools.map((tool) => tool.name).join(", ")
-                      })}
-                    </li>
-                  {/each}
-                  {#each visitorCapabilities as capability (capability)}
-                    <li>{m.widget_admin_visitor_access_capability({ name: capability })}</li>
-                  {/each}
-                  {#if reachableServers.length + visitorCapabilities.length > 0 && !(current.show_tool_activity ?? true)}
-                    <li class="text-secondary">{m.widget_admin_visitor_access_hidden()}</li>
-                  {/if}
-                </ul>
-                <p class="text-secondary text-sm">
-                  {current.status === "active" && !current.specialists_enabled
-                    ? m.widget_specialists_legacy_activation()
-                    : m.widget_admin_visitor_access_specialists()}
-                </p>
+                <WidgetAccessReview widget={current} />
+                {#if current.status === "active" && !current.specialists_enabled}
+                  <p class="text-secondary text-sm">{m.widget_specialists_legacy_activation()}</p>
+                {/if}
                 <p class="text-secondary text-sm">{m.widget_admin_visitor_access_never()}</p>
               </section>
             </Card.Content>

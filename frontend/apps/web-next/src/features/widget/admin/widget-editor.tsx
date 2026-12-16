@@ -29,6 +29,7 @@ import { WidgetPersonaFields } from "./widget-persona-fields";
 import { WidgetPreview } from "./widget-preview";
 import { WidgetRulesFields } from "./widget-rules-fields";
 import { WidgetSnippet } from "./widget-snippet";
+import { WidgetAccessReview } from "./widget-access-review";
 import { WidgetStatusBar } from "./widget-status-bar";
 import { WidgetTextsFields } from "./widget-texts-fields";
 import { WidgetThemeFields } from "./widget-theme-fields";
@@ -119,12 +120,15 @@ export function WidgetEditor({
   const lifecycle = (action: (id: string) => Promise<Widget>) => async () => {
     const result: { widget: Widget | null } = { widget: null };
     await autosave.exclusive(async () => (result.widget = await action(widget.id)));
-    // The saved-state effect below runs only while mounted; a page left during
-    // the request still needs its list to follow the answer.
+    // Keep the cache in sync even if the page was left during the request.
     if (result.widget) onSaved?.(result.widget);
     if (result.widget?.activation_blockers?.includes("package_not_checked")) {
       // The saved pause remains visible even when diagnostics cannot be read.
-      await autosave.exclusive(() => widgetApi.get(widget.id).catch(() => null));
+      await autosave.exclusive(async () => {
+        const checked = await widgetApi.get(widget.id).catch(() => null);
+        if (checked) onSaved?.(checked);
+        return checked;
+      });
     }
   };
 
@@ -215,15 +219,9 @@ export function WidgetEditor({
   ];
 
   const blockers = current.activation_blockers ?? [];
-  const visitorServers = current.external_tools ?? [];
-  const externalToolsAllowed = !blockers.includes("external_tools_not_allowed");
-  const reachableServers = externalToolsAllowed ? visitorServers : [];
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
   const detachLocked = current.status === "active" && !isAdmin;
-  const visitorCapabilities = (current.visitor_capabilities ?? [])
-    // The one visitor capability has the same name everywhere in the app.
-    .map((purpose) => (purpose === "web_search" ? t("web_search") : purpose));
   const showPreview = tab === "content" || tab === "appearance";
 
   const tabId = (value: TabId) => `${ids}-tab-${value}`;
@@ -277,7 +275,20 @@ export function WidgetEditor({
           autosave.reload(saved);
           onReloaded(saved);
         }}
-        onActivate={lifecycle(widgetApi.activate)}
+        onActivate={async (reviewed) => {
+          const review = reviewed.access_review;
+          if (!review) return;
+          await autosave.exclusive(async () => {
+            if (autosave.unsaved) return null;
+            const saved = await widgetApi.activate(
+              reviewed.id,
+              reviewed.revision,
+              review.fingerprint
+            );
+            onSaved?.(saved);
+            return saved;
+          });
+        }}
         onPause={lifecycle(widgetApi.pause)}
         onArchive={async () => {
           await lifecycle(widgetApi.archive)();
@@ -566,7 +577,9 @@ export function WidgetEditor({
                     : t("widget_admin_assistant_unpublished_description")
                 }
               >
-                {blockers.length === 0 ? (
+                {state.unsaved && current.status !== "active" ? (
+                  <p className="text-ax-text-secondary text-sm">{t("widget_admin_finish_edits")}</p>
+                ) : blockers.length === 0 ? (
                   <p className="text-ax-green text-sm">
                     {current.status === "active"
                       ? t("widget_admin_publish_live")
@@ -586,38 +599,12 @@ export function WidgetEditor({
                   <p className="text-ax-text-secondary text-sm">
                     {t("widget_admin_visitor_access_description")}
                   </p>
-                  <ul className="mt-1 list-disc pl-5 text-sm">
-                    <li>{t("widget_admin_visitor_access_knowledge")}</li>
-                    {!externalToolsAllowed && (
-                      <li className="text-ax-text-secondary">
-                        {t("widget_admin_visitor_access_not_allowed")}
-                      </li>
-                    )}
-                    {reachableServers.map((server) => (
-                      <li key={server.id}>
-                        {t("widget_admin_visitor_access_server_tools", {
-                          name: server.name,
-                          tools: server.tools.map((tool) => tool.name).join(", ")
-                        })}
-                      </li>
-                    ))}
-                    {visitorCapabilities.map((capability) => (
-                      <li key={capability}>
-                        {t("widget_admin_visitor_access_capability", { name: capability })}
-                      </li>
-                    ))}
-                    {reachableServers.length + visitorCapabilities.length > 0 &&
-                      !(current.show_tool_activity ?? true) && (
-                        <li className="text-ax-text-secondary">
-                          {t("widget_admin_visitor_access_hidden")}
-                        </li>
-                      )}
-                  </ul>
-                  <p className="text-ax-text-secondary text-sm">
-                    {current.status === "active" && !current.specialists_enabled
-                      ? t("widget_specialists_legacy_activation")
-                      : t("widget_admin_visitor_access_specialists")}
-                  </p>
+                  <WidgetAccessReview widget={current} />
+                  {current.status === "active" && !current.specialists_enabled && (
+                    <p className="text-ax-text-secondary text-sm">
+                      {t("widget_specialists_legacy_activation")}
+                    </p>
+                  )}
                   <p className="text-ax-text-secondary text-sm">
                     {t("widget_admin_visitor_access_never")}
                   </p>

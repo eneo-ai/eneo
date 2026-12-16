@@ -103,6 +103,12 @@ export function WidgetRulesFields({
 }) {
   const t = useTranslations();
   const widget = state.widget;
+  const locale = useLocale();
+  const review = widget.access_review;
+  const singleTurn =
+    widget.privacy.retention_days === 0 ||
+    policy?.max_retention_days === 0 ||
+    review?.retention_days === 0;
   const blockers = widget.activation_blockers ?? [];
   // Allowed websites, privacy and bot protection are what a tenant admin
   // reviewed at activation. The API refuses an editor's change to them on an
@@ -201,6 +207,22 @@ export function WidgetRulesFields({
 
   return (
     <div className="grid gap-6">
+      {!state.unsaved &&
+        review &&
+        (review.retention_days !== widget.privacy.retention_days ||
+          review.daily_token_budget !== widget.limits.daily_token_budget ||
+          review.bot_protection !== widget.bot_protection) && (
+          <p className="bg-ax-muted text-ax-text rounded-lg px-3 py-2 text-sm">
+            {t("widget_admin_effective_values", {
+              days: String(review.retention_days),
+              budget: review.daily_token_budget.toLocaleString(locale),
+              protection:
+                review.bot_protection === "altcha"
+                  ? "ALTCHA"
+                  : t("widget_admin_bot_protection_none")
+            })}
+          </p>
+        )}
       {governedLocked && (
         <p role="note" className="bg-ax-muted text-ax-text rounded-lg px-3 py-2 text-sm">
           {governedMessage}
@@ -237,7 +259,7 @@ export function WidgetRulesFields({
             description={
               policy
                 ? t("widget_admin_daily_budget_description_policy", {
-                    max: policy.max_daily_token_budget.toLocaleString("sv-SE")
+                    max: policy.max_daily_token_budget.toLocaleString(locale)
                   })
                 : t("widget_admin_daily_budget_description")
             }
@@ -248,6 +270,15 @@ export function WidgetRulesFields({
             problem={problem("limits.daily_token_budget", "daily_token_budget_exceeds_policy")}
             onCommit={(value) => limits({ daily_token_budget: value })}
             onRange={range("budget")}
+          />
+          <RuleNumber
+            label={t("widget_admin_messages_per_visitor")}
+            description={t("widget_admin_messages_per_visitor_description")}
+            value={widget.limits.messages_per_visitor_10min ?? 10}
+            min={1}
+            max={100}
+            onCommit={(value) => limits({ messages_per_visitor_10min: value })}
+            onRange={range("visitor-rate")}
           />
           <RuleNumber
             label={t("widget_admin_messages_per_ip")}
@@ -270,6 +301,8 @@ export function WidgetRulesFields({
           />
           <RuleNumber
             label={t("widget_admin_max_turns")}
+            key={singleTurn ? "single" : "multiple"}
+            disabledMessage={singleTurn ? t("widget_admin_single_turn_help") : undefined}
             description={t("widget_admin_max_turns_description")}
             value={widget.limits.max_session_turns ?? 0}
             min={1}
@@ -313,8 +346,8 @@ export function WidgetRulesFields({
           labelPosition="start"
           labelSpacing="spread"
           width="100%"
-          isDisabled={governedLocked}
-          disabledMessage={governedMessage}
+          isDisabled={governedLocked || singleTurn}
+          disabledMessage={singleTurn ? t("widget_admin_single_turn_help") : governedMessage}
           onChange={(checked) => privacy({ store_feedback_text: checked })}
         />
       </SettingsGroup>

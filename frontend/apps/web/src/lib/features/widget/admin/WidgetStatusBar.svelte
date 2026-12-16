@@ -15,24 +15,27 @@
   import { toastError } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
   import { blockerLabel } from "./blockers";
-  import { toastWidgetError, widgetErrorMessage } from "./errors";
+  import type { Widget } from "@eneo/eneo-js";
+  import WidgetActivation from "./WidgetActivation.svelte";
+  import { widgetErrorMessage } from "./errors";
   import type { WidgetAutosave } from "./widgetAutosave.svelte";
 
   type Props = {
     autosave: WidgetAutosave;
     isAdmin: boolean;
-    onActivate: () => Promise<void>;
+    onActivate: (reviewed: Widget) => Promise<void>;
+    latest: () => Promise<Widget>;
     onPause: () => Promise<void>;
     onArchive: () => Promise<void>;
     onReload: () => Promise<void>;
   };
 
-  let { autosave, isAdmin, onActivate, onPause, onArchive, onReload }: Props = $props();
+  let { autosave, isAdmin, latest, onActivate, onPause, onArchive, onReload }: Props = $props();
 
   const widget = $derived(autosave.widget);
   const blockers = $derived(widget.activation_blockers ?? []);
   const refusals = $derived([...new Set(Object.values(autosave.refusals))]);
-  const canActivate = $derived(isAdmin && blockers.length === 0 && !autosave.hasPending);
+  const canActivate = $derived(isAdmin && !autosave.unsaved && blockers.length === 0);
   let archiveOpen = $state(false);
   let heading = $state<HTMLElement>();
   const pressed = () => {
@@ -54,19 +57,14 @@
     (usable(button) ? button : fallback())?.focus();
   }
 
-  const activate = createAsyncState(async () => {
-    try {
-      await autosave.flush();
-      if (autosave.hasPending) return;
-      await onActivate();
-    } catch (error) {
-      toastWidgetError(error, m.widget_admin_could_not_activate());
-    }
-  });
-  async function startActivation() {
-    const button = pressed();
-    await activate();
-    await refocus(button, () => heading);
+  let review = $state.raw<Widget | null>(null);
+  async function activate() {
+    const reviewed = review;
+    await autosave.flush();
+    if (!reviewed || !canActivate) return;
+    await onActivate(reviewed);
+    await tick();
+    heading?.focus();
   }
   const pause = createAsyncState(async () => {
     try {
@@ -130,7 +128,7 @@
   );
   // The tooltip never opens on touch, so the reason is also written out below.
   const adminOnlyNote = $derived(
-    isAdmin || blockers.length > 0
+    autosave.unsaved || isAdmin || blockers.length > 0
       ? null
       : widget.status === "draft"
         ? m.widget_admin_ready_for_admin()
@@ -146,11 +144,13 @@
   const activateReasonId = $derived(
     blockers.length > 0
       ? "widget-status-blockers"
-      : adminOnlyNote
-        ? "widget-status-admin-only"
-        : externalToolsNote
-          ? "widget-status-external-tools"
-          : null
+      : autosave.unsaved
+        ? "widget-status-edits"
+        : adminOnlyNote
+          ? "widget-status-admin-only"
+          : externalToolsNote
+            ? "widget-status-external-tools"
+            : null
   );
 </script>
 
@@ -226,8 +226,10 @@
         {:else}
           <Button
             variant="default"
-            onclick={startActivation}
-            disabled={!canActivate || activate.isLoading}
+            onclick={() => {
+              review = widget;
+            }}
+            disabled={!canActivate}
             aria-describedby={activateReasonId ?? undefined}
           >
             {widget.status === "paused" ? m.widget_admin_resume() : m.widget_admin_activate()}
@@ -268,12 +270,26 @@
         {/each}
       </ul>
     </div>
+  {:else if autosave.unsaved && (widget.status === "draft" || widget.status === "paused")}
+    <p id="widget-status-edits" class="text-secondary text-sm">{m.widget_admin_finish_edits()}</p>
   {:else if adminOnlyNote}
     <p id="widget-status-admin-only" class="text-secondary text-sm">{adminOnlyNote}</p>
   {:else if externalToolsNote}
     <p id="widget-status-external-tools" class="text-secondary text-sm">{externalToolsNote}</p>
   {/if}
 </section>
+
+{#if review}
+  <WidgetActivation
+    widget={review}
+    confirm={activate}
+    close={() => {
+      review = null;
+    }}
+    reload={onReload}
+    {latest}
+  />
+{/if}
 
 <AlertDialog.Root bind:open={archiveOpen}>
   <AlertDialog.Content escapeKeydownBehavior={archive.isLoading ? "ignore" : "close"}>

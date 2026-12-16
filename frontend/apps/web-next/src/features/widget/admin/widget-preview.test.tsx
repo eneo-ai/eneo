@@ -11,7 +11,7 @@ import { WidgetPreview } from "./widget-preview";
 
 const PREVIEW_TOKEN_PATH = "/api/v1/widgets/{id}/preview-token/";
 const WITHHELD =
-  "Organisationens widgetpolicy blockerar externa MCP-verktyg för besökare och i förhandsvisningen.";
+  "Organisationen blockerar assistentens externa MCP-verktyg i widgeten. Webbsökning styrs separat.";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
   return {

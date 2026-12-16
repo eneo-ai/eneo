@@ -3,6 +3,25 @@ import type { WidgetTemplate } from "../autosave";
 import type { WidgetPolicy } from "../queries";
 import type { WidgetOverviewItem } from "./queries";
 
+export function accessReview(
+  resources: NonNullable<
+    WidgetOverviewItem["access_review"]
+  >["assistants"][number]["resources"] = [],
+  approval = false
+): NonNullable<WidgetOverviewItem["access_review"]> {
+  return {
+    fingerprint: "abc",
+    assistants: [{ assistant_id: "a1", name: "Kontakt", resources }],
+    approval_required: approval,
+    allowed_origins: ["https://www.kommun.se"],
+    show_tool_activity: false,
+    store_feedback_text: false,
+    retention_days: 30,
+    daily_token_budget: 500000,
+    bot_protection: "altcha"
+  };
+}
+
 export const texts = {
   title: "Fråga oss",
   welcome: "Hej!",
@@ -51,6 +70,7 @@ export const policy: WidgetPolicy = {
 export function overviewItem(overrides: Partial<WidgetOverviewItem> = {}): WidgetOverviewItem {
   return {
     id: "w1",
+    revision: 1,
     public_id: "wgt_aaaaaaaaaaaaaaaaaaaaaa",
     name: "Kontaktchatt",
     status: "active",
@@ -60,11 +80,13 @@ export function overviewItem(overrides: Partial<WidgetOverviewItem> = {}): Widge
     assistant_name: "Kontakt",
     allowed_origins: ["https://www.kommun.se"],
     activation_blockers: [],
+    access_review: accessReview(),
     external_tools: [],
 
     updated_at: "2026-10-28T08:00:00Z",
     daily_token_budget: 1000,
     budget_used_today: 0,
+    budget_allows_question: true,
     questions_7d: 0,
     questions_30d: 0,
     input_tokens_30d: 0,

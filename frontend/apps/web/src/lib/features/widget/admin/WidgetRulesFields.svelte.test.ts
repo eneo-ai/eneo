@@ -15,6 +15,7 @@ vi.mock("$lib/paraglide/messages", () => ({
   )
 }));
 
+import { accessReview } from "./widgetReviewFixture";
 import WidgetRulesFields from "./WidgetRulesFields.svelte";
 import { WidgetAutosave } from "./widgetAutosave.svelte";
 
@@ -63,6 +64,51 @@ function setup(
 }
 
 describe("WidgetRulesFields governed settings", () => {
+  test("per-visitor and shared IP limits are saved independently", async () => {
+    const { save } = setup(widget());
+    const limit = page.getByLabelText("widget_admin_messages_per_visitor", { exact: true });
+    await userEvent.fill(limit, "101");
+    await userEvent.tab();
+    await expect.element(limit).toHaveAttribute("aria-invalid", "true");
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.fill(limit, "1");
+    await userEvent.tab();
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limits: expect.objectContaining({
+            messages_per_visitor_10min: 1,
+            messages_per_ip_hour: 60
+          })
+        })
+      )
+    );
+  });
+
+  test("the server's zero-day cap applies even if the policy cannot be loaded", async () => {
+    setup(widget({ access_review: { ...accessReview(), retention_days: 0 } }), undefined, null);
+    await expect
+      .element(page.getByLabelText("widget_admin_max_turns", { exact: true }))
+      .toBeDisabled();
+    await expect.element(page.getByRole("switch")).toBeDisabled();
+  });
+
+  test("zero retention disables turns and feedback without overwriting them", async () => {
+    setup(widget({ privacy: { retention_days: 30, store_feedback_text: true } }), undefined, null);
+    const turns = page.getByLabelText("widget_admin_max_turns", { exact: true });
+    const feedback = page.getByRole("switch");
+    await userEvent.fill(retention(), "0");
+    await userEvent.tab();
+    await expect.element(turns).toBeDisabled();
+    await expect.element(feedback).toBeDisabled();
+    await userEvent.fill(retention(), "14");
+    await userEvent.tab();
+    await expect.element(turns).toBeEnabled();
+    await expect.element(turns).toHaveValue(30);
+    await expect.element(feedback).toBeEnabled();
+    await expect.element(feedback).toBeChecked();
+  });
+
   test("an editor cannot change what the admin reviewed while the widget is active", async () => {
     setup(widget({ status: "active" }), undefined, policy, false);
     await expect

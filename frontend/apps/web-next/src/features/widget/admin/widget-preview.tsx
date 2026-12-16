@@ -207,7 +207,8 @@ export function WidgetPreview({ widget }: { widget: Widget }) {
                   ? t("widget_admin_scheme_dark")
                   : t("widget_admin_scheme_light")
             })
-          : t("widget_admin_preview_description")}
+          : t("widget_admin_preview_description")}{" "}
+        {t("widget_admin_preview_cost")}
       </p>
       {externalToolsWithheld && (
         <p className="text-ax-text-secondary text-sm">

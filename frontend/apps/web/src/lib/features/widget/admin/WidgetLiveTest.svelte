@@ -108,7 +108,10 @@
   class="border-default bg-primary flex flex-col gap-3 rounded-xl border p-4"
 >
   <h2 id="widget-live-test-title" class="text-base font-semibold">{m.widget_admin_live_test()}</h2>
-  <p class="text-secondary text-sm">{m.widget_admin_live_test_description()}</p>
+  <p class="text-secondary text-sm">
+    {m.widget_admin_live_test_description()}
+    {m.widget_admin_preview_cost()}
+  </p>
   {#if !release}
     <p class="bg-warning-dimmer text-warning-stronger rounded-lg px-3 py-2 text-sm">
       {m.widget_admin_snippet_not_built()}

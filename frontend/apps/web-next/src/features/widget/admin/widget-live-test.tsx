@@ -129,7 +129,9 @@ export function WidgetLiveTest({
       <h2 id={titleId} className="text-base font-semibold">
         {t("widget_admin_live_test")}
       </h2>
-      <p className="text-ax-text-secondary text-sm">{t("widget_admin_live_test_description")}</p>
+      <p className="text-ax-text-secondary text-sm">
+        {t("widget_admin_live_test_description")} {t("widget_admin_preview_cost")}
+      </p>
       {!release && (
         <p className="bg-ax-warning-muted text-ax-text rounded-lg px-3 py-2 text-sm">
           {t("widget_admin_snippet_not_built")}

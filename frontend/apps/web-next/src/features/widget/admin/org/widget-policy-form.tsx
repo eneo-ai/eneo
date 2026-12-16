@@ -167,6 +167,24 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
         width="100%"
         onChange={(checked) => autosave.patch({ allow_external_tools: checked })}
       />
+      <Switch
+        label={t("widget_admin_policy_allow_web_search")}
+        description={t("widget_admin_policy_allow_web_search_description")}
+        value={policy.allow_web_search ?? true}
+        labelPosition="start"
+        labelSpacing="spread"
+        width="100%"
+        onChange={(checked) => autosave.patch({ allow_web_search: checked })}
+      />
+      <Switch
+        label={t("widget_admin_policy_require_access_approval")}
+        description={t("widget_admin_policy_require_access_approval_description")}
+        value={policy.require_access_approval ?? false}
+        labelPosition="start"
+        labelSpacing="spread"
+        width="100%"
+        onChange={(checked) => autosave.patch({ require_access_approval: checked })}
+      />
     </SettingsGroup>
   );
 }

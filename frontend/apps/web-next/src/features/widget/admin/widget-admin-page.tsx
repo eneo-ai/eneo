@@ -10,6 +10,8 @@ import { PageHeader } from "@/components/composites/page-header";
 import { SaveStatusIndicator, SaveStatusProvider } from "@/components/composites/save-status";
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { useAppContext } from "@/components/providers/app-context";
+import Link from "@/lib/link";
+import { useSearchParams } from "@/lib/navigation";
 import { browserApi } from "@/lib/api/browser";
 import { toastApiError } from "@/lib/api/toast";
 import { assistantQueryOptions } from "@/features/assistants/editor/use-assistant";
@@ -51,15 +53,22 @@ export function WidgetAdminPage({
   const spaceName = useSpaceDisplayName();
   const queryClient = useQueryClient();
   const { data: assistant } = useSuspenseQuery(assistantQueryOptions(browserApi, assistantId));
-  const { data: widgets } = useSuspenseQuery(spaceWidgetsQueryOptions(browserApi, space.id));
+  const selected = useSearchParams().get("widget");
+  const { data: widgets } = useSuspenseQuery(
+    spaceWidgetsQueryOptions(browserApi, space.id, selected)
+  );
   const policy = useQuery(widgetPolicyQueryOptions(browserApi));
   const templatesQuery = useQuery(widgetTemplatesQueryOptions(browserApi));
   const isAdmin = can("admin");
 
-  const widget =
-    widgets.find(
-      (candidate) => candidate.target_id === assistantId && candidate.status !== "archived"
-    ) ?? null;
+  const choices = widgets.filter(
+    (item) =>
+      item.target_id === assistantId &&
+      item.space_id === space.id &&
+      item.status !== "archived" &&
+      (selected === null || selected === item.id)
+  );
+  const widget = choices.length === 1 ? choices[0] : null;
 
   // The archive dialog's trigger goes with the editor, so the focus it would
   // return there moves to the note saying what happened.
@@ -68,7 +77,17 @@ export function WidgetAdminPage({
   const archivedNote = useRef<HTMLParagraphElement>(null);
 
   function replaceInList(updated: Widget | null, previousId?: string) {
-    const key = spaceWidgetsQueryOptions(browserApi, space.id).queryKey;
+    const key = spaceWidgetsQueryOptions(browserApi, space.id, selected).queryKey;
+    if (selected !== null) {
+      void queryClient.invalidateQueries({
+        queryKey: spaceWidgetsQueryOptions(browserApi, space.id).queryKey,
+        exact: true
+      });
+    } else if (updated?.id ?? previousId) {
+      void queryClient.invalidateQueries({
+        queryKey: spaceWidgetsQueryOptions(browserApi, space.id, updated?.id ?? previousId).queryKey
+      });
+    }
     const before = (queryClient.getQueryData<Widget[]>(key) ?? []).find(
       (item) => item.id === (updated?.id ?? previousId)
     );
@@ -111,7 +130,25 @@ export function WidgetAdminPage({
           </div>
         </header>
         <PageFrame className="gap-6">
-          {widget ? (
+          {choices.length > 1 ? (
+            <SettingsGroup title={t("widget_admin_choose_widget")}>
+              {choices.map((choice) => (
+                <Link
+                  key={choice.id}
+                  className="text-ax-text block py-3 wrap-anywhere underline"
+                  href={`/spaces/${routeId}/assistants/${assistantId}/widget?widget=${choice.id}`}
+                >
+                  {choice.name} ·{" "}
+                  {choice.status === "active"
+                    ? t("widget_admin_status_active")
+                    : choice.status === "paused"
+                      ? t("widget_admin_status_paused")
+                      : t("widget_admin_status_draft")}{" "}
+                  · {choice.public_id}
+                </Link>
+              ))}
+            </SettingsGroup>
+          ) : widget ? (
             <WidgetEditor
               key={`${widget.id}-${reloadCount}`}
               widget={widget}
@@ -143,23 +180,34 @@ export function WidgetAdminPage({
                   {t("widget_admin_archived_note")}
                 </p>
               )}
-              <CreateWidgetForm
-                assistantName={assistant.name}
-                assistantId={assistantId}
-                spaceId={space.id}
-                templates={(templatesQuery.data ?? []).filter((item) => item.published_at != null)}
-                unsupportedSpace={
-                  space.organization
-                    ? t("widget_admin_blocker_organization_space_unsupported")
-                    : space.personal
-                      ? t("widget_admin_blocker_personal_space_unsupported")
-                      : null
-                }
-                onCreated={(created) => {
-                  replaceInList(created);
-                  setArchived(false);
-                }}
-              />
+              {selected !== null ? (
+                <Link
+                  className="underline"
+                  href={`/spaces/${routeId}/assistants/${assistantId}/widget`}
+                >
+                  {archived ? t("widget_admin_title") : t("widget_admin_widget_missing")}
+                </Link>
+              ) : (
+                <CreateWidgetForm
+                  assistantName={assistant.name}
+                  assistantId={assistantId}
+                  spaceId={space.id}
+                  templates={(templatesQuery.data ?? []).filter(
+                    (item) => item.published_at != null
+                  )}
+                  unsupportedSpace={
+                    space.organization
+                      ? t("widget_admin_blocker_organization_space_unsupported")
+                      : space.personal
+                        ? t("widget_admin_blocker_personal_space_unsupported")
+                        : null
+                  }
+                  onCreated={(created) => {
+                    replaceInList(created);
+                    setArchived(false);
+                  }}
+                />
+              )}
             </>
           )}
         </PageFrame>

@@ -3812,7 +3812,7 @@ export interface paths {
     put?: never;
     /**
      * Activate Widget
-     * @description Activate a widget so it serves visitors. Tenant admins only. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy, with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
+     * @description Activate or resume the reviewed revision. Tenant admins only. Send the access fingerprint from the review (required when approval is enforced). A stale revision or fingerprint returns 409. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy, with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
      */
     post: operations["activate_widget_api_v1_widgets__id__activate__post"];
     delete?: never;
@@ -3870,7 +3870,7 @@ export interface paths {
     };
     /**
      * Get Widget Config
-     * @description Display configuration for an active widget. Not cacheable so a pause or unpublish reaches new page views immediately; never includes origins, internal ids or model names.
+     * @description Display configuration for an active widget. Not cacheable so a pause or unpublish reaches new page views immediately; includes frame ancestors for embedding, with no internal ids or model names.
      */
     get: operations["get_widget_config_api_v1_widgets__public_id__config__get"];
     put?: never;
@@ -26741,6 +26741,40 @@ export interface components {
        */
       version: string;
     };
+    /**
+     * WidgetAccessReview
+     * @description The same publication decision in the editor, the overview and the write.
+     */
+    WidgetAccessReview: {
+      /** Assistants */
+      assistants: components["schemas"]["WidgetAssistantAccess"][];
+      /** Approval Required */
+      approval_required: boolean;
+      /** Retention Days */
+      retention_days: number;
+      /** Daily Token Budget */
+      daily_token_budget: number;
+      /** Bot Protection */
+      bot_protection: string;
+      /** Allowed Origins */
+      allowed_origins: string[];
+      /** Show Tool Activity */
+      show_tool_activity: boolean;
+      /** Store Feedback Text */
+      store_feedback_text: boolean;
+      /** Fingerprint */
+      readonly fingerprint: string;
+    };
+    /**
+     * WidgetActivation
+     * @description The saved settings the administrator reviewed, including when resuming.
+     */
+    WidgetActivation: {
+      /** Revision */
+      revision: number;
+      /** Access Fingerprint */
+      access_fingerprint?: string | null;
+    };
     /** WidgetAsk */
     WidgetAsk: {
       /** Question */
@@ -26750,6 +26784,18 @@ export interface components {
        * @description Continue one of the visitor's own sessions.
        */
       session_id?: string | null;
+    };
+    /** WidgetAssistantAccess */
+    WidgetAssistantAccess: {
+      /**
+       * Assistant Id
+       * Format: uuid
+       */
+      assistant_id: string;
+      /** Name */
+      name: string;
+      /** Resources */
+      resources: components["schemas"]["WidgetResource"][];
     };
     /**
      * WidgetChallenge
@@ -26854,6 +26900,33 @@ export interface components {
        */
       text?: string | null;
     };
+    /** WidgetGrant */
+    WidgetGrant: {
+      /**
+       * Assistant Id
+       * Format: uuid
+       */
+      assistant_id: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "specialist"
+        | "collection"
+        | "website"
+        | "integration"
+        | "attachment"
+        | "tool"
+        | "web_search";
+      /**
+       * Resource Id
+       * Format: uuid
+       */
+      resource_id: string;
+      /** Server Id */
+      server_id?: string | null;
+    };
     /**
      * WidgetLanguage
      * @enum {string}
@@ -26912,6 +26985,8 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /** Revision */
+      revision: number;
       /** Public Id */
       public_id: string;
       /** Name */
@@ -26964,6 +27039,8 @@ export interface components {
       unhelpful_30d: number;
       /** Last Activity */
       last_activity?: string | null;
+      /** Budget Allows Question */
+      budget_allows_question: boolean;
       /**
        * Daily Token Budget
        * @description The budget in force: the widget's, capped by the tenant policy.
@@ -26974,6 +27051,7 @@ export interface components {
        * @description Durable usage plus in-flight reservations for today's budget.
        */
       budget_used_today: number;
+      access_review?: components["schemas"]["WidgetAccessReview"] | null;
       /**
        * Activation Blockers
        * @description Why the widget could not be activated as configured: empty when it can. A policy violation does not stop an active widget: it is served within the policy.
@@ -26981,7 +27059,7 @@ export interface components {
       activation_blockers?: string[];
       /**
        * External Tools
-       * @description Names of the assistant's MCP servers outside Eneo with a tool switched on.
+       * @description Names of external MCP servers with a tool currently available to visitors.
        */
       external_tools: string[];
     };
@@ -27045,6 +27123,16 @@ export interface components {
       /** Max Retention Days */
       max_retention_days: number;
       /**
+       * Allow Web Search
+       * @default true
+       */
+      allow_web_search?: boolean;
+      /**
+       * Require Access Approval
+       * @default false
+       */
+      require_access_approval?: boolean;
+      /**
        * Allow External Tools
        * @description Whether widgets may publish assistants with tools switched on at MCP servers outside Eneo. Default true; off, such widgets cannot be activated, and live ones serve visitors without those tools and are flagged in the overview.
        */
@@ -27062,6 +27150,10 @@ export interface components {
       max_retention_days?: number | null;
       /** Allow External Tools */
       allow_external_tools?: boolean | null;
+      /** Allow Web Search */
+      allow_web_search?: boolean | null;
+      /** Require Access Approval */
+      require_access_approval?: boolean | null;
     };
     /**
      * WidgetPosition
@@ -27146,6 +27238,7 @@ export interface components {
        * @default false
        */
       specialists_enabled?: boolean;
+      access_review?: components["schemas"]["WidgetAccessReview"] | null;
       /**
        * Activation Blockers
        * @description Empty when the widget can be activated as configured.
@@ -27155,14 +27248,14 @@ export interface components {
       template?: components["schemas"]["WidgetTemplateLinkPublic"] | null;
       /**
        * Visitor Capabilities
-       * @description Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.
+       * @description Capabilities available to visitors under the current policy and provider selection.
        */
       visitor_capabilities?: (
         "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
       )[];
       /**
        * External Tools
-       * @description The assistant’s enabled tools on external MCP servers.
+       * @description Tools currently available to visitors on external MCP servers.
        */
       external_tools: components["schemas"]["WidgetExternalToolServerPublic"][];
       /** Created By User Id */
@@ -27234,6 +27327,31 @@ export interface components {
        * @description CSP host sources the embed page may be framed by. Mirrors the frame-ancestors response header, which is public anyway.
        */
       frame_ancestors: string[];
+    };
+    /** WidgetResource */
+    WidgetResource: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "specialist"
+        | "collection"
+        | "website"
+        | "integration"
+        | "attachment"
+        | "tool"
+        | "web_search";
+      /** Name */
+      name: string;
+      /** Server Name */
+      server_name?: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "allowed" | "blocked" | "unavailable" | "pending";
+      grant: components["schemas"]["WidgetGrant"] | null;
     };
     /** WidgetSpecialistAnswer */
     WidgetSpecialistAnswer: {
@@ -27515,6 +27633,10 @@ export interface components {
       day: string;
       /** Questions */
       questions: number;
+      /** Preview Questions */
+      preview_questions: number;
+      /** Preview Tokens */
+      preview_tokens: number;
       /** Input Tokens */
       input_tokens: number;
       /** Output Tokens */
@@ -27538,6 +27660,12 @@ export interface components {
     WidgetUsagePublic: {
       /** Days */
       days: components["schemas"]["WidgetUsageDayPublic"][];
+      /** Reserved Today */
+      reserved_today: number;
+      /** Next Reservation */
+      next_reservation: number;
+      /** Budget Allows Question */
+      budget_allows_question: boolean;
       /**
        * Budget Used Today
        * @description Tokens charged against today's budget, including reservations in flight.
@@ -43208,7 +43336,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetActivation"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

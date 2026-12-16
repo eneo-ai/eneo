@@ -1,3 +1,4 @@
+import { accessReview } from "./widgetReviewFixture";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { EneoError, type Widget } from "@eneo/eneo-js";
@@ -26,6 +27,7 @@ function widget(overrides: Partial<Widget> = {}): Widget {
     activated_at: "2026-09-01T00:00:00Z",
     allowed_origins: ["https://www.kommun.se"],
     activation_blockers: [],
+    access_review: accessReview(),
     ...overrides
   } as unknown as Widget;
 }
@@ -38,6 +40,7 @@ function renderBar(autosave: WidgetAutosave, isAdmin = true) {
     onActivate: noop,
     onPause: noop,
     onArchive: noop,
+    latest: vi.fn(),
     onReload: noop
   });
 }
@@ -117,6 +120,7 @@ describe("WidgetStatusBar", () => {
       onActivate: noop,
       onPause: vi.fn(async () => autosave.replace(widget({ status: "paused" }))),
       onArchive: noop,
+      latest: vi.fn(),
       onReload: noop
     });
     const pause = page.getByRole("button", { name: "widget_admin_pause" }).element() as HTMLElement;
@@ -155,16 +159,23 @@ describe("WidgetStatusBar", () => {
         autosave: new WidgetAutosave(current, vi.fn()),
         isAdmin: true,
         onArchive: noop,
+        latest: vi.fn(),
         onReload: noop,
         ...handlers
       });
       const pressed = page.getByRole("button", { name: button }).element() as HTMLElement;
       pressed.focus();
       pressed.click();
+      if (handler === "onActivate") {
+        const confirm = page.getByRole("button", { name: "widget_admin_review_confirm" });
+        await expect.element(confirm).toBeVisible();
+        (confirm.element() as HTMLButtonElement).click();
+      }
 
       // Busy, the button is disabled, which drops focus to the page.
       await vi.waitFor(() => expect(handlers[handler]).toHaveBeenCalledTimes(1));
-      await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+      if (handler === "onPause")
+        await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
       fail(new Error("offline"));
       await vi.waitFor(() => expect(document.activeElement).toBe(pressed));
     }

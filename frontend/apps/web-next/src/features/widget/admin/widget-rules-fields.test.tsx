@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSyncExternalStore } from "react";
 import { renderInApp } from "@/test/render";
 import { WidgetAutosave, type Widget } from "./autosave";
+import { accessReview } from "./org/fixtures";
 import { WidgetRulesFields } from "./widget-rules-fields";
 
 // Astryx's NumberInput clamps what is typed to its range before it reports
@@ -51,6 +52,7 @@ function widget(overrides: Partial<Widget> = {}): Widget {
     persona: {},
     limits: {
       daily_token_budget: 500000,
+      messages_per_visitor_10min: 10,
       messages_per_ip_hour: 60,
       max_question_chars: 1000,
       max_session_turns: 20
@@ -77,6 +79,57 @@ function Rules({ autosave, isAdmin }: { autosave: WidgetAutosave; isAdmin?: bool
 afterEach(() => vi.restoreAllMocks());
 
 describe("WidgetRulesFields", () => {
+  it("keeps the shared IP limit when changing the visitor limit", async () => {
+    const save = vi.fn(async (update: Record<string, unknown>) => ({ ...widget(), ...update }));
+    const autosave = new WidgetAutosave(widget(), save, { delay: 10 });
+    renderInApp(<Rules autosave={autosave} />);
+    const rate = screen.getByRole("spinbutton", { name: "Meddelanden per besökare på 10 minuter" });
+    fireEvent.change(rate, { target: { value: "101" } });
+    expect(autosave.unsaved).toBe(true);
+    fireEvent.change(rate, { target: { value: "1" } });
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limits: expect.objectContaining({
+            messages_per_visitor_10min: 1,
+            messages_per_ip_hour: 60
+          })
+        })
+      )
+    );
+  });
+  it("uses the reviewed zero-day cap when policy is unavailable", () => {
+    const start = widget({ access_review: { ...accessReview(), retention_days: 0 } });
+    renderInApp(<Rules autosave={new WidgetAutosave(start, vi.fn())} />);
+    expect(
+      screen
+        .getByRole("spinbutton", { name: /Maximalt antal frågor/ })
+        .getAttribute("aria-disabled")
+    ).toBe("true");
+    expect(governedFields().feedback.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("keeps previous turns and feedback while retention is zero", async () => {
+    const start = widget({ privacy: { retention_days: 30, store_feedback_text: true } });
+    const autosave = new WidgetAutosave(
+      start,
+      vi.fn(async (update: Record<string, unknown>) => ({ ...start, ...update })),
+      { delay: 10 }
+    );
+    renderInApp(<Rules autosave={autosave} />);
+    const turns = () => screen.getByRole("spinbutton", { name: /Maximalt antal frågor/ });
+    const { retention, feedback } = governedFields();
+    fireEvent.change(retention, { target: { value: "0" } });
+    expect(turns().getAttribute("aria-disabled")).toBe("true");
+    expect(feedback.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(retention, { target: { value: "14" } });
+    expect(turns().getAttribute("aria-disabled")).toBeNull();
+    expect((turns() as HTMLInputElement).value).toBe("20");
+    expect(feedback.getAttribute("aria-disabled")).toBeNull();
+    expect(autosave.widget.privacy.store_feedback_text).toBe(true);
+    expect((feedback as HTMLInputElement).checked).toBe(true);
+  });
+
   it("holds an out-of-range number without re-rendering without end, and lets it go once corrected", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const save = vi.fn(async (update: Record<string, unknown>) => ({ ...widget(), ...update }));
@@ -107,7 +160,7 @@ const GOVERNED =
 /** The fields an admin reviewed at activation, then a limit outside that review. */
 function governedFields() {
   return {
-    origins: screen.getByRole("textbox", { name: "Tillåtna webbplatser" }),
+    origins: screen.getByRole("textbox", { name: "Webbplatser som får bädda in chatten" }),
     retention: screen.getByRole("spinbutton", { name: "Lagringstid i dagar" }),
     feedback: screen.getByRole("switch", { name: /^Spara fritextåterkoppling/ }),
     protection: screen.getByRole("combobox", { name: /^Botskydd/ }),
@@ -160,7 +213,7 @@ describe("WidgetRulesFields allowed websites", () => {
     );
     renderInApp(<Rules autosave={autosave} />);
 
-    const origins = screen.getByRole("textbox", { name: "Tillåtna webbplatser" });
+    const origins = screen.getByRole("textbox", { name: "Webbplatser som får bädda in chatten" });
     expect(origins.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByText(/täcker en hel toppdomän/)).toBeTruthy();
     // Nothing was typed, so leaving the page has nothing to ask about.
@@ -185,7 +238,7 @@ describe("WidgetRulesFields allowed websites", () => {
       { delay: 10 }
     );
     renderInApp(<Rules autosave={autosave} />);
-    const origins = screen.getByRole("textbox", { name: "Tillåtna webbplatser" });
+    const origins = screen.getByRole("textbox", { name: "Webbplatser som får bädda in chatten" });
     const tooBroad = /täcker en hel toppdomän/;
 
     fireEvent.focus(origins);
