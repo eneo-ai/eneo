@@ -1,7 +1,7 @@
 """Status, timestamp, token and sync-log bookkeeping shared by the content services."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
@@ -28,6 +28,31 @@ if TYPE_CHECKING:
     from eneo.integration.domain.value_objects import SyncMetadata
 
 logger = get_logger(__name__)
+
+# A full pass can enumerate an entire library. Only an explicit failure
+# without a usable cursor spends this budget. A success clears it.
+_FULL_SYNC_RETRY_DELAYS = (timedelta(hours=1), timedelta(hours=6), timedelta(days=1))
+
+
+def _full_sync_retry_fields(
+    knowledge: "IntegrationKnowledge", *, retry_from: datetime | None
+) -> SyncStateFields:
+    """Use the cursor that will be committed with this outcome.
+
+    A delta with an item ledger already has recovery. Keep the final count
+    on exhaustion so another failure cannot silently restart the budget.
+    """
+    count = knowledge.full_sync_retry_count
+    if retry_from is not None and not knowledge.delta_token:
+        if count >= len(_FULL_SYNC_RETRY_DELAYS):
+            return {"full_sync_retry_at": None}
+        return {
+            "full_sync_retry_at": retry_from + _FULL_SYNC_RETRY_DELAYS[count],
+            "full_sync_retry_count": count + 1,
+        }
+    if knowledge.full_sync_retry_at is not None or count:
+        return {"full_sync_retry_at": None, "full_sync_retry_count": 0}
+    return {}
 
 
 def sync_outcome_fields(
@@ -81,10 +106,10 @@ class SyncStateRecorder:
         with_summary: bool = True,
     ) -> None:
         """Persist the entity's outcome: status, timestamps, token and (optionally) summary."""
+        fields = _full_sync_retry_fields(knowledge, retry_from=None)
         knowledge.mark_sync_succeeded(at)
-        await self._knowledge_repo.update_sync_state(
-            knowledge.id, **sync_outcome_fields(knowledge, with_summary=with_summary)
-        )
+        fields.update(sync_outcome_fields(knowledge, with_summary=with_summary))
+        await self._knowledge_repo.update_sync_state(knowledge.id, **fields)
 
     async def failed(
         self,
@@ -96,6 +121,7 @@ class SyncStateRecorder:
         metadata: "SyncMetadata",
         summary_counts: dict[str, Any] | None = None,
         clear_delta_token: bool = False,
+        retry_full_sync: bool = False,
         delta_token: str | None = None,
     ) -> None:
         """Persist the failure before the caller re-raises; never raises itself.
@@ -128,7 +154,22 @@ class SyncStateRecorder:
             elif delta_token is not None:
                 knowledge.delta_token = delta_token
                 fields["delta_token"] = delta_token
+            fields.update(
+                _full_sync_retry_fields(
+                    knowledge, retry_from=failed_at if retry_full_sync else None
+                )
+            )
             await self._knowledge_repo.update_sync_state(knowledge_id, **fields)
+            if retry_full_sync and not knowledge.delta_token:
+                logger.info(
+                    "SharePoint full sync retry for knowledge %s: %d of %d, next attempt %s",
+                    knowledge_id,
+                    fields.get(
+                        "full_sync_retry_count", knowledge.full_sync_retry_count
+                    ),
+                    len(_FULL_SYNC_RETRY_DELAYS),
+                    fields.get("full_sync_retry_at") or "exhausted",
+                )
         except Exception as exc:
             log_error(
                 logger,

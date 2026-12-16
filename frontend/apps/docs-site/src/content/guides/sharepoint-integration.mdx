@@ -506,6 +506,12 @@ Each notification from Microsoft names the subscription it belongs to. Eneo matc
 
 Lifecycle notifications keep subscriptions working: when Microsoft asks for a subscription to be authorized again, Eneo renews it, and when Microsoft reports missed notifications, Eneo queues a synchronization of the subscription's sources. Subscriptions created before Eneo registered a lifecycle address are recreated with one at their next renewal.
 
+### Recovering a full synchronization
+
+If a temporary failure leaves a SharePoint source without a starting point for tracking changes, Eneo can retry the full synchronization even when no new notification arrives. This can happen on the first import or after Microsoft expires the previous change token.
+
+With periodic catch-up enabled, Eneo schedules up to three retries. It waits one hour after the first failure, six hours after the next and 24 hours after the third. The next available catch-up run picks up the source. A successful synchronization resets the retry count. A refused sign-in or denied access requires attention. Check **Activity**, correct the problem and choose **Full Sync**.
+
 ### Managing Webhooks
 
 Under **Admin** → **Integrations** → **SharePoint connection** → **Show watches** you can see all subscriptions with their site, owner, expiry time and health:

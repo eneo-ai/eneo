@@ -58,6 +58,8 @@ class IntegrationKnowledge(Entity):
         last_sync_error: str | None = None,
         last_sync_attempted_at: datetime | None = None,
         document_count: int | None = None,
+        full_sync_retry_at: datetime | None = None,
+        full_sync_retry_count: int = 0,
     ):
         super().__init__(id=id, created_at=created_at, updated_at=updated_at)
         self.name = name
@@ -74,6 +76,8 @@ class IntegrationKnowledge(Entity):
         self.sharepoint_subscription_id = sharepoint_subscription_id
         self.sharepoint_subscription = sharepoint_subscription
         self.delta_token = delta_token
+        self.full_sync_retry_at = full_sync_retry_at
+        self.full_sync_retry_count = full_sync_retry_count
         self.folder_id = folder_id
         self.folder_path = folder_path
         self.selected_item_type = selected_item_type or "site_root"
@@ -95,6 +99,8 @@ class IntegrationKnowledge(Entity):
         self.last_sync_status = SYNC_STATUS_SUCCESS
         self.last_sync_error = None
         self.last_synced_at = at
+        self.full_sync_retry_at = None
+        self.full_sync_retry_count = 0
 
     def mark_sync_failed(self, error: str) -> None:
         # last_sync_attempted_at is the start of the attempt (mark_sync_started);

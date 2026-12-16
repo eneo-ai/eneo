@@ -2,11 +2,14 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from aiohttp import ClientResponseError
 from dependency_injector import providers
+from freezegun import freeze_time
 
 from eneo.database.database import sessionmanager
 from eneo.database.tables.ai_models_table import EmbeddingModels
@@ -33,12 +36,27 @@ from eneo.database.tables.users_table import Users
 from eneo.integration.domain.entities.sharepoint_subscription import (
     SharePointSubscription,
 )
+from eneo.integration.domain.task_params import SharepointContentTaskParam
+from eneo.integration.infrastructure.clients.sharepoint_content_client import (
+    DeltaTokenExpiredException,
+)
+from eneo.integration.infrastructure.content_service.sharepoint_content_service import (
+    SharePointContentService,
+)
+from eneo.integration.infrastructure.content_service.sharepoint_results import (
+    DeltaBaselineUnavailable,
+)
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_catch_up_key,
     sync_pending_full_key,
     sync_queued_key,
 )
+from eneo.integration.tasks.integration_task import pull_sharepoint_content
 from eneo.main.container.container import Container
+from tests.unittests.integration.infrastructure.content_service.helpers import (
+    http_error,
+    mock_graph_client,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -54,9 +72,11 @@ class _Dispatches:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, UUID]] = []
+        self.deliveries: list[tuple[UUID, SharepointContentTaskParam]] = []
         self._changed = asyncio.Event()
 
-    async def record(self, task, _job_id, params) -> None:
+    async def record(self, task, job_id, params) -> None:
+        self.deliveries.append((job_id, params))
         self.calls.append((task.value, params.integration_knowledge_id))
         self._changed.set()
 
@@ -539,3 +559,138 @@ async def test_sources_of_an_org_app_whose_sign_in_fails_are_skipped(
         candidates = await _candidate_ids(container)
 
     assert (organization in candidates) is candidate
+
+
+async def _catch_up_now() -> dict[str, int]:
+    async with sessionmanager.session() as session:
+        container = Container(session=providers.Object(session))
+        return await container.sharepoint_webhook_service().queue_catch_up_syncs(
+            stale_before=datetime.now(timezone.utc) - timedelta(hours=6),
+            limit=25,
+            window_seconds=6 * 3600,
+        )
+
+
+async def _personal_sync_source(c, *, has_cursor: bool = False) -> tuple[UUID, UUID]:
+    source_id = await _source(c)
+    source = await c.session().get(IntegrationKnowledgeDB, source_id)
+    if not has_cursor:
+        source.delta_token = None
+        source.last_synced_at = None
+        source.last_sync_attempted_at = None
+    token_id = await c.session().scalar(
+        sa.select(OauthTokenDB.id).where(
+            OauthTokenDB.user_integration_id == source.user_integration_id
+        )
+    )
+    assert token_id is not None
+    return source_id, token_id
+
+
+@pytest.mark.parametrize(
+    "expired", [False, True], ids=["first-import", "expired-delta"]
+)
+async def test_failed_baseline_recovers_without_a_notification(
+    db_container, app, dispatches, monkeypatch, expired
+):
+    graph = mock_graph_client(MagicMock())
+    graph.initialize_delta_token.side_effect = http_error(503, "unavailable")
+    graph.get_delta_changes.side_effect = DeltaTokenExpiredException()
+    monkeypatch.setattr(
+        SharePointContentService, "_graph_client", MagicMock(return_value=graph)
+    )
+    async with db_container() as c:
+        source_id, token_id = await _personal_sync_source(c, has_cursor=expired)
+    async with db_container() as c:
+        service = c.sharepoint_content_service()
+        run = service.process_delta_changes if expired else service.pull_content
+        with pytest.raises(DeltaBaselineUnavailable):
+            await run(
+                token_id=token_id, integration_knowledge_id=source_id, site_id="site-1"
+            )
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        assert source.delta_token is None
+        assert source.last_sync_status == "error"
+        assert bool(source.last_synced_at) == expired
+    assert (await _catch_up_now())["queued"] == 0
+    graph.initialize_delta_token.side_effect = None
+    with freeze_time(
+        datetime.now(timezone.utc) + timedelta(hours=2), real_asyncio=True
+    ):
+        assert (await _catch_up_now())["retries"] == 1
+        await dispatches.wait_for(1)
+        assert (await _catch_up_now())["queued"] == 0
+    assert dispatches.calls == [("pull_sharepoint_content", source_id)]
+    job_id, params = dispatches.deliveries[0]
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    async with db_container() as c:
+        recovered = await c.session().get(IntegrationKnowledgeDB, source_id)
+        assert recovered.delta_token == "delta-token"
+        assert recovered.last_sync_status == "success"
+        assert recovered.full_sync_retry_at is None
+        assert recovered.full_sync_retry_count == 0
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_a_permanent_refusal_stops_a_pending_retry_and_leaves_old_imports_alone(
+    db_container, dispatches, monkeypatch, status
+):
+    graph = mock_graph_client(MagicMock())
+    graph.initialize_delta_token.side_effect = http_error(status, "refused")
+    monkeypatch.setattr(
+        SharePointContentService, "_graph_client", MagicMock(return_value=graph)
+    )
+    async with db_container() as c:
+        await _personal_sync_source(c)  # A pre-existing, untouched 'never' row.
+        source_id, token_id = await _personal_sync_source(c)
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        source.full_sync_retry_at = STALE
+        source.full_sync_retry_count = 1
+    async with db_container() as c:
+        with pytest.raises(DeltaBaselineUnavailable):
+            await c.sharepoint_content_service().pull_content(
+                token_id=token_id, integration_knowledge_id=source_id, site_id="site-1"
+            )
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        assert source.last_sync_status == "error"
+        assert source.full_sync_retry_at is None
+        assert source.full_sync_retry_count == 0
+    with freeze_time(datetime.now(timezone.utc) + timedelta(days=7), real_asyncio=True):
+        assert (await _catch_up_now())["queued"] == 0
+    assert not dispatches.calls
+
+
+async def test_repeated_temporary_failures_back_off_then_stop(
+    db_container, dispatches, monkeypatch
+):
+    graph = mock_graph_client(MagicMock())
+    graph.get_drive_root_children.side_effect = http_error(429, "throttled")
+    monkeypatch.setattr(
+        SharePointContentService, "_graph_client", MagicMock(return_value=graph)
+    )
+    async with db_container() as c:
+        source_id, token_id = await _personal_sync_source(c)
+    for count, hours in enumerate((1, 6, 24, None), start=1):
+        before = datetime.now(timezone.utc)
+        async with db_container() as c:
+            with pytest.raises(ClientResponseError):
+                await c.sharepoint_content_service().pull_content(
+                    token_id=token_id,
+                    integration_knowledge_id=source_id,
+                    site_id="site-1",
+                )
+        async with db_container() as c:
+            source = await c.session().get(IntegrationKnowledgeDB, source_id)
+            assert source.last_sync_status == "error"
+            assert source.delta_token is None
+            assert source.full_sync_retry_count == min(count, 3)
+            if hours is None:
+                assert source.full_sync_retry_at is None
+            else:
+                scheduled_from = source.full_sync_retry_at - timedelta(hours=hours)
+                assert before <= scheduled_from <= datetime.now(timezone.utc)
+    with freeze_time(datetime.now(timezone.utc) + timedelta(days=7), real_asyncio=True):
+        assert (await _catch_up_now())["queued"] == 0
+    assert not dispatches.calls

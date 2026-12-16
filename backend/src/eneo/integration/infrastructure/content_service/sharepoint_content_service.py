@@ -392,7 +392,12 @@ class SharePointContentService:
                     )
                 raise SyncItemsFailed(summary_stats)
             if not delta_baseline and not integration_knowledge.delta_token:
-                raise DeltaBaselineUnavailable(summary_stats, detail=baseline_failure)
+                raise DeltaBaselineUnavailable(
+                    summary_stats,
+                    detail=user_visible_error(baseline_failure)
+                    if baseline_failure
+                    else "Graph returned no delta link",
+                ) from baseline_failure
 
             integration_knowledge.last_sync_summary = sync_results.summary_counts(
                 summary_stats
@@ -440,6 +445,7 @@ class SharePointContentService:
                 clear_delta_token=isinstance(e, SyncItemsFailed)
                 and token_after_failure is None,
                 delta_token=token_after_failure,
+                retry_full_sync=sync_results.retryable_full_sync_failure(e),
             )
             _log_pass_failure("Error in pull_content", e)
             raise
@@ -1463,7 +1469,7 @@ class SharePointContentService:
         resource_type: str,
         stats: SyncStats,
         access_token_provider: Optional[AccessTokenProvider] = None,
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, Exception | None]:
         """Enumerate and index the scope; returns the delta baseline minted for it.
 
         The baseline is minted before the first listing: a change made while a
@@ -1486,7 +1492,7 @@ class SharePointContentService:
             id=integration_knowledge_id
         )
         delta_baseline: str | None = None
-        baseline_failure: str | None = None
+        baseline_failure: Exception | None = None
 
         site_id_value = site_id
         if resource_type != "onedrive":
@@ -1680,7 +1686,7 @@ class SharePointContentService:
         content_client: SharePointContentClient,
         drive_id: str,
         integration_knowledge_id: UUID,
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, Exception | None]:
         """A delta token for the drive as it is now, or ``None`` and why not."""
         try:
             delta_token = await content_client.initialize_delta_token(drive_id)
@@ -1692,9 +1698,9 @@ class SharePointContentService:
                 integration_knowledge_id,
                 error=e,
             )
-            return None, user_visible_error(e)
+            return None, e
         if not delta_token:
-            return None, "Graph returned no delta link"
+            return None, None
         logger.info(
             "Initialized delta token for integration knowledge %s",
             integration_knowledge_id,

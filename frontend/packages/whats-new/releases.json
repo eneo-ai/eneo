@@ -115,12 +115,12 @@
           "type": "fixed",
           "area": "knowledge",
           "title": {
-            "en": "Keep your queued SharePoint import",
-            "sv": "Behåll din köade SharePoint-import"
+            "en": "Resume SharePoint imports after an interruption",
+            "sv": "Återuppta SharePoint-importer efter avbrott"
           },
           "body": {
-            "en": "If a queued SharePoint import fails to reach the worker, Eneo tries to start the same job again. You can leave it in the queue without adding the source a second time.",
-            "sv": "Om en köad SharePoint-import inte når fram försöker Eneo starta samma jobb igen. Du kan låta importen stå kvar i kön utan att lägga till källan en gång till."
+            "en": "If a queued SharePoint import fails to start, Eneo tries to deliver the same job again. If a temporary error prevents change tracking from starting, Eneo can retry the full sync up to three times, even when no files change.",
+            "sv": "Om en köad SharePoint-import inte når fram försöker Eneo starta samma jobb igen. Om ett tillfälligt fel hindrar Eneo från att börja följa ändringar kan Eneo göra upp till tre nya försök med full synkronisering, även när inga filer ändras."
           }
         },
         {

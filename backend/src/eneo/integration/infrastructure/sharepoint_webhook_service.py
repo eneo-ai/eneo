@@ -3,8 +3,8 @@ from __future__ import annotations
 import hmac
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import TYPE_CHECKING, cast
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
@@ -101,11 +101,34 @@ class SubscriptionMaintenance:
     event: str
 
 
+_CatchUpReason = Literal["markers", "stale", "retries"]
+
+
 @dataclass(frozen=True)
 class _CatchUpCandidate:
     id: UUID
     has_delta_token: bool
     last_activity: datetime
+    full_sync_retry_at: datetime | None = None
+
+    def reason(
+        self, state: _SyncState, *, now: datetime, stale_before: datetime
+    ) -> _CatchUpReason | None:
+        if state.running or state.queued:
+            return None
+        if state.full_requested or state.delta_requested:
+            return None if state.marker_recently_caught_up else "markers"
+        if self.has_delta_token:
+            if self.last_activity < stale_before and not state.recently_caught_up:
+                return "stale"
+            return None
+        if (
+            self.full_sync_retry_at is not None
+            and self.full_sync_retry_at <= now
+            and not state.marker_recently_caught_up
+        ):
+            return "retries"
+        return None
 
 
 @dataclass(frozen=True)
@@ -731,15 +754,11 @@ class SharepointWebhookService:
     ) -> dict[str, int]:
         """Queue the syncs notifications should have led to but did not.
 
-        Two kinds of SharePoint source get a job, at most ``limit`` in all and
-        none while a sync of it runs or is queued: one with a marker that no
-        sync is left to read (its sync was interrupted, or the follow-up could
-        not be queued), and one with a delta token that no sync has touched
-        since ``stale_before`` (Graph dropped or never sent its
-        notifications). A source queued for being stale is not queued for it
-        again within ``window_seconds``, and one queued for a marker not
-        within the marker window, whatever became of that attempt; a source
-        that cannot be queued is retried once per window, not on every run.
+        Unread markers take priority. Share the remaining capacity between
+        overdue delta syncs and explicit retries of failed full syncs. A missing
+        cursor alone never requests a pass. Queue failures wait the same window
+        as a successful hand-off. A full retry uses the shorter marker window
+        so a previous delta poll cannot delay recovery for hours.
 
         Only sources whose tenant is active and whose connection can still
         authenticate are considered: an active tenant app whose credentials
@@ -753,30 +772,36 @@ class SharepointWebhookService:
         async with self.session.begin():
             candidates = await self._catch_up_candidates()
         states = await self._sync_states([str(c.id) for c in candidates])
-        with_markers: list[_CatchUpCandidate] = []
-        stale: list[_CatchUpCandidate] = []
+        now = datetime.now(timezone.utc)
+        due: list[tuple[_CatchUpCandidate, _CatchUpReason]] = []
+        waiting_for_retry = 0
         for candidate in candidates:
+            if candidate.full_sync_retry_at is not None:
+                waiting_for_retry += 1
             state = states[str(candidate.id)]
-            if state.running or state.queued:
-                continue
-            if state.full_requested or state.delta_requested:
-                if not state.marker_recently_caught_up:
-                    with_markers.append(candidate)
-            elif (
-                candidate.has_delta_token
-                and candidate.last_activity < stale_before
-                and not state.recently_caught_up
-            ):
-                stale.append(candidate)
-        with_markers.sort(key=lambda c: c.last_activity)
-        stale.sort(key=lambda c: c.last_activity)
-        picked = (with_markers + stale)[:limit]
-        summary = {"queued": 0, "markers": 0, "stale": 0}
-        stale_ids = {c.id for c in stale}
+            reason = candidate.reason(state, now=now, stale_before=stale_before)
+            if reason is not None:
+                due.append((candidate, reason))
+        if waiting_for_retry:
+            logger.info(
+                "SharePoint full syncs awaiting retry: %d eligible sources, %d due",
+                waiting_for_retry,
+                sum(reason == "retries" for _, reason in due),
+            )
+        # Unread notifications first, then the oldest due sources across
+        # both kinds of periodic work. All three share the same run limit.
+        due.sort(
+            key=lambda item: (
+                item[1] != "markers",
+                item[0].full_sync_retry_at or item[0].last_activity,
+            )
+        )
+        summary = {"queued": 0, "markers": 0, "stale": 0, "retries": 0}
         context = _QueueContext()
-        for candidate in picked:
+        for candidate, reason in due[:limit]:
             knowledge_id_str = str(candidate.id)
-            is_stale = candidate.id in stale_ids
+            state = states[knowledge_id_str]
+            is_stale = reason == "stale"
             # Set first, so a source whose queueing fails waits its window too.
             await self.redis_client.set(
                 (sync_catch_up_key if is_stale else sync_catch_up_marker_key)(
@@ -792,10 +817,19 @@ class SharepointWebhookService:
                     )
                     if not records:
                         continue
+                    knowledge, connection = records[0]
+                    if reason == "retries" and (
+                        knowledge.delta_token is not None
+                        or knowledge.full_sync_retry_at != candidate.full_sync_retry_at
+                        or not connection.authenticated
+                    ):
+                        # Another pass already consumed or replaced this retry.
+                        continue
                     queued = await self._queue_sync(
-                        *records[0],
+                        knowledge,
+                        connection,
                         context=context,
-                        full=states[knowledge_id_str].full_requested,
+                        full=state.full_requested or reason == "retries",
                     )
             except Exception as exc:
                 log_error(
@@ -809,7 +843,7 @@ class SharepointWebhookService:
             if queued is None:
                 continue
             summary["queued"] += 1
-            summary["stale" if is_stale else "markers"] += 1
+            summary[reason] += 1
         return summary
 
     async def _catch_up_candidates(self) -> list[_CatchUpCandidate]:
@@ -825,6 +859,7 @@ class SharepointWebhookService:
             sa.select(
                 knowledge.id,
                 knowledge.delta_token.is_not(None).label("has_delta_token"),
+                knowledge.full_sync_retry_at,
                 last_activity.label("last_activity"),
             )
             .join(connection, knowledge.user_integration_id == connection.id)
@@ -874,6 +909,7 @@ class SharepointWebhookService:
             _CatchUpCandidate(
                 id=row.id,
                 has_delta_token=bool(row.has_delta_token),
+                full_sync_retry_at=row.full_sync_retry_at,
                 last_activity=row.last_activity,
             )
             for row in result.all()

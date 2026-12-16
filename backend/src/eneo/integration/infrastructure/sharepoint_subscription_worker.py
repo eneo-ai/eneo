@@ -539,19 +539,15 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
 async def catch_up_sharepoint_syncs(container: Container):
     """Queue the SharePoint syncs that notifications alone would have missed.
 
-    Graph notifications are the only other trigger. Graph drops them when it
-    throttles or the endpoint was unreachable, and a sync interrupted by a
-    worker crash leaves its markers unread. Every source with such a marker,
-    and every source with a delta token that no sync has touched for
-    SHAREPOINT_CATCH_UP_AFTER_HOURS, gets a sync here (a delta, or a full
-    sync when one was asked for), at most
+    Catch up unread markers, overdue delta syncs and explicitly scheduled
+    full-sync retries without requiring another file change. Queue at most
     SHAREPOINT_CATCH_UP_MAX_SYNCS_PER_RUN per run and never while a sync of
     it runs or is queued.
     """
     settings = get_settings()
     hours = settings.sharepoint_catch_up_after_hours
     if hours <= 0:
-        return {"queued": 0, "markers": 0, "stale": 0}
+        return {"queued": 0, "markers": 0, "stale": 0, "retries": 0}
     window = timedelta(hours=hours)
     summary = await container.sharepoint_webhook_service().queue_catch_up_syncs(
         stale_before=datetime.now(timezone.utc) - window,
@@ -561,10 +557,11 @@ async def catch_up_sharepoint_syncs(container: Container):
     if summary["queued"]:
         logger.info(
             "SharePoint catch-up queued %d sync(s): %d for unread markers, "
-            "%d for sources without a sync in %d hours",
+            "%d for sources without a sync in %d hours, %d full-sync retries",
             summary["queued"],
             summary["markers"],
             summary["stale"],
             hours,
+            summary["retries"],
         )
     return summary
