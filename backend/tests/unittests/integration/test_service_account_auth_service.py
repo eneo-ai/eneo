@@ -376,6 +376,7 @@ class TestAccessTokenCache:
             "secret-changed",
             "account-changed",
             "same-account-reauth",
+            "different-grant-same-version",
             "expiring",
             "forced",
         ],
@@ -399,6 +400,8 @@ class TestAccessTokenCache:
                 mock_tenant_app.service_account_email = "other@contoso.com"
             elif miss == "same-account-reauth":
                 mock_tenant_app.credential_revision = uuid4()
+            elif miss == "different-grant-same-version":
+                mock_tenant_app.service_account_refresh_token = "another-grant"
             second = await service.refresh_access_token(
                 mock_tenant_app, force_refresh=miss == "forced"
             )

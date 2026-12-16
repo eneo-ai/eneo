@@ -1601,9 +1601,11 @@ class Container(containers.DeclarativeContainer):
         tenant_sharepoint_app_service=tenant_sharepoint_app_service,
     )
 
-    # Service account auth service for delegated permissions via service account
-    # Singleton: it holds the per-process access-token cache.
-    service_account_auth_service = providers.Singleton(ServiceAccountAuthService)
+    # Each job builds a new container. Share only verified access tokens
+    # between containers in this process, leaving the services job-local.
+    service_account_auth_service = providers.Singleton(
+        ServiceAccountAuthService, token_cache=providers.Object({})
+    )
     org_token_provider = providers.Factory(
         OrgTokenProvider,
         tenant_app_repo=tenant_sharepoint_app_repo,

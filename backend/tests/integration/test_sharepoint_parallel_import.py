@@ -1,4 +1,4 @@
-"""Two queued SharePoint sources using the same service-account sign-in."""
+"""Concurrent SharePoint sources using the same service-account sign-in."""
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
@@ -7,6 +7,9 @@ import pytest
 
 from eneo.database.tables.integration_table import IntegrationKnowledge, UserIntegration
 from eneo.database.tables.job_table import Jobs
+from eneo.integration.infrastructure.auth_service.org_token_provider import (
+    OrgTokenProvider,
+)
 from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
     ServiceAccountAuthService,
 )
@@ -34,7 +37,7 @@ pytestmark = [
 
 
 @pytest.mark.parametrize("rotate", [False, True])
-async def test_two_imports_on_same_service_account_start_together(
+async def test_three_simultaneous_imports_share_one_accepted_token(
     db_container, import_spaces, monkeypatch, rotate
 ):
     items = asyncio.Queue()
@@ -74,30 +77,38 @@ async def test_two_imports_on_same_service_account_start_together(
                     "resource_type": "site",
                     "url": f"https://contoso.sharepoint.com/sites/{name}",
                 }
-                for name in ("A", "B")
+                for name in ("A", "B", "C")
             ],
         )
         assert all(item["integration_knowledge_id"] is not None for item in results)
 
-    received = [await asyncio.wait_for(items.get(), 5) for _ in range(2)]
+    received = [await asyncio.wait_for(items.get(), 5) for _ in range(3)]
     graph = mock_graph_client(MagicMock())
     monkeypatch.setattr(
         SharePointContentService, "_graph_client", MagicMock(return_value=graph)
     )
-    gate = asyncio.Event()
+    # All three workers read the original version before the first response.
+    # Place the barrier at the provider boundary. Only one should need Microsoft.
+    ready = asyncio.Event()
     revisions = []
+    grants = []
+    acquire = OrgTokenProvider.get_access_token
+
+    async def start(self, app, *, force_refresh=False):
+        revisions.append((app.credential_revision, app.auth_version))
+        if len(revisions) == len(received):
+            ready.set()
+        return await acquire(self, app, force_refresh=force_refresh)
 
     async def refresh(self, app):
-        number = len(revisions)
-        revisions.append((app.credential_revision, app.auth_version))
-        if len(revisions) == 2:
-            gate.set()
-        await asyncio.wait_for(gate.wait(), 5)
-        response = {"access_token": f"access-{number}"}
+        grants.append(app.service_account_refresh_token)
+        await asyncio.wait_for(ready.wait(), 5)
+        response = {"access_token": "accepted", "expires_in": "3600"}
         if rotate:
-            response["refresh_token"] = f"new-refresh-{number}"
+            response["refresh_token"] = "rotated"
         return response
 
+    monkeypatch.setattr(OrgTokenProvider, "get_access_token", start)
     monkeypatch.setattr(ServiceAccountAuthService, "_refresh", refresh)
     ran = await asyncio.gather(
         *(
@@ -105,12 +116,16 @@ async def test_two_imports_on_same_service_account_start_together(
             for jid, params in received
         )
     )
-    assert revisions[0] == revisions[1]
+    assert len(revisions) == 3 and len(set(revisions)) == 1
+    assert grants == ["original"]
     async with db_container() as c:
         current = await _read_app(c)
         assert (
             current.credential_revision == configured.credential_revision
             and current.auth_status == "ok"
+        )
+        assert current.service_account_refresh_token == (
+            "rotated" if rotate else "original"
         )
         for job_id, p in received:
             row = await c.session().get(

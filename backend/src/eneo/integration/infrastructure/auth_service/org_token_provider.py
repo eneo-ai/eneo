@@ -1,7 +1,7 @@
 """Organisation-level SharePoint access tokens with credential health recording.
 
 Tenant-app (client credentials) and service-account (refresh token) tokens are
-acquired through container singletons that hold no session. This provider is
+acquired through auth services that hold no session. This provider is
 the one place that turns a token-endpoint outcome into persisted health on the
 ``TenantSharePointApp`` row, so every caller (sync, browsing, webhooks,
 subscription maintenance, admin tests) reports the same way.
@@ -9,10 +9,13 @@ subscription maintenance, admin tests) reports the same way.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from copy import copy
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Awaitable, Callable, Optional, cast
+from uuid import UUID
+from weakref import WeakValueDictionary
 
 import httpx
 
@@ -39,6 +42,12 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 AccessTokenProvider = Callable[[], Awaitable[str]]
+
+# Cover the whole refresh, including the conditional database write. Neither
+# a session nor a mutable app crosses job boundaries. Idle locks disappear.
+_sign_in_locks: WeakValueDictionary[
+    tuple[asyncio.AbstractEventLoop, UUID, UUID], asyncio.Lock
+] = WeakValueDictionary()
 
 
 class SharePointAuthUnavailableError(Exception):
@@ -215,12 +224,30 @@ class OrgTokenProvider:
         """
         if not app.is_active:
             raise SharePointCredentialsChangedError()
+        if not app.is_service_account():
+            return await self._acquire(app, force_refresh=force_refresh)
+
+        key = (asyncio.get_running_loop(), app.id, app.credential_revision)
+        lock = _sign_in_locks.setdefault(key, asyncio.Lock())
+        waiting = lock.locked()
+        async with lock:
+            if waiting:
+                # The holder may have rotated, lost or replaced our grant.
+                current = await self._same_sign_in(app)
+                if current.auth_version > app.auth_version:
+                    if current.auth_status != AUTH_STATUS_OK:
+                        raise SharePointCredentialsChangedError()
+                    force_refresh = False
+                app.apply_auth_outcome(current)
+            return await self._acquire_service_account(app, force_refresh=force_refresh)
+
+    async def _acquire_service_account(
+        self, app: TenantSharePointApp, *, force_refresh: bool
+    ) -> str:
         version = app.auth_version
         try:
             return await self._acquire(app, force_refresh=force_refresh)
         except SharePointCredentialsChangedError:
-            if not app.is_service_account():
-                raise
             # Another worker may have rotated this very grant. Discard our
             # result and try once against the winner, never a new sign-in.
             current = await self._same_sign_in(app)

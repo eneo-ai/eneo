@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 logger = getLogger(__name__)
 
 _DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS = 3600
+_MAX_CACHED_ACCOUNTS = 512
 
 
 def _credentials_fingerprint(app: "TenantSharePointApp") -> str:
@@ -44,6 +45,7 @@ def _credentials_fingerprint(app: "TenantSharePointApp") -> str:
             app.client_id,
             app.client_secret,
             app.service_account_email or "",
+            app.service_account_refresh_token or "",
             str(app.credential_revision),
             str(app.auth_version),
         )
@@ -85,10 +87,12 @@ class ServiceAccountAuthService:
     # for membership-based site categorization.
     DEFAULT_SCOPES = ["Files.Read.All", "Sites.Read.All", "User.Read"]
 
-    def __init__(self) -> None:
+    def __init__(self, *, token_cache: dict[str, TenantAppToken] | None = None) -> None:
         super().__init__()
         self.default_scopes = self.DEFAULT_SCOPES
-        self._token_cache: dict[str, TenantAppToken] = {}
+        self._token_cache: dict[str, TenantAppToken] = (
+            {} if token_cache is None else token_cache
+        )
 
     def _build_credentials(
         self,
@@ -307,7 +311,12 @@ class ServiceAccountAuthService:
             lifetime = int(token_data.get("expires_in") or 0)
         except (TypeError, ValueError):
             lifetime = 0
-        self._token_cache[str(tenant_app.id)] = TenantAppToken(
+        key = str(tenant_app.id)
+        # Bound retained credentials even if accounts are later deleted.
+        self._token_cache.pop(key, None)
+        if len(self._token_cache) >= _MAX_CACHED_ACCOUNTS:
+            self._token_cache.pop(next(iter(self._token_cache)))
+        self._token_cache[key] = TenantAppToken(
             access_token=token_data["access_token"],
             expires_at=datetime.now(timezone.utc)
             + timedelta(seconds=lifetime or _DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS),

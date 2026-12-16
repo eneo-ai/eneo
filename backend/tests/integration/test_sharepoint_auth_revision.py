@@ -1,5 +1,6 @@
 """SharePoint token races with real commits between request and response."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -151,6 +152,98 @@ async def test_late_refusal_preserves_the_verified_configuration(
         assert current.auth_status == "ok"
 
 
+@pytest.mark.parametrize("event", ["cancel", "reconnect"])
+async def test_waiting_job_rechecks_the_sign_in_when_the_holder_exits(
+    db_container, monkeypatch, event
+):
+    async with db_container() as first:
+        await _sign_in(first, "old")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    grants = []
+
+    async def refresh(self, app):
+        grants.append(app.service_account_refresh_token)
+        if len(grants) == 1:
+            started.set()
+            await release.wait()
+        return {"access_token": "accepted", "expires_in": "3600"}
+
+    monkeypatch.setattr(ServiceAccountAuthService, "_refresh", refresh)
+    async with db_container() as holder, db_container() as other, asyncio.timeout(5):
+        old = await _read_app(holder)
+        waiting = await _read_app(other)
+        first_job = asyncio.create_task(
+            holder.org_token_provider().get_access_token(old)
+        )
+        await started.wait()
+        next_job = asyncio.create_task(
+            other.org_token_provider().get_access_token(waiting)
+        )
+        await asyncio.sleep(0)
+        try:
+            if event == "cancel":
+                first_job.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await first_job
+                assert await next_job == "accepted"
+                assert grants == ["old", "old"]
+            else:
+                async with db_container() as admin:
+                    await _sign_in(admin, "new")
+                # The new sign-in must not queue behind the old one.
+                async with db_container() as new:
+                    assert (
+                        await new.org_token_provider().get_access_token(
+                            await _read_app(new)
+                        )
+                        == "accepted"
+                    )
+                release.set()
+                for job in (first_job, next_job):
+                    with pytest.raises(SharePointCredentialsChangedError):
+                        await job
+                assert grants == ["old", "new"]
+        finally:
+            release.set()
+            await asyncio.gather(first_job, next_job, return_exceptions=True)
+
+
+async def test_separate_jobs_reuse_only_the_current_verified_sign_in(
+    db_container, monkeypatch
+):
+    async with db_container() as first:
+        await _sign_in(first, "old")
+    fetched = []
+
+    async def refresh(self, app):
+        fetched.append(app.service_account_refresh_token)
+        return {"access_token": f"token-{len(fetched)}", "expires_in": "3600"}
+
+    monkeypatch.setattr(ServiceAccountAuthService, "_refresh", refresh)
+    async with db_container() as job:
+        old = await _read_app(job)
+        assert await job.org_token_provider().get_access_token(old) == "token-1"
+    async with db_container() as job:
+        provider = job.org_token_provider()
+        current = await _read_app(job)
+        assert await provider.get_access_token(current) == "token-1"
+        assert await provider.access_token_provider(current)() == "token-2"
+    async with db_container() as job:
+        assert (
+            await job.org_token_provider().get_access_token(await _read_app(job))
+            == "token-2"
+        )
+    async with db_container() as admin:
+        await _sign_in(admin, "reconnected")
+    async with db_container() as job:
+        provider = job.org_token_provider()
+        with pytest.raises(SharePointCredentialsChangedError):
+            await provider.get_access_token(old)
+        assert await provider.get_access_token(await _read_app(job)) == "token-3"
+    assert fetched == ["old", "old", "reconnected"]
+
+
 @pytest.mark.parametrize("scenario", ["parallel", "graph_401", "second_rotation"])
 async def test_late_rotation_can_only_continue_with_the_winning_grant(
     db_container, monkeypatch, scenario
@@ -164,6 +257,8 @@ async def test_late_rotation_can_only_continue_with_the_winning_grant(
         on_unauthorized = provider.access_token_provider(older)
         async with db_container() as other:
             winner = other.org_token_provider()
+            # A different worker process won. It has an independent token cache.
+            winner.service_account_auth_service = ServiceAccountAuthService()
             monkeypatch.setattr(
                 winner.service_account_auth_service,
                 "_refresh",
