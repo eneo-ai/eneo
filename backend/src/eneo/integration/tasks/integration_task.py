@@ -15,6 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from eneo.database.database import sessionmanager
 from eneo.database.tables.model_providers_table import ModelProviders
 from eneo.database.transaction_callbacks import after_outer_transaction
+from eneo.integration.domain.entities.integration_knowledge import (
+    sharepoint_change_can_sync,
+)
 from eneo.integration.domain.task_params import SharePointSyncRetry
 from eneo.integration.infrastructure.detached_tasks import run_detached
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
@@ -323,7 +326,8 @@ async def _prepare_sharepoint_sync(
     params: "SharepointContentTaskParam",
     redis_client: "redis.Redis",
     *served_markers: str,
-) -> "IntegrationKnowledge":
+    trigger: str,
+) -> "IntegrationKnowledge | None":
     knowledge = await _get_knowledge_with_retry(
         container, params.integration_knowledge_id
     )
@@ -331,6 +335,15 @@ async def _prepare_sharepoint_sync(
     container.user_integration_service().require_sharepoint_sync_access(
         knowledge, params
     )
+    # The source may have lost its cursor since this change was queued.
+    # Check before acknowledging any concurrent manual request or spending
+    # another attempt on provider validation.
+    if trigger == "webhook" and not sharepoint_change_can_sync(
+        has_delta_token=bool(knowledge.delta_token),
+        last_sync_status=knowledge.last_sync_status,
+        full_sync_retry_at=knowledge.full_sync_retry_at,
+    ):
+        return None
     # A superseded worker leaves the request for the next eligible owner.
     # A valid attempt consumes it before validation, or a disabled provider
     # would immediately queue itself again on every lease release.
@@ -477,6 +490,7 @@ DEFERRED_FULL_SYNC_RESULT = (
     "Deferred: another sync of this source is running; "
     "a full sync starts when it finishes"
 )
+SKIPPED_CHANGE_RESULT = "Skipped: changes will be included in the next full sync"
 SKIPPED_DELTA_SYNC_RESULT = (
     "Skipped: another sync of this source is running and applies these changes"
 )
@@ -500,7 +514,10 @@ async def _run_full_sync(
             redis_client,
             _pending_full_key(knowledge_id_str),
             _pending_key(knowledge_id_str),
+            trigger=trigger,
         )
+        if knowledge is None:
+            return SKIPPED_CHANGE_RESULT
     except (UnauthorizedException, _SyncStartUnavailable):
         # No attempt was accepted. Leave any existing retry schedule intact.
         raise
@@ -547,7 +564,12 @@ async def pull_sharepoint_content(
 
     initial_import = isinstance(params, SharePointImport)
     try:
-        trigger = "retry" if isinstance(params, SharePointSyncRetry) else "manual"
+        # Jobs serialized before triggers were recorded have no such field.
+        trigger = "manual"
+        if isinstance(params, SharePointSyncRetry):
+            trigger = "retry"
+        elif getattr(params, "sync_trigger", None) == "webhook":
+            trigger = "webhook"
         if isinstance(params, SharePointImport):
             params = await container.integration_knowledge_service().resolve_sharepoint_import(
                 params
@@ -569,10 +591,18 @@ async def pull_sharepoint_content(
                 return await _run_full_sync(
                     redis_client, knowledge_id_str, container, params, trigger=trigger
                 )
-            await _leave_marker_or_fail(redis_client, knowledge_id_str, full=True)
+            # A change queued without a cursor is still a change. Promoting it
+            # to a manual marker here would bypass the holder's retry plan.
+            await _leave_marker_or_fail(
+                redis_client, knowledge_id_str, full=trigger != "webhook"
+            )
         # The holder reads the markers after releasing the lease; one that
         # released before the marker was set is caught by taking it here.
         async with _sync_lease(container, params) as (redis_client, acquired):
+            if trigger == "webhook":
+                # If we acquired the lease, its release re-evaluates the
+                # marker against the new cursor and retry schedule.
+                return SKIPPED_DELTA_SYNC_RESULT
             if acquired:
                 return await _run_full_sync(
                     redis_client, knowledge_id_str, container, params, trigger=trigger
@@ -615,8 +645,10 @@ async def sync_sharepoint_delta(
             if acquired:
                 logger.info(f"Acquired sync lock for knowledge {knowledge_id_str}")
                 knowledge = await _prepare_sharepoint_sync(
-                    container, params, redis_client, pending_key
+                    container, params, redis_client, pending_key, trigger="webhook"
                 )
+                if knowledge is None:
+                    return SKIPPED_CHANGE_RESULT
                 service = container.sharepoint_content_service()
                 result = await _run_delta(service, params, knowledge)
                 await _drain_pending_delta(
@@ -636,7 +668,11 @@ async def sync_sharepoint_delta(
             # is nothing to do, and preparing a sync (embedding validation)
             # must not be what fails this job.
             if acquired and await redis_client.exists(pending_key):
-                await _prepare_sharepoint_sync(container, params, redis_client)
+                knowledge = await _prepare_sharepoint_sync(
+                    container, params, redis_client, trigger="webhook"
+                )
+                if knowledge is None:
+                    return SKIPPED_CHANGE_RESULT
                 service = container.sharepoint_content_service()
                 drained = await _drain_pending_delta(
                     redis_client,

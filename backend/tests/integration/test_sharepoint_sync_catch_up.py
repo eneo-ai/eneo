@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -35,6 +36,7 @@ from eneo.database.tables.sync_log_table import SyncLog
 from eneo.database.tables.tenant_sharepoint_app_table import TenantSharePointApp
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.users_table import Users, users_roles_table
+from eneo.database.transaction_callbacks import after_outer_transaction
 from eneo.integration.domain.entities.sharepoint_subscription import (
     SharePointSubscription,
 )
@@ -371,6 +373,20 @@ async def test_no_path_queues_a_sync_for_an_owner_who_cannot_sign_in(
     assert queued == (1 if owner == "active" else 0)
 
 
+@pytest.mark.parametrize("path", ["notification", "missed-notifications", "follow-up"])
+async def test_only_active_sharepoint_bindings_can_be_queued(
+    db_container, dispatches, path
+):
+    async with db_container() as c:
+        disabled = await _source(
+            c, auth_type="tenant_app", tenant_app_id=await _tenant_app(c, active=False)
+        )
+        unrelated = await _source(c, integration_type="confluence")
+        for sid in (disabled, unrelated):
+            assert await _queue_by_path(c, path, sid) == 0
+    assert not dispatches.calls
+
+
 async def test_a_suspended_tenant_has_no_candidates(db_container):
     async with db_container() as container:
         personal = await _source(container)
@@ -655,6 +671,175 @@ async def test_failed_baseline_recovers_without_a_notification(
         assert recovered.last_sync_status == "success"
         assert recovered.full_sync_retry_at is None
         assert recovered.full_sync_retry_count == 0
+
+
+@pytest.mark.parametrize("path", ["notification", "missed-notifications", "follow-up"])
+@pytest.mark.parametrize("phase", ["waiting", "due", "exhausted", "permanent"])
+async def test_changes_cannot_start_a_full_sync_after_a_failure(
+    db_container, redis_client, dispatches, path, phase
+):
+    """Only periodic recovery may claim a retry, even when it is already due."""
+    async with db_container() as c:
+        sid, _ = await _personal_sync_source(c)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        source.last_sync_status = "error"
+        source.last_sync_attempted_at = STALE
+        if phase in ("waiting", "due"):
+            source.full_sync_retry_at = (
+                datetime.now(timezone.utc) + timedelta(hours=5)
+                if phase == "waiting"
+                else STALE
+            )
+            source.full_sync_retry_count = 2
+        if phase == "exhausted":
+            source.full_sync_retry_count = 3
+        await c.session().flush()
+        assert await _queue_by_path(c, path, sid) == 0
+
+    await redis_client.set(sync_pending_key(str(sid)), "1", ex=300)
+    summary = await _catch_up_now()
+    assert summary["markers"] == 0
+    if phase == "due":
+        assert summary["retries"] == 1
+        await dispatches.wait_for(1)
+        _, job = dispatches.deliveries[0]
+        assert isinstance(job, SharePointSyncRetry)
+        assert job.expected_retry_at == STALE
+    else:
+        assert summary["queued"] == 0
+        assert not dispatches.calls
+
+
+@pytest.mark.parametrize("had_cursor", [False, True])
+async def test_queued_change_rechecks_the_current_retry_under_the_lease(
+    db_container, app, dispatches, retry_graph, had_cursor
+):
+    async with db_container() as c:
+        sid, _ = await _personal_sync_source(c, has_cursor=had_cursor)
+        await c.session().flush()
+        assert await _queue_by_path(c, "missed-notifications", sid) == 1
+    await dispatches.wait_for(1)
+    job_id, params = dispatches.deliveries[0]
+    assert isinstance(params, SharepointContentTaskParam)
+    scheduled = datetime.now(timezone.utc) + timedelta(hours=6)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        source.delta_token = None
+        source.last_sync_status = "error"
+        source.last_sync_attempted_at = STALE
+        source.full_sync_retry_count = 2
+        source.full_sync_retry_at = scheduled
+    run = sync_sharepoint_delta if had_cursor else pull_sharepoint_content
+    assert await run({"job_id": str(job_id)}, params)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert source.full_sync_retry_at == scheduled
+        assert source.full_sync_retry_count == 2
+        assert source.last_sync_attempted_at == STALE
+    retry_graph.initialize_delta_token.assert_not_awaited()
+
+
+async def test_busy_automatic_full_sync_only_leaves_a_change_marker(
+    db_container,
+    redis_client,
+    app,
+    dispatches,
+):
+    async with db_container() as c:
+        sid, _ = await _personal_sync_source(c)
+        await c.session().flush()
+        assert await _queue_by_path(c, "follow-up", sid) == 1
+    await dispatches.wait_for(1)
+    job_id, params = dispatches.deliveries[0]
+    assert dispatches.calls == [("pull_sharepoint_content", sid)]
+    await redis_client.set(sync_lock_key(str(sid)), "busy", ex=60)
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    assert await redis_client.exists(sync_pending_key(str(sid)))
+    assert not await redis_client.exists(sync_pending_full_key(str(sid)))
+
+
+async def test_manual_full_sync_after_exhaustion_and_ordinary_delta_after_failure(
+    db_container, app, dispatches, redis_client, retry_graph
+):
+    async with db_container() as c:
+        sid, _ = await _personal_sync_source(c)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        source.last_sync_status = "error"
+        source.full_sync_retry_count = 3
+    await redis_client.set(sync_pending_full_key(str(sid)), "1", ex=300)
+    assert (await _catch_up_now())["markers"] == 1
+    await dispatches.wait_for(1)
+    job_id, params = dispatches.deliveries[0]
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert source.delta_token and source.full_sync_retry_count == 0
+        source.last_sync_status = "error"
+        await c.session().flush()
+        assert await _queue_by_path(c, "follow-up", sid) == 1
+    await dispatches.wait_for(2)
+    assert dispatches.calls[-1] == ("sync_sharepoint_delta", sid)
+
+
+@pytest.mark.parametrize("incoming", ["notification", "manual"])
+async def test_failed_retry_only_hands_off_manual_full_sync(
+    db_container,
+    dispatches,
+    due_retry,
+    retry_graph,
+    redis_client,
+    incoming,
+    monkeypatch,
+):
+    # The worker commits the failed outcome before releasing its lease.
+    # Await its real post-commit callbacks before counting persisted jobs.
+    callbacks: set[asyncio.Task[None]] = set()
+    monkeypatch.setattr(
+        "eneo.integration.tasks.integration_task.after_outer_transaction",
+        partial(after_outer_transaction, tasks=callbacks),
+    )
+    ctx, params, _ = due_retry
+    sid = params.integration_knowledge_id
+    async with db_container() as c:
+        sub = await _subscribe(c, sid)
+
+    async def fail(*args, **kwargs):
+        if incoming == "notification":
+            async with db_container() as c:
+                assert (
+                    await c.sharepoint_webhook_service().queue_syncs_for_subscription(
+                        sub
+                    )
+                    == 0
+                )
+            assert await redis_client.exists(sync_pending_key(str(sid)))
+        else:
+            await redis_client.set(sync_pending_full_key(str(sid)), "1", ex=300)
+        raise http_error(503, "upstream")
+
+    retry_graph.initialize_delta_token.side_effect = fail
+    assert not await pull_sharepoint_content(ctx, params)
+    async with asyncio.timeout(5):
+        await asyncio.gather(*callbacks)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert source.full_sync_retry_count == 2
+        assert source.full_sync_retry_at > datetime.now(timezone.utc) + timedelta(
+            hours=5
+        )
+        queued = await c.session().scalar(
+            sa.select(sa.func.count()).select_from(Jobs).where(Jobs.status == "queued")
+        )
+    if incoming == "manual":
+        assert queued == 1
+        await dispatches.wait_for(2)
+        jid, follow_up = dispatches.deliveries[1]
+        retry_graph.initialize_delta_token.side_effect = None
+        assert await pull_sharepoint_content({"job_id": str(jid)}, follow_up)
+        assert retry_graph.initialize_delta_token.await_count == 2
+    else:
+        assert queued == 0
+        assert retry_graph.initialize_delta_token.await_count == 1
 
 
 @pytest.fixture

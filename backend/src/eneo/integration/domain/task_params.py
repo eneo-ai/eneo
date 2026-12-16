@@ -1,7 +1,7 @@
 """What a queued integration sync job carries to the worker."""
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional, Self
+from typing import TYPE_CHECKING, Literal, Optional, Self
 from uuid import UUID
 
 from eneo.jobs.task_models import ResourceTaskParams
@@ -26,6 +26,7 @@ class SharePointSyncRetry(ResourceTaskParams):
 
 
 class SharepointContentTaskParam(ResourceTaskParams):
+    sync_trigger: Literal["manual", "webhook"] = "manual"
     token_id: Optional[UUID] = None  # For user_oauth integrations
     tenant_app_id: Optional[UUID] = None  # For tenant_app integrations
     integration_knowledge_id: UUID

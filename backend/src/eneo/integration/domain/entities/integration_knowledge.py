@@ -27,6 +27,19 @@ SYNC_STATUS_SUCCESS = "success"
 SYNC_STATUS_ERROR = "error"
 
 
+def sharepoint_change_can_sync(
+    *, has_delta_token: bool, last_sync_status: str, full_sync_retry_at: datetime | None
+) -> bool:
+    """A change can use a cursor or start a source awaiting its first sync.
+
+    After a failure without a cursor, the next full pass covers all changes.
+    Only a due retry or an explicit full sync may start that pass.
+    """
+    return has_delta_token or (
+        full_sync_retry_at is None and last_sync_status != SYNC_STATUS_ERROR
+    )
+
+
 class IntegrationKnowledge(Entity):
     def __init__(
         self,

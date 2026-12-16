@@ -119,8 +119,8 @@
             "sv": "Återuppta SharePoint-importer efter avbrott"
           },
           "body": {
-            "en": "Eneo tries again if a queued SharePoint import fails to start. If the first import times out, the source shows how to retry. Eneo can also retry a full sync up to three times if a temporary error prevents change tracking from starting.",
-            "sv": "Eneo försöker igen om en köad SharePoint-import inte startar. Om den första importen tar för lång tid kan du se på källan hur du startar om den. Om ett tillfälligt fel hindrar Eneo från att börja följa ändringar kan Eneo göra upp till tre nya försök med full synkronisering."
+            "en": "Eneo tries again if a queued SharePoint import fails to start. If the first import times out, the source shows how to retry. If change tracking cannot start, Eneo can retry a full sync up to three times, and you can choose Full Sync to try sooner.",
+            "sv": "Eneo försöker igen om en köad SharePoint-import inte startar. Om den första importen tar för lång tid kan du se på källan hur du startar om den. Om det inte går att börja följa ändringar kan Eneo göra upp till tre nya försök, och du kan välja Fullständig synk för att försöka direkt."
           }
         },
         {
