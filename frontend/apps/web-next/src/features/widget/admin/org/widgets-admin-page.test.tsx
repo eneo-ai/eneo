@@ -87,10 +87,11 @@ describe("WidgetsAdminPage", () => {
     );
     fireEvent.click(confirm);
     const dialog = within(screen.getByRole("dialog"));
-    await dialog.findByText(/Kan bäddas in på https:\/\/new.example.org/);
-    expect(dialog.getByText(/Visa källor Nej · Visa specialistsvar Ja/)).toBeTruthy();
-    expect(dialog.getByText(/Visa källor Ja · Visa specialistsvar Nej/)).toBeTruthy();
-    expect(dialog.getByText(/Kan bäddas in på https:\/\/www.kommun.se/)).toBeTruthy();
+    const review = within(dialog.getByRole("region", { name: "Åtkomst och regler för besökare" }));
+    await review.findByText(/Kan bäddas in på https:\/\/new.example.org/);
+    expect(review.getByText(/Visa källor Nej · Visa specialistsvar Ja/)).toBeTruthy();
+    expect(review.getByText(/Visa källor Ja · Visa specialistsvar Nej/)).toBeTruthy();
+    expect(review.getByText(/Kan bäddas in på https:\/\/www.kommun.se/)).toBeTruthy();
     expect(api.POST).toHaveBeenCalledOnce();
   });
 

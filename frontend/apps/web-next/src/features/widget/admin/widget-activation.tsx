@@ -1,5 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
+import { Layout, LayoutFooter } from "@astryxdesign/core/Layout";
+import { ScrollableArea } from "@astryxdesign/core/ScrollableArea";
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
@@ -72,7 +73,14 @@ export function WidgetActivation({
           />
         }
         content={
-          <LayoutContent>
+          <ScrollableArea
+            axis="block"
+            role="region"
+            label={t("widget_admin_review_access")}
+            paddingInline={4}
+            overscroll="contain"
+            className="focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
+          >
             <div className="flex flex-col gap-3">
               <p className="text-ax-text-secondary text-sm">
                 {t("widget_admin_visitor_access_description")}
@@ -91,7 +99,7 @@ export function WidgetActivation({
               )}
               <WidgetAccessReview widget={widget} />
             </div>
-          </LayoutContent>
+          </ScrollableArea>
         }
         footer={
           <LayoutFooter>
