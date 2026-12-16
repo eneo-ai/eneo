@@ -2,6 +2,8 @@ import { EneoError } from "../client/client.js";
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 import { VisitorSession, storageKey } from "./visitor-session.js";
+const RENEWAL_WINDOW_MS = 30 * 60 * 1000; // 15 minutes of validity plus 15 minutes of grace.
+
 class MemoryStorage {
   store = new Map();
   getItem(key) {
@@ -159,18 +161,59 @@ describe("VisitorSession", () => {
       }
     ]);
   });
+  it("restores the same conversation when a fresh token arrives just before expiry", async () => {
+    const { session, advance } = setup();
+    await session.ensureToken();
+    session.rememberSession("previous");
+    session.invalidate();
+    advance(RENEWAL_WINDOW_MS - 1);
+    const load = mock.fn(async () => {});
+    assert.equal(await session.restoreConversation(load), "restored");
+    assert.deepEqual(load.mock.calls[0].arguments, ["previous"]);
+  });
+
   it("never extends the automatic restore window after a rejected token", async () => {
     const { session, advance } = setup();
     await session.ensureToken();
     session.rememberSession("previous");
     session.invalidate();
     assert.equal(session.canRestore, true);
-    advance(30 * 60 * 1000);
+    advance(RENEWAL_WINDOW_MS);
     assert.equal(session.canRestore, false);
     const load = mock.fn(async () => {});
     assert.equal(await session.restoreConversation(load), "gone");
     assert.equal(load.mock.callCount(), 0);
   });
+
+  for (const retry of [true, false]) {
+    it(`does not reopen an expired chat after a refused first question ${retry ? "with" : "without"} retry`, async () => {
+      const { session, storage, advance } = setup();
+      await session.ensureToken();
+      session.rememberSession("previous");
+      assert.equal(
+        await session.restoreConversation(async () => {
+          throw rejected(503);
+        }),
+        "retry"
+      );
+
+      advance(RENEWAL_WINDOW_MS);
+      const load = mock.fn(async () => {});
+      if (retry) {
+        assert.equal(await session.restoreConversation(load), "gone");
+        assert.equal(session.sessionId, null);
+      }
+
+      // The visitor gets a fresh token. A refused question supplies no new session id.
+      await session.ensureToken();
+      const reopened = setup({ storage });
+      reopened.advance(RENEWAL_WINDOW_MS);
+      assert.equal(reopened.session.visitorId, "visitor-1");
+      assert.equal(reopened.session.hasIdentity, true);
+      assert.equal(await reopened.session.restoreConversation(load), "gone");
+      assert.equal(load.mock.callCount(), 0);
+    });
+  }
 
   it("does not rotate a token that is past the grace window", async () => {
     const { session, createVisitorSession, solve, advance } = setup();

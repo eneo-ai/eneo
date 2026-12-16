@@ -263,7 +263,9 @@ export function WidgetChat({
     let disposed = false;
     if (config.single_turn) {
       session.rememberSession(null);
-    } else if (session.canRestore) {
+    } else if (restoringSession) {
+      // Always finish the restoration that blocked sending during render.
+      // The SDK handles expiry between render and this effect.
       // A remount (including Strict Mode's setup/cleanup cycle) must not
       // start a second request or cancel the live mount's token renewal.
       queueMicrotask(() => {

@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@8813f164fdc8
+translationSource: guides/embed-widget.mdx@1c41f40189aa
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -675,7 +675,10 @@ Widgeten använder inga kakor. När besökaren skickar sitt första meddelande
 sparar ramen en slumpmässig besökaridentitet från Eneo, ett tillhörande bevis,
 aktuell token med dess giltighetstid och konversationens id i sin `localStorage`.
 Själva samtalstexten sparas inte där. Det kan göra att samtalet fortsätter när
-besökaren byter sida. Om ett tillfälligt nätfel hindrar chatten från att öppna samtalet kan besökaren försöka igen eller starta ett nytt. Med lagringstid `0` sparas inget konversations-id och
+besökaren byter sida. Om ett tillfälligt nätfel hindrar chatten från att öppna
+samtalet kan besökaren försöka igen eller starta ett nytt. När besökarens token
+har gått ut och tiden för förnyelse har passerat öppnas en tom chatt om
+besökaren laddar om sidan. Med lagringstid `0` sparas inget konversations-id och
 samtalet kan inte fortsätta. Webbläsare kan dela upp, rensa eller blockera
 lagring i tredjepartsramar, så fortsättningen är inte garanterad. Redan när
 chattsidan laddas håller webbramverket också sidans rullningsläge i ramens

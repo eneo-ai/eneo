@@ -142,14 +142,14 @@ function shownAlerts(): string[] {
     .filter(Boolean);
 }
 
-function renderChat(widget: WidgetPublicConfig, client: WidgetClient) {
+function renderChat(widget: WidgetPublicConfig, client: WidgetClient, onSession = () => {}) {
   return renderInApp(
     <StrictMode>
       <WidgetChat
         config={widget}
         client={client}
         hostOrigin={null}
-        onSession={() => {}}
+        onSession={onSession}
         persona={personaView(widget)}
       />
     </StrictMode>
@@ -309,6 +309,29 @@ describe("WidgetChat", () => {
     );
     return visitor;
   }
+
+  it("accepts a new question if the restore window closes while mounting", async () => {
+    const { client, ask } = fakeClient();
+    rememberVisitor();
+    const now = Date.now;
+    const clock = vi.spyOn(Date, "now");
+    try {
+      // The token is still renewable during render, but no longer at mount.
+      renderChat(config(), client, () => {
+        clock.mockImplementation(() => now() + 15 * 60 * 1000);
+      });
+      await act(async () => {});
+      expect(rememberedSession()).toBeNull();
+      expect(client.conversations.get).not.toHaveBeenCalled();
+      typeQuestion("Ny fråga");
+      await screen.findByText("Pour over: 15 g kaffe på 250 g vatten.");
+      expect(ask).toHaveBeenCalledWith(
+        expect.objectContaining({ question: "Ny fråga", conversation: { id: null } })
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   it("retries a saved conversation after a network failure", async () => {
     const { client } = fakeClient();

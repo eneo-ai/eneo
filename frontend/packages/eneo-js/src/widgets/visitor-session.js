@@ -103,14 +103,18 @@ export class VisitorSession {
   }
 
   /**
-   * Only a definitive ownership decision ends a conversation. Keep the
-   * reference across transport failures, rate limits and widget outages.
+   * Keep the reference across temporary failures while renewal is possible.
+   * Expiry or a definitive ownership rejection ends automatic restoration.
    * @param {(sessionId: string) => Promise<unknown>} load
    * @returns {Promise<"restored" | "gone" | "unavailable" | "retry">}
    */
   async restoreConversation(load) {
     const id = this.sessionId;
-    if (!id || !this.canRestore) return "gone";
+    if (!id) return "gone";
+    if (!this.canRestore) {
+      this.rememberSession(null);
+      return "gone";
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         await this.ensureToken();
@@ -215,7 +219,11 @@ export class VisitorSession {
       visitor_key: session.visitor_key,
       token: session.token,
       expires_at: this.#now() + session.expires_in * 1000,
-      session_id: this.#state?.visitor_id === session.visitor_id ? this.#state.session_id : null
+      // Minting for a new question must not revive an expired conversation.
+      session_id:
+        this.#state?.visitor_id === session.visitor_id && this.#withinRenewalWindow
+          ? this.#state.session_id
+          : null
     };
     this.#save();
     return session.token;
