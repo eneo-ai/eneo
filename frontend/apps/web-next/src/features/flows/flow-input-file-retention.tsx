@@ -206,8 +206,8 @@ function InputFileRetentionForm({ flow, onClose }: { flow: FlowPublic; onClose: 
             <div className="flex flex-col gap-2">
               <TextInput
                 ref={field}
-                // The one value the dialog is opened for (Astryx's Dialog focuses it on open).
-                data-autofocus=""
+                // The one value the dialog is opened for.
+                hasAutoFocus
                 label={t("flows_retention_input_files_hours_label")}
                 description={hint}
                 value={text}
