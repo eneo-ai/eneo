@@ -209,6 +209,73 @@ async def test_waiting_job_rechecks_the_sign_in_when_the_holder_exits(
             await asyncio.gather(first_job, next_job, return_exceptions=True)
 
 
+async def test_preloaded_jobs_do_not_submit_an_already_rotated_grant(
+    db_container, monkeypatch
+):
+    async with db_container() as first:
+        await _sign_in(first, "old")
+
+    grants = []
+
+    async def refresh(self, app):
+        grants.append(app.service_account_refresh_token)
+        return {
+            "access_token": "accepted",
+            "refresh_token": "winner",
+            "expires_in": "3600",
+        }
+
+    monkeypatch.setattr(ServiceAccountAuthService, "_refresh", refresh)
+    async with db_container() as a, db_container() as b, db_container() as c:
+        # All three jobs read the original version. None waits on a lock.
+        jobs = [(job.org_token_provider(), await _read_app(job)) for job in (a, b, c)]
+        for provider, app in jobs:
+            assert await provider.get_access_token(app) == "accepted"
+            assert app.service_account_refresh_token == "winner"
+    assert grants == ["old"]
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+async def test_concurrent_forced_refreshes_share_a_new_token(
+    db_container, monkeypatch, rotate
+):
+    async with db_container() as first:
+        await _sign_in(first, "old")
+
+    grants = []
+
+    async def refresh(self, app):
+        grants.append(app.service_account_refresh_token)
+        number = len(grants)
+        # Let the other two jobs request a fresh token during this response.
+        await asyncio.sleep(0)
+        response = {"access_token": f"token-{number}", "expires_in": "3600"}
+        if rotate:
+            response["refresh_token"] = f"rotation-{number}"
+        return response
+
+    monkeypatch.setattr(ServiceAccountAuthService, "_refresh", refresh)
+    async with db_container() as a, db_container() as b, db_container() as c:
+        assert (
+            await a.org_token_provider().get_access_token(await _read_app(a))
+            == "token-1"
+        )
+        jobs = [(job.org_token_provider(), await _read_app(job)) for job in (a, b, c)]
+        tokens = await asyncio.gather(
+            *(
+                provider.get_access_token(app, force_refresh=True)
+                for provider, app in jobs
+            )
+        )
+        assert tokens == ["token-2"] * 3
+        assert grants == ["old", "rotation-1" if rotate else "old"]
+        # Another, later 401 must still request a fresh response.
+        assert (
+            await a.org_token_provider().access_token_provider(await _read_app(a))()
+            == "token-3"
+        )
+
+
 async def test_separate_jobs_reuse_only_the_current_verified_sign_in(
     db_container, monkeypatch
 ):

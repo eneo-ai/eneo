@@ -29,6 +29,9 @@ from eneo.integration.infrastructure.auth_service.org_token_provider import (
     OrgTokenProvider,
     SharePointCredentialsInvalidError,
 )
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+)
 from eneo.integration.infrastructure.detached_tasks import pending_detached_tasks
 from eneo.integration.infrastructure.sharepoint_subscription_service import (
     SharePointSubscriptionService,
@@ -904,7 +907,7 @@ class TestRemoveKnowledge:
         tenant_sharepoint_app_repo = AsyncMock()
         tenant_sharepoint_app_repo.one.return_value = tenant_app_service_account
 
-        service_account_auth_service = AsyncMock()
+        service_account_auth_service = AsyncMock(spec=ServiceAccountAuthService)
         service_account_auth_service.refresh_access_token.return_value = {
             "access_token": "service-account-token",
             "refresh_token": "new-refresh-token",
@@ -1232,7 +1235,7 @@ class TestCreateSpaceIntegrationKnowledge:
         tenant_sharepoint_app_repo = AsyncMock()
         tenant_sharepoint_app_repo.one.return_value = tenant_app_service_account
 
-        service_account_auth_service = AsyncMock()
+        service_account_auth_service = AsyncMock(spec=ServiceAccountAuthService)
         service_account_auth_service.refresh_access_token.return_value = {
             "access_token": "service-account-token",
             "refresh_token": "new-refresh-token",

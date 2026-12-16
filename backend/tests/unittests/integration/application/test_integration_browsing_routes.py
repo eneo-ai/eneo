@@ -14,6 +14,9 @@ from eneo.integration.domain.entities.integration_preview import IntegrationPrev
 from eneo.integration.domain.entities.oauth_token import SharePointToken
 from eneo.integration.domain.repositories.oauth_token_repo import OauthTokenRepository
 from eneo.integration.domain.value_objects import IntegrationType
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+)
 from eneo.integration.infrastructure.preview_service.sharepoint_tree_service import (
     SharePointTreeService,
 )
@@ -63,7 +66,7 @@ def browsing_api(integration_access, monkeypatch, authenticated_integration_app)
     tokens.one_or_none.return_value = token
     app_tokens = AsyncMock()
     app_tokens.get_access_token.return_value = "fixture-app-token"
-    service_tokens = AsyncMock()
+    service_tokens = AsyncMock(spec=ServiceAccountAuthService)
     service_tokens.refresh_access_token.return_value = {
         "access_token": "fixture-service-token",
         "refresh_token": "rotated-service-refresh",

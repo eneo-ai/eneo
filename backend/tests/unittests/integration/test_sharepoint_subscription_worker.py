@@ -17,6 +17,9 @@ from eneo.integration.domain.entities.sharepoint_subscription import (
 from eneo.integration.infrastructure.auth_service.org_token_provider import (
     OrgTokenProvider,
 )
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+)
 from eneo.integration.infrastructure.sharepoint_subscription_worker import (
     cleanup_orphaned_subscriptions,
     get_token_for_subscription,
@@ -61,7 +64,9 @@ def mock_container():
     # Mock services
     container.oauth_token_service = MagicMock(return_value=AsyncMock())
     container.tenant_app_auth_service = MagicMock(return_value=AsyncMock())
-    container.service_account_auth_service = MagicMock(return_value=AsyncMock())
+    container.service_account_auth_service = MagicMock(
+        return_value=AsyncMock(spec=ServiceAccountAuthService)
+    )
     container.sharepoint_subscription_service = MagicMock(return_value=AsyncMock())
     container.org_token_provider = MagicMock(
         side_effect=lambda: OrgTokenProvider(

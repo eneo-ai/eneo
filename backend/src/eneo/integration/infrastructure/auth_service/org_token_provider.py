@@ -229,16 +229,28 @@ class OrgTokenProvider:
 
         key = (asyncio.get_running_loop(), app.id, app.credential_revision)
         lock = _sign_in_locks.setdefault(key, asyncio.Lock())
+        service = self.service_account_auth_service
+        seen = service.cached(app.id)
         waiting = lock.locked()
         async with lock:
-            if waiting:
-                # The holder may have rotated, lost or replaced our grant.
+            # A job can read the original version before the holder finishes
+            # yet reach this method after the lock has already been released.
+            if waiting or (
+                seen is not None
+                and seen.credential_revision == app.credential_revision
+                and seen.auth_version > app.auth_version
+            ):
                 current = await self._same_sign_in(app)
-                if current.auth_version > app.auth_version:
-                    if current.auth_status != AUTH_STATUS_OK:
-                        raise SharePointCredentialsChangedError()
-                    force_refresh = False
+                if (
+                    current.auth_version > app.auth_version
+                    and current.auth_status != AUTH_STATUS_OK
+                ):
+                    raise SharePointCredentialsChangedError()
                 app.apply_auth_outcome(current)
+                # Concurrent 401s may share a newly accepted response even
+                # without grant rotation. A cache hit never replaces the entry.
+                if waiting and service.cached(app.id) is not seen:
+                    force_refresh = False
             return await self._acquire_service_account(app, force_refresh=force_refresh)
 
     async def _acquire_service_account(

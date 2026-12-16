@@ -17,6 +17,7 @@ from eneo.integration.infrastructure.auth_service.org_token_provider import (
     OrgTokenProvider,
 )
 from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
     ServiceAccountTokenResult,
 )
 from eneo.integration.presentation.admin_models import TenantSharePointAppPublic
@@ -171,7 +172,7 @@ async def test_token_helper_persists_rotated_service_account_refresh_token():
     tenant_app_repo.get_by_id.return_value = tenant_app
     container.tenant_sharepoint_app_repo.return_value = tenant_app_repo
 
-    service_account_auth = AsyncMock()
+    service_account_auth = AsyncMock(spec=ServiceAccountAuthService)
     service_account_auth.refresh_access_token.return_value = {
         "access_token": "service-account-access-token",
         "refresh_token": "new-refresh-token",
