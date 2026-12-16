@@ -948,8 +948,8 @@ class TestRemoveKnowledge:
         tenant_app_service_account.update_refresh_token.assert_called_once_with(
             "new-refresh-token"
         )
-        tenant_sharepoint_app_repo.update.assert_called_once_with(
-            tenant_app_service_account
+        tenant_sharepoint_app_repo.record_auth_outcome.assert_awaited_once_with(
+            tenant_app_service_account, rotated=True
         )
 
 
@@ -1286,8 +1286,8 @@ class TestCreateSpaceIntegrationKnowledge:
         tenant_app_service_account.update_refresh_token.assert_called_once_with(
             "new-refresh-token"
         )
-        tenant_sharepoint_app_repo.update.assert_called_once_with(
-            tenant_app_service_account
+        tenant_sharepoint_app_repo.record_auth_outcome.assert_awaited_once_with(
+            tenant_app_service_account, rotated=True
         )
 
     async def test_create_knowledge_tenant_app_requires_admin_permission(
@@ -2530,4 +2530,4 @@ class TestOrgTokenProviderWiring:
 
     def test_container_wires_the_token_provider(self):
         assert "org_token_provider" in Container.integration_knowledge_service.kwargs
-        assert "encryption_service" in Container.org_token_provider.kwargs
+        assert "encryption_service" in Container.tenant_sharepoint_app_mapper.kwargs

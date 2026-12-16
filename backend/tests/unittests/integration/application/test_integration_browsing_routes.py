@@ -280,7 +280,9 @@ async def test_authorized_preview_and_tree_still_work(
         browsing_api.tokens.one_or_none.assert_not_awaited()
     if auth_method == "service_account":
         assert case.app.service_account_refresh_token == "rotated-service-refresh"
-        case.app_repo.update.assert_awaited_once_with(case.app)
+        case.app_repo.record_auth_outcome.assert_awaited_once_with(
+            case.app, rotated=True
+        )
         browsing_api.app_tokens.get_access_token.assert_not_awaited()
     else:
         browsing_api.service_tokens.refresh_access_token.assert_not_awaited()

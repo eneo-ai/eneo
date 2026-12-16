@@ -94,8 +94,8 @@ async def test_organization_selection_uses_its_approved_app(
     token_router.oauth_token_service.get_oauth_token_by_user_integration.assert_not_awaited()
     if auth_method == "service_account":
         assert case.app.service_account_refresh_token == "rotated-refresh"
-        token_router.org_token_provider.tenant_app_repo.update.assert_awaited_once_with(
-            case.app
+        token_router.org_token_provider.tenant_app_repo.record_auth_outcome.assert_awaited_once_with(
+            case.app, rotated=True
         )
 
 

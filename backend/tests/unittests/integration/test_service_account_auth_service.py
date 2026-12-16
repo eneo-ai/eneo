@@ -370,7 +370,14 @@ class TestAccessTokenCache:
         assert client.post.call_count == 1
 
     @pytest.mark.parametrize(
-        "miss", ["secret-changed", "account-changed", "expiring", "forced"]
+        "miss",
+        [
+            "secret-changed",
+            "account-changed",
+            "same-account-reauth",
+            "expiring",
+            "forced",
+        ],
     )
     async def test_the_cache_misses_when_it_must(
         self, service, mock_tenant_app, mock_token_response, miss
@@ -388,6 +395,8 @@ class TestAccessTokenCache:
                 mock_tenant_app.client_secret = "rotated-secret"
             elif miss == "account-changed":
                 mock_tenant_app.service_account_email = "other@contoso.com"
+            elif miss == "same-account-reauth":
+                mock_tenant_app.credential_revision = uuid4()
             second = await service.refresh_access_token(
                 mock_tenant_app, force_refresh=miss == "forced"
             )

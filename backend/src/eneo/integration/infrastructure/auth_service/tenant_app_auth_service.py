@@ -20,7 +20,14 @@ DEFAULT_AUTH_TIMEOUT = 30.0
 
 def credentials_fingerprint(app: TenantSharePointApp) -> str:
     """Identifies the credential set a token was minted with, never the secret."""
-    material = "\x00".join((app.tenant_domain, app.client_id, app.client_secret))
+    material = "\x00".join(
+        (
+            app.tenant_domain,
+            app.client_id,
+            app.client_secret,
+            str(app.credential_revision),
+        )
+    )
     return hashlib.sha256(material.encode()).hexdigest()
 
 

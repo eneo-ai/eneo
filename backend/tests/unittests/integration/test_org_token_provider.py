@@ -24,8 +24,15 @@ from eneo.integration.infrastructure.auth_service.org_token_provider import (
     loggable_token_reason,
     summarize_token_endpoint_error,
 )
+from eneo.integration.infrastructure.mappers.tenant_sharepoint_app_mapper import (
+    TenantSharePointAppMapper,
+)
+from eneo.integration.infrastructure.tenant_sharepoint_app_repo_impl import (
+    TenantSharePointAppRepositoryImpl,
+)
 
 _MODULE = "eneo.integration.infrastructure.auth_service.org_token_provider"
+_REPO = "eneo.integration.infrastructure.tenant_sharepoint_app_repo_impl"
 _NOW = datetime.now(timezone.utc)
 
 
@@ -92,6 +99,8 @@ class _FakeSessionManager:
                 Exception("canceling statement due to lock timeout"),
             )
 
+        return MagicMock(rowcount=1)
+
     async def _begin(self):
         yield
 
@@ -99,20 +108,27 @@ class _FakeSessionManager:
         return [stmt for stmt in self.statements if isinstance(stmt, sa.Update)]
 
 
-def _provider(app_auth=None, account_auth=None, *, encryption=True):
-    repo = AsyncMock()
-    repo.update.side_effect = lambda obj: obj
-    encryption_service = MagicMock()
-    encryption_service.encrypt.side_effect = lambda value: f"enc:{value}"
+def _provider(app_auth=None, account_auth=None):
+    session = MagicMock()
+    session.begin_nested = asynccontextmanager(_empty_transaction)
+    session.scalar = AsyncMock(return_value=True)
+    session.execute = AsyncMock(return_value=MagicMock(rowcount=1))
+    encryption = MagicMock()
+    encryption.encrypt.side_effect = lambda value: f"enc:{value}"
     return (
         OrgTokenProvider(
-            tenant_app_repo=repo,
+            tenant_app_repo=TenantSharePointAppRepositoryImpl(
+                session, TenantSharePointAppMapper(encryption)
+            ),
             tenant_app_auth_service=app_auth or AsyncMock(),
             service_account_auth_service=account_auth or AsyncMock(),
-            encryption_service=encryption_service if encryption else None,
         ),
-        repo,
+        session,
     )
+
+
+async def _empty_transaction():
+    yield
 
 
 class TestSuccess:
@@ -128,7 +144,7 @@ class TestSuccess:
         )
         sessions = _FakeSessionManager()
 
-        with patch(f"{_MODULE}.sessionmanager", sessions):
+        with patch(f"{_REPO}.sessionmanager", sessions):
             assert await provider.get_access_token(app) == "at"
 
         assert app.auth_status == "ok"
@@ -139,7 +155,7 @@ class TestSuccess:
         assert written["service_account_refresh_token_encrypted"] == "enc:refresh-2"
         assert written["last_auth_error"] is None
         assert written["last_auth_success_at"] == app.last_auth_success_at
-        repo.update.assert_not_awaited()
+        repo.execute.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "previous, rotated, persisted",
@@ -171,7 +187,7 @@ class TestSuccess:
         app = _app(AUTH_METHOD_SERVICE_ACCOUNT, **previous)
         sessions = _FakeSessionManager()
 
-        with patch(f"{_MODULE}.sessionmanager", sessions):
+        with patch(f"{_REPO}.sessionmanager", sessions):
             assert await provider.get_access_token(app) == "at"
 
         assert app.auth_status == "ok"
@@ -180,25 +196,7 @@ class TestSuccess:
             (update,) = sessions.updates()
             params = update.compile().params
             assert params["service_account_refresh_token_encrypted"] == "enc:refresh-2"
-        repo.update.assert_not_awaited()
-
-    async def test_service_account_rotation_without_encryption_uses_the_callers_repo(
-        self,
-    ):
-        account_auth = AsyncMock()
-        account_auth.refresh_access_token.return_value = {
-            "access_token": "at",
-            "refresh_token": "refresh-2",
-        }
-        provider, repo = _provider(account_auth=account_auth, encryption=False)
-        app = _app(AUTH_METHOD_SERVICE_ACCOUNT)
-        sessions = _FakeSessionManager()
-
-        with patch(f"{_MODULE}.sessionmanager", sessions):
-            assert await provider.get_access_token(app) == "at"
-
-        assert sessions.statements == []
-        repo.update.assert_awaited_once_with(app)
+        repo.execute.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "previous, persisted",
@@ -230,13 +228,13 @@ class TestSuccess:
         app = _app(**previous)
         sessions = _FakeSessionManager()
 
-        with patch(f"{_MODULE}.sessionmanager", sessions):
+        with patch(f"{_REPO}.sessionmanager", sessions):
             assert await provider.get_access_token(app, force_refresh=True) == "at"
 
         app_auth.get_access_token.assert_awaited_once_with(app, force_refresh=True)
         assert app.auth_status == "ok"
         assert len(sessions.updates()) == (1 if persisted else 0)
-        repo.update.assert_not_awaited()
+        repo.execute.assert_not_awaited()
 
     async def test_success_write_falls_back_to_the_callers_transaction_on_lock_timeout(
         self,
@@ -248,14 +246,16 @@ class TestSuccess:
         sessions = _FakeSessionManager(lock_timeout=True)
 
         with (
-            patch(f"{_MODULE}.sessionmanager", sessions),
-            patch(f"{_MODULE}.logger") as log,
+            patch(f"{_REPO}.sessionmanager", sessions),
+            patch(f"{_REPO}.logger") as log,
         ):
             assert await provider.get_access_token(app) == "at"
 
         assert len(sessions.updates()) == 1
         assert app.auth_status == "ok"
-        repo.update.assert_awaited_once_with(app)
+        assert any(
+            isinstance(c.args[0], sa.Update) for c in repo.execute.await_args_list
+        )
         logged = [
             str(call.args[0]) % call.args[1:] for call in log.warning.call_args_list
         ]
@@ -267,14 +267,15 @@ class TestSuccess:
             "access_token": "at",
             "refresh_token": "refresh-2",
         }
-        provider, repo = _provider(account_auth=account_auth, encryption=False)
-        repo.update.side_effect = RuntimeError("connection lost")
+        provider, repo = _provider(account_auth=account_auth)
+        repo.execute.side_effect = RuntimeError("connection lost")
         app = _app(AUTH_METHOD_SERVICE_ACCOUNT)
 
-        assert await provider.get_access_token(app) == "at"
+        with patch(f"{_REPO}.sessionmanager", _FakeSessionManager(fail=True)):
+            assert await provider.get_access_token(app) == "at"
 
         assert app.service_account_refresh_token == "refresh-2"
-        repo.update.assert_awaited_once_with(app)
+        repo.execute.assert_awaited()
 
 
 class TestFailure:
@@ -355,7 +356,7 @@ class TestFailure:
         )
         sessions = _FakeSessionManager()
 
-        with patch(f"{_MODULE}.sessionmanager", sessions):
+        with patch(f"{_REPO}.sessionmanager", sessions):
             with pytest.raises(SharePointCredentialsInvalidError) as exc_info:
                 await provider.get_access_token(app)
 
@@ -366,7 +367,7 @@ class TestFailure:
         update = sessions.statements[-1]
         assert isinstance(update, sa.Update)
         assert update.table.name == "tenant_sharepoint_apps"
-        repo.update.assert_not_awaited()
+        repo.execute.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "sessions",
@@ -383,12 +384,14 @@ class TestFailure:
         provider, repo = _provider(app_auth=app_auth)
         app = _app()
 
-        with patch(f"{_MODULE}.sessionmanager", sessions):
+        with patch(f"{_REPO}.sessionmanager", sessions):
             with pytest.raises(SharePointCredentialsInvalidError):
                 await provider.get_access_token(app)
 
         assert app.auth_status == "error"
-        repo.update.assert_awaited_once_with(app)
+        assert any(
+            isinstance(c.args[0], sa.Update) for c in repo.execute.await_args_list
+        )
 
     @pytest.mark.parametrize(
         "error",
@@ -416,13 +419,13 @@ class TestFailure:
         app = _app(last_auth_success_at=_NOW)
         sessions = _FakeSessionManager()
 
-        with patch(f"{_MODULE}.sessionmanager", sessions):
+        with patch(f"{_REPO}.sessionmanager", sessions):
             with pytest.raises(type(error)):
                 await provider.get_access_token(app)
 
         assert app.auth_status == "ok"
         assert sessions.statements == []
-        repo.update.assert_not_awaited()
+        repo.execute.assert_not_awaited()
 
 
 class TestTestConnection:
@@ -434,7 +437,7 @@ class TestTestConnection:
         provider, _ = _provider(account_auth=account_auth)
         app = _app(AUTH_METHOD_SERVICE_ACCOUNT)
 
-        with patch(f"{_MODULE}.sessionmanager", _FakeSessionManager()):
+        with patch(f"{_REPO}.sessionmanager", _FakeSessionManager()):
             assert await provider.test_connection(app) == (
                 False,
                 "AADSTS50173: revoked",
@@ -447,7 +450,7 @@ class TestTestConnection:
         provider, _ = _provider(account_auth=account_auth)
         app = _app(AUTH_METHOD_SERVICE_ACCOUNT)
 
-        with patch(f"{_MODULE}.sessionmanager", _FakeSessionManager()):
+        with patch(f"{_REPO}.sessionmanager", _FakeSessionManager()):
             assert await provider.test_connection(app) == (True, None)
         assert app.auth_status == "ok"
 
@@ -463,7 +466,7 @@ async def test_access_token_provider_forces_a_fresh_token(auth_method):
     provider, _ = _provider(app_auth=app_auth, account_auth=account_auth)
     app = _app(auth_method, last_auth_success_at=_NOW)
 
-    with patch(f"{_MODULE}.sessionmanager", _FakeSessionManager()):
+    with patch(f"{_REPO}.sessionmanager", _FakeSessionManager()):
         assert await provider.access_token_provider(app)() == "fresh"
     if auth_method == AUTH_METHOD_SERVICE_ACCOUNT:
         account_auth.refresh_access_token.assert_awaited_once_with(
@@ -539,7 +542,7 @@ async def test_a_recorded_refusal_logs_no_description():
     provider, _ = _provider(app_auth=app_auth)
 
     with (
-        patch(f"{_MODULE}.sessionmanager", _FakeSessionManager()),
+        patch(f"{_REPO}.sessionmanager", _FakeSessionManager()),
         patch(f"{_MODULE}.logger") as log,
     ):
         with pytest.raises(SharePointCredentialsInvalidError):

@@ -19,7 +19,9 @@ class TenantSharePointAppRepository(ABC):
         ...
 
     @abstractmethod
-    async def get_by_tenant(self, tenant_id: UUID) -> "Optional[TenantSharePointApp]":
+    async def get_by_tenant(
+        self, tenant_id: UUID, *, for_update: bool = False
+    ) -> "Optional[TenantSharePointApp]":
         """Get the SharePoint app configuration for a tenant.
 
         Returns None if no app is configured for this tenant.
@@ -43,6 +45,18 @@ class TenantSharePointAppRepository(ABC):
     @abstractmethod
     async def update(self, obj: "TenantSharePointApp") -> "TenantSharePointApp":
         """Update an existing tenant SharePoint app configuration."""
+        ...
+
+    @abstractmethod
+    async def is_current(self, app: "TenantSharePointApp") -> bool:
+        """Whether the sign-in used for a token is still active."""
+        ...
+
+    @abstractmethod
+    async def record_auth_outcome(
+        self, app: "TenantSharePointApp", *, rotated: bool
+    ) -> bool:
+        """Return False if this request's sign-in or refresh token was replaced."""
         ...
 
     @abstractmethod

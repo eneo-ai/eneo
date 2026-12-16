@@ -189,7 +189,9 @@ async def test_token_helper_persists_rotated_service_account_refresh_token():
 
     assert token.access_token == "service-account-access-token"
     tenant_app.update_refresh_token.assert_called_once_with("new-refresh-token")
-    tenant_app_repo.update.assert_called_once_with(tenant_app)
+    tenant_app_repo.record_auth_outcome.assert_awaited_once_with(
+        tenant_app, rotated=True
+    )
 
 
 def _callback_container(stored: dict[str, str], user_id, tenant_id):
@@ -263,6 +265,7 @@ async def test_reauth_state_carries_no_secret_and_callback_reuses_stored_app():
         assert "stored-client-secret" not in stored_blob
         assert json.loads(encryption.decrypt(stored_blob)) == {
             "reauth": "1",
+            "credential_revision": str(app.credential_revision),
             "tenant_id": str(user.tenant_id),
             "user_id": str(user.id),
             "redirect_uri": "https://eneo.example/integrations/callback/token/",
@@ -299,8 +302,42 @@ async def test_reauth_state_carries_no_secret_and_callback_reuses_stored_app():
     configure_kwargs = tenant_app_service.configure_service_account.await_args.kwargs
     assert configure_kwargs["client_secret"] == "stored-client-secret"
     assert configure_kwargs["refresh_token"] == "new-refresh"
+    assert configure_kwargs["expected_revision"] == app.credential_revision
     assert result.id == app.id
     assert redis.store == {}
+
+
+@pytest.mark.asyncio
+async def test_reauth_callback_rejects_an_already_replaced_sign_in():
+    user_id, tenant_id = uuid4(), uuid4()
+    container = _callback_container(
+        {
+            "reauth": "1",
+            "credential_revision": str(uuid4()),
+            "tenant_id": str(tenant_id),
+            "user_id": str(user_id),
+            "redirect_uri": "https://eneo.example/integrations/callback/token/",
+        },
+        user_id,
+        tenant_id,
+    )
+    service = AsyncMock()
+    service.get_active_app_for_tenant.return_value = _service_account_app(tenant_id)
+    container.tenant_sharepoint_app_service.return_value = service
+    with (
+        patch(
+            f"{_ROUTER}.get_settings",
+            return_value=MagicMock(sharepoint_webhook_client_state="secret"),
+        ),
+        patch(f"{_ROUTER}.ServiceAccountAuthService") as auth_cls,
+        pytest.raises(HTTPException) as exc,
+    ):
+        await service_account_auth_callback(
+            callback=MagicMock(state="state-1", auth_code="code"), container=container
+        )
+    assert exc.value.status_code == 409
+    auth_cls.return_value.exchange_token.assert_not_called()
+    service.configure_service_account.assert_not_awaited()
 
 
 @pytest.mark.asyncio

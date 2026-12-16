@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 
 from eneo.authentication.endpoint_access import Authentication, endpoint_access
 from eneo.integration.application.tenant_sharepoint_app_service import (
+    SignInReplacedError,
     TenantSharePointAppService,
 )
 from eneo.integration.domain.entities.sharepoint_subscription import (
@@ -1209,6 +1210,7 @@ async def restart_service_account_auth(
         state,
         {
             "reauth": "1",
+            "credential_revision": str(app.credential_revision),
             "tenant_id": str(user.tenant_id),
             "user_id": str(user.id),
             "redirect_uri": redirect_uri,
@@ -1294,6 +1296,7 @@ async def service_account_auth_callback(
             container.tenant_sharepoint_app_service()
         )
 
+        expected_revision = None
         if stored_state.get("reauth"):
             stored_app = await tenant_app_service.get_active_app_for_tenant(
                 user.tenant_id
@@ -1303,6 +1306,9 @@ async def service_account_auth_callback(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="No active service account is configured for this organization.",
                 )
+            expected_revision = stored_app.credential_revision
+            if stored_state.get("credential_revision") != str(expected_revision):
+                raise SignInReplacedError()
             client_id = stored_app.client_id
             client_secret = stored_app.client_secret
             tenant_domain = stored_app.tenant_domain
@@ -1333,6 +1339,7 @@ async def service_account_auth_callback(
             tenant_domain=tenant_domain,
             refresh_token=token_result.refresh_token,
             service_account_email=token_result.email or "unknown",
+            expected_revision=expected_revision,
             created_by=user.id,
         )
 
@@ -1420,6 +1427,11 @@ async def service_account_auth_callback(
 
         return _to_app_public(app, encryption_service)
 
+    except SignInReplacedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The SharePoint configuration changed. Please start sign-in again.",
+        ) from exc
     except (HTTPException, OAuthCodeRejectedError, OAuthClientRejectedError):
         raise
     except Exception as exc:

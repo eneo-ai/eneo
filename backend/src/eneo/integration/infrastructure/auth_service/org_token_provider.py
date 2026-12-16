@@ -11,16 +11,12 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Awaitable, Callable, Optional, Protocol, cast
+from typing import TYPE_CHECKING, Awaitable, Callable, Optional, cast
 
 import httpx
-import sqlalchemy as sa
 
-from eneo.database.database import sessionmanager
-from eneo.database.tables.tenant_sharepoint_app_table import (
-    TenantSharePointApp as TenantSharePointAppDBModel,
-)
 from eneo.integration.domain.entities.tenant_sharepoint_app import (
+    AUTH_STATUS_ERROR,
     AUTH_STATUS_OK,
     TenantSharePointApp,
 )
@@ -29,21 +25,26 @@ from eneo.main.logging import get_logger
 from eneo.observability.error_text import user_visible_error
 
 if TYPE_CHECKING:
+    from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
+        TenantSharePointAppRepository,
+    )
     from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
         ServiceAccountAuthService,
     )
     from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
         TenantAppAuthService,
     )
-    from eneo.settings.encryption_service import EncryptionService
 
 logger = get_logger(__name__)
 
 AccessTokenProvider = Callable[[], Awaitable[str]]
 
 
-class TenantAppWriter(Protocol):
-    async def update(self, obj: TenantSharePointApp) -> TenantSharePointApp: ...
+class SharePointCredentialsChangedError(Exception):
+    """The result belongs to a grant that has since been replaced."""
+
+    def __init__(self) -> None:
+        super().__init__("SharePoint credentials changed during sign-in. Please retry.")
 
 
 CREDENTIALS_INVALID_MESSAGE = (
@@ -72,7 +73,6 @@ _CREDENTIAL_REQUEST_MARKERS = ("AADSTS90002", "AADSTS700016")
 # A cached tenant-app token is reused for up to an hour; the success stamp is
 # refreshed at most this often so browsing does not write the row per request.
 _SUCCESS_PERSIST_INTERVAL = timedelta(minutes=15)
-_HEALTH_WRITE_LOCK_TIMEOUT = "2s"
 
 
 class SharePointCredentialsInvalidError(Exception):
@@ -182,73 +182,19 @@ def describe_credential_failure(exc: BaseException) -> Optional[str]:
     return None
 
 
-async def persist_auth_health(
-    app: TenantSharePointApp,
-    *,
-    fallback_repo: TenantAppWriter,
-    extra_values: Optional[dict[str, object]] = None,
-) -> None:
-    """Write the app's health columns so they survive the caller's rollback.
-
-    A credential failure usually ends the request or job with an error, which
-    rolls back its transaction. The columns are therefore written on their own
-    connection. Successes take the same path so the caller's transaction never
-    holds the row, which would otherwise make a later failure write in that
-    transaction wait out the lock timeout. If the own connection cannot lock
-    the row within a short timeout, the write falls back to the caller's
-    transaction instead of waiting on itself.
-    """
-    values: dict[str, object] = {
-        "last_auth_error": app.last_auth_error,
-        "last_auth_error_at": app.last_auth_error_at,
-        "last_auth_success_at": app.last_auth_success_at,
-        **(extra_values or {}),
-    }
-    try:
-        async with sessionmanager.session() as session, session.begin():
-            await session.execute(
-                sa.text(f"SET LOCAL lock_timeout = '{_HEALTH_WRITE_LOCK_TIMEOUT}'")
-            )
-            await session.execute(
-                sa.update(TenantSharePointAppDBModel)
-                .where(TenantSharePointAppDBModel.id == app.id)
-                .values(**values)
-            )
-        return
-    except Exception as exc:
-        # The exception text can carry the statement's bound parameters, among
-        # them the encrypted refresh token; log the kind only.
-        logger.warning(
-            "Could not record SharePoint credential health for app %s on its own "
-            "connection (%s); recording in the current transaction instead",
-            app.id,
-            type(exc).__name__,
-        )
-    try:
-        await fallback_repo.update(app)
-    except Exception as exc:
-        logger.warning(
-            "Could not record SharePoint credential health for app %s (%s)",
-            app.id,
-            type(exc).__name__,
-        )
-
-
 class OrgTokenProvider:
     """Acquire organisation tokens and record the outcome on the tenant app."""
 
     def __init__(
         self,
-        tenant_app_repo: TenantAppWriter,
+        tenant_app_repo: TenantSharePointAppRepository,
         tenant_app_auth_service: "TenantAppAuthService",
         service_account_auth_service: "ServiceAccountAuthService",
-        encryption_service: Optional["EncryptionService"] = None,
     ) -> None:
         super().__init__()
         self.tenant_app_repo = tenant_app_repo
         self.tenant_app_auth_service = tenant_app_auth_service
         self.service_account_auth_service = service_account_auth_service
-        self.encryption_service = encryption_service
 
     async def get_access_token(
         self, app: TenantSharePointApp, *, force_refresh: bool = False
@@ -259,6 +205,12 @@ class OrgTokenProvider:
             SharePointCredentialsInvalidError: the token endpoint refused the
                 credentials; the failure has been recorded on the app.
         """
+        if not app.is_active:
+            raise SharePointCredentialsChangedError()
+        # A cached success must never clear a later refusal. Recheck with
+        # Microsoft before reporting recovery.
+        force_refresh = force_refresh or app.auth_status == AUTH_STATUS_ERROR
+        rotated = False
         try:
             if app.is_service_account():
                 token_data = (
@@ -274,22 +226,22 @@ class OrgTokenProvider:
                 )
                 if rotated:
                     app.update_refresh_token(new_refresh_token)
-                # A rotated refresh token must reach the row, or the next
-                # acquisition uses one Microsoft has already retired.
-                if self._mark_success(app) or rotated:
-                    await self._persist_success(app, rotated=rotated)
             else:
                 access_token = await self.tenant_app_auth_service.get_access_token(
                     app, force_refresh=force_refresh
                 )
-                if self._mark_success(app):
-                    await self._persist_success(app, rotated=False)
         except Exception as exc:
             detail = describe_credential_failure(exc)
             if detail is None:
                 raise
             await self._record_failure(app, detail)
             raise SharePointCredentialsInvalidError(detail) from exc
+        if self._mark_success(app) or rotated:
+            await self._persist(app, rotated=rotated)
+        elif not await self.tenant_app_repo.is_current(app):
+            # A recent success skips the health write, but a response for
+            # credentials replaced in the meantime must still be rejected.
+            raise SharePointCredentialsChangedError()
         return access_token
 
     def access_token_provider(self, app: TenantSharePointApp) -> AccessTokenProvider:
@@ -326,32 +278,22 @@ class OrgTokenProvider:
         app.mark_auth_success(now)
         return stale or changed
 
-    async def _persist_success(
-        self, app: TenantSharePointApp, *, rotated: bool
-    ) -> None:
+    async def _persist(self, app: TenantSharePointApp, *, rotated: bool) -> None:
         try:
-            extra: dict[str, object] = {}
-            if rotated:
-                if (
-                    self.encryption_service is None
-                    or not app.service_account_refresh_token
-                ):
-                    await self.tenant_app_repo.update(app)
-                    return
-                extra["service_account_refresh_token_encrypted"] = (
-                    self.encryption_service.encrypt(app.service_account_refresh_token)
-                )
-            await persist_auth_health(
-                app, fallback_repo=self.tenant_app_repo, extra_values=extra
-            )
+            saved = await self.tenant_app_repo.record_auth_outcome(app, rotated=rotated)
         except Exception as exc:
-            # The token was obtained; failing to record that must not fail the
-            # caller, which would retry a refresh that just worked.
+            # Keep the original result on database failure. Never log SQL
+            # parameters or replace a credential refusal with a logging error.
             logger.warning(
-                "Could not record SharePoint credential success for app %s (%s)",
+                "Could not record SharePoint credential outcome for app %s (%s)",
                 app.id,
                 type(exc).__name__,
             )
+            return
+        if not saved:
+            raise SharePointCredentialsChangedError()
+        if rotated or app.auth_status == AUTH_STATUS_ERROR:
+            app.auth_version += 1
 
     async def _record_failure(self, app: TenantSharePointApp, detail: str) -> None:
         app.mark_auth_failure(detail, datetime.now(timezone.utc))
@@ -361,4 +303,4 @@ class OrgTokenProvider:
             app.auth_method,
             loggable_token_reason(detail),
         )
-        await persist_auth_health(app, fallback_repo=self.tenant_app_repo)
+        await self._persist(app, rotated=False)

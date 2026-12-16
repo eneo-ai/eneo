@@ -44,6 +44,7 @@ def _credentials_fingerprint(app: "TenantSharePointApp") -> str:
             app.client_id,
             app.client_secret,
             app.service_account_email or "",
+            str(app.credential_revision),
         )
     )
     return hashlib.sha256(material.encode()).hexdigest()

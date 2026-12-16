@@ -200,8 +200,8 @@ class TestGetTokenForSubscription:
             tenant_app, force_refresh=False
         )
         tenant_app.update_refresh_token.assert_called_once_with("new-refresh-token")
-        mock_container.tenant_sharepoint_app_repo().update.assert_called_once_with(
-            tenant_app
+        mock_container.tenant_sharepoint_app_repo().record_auth_outcome.assert_awaited_once_with(
+            tenant_app, rotated=True
         )
 
     @pytest.mark.asyncio

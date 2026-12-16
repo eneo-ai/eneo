@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
@@ -16,6 +17,10 @@ if TYPE_CHECKING:
     )
 
 logger = logging.getLogger(__name__)
+
+
+class SignInReplacedError(Exception):
+    """The configuration changed while the administrator was signing in."""
 
 
 class TenantSharePointAppService:
@@ -75,7 +80,9 @@ class TenantSharePointAppService:
             The configured tenant SharePoint app
         """
         # Check if app already exists
-        existing_app = await self.tenant_app_repo.get_by_tenant(tenant_id)
+        existing_app = await self.tenant_app_repo.get_by_tenant(
+            tenant_id, for_update=True
+        )
 
         if existing_app:
             logger.info(f"Updating existing SharePoint app for tenant {tenant_id}")
@@ -87,7 +94,14 @@ class TenantSharePointAppService:
             if certificate_path:
                 existing_app.certificate_path = certificate_path
 
-            existing_app.activate()  # Ensure it's active after update
+            # The configuration endpoint verified client credentials. A secret
+            # change alone cannot verify the existing delegated sign-in.
+            existing_app.begin_credential_revision(
+                verified_at=None
+                if existing_app.is_service_account()
+                else datetime.now(timezone.utc)
+            )
+            existing_app.activate()
             self._forget_cached_token(existing_app)
             return await self.tenant_app_repo.update(existing_app)
         else:
@@ -99,6 +113,7 @@ class TenantSharePointAppService:
                 tenant_domain=tenant_domain,
                 certificate_path=certificate_path,
                 created_by=created_by,
+                last_auth_success_at=datetime.now(timezone.utc),
                 is_active=True,
             )
             return await self.tenant_app_repo.create(new_app)
@@ -133,17 +148,6 @@ class TenantSharePointAppService:
         self._forget_cached_token(app)
         return await self.tenant_app_repo.delete(app.id)
 
-    async def update(self, app: TenantSharePointApp) -> TenantSharePointApp:
-        """Update an existing SharePoint app configuration.
-
-        Args:
-            app: The app entity with updated values
-
-        Returns:
-            The updated tenant SharePoint app
-        """
-        return await self.tenant_app_repo.update(app)
-
     async def configure_service_account(
         self,
         tenant_id: UUID,
@@ -153,6 +157,7 @@ class TenantSharePointAppService:
         refresh_token: str,
         service_account_email: str,
         created_by: UUID,
+        expected_revision: UUID | None = None,
         certificate_path: Optional[str] = None,
     ) -> TenantSharePointApp:
         """Configure a service account for a tenant's SharePoint access.
@@ -177,7 +182,16 @@ class TenantSharePointAppService:
             The configured tenant SharePoint app
         """
         # Check if app already exists
-        existing_app = await self.tenant_app_repo.get_by_tenant(tenant_id)
+        existing_app = await self.tenant_app_repo.get_by_tenant(
+            tenant_id, for_update=True
+        )
+
+        if expected_revision is not None and (
+            existing_app is None
+            or not existing_app.is_active
+            or existing_app.credential_revision != expected_revision
+        ):
+            raise SignInReplacedError()
 
         if existing_app:
             logger.info(
@@ -195,7 +209,10 @@ class TenantSharePointAppService:
             if certificate_path:
                 existing_app.certificate_path = certificate_path
 
-            existing_app.activate()  # Ensure it's active after update
+            existing_app.begin_credential_revision(
+                verified_at=datetime.now(timezone.utc)
+            )
+            existing_app.activate()
             self._forget_cached_token(existing_app)
             return await self.tenant_app_repo.update(existing_app)
         else:
@@ -210,6 +227,7 @@ class TenantSharePointAppService:
                 tenant_domain=tenant_domain,
                 certificate_path=certificate_path,
                 created_by=created_by,
+                last_auth_success_at=datetime.now(timezone.utc),
                 is_active=True,
                 auth_method=AUTH_METHOD_SERVICE_ACCOUNT,
                 service_account_refresh_token=refresh_token,
