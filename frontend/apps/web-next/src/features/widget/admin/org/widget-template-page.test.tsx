@@ -160,7 +160,9 @@ describe("WidgetTemplatePage", () => {
         })
       )
     );
-    fireEvent.click(within(first).getByRole("button", { name: "Publicera" }));
+    const publish = within(first).getByRole("button", { name: "Publicera" });
+    fireEvent.click(publish);
+    fireEvent.click(publish);
     await screen.findByText(/Mallen eller de anslutna widgetarna har ändrats/);
     await screen.findByRole("heading", { level: 1, name: "Ändrad mall" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -253,11 +255,13 @@ describe("WidgetTemplatePage", () => {
       queryClient
     );
     expect(await screen.findByText("Inte publicerad")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Publicera" }));
-    await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
+    const publish = screen.getByRole("button", { name: "Publicera" });
+    fireEvent.click(publish);
+    fireEvent.click(publish);
     expect(screen.queryByRole("dialog")).toBeNull();
     // Followers' blockers may have changed with what the release wrote.
     await waitFor(() => expect(queryClient.getQueryState(overviewKey)?.isInvalidated).toBe(true));
+    expect(api.POST).toHaveBeenCalledTimes(1);
   });
 
   it("a blank name is flagged and never sent", async () => {

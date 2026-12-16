@@ -9,6 +9,13 @@ import type { Widget } from "./queries";
 import type { WidgetOverviewItem } from "./org/queries";
 import { toastWidgetError, widgetErrorCode, widgetErrorMessage } from "./errors";
 
+// Show the start of the explanation even after reading to the end of a long
+// review. Focus announces it without a second live announcement.
+function focusChange(message: HTMLParagraphElement | null) {
+  message?.focus({ preventScroll: true });
+  message?.scrollIntoView({ block: "start" });
+}
+
 export function WidgetActivation({
   widget,
   confirm,
@@ -87,7 +94,13 @@ export function WidgetActivation({
               </p>
               {changed && (
                 <>
-                  <p role="alert">{changed}</p>
+                  <p
+                    ref={focusChange}
+                    tabIndex={-1}
+                    className="focus-visible:outline-ring scroll-mt-1 focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
+                    {changed}
+                  </p>
                   {current && (
                     <>
                       <h3 className="font-medium">{t("widget_admin_review_current")}</h3>
@@ -114,7 +127,7 @@ export function WidgetActivation({
                 }
                 isLoading={loading}
                 isInterruptible
-                clickAction={submit}
+                onClick={() => void submit()}
               />
             </div>
           </LayoutFooter>

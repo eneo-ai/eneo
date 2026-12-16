@@ -267,7 +267,7 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
                 isDisabled={state.unsaved || !template.has_unpublished_changes}
                 isLoading={publishing && !confirmOpen}
                 isInterruptible
-                clickAction={requestPublish}
+                onClick={requestPublish}
               />
             </div>
           }
@@ -553,7 +553,7 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
                   label={t("widget_admin_template_publish")}
                   isLoading={publishing}
                   isInterruptible
-                  clickAction={publish}
+                  onClick={() => void publish()}
                 />
               </div>
             </LayoutFooter>

@@ -17,6 +17,13 @@
   let current = $state<Widget | WidgetOverviewItem | null>(null);
   let loading = $state(false);
 
+  // The submit button sits below the entire review. Bring the explanation
+  // back into view and let focus announce it once.
+  function focusChange(message: HTMLParagraphElement) {
+    message.focus({ preventScroll: true });
+    message.scrollIntoView({ block: "start" });
+  }
+
   async function submit() {
     if (loading) return;
     loading = true;
@@ -63,7 +70,7 @@
       >
     </AlertDialog.Header>
     {#if changed}
-      <p role="alert" class="text-warning-stronger">{changed}</p>
+      <p use:focusChange tabindex="-1" class="text-warning-stronger scroll-mt-1">{changed}</p>
       {#if current}
         <h3 class="font-medium">{m.widget_admin_review_current()}</h3>
         <WidgetAccessReview widget={current} />
@@ -74,7 +81,9 @@
     <AlertDialog.Footer>
       <AlertDialog.Cancel disabled={loading}>{m.cancel()}</AlertDialog.Cancel>
       <AlertDialog.Action
-        disabled={loading}
+        aria-busy={loading}
+        aria-disabled={loading}
+        class="aria-busy:cursor-wait aria-disabled:opacity-50"
         onclick={(event) => {
           event.preventDefault();
           void submit();

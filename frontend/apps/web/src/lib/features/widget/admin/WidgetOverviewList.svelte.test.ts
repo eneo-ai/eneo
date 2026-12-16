@@ -91,6 +91,7 @@ describe("WidgetOverviewList", () => {
     await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
     const dialog = page.getByRole("alertdialog");
     await expect.element(dialog.getByText(/widget_admin_review_flags\(3\|no\|yes/)).toBeVisible();
+    await expect.element(dialog.getByText("widget_admin_review_changed")).toHaveFocus();
     await expect.element(dialog.getByText(/widget_admin_review_flags\(2\|yes\|no/)).toBeVisible();
     await expect
       .element(dialog.getByText(/widget_admin_review_embed.*new.example.org/))
@@ -102,14 +103,21 @@ describe("WidgetOverviewList", () => {
   });
 
   test("requires confirmation of the reviewed item from the overview", async () => {
-    const activate = vi.fn();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    const activate = vi.fn(() => pending);
     renderList([item({ status: "paused", revision: 12 })], activate);
     await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
     expect(activate).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
-    await vi.waitFor(() =>
-      expect(activate).toHaveBeenCalledWith({ id: "w1", revision: 12, access_fingerprint: "abc" })
-    );
+    const confirm = page.getByRole("button", { name: "widget_admin_review_confirm" });
+    await userEvent.click(confirm);
+    await expect.element(confirm).toHaveAttribute("aria-busy", "true");
+    await expect.element(confirm).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(activate).toHaveBeenCalledOnce();
+    expect(activate).toHaveBeenCalledWith({ id: "w1", revision: 12, access_fingerprint: "abc" });
+    finish();
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   });
   test("a small remaining balance can already block the next question", async () => {
     renderList([item({ budget_used_today: 400, budget_allows_question: false })]);

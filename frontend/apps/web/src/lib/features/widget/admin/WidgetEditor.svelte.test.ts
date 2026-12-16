@@ -214,8 +214,12 @@ describe("WidgetEditor", () => {
       await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
       await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
       await expect
-        .element(page.getByRole("alertdialog").getByRole("alert"))
-        .toHaveTextContent(/widget_admin_error_(policy_violation|serving_blocked)/);
+        .element(
+          page
+            .getByRole("alertdialog")
+            .getByText(/widget_admin_error_(policy_violation|serving_blocked)/)
+        )
+        .toHaveFocus();
       await userEvent.click(page.getByRole("button", { name: "widget_admin_review_reload" }));
       await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
       expect(activate).toHaveBeenCalledOnce();

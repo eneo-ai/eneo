@@ -89,28 +89,41 @@ describe("WidgetsAdminPage", () => {
     const dialog = within(screen.getByRole("dialog"));
     const review = within(dialog.getByRole("region", { name: "Åtkomst och regler för besökare" }));
     await review.findByText(/Kan bäddas in på https:\/\/new.example.org/);
+    expect(document.activeElement).toBe(
+      review.getByText(/Widgeten eller dess åtkomst har ändrats/)
+    );
     expect(review.getByText(/Visa källor Nej · Visa specialistsvar Ja/)).toBeTruthy();
     expect(review.getByText(/Visa källor Ja · Visa specialistsvar Nej/)).toBeTruthy();
     expect(review.getByText(/Kan bäddas in på https:\/\/www.kommun.se/)).toBeTruthy();
     expect(api.POST).toHaveBeenCalledOnce();
   });
 
-  it("reviews and activates only the selected revision from the overview", async () => {
+  it("submits the reviewed revision only once while activation is pending", async () => {
     showPage({ items: [overviewItem({ status: "paused", revision: 12 })] });
-    api.POST.mockImplementation(() => ok(overviewItem({ revision: 13 })));
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    api.POST.mockImplementation(async () => {
+      await pending;
+      return ok(overviewItem({ revision: 13 }));
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Återuppta" }));
     const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
     expect(api.POST).not.toHaveBeenCalled();
+    confirm.focus();
     fireEvent.click(confirm);
-    await waitFor(() =>
-      expect(api.POST).toHaveBeenCalledWith(
-        "/api/v1/widgets/{id}/activate/",
-        expect.objectContaining({
-          params: { path: { id: "w1" } },
-          body: { revision: 12, access_fingerprint: "abc" }
-        })
-      )
+    fireEvent.click(confirm);
+    expect(api.POST).toHaveBeenCalledOnce();
+    expect(confirm.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(confirm);
+    expect(api.POST).toHaveBeenCalledWith(
+      "/api/v1/widgets/{id}/activate/",
+      expect.objectContaining({
+        params: { path: { id: "w1" } },
+        body: { revision: 12, access_fingerprint: "abc" }
+      })
     );
+    await act(async () => finish());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
   it("explains early budget stops in the overview", async () => {
     showPage({ items: [overviewItem({ budget_used_today: 400, budget_allows_question: false })] });
