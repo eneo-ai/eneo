@@ -79,7 +79,7 @@ async def active_widget(client, admin_token):
         headers=_auth(admin_token),
     )
     widget = resp.json()
-    await client.patch(
+    configured = await client.patch(
         f"/api/v1/widgets/{widget['id']}/",
         json={
             "revision": (
@@ -92,7 +92,9 @@ async def active_widget(client, admin_token):
         headers=_auth(admin_token),
     )
     resp = await client.post(
-        f"/api/v1/widgets/{widget['id']}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget['id']}/activate/",
+        headers=_auth(admin_token),
+        json={"revision": configured.json()["revision"]},
     )
     assert resp.status_code == 200, resp.text
     return resp.json()

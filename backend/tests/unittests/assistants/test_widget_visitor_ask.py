@@ -51,7 +51,11 @@ def _server(name: str, *tools: str, **kwargs) -> MCPServer:
         http_url=f"https://{name}.example.test/mcp",
         tools=[
             MCPServerTool(
-                mcp_server_id=server_id, name=tool, id=uuid4(), enabled_override=True
+                mcp_server_id=server_id,
+                name=tool,
+                description=tool,
+                id=uuid4(),
+                enabled_override=True,
             )
             for tool in tools
         ],
@@ -71,6 +75,7 @@ def _service(user, *, mcp_servers=(), capabilities=()):
     if user.active_widget is not None:
         service.space_repo.get_widget_package_space = AsyncMock(return_value=space)
         assistant.deferred_attachment_metadata = ()
+        assistant.for_widget_visitor.return_value = assistant
         assistant.id = user.active_widget.target_id
         space.id = user.active_widget.space_id
     space.enabled_capabilities = list(capabilities)
@@ -147,8 +152,27 @@ def test_visitor_policy_controls_only_loaded_external_tools(preview, allow_exter
     assert "allow_external_tools" not in context.model_dump()
 
 
+@pytest.mark.parametrize("web_search", [False, True])
+def test_visitors_get_only_the_model_visible_part_of_a_mixed_server(web_search):
+    context = _visitor(widget_policy={"allow_external_tools": True}).active_widget
+    assert context is not None
+    server = _server("library", "find", "render", "pending", "removed", "previous")
+    find, render, pending, removed, previous = server.tools
+    render.meta = {"ui": {"visibility": ["app"]}}
+    pending.requires_approval = True
+    pending.description = None
+    removed.removed_from_remote = True
+    previous.requires_approval = True
+    previous.meta = {"ui": {"visibility": ["model"]}}
+
+    [selected] = context.reachable_servers([server], web_search=web_search)
+
+    assert selected.tools == [find, previous]
+    assert server.tools == [find, render, pending, removed, previous]
+
+
 async def test_visitor_capabilities_are_web_search_from_an_external_provider():
-    web_search = _server("search", purpose="web_search")
+    web_search = _server("search", "search_web", purpose="web_search")
     builtin_search = _server(
         "builtin-search", purpose="web_search", http_auth_type=INTERNAL_AUTH_TYPE
     )

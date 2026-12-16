@@ -51,6 +51,7 @@ class WidgetAssembler:
             show_specialist_answers=widget.show_specialist_answers,
             specialists_enabled=widget.specialists_enabled,
             visitor_capabilities=view.visitor_capabilities,
+            access_review=view.access_review,
             activation_blockers=list(view.activation_blockers),
             template=template,
             external_tools=[

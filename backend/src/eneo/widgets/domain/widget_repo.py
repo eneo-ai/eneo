@@ -10,6 +10,7 @@ from typing import Optional, Protocol
 from uuid import UUID
 
 from eneo.widgets.domain.widget import BotProtection, Widget
+from eneo.widgets.domain.widget_access import WidgetGrant
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 
 
@@ -38,6 +39,7 @@ class WidgetExposurePath:
     specialists_enabled: bool
     assistant_id: UUID
     published: bool
+    approved_access: tuple[WidgetGrant, ...] = ()
 
 
 class WidgetRepo(Protocol):

@@ -23,6 +23,7 @@ from eneo.widgets.domain.widget import (
     WidgetTheme,
 )
 from eneo.widgets.domain.widget import WidgetUpdate as WidgetUpdate
+from eneo.widgets.domain.widget_access import WidgetAccessReview
 from eneo.widgets.domain.widget_repo import WidgetExposure
 from eneo.widgets.domain.widget_template import TemplateLockGroup
 
@@ -54,6 +55,14 @@ class WidgetCreate(BaseModel):
             " copied now and its locked groups stay in step with the template."
         ),
     )
+
+
+class WidgetActivation(BaseModel):
+    """The saved settings the administrator reviewed, including when resuming."""
+
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0, strict=True)
+    access_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class WidgetLinkTemplate(BaseModel):
@@ -138,6 +147,7 @@ class WidgetPublic(BaseModel):
     show_tool_activity: bool
     show_specialist_answers: bool = False
     specialists_enabled: bool = False
+    access_review: WidgetAccessReview | None = None
     activation_blockers: list[str] = Field(
         description="Empty when the widget can be activated as configured."
     )
@@ -147,10 +157,10 @@ class WidgetPublic(BaseModel):
     )
     visitor_capabilities: list[CapabilityPurpose] = Field(
         default_factory=list[CapabilityPurpose],
-        description="Capabilities configured for visitors on the target or its available specialists. Provider availability is checked at runtime.",
+        description="Capabilities available to visitors under the current policy and provider selection.",
     )
     external_tools: list[WidgetExternalToolServerPublic] = Field(
-        description="The assistant’s enabled tools on external MCP servers."
+        description="Tools currently available to visitors on external MCP servers."
     )
     created_by_user_id: Optional[UUID] = None
     activated_by_user_id: Optional[UUID] = None
@@ -235,6 +245,7 @@ class WidgetOverviewItem(BaseModel):
     """One row of the admin overview: where a widget lives and how it is used."""
 
     id: UUID
+    revision: int
     public_id: str
     name: str
     status: WidgetStatus
@@ -258,12 +269,14 @@ class WidgetOverviewItem(BaseModel):
         description="Thumbs down on conversations started in the last 30 days."
     )
     last_activity: Optional[date] = None
+    budget_allows_question: bool
     daily_token_budget: int = Field(
         description="The budget in force: the widget's, capped by the tenant policy."
     )
     budget_used_today: int = Field(
         description="Durable usage plus in-flight reservations for today's budget."
     )
+    access_review: WidgetAccessReview | None = None
     activation_blockers: list[str] = Field(
         default_factory=list,
         description=(
@@ -274,7 +287,7 @@ class WidgetOverviewItem(BaseModel):
     )
     external_tools: list[str] = Field(
         description=(
-            "Names of the assistant's MCP servers outside Eneo with a tool switched on."
+            "Names of external MCP servers with a tool currently available to visitors."
         ),
     )
 
@@ -306,6 +319,8 @@ class WidgetPreviewToken(BaseModel):
 class WidgetUsageDayPublic(BaseModel):
     day: date
     questions: int
+    preview_questions: int
+    preview_tokens: int
     input_tokens: int
     output_tokens: int
     blocked_budget: int
@@ -318,6 +333,9 @@ class WidgetUsageDayPublic(BaseModel):
 
 class WidgetUsagePublic(BaseModel):
     days: list[WidgetUsageDayPublic]
+    reserved_today: int
+    next_reservation: int
+    budget_allows_question: bool
     budget_used_today: int = Field(
         description="Tokens charged against today's budget, including reservations in flight."
     )
@@ -331,6 +349,8 @@ class WidgetPolicyPublic(BaseModel):
     allow_bot_protection_none: bool
     min_retention_days: int
     max_retention_days: int
+    allow_web_search: bool = True
+    require_access_approval: bool = False
     allow_external_tools: bool = Field(
         description=(
             "Whether widgets may publish assistants with tools switched on at MCP"
@@ -351,3 +371,5 @@ class WidgetPolicyUpdate(BaseModel):
     min_retention_days: Optional[int] = Field(default=None, ge=0, le=3650)
     max_retention_days: Optional[int] = Field(default=None, ge=0, le=3650)
     allow_external_tools: Optional[bool] = None
+    allow_web_search: Optional[bool] = None
+    require_access_approval: Optional[bool] = None

@@ -536,6 +536,9 @@ class SessionService:
         return SessionAdd(
             name=name,
             test_draft_specialists=test_draft_specialists,
+            widget_retention_days=self.user.active_widget.retention_days
+            if self.user.active_widget is not None
+            else None,
             user_id=user_id,
             api_key_id=api_key_id,
             widget_id=widget_id,

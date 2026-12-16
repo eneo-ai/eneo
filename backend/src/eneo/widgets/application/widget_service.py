@@ -5,7 +5,7 @@
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, TypeAlias
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
@@ -53,6 +53,15 @@ from eneo.widgets.domain.widget import (
     WidgetUpdate,
     validation_messages,
 )
+from eneo.widgets.domain.widget_access import (
+    AccessState,
+    ResourceKind,
+    WidgetAccessReview,
+    WidgetAccessScope,
+    WidgetAssistantAccess,
+    WidgetGrant,
+    WidgetResource,
+)
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 from eneo.widgets.domain.widget_repo import (
     WidgetExposure,
@@ -67,6 +76,7 @@ if TYPE_CHECKING:
     from eneo.actors.actor_manager import ActorManager
     from eneo.assistants.assistant import Assistant
     from eneo.assistants.assistant_service import AssistantService
+    from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
     from eneo.rerank_models.application.rerank_service import RerankService
     from eneo.spaces.space import Space
     from eneo.spaces.space_repo import SpaceRepository
@@ -77,6 +87,12 @@ if TYPE_CHECKING:
 # Expected failures when reading otherwise authorized package content. Tenant
 # boundary, authorization and database errors must retain their normal handling.
 PACKAGE_CONTENT_ERRORS = (FileContentMissingError, ObjectContentError)
+
+# Widgets sharing an assistant can have different specialist settings and grants.
+# Within each space, group the matching assistant IDs by the package visitors see.
+_ExposureBySpace: TypeAlias = dict[
+    UUID, dict[tuple[UUID, bool, WidgetAccessScope], set[UUID]]
+]
 
 
 @dataclass(frozen=True)
@@ -107,6 +123,7 @@ class WidgetView:
     widget: Widget
     activation_blockers: list[str]
     external_tools: list[ExternalToolServer]
+    access_review: WidgetAccessReview | None = None
     visitor_capabilities: list[CapabilityPurpose] = field(
         default_factory=list[CapabilityPurpose]
     )
@@ -124,6 +141,7 @@ class WidgetOverviewDetails:
 
     activation_blockers: list[str]
     external_tools: list[ExternalToolServer]
+    access_review: WidgetAccessReview | None
 
 
 class WidgetService:
@@ -314,40 +332,58 @@ class WidgetService:
         paths = await self.repo.collection_exposure_paths(
             self.user.tenant_id, collection_id
         )
-        return await self._exposure(paths)
+        return await self._exposure(paths, collection_id=collection_id)
 
     async def _exposure(
-        self, paths: Sequence[WidgetExposurePath]
+        self, paths: Sequence[WidgetExposurePath], *, collection_id: UUID | None = None
     ) -> WidgetExposureAssessment:
+        # A collection or specialist that still needs approval does not go
+        # public just because the assistant is published.
+        policy = self.get_policy()
+        packages_by_space: _ExposureBySpace = {}
+        on_publication = False
+        for path in paths:
+            scope = policy.access_scope(path.approved_access)
+            if path.assistant_id != path.target_id and not scope.permits(
+                path.assistant_id, "specialist", path.assistant_id
+            ):
+                continue
+            if collection_id is not None and not scope.permits(
+                path.assistant_id, "collection", collection_id
+            ):
+                continue
+            if not path.published:
+                on_publication = True
+                continue
+            packages = packages_by_space.setdefault(path.space_id, {})
+            packages.setdefault(
+                (path.target_id, path.specialists_enabled, scope), set()
+            ).add(path.assistant_id)
+
+        if packages_by_space:
+            current = await self._current_exposure(packages_by_space)
+        elif on_publication:
+            current = WidgetExposure.ON_PUBLICATION
+        elif paths:
+            current = WidgetExposure.UNAVAILABLE
+        else:
+            current = WidgetExposure.NONE
         return WidgetExposureAssessment(
-            current=await self._current_exposure(paths),
-            exposed_on_publication=any(not path.published for path in paths),
+            current=current, exposed_on_publication=on_publication
         )
 
     async def _current_exposure(
-        self, paths: Sequence[WidgetExposurePath]
+        self,
+        packages_by_space: _ExposureBySpace,
     ) -> WidgetExposure:
-        """Only inspect published routes. The calling endpoint authorizes the resource;
-        the result discloses neither widget identities nor the other members of a package."""
-        if not paths:
-            return WidgetExposure.NONE
-        packages_by_space: dict[UUID, dict[tuple[UUID, bool], set[UUID]]] = {}
-        for path in paths:
-            if path.published:
-                packages = packages_by_space.setdefault(path.space_id, {})
-                packages.setdefault(
-                    (path.target_id, path.specialists_enabled), set()
-                ).add(path.assistant_id)
-        if not packages_by_space:
-            return WidgetExposure.ON_PUBLICATION
-
+        """Only inspect published routes. The calling endpoint authorizes the resource."""
         result = WidgetExposure.UNAVAILABLE
         for space_id, packages in packages_by_space.items():
             try:
                 space = await self.space_repo.get_widget_package_space(
                     space_id,
-                    {root for root, _ in packages},
-                    include_specialists=any(enabled for _, enabled in packages),
+                    {root for root, _, _ in packages},
+                    include_specialists=any(enabled for _, enabled, _ in packages),
                 )
             except PACKAGE_CONTENT_ERRORS:
                 result = WidgetExposure.UNKNOWN
@@ -355,10 +391,10 @@ class WidgetService:
             except NotFoundException:
                 # The space can disappear after the relationship query.
                 continue
-            for (root_id, enabled), members in packages.items():
+            for (root_id, enabled, scope), members in packages.items():
                 try:
                     status = await self._package_exposure(
-                        space, root_id, enabled, members
+                        space, root_id, enabled, members, scope
                     )
                 except PACKAGE_CONTENT_ERRORS:
                     status = WidgetExposure.UNKNOWN
@@ -369,12 +405,19 @@ class WidgetService:
         return result
 
     async def _package_exposure(
-        self, space: "Space", root_id: UUID, enabled: bool, members: set[UUID]
+        self,
+        space: "Space",
+        root_id: UUID,
+        enabled: bool,
+        members: set[UUID],
+        scope: WidgetAccessScope,
     ) -> WidgetExposure:
         try:
             root = space.get_assistant(root_id)
         except NotFoundException:
             return WidgetExposure.UNAVAILABLE
+        if scope.approved is not None:
+            root = root.for_widget_visitor(scope)
         orchestrates = enabled and root.orchestrates
         rerankers: dict[UUID, bool] = {}
         if not space.is_shared() or not root.published:
@@ -398,36 +441,183 @@ class WidgetService:
             if root_id not in members and child.id not in members:
                 continue
             try:
+                if scope.approved is not None:
+                    child = child.for_widget_visitor(scope)
                 if await self._can_consult(space, child, parent_prompt, rerankers):
                     return WidgetExposure.ACTIVE
             except PACKAGE_CONTENT_ERRORS:
                 result = WidgetExposure.UNKNOWN
         return result
 
+    async def _access_review(
+        self,
+        space: "Space",
+        widget: Widget,
+        assistants: Sequence["Assistant"],
+    ) -> WidgetAccessReview:
+        policy = self.get_policy()
+        approved = policy.access_scope(widget.approved_access).approved
+        search = None
+        if (
+            policy.allow_web_search
+            and "web_search" in space.enabled_capabilities
+            and any(
+                assistant.completion_model
+                and assistant.completion_model.supports_tool_calling
+                and "web_search" in assistant.enabled_capabilities
+                for assistant in assistants
+            )
+        ):
+            search = await self.assistant_service.widget_web_search(space)
+        groups = [
+            self._assistant_access(
+                assistant, space, widget.target_id, policy, approved, search
+            )
+            for assistant in assistants
+        ]
+        groups.sort(
+            key=lambda group: (
+                group.assistant_id != widget.target_id,
+                group.assistant_id,
+            )
+        )
+        served = policy.serving(widget)
+        return WidgetAccessReview(
+            assistants=groups,
+            allowed_origins=served.allowed_origins,
+            show_tool_activity=served.show_tool_activity,
+            store_feedback_text=served.privacy.store_feedback_text
+            and not served.privacy.never_persists,
+            approval_required=policy.require_access_approval,
+            retention_days=served.privacy.retention_days,
+            daily_token_budget=served.limits.daily_token_budget,
+            bot_protection=served.bot_protection.value,
+        )
+
     @staticmethod
-    def _external_tools(
-        space: "Space", assistants: Sequence["Assistant"]
-    ) -> list[ExternalToolServer]:
-        # Different assistants can enable different tools on the same server.
-        selections: dict[UUID, dict[UUID, ExternalTool]] = {}
-        names: dict[UUID, str] = {}
-        for assistant in assistants:
-            if (
-                not assistant.completion_model
-                or not assistant.completion_model.supports_tool_calling
-            ):
-                continue
+    def _assistant_access(
+        assistant: "Assistant",
+        space: "Space",
+        target_id: UUID,
+        policy: WidgetPolicy,
+        approved: frozenset[WidgetGrant] | None,
+        search: "MCPServer | None",
+    ) -> WidgetAssistantAccess:
+        assistant_id = assistant.id
+        assert assistant_id is not None
+        resources: list[WidgetResource] = []
+
+        def add(
+            kind: ResourceKind,
+            resource_id: UUID | None,
+            name: str,
+            *,
+            server_id: UUID | None = None,
+            server_name: str | None = None,
+            enabled: bool = True,
+        ) -> None:
+            grant = (
+                WidgetGrant(
+                    assistant_id=assistant_id,
+                    kind=kind,
+                    resource_id=resource_id,
+                    server_id=server_id,
+                )
+                if resource_id is not None
+                else None
+            )
+            state: AccessState = "allowed"
+            if not enabled:
+                state = "blocked"
+            elif grant is None:
+                state = "unavailable"
+            elif approved is not None and grant not in approved:
+                state = "pending"
+            resources.append(
+                WidgetResource(
+                    kind=kind,
+                    name=name,
+                    server_name=server_name,
+                    state=state,
+                    grant=grant,
+                )
+            )
+
+        if assistant_id != target_id:
+            add("specialist", assistant_id, assistant.name)
+        for collection in assistant.collections:
+            add("collection", collection.id, collection.name)
+        for website in assistant.websites:
+            add("website", website.id, website.name or website.url)
+        for integration in assistant.integration_knowledge_list:
+            add("integration", integration.id, integration.name)
+        for file in assistant.deferred_attachment_metadata or assistant.attachments:
+            add("attachment", file.id, file.name)
+        if (
+            assistant.completion_model
+            and assistant.completion_model.supports_tool_calling
+        ):
             for server in general_servers_for_space(
                 assistant.mcp_servers, space.security_classification
             ):
-                tools = external_tools_for_widget(server)
-                if tools:
-                    names[server.id] = server.name
-                    selected = selections.setdefault(server.id, {})
-                    for tool in tools:
-                        selected[tool.id] = ExternalTool(
-                            tool.id, tool.display_name or tool.title or tool.name
+                for tool in external_tools_for_widget(server):
+                    add(
+                        "tool",
+                        tool.id,
+                        tool.display_name or tool.title or tool.name,
+                        server_id=server.id,
+                        server_name=server.name,
+                        enabled=policy.allow_external_tools,
+                    )
+            if (
+                "web_search" in assistant.enabled_capabilities
+                and "web_search" in space.enabled_capabilities
+            ):
+                search_tools = external_tools_for_widget(search) if search else []
+                if search is None or not search_tools:
+                    add("web_search", None, "", enabled=policy.allow_web_search)
+                else:
+                    for tool in search_tools:
+                        add(
+                            "web_search",
+                            tool.id,
+                            tool.display_name or tool.title or tool.name,
+                            server_id=search.id,
+                            server_name=search.name,
                         )
+        # Keep the fingerprint independent of database ordering.
+        resources.sort(
+            key=lambda item: (
+                item.kind,
+                item.server_name or "",
+                item.name,
+                str(item.grant),
+            )
+        )
+        return WidgetAssistantAccess(
+            assistant_id=assistant_id, name=assistant.name, resources=resources
+        )
+
+    @staticmethod
+    def _external_tools(review: WidgetAccessReview) -> list[ExternalToolServer]:
+        # Audit records group selections by server even when several assistants share it.
+        selections: dict[UUID, dict[UUID, ExternalTool]] = {}
+        names: dict[UUID, str] = {}
+        for group in review.assistants:
+            for item in group.resources:
+                grant = item.grant
+                if (
+                    item.kind != "tool"
+                    or item.state != "allowed"
+                    or grant is None
+                    or grant.server_id is None
+                    or item.server_name is None
+                ):
+                    continue
+                names[grant.server_id] = item.server_name
+                selections.setdefault(grant.server_id, {})[grant.resource_id] = (
+                    ExternalTool(grant.resource_id, item.name)
+                )
         return [
             ExternalToolServer(
                 id,
@@ -442,22 +632,20 @@ class WidgetService:
         space: "Space",
         widget: Widget,
         *,
-        assistants: Sequence["Assistant"],
+        target: "Assistant | None",
         target_ready: bool,
-        include_specialists: bool,
-        external: Sequence[ExternalToolServer],
+        missing_specialists: bool,
+        review: WidgetAccessReview,
     ) -> list[str]:
-        target = assistants[0] if assistants else None
         blockers = widget.activation_blockers(
             target_published=target is not None and bool(target.published)
         )
         if target is not None:
-            orchestrates = include_specialists and target.orchestrates
             if not target_ready:
                 blockers.append("target_cannot_answer")
-            elif orchestrates and len(assistants) == 1:
+            elif missing_specialists:
                 blockers.append("no_available_specialists")
-        if external and not self.get_policy().allow_external_tools:
+        if review.has("tool", "blocked"):
             blockers.append("external_tools_not_allowed")
         # Widget visitors are viewers. Organization spaces grant viewers no
         # assistant read permission, so a widget there could never answer.
@@ -486,36 +674,64 @@ class WidgetService:
         target = self._target(space, widget)
         assistants: list[Assistant] = []
         parent_prompt = None
+        missing_specialists = False
         if target is not None:
+            # Assess the package visitors actually get. Keep the original
+            # bindings for the review so pending additions remain visible.
+            # A paused widget is checked against what activation would grant.
+            scope = (
+                self.get_policy().access_scope(widget.approved_access)
+                if widget.status == WidgetStatus.ACTIVE
+                else WidgetAccessScope()
+            )
+            root = (
+                target.for_widget_visitor(scope)
+                if scope.approved is not None
+                else target
+            )
             assistants.append(target)
-            orchestrates = include_specialists and target.orchestrates
+            orchestrates = include_specialists and root.orchestrates
             rerankers: dict[UUID, bool] = {}
             parent_prompt = await self._prompt_cost(
-                space, target, check_reranker=orchestrates, rerankers=rerankers
+                space, root, check_reranker=orchestrates, rerankers=rerankers
             )
-            if orchestrates and parent_prompt is not None:
+            if (
+                include_specialists
+                and target.orchestrates
+                and parent_prompt is not None
+            ):
+                missing_specialists = orchestrates
                 for child in self._published_specialists(space, target):
-                    if await self._can_consult(space, child, parent_prompt, rerankers):
+                    if (
+                        scope.approved is not None
+                        and child.id not in root.specialist_ids
+                    ):
                         assistants.append(child)
-        external = self._external_tools(space, assistants)
+                        continue
+                    candidate = (
+                        child.for_widget_visitor(scope)
+                        if scope.approved is not None
+                        else child
+                    )
+                    if await self._can_consult(
+                        space, candidate, parent_prompt, rerankers
+                    ):
+                        assistants.append(child)
+                        missing_specialists = False
+        review = await self._access_review(space, widget, assistants)
+        external = self._external_tools(review)
         blockers = self._activation_blockers(
             space,
             widget,
-            assistants=assistants,
+            target=target,
             target_ready=parent_prompt is not None,
-            include_specialists=include_specialists,
-            external=external,
+            missing_specialists=missing_specialists,
+            review=review,
         )
         visitor_capabilities: list[CapabilityPurpose] = [
             purpose
             for purpose in sorted(VISITOR_CAPABILITY_PURPOSES)
-            if purpose in space.enabled_capabilities
-            and any(
-                assistant.completion_model
-                and assistant.completion_model.supports_tool_calling
-                and purpose in assistant.enabled_capabilities
-                for assistant in assistants
-            )
+            if review.has(purpose, "allowed")
         ]
         blockers.extend(self.get_policy().violations(widget))
         return WidgetView(
@@ -523,6 +739,7 @@ class WidgetService:
             activation_blockers=blockers,
             template=template,
             external_tools=external,
+            access_review=review,
             visitor_capabilities=visitor_capabilities,
             previous=previous,
         )
@@ -610,6 +827,7 @@ class WidgetService:
                 details[widget.id] = WidgetOverviewDetails(
                     activation_blockers=view.activation_blockers,
                     external_tools=view.external_tools,
+                    access_review=view.access_review,
                 )
         return details
 
@@ -662,6 +880,7 @@ class WidgetService:
         )
         if template is not None:
             self._link(widget, template)
+        self.get_policy().initialize_draft(widget)
         widget = await self.repo.add(widget)
         return await self._view(space, widget, template)
 
@@ -791,10 +1010,14 @@ class WidgetService:
         )
         return await self._view(space, widget, template, previous=before)
 
-    async def activate_widget(self, widget_id: UUID) -> WidgetView:
+    async def activate_widget(
+        self, widget_id: UUID, *, revision: int, access_fingerprint: str | None = None
+    ) -> WidgetView:
         """Publish the configured assistant for anonymous visitors. Tenant admins only."""
         validate_permission(self.user, Permission.ADMIN)
         widget = await self._owned_widget(widget_id)
+        if widget.revision != revision:
+            raise WidgetRevisionConflictError()
         violations = self.get_policy().violations(widget)
         if violations:
             raise WidgetPolicyViolationError(violations)
@@ -807,8 +1030,19 @@ class WidgetService:
             raise WidgetServingBlockedError(["package_unavailable"]) from exc
         if view.activation_blockers:
             raise WidgetServingBlockedError(view.activation_blockers)
+        review = view.access_review
+        assert review is not None
+        if (
+            review.approval_required or access_fingerprint is not None
+        ) and access_fingerprint != review.fingerprint:
+            raise WidgetRevisionConflictError()
+        widget.approved_access = review.grants() if review.approval_required else None
         widget.activate(by=self.user.id)
-        return replace(view, widget=await self.repo.update(widget))
+        saved = await self.repo.update(widget)
+        if review.approval_required:
+            # Previously pending resources now belong to this activation.
+            return await self._view(space, saved, view.template)
+        return replace(view, widget=saved)
 
     async def preview_token(self, widget_id: UUID) -> tuple[str, int]:
         """A visitor token for the editor's live preview.

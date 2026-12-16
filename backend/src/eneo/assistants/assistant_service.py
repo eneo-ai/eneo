@@ -640,11 +640,36 @@ class AssistantService:
         authenticated.tools = await with_live_builtin_tools(server)
         return authenticated
 
+    async def widget_web_search(self, space: "Space") -> "MCPServer | None":
+        """Resolve the anonymous provider for publication, never the editor's groups."""
+        resolution = await resolve_capability_servers(
+            self.repo.session,
+            self.user.tenant_id,
+            [],
+            requested_capabilities=["web_search"],
+            supports_tool_calling=True,
+            user_group_ids=set(),
+            allowed_purposes=set(VISITOR_CAPABILITY_PURPOSES),
+            space_security_classification=space.security_classification,
+        )
+        return next(
+            (
+                server
+                for server in resolution.capability_servers
+                if not is_builtin_provider(server.http_auth_type)
+            ),
+            None,
+        )
+
     def _allowed_capability_purposes(self) -> set[str]:
         # A widget visitor holds no permissions: the assistant's own
         # configuration decides, less what a visitor cannot run.
         if self.user.active_widget is not None:
-            return set(VISITOR_CAPABILITY_PURPOSES)
+            return (
+                set(VISITOR_CAPABILITY_PURPOSES)
+                if self.user.active_widget.allow_web_search
+                else set()
+            )
         return allowed_capability_purposes(self.user.permissions)
 
     @staticmethod
@@ -2654,6 +2679,8 @@ class AssistantService:
             assistant=assistant
         )
 
+        if self.user.active_widget is not None:
+            assistant = assistant.for_widget_visitor(self.user.active_widget.access)
         return assistant, permissions  # type: ignore[return-value]
 
     async def get_assistant_with_effective_config(
@@ -3769,6 +3796,15 @@ class AssistantService:
         else:
             assistant_to_ask = active_assistant
 
+        visitor = self.user.active_widget
+        if visitor is not None:
+            if assistant_id != visitor.target_id and not visitor.access.permits(
+                assistant_id, "specialist", assistant_id
+            ):
+                raise UnauthorizedException("Specialist is unavailable.")
+            assistant_to_ask = assistant_to_ask.for_widget_visitor(visitor.access)
+            active_assistant = assistant_to_ask
+
         # A package snapshot carries metadata for its siblings' files. Materialize
         # only this authorized specialist while checking its context window.
         if specialist_of is not None or self.user.active_widget is not None:
@@ -3958,7 +3994,10 @@ class AssistantService:
         if self.user.active_widget is not None:
             # Use the assistant’s current tools within the organisation’s widget policy.
             mcp_servers_override = self.user.active_widget.reachable_servers(
-                mcp_servers_override
+                mcp_servers_override, assistant_id=assistant_id
+            )
+            capability_mcp_servers = self.user.active_widget.reachable_servers(
+                capability_mcp_servers, assistant_id=assistant_id, web_search=True
             )
             widget_prompt_tokens = await self._inline_attachments_for_visitor(
                 assistant_to_ask,
@@ -4319,6 +4358,9 @@ class AssistantService:
                 or not visitor.active_widget.allow_specialists
                 or visitor.active_widget.allow_external_tools
                 != self.user.active_widget.allow_external_tools
+                or visitor.active_widget.allow_web_search
+                != self.user.active_widget.allow_web_search
+                or visitor.active_widget.access != self.user.active_widget.access
                 or visitor.tenant.security_enabled != self.user.tenant.security_enabled
             ):
                 raise UnauthorizedException("The widget policy has changed.")

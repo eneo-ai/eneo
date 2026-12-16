@@ -424,6 +424,7 @@ async def visitor_pipeline(
     return {
         "seen": seen,
         "blob": blob,
+        "collection_id": group_id,
         "chunk": chunk,
         "casefiles_id": casefiles_id,
         "casefiles_tool_id": casefiles_tool_id,
@@ -461,6 +462,322 @@ def _assert_no_internal_data(payload: str) -> None:
 async def _files_count() -> int:
     async with sessionmanager.session() as db, db.begin():
         return int(await db.scalar(sa.select(sa.func.count()).select_from(Files)) or 0)
+
+
+async def _approve_resource_selection(client, admin_token, active_widget):
+    path = f"/api/v1/widgets/{active_widget['id']}/"
+    headers = _auth(admin_token)
+    assert (await client.post(path + "pause/", headers=headers)).status_code == 200
+    widget = (await client.get(path, headers=headers)).json()
+    response = await client.post(
+        path + "activate/",
+        headers=headers,
+        json={
+            "revision": widget["revision"],
+            "access_fingerprint": widget["access_review"]["fingerprint"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    return await _mint(client, active_widget["public_id"])
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_unapproved_attachments_and_knowledge_are_excluded_from_turns(
+    client, admin_token, active_widget, visitor_pipeline, reference_base_url
+):
+    headers = _auth(admin_token)
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        headers=headers,
+        json={"require_access_approval": True},
+    )
+    assert policy.status_code == 200
+    public = active_widget["public_id"]
+    seen: _Pipeline = visitor_pipeline["seen"]
+    url = f"/api/v1/groups/{visitor_pipeline['collection_id']}/"
+    assert (await client.get(url, headers=headers)).json()[
+        "widget_exposure"
+    ] == "unavailable"
+    await _ask(client, public, await _mint(client, public))
+    assert seen.retrievals == 0
+    token = await _approve_resource_selection(client, admin_token, active_widget)
+    assert (await client.get(url, headers=headers)).json()[
+        "widget_exposure"
+    ] == "active"
+    # Adding a file must not invalidate previously approved knowledge.
+    upload = await client.post(
+        "/api/v1/files/",
+        files={"upload_file": ("taxa.txt", FEE_TEXT.encode(), "text/plain")},
+        headers=headers,
+    )
+    assert upload.status_code == 200
+    binding = f"/api/v1/assistants/{active_widget['target_id']}/"
+    response = await client.post(
+        binding,
+        json={"attachments": [{"id": upload.json()["id"], "inline_text": False}]},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    await _ask(client, public, token)
+    assert seen.retrievals == 1
+    assert not seen.completion_kwargs[-1]["prompt_files"]
+    token = await _approve_resource_selection(client, admin_token, active_widget)
+    await _ask(client, public, token)
+    [attached] = seen.completion_kwargs[-1]["prompt_files"]
+    assert FEE_TEXT in attached.text
+    response = await client.post(
+        binding, json={"attachments": [], "groups": []}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    await _ask(client, public, token)
+    assert not seen.completion_kwargs[-1]["prompt_files"]
+    assert seen.retrievals == 2
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_specialist_requires_approval_before_exposure_and_consultation(
+    client, admin_token, active_widget, visitor_pipeline, package_specialist
+):
+    headers = _auth(admin_token)
+    await _set_visibility(
+        client, admin_token, active_widget["id"], show_specialist_answers=True
+    )
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        headers=headers,
+        json={"require_access_approval": True},
+    )
+    assert policy.status_code == 200
+    public = active_widget["public_id"]
+    url = f"/api/v1/assistants/{package_specialist}/widget-status/"
+    assert (await client.get(url, headers=headers)).json()[
+        "widget_exposure"
+    ] == "unavailable"
+    seen: _Pipeline = visitor_pipeline["seen"]
+    seen.specialist_id = None
+    before = await _ask(client, public, await _mint(client, public))
+    assert not any(kind == "widget_specialist_answer" for kind, _ in before)
+    assert len(seen.completion_kwargs) == 1
+    seen.specialist_id = package_specialist
+    token = await _approve_resource_selection(client, admin_token, active_widget)
+    assert (await client.get(url, headers=headers)).json()[
+        "widget_exposure"
+    ] == "active"
+    after = await _ask(client, public, token)
+    assert any(kind == "widget_specialist_answer" for kind, _ in after)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_specialist", [False, True])
+async def test_pending_large_attachment_does_not_hide_an_approved_specialist(
+    client,
+    admin_token,
+    active_widget,
+    visitor_pipeline,
+    package_specialist,
+    reference_base_url,
+    on_specialist,
+):
+    headers = _auth(admin_token)
+    path = f"/api/v1/widgets/{active_widget['id']}/"
+    await _set_visibility(
+        client, admin_token, active_widget["id"], show_specialist_answers=True
+    )
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        headers=headers,
+        json={"require_access_approval": True},
+    )
+    assert policy.status_code == 200
+    token = await _approve_resource_selection(client, admin_token, active_widget)
+    upload = await client.post(
+        "/api/v1/files/",
+        files={"upload_file": ("pending.txt", b" New content" * 50000, "text/plain")},
+        headers=headers,
+    )
+    assert upload.status_code == 200, upload.text
+    assistant = package_specialist if on_specialist else active_widget["target_id"]
+    updated = await client.post(
+        f"/api/v1/assistants/{assistant}/",
+        json={"attachments": [{"id": upload.json()["id"], "inline_text": False}]},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+
+    detail = (await client.get(path, headers=headers)).json()
+    overview = (await client.get("/api/v1/admin/widgets/", headers=headers)).json()[
+        "items"
+    ][0]
+    assert detail["activation_blockers"] == overview["activation_blockers"] == []
+    assert detail["access_review"] == overview["access_review"]
+    resources = [
+        r for group in detail["access_review"]["assistants"] for r in group["resources"]
+    ]
+    assert any(r["kind"] == "specialist" and r["state"] == "allowed" for r in resources)
+    assert any(
+        r["name"] == "pending.txt" and r["state"] == "pending" for r in resources
+    )
+    events = await _ask(client, active_widget["public_id"], token)
+    assert any(kind == "widget_specialist_answer" for kind, _ in events)
+
+    # A new activation would explicitly accept the file and must check its size.
+    assert (await client.post(path + "pause/", headers=headers)).status_code == 200
+    paused = (await client.get(path, headers=headers)).json()
+    expected = "no_available_specialists" if on_specialist else "target_cannot_answer"
+    assert expected in paused["activation_blockers"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_app_only_tools_are_absent_from_widget_review_and_visitors(
+    client, admin_token, active_widget, visitor_pipeline
+):
+    headers = _auth(admin_token)
+    async with sessionmanager.session() as db, db.begin():
+        await db.execute(
+            sa.update(MCPServerTools)
+            .where(
+                MCPServerTools.mcp_server_id.in_(
+                    [
+                        visitor_pipeline["casefiles_id"],
+                        visitor_pipeline["web_search_id"],
+                    ]
+                )
+            )
+            .values(meta={"ui": {"visibility": ["app"]}})
+        )
+    path = f"/api/v1/widgets/{active_widget['id']}/"
+    detail = (await client.get(path, headers=headers)).json()
+    assert detail["external_tools"] == []
+    assert detail["visitor_capabilities"] == []
+    assert not any(
+        r["kind"] == "tool"
+        for group in detail["access_review"]["assistants"]
+        for r in group["resources"]
+    )
+    public = active_widget["public_id"]
+    await _ask(client, public, await _mint(client, public))
+    assert not any(servers for servers, _ in visitor_pipeline["seen"].proxies)
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        headers=headers,
+        json={"allow_external_tools": False},
+    )
+    assert policy.status_code == 200
+    assert (
+        "external_tools_not_allowed"
+        not in (await client.get(path, headers=headers)).json()["activation_blockers"]
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_widget_review_and_policy_follow_live_tool_access(
+    client, admin_token, active_widget, visitor_pipeline
+):
+    headers = _auth(admin_token)
+    path = f"/api/v1/widgets/{active_widget['id']}/"
+    token = await _mint(client, active_widget["public_id"])
+    seen = visitor_pipeline["seen"]
+
+    async def view():
+        response = await client.get(path, headers=headers)
+        assert response.status_code == 200
+        return response.json()
+
+    async def ask_as_visitor(visitor):
+        seen.proxies.clear()
+        await _ask(client, active_widget["public_id"], visitor)
+        return {server.id for servers, _ in seen.proxies for server in servers}
+
+    async def policy(**settings):
+        response = await client.patch(
+            "/api/v1/admin/widget-policy/", headers=headers, json=settings
+        )
+        assert response.status_code == 200
+
+    async def decide(widget):
+        return await client.post(
+            path + "activate/",
+            headers=headers,
+            json={
+                "revision": widget["revision"],
+                "access_fingerprint": widget["access_review"]["fingerprint"],
+            },
+        )
+
+    original = await view()
+    review = original["access_review"]
+    overview = await client.get("/api/v1/admin/widgets/", headers=headers)
+    assert overview.json()["items"][0]["access_review"] == review
+    assert {item["kind"] for item in review["assistants"][0]["resources"]} >= {
+        "web_search",
+        "tool",
+    }
+    await policy(allow_web_search=False)
+    assert await ask_as_visitor(token) == {visitor_pipeline["casefiles_id"]}
+    await policy(allow_web_search=True, allow_external_tools=False)
+    assert await ask_as_visitor(token) == {visitor_pipeline["web_search_id"]}
+    restricted = await view()
+    assert restricted["external_tools"] == []
+    assert (await client.get("/api/v1/admin/widgets/", headers=headers)).json()[
+        "items"
+    ][0]["external_tools"] == []
+    assert {
+        r["kind"]: r["state"]
+        for r in restricted["access_review"]["assistants"][0]["resources"]
+        if r["kind"] in {"tool", "web_search"}
+    } == {"tool": "blocked", "web_search": "allowed"}
+    await policy(allow_external_tools=True, require_access_approval=True)
+    assert not await ask_as_visitor(token)
+    assert (await client.post(path + "pause/", headers=headers)).status_code == 200
+    before = await view()
+    assert (
+        await client.post(
+            path + "activate/", headers=headers, json={"revision": before["revision"]}
+        )
+    ).status_code == 409
+
+    async def select(enabled):
+        changed = await client.post(
+            f"/api/v1/assistants/{active_widget['target_id']}/",
+            json={
+                "mcp_tools": [
+                    {
+                        "tool_id": str(visitor_pipeline["casefiles_tool_id"]),
+                        "is_enabled": enabled,
+                    }
+                ]
+            },
+            headers=headers,
+        )
+        assert changed.status_code == 200
+
+    await select(False)
+    assert (await decide(before)).status_code == 409
+    reviewed = await view()
+    assert before["revision"] == reviewed["revision"]
+    assert (await decide(reviewed)).status_code == 200
+    token = await _mint(client, active_widget["public_id"])
+    assert await ask_as_visitor(token) == {visitor_pipeline["web_search_id"]}
+    await select(True)
+    assert await ask_as_visitor(token) == {visitor_pipeline["web_search_id"]}
+    assert any(
+        item["state"] == "pending" and item["kind"] == "tool"
+        for item in (await view())["access_review"]["assistants"][0]["resources"]
+    )
+    await client.post(path + "pause/", headers=headers)
+    assert (await decide(await view())).status_code == 200
+    token = await _mint(client, active_widget["public_id"])
+    assert await ask_as_visitor(token) == {
+        visitor_pipeline["web_search_id"],
+        visitor_pipeline["casefiles_id"],
+    }
+    await select(False)
+    assert await ask_as_visitor(token) == {visitor_pipeline["web_search_id"]}
 
 
 @pytest.mark.integration
@@ -547,7 +864,7 @@ async def test_visitor_runs_the_assistant_as_configured_and_sees_only_its_answer
     assert [
         (call["tool_name"], call["result"], call["meta"]) for call in tool["tools"]
     ] == [("run", None, None)]
-    assert tool["tools"][0]["arguments"] == {"query": "bibliotek"}
+    assert tool["tools"][0]["arguments"] == {}
     assert tool["mcp_tool_references"] == []
     # The cited resource arrives just before the text that cites it.
     cited = events[2][1]
@@ -590,7 +907,7 @@ async def test_visitor_runs_the_assistant_as_configured_and_sees_only_its_answer
         assert (ref["content"], ref["meta"]) == (None, {"title": "Ärende 2026-123"})
         [call] = message["tool_calls"]
         assert (call["tool_name"], call["result"], call["meta"]) == ("run", None, None)
-        assert call["arguments"] == {"query": "bibliotek"}
+        assert call["arguments"] == {}
         assert message["skill_context_tokens"] is None
         assert message["context_prompt_tokens"] is None
 
@@ -646,6 +963,7 @@ async def test_knowledge_the_tool_found_reaches_the_visitor_as_documents_it_cite
             tool_calls_metadata=[
                 ToolCallMetadata(
                     server_name="knowledge",
+                    is_internal=True,
                     tool_name="search_knowledge",
                     arguments={"query": "öppettider bibliotek"},
                     tool_call_id="call_k",
@@ -687,6 +1005,7 @@ async def test_knowledge_the_tool_found_reaches_the_visitor_as_documents_it_cite
     assert [(call["server_name"], call["tool_name"]) for call in tool["tools"]] == [
         ("knowledge", "search_knowledge")
     ]
+    assert tool["tools"][0]["arguments"] == {"query": "öppettider bibliotek"}
     assert tool["mcp_tool_references"] == []
     document = {"title": blob.title, "info_blob_id": str(blob.id), "url": blob.url}
     [ref] = events[2][1]["mcp_tool_references"]
@@ -699,6 +1018,7 @@ async def test_knowledge_the_tool_found_reaches_the_visitor_as_documents_it_cite
     assert restored.status_code == 200, restored.text
     _assert_no_internal_data(restored.text)
     [message] = restored.json()["messages"]
+    assert message["tool_calls"][0]["arguments"] == {"query": "öppettider bibliotek"}
     [stored] = message["mcp_tool_references"]
     assert (stored["content"], stored["meta"]) == (None, document)
 
@@ -909,7 +1229,9 @@ async def test_package_with_only_unpublished_specialists_cannot_reactivate(
     detail = await client.get(url, headers=headers)
     assert detail.status_code == 200, detail.text
     assert "no_available_specialists" in detail.json()["activation_blockers"]
-    blocked = await client.post(f"{url}activate/", headers=headers)
+    blocked = await client.post(
+        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+    )
     assert blocked.status_code == 400, blocked.text
     assert "no_available_specialists" in blocked.json()["detail"]["blockers"]
 
@@ -1045,7 +1367,9 @@ async def test_broken_specialist_attachment_keeps_widgets_visible_and_stoppable(
     )
     assert old_visitor.status_code == 404, old_visitor.text
     assert old_visitor.json()["detail"]["code"] == "widget_not_active"
-    blocked = await client.post(f"{url}activate/", headers=headers)
+    blocked = await client.post(
+        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+    )
     assert blocked.status_code == 400, blocked.text
     assert blocked.json()["detail"]["blockers"] == ["package_unavailable"]
     saved = await client.get(url, headers=headers)
@@ -1146,7 +1470,9 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
     detail = await client.get(url, headers=headers)
     assert detail.status_code == 200, detail.text
     assert "no_available_specialists" in detail.json()["activation_blockers"]
-    blocked = await client.post(f"{url}activate/", headers=headers)
+    blocked = await client.post(
+        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+    )
     assert blocked.status_code == 400, blocked.text
     assert "no_available_specialists" in blocked.json()["detail"]["blockers"]
     sibling = await client.post(
@@ -1168,7 +1494,9 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
         headers=headers,
     )
     assert linked.status_code == 200, linked.text
-    activated = await client.post(f"{url}activate/", headers=headers)
+    activated = await client.post(
+        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+    )
     assert activated.status_code == 200, activated.text
     assert activated.json()["activation_blockers"] == []
     if limit == "question_budget":

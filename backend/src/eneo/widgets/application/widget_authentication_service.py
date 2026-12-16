@@ -113,4 +113,12 @@ class WidgetAuthenticationService:
         if widget.token_generation != scope.token_generation:
             raise VisitorTokenStaleError()
         await self._require_available(widget, preview=scope.preview)
-        return await self.resolve_user(widget, scope.visitor_id, preview=scope.preview)
+        user = await self.resolve_user(widget, scope.visitor_id, preview=scope.preview)
+        if assistant_id != widget.target_id and (
+            user.active_widget is None
+            or not user.active_widget.access.permits(
+                assistant_id, "specialist", assistant_id
+            )
+        ):
+            raise VisitorTokenInvalidError("Specialist is unavailable.")
+        return user

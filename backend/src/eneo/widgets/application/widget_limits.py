@@ -278,6 +278,7 @@ class BudgetReservation:
     widget_id: UUID
     day: date
     reserved_tokens: int
+    preview: bool = False
 
 
 class WidgetBudget:
@@ -294,7 +295,19 @@ class WidgetBudget:
     def today(self) -> date:
         return datetime.now(ZoneInfo(self.settings.widget_budget_timezone)).date()
 
-    async def reserve(self, widget: Widget, tokens: int) -> BudgetReservation:
+    def reservation_size(self, limit: int, tokens: int | None = None) -> int:
+        estimate = (
+            self.settings.widget_budget_reservation_tokens if tokens is None else tokens
+        )
+        return min(max(0, estimate), limit)
+
+    def allows_question(self, limit: int, used: int) -> bool:
+        """Informational snapshot. The database decides admission at reservation time."""
+        return used + self.reservation_size(limit) <= limit
+
+    async def reserve(
+        self, widget: Widget, tokens: int | None = None, *, preview: bool = False
+    ) -> BudgetReservation:
         assert widget.id is not None
         zone = ZoneInfo(self.settings.widget_budget_timezone)
         now = datetime.now(zone)
@@ -310,7 +323,11 @@ class WidgetBudget:
                 # A budget below the estimate still admits its first answer;
                 # the settled usage then closes the day.
                 reservation = BudgetReservation(
-                    uuid4(), widget.id, now.date(), min(max(0, tokens), limit)
+                    uuid4(),
+                    widget.id,
+                    now.date(),
+                    self.reservation_size(limit, tokens),
+                    preview,
                 )
                 admitted = await WidgetUsageRepoImpl(session).reserve(
                     reservation.id,
@@ -347,6 +364,7 @@ class WidgetBudget:
                 reservation.id,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                preview=reservation.preview,
             )
 
     async def used_today(self, widget: Widget) -> int:

@@ -29,6 +29,7 @@ from eneo.allowed_origins.origin_matching import (
     normalize_origin_pattern,
 )
 from eneo.main.exceptions import BadRequestException
+from eneo.widgets.domain.widget_access import WidgetGrant
 
 PUBLIC_ID_PREFIX = "wgt_"
 _PUBLIC_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -442,6 +443,7 @@ class Widget(BaseModel):
     # and MCP servers the answer used.
     show_tool_activity: bool = True
     show_specialist_answers: bool = False
+    approved_access: list[WidgetGrant] | None = None
     specialists_enabled: bool = False
     # The template this widget follows; None for a stand-alone widget. Only
     # the link/detach commands change it, never a plain update.

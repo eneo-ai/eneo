@@ -28,6 +28,7 @@ from eneo.widgets.application.widget_target_lifecycle import audit_snapshot
 from eneo.widgets.domain.widget import WidgetStatus
 from eneo.widgets.domain.widget_template import WidgetTemplate
 from eneo.widgets.presentation.widget_models import (
+    WidgetActivation,
     WidgetConflictResponse,
     WidgetCreate,
     WidgetDetachTemplate,
@@ -327,15 +328,29 @@ async def get_widget_usage(
     service = container.widget_service()
     view = await service.get_widget(id)
     assert view.widget.id is not None
+    budget = container.widget_budget()
+    today = budget.today()
     rows = await container.widget_usage_repo().list_days(
-        view.widget.id, days=days, today=container.widget_budget().today()
+        view.widget.id, days=days, today=today
     )
-    used_today = await container.widget_budget().used_today(view.widget)
+    # Use one snapshot for both the meter and the next admission estimate.
+    current = next((row for row in rows if row.day == today), None)
+    reserved = current.reserved_tokens if current else 0
+    used_today = (
+        current.input_tokens + current.output_tokens + reserved if current else 0
+    )
+    limit = service.get_policy().daily_token_budget_for(view.widget)
+    estimate = budget.reservation_size(limit)
     return WidgetUsagePublic(
+        reserved_today=reserved,
+        next_reservation=estimate,
+        budget_allows_question=budget.allows_question(limit, used_today),
         days=[
             WidgetUsageDayPublic(
                 day=row.day,
                 questions=row.questions,
+                preview_questions=row.preview_questions,
+                preview_tokens=row.preview_tokens,
                 input_tokens=row.input_tokens,
                 output_tokens=row.output_tokens,
                 blocked_budget=row.blocked_budget,
@@ -346,7 +361,7 @@ async def get_widget_usage(
             for row in rows
         ],
         budget_used_today=used_today,
-        daily_token_budget=service.get_policy().daily_token_budget_for(view.widget),
+        daily_token_budget=limit,
     )
 
 
@@ -388,7 +403,9 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
     "/{id}/activate/",
     response_model=WidgetPublic,
     description=(
-        "Activate a widget so it serves visitors. Tenant admins only. Fails"
+        "Activate or resume the reviewed revision. Tenant admins only."
+        " Send the access fingerprint from the review (required when approval"
+        " is enforced). A stale revision or fingerprint returns 409. Fails"
         " with `widget_policy_violation` (listing `violations`) when settings"
         " are outside the tenant's widget policy, with"
         " `widget_serving_blocked` (listing `blockers`) when the configuration"
@@ -401,10 +418,14 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
     authorization=Permission.ADMIN,
     reason=_EDITOR_REASON,
 )
-async def activate_widget(id: UUID, container: _ContainerWithUser):
+async def activate_widget(
+    id: UUID, reviewed: WidgetActivation, container: _ContainerWithUser
+):
     service = container.widget_service()
     assembler = container.widget_assembler()
-    view = await service.activate_widget(id)
+    view = await service.activate_widget(
+        id, revision=reviewed.revision, access_fingerprint=reviewed.access_fingerprint
+    )
     await _audit(
         container,
         action=ActionType.WIDGET_ACTIVATED,
@@ -413,7 +434,13 @@ async def activate_widget(id: UUID, container: _ContainerWithUser):
         changes={"new": _widget_snapshot(view)},
         # What the admin took online: the tools outside Eneo a visitor can
         # make the assistant call.
-        extra={"external_tools": [server.public() for server in view.external_tools]},
+        extra={
+            "external_tools": [server.public() for server in view.external_tools],
+            "access_fingerprint": reviewed.access_fingerprint,
+            "approval_required": view.access_review.approval_required
+            if view.access_review
+            else None,
+        },
     )
     return assembler.from_view(view)
 
@@ -554,16 +581,19 @@ async def get_widget_overview(container: _ContainerWithUser):
     user = container.user()
     service = container.widget_service()
     policy = service.get_policy()
+    budget = container.widget_budget()
     rows = await container.widget_overview_repo().list_tenant(
-        user.tenant_id, today=container.widget_budget().today()
+        user.tenant_id, today=budget.today()
     )
     details = await service.overview_details_of([row.widget for row in rows])
     items: list[WidgetOverviewItem] = []
     for row in rows:
         detail = details[row.id]
+        limit = policy.daily_token_budget_for(row.widget)
         items.append(
             WidgetOverviewItem(
                 id=row.id,
+                revision=row.widget.revision,
                 public_id=row.public_id,
                 name=row.name,
                 status=WidgetStatus(row.status),
@@ -583,9 +613,13 @@ async def get_widget_overview(container: _ContainerWithUser):
                 helpful_30d=row.helpful_30d,
                 unhelpful_30d=row.unhelpful_30d,
                 last_activity=row.last_activity,
-                daily_token_budget=policy.daily_token_budget_for(row.widget),
+                daily_token_budget=limit,
+                budget_allows_question=budget.allows_question(
+                    limit, row.budget_used_today
+                ),
                 budget_used_today=row.budget_used_today,
                 activation_blockers=detail.activation_blockers,
+                access_review=detail.access_review,
                 external_tools=[server.name for server in detail.external_tools],
             )
         )

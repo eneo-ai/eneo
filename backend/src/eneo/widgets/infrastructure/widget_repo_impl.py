@@ -32,6 +32,7 @@ from eneo.widgets.domain.widget import (
     WidgetTexts,
     WidgetTheme,
 )
+from eneo.widgets.domain.widget_access import WidgetGrant
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 from eneo.widgets.domain.widget_repo import WidgetExposurePath
 
@@ -60,6 +61,9 @@ def to_entity(row: Widgets) -> Widget:
         show_tool_activity=row.show_tool_activity,
         show_specialist_answers=row.show_specialist_answers,
         specialists_enabled=row.specialists_enabled,
+        approved_access=[WidgetGrant.model_validate(raw) for raw in row.approved_access]
+        if row.approved_access is not None
+        else None,
         template_id=row.template_id,
         created_by_user_id=row.created_by_user_id,
         activated_by_user_id=row.activated_by_user_id,
@@ -92,6 +96,11 @@ def _to_values(widget: Widget) -> dict[str, Any]:
         "show_tool_activity": widget.show_tool_activity,
         "show_specialist_answers": widget.show_specialist_answers,
         "specialists_enabled": widget.specialists_enabled,
+        "approved_access": [
+            grant.model_dump(mode="json") for grant in widget.approved_access
+        ]
+        if widget.approved_access is not None
+        else None,
         "template_id": widget.template_id,
         "created_by_user_id": widget.created_by_user_id,
         "activated_by_user_id": widget.activated_by_user_id,
@@ -177,7 +186,12 @@ class WidgetRepoImpl:
         self, tenant_id: UUID, condition: sa.ColumnElement[bool]
     ) -> list[WidgetExposurePath]:
         roots = (
-            sa.select(Widgets.space_id, Widgets.target_id, Widgets.specialists_enabled)
+            sa.select(
+                Widgets.space_id,
+                Widgets.target_id,
+                Widgets.specialists_enabled,
+                Widgets.approved_access,
+            )
             .where(
                 Widgets.tenant_id == tenant_id,
                 Widgets.target_type == WidgetTargetType.ASSISTANT.value,
@@ -190,6 +204,7 @@ class WidgetRepoImpl:
             roots.c.space_id,
             roots.c.target_id,
             roots.c.specialists_enabled,
+            roots.c.approved_access,
         )
         direct = sa.select(*root_columns, roots.c.target_id.label("assistant_id"))
         children = (
@@ -207,6 +222,7 @@ class WidgetRepoImpl:
                 paths.c.space_id,
                 paths.c.target_id,
                 paths.c.specialists_enabled,
+                paths.c.approved_access,
                 Assistants.id,
                 Assistants.published,
             )
@@ -214,8 +230,15 @@ class WidgetRepoImpl:
             .where(Assistants.space_id == paths.c.space_id, condition)
         )
         return [
-            WidgetExposurePath(space_id, root, enabled, member, published)
-            for space_id, root, enabled, member, published in rows
+            WidgetExposurePath(
+                space_id,
+                root,
+                enabled,
+                member,
+                published,
+                tuple(WidgetGrant.model_validate(raw) for raw in grants or ()),
+            )
+            for space_id, root, enabled, grants, member, published in rows
         ]
 
     async def collection_exposure_paths(

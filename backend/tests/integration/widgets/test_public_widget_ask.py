@@ -264,6 +264,75 @@ async def test_visitor_ask_streams_and_owns_its_session(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_preview_charge_explains_why_public_questions_are_blocked(
+    client, admin_token, active_widget, fake_assistant_ask
+):
+    widget = await _patch_widget(
+        client, admin_token, active_widget["id"], limits={"daily_token_budget": 12000}
+    )
+    admin = f"/api/v1/widgets/{widget['id']}/"
+    visitor = f"/api/v1/widgets/{widget['public_id']}/ask/"
+    headers = _auth(admin_token)
+    token = (await client.post(admin + "preview-token/", headers=headers)).json()[
+        "token"
+    ]
+    before = (await client.get(admin + "usage/", headers=headers)).json()
+    assert before["budget_used_today"] == 0 and before["budget_allows_question"]
+    reply = await client.post(visitor, headers=_auth(token), json={"question": "Test"})
+    assert reply.status_code == 200
+    usage = (await client.get(admin + "usage/", headers=headers)).json()
+    assert usage["budget_used_today"] == 5100 and usage["reserved_today"] == 0
+    assert usage["next_reservation"] == 8000 and not usage["budget_allows_question"]
+    overview = (await client.get("/api/v1/admin/widgets/", headers=headers)).json()
+    assert overview["items"][0]["budget_allows_question"] is False
+    assert usage["days"][0]["preview_questions"] == usage["days"][0]["questions"] == 1
+    assert usage["days"][0]["preview_tokens"] == 5100
+    public = await _mint(client, widget["public_id"])
+    blocked = await client.post(
+        visitor, headers=_auth(public), json={"question": "Hej"}
+    )
+    assert (
+        blocked.status_code == 429
+        and blocked.json()["detail"]["code"] == "budget_exhausted"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_visitors_on_one_network_have_independent_limits(
+    client, admin_token, active_widget, fake_assistant_ask
+):
+    widget = await _patch_widget(
+        client,
+        admin_token,
+        active_widget["id"],
+        limits={"messages_per_visitor_10min": 1, "messages_per_ip_hour": 3},
+    )
+    public = widget["public_id"]
+
+    async def ask(token):
+        return await client.post(
+            f"/api/v1/widgets/{public}/ask/",
+            headers=_auth(token),
+            json={"question": "Hej"},
+        )
+
+    token = await _mint(client, public)
+    assert (await ask(token)).status_code == 200
+    blocked = await ask(token)
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"]["code"] == "rate_limited_visitor"
+    assert (await ask(await _mint(client, public))).status_code == 200
+    row = (
+        await client.get(
+            f"/api/v1/widgets/{widget['id']}/usage/", headers=_auth(admin_token)
+        )
+    ).json()["days"][0]
+    assert row["blocked_rate"] == 1 and row["blocked_budget"] == 0
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_budget_exhaustion_blocks_and_is_counted(
     client, admin_token, active_widget, fake_assistant_ask
 ):
@@ -311,7 +380,7 @@ async def test_budget_exhaustion_blocks_and_is_counted(
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_retention_purge_deletes_old_widget_sessions(
-    client, active_widget, fake_assistant_ask
+    client, active_widget, fake_assistant_ask, admin_token
 ):
     public_id = active_widget["public_id"]
     token = await _mint(client, public_id)
@@ -322,6 +391,20 @@ async def test_retention_purge_deletes_old_widget_sessions(
     )
     session_id = UUID(_sse_events(resp.text)[0][1]["session_id"])
 
+    # A new minimum applies to future conversations and must not extend this one.
+    raised = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        headers=_auth(admin_token),
+        json={"min_retention_days": 60},
+    )
+    assert raised.status_code == 200
+    view = (
+        await client.get(
+            f"/api/v1/widgets/{active_widget['id']}/", headers=_auth(admin_token)
+        )
+    ).json()
+    assert view["privacy"]["retention_days"] == 30
+    assert view["access_review"]["retention_days"] == 60
     # Age the session past the 30-day default retention.
     async with sessionmanager.session() as db, db.begin():
         await db.execute(

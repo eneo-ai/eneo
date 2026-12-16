@@ -3,13 +3,14 @@
 # Licensed under the MIT License.
 
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from eneo.allowed_origins.origin_matching import is_too_broad_wildcard
 from eneo.widgets.domain.widget import MAX_DAILY_TOKEN_BUDGET, BotProtection, Widget
+from eneo.widgets.domain.widget_access import WidgetAccessScope, WidgetGrant
 
 # The widget setting each violation is about.
 _VIOLATION_SETTINGS: dict[str, Callable[[Widget], Any]] = {
@@ -41,6 +42,8 @@ class WidgetPolicy(BaseModel):
     max_retention_days: int = Field(default=365, ge=0, le=3650)
     # Applies to activation and to each visitor turn, including previews.
     allow_external_tools: bool = True
+    allow_web_search: bool = True
+    require_access_approval: bool = False
 
     @model_validator(mode="after")
     def _retention_window(self) -> "WidgetPolicy":
@@ -51,6 +54,19 @@ class WidgetPolicy(BaseModel):
     @classmethod
     def from_tenant(cls, raw: Optional[Mapping[str, Any]]) -> "WidgetPolicy":
         return cls.model_validate(dict(raw or {}))
+
+    def access_scope(self, grants: Iterable[WidgetGrant] | None) -> WidgetAccessScope:
+        return WidgetAccessScope(
+            approved=frozenset(grants or ()) if self.require_access_approval else None
+        )
+
+    def initialize_draft(self, widget: Widget) -> None:
+        """Only creation may raise retention to the organisation's minimum."""
+        widget.limits.daily_token_budget = self.daily_token_budget_for(widget)
+        widget.privacy.retention_days = max(
+            self.min_retention_days,
+            min(widget.privacy.retention_days, self.max_retention_days),
+        )
 
     def violations(self, widget: Widget) -> list[str]:
         problems: list[str] = []
@@ -90,6 +106,14 @@ class WidgetPolicy(BaseModel):
             max(retention_days, self.min_retention_days), self.max_retention_days
         )
 
+    def conversation_retention_days(self, widget: Widget) -> int:
+        """A policy minimum can never turn storage on for a zero-day widget."""
+        return (
+            0
+            if widget.privacy.never_persists
+            else self.retention_days_for(widget.privacy.retention_days)
+        )
+
     def bot_protection_for(self, widget: Widget) -> BotProtection:
         if (
             widget.bot_protection == BotProtection.NONE
@@ -102,9 +126,8 @@ class WidgetPolicy(BaseModel):
         """The widget as the visitor surface serves it.
 
         A copy with the budget capped, a challenge required where the policy
-        forbids ``none``, and retention cut to the policy maximum. The
-        minimum is left to the retention job: the policy can make a widget
-        keep less, never start storing conversations it was set not to store.
+        forbids ``none``, and retention for a new conversation.
+        Existing conversations retain their original upper bound.
         A wildcard over a whole top-level domain is never served: it was
         saved before the two-label rule and the overview reports it.
         """
@@ -119,11 +142,7 @@ class WidgetPolicy(BaseModel):
                     update={"daily_token_budget": self.daily_token_budget_for(widget)}
                 ),
                 "privacy": widget.privacy.model_copy(
-                    update={
-                        "retention_days": min(
-                            widget.privacy.retention_days, self.max_retention_days
-                        )
-                    }
+                    update={"retention_days": self.conversation_retention_days(widget)}
                 ),
                 "bot_protection": self.bot_protection_for(widget),
             }

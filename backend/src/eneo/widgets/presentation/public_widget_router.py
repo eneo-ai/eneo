@@ -70,7 +70,7 @@ def _etag(config: WidgetPublicConfig) -> str:
     description=(
         "Display configuration for an active widget. Not cacheable so a pause"
         " or unpublish reaches new page views immediately;"
-        " never includes origins, internal ids or model names."
+        " includes frame ancestors for embedding, with no internal ids or model names."
     ),
     responses={
         **responses.get_responses([404]),
@@ -96,7 +96,8 @@ async def get_widget_config(request: Request, response: Response, widget: Active
         show_sources=widget.show_sources,
         show_tool_activity=widget.show_tool_activity,
         show_specialist_answers=widget.show_specialist_answers,
-        collects_feedback_text=widget.privacy.store_feedback_text,
+        collects_feedback_text=widget.privacy.store_feedback_text
+        and not widget.privacy.never_persists,
         single_turn=widget.privacy.never_persists,
         frame_ancestors=frame_ancestor_sources(widget.allowed_origins),
     )

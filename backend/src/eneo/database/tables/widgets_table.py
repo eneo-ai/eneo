@@ -59,6 +59,7 @@ class Widgets(BasePublic):
     show_sources: Mapped[bool] = mapped_column(server_default=sa.true())
     show_tool_activity: Mapped[bool] = mapped_column(server_default=sa.true())
     show_specialist_answers: Mapped[bool] = mapped_column(server_default=sa.false())
+    approved_access: Mapped[list[dict[str, str | None]] | None] = mapped_column(JSONB)
     specialists_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
 
     # The template the widget follows. The service refuses to delete a

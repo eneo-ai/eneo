@@ -141,6 +141,35 @@ async def test_history_metadata_is_scoped_to_widget_and_visitor(
         ]
 
 
+async def test_usage_tracks_reservations_release_and_new_budget_day(
+    active_widget, client, admin_token, monkeypatch
+):
+    widget = await _load_widget(active_widget["id"])
+    budget = WidgetBudget()
+    tomorrow = budget.today() + timedelta(days=1)
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    async def usage():
+        response = await client.get(
+            f"/api/v1/widgets/{widget.id}/usage/", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    receipt = await budget.reserve(widget, widget.limits.daily_token_budget)
+    current = await usage()
+    assert current["reserved_today"] == current["daily_token_budget"]
+    assert current["budget_allows_question"] is False
+    await budget.release(receipt)
+    released = await usage()
+    assert released["reserved_today"] == 0 and released["budget_allows_question"]
+    receipt = await budget.reserve(widget, widget.limits.daily_token_budget)
+    monkeypatch.setattr(WidgetBudget, "today", lambda self: tomorrow)
+    next_day = await usage()
+    assert next_day["budget_used_today"] == 0 and next_day["budget_allows_question"]
+    await budget.release(receipt)
+
+
 async def test_concurrent_budget_admission_and_exactly_once_completion(active_widget):
     widget = await _load_widget(active_widget["id"])
     widget.limits.daily_token_budget = 10_000
@@ -310,7 +339,11 @@ async def test_pause_revokes_tokens_minted_after_a_concurrent_rules_change(
     assert paused.token_generation == edited.token_generation + 1
 
     async with db_container() as admin:
-        resumed = (await admin.widget_service().activate_widget(widget_id)).widget
+        resumed = (
+            await admin.widget_service().activate_widget(
+                widget_id, revision=paused.revision
+            )
+        ).widget
     assert resumed.token_generation == paused.token_generation
     with pytest.raises(VisitorTokenStaleError):
         tokens.verify(visitor_token, resumed)
