@@ -70,6 +70,30 @@ def stale_in_progress_jobs_statement(stale_before: datetime):
     )
 
 
+# SharePoint imports have no staged files. While their dispatch is pending,
+# they belong to the same partial index as other uncleaned terminal jobs.
+# Keep the constant status visible to PostgreSQL's generic prepared plans.
+_PENDING_IMPORT_TIMEOUT = (
+    Jobs.dispatch_envelope.is_not(None),
+    Jobs.staging_cleaned_at.is_(None),
+    Jobs.status == sa.literal_column("'failed'", type_=sa.String()),
+    Jobs.task == Task.PULL_SHAREPOINT_CONTENT,
+    Jobs.failure_code == JobFailureCode.TIMED_OUT,
+)
+
+
+def timed_out_sharepoint_imports_statement(
+    *, before: datetime, limit: int
+) -> sa.Select[tuple[UUID]]:
+    return (
+        sa.select(Jobs.id)
+        .where(*_PENDING_IMPORT_TIMEOUT, Jobs.updated_at < before)
+        .order_by(Jobs.updated_at, Jobs.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+
+
 class JobRepository:
     def __init__(self, session: AsyncSession) -> None:
         super().__init__()
@@ -314,19 +338,7 @@ class JobRepository:
         starve later pages, even if it stays locked across multiple sweeps.
         An invalid envelope can only be discarded, never used to find a source.
         """
-        candidates = (
-            sa.select(Jobs.id)
-            .where(
-                Jobs.task == Task.PULL_SHAREPOINT_CONTENT,
-                Jobs.status == Status.FAILED,
-                Jobs.failure_code == JobFailureCode.TIMED_OUT,
-                Jobs.dispatch_envelope.is_not(None),
-                Jobs.updated_at < before,
-            )
-            .order_by(Jobs.updated_at, Jobs.id)
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
+        candidates = timed_out_sharepoint_imports_statement(before=before, limit=limit)
         stmt = (
             sa.update(Jobs)
             .where(Jobs.id.in_(candidates))
@@ -354,14 +366,17 @@ class JobRepository:
         if ids:
             await self.delegate.session.execute(
                 sa.update(Jobs)
-                .where(
-                    Jobs.id.in_(ids),
-                    Jobs.task == Task.PULL_SHAREPOINT_CONTENT,
-                    Jobs.status == Status.FAILED,
-                    Jobs.failure_code == JobFailureCode.TIMED_OUT,
-                )
+                .where(Jobs.id.in_(ids), *_PENDING_IMPORT_TIMEOUT)
                 .values(dispatch_envelope=None)
             )
+
+    async def pending_sharepoint_import_timeouts(self) -> tuple[int, datetime | None]:
+        """Include jobs beyond the page budget and jobs locked by other workers."""
+        stmt = sa.select(sa.func.count(Jobs.id), sa.func.min(Jobs.finished_at)).where(
+            *_PENDING_IMPORT_TIMEOUT
+        )
+        count, oldest = (await self.delegate.session.execute(stmt)).one()
+        return count, oldest
 
     async def mark_stale_in_progress_jobs_failed(
         self,

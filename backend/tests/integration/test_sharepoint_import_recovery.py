@@ -379,6 +379,10 @@ async def test_timeout_waits_for_the_source_but_never_restarts_the_job(
                 job = await c.session().get(Jobs, job_id)
                 assert job.status == "failed" and job.failure_code == "timed_out"
                 assert job.dispatch_envelope is not None
+                assert await c.job_repo().pending_sharepoint_import_timeouts() == (
+                    1,
+                    job.finished_at,
+                )
                 assert (
                     await redispatch_stale_jobs(c.session(), enqueue=AsyncMock())
                 ).claimed == 0
@@ -388,6 +392,7 @@ async def test_timeout_waits_for_the_source_but_never_restarts_the_job(
     assert (await fail_stale_sharepoint_sync_jobs({}))["failed_stale_jobs"] == 0
     async with db_container() as c:
         assert (await c.session().get(Jobs, job_id)).dispatch_envelope is None
+        assert await c.job_repo().pending_sharepoint_import_timeouts() == (0, None)
         src = await c.session().get(IntegrationKnowledge, sid)
         if writer == "deleted":
             assert src is None

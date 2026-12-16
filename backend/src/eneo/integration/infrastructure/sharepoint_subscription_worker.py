@@ -549,7 +549,6 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
                 sa.select(sa.func.clock_timestamp(type_=sa.DateTime(timezone=True)))
             )
         ).scalar_one()
-    deferred = 0
     for _ in range(_REAPER_MAX_PAGES):
         async with session.begin():
             page = await job_repo.claim_timed_out_sharepoint_imports(
@@ -565,15 +564,18 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
                     if item is None or item.integration_knowledge_id not in waiting
                 ]
             )
-            deferred += len(waiting)
         if len(page) < _REAPER_PAGE_SIZE:
             break
 
-    if failed or deferred:
+    async with session.begin():
+        pending, oldest = await job_repo.pending_sharepoint_import_timeouts()
+    if failed or pending:
+        age = max(0, int((cutoff - oldest).total_seconds())) if oldest else 0
         logger.warning(
-            "Failed %d stale SharePoint jobs, %d source updates deferred by locks",
+            "Failed %d stale SharePoint jobs, %d source updates pending (oldest %ds)",
             failed,
-            deferred,
+            pending,
+            age,
         )
     return {"failed_stale_jobs": failed}
 
