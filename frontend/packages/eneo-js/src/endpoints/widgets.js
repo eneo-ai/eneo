@@ -241,14 +241,15 @@ export function initWidgets(client) {
       /**
        * Publish the draft: it becomes the release widgets link to, and the
        * locked parts are written onto every widget that follows the template.
-       * @param {{id: string}} template
+       * @param {Pick<WidgetTemplate, "id" | "publication_fingerprint">} template
        * @returns {Promise<WidgetTemplate>}
        * @throws {EneoError}
        */
-      publish: async ({ id }) => {
+      publish: async ({ id, publication_fingerprint }) => {
         const res = await client.fetch("/api/v1/admin/widget-templates/{id}/publish/", {
           method: "post",
-          params: { path: { id } }
+          params: { path: { id } },
+          requestBody: { "application/json": { publication_fingerprint } }
         });
         return res;
       },

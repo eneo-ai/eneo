@@ -116,6 +116,15 @@ class WidgetConflictResponse(BaseModel):
     detail: WidgetConflictDetail
 
 
+class WidgetTemplateConflictDetail(BaseModel):
+    code: Literal["template_publication_conflict"]
+    message: str
+
+
+class WidgetTemplateConflictResponse(BaseModel):
+    detail: WidgetTemplateConflictDetail
+
+
 class WidgetTemplateInUseDetail(BaseModel):
     code: Literal["template_in_use"]
     message: str
@@ -205,6 +214,12 @@ class WidgetTemplateReleasePublic(BaseModel):
     locked_groups: list[TemplateLockGroup]
 
 
+class WidgetTemplatePublication(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    publication_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class WidgetTemplatePublic(BaseModel):
     """The draft (texts, theme, persona, language, locked_groups) plus its
     publication state. Followers are linked to and locked by the published
@@ -219,6 +234,9 @@ class WidgetTemplatePublic(BaseModel):
     language: WidgetLanguage
     is_default: bool
     locked_groups: list[TemplateLockGroup]
+    publication_fingerprint: str = Field(
+        description="Send back when publishing the reviewed draft to these followers."
+    )
     linked_widgets: int = Field(
         description="Widgets that follow this template right now."
     )

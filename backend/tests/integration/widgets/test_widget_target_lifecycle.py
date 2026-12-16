@@ -134,6 +134,7 @@ async def test_deleting_an_assistant_archives_its_widgets_and_frees_their_templa
     template_id = resp.json()["id"]
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template_id}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text

@@ -6,6 +6,7 @@
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from enum import Enum
+from hashlib import sha256
 from typing import Any, Optional
 from uuid import UUID
 
@@ -223,6 +224,17 @@ class WidgetTemplate(TemplateContent):
     created_by_user_id: Optional[UUID] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+
+    def publication_fingerprint(self, follower_ids: Iterable[UUID]) -> str:
+        """Bind the draft, its previous release and the exact affected widgets.
+
+        UUIDs have fixed width. Sort them so the read and locked write need
+        neither the same query order nor a client-visible list of widget IDs.
+        """
+        digest = sha256(self.model_dump_json().encode())
+        for widget_id in sorted(follower_ids):
+            digest.update(widget_id.bytes)
+        return digest.hexdigest()
 
     @field_validator("name")
     @classmethod

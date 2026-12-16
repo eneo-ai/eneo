@@ -5277,6 +5277,7 @@
   "audit_action_widget_template_published": "Widget Template Published",
   "audit_action_widget_template_published_description": "Logs when a widget template is published to the widgets that follow it",
   "widget_admin_template_publish": "Publish",
+  "widget_admin_template_publish_conflict": "The template or its linked widgets changed. Nothing was published. Review the updated template and the number of linked widgets before publishing again.",
   "widget_admin_template_publish_description": "Saving only changes this draft. Publishing makes it the version widgets link to and writes the locked parts onto every widget that follows the template.",
   "widget_admin_template_unpublished": "Not published",
   "widget_admin_template_unpublished_changes": "Unpublished changes",

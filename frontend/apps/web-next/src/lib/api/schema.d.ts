@@ -4104,7 +4104,7 @@ export interface paths {
     put?: never;
     /**
      * Publish Widget Template
-     * @description Publish the draft. The release is what widgets link to; its locked groups are written onto every widget that follows the template, in the same transaction.
+     * @description Publish the reviewed draft and write its locked groups onto the reviewed followers in the same transaction. Reload and review again on conflict.
      */
     post: operations["publish_widget_template_api_v1_admin_widget_templates__id__publish__post"];
     delete?: never;
@@ -27387,6 +27387,20 @@ export interface components {
      * @enum {string}
      */
     WidgetTargetType: "assistant";
+    /** WidgetTemplateConflictDetail */
+    WidgetTemplateConflictDetail: {
+      /**
+       * Code
+       * @constant
+       */
+      code: "template_publication_conflict";
+      /** Message */
+      message: string;
+    };
+    /** WidgetTemplateConflictResponse */
+    WidgetTemplateConflictResponse: {
+      detail: components["schemas"]["WidgetTemplateConflictDetail"];
+    };
     /** WidgetTemplateCreate */
     WidgetTemplateCreate: {
       /** Name */
@@ -27456,6 +27470,11 @@ export interface components {
       /** Locked Groups */
       locked_groups: components["schemas"]["TemplateLockGroup"][];
       /**
+       * Publication Fingerprint
+       * @description Send back when publishing the reviewed draft to these followers.
+       */
+      publication_fingerprint: string;
+      /**
        * Linked Widgets
        * @description Widgets that follow this template right now.
        */
@@ -27486,6 +27505,11 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /** WidgetTemplatePublication */
+    WidgetTemplatePublication: {
+      /** Publication Fingerprint */
+      publication_fingerprint: string;
     };
     /**
      * WidgetTemplateReleasePublic
@@ -44751,7 +44775,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetTemplatePublication"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {
@@ -44787,6 +44815,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description The template or its followers changed since review. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WidgetTemplateConflictResponse"];
         };
       };
       /** @description Validation Error */

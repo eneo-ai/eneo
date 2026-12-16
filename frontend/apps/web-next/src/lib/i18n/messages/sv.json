@@ -5277,6 +5277,7 @@
   "audit_action_widget_template_published": "Widgetmall publicerad",
   "audit_action_widget_template_published_description": "Loggar när en widgetmall publiceras till widgetarna som följer den",
   "widget_admin_template_publish": "Publicera",
+  "widget_admin_template_publish_conflict": "Mallen eller de anslutna widgetarna har ändrats. Inget publicerades. Granska den uppdaterade mallen och antalet widgetar innan du publicerar igen.",
   "widget_admin_template_publish_description": "Att spara ändrar bara utkastet. Publicering gör det till versionen widgetar kopplas till och skriver de låsta delarna till varje widget som följer mallen.",
   "widget_admin_template_unpublished": "Inte publicerad",
   "widget_admin_template_unpublished_changes": "Opublicerade ändringar",

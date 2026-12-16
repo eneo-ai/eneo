@@ -318,21 +318,28 @@ class WidgetRepoImpl:
         if not include_archived:
             stmt = stmt.where(Widgets.status != WidgetStatus.ARCHIVED.value)
         rows = await self.session.scalars(
-            stmt.order_by(Widgets.created_at.asc()).with_for_update()
+            stmt.order_by(Widgets.created_at.asc(), Widgets.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return [to_entity(row) for row in rows]
 
-    async def count_by_template(self, tenant_id: UUID) -> dict[UUID, int]:
-        rows = await self.session.execute(
-            sa.select(Widgets.template_id, sa.func.count())
-            .where(
-                Widgets.tenant_id == tenant_id,
-                Widgets.template_id.is_not(None),
-                Widgets.status != WidgetStatus.ARCHIVED.value,
-            )
-            .group_by(Widgets.template_id)
+    async def follower_ids_by_template(
+        self, tenant_id: UUID, template_id: UUID | None = None
+    ) -> dict[UUID, list[UUID]]:
+        """Read only the IDs needed for the publication review, without locking."""
+        stmt = sa.select(Widgets.template_id, Widgets.id).where(
+            Widgets.tenant_id == tenant_id,
+            Widgets.template_id.is_not(None),
+            Widgets.status != WidgetStatus.ARCHIVED.value,
         )
-        return {template_id: int(count) for template_id, count in rows.all()}
+        if template_id is not None:
+            stmt = stmt.where(Widgets.template_id == template_id)
+        followers: dict[UUID, list[UUID]] = {}
+        for linked_id, widget_id in await self.session.execute(stmt):
+            assert linked_id is not None
+            followers.setdefault(linked_id, []).append(widget_id)
+        return followers
 
     async def is_target_published(self, widget: Widget) -> bool:
         """Whether the assistant behind the widget is still published in its

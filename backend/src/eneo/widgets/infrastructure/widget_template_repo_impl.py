@@ -91,7 +91,7 @@ class WidgetTemplateRepoImpl:
         locked; a publication takes this lock before its followers'."""
         stmt = sa.select(WidgetTemplates).where(WidgetTemplates.id == template_id)
         if for_update:
-            stmt = stmt.with_for_update()
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         row = await self.session.scalar(stmt)
         return _to_entity(row) if row is not None else None
 

@@ -11,6 +11,7 @@ from eneo.main.exceptions import (
 from eneo.roles.permissions import Permission
 from eneo.widgets.application.widget_template_service import WidgetTemplateService
 from eneo.widgets.domain.exceptions import (
+    WidgetTemplateConflictError,
     WidgetTemplateInUseError,
     WidgetTemplateLocksUnenforceableError,
 )
@@ -79,16 +80,17 @@ class _InMemoryWidgetRepo:
             and (include_archived or w.status != WidgetStatus.ARCHIVED)
         ]
 
-    async def count_by_template(self, tenant_id):
-        counts: dict = {}
+    async def follower_ids_by_template(self, tenant_id, template_id=None):
+        ids: dict[UUID, list[UUID]] = {}
         for w in self.rows.values():
             if (
                 w.tenant_id == tenant_id
                 and w.template_id is not None
+                and (template_id is None or template_id == w.template_id)
                 and w.status != WidgetStatus.ARCHIVED
             ):
-                counts[w.template_id] = counts.get(w.template_id, 0) + 1
-        return counts
+                ids.setdefault(w.template_id, []).append(w.id)
+        return ids
 
     async def update(self, widget, *, check_revision=True, only=None):
         self.updates += 1
@@ -129,6 +131,47 @@ def _template_service(user, repo=None, widget_repo=None, icon_repo=None):
         widget_repo or _InMemoryWidgetRepo(),
         icon_repo or _FakeIconRepo(),
     )
+
+
+async def _publish_current(service: WidgetTemplateService, template_id: UUID):
+    template = await service.get_template(template_id)
+    followers = await service.linked_widget_ids(template_id)
+    return await service.publish_template(
+        template_id,
+        publication_fingerprint=template.publication_fingerprint(
+            followers.get(template_id, [])
+        ),
+    )
+
+
+async def test_review_binds_the_exact_follower_set_even_when_the_count_is_unchanged():
+    repo = _InMemoryRepo()
+    widgets = _InMemoryWidgetRepo()
+    admin = _user(Permission.ADMIN)
+    service = _template_service(admin, repo, widgets)
+    template = await service.create_template(name="Kommunblå")
+    template = (await _publish_current(service, template.id)).template
+    draft = await service.update_template(
+        template.id, {"theme": WidgetTheme(primary_color="#123456")}
+    )
+    no_followers = draft.publication_fingerprint([])
+    first = _widget_for(draft)
+    first.template_id = template.id
+    linked = await widgets.add(first)
+    with pytest.raises(WidgetTemplateConflictError):
+        await service.publish_template(
+            template.id, publication_fingerprint=no_followers
+        )
+    previous = draft.publication_fingerprint([linked.id])
+    linked.status = WidgetStatus.ARCHIVED
+    replacement = await widgets.add(first)
+    with pytest.raises(WidgetTemplateConflictError):
+        await service.publish_template(template.id, publication_fingerprint=previous)
+    assert widgets.updates == 0
+    assert (await service.get_template(template.id)).has_unpublished_changes
+    published = await _publish_current(service, template.id)
+    assert [w.id for w in published.synced_widgets] == [replacement.id]
+    assert (await widgets.get(replacement.id)).theme.primary_color == "#123456"
 
 
 async def test_admin_creates_updates_and_swaps_default():
@@ -321,7 +364,7 @@ async def test_saving_edits_the_draft_and_publishing_updates_the_followers():
     service = _template_service(admin, repo, widgets)
     template = await service.create_template(name="Kommunblå")
     assert (await repo.get(template.id)).published is None
-    template = (await service.publish_template(template.id)).template
+    template = (await _publish_current(service, template.id)).template
     assert template.published is not None and template.published_by_user_id == admin.id
     # Reads stay lock-free; every template write starts from a locked row.
     await service.get_template(template.id)
@@ -360,7 +403,7 @@ async def test_saving_edits_the_draft_and_publishing_updates_the_followers():
     assert widgets.updates == 0
 
     # Publishing writes the locked groups onto the active followers.
-    result = await service.publish_template(template.id)
+    result = await _publish_current(service, template.id)
     assert result.template.has_unpublished_changes is False
     assert [w.id for w in result.synced_widgets] == [linked.id]
     synced = await widgets.get(linked.id)
@@ -377,10 +420,10 @@ async def test_saving_edits_the_draft_and_publishing_updates_the_followers():
         {"locked_groups": [TemplateLockGroup.APPEARANCE, TemplateLockGroup.WORDING]},
     )
     assert (await widgets.get(linked.id)).texts.title == ""
-    await service.publish_template(template.id)
+    await _publish_current(service, template.id)
     assert (await widgets.get(linked.id)).texts.title == "Fråga oss"
     # Publishing without changes reports no follower.
-    assert (await service.publish_template(template.id)).synced_widgets == []
+    assert (await _publish_current(service, template.id)).synced_widgets == []
 
     # A lock whose values already match still changes what the editor may
     # touch, so the follower's revision moves and open editors reload.
@@ -395,7 +438,7 @@ async def test_saving_edits_the_draft_and_publishing_updates_the_followers():
             ]
         },
     )
-    result = await service.publish_template(template.id)
+    result = await _publish_current(service, template.id)
     assert [w.id for w in result.synced_widgets] == [linked.id]
     assert (await widgets.get(linked.id)).revision == before + 1
 
@@ -414,8 +457,7 @@ async def test_saving_edits_the_draft_and_publishing_updates_the_followers():
     }
 
     # The archived follower is history: it neither counts nor blocks.
-    counts = await service.linked_widget_counts()
-    assert counts == {template.id: 1}
+    assert await service.linked_widget_ids() == {template.id: [linked.id]}
     locked_before_delete = repo.locked_reads
     with pytest.raises(WidgetTemplateInUseError) as in_use:
         await service.delete_template(template.id)
@@ -428,11 +470,8 @@ async def test_archived_followers_never_block_deletion():
     widgets = _InMemoryWidgetRepo()
     admin = _user(Permission.ADMIN)
     service = _template_service(admin, repo, widgets)
-    template = (
-        await service.publish_template(
-            (await service.create_template(name="Kommunblå")).id
-        )
-    ).template
+    created = await service.create_template(name="Kommunblå")
+    template = (await _publish_current(service, created.id)).template
 
     follower = Widget.create(
         tenant_id=admin.tenant_id, space_id=uuid4(), target_id=uuid4(), name="w"
@@ -442,7 +481,7 @@ async def test_archived_followers_never_block_deletion():
 
     with pytest.raises(WidgetTemplateInUseError):
         await service.delete_template(template.id)
-    assert (await service.linked_widget_counts()) == {template.id: 1}
+    assert await service.linked_widget_ids() == {template.id: [linked.id]}
 
     # An archived widget cannot be detached, so it must not hold the template.
     widgets.rows[linked.id] = linked.model_copy(
@@ -517,7 +556,7 @@ async def test_template_avatars_follow_the_icon_lifecycle():
     template = await service.update_template(
         template.id, {"locked_groups": [TemplateLockGroup.PERSONA]}
     )
-    published = (await service.publish_template(template.id)).template
+    published = (await _publish_current(service, template.id)).template
     follower = _widget_for(published)
     follower.template_id = published.id
     follower.persona = follower.persona.model_copy(
@@ -528,7 +567,7 @@ async def test_template_avatars_follow_the_icon_lifecycle():
     await service.update_template(
         template.id, {"persona": {"name": "Sigge", "avatar_icon_id": second}}
     )
-    result = await service.publish_template(template.id)
+    result = await _publish_current(service, template.id)
     assert [w.id for w in result.synced_widgets] == [follower.id]
     assert (await widgets.get(follower.id)).persona.avatar_icon_id == second
     assert icons.deleted == [first]
@@ -564,7 +603,7 @@ async def test_publication_releases_replaced_avatars_once_each_in_id_order():
         await widgets.add(follower)
     icons.deleted.clear()
 
-    result = await service.publish_template(template.id)
+    result = await _publish_current(service, template.id)
 
     assert len(result.synced_widgets) == 3
     assert icons.deleted == [low, high]

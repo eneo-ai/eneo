@@ -153,6 +153,16 @@ class WidgetFieldLockedError(WidgetPublicError):
         self.fields = fields
 
 
+class WidgetTemplateConflictError(WidgetPublicError):
+    status_code = 409
+    code = "template_publication_conflict"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The template or its followers changed. Review it again before publishing."
+        )
+
+
 class WidgetTemplateInUseError(WidgetPublicError):
     status_code = 409
     code = "template_in_use"

@@ -26,6 +26,7 @@ from eneo.widgets.domain.exceptions import (
     VisitorTokenStaleError,
     WidgetBudgetExhaustedError,
     WidgetRevisionConflictError,
+    WidgetTemplateConflictError,
 )
 from eneo.widgets.domain.widget import (
     Widget,
@@ -393,6 +394,53 @@ async def test_pause_and_archive_do_not_wait_for_a_zero_retention_stream(
     assert saved.status == WidgetStatus.ARCHIVED
 
 
+async def test_publication_rechecks_the_draft_after_waiting_for_a_concurrent_save(
+    db_container, active_widget
+):
+    async with db_container() as first:
+        service = first.widget_template_service()
+        original = await service.create_template(name="Kommunblå")
+        tid = original.id
+        assert tid is not None
+        published = (
+            await service.publish_template(
+                tid, publication_fingerprint=original.publication_fingerprint([])
+            )
+        ).template
+        widget_id = UUID(active_widget["id"])
+        linked = await first.widget_service().link_template(
+            widget_id, tid, revision=active_widget["revision"]
+        )
+        reviewed = await service.update_template(
+            tid,
+            {"theme": published.theme.model_copy(update={"primary_color": "#123456"})},
+        )
+        fingerprint = reviewed.publication_fingerprint([widget_id])
+
+    async def publish_reviewed():
+        async with db_container() as reviewer:
+            return await reviewer.widget_template_service().publish_template(
+                tid, publication_fingerprint=fingerprint
+            )
+
+    async with db_container() as second:
+        await second.widget_template_service().update_template(
+            tid,
+            {"theme": reviewed.theme.model_copy(update={"primary_color": "#654321"})},
+        )
+        pending = asyncio.create_task(publish_reviewed())
+        await wait_until_blocked(second.session(), pending)
+    with pytest.raises(WidgetTemplateConflictError):
+        await pending
+    async with db_container() as reader:
+        current = await reader.widget_template_service().get_template(tid)
+        assert current.theme.primary_color == "#654321"
+        assert current.published == published.published
+        follower = await reader.widget_repo().get(widget_id)
+        assert follower is not None and follower.revision == linked.widget.revision
+        assert follower.theme == linked.widget.theme
+
+
 async def test_draft_save_cannot_roll_back_a_concurrent_publication(db_container):
     async with db_container() as container:
         template = await container.widget_template_service().create_template(
@@ -408,7 +456,10 @@ async def test_draft_save_cannot_roll_back_a_concurrent_publication(db_container
 
     async with db_container() as publisher:
         published = (
-            await publisher.widget_template_service().publish_template(template.id)
+            await publisher.widget_template_service().publish_template(
+                template.id,
+                publication_fingerprint=template.publication_fingerprint([]),
+            )
         ).template
         save = asyncio.create_task(save_draft())
         await wait_until_blocked(publisher.session(), save)
@@ -465,7 +516,12 @@ async def test_following_a_template_during_its_publication_takes_that_release(
     async with db_container() as container:
         templates = container.widget_template_service()
         template = await templates.create_template(name="Kommunblå")
-        template = (await templates.publish_template(template.id)).template
+        template = (
+            await templates.publish_template(
+                template.id,
+                publication_fingerprint=template.publication_fingerprint([]),
+            )
+        ).template
     assert template.id is not None
     template_id = template.id
 
@@ -489,11 +545,15 @@ async def test_following_a_template_during_its_publication_takes_that_release(
 
     async with db_container() as publisher:
         service = publisher.widget_template_service()
-        await service.update_template(
+        draft = await service.update_template(
             template_id,
             {"texts": template.texts.model_copy(update={"title": "Fråga kommunen"})},
         )
-        release = (await service.publish_template(template_id)).template.published
+        release = (
+            await service.publish_template(
+                template_id, publication_fingerprint=draft.publication_fingerprint([])
+            )
+        ).template.published
         follower = asyncio.create_task(follow())
         await wait_until_blocked(publisher.session(), follower)
         assert not follower.done()
@@ -706,7 +766,11 @@ async def test_reapplying_a_release_during_its_publication_does_not_deadlock(
     async with db_container() as container:
         templates = container.widget_template_service()
         created = await templates.create_template(name="Kommunblå")
-        template = (await templates.publish_template(created.id)).template
+        template = (
+            await templates.publish_template(
+                created.id, publication_fingerprint=created.publication_fingerprint([])
+            )
+        ).template
         assert template.id is not None
         linked = await container.widget_service().link_template(
             UUID(active_widget["id"]), template.id, revision=active_widget["revision"]
@@ -734,11 +798,14 @@ async def test_reapplying_a_release_during_its_publication_does_not_deadlock(
         racer = asyncio.create_task(reapply())
         await wait_until_blocked(publisher.session(), racer)
         service = publisher.widget_template_service()
-        await service.update_template(
+        draft = await service.update_template(
             template_id,
             {"texts": template.texts.model_copy(update={"title": "Fråga kommunen"})},
         )
-        await service.publish_template(template_id)
+        await service.publish_template(
+            template_id,
+            publication_fingerprint=draft.publication_fingerprint([widget_id]),
+        )
         assert not racer.done()
     await racer
 

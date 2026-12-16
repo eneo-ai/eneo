@@ -40,9 +40,11 @@ from eneo.widgets.presentation.widget_models import (
     WidgetPolicyUpdate,
     WidgetPreviewToken,
     WidgetPublic,
+    WidgetTemplateConflictResponse,
     WidgetTemplateCreate,
     WidgetTemplateInUseResponse,
     WidgetTemplatePublic,
+    WidgetTemplatePublication,
     WidgetTemplateReleasePublic,
     WidgetTemplateUpdate,
     WidgetUpdate,
@@ -640,11 +642,11 @@ async def get_widget_overview(container: _ContainerWithUser):
 
 
 def _template_public(
-    template: WidgetTemplate, linked: Mapping[UUID, int] | None = None
+    template: WidgetTemplate, linked: Mapping[UUID, list[UUID]] | None = None
 ) -> WidgetTemplatePublic:
     assert template.id is not None
     assert template.created_at is not None and template.updated_at is not None
-    linked_widgets = (linked or {}).get(template.id, 0)
+    followers = (linked or {}).get(template.id, [])
     return WidgetTemplatePublic(
         id=template.id,
         name=template.name,
@@ -655,7 +657,8 @@ def _template_public(
         language=template.language,
         is_default=template.is_default,
         locked_groups=list(template.locked_groups),
-        linked_widgets=linked_widgets,
+        linked_widgets=len(followers),
+        publication_fingerprint=template.publication_fingerprint(followers),
         published_at=template.published_at,
         published_by_user_id=template.published_by_user_id,
         published=(
@@ -729,7 +732,7 @@ async def _audit_template(
 async def list_widget_templates(container: _ContainerWithUser):
     service = container.widget_template_service()
     templates = await service.list_templates()
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids()
     return protocol.to_paginated_response(
         [_template_public(t, linked) for t in templates]
     )
@@ -780,7 +783,7 @@ async def create_widget_template(
 async def get_widget_template(id: UUID, container: _ContainerWithUser):
     service = container.widget_template_service()
     template = await service.get_template(id)
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids(id)
     return _template_public(template, linked)
 
 
@@ -815,7 +818,7 @@ async def update_widget_template(
             "new": _template_snapshot(template),
         },
     )
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids(id)
     return _template_public(template, linked)
 
 
@@ -823,20 +826,29 @@ async def update_widget_template(
     "/{id}/publish/",
     response_model=WidgetTemplatePublic,
     description=(
-        "Publish the draft. The release is what widgets link to; its locked"
-        " groups are written onto every widget that follows the template, in"
-        " the same transaction."
+        "Publish the reviewed draft and write its locked groups onto the reviewed"
+        " followers in the same transaction. Reload and review again on conflict."
     ),
-    responses=responses.get_responses([400, 403, 404]),
+    responses={
+        **responses.get_responses([400, 403, 404]),
+        409: {
+            "model": WidgetTemplateConflictResponse,
+            "description": "The template or its followers changed since review.",
+        },
+    },
 )
 @endpoint_access(
     authentication=Authentication.SESSION,
     authorization=Permission.ADMIN,
     reason=_ADMIN_TEMPLATES_REASON,
 )
-async def publish_widget_template(id: UUID, container: _ContainerWithUser):
+async def publish_widget_template(
+    id: UUID, reviewed: WidgetTemplatePublication, container: _ContainerWithUser
+):
     service = container.widget_template_service()
-    result = await service.publish_template(id)
+    result = await service.publish_template(
+        id, publication_fingerprint=reviewed.publication_fingerprint
+    )
     template = result.template
     await _audit_template(
         container,
@@ -865,7 +877,7 @@ async def publish_widget_template(id: UUID, container: _ContainerWithUser):
             ),
             changes={"template_id": str(template.id)},
         )
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids(id)
     return _template_public(template, linked)
 
 

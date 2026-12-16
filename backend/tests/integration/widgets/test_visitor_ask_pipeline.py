@@ -478,6 +478,10 @@ async def _approve_resource_selection(client, admin_token, active_widget):
         },
     )
     assert response.status_code == 200, response.text
+    for assistant in response.json()["access_review"]["assistants"]:
+        for resource in assistant["resources"]:
+            if resource["kind"] == "attachment":
+                assert not resource["name"]
     return await _mint(client, active_widget["public_id"])
 
 

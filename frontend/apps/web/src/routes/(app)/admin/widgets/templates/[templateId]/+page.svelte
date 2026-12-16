@@ -15,7 +15,7 @@
   import { Switch } from "$lib/components/ui/switch/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
-  import { toastWidgetError } from "$lib/features/widget/admin/errors";
+  import { toastWidgetError, widgetErrorCode } from "$lib/features/widget/admin/errors";
   import { WidgetTemplateAutosave } from "$lib/features/widget/admin/widgetAutosave.svelte";
   import { guardAutosaveNavigation } from "$lib/features/widget/admin/guardAutosaveNavigation";
   import WidgetMockPreview from "$lib/features/widget/admin/WidgetMockPreview.svelte";
@@ -64,6 +64,7 @@
       autosave.reload(data.template);
       resetHeaderDrafts();
       confirmPublish = false;
+      publicationConflict = false;
     });
   });
 
@@ -181,6 +182,7 @@
           })
   );
   let confirmPublish = $state(false);
+  let publicationConflict = $state(false);
   // The dialog names what the followers lose or regain, so an admin is not
   // confirming a count but a change.
   const summary = $derived(publicationSummary(template));
@@ -194,14 +196,29 @@
 
   const publish = createAsyncState(async () => {
     const visit = owner;
+    const reviewed = template;
     try {
       // Edits made while publishing wait for the release and are saved after it.
       await autosave.exclusive(async () => {
-        if (!isCurrent(visit) || autosave.hasPending) return null;
-        const published = await data.eneo.widgets.templates.publish({ id: visit.templateId });
-        if (!isCurrent(visit)) return null;
-        confirmPublish = false;
-        return published;
+        if (!isCurrent(visit) || autosave.unsaved) return null;
+        try {
+          const published = await data.eneo.widgets.templates.publish({
+            id: visit.templateId,
+            publication_fingerprint: reviewed.publication_fingerprint
+          });
+          if (!isCurrent(visit)) return null;
+          confirmPublish = false;
+          publicationConflict = false;
+          return published;
+        } catch (error) {
+          if (!isCurrent(visit)) return null;
+          if (widgetErrorCode(error) !== "template_publication_conflict") throw error;
+          const latest = await data.eneo.widgets.templates.get({ id: visit.templateId });
+          if (!isCurrent(visit)) return null;
+          confirmPublish = false;
+          publicationConflict = true;
+          return latest;
+        }
       });
     } catch (error) {
       if (isCurrent(visit)) toastWidgetError(error, m.widget_admin_template_could_not_publish());
@@ -246,13 +263,18 @@
       <!-- The visible badge explains the state; a title on a disabled button would not. -->
       <Button
         onclick={requestPublish}
-        disabled={publish.isLoading || !template.has_unpublished_changes}
+        disabled={publish.isLoading || autosave.unsaved || !template.has_unpublished_changes}
         aria-describedby="template-publication-state"
       >
         {m.widget_admin_template_publish()}
       </Button>
     </Page.Flex>
   </Page.Header>
+  {#if publicationConflict}
+    <p role="alert" class="text-negative-default text-sm">
+      {m.widget_admin_template_publish_conflict()}
+    </p>
+  {/if}
   <Page.Main>
     <div
       class="mx-auto grid w-full max-w-[1400px] gap-6 p-4 xl:grid-cols-[minmax(0,1fr)_minmax(380px,460px)]"

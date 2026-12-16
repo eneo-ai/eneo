@@ -58,13 +58,6 @@ class _InMemoryRepo:
             and (include_archived or w.status != WidgetStatus.ARCHIVED)
         ]
 
-    async def count_by_template(self, tenant_id):
-        counts: dict = {}
-        for w in self.rows.values():
-            if w.tenant_id == tenant_id and w.template_id is not None:
-                counts[w.template_id] = counts.get(w.template_id, 0) + 1
-        return counts
-
     async def is_target_published(self, widget):
         return True
 

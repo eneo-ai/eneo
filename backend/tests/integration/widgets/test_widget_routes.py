@@ -421,6 +421,7 @@ async def test_an_active_widget_keeps_its_disclosure_and_origins(
     assert resp.status_code == 200, resp.text
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template_id}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -506,6 +507,7 @@ async def test_widget_templates(
 
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": template["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -521,6 +523,7 @@ async def test_widget_templates(
     }
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": published["publication_fingerprint"]},
         headers=_auth(regular_user_token),
     )
     assert resp.status_code == 403
@@ -560,7 +563,8 @@ async def test_widget_templates(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["has_unpublished_changes"] is True
-    assert resp.json()["linked_widgets"] == 1
+    draft = resp.json()
+    assert draft["linked_widgets"] == 1
     # The release pickers show is the one widgets get, not the edited draft.
     assert resp.json()["published"]["theme"]["primary_color"] == "#123456"
     resp = await client.get(
@@ -568,9 +572,29 @@ async def test_widget_templates(
     )
     assert resp.json()["theme"]["primary_color"] == "#123456"
 
+    # A missing or stale review must never update a follower or release.
+    publish_path = f"/api/v1/admin/widget-templates/{template['id']}/publish/"
+    assert (
+        await client.post(publish_path, headers=_auth(admin_token))
+    ).status_code == 422
+    stale = await client.post(
+        publish_path,
+        headers=_auth(admin_token),
+        json={"publication_fingerprint": published["publication_fingerprint"]},
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "template_publication_conflict"
+    current = await client.get(
+        f"/api/v1/admin/widget-templates/{template['id']}/", headers=_auth(admin_token)
+    )
+    assert current.json()["publication_fingerprint"] == draft["publication_fingerprint"]
+    assert current.json()["published"] == published["published"]
+    assert await revision(widget["id"]) == widget["revision"]
+
     # Publishing writes the locked groups onto the follower in the same request.
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": draft["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -677,6 +701,7 @@ async def test_null_fields_are_refused_on_a_template_linked_widget(
     template_id = resp.json()["id"]
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template_id}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -959,6 +984,7 @@ async def test_a_templated_persona_keeps_its_icon_for_every_follower(
     assert resp.status_code == 200, resp.text
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -1345,7 +1371,9 @@ async def test_an_editor_switches_a_live_widgets_template_only_while_it_is_pause
         )
         assert resp.status_code == 200, resp.text
         resp = await client.post(
-            f"/api/v1/admin/widget-templates/{template_id}/publish/", headers=admin
+            f"/api/v1/admin/widget-templates/{template_id}/publish/",
+            json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
+            headers=admin,
         )
         assert resp.status_code == 200, resp.text
         return template_id

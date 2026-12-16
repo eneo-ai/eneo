@@ -51,6 +51,7 @@ export function template(overrides: Partial<WidgetTemplate> = {}): WidgetTemplat
     ...release,
     is_default: false,
     linked_widgets: 3,
+    publication_fingerprint: "reviewed",
     published_at: "2026-09-21T10:00:00Z",
     published_by_user_id: null,
     published: release,

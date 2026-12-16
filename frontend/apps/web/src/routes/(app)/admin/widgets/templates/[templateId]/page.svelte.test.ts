@@ -1,7 +1,7 @@
 /* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import type { WidgetTemplate } from "@eneo/eneo-js";
+import { EneoError, type WidgetTemplate } from "@eneo/eneo-js";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { beforeNavigate } from "$app/navigation";
 import "../../../../../../app.css";
@@ -41,6 +41,7 @@ function template(overrides: Partial<WidgetTemplate> = {}): WidgetTemplate {
     is_default: false,
     locked_groups: ["appearance", "language"],
     linked_widgets: 3,
+    publication_fingerprint: "reviewed",
     published_at: "2026-09-21T10:00:00Z",
     published_by_user_id: null,
     published: {
@@ -62,15 +63,16 @@ function renderPage(current: WidgetTemplate) {
     ...patch,
     has_unpublished_changes: true
   }));
+  const get = vi.fn(async () => current);
   const publish = vi.fn(async () => ({
     ...current,
     has_unpublished_changes: false,
     published_at: "2026-09-21T12:00:00Z"
   }));
   render(TemplatePage, {
-    data: { template: current, eneo: { widgets: { templates: { update, publish } } } } as never
+    data: { template: current, eneo: { widgets: { templates: { update, publish, get } } } } as never
   });
-  return { update, publish };
+  return { update, publish, get };
 }
 
 const click = (locator: { element: () => Element }) => (locator.element() as HTMLElement).click();
@@ -123,6 +125,41 @@ describe("widget template page", () => {
     const dialogButtons = page.getByRole("button", { name: "widget_admin_template_publish" });
     click(dialogButtons.nth(1));
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    await expect.element(page.getByText("widget_admin_template_published_at")).toBeVisible();
+  });
+
+  test("reloads a changed publication and requires a new decision when a widget has linked", async () => {
+    const { publish, get } = renderPage(
+      template({ linked_widgets: 0, has_unpublished_changes: true })
+    );
+    publish.mockRejectedValueOnce(
+      new EneoError("changed", "RESPONSE", 409, 0, {
+        detail: { code: "template_publication_conflict" }
+      })
+    );
+    get.mockResolvedValueOnce(
+      template({
+        name: "Ändrad mall",
+        linked_widgets: 1,
+        publication_fingerprint: "latest",
+        has_unpublished_changes: true
+      })
+    );
+    const button = page.getByRole("button", { name: "widget_admin_template_publish" });
+    click(button);
+    await expect.element(page.getByText("widget_admin_template_publish_conflict")).toBeVisible();
+    await expect.element(page.getByLabelText("name", { exact: true })).toHaveValue("Ändrad mall");
+    expect(publish).toHaveBeenCalledWith({ id: "t1", publication_fingerprint: "reviewed" });
+    click(button);
+    const dialog = page.getByRole("alertdialog");
+    await expect
+      .element(dialog.getByText("widget_admin_template_publish_confirm_title_one"))
+      .toBeVisible();
+    expect(publish).toHaveBeenCalledTimes(1);
+    click(dialog.getByRole("button", { name: "widget_admin_template_publish" }));
+    await vi.waitFor(() =>
+      expect(publish).toHaveBeenLastCalledWith({ id: "t1", publication_fingerprint: "latest" })
+    );
     await expect.element(page.getByText("widget_admin_template_published_at")).toBeVisible();
   });
 
@@ -280,7 +317,10 @@ describe("widget template page", () => {
     const eneo = { widgets: { templates: { update, publish } } };
     const screen = render(TemplatePage, { data: { template: first, eneo } as never });
     click(page.getByRole("button", { name: "widget_admin_template_publish" }));
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledWith({ id: "t1" }), { timeout: 3000 });
+    await vi.waitFor(
+      () => expect(publish).toHaveBeenCalledWith({ id: "t1", publication_fingerprint: "reviewed" }),
+      { timeout: 3000 }
+    );
 
     await screen.rerender({ data: { template: second, eneo } as never });
     const name = page.getByLabelText("name", { exact: true });

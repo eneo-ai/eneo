@@ -18,7 +18,7 @@ import { SaveStatusIndicator, SaveStatusProvider } from "@/components/composites
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { browserApi } from "@/lib/api/browser";
 import { WidgetTemplateAutosave, type WidgetTemplate } from "../autosave";
-import { toastWidgetError, widgetFieldErrors } from "../errors";
+import { toastWidgetError, widgetErrorCode, widgetFieldErrors } from "../errors";
 import {
   LOCK_GROUPS,
   publicationSummary,
@@ -160,6 +160,7 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
   // The dialog names what the followers lose or regain, so an admin is not
   // confirming a count but a change.
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [publicationConflict, setPublicationConflict] = useState(false);
   // A blank name stays in the field; the editor still counts it as unsaved.
   const nameHeld = !collapseWhitespace(name.text);
   useEffect(() => {
@@ -181,11 +182,24 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
       let published = false;
       // Edits made while publishing wait for the release and are saved after it.
       await autosave.exclusive(async () => {
-        if (autosave.hasPending) return null;
-        const saved = await widgetTemplateApi.publish(initial.id);
-        cacheWidgetTemplate(queryClient, saved);
-        published = true;
-        return saved;
+        if (autosave.unsaved) return null;
+        try {
+          const saved = await widgetTemplateApi.publish(template);
+          cacheWidgetTemplate(queryClient, saved);
+          setPublicationConflict(false);
+          published = true;
+          return saved;
+        } catch (error) {
+          if (widgetErrorCode(error) !== "template_publication_conflict") throw error;
+          const latest = await queryClient.query({
+            ...widgetTemplateQueryOptions(browserApi, initial.id),
+            staleTime: 0
+          });
+          cacheWidgetTemplate(queryClient, latest);
+          setConfirmOpen(false);
+          setPublicationConflict(true);
+          return latest;
+        }
       });
       if (!published) return;
       await Promise.all([
@@ -250,7 +264,7 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
               <Button
                 variant="primary"
                 label={t("widget_admin_template_publish")}
-                isDisabled={!template.has_unpublished_changes}
+                isDisabled={state.unsaved || !template.has_unpublished_changes}
                 isLoading={publishing && !confirmOpen}
                 isInterruptible
                 clickAction={requestPublish}
@@ -259,6 +273,11 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
           }
         />
 
+        {publicationConflict && (
+          <p role="alert" className="text-ax-red text-sm">
+            {t("widget_admin_template_publish_conflict")}
+          </p>
+        )}
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(380px,460px)]">
           <div className="flex min-w-0 flex-col gap-6">
             <SettingsGroup
