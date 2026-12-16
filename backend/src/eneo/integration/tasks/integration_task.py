@@ -9,6 +9,7 @@ from uuid import UUID
 import redis.asyncio as redis
 import sqlalchemy as sa
 from dependency_injector import providers
+from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.database.database import sessionmanager
@@ -299,7 +300,10 @@ async def _sync_lease(
 
 
 async def _prepare_sharepoint_sync(
-    container: "Container", params: "SharepointContentTaskParam"
+    container: "Container",
+    params: "SharepointContentTaskParam",
+    redis_client: "redis.Redis",
+    *served_markers: str,
 ) -> "IntegrationKnowledge":
     knowledge = await _get_knowledge_with_retry(
         container, params.integration_knowledge_id
@@ -308,6 +312,11 @@ async def _prepare_sharepoint_sync(
     container.user_integration_service().require_sharepoint_sync_access(
         knowledge, params
     )
+    # A superseded worker leaves the request for the next eligible owner.
+    # A valid attempt consumes it before validation, or a disabled provider
+    # would immediately queue itself again on every lease release.
+    if served_markers:
+        await redis_client.delete(*served_markers)
     await _validate_embedding_provider(container, knowledge)
     await _link_subscription_if_missing(container, knowledge)
     return knowledge
@@ -457,19 +466,19 @@ async def _run_full_sync(
     *,
     trigger: str = "manual",
 ) -> str:
-    # This sync starts after every change announced so far, so it serves the
-    # markers already left; a job that fails before reading them must not
-    # queue itself again.
-    await redis_client.delete(
-        _pending_full_key(knowledge_id_str), _pending_key(knowledge_id_str)
-    )
     logger.info(f"Acquired sync lock for knowledge {knowledge_id_str}")
     service = container.sharepoint_content_service()
     started_at = datetime.now(timezone.utc)
     try:
-        knowledge = await _prepare_sharepoint_sync(container, params)
-    except UnauthorizedException:
-        # A stale job no longer owns this source or its retry schedule.
+        knowledge = await _prepare_sharepoint_sync(
+            container,
+            params,
+            redis_client,
+            _pending_full_key(knowledge_id_str),
+            _pending_key(knowledge_id_str),
+        )
+    except (UnauthorizedException, RedisError):
+        # No attempt was accepted. Leave any existing retry schedule intact.
         raise
     except Exception as exc:
         # Only the preparation belongs here. Once pull_content starts it
@@ -575,10 +584,10 @@ async def sync_sharepoint_delta(
     try:
         async with _sync_lease(container, params) as (redis_client, acquired):
             if acquired:
-                # This pass starts after every change announced so far.
-                await redis_client.delete(pending_key)
                 logger.info(f"Acquired sync lock for knowledge {knowledge_id_str}")
-                knowledge = await _prepare_sharepoint_sync(container, params)
+                knowledge = await _prepare_sharepoint_sync(
+                    container, params, redis_client, pending_key
+                )
                 service = container.sharepoint_content_service()
                 result = await _run_delta(service, params, knowledge)
                 await _drain_pending_delta(
@@ -598,7 +607,7 @@ async def sync_sharepoint_delta(
             # is nothing to do, and preparing a sync (embedding validation)
             # must not be what fails this job.
             if acquired and await redis_client.exists(pending_key):
-                await _prepare_sharepoint_sync(container, params)
+                await _prepare_sharepoint_sync(container, params, redis_client)
                 service = container.sharepoint_content_service()
                 drained = await _drain_pending_delta(
                     redis_client,

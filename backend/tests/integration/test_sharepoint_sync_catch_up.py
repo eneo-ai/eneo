@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -34,13 +34,16 @@ from eneo.database.tables.spaces_table import Spaces
 from eneo.database.tables.sync_log_table import SyncLog
 from eneo.database.tables.tenant_sharepoint_app_table import TenantSharePointApp
 from eneo.database.tables.tenant_table import Tenants
-from eneo.database.tables.users_table import Users
+from eneo.database.tables.users_table import Users, users_roles_table
 from eneo.integration.domain.entities.sharepoint_subscription import (
     SharePointSubscription,
 )
 from eneo.integration.domain.task_params import (
     SharepointContentTaskParam,
     SharePointSyncRetry,
+)
+from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
+    TenantAppAuthService,
 )
 from eneo.integration.infrastructure.clients.sharepoint_content_client import (
     DeltaTokenExpiredException,
@@ -56,6 +59,7 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_catch_up_marker_key,
     sync_lock_key,
     sync_pending_full_key,
+    sync_pending_key,
     sync_queued_key,
 )
 from eneo.integration.tasks.integration_task import (
@@ -63,6 +67,7 @@ from eneo.integration.tasks.integration_task import (
     sync_sharepoint_delta,
 )
 from eneo.main.container.container import Container
+from tests.integration.test_sharepoint_auth_revision import _configure_app
 from tests.unittests.integration.infrastructure.content_service.helpers import (
     http_error,
     mock_graph_client,
@@ -824,6 +829,93 @@ async def test_background_sync_cannot_use_an_invalidated_connection(
         source = await c.session().get(IntegrationKnowledgeDB, sid)
         assert source.delta_token == "token"
         assert source.last_sync_attempted_at == STALE
+
+
+@pytest.mark.parametrize("full", [True, False], ids=["manual-full", "notification"])
+@pytest.mark.parametrize("change", ["inactive", "demoted", "no_admin"])
+async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
+    db_container,
+    admin_user,
+    app,
+    dispatches,
+    redis_client,
+    retry_graph,
+    monkeypatch,
+    full,
+    change,
+):
+    """The selected admin loses access while the follow-up waits in the queue."""
+    token = AsyncMock(return_value="access")
+    monkeypatch.setattr(TenantAppAuthService, "get_access_token", token)
+    retry_graph.get_delta_changes.return_value = ([], "delta-after-handoff")
+    async with db_container() as c:
+        configured = await _configure_app(c, "app-secret")
+        sid = await _source(c, auth_type="tenant_app", tenant_app_id=configured.id)
+        old_admin = uuid4()
+        await c.session().execute(
+            sa.insert(Users).values(
+                id=old_admin,
+                email="former@example.com",
+                state="active",
+                tenant_id=admin_user.tenant_id,
+                created_at=STALE,
+            )
+        )
+        await c.session().execute(
+            sa.insert(users_roles_table),
+            [{"user_id": old_admin, "role_id": role.id} for role in admin_user.roles],
+        )
+    marker = (sync_pending_full_key if full else sync_pending_key)(str(sid))
+    await redis_client.set(marker, "1", ex=60)
+    async with db_container() as c:
+        await c.sharepoint_webhook_service().queue_sync_for_knowledge(sid, full=full)
+    await dispatches.wait_for(1)
+    job_id, first = dispatches.deliveries[0]
+    assert first.user_id == old_admin
+    async with db_container() as c:
+        if change == "demoted":
+            await c.session().execute(
+                sa.delete(users_roles_table).where(
+                    users_roles_table.c.user_id == old_admin
+                )
+            )
+        else:
+            (await c.session().get(Users, old_admin)).state = "inactive"
+        if change == "no_admin":
+            (await c.session().get(Users, admin_user.id)).state = "inactive"
+
+    run = pull_sharepoint_content if full else sync_sharepoint_delta
+    assert not await run({"job_id": str(job_id)}, first)
+    token.assert_not_awaited()
+    assert await redis_client.exists(marker)
+    if change == "no_admin":
+        # Neither the follow-up nor periodic selection may use a disabled admin.
+        async with asyncio.timeout(5):
+            while await redis_client.exists(sync_lock_key(str(sid))):
+                await asyncio.sleep(0.01)
+        assert (await _catch_up_now())["queued"] == 0
+        assert await redis_client.exists(marker)
+        assert len(dispatches.calls) == 1
+        return
+
+    await dispatches.wait_for(2)
+    job_id, next_job = dispatches.deliveries[1]
+    assert next_job.user_id == admin_user.id
+    assert (
+        dispatches.calls
+        == [("pull_sharepoint_content" if full else "sync_sharepoint_delta", sid)] * 2
+    )
+    assert await run({"job_id": str(job_id)}, next_job)
+    assert not await redis_client.exists(marker, sync_queued_key(str(sid)))
+    if full:
+        assert retry_graph.get_drive_root_children.await_count
+    else:
+        retry_graph.get_delta_changes.assert_awaited_once()
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert source.last_sync_status == "success"
+        assert source.delta_token == ("token" if full else "delta-after-handoff")
+        assert (await c.session().get(Jobs, job_id)).status == "complete"
 
 
 @pytest.mark.parametrize("manual_request", [True, False])
