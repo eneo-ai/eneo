@@ -292,8 +292,7 @@ describe("WidgetChat", () => {
     expect(reopened.readOnly).toBe(false);
   });
 
-  it("keeps sending unavailable while a remembered conversation renews its token", async () => {
-    const { client, ask } = fakeClient();
+  function rememberVisitor() {
     const visitor = "22222222-2222-4333-8444-555555555555";
     localStorage.setItem(
       `eneo-widget:${PUBLIC_ID}`,
@@ -305,6 +304,45 @@ describe("WidgetChat", () => {
         session_id: SESSION
       })
     );
+    return visitor;
+  }
+
+  it("retries a saved conversation after a network failure", async () => {
+    const { client } = fakeClient();
+    rememberVisitor();
+    vi.mocked(client.conversations.get)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({
+        id: SESSION,
+        messages: [{ ...firstChunk("Tidigare fråga"), answer: "Tidigare svar" }],
+        feedback: null
+      } as never);
+    renderChat(config(), client);
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    expect(rememberedSession()).toBe(SESSION);
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(retry);
+    await screen.findByText("Tidigare svar");
+    expect(client.conversations.get).toHaveBeenLastCalledWith({ id: SESSION });
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("can deliberately start over after a failed restore", async () => {
+    const { client } = fakeClient();
+    rememberVisitor();
+    vi.mocked(client.conversations.get).mockRejectedValueOnce(new TypeError("offline"));
+    renderChat(config(), client);
+    fireEvent.click(await screen.findByRole("button", { name: "Starta ny" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(rememberedSession()).toBe(SESSION);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Starta ny" }));
+    await waitFor(() => expect(rememberedSession()).toBeNull());
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("keeps sending unavailable while a remembered conversation renews its token", async () => {
+    const { client, ask } = fakeClient();
+    const visitor = rememberVisitor();
     let finishRenewal!: (value: unknown) => void;
     vi.mocked(client.createVisitorSession).mockImplementationOnce(
       () => new Promise((resolve) => (finishRenewal = resolve)) as never

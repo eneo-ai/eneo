@@ -94,6 +94,40 @@ export class VisitorSession {
     if (!state?.token) return false;
     return state.expires_at + this.#grace > this.#now();
   }
+  /** A rejected token can be re-minted with the visitor key after a network failure. */
+  get canRestore() {
+    return !!this.sessionId && (this.hasIdentity || !!this.#state?.visitor_key);
+  }
+
+  /**
+   * Only a definitive ownership decision ends a conversation. Keep the
+   * reference across transport failures, rate limits and widget outages.
+   * @param {(sessionId: string) => Promise<unknown>} load
+   * @returns {Promise<"restored" | "gone" | "unavailable" | "retry">}
+   */
+  async restoreConversation(load) {
+    const id = this.sessionId;
+    if (!id || !this.canRestore) return "gone";
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.ensureToken();
+        if (this.sessionId !== id) return "gone";
+        await load(id);
+        return "restored";
+      } catch (error) {
+        if (isTokenRejected(error) && attempt === 0) {
+          this.invalidate();
+          continue;
+        }
+        if (widgetErrorCode(error) === "session_not_owned") {
+          if (this.sessionId === id) this.rememberSession(null);
+          return "gone";
+        }
+        return isWidgetUnavailable(error) ? "unavailable" : "retry";
+      }
+    }
+  }
+
   /** @param {string | null} sessionId */
   rememberSession(sessionId) {
     if (!this.#state) return;
@@ -178,7 +212,7 @@ export class VisitorSession {
       visitor_key: session.visitor_key,
       token: session.token,
       expires_at: this.#now() + session.expires_in * 1000,
-      session_id: this.#state?.session_id ?? null
+      session_id: this.#state?.visitor_id === session.visitor_id ? this.#state.session_id : null
     };
     this.#save();
     return session.token;

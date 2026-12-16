@@ -43,6 +43,63 @@ function setup(options = {}) {
   return { session, createVisitorSession, solve, storage, advance: (ms) => (now += ms) };
 }
 describe("VisitorSession", () => {
+  for (const error of [new TypeError("offline"), rejected(429), rejected(503)]) {
+    it(`keeps the previous conversation through ${error.status ?? "offline"} until retry`, async () => {
+      const { session, storage } = setup();
+      await session.ensureToken();
+      session.rememberSession("previous");
+      assert.equal(
+        await session.restoreConversation(async () => {
+          throw error;
+        }),
+        "retry"
+      );
+      const reopened = setup({ storage }).session;
+      const load = mock.fn(async () => {});
+      assert.equal(await reopened.restoreConversation(load), "restored");
+      assert.deepEqual(load.mock.calls[0].arguments, ["previous"]);
+    });
+  }
+
+  it("only forgets a missing conversation when ownership is definitively denied", async () => {
+    const { session } = setup();
+    await session.ensureToken();
+    session.rememberSession("previous");
+    const denied = (code) => async () => {
+      throw new EneoError("no", "RESPONSE", 404, 0, { detail: { code } });
+    };
+    assert.equal(await session.restoreConversation(denied("widget_not_active")), "unavailable");
+    assert.equal(session.sessionId, "previous");
+    assert.equal(await session.restoreConversation(denied("session_not_owned")), "gone");
+    assert.equal(session.sessionId, null);
+  });
+
+  it("recovers after a rejected token and failed renewal, but never loads another visitor's chat", async () => {
+    const { session, storage, createVisitorSession } = setup();
+    await session.ensureToken();
+    session.rememberSession("previous");
+    createVisitorSession.mock.mockImplementationOnce(async () => {
+      throw rejected(503);
+    });
+    assert.equal(
+      await session.restoreConversation(async () => {
+        throw rejected(401);
+      }),
+      "retry"
+    );
+    const reopened = setup({ storage });
+    assert.equal(reopened.session.canRestore, true);
+    reopened.createVisitorSession.mock.mockImplementationOnce(async () => ({
+      visitor_id: "another-visitor",
+      visitor_key: "other-key",
+      token: "other",
+      expires_in: 900
+    }));
+    const load = mock.fn(async () => {});
+    assert.equal(await reopened.session.restoreConversation(load), "gone");
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(reopened.session.sessionId, null);
+  });
   it("has no identity and stores nothing until a token is needed", () => {
     const { session, storage } = setup();
     assert.deepStrictEqual(session.hasIdentity, false);

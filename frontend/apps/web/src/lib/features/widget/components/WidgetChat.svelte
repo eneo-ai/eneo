@@ -20,15 +20,10 @@
   import { answerText } from "../answerText";
   import { createEmbedBridge, type PanelLayout } from "@eneo/eneo-js/widgets/embed-bridge";
   import type { PersonaView } from "../persona";
-  import {
-    VisitorSession,
-    isTokenRejected,
-    isWidgetUnavailable
-  } from "@eneo/eneo-js/widgets/visitor-session";
+  import { VisitorSession, isTokenRejected } from "@eneo/eneo-js/widgets/visitor-session";
   import {
     MAX_COOLDOWN_SECONDS,
     describeWidgetError,
-    isSessionError,
     retryAfterSeconds,
     widgetErrorCode
   } from "../widgetErrors";
@@ -80,6 +75,7 @@
   let activeSend: symbol | null = null;
   let verifying = $state(false);
   let restoring = $state(false);
+  let restoreFailed = $state(false);
   const announcer = new Announcer();
   let errorMessage = $state<string | null>(null);
   let unavailable = $state(false);
@@ -196,10 +192,8 @@
     );
     if (initial.config.single_turn) {
       session.rememberSession(null);
-    } else if (session.sessionId && session.hasIdentity) {
-      // Restore the visitor's last conversation on this site, if any.
-      restoring = true;
-      void restore(session.sessionId).finally(() => (restoring = false));
+    } else if (session.canRestore) {
+      void restore();
     }
     return () => {
       activeSend = null;
@@ -216,23 +210,20 @@
     if (answered) void tick().then(() => newQuestionButton?.focus());
   });
 
-  async function restore(sessionId: string, retried = false): Promise<void> {
-    try {
-      await session.ensureToken();
-      // ChatService toasts and swallows load errors for the signed-in app;
-      // here a gone session must be forgotten, not announced.
-      await chat.loadConversation({ id: sessionId }, { rethrow: true });
-      rateableSession = chat.currentConversation.id;
-    } catch (error) {
-      if (isTokenRejected(error) && !retried) {
-        // Stale after a pause or a settings change: a fresh token for the
-        // same visitor still owns the conversation.
-        session.invalidate();
-        return restore(sessionId, true);
-      }
-      // A gone session (retention, a new visitor identity) is not worth showing.
-      session.rememberSession(null);
-      if (isWidgetUnavailable(error) && !isSessionError(error)) unavailable = true;
+  async function restore() {
+    if (restoring) return;
+    const retry = restoreFailed;
+    restoring = true;
+    const result = await session.restoreConversation((id) =>
+      chat.loadConversation({ id }, { rethrow: true })
+    );
+    restoring = false;
+    restoreFailed = result === "retry";
+    unavailable = result === "unavailable";
+    if (result === "restored") rateableSession = chat.currentConversation.id;
+    if (retry && !restoreFailed && !unavailable) {
+      await tick();
+      composer?.focus();
     }
   }
 
@@ -260,7 +251,14 @@
   async function send(question: string): Promise<void> {
     // One request at a time. The guard is synchronous, so a second click while
     // the token is minted or before the first chunk never starts another ask.
-    if (restoring || pendingQuestion !== null || verifying || chat.askQuestion.isLoading) return;
+    if (
+      restoreFailed ||
+      restoring ||
+      pendingQuestion !== null ||
+      verifying ||
+      chat.askQuestion.isLoading
+    )
+      return;
     // A suggested question leaves the page with the question; focus must not
     // go with it. The composer takes it, or on a touch screen the heading,
     // so the keyboard does not open over the answer.
@@ -365,6 +363,7 @@
 
   async function startOver() {
     confirmStartOver = false;
+    restoreFailed = false;
     activeSend = null;
     pendingQuestion = null;
     rateableSession = null;
@@ -503,6 +502,26 @@
     <div class="widget-column">
       {#if unavailable}
         <p class="text-secondary text-center text-sm">{m.widget_not_available_body()}</p>
+      {:else if restoreFailed}
+        <p role="alert" class="text-sm">{m.widget_restore_failed()}</p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            class="widget-new-question bg-primary text-primary hover:bg-secondary min-h-11 border px-3 py-1.5 text-sm"
+            aria-disabled={restoring}
+            onclick={() => void restore()}
+          >
+            {m.retry()}
+          </button>
+          <button
+            type="button"
+            class="min-h-11 px-3 text-sm underline"
+            disabled={restoring}
+            onclick={() => (confirmStartOver = true)}
+          >
+            {m.widget_new_conversation_confirm_action()}
+          </button>
+        </div>
       {:else}
         {#if opening || messages.length > 0 || showPending}
           <!-- The list keeps its semantics; the log role sits on a wrapper so list
@@ -619,7 +638,7 @@
         bind:this={composer}
         placeholder={config.texts.placeholder || m.widget_input_placeholder()}
         maxLength={config.max_question_chars}
-        disabled={unavailable || answered || coolingDown}
+        disabled={unavailable || restoreFailed || answered || coolingDown}
         {busy}
         bind:value={draft}
         onSend={(question) => void send(question)}

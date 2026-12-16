@@ -801,6 +801,22 @@ describe("WidgetChat", () => {
     await expect.element(page.getByText("widget_feedback_prompt")).toBeVisible();
   });
 
+  test("retries the remembered conversation after a temporary outage", async () => {
+    rememberVisitor();
+    fake.getErrors.push(widgetError(503, "answer_unavailable"));
+    renderApp();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("widget_restore_failed");
+    await expect.element(composer()).toBeDisabled();
+    expect(JSON.parse(localStorage.getItem("eneo-widget:wgt_test")!).session_id).toBe("session-9");
+    await userEvent.click(page.getByRole("button", { name: "retry" }));
+    await expect.element(page.getByText("Hej där.")).toBeVisible();
+    await expect.element(composer()).toBeEnabled();
+    await userEvent.fill(composer(), "Följdfråga?");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(fake.asks[0]?.conversationId).toBe("session-9"));
+    await releaseAnswer();
+  });
+
   test("a remembered conversation is restored with a fresh token when the old one went stale", async () => {
     rememberVisitor();
     // A pause or a settings change since the last visit makes the stored token stale.
