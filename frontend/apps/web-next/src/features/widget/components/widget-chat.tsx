@@ -260,12 +260,18 @@ export function WidgetChat({
           }
         : undefined
     );
+    let disposed = false;
     if (config.single_turn) {
       session.rememberSession(null);
     } else if (session.canRestore) {
-      void restore();
+      // A remount (including Strict Mode's setup/cleanup cycle) must not
+      // start a second request or cancel the live mount's token renewal.
+      queueMicrotask(() => {
+        if (!disposed) void restore();
+      });
     }
     return () => {
+      disposed = true;
       activeSend.current = null;
       verification.current?.abort();
       verification.current = null;
@@ -573,8 +579,10 @@ export function WidgetChat({
                 />
                 <Button
                   label={t("widget_new_conversation_confirm_action")}
-                  isDisabled={restoring}
-                  onClick={() => setConfirmStartOver(true)}
+                  aria-disabled={restoring || undefined}
+                  onClick={() => {
+                    if (!restoring) setConfirmStartOver(true);
+                  }}
                 />
               </div>
             </>

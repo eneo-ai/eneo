@@ -159,6 +159,19 @@ describe("VisitorSession", () => {
       }
     ]);
   });
+  it("never extends the automatic restore window after a rejected token", async () => {
+    const { session, advance } = setup();
+    await session.ensureToken();
+    session.rememberSession("previous");
+    session.invalidate();
+    assert.equal(session.canRestore, true);
+    advance(30 * 60 * 1000);
+    assert.equal(session.canRestore, false);
+    const load = mock.fn(async () => {});
+    assert.equal(await session.restoreConversation(load), "gone");
+    assert.equal(load.mock.callCount(), 0);
+  });
+
   it("does not rotate a token that is past the grace window", async () => {
     const { session, createVisitorSession, solve, advance } = setup();
     await session.ensureToken();

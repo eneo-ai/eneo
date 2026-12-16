@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react";
 import type { WidgetClient, WidgetPublicConfig } from "@eneo/eneo-js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -143,13 +144,15 @@ function shownAlerts(): string[] {
 
 function renderChat(widget: WidgetPublicConfig, client: WidgetClient) {
   return renderInApp(
-    <WidgetChat
-      config={widget}
-      client={client}
-      hostOrigin={null}
-      onSession={() => {}}
-      persona={personaView(widget)}
-    />
+    <StrictMode>
+      <WidgetChat
+        config={widget}
+        client={client}
+        hostOrigin={null}
+        onSession={() => {}}
+        persona={personaView(widget)}
+      />
+    </StrictMode>
   );
 }
 
@@ -319,10 +322,12 @@ describe("WidgetChat", () => {
       } as never);
     renderChat(config(), client);
     const retry = await screen.findByRole("button", { name: "Försök igen" });
+    expect(client.conversations.get).toHaveBeenCalledTimes(1);
     expect(rememberedSession()).toBe(SESSION);
     expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(true);
     fireEvent.click(retry);
     await screen.findByText("Tidigare svar");
+    expect(client.conversations.get).toHaveBeenCalledTimes(2);
     expect(client.conversations.get).toHaveBeenLastCalledWith({ id: SESSION });
     expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
   });

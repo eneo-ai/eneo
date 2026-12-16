@@ -87,16 +87,19 @@ export class VisitorSession {
   get sessionId() {
     return this.#state?.session_id ?? null;
   }
+  get #withinRenewalWindow() {
+    return this.#state !== null && this.#state.expires_at + this.#grace > this.#now();
+  }
   /** True when a still-valid or silently-rotatable token is at hand.
    * @returns {boolean} */
   get hasIdentity() {
-    const state = this.#state;
-    if (!state?.token) return false;
-    return state.expires_at + this.#grace > this.#now();
+    return !!this.#state?.token && this.#withinRenewalWindow;
   }
-  /** A rejected token can be re-minted with the visitor key after a network failure. */
+  /** A failed renewal can be retried with the visitor key, but it must
+   * never extend the window for automatically reopening a conversation. */
   get canRestore() {
-    return !!this.sessionId && (this.hasIdentity || !!this.#state?.visitor_key);
+    const state = this.#state;
+    return !!state?.session_id && !!(state.token || state.visitor_key) && this.#withinRenewalWindow;
   }
 
   /**
@@ -137,7 +140,8 @@ export class VisitorSession {
   /** Forget the token (the server said it is stale or invalid).  */
   invalidate() {
     if (!this.#state) return;
-    this.#state = { ...this.#state, token: "", expires_at: 0 };
+    // Keep the original deadline for recovery if the next mint fails.
+    this.#state = { ...this.#state, token: "" };
     this.#save();
   }
   /** Forget everything, including the visitor id and remembered session.  */
@@ -171,8 +175,7 @@ export class VisitorSession {
   /** @returns {Promise<string>} */
   async #mint() {
     const previous = this.#state;
-    const previousToken =
-      previous?.token && previous.expires_at + this.#grace > this.#now() ? previous.token : null;
+    const previousToken = this.hasIdentity ? previous?.token : null;
     if (previousToken) {
       try {
         return this.#store(await this.#client.createVisitorSession({ previousToken }));
