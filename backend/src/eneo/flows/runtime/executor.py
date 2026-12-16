@@ -2356,6 +2356,7 @@ class FlowRunExecutor:
                 FlowRunLifecycleSource.EXECUTOR_FAILED,
                 code=run_error_code,
                 message=run_error_message,
+                step_id=step.step_id,
                 step_order=step.step_order,
                 details=_details_after_tool_steps(
                     None, code=run_error_code, step=step, state=state
@@ -2544,6 +2545,7 @@ class FlowRunExecutor:
                 FlowRunLifecycleSource.EXECUTOR_FAILED,
                 code=failure_plan.error_code,
                 message=failure_plan.run_error_message,
+                step_id=step.step_id,
                 step_order=step.step_order,
                 details=failure_plan.run_error_details,
             ),
@@ -2712,6 +2714,7 @@ class FlowRunExecutor:
                 FlowRunLifecycleSource.EXECUTOR_FAILED,
                 code=failure_plan.error_code,
                 message=failure_plan.run_error_message,
+                step_id=step.step_id,
                 step_order=step.step_order,
                 details=_details_after_tool_steps(
                     run_error_details,

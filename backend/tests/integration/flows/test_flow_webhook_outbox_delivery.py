@@ -2876,10 +2876,9 @@ async def test_a_webhook_whose_outcome_stays_unknown_is_reposted_only_under_its_
     )
     assert delivery_state.delivery_attempts == FLOW_WEBHOOK_MAX_ATTEMPTS
     assert run_state.status == FlowRunStatus.FAILED.value
-    assert (
-        FlowRunError.model_validate(run_state.error_json).code
-        == FlowApiErrorCode.WEBHOOK_DELIVERY_FAILED
-    )
+    run_error = FlowRunError.model_validate(run_state.error_json)
+    assert run_error.code == FlowApiErrorCode.WEBHOOK_DELIVERY_FAILED
+    assert (run_error.step_id, run_error.step_order) == (step.id, 1)
     # The delivering step keeps its completed attempt and its output.
     assert step_state.status == FlowStepResultStatus.COMPLETED.value
     assert step_state.current_attempt_no == 1

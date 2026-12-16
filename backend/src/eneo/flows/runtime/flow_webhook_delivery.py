@@ -925,6 +925,7 @@ class FlowRunWebhookDeliveryService:
                     FlowRunLifecycleSource.EXECUTOR_FAILED,
                     code=FlowApiErrorCode.WEBHOOK_DELIVERY_FAILED,
                     message=f"Webhook delivery failed: {error_message}",
+                    step_id=row.step_id,
                     step_order=row.step_order,
                 ),
             )

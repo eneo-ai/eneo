@@ -1878,14 +1878,43 @@ async def test_cancel_probe_reads_through_its_own_session(user, monkeypatch):
     repository_factory.assert_called_once_with(session=fresh_session)
 
 
-@pytest.mark.parametrize(
-    "handler_name",
-    [
-        "_handle_attempt_start_failure",
-        "_handle_typed_step_failure",
-        "_handle_generic_step_failure",
-    ],
+_STEP_FAILURE_HANDLERS = (
+    "_handle_attempt_start_failure",
+    "_handle_typed_step_failure",
+    "_handle_generic_step_failure",
 )
+
+
+def _step_failure_kwargs(
+    handler_name: str, *, run: FlowRun, step: RuntimeStep
+) -> dict[str, object]:
+    kwargs: dict[str, object] = {
+        "run_id": run.id,
+        "tenant_id": run.tenant_id,
+        "step": step,
+        "claimed": _claimed_step_result(
+            run_id=run.id,
+            flow_id=run.flow_id,
+            tenant_id=run.tenant_id,
+            step_id=step.step_id,
+            assistant_id=step.assistant_id,
+        ),
+    }
+    if handler_name == "_handle_typed_step_failure":
+        return kwargs | {
+            "attempt_no": 1,
+            "typed_exc": TypedIOValidationException("bad output"),
+            "failed_input_payload": None,
+        }
+    if handler_name == "_handle_generic_step_failure":
+        return kwargs | {
+            "attempt_no": 1,
+            "exc": OpenAIException("llm boom", code="provider_error"),
+        }
+    return kwargs | {"state": _empty_execution_state()}
+
+
+@pytest.mark.parametrize("handler_name", _STEP_FAILURE_HANDLERS)
 @pytest.mark.asyncio
 async def test_step_failure_reports_the_run_outcome_when_its_write_was_refused(
     user, handler_name: str
@@ -1906,41 +1935,31 @@ async def test_step_failure_reports_the_run_outcome_when_its_write_was_refused(
     run = _run(status=FlowRunStatus.QUEUED, user=user)
     cancelled_run = run.model_copy(update={"status": FlowRunStatus.CANCELLED})
     step = _runtime_step(step_order=1, input_source="flow_input")
-    claimed = _claimed_step_result(
-        run_id=run.id,
-        flow_id=run.flow_id,
-        tenant_id=user.tenant_id,
-        step_id=step.step_id,
-        assistant_id=step.assistant_id,
-    )
 
     flow_run_repo.save_step_result = AsyncMock(return_value=None)
     flow_run_repo.get = AsyncMock(return_value=cancelled_run)
 
-    shared_kwargs: dict[str, object] = {
-        "run_id": run.id,
-        "tenant_id": user.tenant_id,
-        "step": step,
-        "claimed": claimed,
-    }
-    if handler_name == "_handle_typed_step_failure":
-        shared_kwargs |= {
-            "attempt_no": 1,
-            "typed_exc": TypedIOValidationException("bad output"),
-            "failed_input_payload": None,
-        }
-    elif handler_name == "_handle_generic_step_failure":
-        shared_kwargs |= {
-            "attempt_no": 1,
-            "exc": OpenAIException("llm boom", code="provider_error"),
-        }
-    else:
-        shared_kwargs |= {"state": _empty_execution_state()}
-
-    result = await getattr(executor, handler_name)(**shared_kwargs)
+    result = await getattr(executor, handler_name)(
+        **_step_failure_kwargs(handler_name, run=run, step=step)
+    )
 
     assert result == {"status": "skipped", "reason": "run_cancelled"}
     executor.flow_run_terminalizer.terminalize_run.assert_not_awaited()
+
+
+@pytest.mark.parametrize("handler_name", _STEP_FAILURE_HANDLERS)
+async def test_step_failure_names_the_step_on_the_run_error(user, handler_name: str):
+    """A client finds the failed step, and so its upload field, by the step's id."""
+    executor, _, _, _ = _build_executor(user)
+    run = _run(status=FlowRunStatus.RUNNING, user=user)
+    step = _runtime_step(step_order=2, input_source="flow_input")
+
+    await getattr(executor, handler_name)(
+        **_step_failure_kwargs(handler_name, run=run, step=step)
+    )
+
+    error = executor.flow_run_terminalizer.terminalize_run.await_args.kwargs["error"]
+    assert (error.step_id, error.step_order) == (step.step_id, 2)
 
 
 @pytest.mark.asyncio
