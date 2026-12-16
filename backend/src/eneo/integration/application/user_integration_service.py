@@ -112,7 +112,9 @@ class UserIntegrationService:
             or self.user.state not in SIGN_IN_STATES
             or self.user.tenant.state != TenantState.ACTIVE
         ):
-            raise UnauthorizedException()
+            raise UnauthorizedException(
+                "SharePoint sync requires an active user in an active tenant"
+            )
 
     def require_sharepoint_sync_access(
         self, knowledge: "IntegrationKnowledge", request: "SharepointContentTaskParam"
@@ -131,14 +133,18 @@ class UserIntegrationService:
             or connection.integration_type != "sharepoint"
             or not connection.authenticated
         ):
-            raise UnauthorizedException()
+            raise UnauthorizedException(
+                "Check that the SharePoint source still uses the signed-in connection"
+            )
         if connection.auth_type == "user_oauth":
             if (
                 connection.user_id != self.user.id
                 or request.tenant_app_id is not None
                 or request.token_id is None
             ):
-                raise UnauthorizedException()
+                raise UnauthorizedException(
+                    "Personal SharePoint sync requires the connection owner's sign-in"
+                )
         elif (
             connection.auth_type != "tenant_app"
             or Permission.ADMIN not in self.user.permissions
@@ -146,7 +152,9 @@ class UserIntegrationService:
             or connection.tenant_app_id != request.tenant_app_id
             or request.token_id is not None
         ):
-            raise UnauthorizedException()
+            raise UnauthorizedException(
+                "Organization SharePoint sync requires an administrator and the current app"
+            )
 
     async def get_authorized_integration(
         self, id: "UUID", *, space: "Space | SpaceAccessFacts | None" = None

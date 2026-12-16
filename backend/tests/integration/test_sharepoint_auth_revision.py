@@ -22,6 +22,7 @@ from eneo.integration.infrastructure.auth_service.service_account_auth_service i
 from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
     TenantAppAuthService,
 )
+from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -487,6 +488,11 @@ async def test_two_configuration_flows_cannot_replace_one_another(
     db_container, client, admin_user, patch_auth_service_jwt, monkeypatch, configured
 ):
     """The ordinary configuration dialog can also sign in to a service account."""
+    monkeypatch.setattr(
+        get_settings(),
+        "oauth_callback_url",
+        "https://eneo.example/integrations/callback/token/",
+    )
     async with db_container() as c:
         c.session().add(
             Integration(
@@ -511,7 +517,7 @@ async def test_two_configuration_flows_cannot_replace_one_another(
                 "tenant_domain": "test.onmicrosoft.com",
             },
         )
-        assert result.status_code == 200
+        assert result.status_code == 200, result.text
         return result.json()["state"]
 
     first = await start()
