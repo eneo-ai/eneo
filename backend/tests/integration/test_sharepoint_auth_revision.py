@@ -4,14 +4,22 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from eneo.integration.application.tenant_sharepoint_app_service import (
+from eneo.database.tables.integration_table import Integration
+from eneo.integration.domain.entities.tenant_sharepoint_app import TenantSharePointApp
+from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
     SignInReplacedError,
 )
-from eneo.integration.domain.entities.tenant_sharepoint_app import TenantSharePointApp
 from eneo.integration.infrastructure.auth_service.base_auth_service import TokenResponse
 from eneo.integration.infrastructure.auth_service.org_token_provider import (
     SharePointCredentialsChangedError,
     SharePointCredentialsInvalidError,
+)
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+    ServiceAccountTokenResult,
+)
+from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
+    TenantAppAuthService,
 )
 from eneo.main.container.container import Container
 
@@ -20,8 +28,10 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 async def _sign_in(container: Container, grant: str) -> TenantSharePointApp:
     user = container.user()
-    return await container.tenant_sharepoint_app_service().configure_service_account(
+    service = container.tenant_sharepoint_app_service()
+    return await service.configure_service_account(
         tenant_id=user.tenant_id,
+        expected_revision=await service.configuration_revision(user.tenant_id),
         created_by=user.id,
         client_id="review-client",
         client_secret="review-secret",
@@ -33,8 +43,10 @@ async def _sign_in(container: Container, grant: str) -> TenantSharePointApp:
 
 async def _configure_app(container: Container, secret: str) -> TenantSharePointApp:
     user = container.user()
-    return await container.tenant_sharepoint_app_service().configure_tenant_app(
+    service = container.tenant_sharepoint_app_service()
+    return await service.configure_tenant_app(
         tenant_id=user.tenant_id,
+        expected_revision=await service.configuration_revision(user.tenant_id),
         created_by=user.id,
         client_id="review-client",
         client_secret=secret,
@@ -227,3 +239,105 @@ async def test_new_sign_in_clears_an_error_but_changing_a_delegated_secret_needs
             )
     async with db_container() as reader:
         assert (await _read_app(reader)).service_account_refresh_token == "new"
+
+
+@pytest.mark.usefixtures("sharepoint_webhook_configured")
+@pytest.mark.parametrize("configured", [False, True])
+async def test_two_configuration_flows_cannot_replace_one_another(
+    db_container, client, admin_user, patch_auth_service_jwt, monkeypatch, configured
+):
+    """The ordinary configuration dialog can also sign in to a service account."""
+    async with db_container() as c:
+        c.session().add(
+            Integration(
+                name="SharePoint test",
+                description="SharePoint",
+                integration_type="sharepoint",
+            )
+        )
+        if configured:
+            await _sign_in(c, "initial")
+        token = c.auth_service().create_access_token_for_user(admin_user)
+    headers = {"Authorization": f"Bearer {token}"}
+    endpoint = "/api/v1/admin/sharepoint/service-account/auth"
+
+    async def start() -> str:
+        result = await client.post(
+            f"{endpoint}/start",
+            headers=headers,
+            json={
+                "client_id": "review-client",
+                "client_secret": "review-secret",
+                "tenant_domain": "test.onmicrosoft.com",
+            },
+        )
+        assert result.status_code == 200
+        return result.json()["state"]
+
+    first = await start()
+    second = await start()
+    monkeypatch.setattr(
+        ServiceAccountAuthService,
+        "exchange_token",
+        AsyncMock(
+            side_effect=[
+                ServiceAccountTokenResult("access", grant, "service@example.com")
+                for grant in ("current", "late")
+            ]
+        ),
+    )
+    current = await client.post(
+        f"{endpoint}/callback",
+        headers=headers,
+        json={
+            "state": second,
+            "auth_code": "second",
+        },
+    )
+    assert current.status_code == 201
+    delayed = await client.post(
+        f"{endpoint}/callback",
+        headers=headers,
+        json={
+            "state": first,
+            "auth_code": "first",
+        },
+    )
+    assert delayed.status_code == 409
+    async with db_container() as c:
+        assert (await _read_app(c)).service_account_refresh_token == "current"
+
+
+@pytest.mark.usefixtures("sharepoint_webhook_configured")
+async def test_slow_client_credentials_check_cannot_replace_a_later_save(
+    db_container, client, admin_user, patch_auth_service_jwt, monkeypatch
+):
+    async with db_container() as c:
+        c.session().add(
+            Integration(
+                name="SharePoint test",
+                description="SharePoint",
+                integration_type="sharepoint",
+            )
+        )
+        await _configure_app(c, "initial")
+        token = c.auth_service().create_access_token_for_user(admin_user)
+
+    async def accept_after_repair(self, app):
+        async with db_container() as admin:
+            await _configure_app(admin, "new-secret")
+        return True, None
+
+    monkeypatch.setattr(TenantAppAuthService, "test_credentials", accept_after_repair)
+    delayed = await client.post(
+        "/api/v1/admin/sharepoint/app",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "client_id": "review-client",
+            "client_secret": "late",
+            "tenant_domain": "test.onmicrosoft.com",
+        },
+    )
+    assert delayed.status_code == 409
+    async with db_container() as c:
+        assert (await _read_app(c)).client_secret == "new-secret"

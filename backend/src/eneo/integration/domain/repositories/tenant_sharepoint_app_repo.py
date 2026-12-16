@@ -8,6 +8,10 @@ if TYPE_CHECKING:
     )
 
 
+class SignInReplacedError(Exception):
+    """The configuration changed while the administrator was signing in."""
+
+
 class TenantSharePointAppRepository(ABC):
     """Repository for managing tenant SharePoint application credentials."""
 
@@ -38,7 +42,7 @@ class TenantSharePointAppRepository(ABC):
         """Create a new tenant SharePoint app configuration.
 
         Raises:
-            ValueError: If app already exists for this tenant
+            SignInReplacedError: Another configuration was saved first.
         """
         ...
 

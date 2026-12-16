@@ -9,13 +9,15 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 
 from eneo.authentication.endpoint_access import Authentication, endpoint_access
 from eneo.integration.application.tenant_sharepoint_app_service import (
-    SignInReplacedError,
     TenantSharePointAppService,
 )
 from eneo.integration.domain.entities.sharepoint_subscription import (
     SharePointSubscription,
 )
 from eneo.integration.domain.entities.user_integration import UserIntegration
+from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
+    SignInReplacedError,
+)
 from eneo.integration.infrastructure.auth_service.base_auth_service import (
     OAuthClientRejectedError,
     OAuthCodeRejectedError,
@@ -213,6 +215,9 @@ async def _get_sharepoint_token_for_user_integration(
     responses={
         201: {"description": "SharePoint app successfully configured"},
         400: {"description": "Invalid credentials or configuration"},
+        409: {
+            "description": "Another administrator changed the SharePoint configuration."
+        },
         401: {"description": "Authentication required"},
         403: {"description": "Admin permissions required"},
     },
@@ -253,6 +258,7 @@ async def configure_sharepoint_app(
             certificate_path=app_config.certificate_path,
         )
 
+        expected_revision = await tenant_app_service.configuration_revision(tenant_id)
         success, error_msg = await tenant_app_auth_service.test_credentials(temp_app)
         if not success:
             raise HTTPException(
@@ -262,6 +268,7 @@ async def configure_sharepoint_app(
 
         app = await tenant_app_service.configure_tenant_app(
             tenant_id=tenant_id,
+            expected_revision=expected_revision,
             client_id=app_config.client_id,
             client_secret=app_config.client_secret,
             tenant_domain=app_config.tenant_domain,
@@ -365,6 +372,11 @@ async def configure_sharepoint_app(
 
         return _to_app_public(app, encryption_service)
 
+    except SignInReplacedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The SharePoint configuration changed. Reload it before saving.",
+        ) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -1114,10 +1126,16 @@ async def start_service_account_auth(
         # Generate a secure state token
         state = secrets.token_urlsafe(32)
 
-        # Store state with credentials in Redis for callback verification
+        # A new configuration flow may also replace a previous sign-in.
+        revision = (
+            await container.tenant_sharepoint_app_service().configuration_revision(
+                user.tenant_id
+            )
+        )
         await _oauth_state_store(container).store(
             state,
             {
+                "credential_revision": str(revision) if revision else "",
                 "client_id": app_config.client_id,
                 "client_secret": app_config.client_secret,
                 "tenant_domain": app_config.tenant_domain,
@@ -1244,6 +1262,7 @@ async def restart_service_account_auth(
     ),
     responses={
         201: {"description": "Service account successfully configured"},
+        409: {"description": "The SharePoint configuration changed during sign-in."},
         400: {
             "description": "Invalid state or auth code; `code` is "
             "`oauth_code_rejected` when Microsoft refuses the code (start the "
@@ -1296,7 +1315,11 @@ async def service_account_auth_callback(
             container.tenant_sharepoint_app_service()
         )
 
-        expected_revision = None
+        revision = stored_state.get("credential_revision")
+        try:
+            expected_revision = UUID(revision) if revision else None
+        except ValueError as exc:
+            raise expired from exc
         if stored_state.get("reauth"):
             stored_app = await tenant_app_service.get_active_app_for_tenant(
                 user.tenant_id
@@ -1306,8 +1329,7 @@ async def service_account_auth_callback(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="No active service account is configured for this organization.",
                 )
-            expected_revision = stored_app.credential_revision
-            if stored_state.get("credential_revision") != str(expected_revision):
+            if expected_revision != stored_app.credential_revision:
                 raise SignInReplacedError()
             client_id = stored_app.client_id
             client_secret = stored_app.client_secret

@@ -14,6 +14,9 @@ from eneo.database.tables.integration_table import (
 )
 from eneo.database.tables.job_table import Jobs
 from eneo.database.tables.users_table import Users
+from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
+    TenantAppAuthService,
+)
 from eneo.integration.infrastructure.content_service.sharepoint_content_service import (
     SharePointContentService,
 )
@@ -202,3 +205,74 @@ async def test_repeated_delivery_does_not_extend_the_job_deadline(
         job = await c.session().get(Jobs, job_id)
         assert job.status == "failed"
         assert job.dispatch_envelope is None
+
+
+@pytest.mark.usefixtures("app")  # Keep the storage runtime active for the worker.
+@pytest.mark.parametrize("active", [True, False])
+async def test_organization_import_uses_the_current_app_and_stops_when_disabled(
+    db_container, import_spaces, monkeypatch, active
+):
+    """The admin starts the import. The shared connection has no personal token."""
+    received = asyncio.get_running_loop().create_future()
+
+    async def record(task, job_id, params):
+        if task == Task.PULL_SHAREPOINT_CONTENT:
+            received.set_result((job_id, params))
+
+    monkeypatch.setattr(job_manager, "enqueue", record)
+    monkeypatch.setattr(
+        SharePointSubscriptionService,
+        "ensure_subscription_for_site",
+        AsyncMock(return_value=None),
+    )
+    verified_secrets: list[str] = []
+
+    async def acquire(self, app, *, force_refresh=False):
+        verified_secrets.append(app.client_secret)
+        return "access"
+
+    monkeypatch.setattr(TenantAppAuthService, "get_access_token", acquire)
+
+    async def configure(c, secret: str):
+        user = c.user()
+        service = c.tenant_sharepoint_app_service()
+        return await service.configure_tenant_app(
+            tenant_id=user.tenant_id,
+            created_by=user.id,
+            client_id="client",
+            client_secret=secret,
+            tenant_domain="test.onmicrosoft.com",
+            expected_revision=await service.configuration_revision(user.tenant_id),
+        )
+
+    async with db_container() as c:
+        configured = await configure(c, "initial")
+        connection = await c.session().get(UserIntegration, import_spaces.connection)
+        connection.auth_type = "tenant_app"
+        connection.tenant_app_id = configured.id
+        connection.user_id = None
+    async with db_container() as c:
+        service = c.integration_knowledge_service()
+        source, _ = await service.create_space_integration_knowledge(
+            user_integration_id=import_spaces.connection,
+            name="Reports",
+            embedding_model_id=import_spaces.embedding_model,
+            space_id=import_spaces.organization_space,
+            key="contoso.sharepoint.com,site,web",
+            url="https://contoso.sharepoint.com/sites/Reports",
+        )
+    job_id, params = await asyncio.wait_for(received, timeout=5)
+    async with db_container() as c:
+        if active:
+            await configure(c, "changed")
+        else:
+            await c.tenant_sharepoint_app_service().deactivate_app(c.user().tenant_id)
+    graph = mock_graph_client(MagicMock())
+    monkeypatch.setattr(
+        SharePointContentService, "_graph_client", MagicMock(return_value=graph)
+    )
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, params) == active
+    async with db_container() as c:
+        stored = await c.session().get(IntegrationKnowledge, source.id)
+        assert bool(stored.delta_token) == active
+    assert verified_secrets == (["initial", "changed"] if active else ["initial"])

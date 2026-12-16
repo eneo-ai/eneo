@@ -40,6 +40,7 @@ async def test_rotating_the_secret_forgets_the_cached_token(service):
 
     await svc.configure_tenant_app(
         tenant_id=app.tenant_id,
+        expected_revision=app.credential_revision,
         client_id="client",
         client_secret="new-secret",
         tenant_domain="contoso.onmicrosoft.com",
@@ -54,6 +55,7 @@ async def test_switching_to_a_service_account_forgets_the_cached_token(service):
 
     await svc.configure_service_account(
         tenant_id=app.tenant_id,
+        expected_revision=app.credential_revision,
         client_id="client",
         client_secret="new-secret",
         tenant_domain="contoso.onmicrosoft.com",
@@ -81,6 +83,7 @@ async def test_creating_a_new_app_has_nothing_to_forget(service):
 
     await svc.configure_tenant_app(
         tenant_id=uuid4(),
+        expected_revision=None,
         client_id="client",
         client_secret="secret",
         tenant_domain="contoso.onmicrosoft.com",

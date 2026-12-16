@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from typing_extensions import override
 
 from eneo.database.affected_rows import affected_row_count
@@ -12,6 +13,7 @@ from eneo.database.tables.tenant_sharepoint_app_table import (
 )
 from eneo.integration.domain.entities.tenant_sharepoint_app import TenantSharePointApp
 from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
+    SignInReplacedError,
     TenantSharePointAppRepository,
 )
 from eneo.integration.infrastructure.mappers.tenant_sharepoint_app_mapper import (
@@ -76,13 +78,18 @@ class TenantSharePointAppRepositoryImpl(
     @override
     async def create(self, app: TenantSharePointApp) -> TenantSharePointApp:
         """Create a new tenant SharePoint app configuration."""
-        existing = await self.get_by_tenant(app.tenant_id)
-        if existing:
-            raise ValueError(
-                f"SharePoint app already exists for tenant {app.tenant_id}"
-            )
-
-        return await self.add(app)
+        # A first sign-in has no row to lock. The unique tenant key decides
+        # between overlapping first saves without aborting the transaction.
+        row = TenantSharePointAppDBModel
+        result = await self.session.scalar(
+            insert(row)
+            .values(**self.mapper.to_db_dict(app))
+            .on_conflict_do_nothing(index_elements=[row.tenant_id])
+            .returning(row)
+        )
+        if result is None:
+            raise SignInReplacedError()
+        return self.mapper.to_entity(result)
 
     @override
     async def update(self, obj: TenantSharePointApp) -> TenantSharePointApp:
@@ -173,7 +180,11 @@ class TenantSharePointAppRepositoryImpl(
         stmt = (
             sa.update(TenantSharePointAppDBModel)
             .where(TenantSharePointAppDBModel.tenant_id == tenant_id)
-            .values(is_active=False)
+            .values(
+                is_active=False,
+                credential_revision=sa.func.gen_random_uuid(),
+                auth_version=0,
+            )
         )
         result = await self.session.execute(stmt)
         return affected_row_count(result) > 0

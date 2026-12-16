@@ -8,6 +8,7 @@ from eneo.integration.domain.entities.tenant_sharepoint_app import (
     TenantSharePointApp,
 )
 from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
+    SignInReplacedError,
     TenantSharePointAppRepository,
 )
 
@@ -17,10 +18,6 @@ if TYPE_CHECKING:
     )
 
 logger = logging.getLogger(__name__)
-
-
-class SignInReplacedError(Exception):
-    """The configuration changed while the administrator was signing in."""
 
 
 class TenantSharePointAppService:
@@ -55,6 +52,20 @@ class TenantSharePointAppService:
 
         return app
 
+    async def configuration_revision(self, tenant_id: UUID) -> UUID | None:
+        """Capture the configuration before leaving Eneo to verify a sign-in."""
+        app = await self.tenant_app_repo.get_by_tenant(tenant_id)
+        return app.credential_revision if app else None
+
+    async def _configuration_for_update(
+        self, tenant_id: UUID, expected_revision: UUID | None
+    ) -> TenantSharePointApp | None:
+        """None means we started with no app. It never allows an overwrite."""
+        current = await self.tenant_app_repo.get_by_tenant(tenant_id, for_update=True)
+        if (current.credential_revision if current else None) != expected_revision:
+            raise SignInReplacedError()
+        return current
+
     async def configure_tenant_app(
         self,
         tenant_id: UUID,
@@ -62,6 +73,7 @@ class TenantSharePointAppService:
         client_secret: str,
         tenant_domain: str,
         created_by: UUID,
+        expected_revision: UUID | None,
         certificate_path: Optional[str] = None,
     ) -> TenantSharePointApp:
         """Configure or update the SharePoint app for a tenant.
@@ -74,14 +86,14 @@ class TenantSharePointAppService:
             client_secret: Microsoft Entra ID application client secret
             tenant_domain: Microsoft Entra ID tenant domain (e.g., "contoso.onmicrosoft.com")
             created_by: User ID of the admin configuring the app
+            expected_revision: Configuration seen before verifying credentials
             certificate_path: Optional path to certificate for cert-based auth
 
         Returns:
             The configured tenant SharePoint app
         """
-        # Check if app already exists
-        existing_app = await self.tenant_app_repo.get_by_tenant(
-            tenant_id, for_update=True
+        existing_app = await self._configuration_for_update(
+            tenant_id, expected_revision
         )
 
         if existing_app:
@@ -157,7 +169,7 @@ class TenantSharePointAppService:
         refresh_token: str,
         service_account_email: str,
         created_by: UUID,
-        expected_revision: UUID | None = None,
+        expected_revision: UUID | None,
         certificate_path: Optional[str] = None,
     ) -> TenantSharePointApp:
         """Configure a service account for a tenant's SharePoint access.
@@ -176,22 +188,15 @@ class TenantSharePointAppService:
             refresh_token: OAuth refresh token from service account login
             service_account_email: Email of the service account
             created_by: User ID of the admin configuring the app
+            expected_revision: Configuration seen before verifying credentials
             certificate_path: Optional path to certificate for cert-based auth
 
         Returns:
             The configured tenant SharePoint app
         """
-        # Check if app already exists
-        existing_app = await self.tenant_app_repo.get_by_tenant(
-            tenant_id, for_update=True
+        existing_app = await self._configuration_for_update(
+            tenant_id, expected_revision
         )
-
-        if expected_revision is not None and (
-            existing_app is None
-            or not existing_app.is_active
-            or existing_app.credential_revision != expected_revision
-        ):
-            raise SignInReplacedError()
 
         if existing_app:
             logger.info(
