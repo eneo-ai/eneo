@@ -512,9 +512,11 @@ Lifecycle notifications keep subscriptions working: when Microsoft asks for a su
 
 ### Recovering a full synchronization
 
-If a temporary failure leaves a SharePoint source without a starting point for tracking changes, Eneo can retry the full synchronization even when no new notification arrives. This can happen on the first import or after Microsoft expires the previous change token.
+If a temporary failure leaves a SharePoint source without a starting point for tracking changes, Eneo can retry the full synchronization after a delay. This can happen on the first import or after Microsoft expires the previous change token.
 
-With periodic catch-up enabled, Eneo schedules up to three retries. It waits one hour after the first failure, six hours after the next and 24 hours after the third. The next available catch-up run picks up the source. While change tracking is unavailable, new file changes do not shorten the wait or restart the retries once they have stopped. Choose **Full Sync** to try sooner or to resume after the last retry. A successful synchronization resets the retry count. If the sign-in fails, access is denied or the embedding model provider is disabled, Eneo stops the automatic retries. Check **Activity**, correct the problem and choose **Full Sync**.
+Eneo schedules up to three retries. It waits one hour after the first failure, six hours after the next and 24 hours after the third. With periodic catch-up enabled, the next available run picks up the source. If you have disabled catch-up, a new SharePoint notification can start the retry once the wait has passed.
+
+While change tracking is unavailable, new file changes do not shorten the wait or restart the retries once they have stopped. Choose **Full Sync** to try sooner or to resume after the last retry. A successful synchronization resets the retry count. If the sign-in fails, access is denied or the embedding model provider is disabled, Eneo stops the automatic retries. Check **Activity**, correct the problem and choose **Full Sync**.
 
 ### Managing Webhooks
 

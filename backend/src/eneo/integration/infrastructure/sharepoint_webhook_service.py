@@ -394,7 +394,7 @@ class SharepointWebhookService:
                 knowledge_db,
                 user_integration_db,
                 context=context,
-                fallback_resource=fallback,
+                notification_resource=fallback,
             ):
                 queued += 1
         return queued
@@ -532,7 +532,7 @@ class SharepointWebhookService:
                 knowledge_db,
                 user_integration_db,
                 context=context,
-                fallback_resource=(resource_type, resource_id),
+                notification_resource=(resource_type, resource_id),
             ):
                 queued_knowledge.add(knowledge_id_str)
 
@@ -647,13 +647,13 @@ class SharepointWebhookService:
         *,
         context: "_QueueContext",
         full: bool = False,
-        fallback_resource: tuple[str, str] | None = None,
+        notification_resource: tuple[str, str] | None = None,
         retry_at: datetime | None = None,
     ) -> Task | None:
         """Queue one sync job for a knowledge row; None when nothing was queued.
 
         The job runs with the connection's own credentials: the tenant app,
-        or the OAuth token of the person who connected. ``fallback_resource``
+        or the OAuth token of the person who connected. ``notification_resource``
         is the notified subscription's (kind, id), used when the row lacks
         its own site or drive id.
         """
@@ -666,7 +666,18 @@ class SharepointWebhookService:
                 full_sync_retry_at=knowledge_db.full_sync_retry_at,
             )
         ):
-            return None
+            # With catch-up off, a real notification is the only automatic
+            # delivery path. Send the scheduled attempt, never an unrestricted
+            # full sync. The worker rechecks this exact deadline under lease.
+            due = knowledge_db.full_sync_retry_at
+            if (
+                notification_resource is None
+                or get_settings().sharepoint_catch_up_after_hours != 0
+                or due is None
+                or due > datetime.now(timezone.utc)
+            ):
+                return None
+            retry_at = due
         knowledge_id_str = str(knowledge_db.id)
         user_cache = context.users
         if user_integration_db.auth_type == "tenant_app":
@@ -719,7 +730,7 @@ class SharepointWebhookService:
             user_id_for_job = user_integration_db.user_id
             job_service_key = user_id_str
 
-        resource_type, resource_id = fallback_resource or (
+        resource_type, resource_id = notification_resource or (
             ("drive", knowledge_db.drive_id)
             if knowledge_db.resource_type == "onedrive"
             else ("site", knowledge_db.site_id)

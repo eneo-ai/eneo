@@ -171,9 +171,7 @@ def retryable_full_sync_failure(failure: BaseException) -> bool:
         return failure.status in TRANSIENT_STATUS_CODES
     if isinstance(failure, httpx.HTTPStatusError):
         return failure.response.status_code in TRANSIENT_STATUS_CODES
-    return isinstance(failure, httpx.TimeoutException) or is_transient_transport_error(
-        failure
-    )
+    return is_transient_transport_error(failure)
 
 
 def failure_summary(failure: Exception) -> SyncStats | None:

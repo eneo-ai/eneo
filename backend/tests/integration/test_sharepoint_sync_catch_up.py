@@ -6,6 +6,7 @@ from functools import partial
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from aiohttp import ClientResponseError
@@ -68,6 +69,7 @@ from eneo.integration.tasks.integration_task import (
     pull_sharepoint_content,
     sync_sharepoint_delta,
 )
+from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from tests.integration.test_sharepoint_auth_revision import _configure_app
 from tests.unittests.integration.infrastructure.content_service.helpers import (
@@ -678,7 +680,7 @@ async def test_failed_baseline_recovers_without_a_notification(
 async def test_changes_cannot_start_a_full_sync_after_a_failure(
     db_container, redis_client, dispatches, path, phase
 ):
-    """Only periodic recovery may claim a retry, even when it is already due."""
+    """With catch-up enabled only the periodic run may claim a due retry."""
     async with db_container() as c:
         sid, _ = await _personal_sync_source(c)
         source = await c.session().get(IntegrationKnowledgeDB, sid)
@@ -708,6 +710,37 @@ async def test_changes_cannot_start_a_full_sync_after_a_failure(
     else:
         assert summary["queued"] == 0
         assert not dispatches.calls
+
+
+@pytest.mark.parametrize("path", ["notification", "missed-notifications"])
+@pytest.mark.parametrize("phase", ["waiting", "due", "exhausted"])
+async def test_notification_can_deliver_only_a_due_retry_when_catch_up_is_off(
+    db_container, app, dispatches, retry_graph, monkeypatch, path, phase
+):
+    monkeypatch.setattr(get_settings(), "sharepoint_catch_up_after_hours", 0)
+    due = (
+        datetime.now(timezone.utc) + timedelta(hours=1) if phase == "waiting" else STALE
+    )
+    async with db_container() as c:
+        sid, _ = await _personal_sync_source(c)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        source.last_sync_status = "error"
+        source.full_sync_retry_at = None if phase == "exhausted" else due
+        source.full_sync_retry_count = 3 if phase == "exhausted" else 1
+        await c.session().flush()
+        assert await _queue_by_path(c, path, sid) == int(phase == "due")
+    if phase != "due":
+        assert not dispatches.calls
+        return
+    await dispatches.wait_for(1)
+    job_id, params = dispatches.deliveries[0]
+    assert isinstance(params, SharePointSyncRetry)
+    assert params.expected_retry_at == due
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert source.delta_token == "delta-token"
+        assert source.full_sync_retry_at is None
 
 
 @pytest.mark.parametrize("had_cursor", [False, True])
@@ -1185,7 +1218,7 @@ async def test_disabled_provider_stops_scheduled_attempts_until_manual_recovery(
         assert source.delta_token == "delta-token"
 
 
-@pytest.mark.parametrize("failure_at", ["preparation", "graph"])
+@pytest.mark.parametrize("failure_at", ["preparation", "sign-in", "graph"])
 async def test_a_transient_failure_spends_one_retry_and_writes_one_log(
     db_container,
     due_retry,
@@ -1203,6 +1236,12 @@ async def test_a_transient_failure_spends_one_retry_and_writes_one_log(
             "eneo.integration.tasks.integration_task._validate_embedding_provider",
             unavailable,
         )
+    elif failure_at == "sign-in":
+
+        async def disconnected(*args, **kwargs):
+            raise httpx.ConnectError("Connection refused") from ConnectionRefusedError()
+
+        monkeypatch.setattr(SharePointContentService, "_graph_access", disconnected)
     else:
         retry_graph.initialize_delta_token.side_effect = http_error(503, "unavailable")
     assert not await pull_sharepoint_content(ctx, params)
