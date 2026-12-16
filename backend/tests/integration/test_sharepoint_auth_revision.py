@@ -151,7 +151,7 @@ async def test_late_refusal_preserves_the_verified_configuration(
         assert current.auth_status == "ok"
 
 
-@pytest.mark.parametrize("scenario", ["parallel", "graph_401"])
+@pytest.mark.parametrize("scenario", ["parallel", "graph_401", "second_rotation"])
 async def test_late_rotation_can_only_continue_with_the_winning_grant(
     db_container, monkeypatch, scenario
 ):
@@ -180,20 +180,24 @@ async def test_late_rotation_can_only_continue_with_the_winning_grant(
             if app.service_account_refresh_token == "initial":
                 return {"access_token": "discarded", "refresh_token": "late"}
             assert app.service_account_refresh_token == "winner"
+            if scenario == "second_rotation":
+                return {"access_token": "accepted", "refresh_token": "new"}
             return {"access_token": "accepted", "expires_in": "3600"}
 
         monkeypatch.setattr(provider.service_account_auth_service, "_refresh", refresh)
-        if scenario == "parallel":
+        if scenario != "graph_401":
             assert (
                 await provider.get_access_token(older, force_refresh=True) == "accepted"
             )
         else:
             assert await on_unauthorized() == "accepted"
         current = await _read_app(worker)
-        assert current.service_account_refresh_token == "winner"
+        assert current.service_account_refresh_token == (
+            "new" if scenario == "second_rotation" else "winner"
+        )
         assert await provider.get_access_token(current) == "accepted"
         assert calls == (
-            ["initial", "winner"] if scenario == "parallel" else ["winner"]
+            ["winner"] if scenario == "graph_401" else ["initial", "winner"]
         )
 
 

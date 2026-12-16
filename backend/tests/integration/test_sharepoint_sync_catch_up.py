@@ -58,7 +58,10 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_pending_full_key,
     sync_queued_key,
 )
-from eneo.integration.tasks.integration_task import pull_sharepoint_content
+from eneo.integration.tasks.integration_task import (
+    pull_sharepoint_content,
+    sync_sharepoint_delta,
+)
 from eneo.main.container.container import Container
 from tests.unittests.integration.infrastructure.content_service.helpers import (
     http_error,
@@ -767,22 +770,77 @@ async def test_an_org_retry_is_skipped_when_the_app_is_disabled(
         assert source.full_sync_retry_at == STALE
 
 
+async def test_obsolete_retry_hands_a_waiting_full_sync_to_the_next_worker(
+    db_container, redis_client, due_retry, dispatches, retry_graph
+):
+    ctx, params, _ = due_retry
+    source_id = params.integration_knowledge_id
+    marker = sync_pending_full_key(str(source_id))
+    # A newer pass supersedes this retry, then another full sync is requested.
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        source.full_sync_retry_at = None
+        source.full_sync_retry_count = 0
+        source.delta_token = "newer"
+    await redis_client.set(marker, "1", ex=60)
+    assert await pull_sharepoint_content(ctx, params)
+    retry_graph.get_drive_root_children.assert_not_awaited()
+    await dispatches.wait_for(2)
+    assert dispatches.calls[-1] == ("pull_sharepoint_content", source_id)
+    job_id, manual = dispatches.deliveries[1]
+    assert isinstance(manual, SharepointContentTaskParam)
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, manual)
+    assert retry_graph.get_drive_root_children.await_count > 0
+    assert not await redis_client.exists(marker, sync_queued_key(str(source_id)))
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, source_id)
+        assert source.last_sync_status == "success"
+        assert source.delta_token == "newer"
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("change", ["inactive", "disconnected", "suspended"])
+async def test_background_sync_cannot_use_an_invalidated_connection(
+    db_container, app, dispatches, retry_graph, change, full
+):
+    async with db_container() as c:
+        sid, _ = await _personal_sync_source(c, has_cursor=True)
+    async with db_container() as c:
+        await c.sharepoint_webhook_service().queue_sync_for_knowledge(sid, full=full)
+    await dispatches.wait_for(1)
+    job_id, params = dispatches.deliveries[0]
+    async with db_container() as c:
+        if change == "inactive":
+            (await c.session().get(Users, params.user_id)).state = "inactive"
+        elif change == "suspended":
+            (await c.session().get(Tenants, c.user().tenant_id)).state = "suspended"
+        else:
+            (await c.session().get(UserIntegrationDB, params.id)).authenticated = False
+    work = pull_sharepoint_content if full else sync_sharepoint_delta
+    assert not await work({"job_id": str(job_id)}, params)
+    retry_graph.get_drive_root_children.assert_not_awaited()
+    retry_graph.get_delta_changes.assert_not_awaited()
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert source.delta_token == "token"
+        assert source.last_sync_attempted_at == STALE
+
+
 @pytest.mark.parametrize("manual_request", [True, False])
 async def test_busy_retry_does_not_change_a_manual_request(
-    db_container, due_retry, manual_request
+    db_container, due_retry, manual_request, redis_client
 ):
-    from eneo.integration.tasks import integration_task
-
     ctx, params, _ = due_retry
     source_id = str(params.integration_knowledge_id)
-    redis = await integration_task._open_redis()
+    redis = redis_client
     try:
         await redis.set(sync_lock_key(source_id), "busy", ex=60)
         if manual_request:
             await redis.set(sync_pending_full_key(source_id), "manual", ex=60)
         assert await pull_sharepoint_content(ctx, params)
-        assert await redis.get(sync_pending_full_key(source_id)) == (
-            "manual" if manual_request else None
+        assert not await redis.exists(sync_queued_key(source_id))
+        assert await redis.exists(sync_pending_full_key(source_id)) == int(
+            manual_request
         )
         async with db_container() as c:
             source = await c.session().get(
@@ -791,7 +849,6 @@ async def test_busy_retry_does_not_change_a_manual_request(
             assert source.full_sync_retry_at == STALE
     finally:
         await redis.delete(sync_lock_key(source_id), sync_pending_full_key(source_id))
-        await redis.aclose()
 
 
 async def test_disabled_provider_stops_scheduled_attempts_until_manual_recovery(

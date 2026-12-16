@@ -145,7 +145,9 @@ async def test_redispatch_recovers_lost_delivery_with_real_redis(
         persisted = await async_session.scalar(
             sa.select(Jobs.dispatch_envelope).where(Jobs.id == job_id)
         )
-        envelope = validate_dispatch_envelope(persisted)
+        envelope = validate_dispatch_envelope(
+            persisted, task=task, user_id=params.user_id
+        )
         assert envelope.task == task
         assert isinstance(dispatched_params, (UploadInfoBlob, Transcription))
         assert type(dispatched_params) is type(params)

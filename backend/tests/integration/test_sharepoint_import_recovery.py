@@ -3,9 +3,12 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from arq.jobs import Job as ArqJob
+from arq.jobs import JobStatus
 
 from eneo.database.tables.integration_table import (
     IntegrationKnowledge,
@@ -28,8 +31,9 @@ from eneo.integration.infrastructure.sharepoint_subscription_worker import (
 )
 from eneo.integration.tasks.integration_task import pull_sharepoint_content
 from eneo.jobs.durable_dispatch import DISPATCH_STALE_AFTER, redispatch_stale_jobs
-from eneo.jobs.job_manager import job_manager
+from eneo.jobs.job_manager import JobManager, job_manager
 from eneo.jobs.job_models import Task
+from eneo.jobs.task_models import SharePointImport
 from tests.integration.spaces import test_integration_knowledge_writes as writes
 from tests.unittests.integration.infrastructure.content_service.helpers import (
     mock_graph_client,
@@ -183,6 +187,36 @@ async def test_recover_import_after_commit(
             graph.initialize_delta_token.assert_not_awaited()
 
 
+async def test_redis_redelivery_keeps_the_original_import_identity(
+    db_container, lost_import
+):
+    job_id, original = lost_import
+    manager = JobManager()
+    await manager.init()
+    try:
+        job = ArqJob(str(job_id), redis=manager._redis)
+        assert await job.status() == JobStatus.not_found
+        async with db_container() as c:
+            due = datetime.now(timezone.utc) + DISPATCH_STALE_AFTER
+            result = await redispatch_stale_jobs(
+                c.session(), enqueue=manager.enqueue, now=due
+            )
+        assert result.enqueued == 1
+        assert await job.status() == JobStatus.queued
+        delivery = await job.info()
+        assert delivery is not None
+        assert delivery.function == Task.PULL_SHAREPOINT_CONTENT.value
+        assert isinstance(delivery.args[0], SharePointImport)
+        assert delivery.args[0] == original
+        async with db_container() as c:
+            repeated = await redispatch_stale_jobs(
+                c.session(), enqueue=manager.enqueue, now=due + DISPATCH_STALE_AFTER
+            )
+        assert repeated.enqueued == 0
+    finally:
+        await manager.close()
+
+
 async def test_repeated_delivery_does_not_extend_the_job_deadline(
     db_container, lost_import
 ):
@@ -205,6 +239,63 @@ async def test_repeated_delivery_does_not_extend_the_job_deadline(
         job = await c.session().get(Jobs, job_id)
         assert job.status == "failed"
         assert job.dispatch_envelope is None
+        source = await c.session().get(
+            IntegrationKnowledge, params.integration_knowledge_id
+        )
+        assert source.last_sync_status == "error"
+        assert "Full Sync" in source.last_sync_error
+        assert source.last_sync_attempted_at is None
+        assert source.full_sync_retry_at is None
+
+
+@pytest.mark.parametrize(
+    "later", ["success", "scheduled", "deleted", "wrong_user", "wrong_connection"]
+)
+async def test_expired_import_only_changes_its_own_untouched_source(
+    db_container, lost_import, later
+):
+    job_id, params = lost_import
+    source_id = params.integration_knowledge_id
+    now = datetime.now(timezone.utc)
+    async with db_container() as c:
+        session = c.session()
+        job = await session.get(Jobs, job_id)
+        source = await session.get(IntegrationKnowledge, source_id)
+        if later == "success":
+            source.last_synced_at = now
+            source.last_sync_status = "success"
+            source.delta_token = "newer"
+        elif later == "scheduled":
+            source.last_sync_status = "error"
+            source.last_sync_error = "Temporary failure"
+            source.full_sync_retry_at = now + timedelta(hours=6)
+        elif later == "deleted":
+            await session.delete(source)
+        else:
+            field = "user_id" if later == "wrong_user" else "id"
+            envelope = job.dispatch_envelope
+            job.dispatch_envelope = {
+                **envelope,
+                "params": {**envelope["params"], field: str(uuid4())},
+            }
+        job.updated_at = now - timedelta(hours=3)
+    assert (await fail_stale_sharepoint_sync_jobs({}))["failed_stale_jobs"] == 1
+    async with db_container() as c:
+        job = await c.session().get(Jobs, job_id)
+        assert job.status == "failed"
+        assert job.dispatch_envelope is None
+        stored = await c.session().get(IntegrationKnowledge, source_id)
+        if later == "success":
+            assert stored.last_sync_status == "success"
+            assert stored.delta_token == "newer"
+        elif later == "scheduled":
+            assert stored.last_sync_error == "Temporary failure"
+            assert stored.full_sync_retry_at == now + timedelta(hours=6)
+        elif later == "deleted":
+            assert stored is None
+        else:
+            assert stored.last_sync_status == "never"
+            assert stored.last_sync_error is None
 
 
 @pytest.mark.usefixtures("app")  # Keep the storage runtime active for the worker.

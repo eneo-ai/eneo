@@ -19,7 +19,6 @@ from eneo.integration.domain.task_params import (
     SharepointContentTaskParam,
 )
 from eneo.integration.domain.value_objects import IntegrationType
-from eneo.integration.infrastructure.connection_owner import SIGN_IN_STATES
 from eneo.integration.infrastructure.content_service.types import (
     SharePointTokenProtocol,
 )
@@ -36,7 +35,6 @@ from eneo.observability.error_log import log_error
 from eneo.observability.error_text import user_visible_error
 from eneo.roles.permissions import Permission
 from eneo.spaces.space_repo import INTEGRATION_KNOWLEDGE_SOURCE
-from eneo.tenants.tenant import TenantState
 
 if TYPE_CHECKING:
     from eneo.actors import ActorManager
@@ -456,12 +454,7 @@ class IntegrationKnowledgeService:
         The source may have disappeared or changed connections while queued.
         A replacement OAuth token on the same connection is valid.
         """
-        if (
-            request.user_id != self.user.id
-            or self.user.state not in SIGN_IN_STATES
-            or self.user.tenant.state != TenantState.ACTIVE
-        ):
-            raise UnauthorizedException()
+        self.user_integration_service.require_active_sync_user(request.user_id)
         knowledge = await self.integration_knowledge_repo.one(
             id=request.integration_knowledge_id
         )
@@ -470,9 +463,9 @@ class IntegrationKnowledgeService:
             or knowledge.user_integration.id != request.id
         ):
             raise NotFoundException("SharePoint import no longer exists")
-        space = await self.space_repo.one(id=knowledge.space_id)
+        access = await self.space_repo.get_space_access_facts(knowledge.space_id)
         connection = await self.user_integration_service.get_authorized_integration(
-            request.id, space=space
+            request.id, space=access
         )
         if connection.integration.integration_type != "sharepoint":
             raise BadRequestException("Expected a SharePoint connection")

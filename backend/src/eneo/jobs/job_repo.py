@@ -17,8 +17,15 @@ from eneo.jobs.job_models import (
     JobUpdate,
     Task,
 )
-from eneo.jobs.task_models import AppDispatchEnvelope, DispatchEnvelope
+from eneo.jobs.task_models import (
+    AppDispatchEnvelope,
+    DispatchEnvelope,
+    validate_dispatch_envelope,
+)
+from eneo.main.logging import get_logger
 from eneo.main.models import Status
+
+logger = get_logger(__name__)
 
 KNOWLEDGE_REAPER_PAGE_SIZE = 50
 KNOWLEDGE_JOB_STALE_AFTER = timedelta(minutes=5)
@@ -244,7 +251,7 @@ class JobRepository:
         *,
         limit: int | None = None,
         failure_code: JobFailureCode | None = None,
-    ) -> list[UUID]:
+    ) -> dict[UUID, DispatchEnvelope | None]:
         """Mark long-stuck QUEUED/IN_PROGRESS jobs as FAILED.
 
         A hard crash mid-task leaves a stuck Job row. Both states must be reaped:
@@ -261,10 +268,11 @@ class JobRepository:
         write until it commits, so a locked row is a job that is still running,
         and waiting for it would hold this worker slot for the rest of that run.
 
-        Returns the ids of the jobs that were failed.
+        Returns failed job ids and any valid dispatch discarded by this update.
+        Capture the previous value under the same row lock as the transition.
         """
         candidates = (
-            sa.select(Jobs.id)
+            sa.select(Jobs.id, Jobs.dispatch_envelope)
             .where(Jobs.task.in_(tasks))
             .where(Jobs.status.in_(_ACTIVE_JOB_STATUSES_SQL))
             .where(Jobs.updated_at < stale_before)
@@ -275,7 +283,7 @@ class JobRepository:
         )
         stmt = (
             sa.update(Jobs)
-            .where(Jobs.id.in_(sa.select(candidates.c.id)))
+            .where(Jobs.id == candidates.c.id)
             .where(Jobs.status.in_(_ACTIVE_JOB_STATUSES_SQL))
             .values(
                 status=Status.FAILED.value,
@@ -286,17 +294,26 @@ class JobRepository:
                     else_=Jobs.dispatch_envelope,
                 ),
             )
-            .returning(Jobs)
+            .returning(Jobs, candidates.c.dispatch_envelope.label("original_dispatch"))
         )
         if failure_code is not None:
             stmt = stmt.values(failure_code=failure_code.value, result_location=None)
         result = await self.delegate.session.execute(stmt)
-        failed_jobs = result.scalars().all()
-        for job in failed_jobs:
+        failed: dict[UUID, DispatchEnvelope | None] = {}
+        for job, original_dispatch in result.tuples():
+            failed[job.id] = None
+            if original_dispatch is not None and job.dispatch_envelope is None:
+                try:
+                    failed[job.id] = validate_dispatch_envelope(
+                        original_dispatch, task=Task(job.task), user_id=job.user_id
+                    )
+                except ValueError:
+                    # Never log the payload or let it identify a resource.
+                    logger.warning("Invalid dispatch on expired job %s", job.id)
             publish_job_update_after_commit(
                 self.delegate.session, JobInDb.model_validate(job)
             )
-        return [job.id for job in failed_jobs]
+        return failed
 
     async def mark_stale_in_progress_jobs_failed(
         self,

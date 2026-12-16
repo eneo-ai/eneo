@@ -111,8 +111,16 @@ def build_dispatch_envelope(
     raise ValueError(f"Unsupported durable dispatch task: {task.value}")
 
 
-def validate_dispatch_envelope(value: object) -> DispatchEnvelope:
-    return _DISPATCH_ENVELOPE_ADAPTER.validate_python(value)
+def validate_dispatch_envelope(
+    value: object, *, task: Task, user_id: UUID
+) -> DispatchEnvelope:
+    """Bind the saved instructions to the task and user on the job row."""
+    envelope = _DISPATCH_ENVELOPE_ADAPTER.validate_python(value)
+    if envelope.task != task:
+        raise ValueError("task does not match the persisted job")
+    if envelope.params.user_id != user_id:
+        raise ValueError("user does not match the persisted job")
+    return envelope
 
 
 class AnalyzeConversationInsightsTask(TaskParams):

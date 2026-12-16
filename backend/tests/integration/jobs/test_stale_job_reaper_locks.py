@@ -54,7 +54,7 @@ async def test_a_locked_stale_job_is_skipped_and_an_unlocked_one_reaped(
                 timeout=10,
             )
 
-    assert failed == [crashed]
+    assert failed == {crashed: None}
     async with db_container(user=admin_user) as container:
         statuses = dict(
             (

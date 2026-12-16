@@ -20,7 +20,10 @@ from eneo.database.tables.integration_table import (
 from eneo.database.tables.integration_table import (
     UserIntegration as UserIntegrationDBModel,
 )
+from eneo.database.tables.users_table import Users
 from eneo.integration.domain.entities.integration_knowledge import (
+    SYNC_STATUS_ERROR,
+    SYNC_STATUS_NEVER,
     IntegrationKnowledge,
 )
 from eneo.integration.domain.repositories.integration_knowledge_repo import (
@@ -46,6 +49,7 @@ if TYPE_CHECKING:
     from eneo.embedding_models.domain.embedding_model_repo import (
         EmbeddingModelRepository,
     )
+    from eneo.jobs.task_models import SharePointImport
 
 
 # A sync holds its row until it commits; a rename or delete waits this long.
@@ -57,6 +61,62 @@ def _lock_not_available(error: DBAPIError) -> bool:
     orig = error.orig
     sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
     return sqlstate == _LOCK_NOT_AVAILABLE_SQLSTATE
+
+
+async def fail_unstarted_sharepoint_imports(
+    session: "AsyncSession", imports: Sequence["SharePointImport"]
+) -> None:
+    """Finish the matching initial imports in the reaper's transaction.
+
+    A scheduled or manual sync may already have taken over. Skip its locked
+    row and never replace a newer outcome or its retry schedule.
+    """
+    if not imports:
+        return
+    source = IntegrationKnowledgeDBModel
+    connection = UserIntegrationDBModel
+    pending = (
+        sa.select(source.id)
+        .join(connection, source.user_integration_id == connection.id)
+        .join(Users, Users.tenant_id == source.tenant_id)
+        .join(
+            TenantIntegrationDBModel,
+            connection.tenant_integration_id == TenantIntegrationDBModel.id,
+        )
+        .join(
+            IntegrationDBModel,
+            TenantIntegrationDBModel.integration_id == IntegrationDBModel.id,
+        )
+        .where(
+            IntegrationDBModel.integration_type == "sharepoint",
+            TenantIntegrationDBModel.tenant_id == source.tenant_id,
+            sa.tuple_(source.id, connection.id, Users.id).in_(
+                [
+                    (item.integration_knowledge_id, item.id, item.user_id)
+                    for item in imports
+                ]
+            ),
+            connection.tenant_id == source.tenant_id,
+            sa.or_(
+                connection.auth_type == "tenant_app", connection.user_id == Users.id
+            ),
+            source.last_sync_status == SYNC_STATUS_NEVER,
+            source.last_sync_attempted_at.is_(None),
+            source.last_synced_at.is_(None),
+            source.delta_token.is_(None),
+            source.full_sync_retry_at.is_(None),
+        )
+        .with_for_update(of=source, skip_locked=True)
+    )
+    await session.execute(
+        sa.update(source)
+        .where(source.id.in_(pending))
+        .values(
+            last_sync_status=SYNC_STATUS_ERROR,
+            last_sync_error="The first SharePoint import timed out. Choose Full Sync to try again.",
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 class IntegrationKnowledgeRepoImpl(

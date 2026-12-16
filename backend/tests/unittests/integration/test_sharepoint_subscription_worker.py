@@ -801,7 +801,7 @@ class TestFailStaleSharePointSyncJobs:
 
     @pytest.mark.asyncio
     async def test_marks_stale_jobs_failed(self, mock_container):
-        failed_ids = [uuid4(), uuid4()]
+        failed_ids = {uuid4(): None, uuid4(): None}
         job_repo = AsyncMock()
         job_repo.mark_stale_jobs_failed = AsyncMock(return_value=failed_ids)
         mock_container.job_repo = MagicMock(return_value=job_repo)
@@ -832,7 +832,7 @@ class TestFailStaleSharePointSyncJobs:
     @pytest.mark.asyncio
     async def test_returns_zero_when_no_stale_jobs(self, mock_container):
         job_repo = AsyncMock()
-        job_repo.mark_stale_jobs_failed = AsyncMock(return_value=[])
+        job_repo.mark_stale_jobs_failed = AsyncMock(return_value={})
         mock_container.job_repo = MagicMock(return_value=job_repo)
 
         with patch(

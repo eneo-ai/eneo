@@ -32,12 +32,12 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
 from eneo.jobs.task_models import SharePointImport
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
-from eneo.main.exceptions import NotFoundException
+from eneo.main.exceptions import NotFoundException, UnauthorizedException
 from eneo.main.logging import get_logger
 from eneo.main.models import ChannelType
 from eneo.observability.error_log import log_error
 from eneo.observability.error_text import user_visible_error
-from eneo.redis.connection import build_redis_auth_kwargs, build_redis_url
+from eneo.redis.connection import build_redis_pool_kwargs, build_redis_url
 from eneo.worker.redis import redis_lease
 from eneo.worker.worker import Worker
 
@@ -156,8 +156,7 @@ async def _open_redis() -> "redis.Redis":
     return await redis.from_url(  # pyright: ignore[reportUnknownMemberType]  # redis stubs incomplete
         build_redis_url(settings),
         encoding="utf8",
-        decode_responses=True,
-        **build_redis_auth_kwargs(settings),
+        **build_redis_pool_kwargs(settings, decode_responses=True),
     )
 
 
@@ -306,6 +305,9 @@ async def _prepare_sharepoint_sync(
         container, params.integration_knowledge_id
     )
     assert knowledge is not None
+    container.user_integration_service().require_sharepoint_sync_access(
+        knowledge, params
+    )
     await _validate_embedding_provider(container, knowledge)
     await _link_subscription_if_missing(container, knowledge)
     return knowledge
@@ -466,6 +468,9 @@ async def _run_full_sync(
     started_at = datetime.now(timezone.utc)
     try:
         knowledge = await _prepare_sharepoint_sync(container, params)
+    except UnauthorizedException:
+        # A stale job no longer owns this source or its retry schedule.
+        raise
     except Exception as exc:
         # Only the preparation belongs here. Once pull_content starts it
         # records its own outcome, including any partial indexing.

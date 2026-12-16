@@ -89,12 +89,10 @@ async def redispatch_stale_jobs(
     failed: list[UUID] = []
     for job in jobs:
         try:
-            envelope = validate_dispatch_envelope(job.dispatch_envelope)
             task = Task(job.task)
-            if envelope.task != task:
-                raise ValueError("task does not match the persisted job")
-            if envelope.params.user_id != job.user_id:
-                raise ValueError("user does not match the persisted job")
+            envelope = validate_dispatch_envelope(
+                job.dispatch_envelope, task=task, user_id=job.user_id
+            )
         except (ValidationError, ValueError) as exc:
             if job.task == Task.PULL_SHAREPOINT_CONTENT:
                 job.dispatch_envelope = None
