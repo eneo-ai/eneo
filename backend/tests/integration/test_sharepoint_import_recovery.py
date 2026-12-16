@@ -199,6 +199,51 @@ async def test_recover_import_after_commit(
         else:
             assert job.status == "failed"
             graph.initialize_delta_token.assert_not_awaited()
+            source = await c.session().get(IntegrationKnowledge, source_id)
+            if change == "delete":
+                assert source is None
+            else:
+                assert source.last_sync_status == "error"
+                assert "Full Sync" in source.last_sync_error
+                assert source.full_sync_retry_at is None
+
+
+@pytest.mark.parametrize("newer_sync", [False, True])
+async def test_rejected_import_waits_for_a_writer_and_preserves_a_later_result(
+    db_container, lost_import, newer_sync
+):
+    job_id, params = lost_import
+    sid = params.integration_knowledge_id
+    ctx = {"job_id": str(job_id)}
+    async with db_container() as c:
+        (await c.session().get(UserIntegration, params.id)).authenticated = False
+
+    async with db_container() as writer:
+        repo = writer.integration_knowledge_repo()
+        await repo.rename(sid, "Renamed")
+        async with asyncio.timeout(5):
+            assert not await pull_sharepoint_content(ctx, params)
+        async with db_container() as c:
+            job = await c.session().get(Jobs, job_id)
+            assert job.status == "queued" and job.dispatch_envelope is not None
+        if newer_sync:
+            await repo.update_sync_state(
+                sid, last_sync_status="success", delta_token="later"
+            )
+
+    assert not await pull_sharepoint_content(ctx, params)
+    async with db_container() as c:
+        job = await c.session().get(Jobs, job_id)
+        assert job.status == "failed" and job.dispatch_envelope is None
+        source = await c.session().get(IntegrationKnowledge, sid)
+        assert source.name == "Renamed"
+        if newer_sync:
+            assert (
+                source.last_sync_status == "success" and source.delta_token == "later"
+            )
+        else:
+            assert source.last_sync_status == "error"
+            assert "Full Sync" in source.last_sync_error
 
 
 async def test_redis_redelivery_keeps_the_original_import_identity(
@@ -421,12 +466,16 @@ async def test_large_import_batch_keeps_source_identity_and_user_together(
             for _ in range(11000)
         ]
         imports.append(params.model_copy(update={"user_id": uuid4()}))
-        assert not await fail_unstarted_sharepoint_imports(c.session(), imports)
+        assert not await fail_unstarted_sharepoint_imports(
+            c.session(), imports, error="expired"
+        )
         source = await c.session().get(
             IntegrationKnowledge, params.integration_knowledge_id
         )
         assert source.last_sync_status == "never"
-        assert not await fail_unstarted_sharepoint_imports(c.session(), [params])
+        assert not await fail_unstarted_sharepoint_imports(
+            c.session(), [params], error="expired"
+        )
         await c.session().refresh(source)
         assert source.last_sync_status == "error"
 
@@ -616,4 +665,7 @@ async def test_organization_import_uses_the_current_app_and_stops_when_disabled(
     async with db_container() as c:
         stored = await c.session().get(IntegrationKnowledge, source.id)
         assert bool(stored.delta_token) == active
+        if not active:
+            assert stored.last_sync_status == "error"
+            assert "Full Sync" in stored.last_sync_error
     assert verified_secrets == (["initial", "changed"] if active else ["initial"])

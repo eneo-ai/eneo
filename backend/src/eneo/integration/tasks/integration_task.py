@@ -20,6 +20,9 @@ from eneo.integration.domain.entities.integration_knowledge import (
 )
 from eneo.integration.domain.task_params import SharePointSyncRetry
 from eneo.integration.infrastructure.detached_tasks import run_detached
+from eneo.integration.infrastructure.repo_impl.integration_knowledge_repo_impl import (
+    fail_unstarted_sharepoint_imports,
+)
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     leave_marker,
     release_sync_queue_slot,
@@ -36,7 +39,11 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
 from eneo.jobs.task_models import SharePointImport
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
-from eneo.main.exceptions import NotFoundException, UnauthorizedException
+from eneo.main.exceptions import (
+    BadRequestException,
+    NotFoundException,
+    UnauthorizedException,
+)
 from eneo.main.logging import get_logger
 from eneo.main.models import ChannelType
 from eneo.observability.error_log import log_error
@@ -63,7 +70,7 @@ logger = get_logger(__name__)
 
 
 class _SyncStartUnavailable(Exception):
-    """Redis could not coordinate a pass that has not started yet."""
+    """The worker could neither start nor settle this attempt yet."""
 
 
 class IntegrationSyncError(Exception):
@@ -496,6 +503,33 @@ SKIPPED_DELTA_SYNC_RESULT = (
 )
 
 
+async def _resolve_initial_import(
+    container: "Container", request: SharePointImport
+) -> "SharepointContentTaskParam":
+    try:
+        return (
+            await container.integration_knowledge_service().resolve_sharepoint_import(
+                request
+            )
+        )
+    except (BadRequestException, NotFoundException, UnauthorizedException) as exc:
+        # The content service never runs on a rejected delivery. Only the
+        # original, still untouched source may leave the waiting state here.
+        waiting = await fail_unstarted_sharepoint_imports(
+            cast(AsyncSession, container.session()),
+            [request],
+            error=(
+                "The first SharePoint import could not start. Check access "
+                "and the connection, then choose Full Sync."
+            ),
+        )
+        if waiting:
+            # Roll back the claim. Redelivery rechecks access and the source
+            # after the writer commits, under the original job deadline.
+            raise _SyncStartUnavailable("SharePoint source is locked") from exc
+        raise
+
+
 async def _run_full_sync(
     redis_client: "redis.Redis",
     knowledge_id_str: str,
@@ -571,9 +605,7 @@ async def pull_sharepoint_content(
         elif getattr(params, "sync_trigger", None) == "webhook":
             trigger = "webhook"
         if isinstance(params, SharePointImport):
-            params = await container.integration_knowledge_service().resolve_sharepoint_import(
-                params
-            )
+            params = await _resolve_initial_import(container, params)
         async with _sync_lease(container, params) as (redis_client, acquired):
             if isinstance(params, SharePointSyncRetry):
                 if not acquired:
@@ -617,7 +649,7 @@ async def pull_sharepoint_content(
     except Exception as exc:
         if initial_import and isinstance(exc, _SyncStartUnavailable):
             # Only first imports have durable delivery instructions. The
-            # original deadline still applies even during a Redis outage.
+            # original deadline still applies while a dependency is unavailable.
             raise JobStartDeferred() from exc
         log_error(
             logger,

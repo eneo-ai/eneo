@@ -555,7 +555,9 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
                 before=cutoff, limit=_REAPER_PAGE_SIZE
             )
             waiting = await fail_unstarted_sharepoint_imports(
-                session, [item for item in page.values() if item is not None]
+                session,
+                [item for item in page.values() if item is not None],
+                error="The first SharePoint import timed out. Choose Full Sync to try again.",
             )
             await job_repo.clear_timed_out_sharepoint_imports(
                 [

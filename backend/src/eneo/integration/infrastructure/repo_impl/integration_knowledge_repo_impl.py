@@ -64,7 +64,7 @@ def _lock_not_available(error: DBAPIError) -> bool:
 
 
 async def fail_unstarted_sharepoint_imports(
-    session: "AsyncSession", imports: Sequence["SharePointImport"]
+    session: "AsyncSession", imports: Sequence["SharePointImport"], *, error: str
 ) -> set["UUID"]:
     """Return only untouched sources still waiting on another writer."""
     # The worker already pages jobs. Keep the three binds per source below
@@ -73,13 +73,15 @@ async def fail_unstarted_sharepoint_imports(
     waiting: set[UUID] = set()
     for start in range(0, len(imports), batch_size):
         waiting.update(
-            await _fail_import_batch(session, imports[start : start + batch_size])
+            await _fail_import_batch(
+                session, imports[start : start + batch_size], error
+            )
         )
     return waiting
 
 
 async def _fail_import_batch(
-    session: "AsyncSession", imports: Sequence["SharePointImport"]
+    session: "AsyncSession", imports: Sequence["SharePointImport"], error: str
 ) -> set["UUID"]:
     """A plain read after the conditional update sees the pre-commit version
     of a locked row without blocking. A newer outcome or deletion needs no
@@ -122,10 +124,7 @@ async def _fail_import_batch(
     changed = await session.scalars(
         sa.update(source)
         .where(source.id.in_(pending.with_for_update(of=source, skip_locked=True)))
-        .values(
-            last_sync_status=SYNC_STATUS_ERROR,
-            last_sync_error="The first SharePoint import timed out. Choose Full Sync to try again.",
-        )
+        .values(last_sync_status=SYNC_STATUS_ERROR, last_sync_error=error)
         .returning(source.id)
         .execution_options(synchronize_session=False)
     )
