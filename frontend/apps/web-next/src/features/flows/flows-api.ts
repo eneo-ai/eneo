@@ -20,7 +20,9 @@ export const flowKeys = {
   lists: ["flows", "list"] as const,
   list: (spaceId: string) => ["flows", "list", spaceId] as const,
   flow: (flowId: string) => ["flows", "detail", flowId] as const,
-  authoringChat: (flowId: string) => ["flows", "authoring-chat", flowId] as const
+  authoringChat: (flowId: string) => ["flows", "authoring-chat", flowId] as const,
+  publication: (flowId: string) => ["flows", "publication", flowId] as const,
+  chatSettings: (flowId: string) => ["flows", "chat-settings", flowId] as const
 };
 
 /** Flows per request when a space's list is read; the list reads every page. */
@@ -151,19 +153,47 @@ export function authoringChatQueryOptions(flowId: string) {
   });
 }
 
-/**
- * Turns the chat's edit mode on or off, fenced on the draft revision the
- * caller has seen. Turning it on after a pause may start a new conversation:
- * the answer then names another `session_id`.
- */
-export function setAuthoringMode(
-  chat: Pick<FlowAuthoringChat, "flow_id" | "session_id">,
-  body: { editing: boolean; expectedRevision: number }
-): Promise<FlowAuthoringChat> {
-  return updateAuthoringChat(chat, {
-    editing: body.editing,
-    expected_revision: body.expectedRevision
-  });
+/** Mode, model and session updates all return the whole chat. Apply them in order. */
+export function chatWriteScope(flowId: string) {
+  return { id: `flow-chat-${flowId}` };
+}
+
+/** Discard reads started before a write so they cannot restore an older mode or session. */
+export async function storeAuthoringChat(queryClient: QueryClient, chat: FlowAuthoringChat) {
+  const key = flowKeys.authoringChat(chat.flow_id);
+  await queryClient.cancelQueries({ queryKey: key });
+  queryClient.setQueryData(key, chat);
+}
+
+/** A recheck reads only. A lost write response may hide a successful switch. */
+export async function confirmAuthoringMode(
+  queryClient: QueryClient,
+  chat: FlowAuthoringChat,
+  change?: { editing: boolean; expectedRevision: number }
+) {
+  const read = async () => {
+    const options = authoringChatQueryOptions(chat.flow_id);
+    await queryClient.cancelQueries({ queryKey: options.queryKey });
+    return queryClient.query({ ...options, staleTime: 0 });
+  };
+  if (!change) return { updated: await read(), acknowledged: false };
+  await queryClient.cancelQueries({ queryKey: flowKeys.authoringChat(chat.flow_id) });
+
+  // Entering edit mode after a pause may start a fresh session. Use the
+  // returned session and mode, never the state the person hoped to see.
+  try {
+    const updated = await updateAuthoringChat(chat, {
+      editing: change.editing,
+      expected_revision: change.expectedRevision
+    });
+    return { updated, acknowledged: true };
+  } catch (error) {
+    // A read restores the mode, even after a refusal. It cannot undo a
+    // specific server refusal (such as a stale draft) or replace its cause.
+    const confirmed = await read().catch(() => undefined);
+    if (!confirmed || refusalCode(error) || confirmed.editing !== change.editing) throw error;
+    return { updated: confirmed, acknowledged: false };
+  }
 }
 
 /**

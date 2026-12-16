@@ -20,6 +20,12 @@ const flow = makeFlow({
 });
 
 describe("readMeaning", () => {
+  it("recognizes a legacy name only when no runtime step occupies it", () => {
+    const steps = [makeStep(1, { user_description: "step_0" }), makeStep(2)];
+    expect(readMeaning("step_0", 2, { ...flow, steps })).toEqual({ kind: "step_answer", order: 1 });
+    expect(readMeaning("step_0", 2, flow)).toEqual({ kind: "no_step", order: 0 });
+  });
+
   it("names each reference for what it reads, with the step list's grammar", () => {
     expect(readMeaning("flow_input.diarienummer", 3, flow)).toEqual({
       kind: "form_field",
@@ -32,6 +38,10 @@ describe("readMeaning", () => {
       order: 2,
       field: "beslut"
     });
+    expect(readMeaning(" step_2 . output . structured . beslut ", 3, flow)).toEqual(
+      readMeaning("step_2.output.structured.beslut", 3, flow)
+    );
+    expect(readMeaning("step_2.output.structured. .beslut", 3, flow).kind).toBe("other");
     expect(readMeaning("Sammanfatta", 3, flow)).toEqual({ kind: "step_answer", order: 1 });
     expect(readMeaning("föregående_steg", 3, flow)).toEqual({ kind: "step_answer", order: 2 });
     expect(readMeaning("section_index", 3, flow, { sectionIndex: true })).toEqual({

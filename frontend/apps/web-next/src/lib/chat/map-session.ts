@@ -93,7 +93,8 @@ export function mapSessionMessages(
         files: message.files ?? [],
         tokens: { prompt: message.num_tokens_question },
         createdAt: message.created_at ?? null,
-        ...(unanswered ? { unanswered: true } : {})
+        ...(unanswered ? { unanswered: true } : {}),
+        ...(unanswered && message.tools?.assistants?.length ? { retryTools: message.tools } : {})
       }
     });
     if (empty) continue;

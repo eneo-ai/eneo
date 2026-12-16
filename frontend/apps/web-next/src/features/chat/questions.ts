@@ -58,7 +58,7 @@ export function questionOf(call: ToolCallRecord): AskedQuestion | null {
 }
 
 /** The question an answer ends with, when it does. */
-function questionAskedBy(message: EneoUIMessage): OpenQuestion | null {
+export function questionAskedBy(message: EneoUIMessage): OpenQuestion | null {
   if (message.role !== "assistant") return null;
   for (const call of messageToolCalls(message).reverse()) {
     const question = questionOf(call);
@@ -68,9 +68,8 @@ function questionAskedBy(message: EneoUIMessage): OpenQuestion | null {
 }
 
 /**
- * The question the person has not answered yet: the one the last answer
- * ends with, once the answer is complete. A message sent after it (any
- * message: the pick, or free text) is the answer, so it is open no more.
+ * Only a completed question on the latest turn gets an interactive card.
+ * The next message may change the subject. It does not imply an answer.
  */
 export function questionToAnswer(messages: EneoUIMessage[], busy: boolean): OpenQuestion | null {
   if (busy) return null;
@@ -78,18 +77,11 @@ export function questionToAnswer(messages: EneoUIMessage[], busy: boolean): Open
   return last ? questionAskedBy(last) : null;
 }
 
-/** The question the message at `index` answers: the one the answer before it ends with. */
-export function questionAnsweredBy(messages: EneoUIMessage[], index: number): AskedQuestion | null {
-  const message = messages[index];
-  const before = messages[index - 1];
-  if (!message || message.role !== "user" || !before) return null;
-  return questionAskedBy(before);
-}
-
 /**
  * The message an answer is sent as: the picked labels, in the question's
  * order, and the person's own words after them. Empty when nothing was
- * picked or written.
+ * picked or written. Options are single lines and can contain commas or
+ * periods. Keep selections and free text distinct even for those labels.
  */
 export function questionAnswer(
   question: AskedQuestion,
@@ -101,5 +93,7 @@ export function questionAnswer(
     .filter((label) => picked.includes(label));
   const own = other.trim();
   if (labels.length === 0) return own;
-  return own ? `${labels.join(", ")}. ${own}` : labels.join(", ");
+  // A Markdown list can absorb a list in the person's own note.
+  const choices = labels.length === 1 ? labels[0]! : `• ${labels.join("\n• ")}`;
+  return own ? `${choices}\n\n${own}` : choices;
 }

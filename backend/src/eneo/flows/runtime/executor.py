@@ -1896,7 +1896,7 @@ class FlowRunExecutor:
         if step.may_call_completion_provider:
             prepared = replace(
                 prepared,
-                completion_call=build_prepared_completion_call(
+                completion_call=await build_prepared_completion_call(
                     step=step,
                     state=state,
                     prepared=prepared,
@@ -2190,7 +2190,7 @@ class FlowRunExecutor:
         )
         prepared = replace(
             prepared,
-            completion_call=build_prepared_completion_call(
+            completion_call=await build_prepared_completion_call(
                 step=step,
                 state=state,
                 prepared=prepared,

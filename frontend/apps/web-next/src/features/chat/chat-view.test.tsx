@@ -76,11 +76,13 @@ function Harness({
   partner,
   messages = [],
   sessionId = null,
+  inColumn,
   references
 }: {
   partner: ChatPartner;
   messages?: EneoUIMessage[];
   sessionId?: string | null;
+  inColumn?: boolean;
   references?: ChatReferences;
 }) {
   const [activity, setActivity] = useState<ActivityState | null>(null);
@@ -92,6 +94,7 @@ function Harness({
         initialSessionId={sessionId}
         activity={activity}
         onActivityChange={setActivity}
+        inColumn={inColumn}
         references={references}
       />
     </div>
@@ -167,17 +170,17 @@ describe("ChatView start state where the composer is docked: phones and touch sc
     expect(startColumn()?.contains(textarea)).toBe(true);
   });
 
-  it("has no line on data handling under the centred start composer", () => {
+  it("has no source reminder under the centred start composer", () => {
     setViewport("desktop");
     renderInApp(<Harness partner={personal} />);
-    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
+    expect(screen.queryByText(/Kontrollera viktiga uppgifter mot källorna/)).toBeNull();
   });
 
-  it("shows no line on data handling under the docked composer before the first answer", () => {
+  it("shows no source reminder under the docked composer before the first answer", () => {
     setViewport("phone");
     renderInApp(<Harness partner={personal} />);
     // Hidden, with its room kept: the field stays where it is once the answer brings the line in.
-    expect(screen.getByText(/Data behandlas inom er infrastruktur/).className).toContain(
+    expect(screen.getByText(/Kontrollera viktiga uppgifter mot källorna/).className).toContain(
       "invisible"
     );
   });
@@ -220,6 +223,26 @@ describe("ChatView start state where the composer is docked: phones and touch sc
     expect(centred).not.toBe(docked);
     expect(document.activeElement).toBe(centred);
     expect((centred as HTMLTextAreaElement).value).toBe("Ett halvskrivet utkast");
+  });
+
+  it("keeps the column's token editor mounted across changes in screen width", () => {
+    setViewport("desktop");
+    renderInApp(
+      <Harness
+        partner={assistant}
+        inColumn
+        references={{ triggers: [], tokens: () => [], remarkPlugins: [], components: {} }}
+      />
+    );
+    const field = chatComposer();
+    field.focus();
+    typeIntoComposer(field, "Beskriv förslaget.");
+    for (const viewport of ["phone", "desktop"] as const) {
+      act(() => setViewport(viewport));
+      expect(chatComposer()).toBe(field);
+      expect(document.activeElement).toBe(field);
+      expect(field.textContent).toBe("Beskriv förslaget.");
+    }
   });
 
   it("keeps the same docked field, and the focus, when a phone is turned", () => {
@@ -317,13 +340,16 @@ describe("ChatView composer drafts", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
 
-    // The first question waits for the save: a second stays in the composer.
+    // The question owns the composer only until dispatch. Repeated input
+    // must not replace it or queue a second request.
     const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Fråga Upphandlingsassistenten"
     });
     fireEvent.change(field, { target: { value: "Andra frågan" } });
     fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
-    expect(field.value).toBe("Andra frågan");
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe("");
+    expect(requestsSent()).toBe(0);
 
     await act(async () => {
       await Promise.resolve();
@@ -331,6 +357,11 @@ describe("ChatView composer drafts", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(requestsSent()).toBe(1);
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Fråga Upphandlingsassistenten"
+      }).readOnly
+    ).toBe(false);
   });
 
   it("shows a question waiting for a model switch in the conversation, and a stop takes it back to the start", async () => {
@@ -355,12 +386,13 @@ describe("ChatView composer drafts", () => {
     expect(document.activeElement).toBe(docked);
 
     // A first question goes back to the start state, its draft and the focus in that composer.
-    fireEvent.click(screen.getByRole("button", { name: "Stoppa generering" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
     expect(screen.queryByRole("log")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Upphandlingsassistenten" })).toBeTruthy();
     const start = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Fråga Upphandlingsassistenten"
     });
+    expect(start.readOnly).toBe(false);
     expect(start.value).toBe("Skicka när modellen är sparad");
     expect(document.activeElement).toBe(start);
     expect(screen.getByRole("button", { name: "Skicka meddelande" })).toBeTruthy();

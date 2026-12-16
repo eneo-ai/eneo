@@ -565,7 +565,7 @@ describe("ChatSkills", () => {
           ],
           disabledServerIds: new Set(["diarium"]),
           autoAcceptTools: false,
-          onDisabledServerIdsChange: onDisabled,
+          onDisabledToolsChange: onDisabled,
           onAutoAcceptToolsChange: vi.fn()
         }}
       />,
@@ -585,7 +585,7 @@ describe("ChatSkills", () => {
       within(popover).getByRole("tab", { name: "Verktyg" }).getAttribute("aria-selected")
     ).toBe("true");
     fireEvent.click(within(popover).getByRole("switch", { name: "Diarium" }));
-    expect(onDisabled).toHaveBeenLastCalledWith(new Set());
+    expect(onDisabled).toHaveBeenLastCalledWith({ capabilities: new Set(), serverIds: new Set() });
     expect(within(popover).queryByRole("radiogroup")).toBeNull();
 
     fireEvent.click(within(popover).getByRole("tab", { name: "Skills" }));

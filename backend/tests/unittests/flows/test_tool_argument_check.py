@@ -36,6 +36,8 @@ from eneo.main import config
 # Python's re backtracks on this for seconds; each character more doubles it.
 _SLOW_SCHEMA: dict[str, object] = {"properties": {"code": {"pattern": "^(a+)+$"}}}
 _SLOW_ARGUMENTS: dict[str, object] = {"code": "a" * 27 + "!"}
+_OBJECT_CHOICE = {"type": ["object", "array"], "enum": [_SLOW_ARGUMENTS, []]}
+_SLOW_CHOICE = {**_OBJECT_CHOICE, **_SLOW_SCHEMA}
 _REQUIRED: dict[str, object] = {"required": ["days"]}
 _MISSING_DAYS = ContractViolation(
     path=(), rule="required", detail="'days' is a required property"
@@ -160,6 +162,21 @@ async def test_a_slow_start_does_not_count_against_the_checks_limit(
     assert await ToolArgumentChecker().check({}, _REQUIRED) == _MISSING_DAYS
 
 
+async def test_optional_object_hint_deadline_includes_child_startup(
+    monkeypatch, children
+) -> None:
+    def start_late(alarm_seconds: float) -> tool_argument_check._Child:
+        child = _fixture_child(_READY_LATE)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(tool_argument_check, "_CONTRACT_CHECKER", ToolArgumentChecker())
+    monkeypatch.setattr(tool_argument_check, "_start_child", start_late)
+    monkeypatch.setattr(tool_argument_check, "OBJECT_ALTERNATIVE_TIMEOUT_SECONDS", 0.2)
+    assert not await tool_argument_check.check_object_alternative(_OBJECT_CHOICE)
+    assert children[0].process.poll() == -signal.SIGKILL
+
+
 async def test_a_check_past_the_limit_kills_its_child_and_the_next_gets_a_new_one(
     monkeypatch,
     children,
@@ -188,6 +205,76 @@ async def test_a_check_past_the_limit_kills_its_child_and_the_next_gets_a_new_on
     assert children[-1].process.poll() == -signal.SIGKILL
     assert open_when_left == [True]
     assert await checker.check({}, _REQUIRED) == _MISSING_DAYS
+
+
+async def test_object_hint_uses_the_warm_contract_child_and_its_own_deadline(
+    monkeypatch, children
+) -> None:
+    checker = ToolArgumentChecker(tool_argument_check.contract_check_limit_seconds)
+    monkeypatch.setattr(tool_argument_check, "_CONTRACT_CHECKER", checker)
+    assert (
+        await tool_argument_check.check_contract_value({}, _REQUIRED) == _MISSING_DAYS
+    )
+    assert await tool_argument_check.check_object_alternative(_OBJECT_CHOICE)
+    assert not await tool_argument_check.check_object_alternative(
+        {**_OBJECT_CHOICE, **_REQUIRED}
+    )
+    assert len(children) == 1
+
+    async def probe() -> None:
+        assert not await tool_argument_check.check_object_alternative(_SLOW_CHOICE)
+
+    monkeypatch.setattr(tool_argument_check, "OBJECT_ALTERNATIVE_TIMEOUT_SECONDS", 0.3)
+    _, elapsed, longest_gap = await _timed_with_heartbeat(probe())
+    assert elapsed < 1.0
+    assert longest_gap < 0.2
+    assert children[0].process.poll() == -signal.SIGKILL
+    assert (
+        await tool_argument_check.check_contract_value({}, _REQUIRED) == _MISSING_DAYS
+    )
+    assert len(children) == 2
+
+
+async def test_hints_leave_a_second_slot_free_and_propagate_cancellation(
+    monkeypatch, children
+) -> None:
+    checker = ToolArgumentChecker(lambda: 5.0, slots=lambda: 2)
+    monkeypatch.setattr(tool_argument_check, "_CONTRACT_CHECKER", checker)
+    warm = [checker.check({}, _REQUIRED) for _ in range(2)]
+    assert await asyncio.gather(*warm) == [_MISSING_DAYS] * 2
+    first = asyncio.create_task(
+        tool_argument_check.check_object_alternative(_SLOW_CHOICE)
+    )
+    second = asyncio.create_task(
+        tool_argument_check.check_object_alternative(_OBJECT_CHOICE)
+    )
+    await asyncio.sleep(0)
+    assert (
+        await tool_argument_check.check_contract_value({}, _REQUIRED) == _MISSING_DAYS
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(tool_argument_check, "OBJECT_ALTERNATIVE_TIMEOUT_SECONDS", 0.1)
+        assert not await tool_argument_check.check_object_alternative(_OBJECT_CHOICE)
+    assert not first.done()
+    assert not second.done()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second
+    assert len(children) == 2
+    assert sum(child.process.poll() is None for child in children) == 1
+
+
+async def test_object_hint_rejects_a_whole_value_answer_and_recovers(
+    monkeypatch, children
+) -> None:
+    checker = ToolArgumentChecker()
+    monkeypatch.setattr(tool_argument_check, "_CONTRACT_CHECKER", checker)
+    with monkeypatch.context() as patch:
+        patch.setattr(tool_argument_check, "_exchange", lambda *_: None)
+        assert not await tool_argument_check.check_object_alternative(_OBJECT_CHOICE)
+    assert children[0].process.poll() is not None
+    assert await tool_argument_check.check_object_alternative(_OBJECT_CHOICE)
 
 
 async def test_an_answer_sent_in_parts_ends_at_the_limit_off_the_event_loop(

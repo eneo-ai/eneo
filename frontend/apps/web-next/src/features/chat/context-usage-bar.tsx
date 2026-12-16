@@ -28,8 +28,8 @@ function readPinned() {
 
 /**
  * Whether the user asked to always see the meter (the chat menu's "Visa
- * kontextanvändning"). Without it the meter appears on its own only from
- * SHOW_FROM_PERCENT of the window.
+ * kontextanvändning"). The meter can also surface automatically,
+ * for example when file contents are missing from the estimate.
  */
 export function useContextUsagePinned(): boolean {
   return useSyncExternalStore(subscribePinned, readPinned);
@@ -67,6 +67,14 @@ const SEGMENT_CLASS: Record<string, string> = {
  */
 export const SHOW_FROM_PERCENT = 60;
 
+/** Shortening a draft only helps if the rest of the context fits. */
+export function contextLimitMessage(usage: ContextUsage) {
+  const draft = usage.pendingTextTokens + usage.pendingFileTokens;
+  return draft > 0 && usage.usedTokens - draft < usage.contextLimit
+    ? "context_usage_will_exceed_estimate"
+    : "context_usage_history_over_limit";
+}
+
 /** The meter's row and its track, shared by the meter and its place held while waiting. */
 const ROW_CLASS =
   "rounded-ax-inner flex min-h-6 w-full items-center gap-3 px-1 text-xs leading-none pointer-coarse:min-h-11";
@@ -77,13 +85,14 @@ const TRACK_CLASS =
  * Context-usage meter ported from the Svelte `ContextUsageBar`: a segmented
  * progress bar under the composer with a detailed popover breaking the estimate
  * into locked (last turn) vs pending (your text/files) tokens, the running
- * conversation total, and an over-limit warning. Advisory only — the provider
- * validates the final payload. Shown from SHOW_FROM_PERCENT of the window,
+ * conversation total, and an over-limit warning. Shown for files whose contents
+ * are missing from the estimate, from SHOW_FROM_PERCENT of the window,
  * when the estimate overflows, before the first question, or always when pinned.
  */
 export function ContextUsageBar({
   usage,
   pending,
+  fileEstimateMissing = false,
   modelName,
   cumulativeTokens,
   turnCount,
@@ -92,6 +101,8 @@ export function ContextUsageBar({
   usage: ContextUsage;
   /** The estimate for a new draft, file or model is on its way. */
   pending: boolean;
+  /** Files are attached but the estimate for this draft has not arrived or failed. */
+  fileEstimateMissing?: boolean;
   modelName?: string | null;
   cumulativeTokens: number;
   turnCount: number;
@@ -109,6 +120,7 @@ export function ContextUsageBar({
     lockedInputTokens,
     lockedOutputTokens,
     pendingTextTokens,
+    excludedFileCount,
     pendingFileTokens,
     assistantPromptTokens,
     assistantAttachmentTokens,
@@ -121,7 +133,9 @@ export function ContextUsageBar({
   const pendingTotal = pendingTextTokens + pendingFileTokens;
   const hasUsage =
     contextLimit > 0 &&
-    (lockedInputTokens + lockedOutputTokens + baselineTotal > 0 || pendingTotal > 0);
+    (lockedInputTokens + lockedOutputTokens + baselineTotal > 0 ||
+      pendingTotal > 0 ||
+      excludedFileCount > 0);
   const projectedPercent = contextLimit > 0 ? (projectedTotal / contextLimit) * 100 : 0;
 
   // Lay segments out left-to-right, capping each so they never overflow the bar.
@@ -172,10 +186,16 @@ export function ContextUsageBar({
   // phone, where the composer's row is the room there is; later, surface the
   // meter as the window fills or when it is pinned.
   const warranted =
+    excludedFileCount > 0 ||
     projectedPercent >= SHOW_FROM_PERCENT ||
     willExceed ||
     (turnCount === 0 && baselineTotal > 0 && !phone);
-  const visible = hasUsage && (warranted || pinned);
+  const fileStatus = fileEstimateMissing
+    ? pending
+      ? t("context_usage_files_pending")
+      : t("context_usage_files_unavailable")
+    : null;
+  const visible = (hasUsage && (warranted || pinned)) || (fileEstimateMissing && !pending);
   // Whether the row was there when the last estimate came, kept while a new one is on
   // its way. A row that would go meanwhile (its estimate is not in yet) holds its place,
   // without figures (no old estimate is shown), so the composer, centred before the
@@ -184,14 +204,18 @@ export function ContextUsageBar({
   // Without an answer the row is as it would be.
   const [settledVisible, setSettledVisible] = useState(visible);
   if (!pending && settledVisible !== visible) setSettledVisible(visible);
-  if (pending && settledVisible && !visible) {
+  // File estimates may exclude content. Preserve the trigger and open dialog
+  // during edits without suggesting the history alone is the new total.
+  const keepFileRow = fileEstimateMissing && (settledVisible || pinned);
+  if (!visible && !keepFileRow && open) setOpen(false);
+  if (pending && settledVisible && !visible && !keepFileRow) {
     return (
       <div aria-hidden="true" className={ROW_CLASS}>
         <div className={TRACK_CLASS} />
       </div>
     );
   }
-  if (!visible) return null;
+  if (!visible && !keepFileRow) return null;
 
   const percentLabel = projectedPercent.toFixed(projectedPercent >= 10 ? 0 : 1);
 
@@ -200,7 +224,12 @@ export function ContextUsageBar({
       <div className="border-ax-border border-b pb-3">
         <p className="text-sm font-medium">{t("context_usage_estimate")}</p>
         <p className="text-ax-text-secondary mt-0.5 text-xs tabular-nums">
-          ≈ {fmt(projectedTotal)} / {fmt(contextLimit)} {t("chat_tokens_separator")} {percentLabel}%
+          {fileStatus ?? (
+            <>
+              ≈ {fmt(projectedTotal)} / {fmt(contextLimit)} {t("chat_tokens_separator")}{" "}
+              {percentLabel}%
+            </>
+          )}
         </p>
       </div>
 
@@ -263,6 +292,12 @@ export function ContextUsageBar({
               <span className="text-ax-text-secondary tabular-nums">{fmt(lockedOutputTokens)}</span>
             </div>
           </div>
+        )}
+
+        {excludedFileCount > 0 && (
+          <p className="border-ax-border border-t pt-3 leading-snug">
+            {t("context_usage_files_omitted_hint", { count: excludedFileCount })}
+          </p>
         )}
 
         {pendingTotal > 0 && (
@@ -330,9 +365,7 @@ export function ContextUsageBar({
           <div className="bg-ax-error-muted text-ax-error rounded-ax-inner flex flex-col gap-2 px-2 py-1.5">
             <div className="flex items-start gap-2">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              <span className="text-xs leading-snug">
-                {t("context_usage_will_exceed_estimate")}
-              </span>
+              <span className="text-xs leading-snug">{t(contextLimitMessage(usage))}</span>
             </div>
             {onNewConversation && (
               <Button
@@ -360,7 +393,7 @@ export function ContextUsageBar({
         )}
         {/* Only a pinned meter can be hidden here: from SHOW_FROM_PERCENT it
             stays, as the warning it is. */}
-        {pinned && !warranted ? (
+        {pinned && !warranted && !fileStatus ? (
           <Button
             label={t("context_usage_menu_hide")}
             variant="ghost"
@@ -399,32 +432,42 @@ export function ContextUsageBar({
         )}
       >
         <span className="sr-only">{t("context_usage")}: </span>
-        <div aria-hidden="true" className={TRACK_CLASS}>
-          {segments.map((seg) =>
-            seg.widthPct > 0 ? (
-              <div
-                key={seg.key}
-                className={cn(
-                  "absolute top-0 bottom-0 my-auto h-[calc(100%-2px)] rounded-full transition-[left,width] duration-(--duration-medium-min) ease-[cubic-bezier(0.22,1,0.36,1)]",
-                  segmentClass(seg.key)
-                )}
-                style={{
-                  left: `${seg.leftPct}%`,
-                  width: `max(3px, calc(${seg.widthPct}% - 2px))`,
-                  marginLeft: "1px"
-                }}
-              />
-            ) : null
-          )}
-        </div>
+        {fileStatus || excludedFileCount > 0 ? (
+          <span className="flex-1 text-start leading-snug">
+            {fileStatus ?? t("context_usage_files_omitted", { count: excludedFileCount })}
+          </span>
+        ) : (
+          <div aria-hidden="true" className={TRACK_CLASS}>
+            {segments.map((seg) =>
+              seg.widthPct > 0 ? (
+                <div
+                  key={seg.key}
+                  className={cn(
+                    "absolute top-0 bottom-0 my-auto h-[calc(100%-2px)] rounded-full transition-[left,width] duration-(--duration-medium-min) ease-[cubic-bezier(0.22,1,0.36,1)]",
+                    segmentClass(seg.key)
+                  )}
+                  style={{
+                    left: `${seg.leftPct}%`,
+                    width: `max(3px, calc(${seg.widthPct}% - 2px))`,
+                    marginLeft: "1px"
+                  }}
+                />
+              ) : null
+            )}
+          </div>
+        )}
         <span
           className={cn(
             "flex items-center gap-1.5 whitespace-nowrap tabular-nums",
             willExceed ? "text-ax-error" : "text-ax-text-secondary"
           )}
         >
-          {willExceed && <TriangleAlert className="size-3" aria-hidden />}≈ {fmt(projectedTotal)} /{" "}
-          {fmt(contextLimit)} ({percentLabel}%)
+          {willExceed && <TriangleAlert className="size-3" aria-hidden />}
+          {!fileStatus && (
+            <>
+              ≈ {fmt(projectedTotal)} / {fmt(contextLimit)} ({percentLabel}%)
+            </>
+          )}
           <Info className="size-3" aria-hidden />
         </span>
       </button>

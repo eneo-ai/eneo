@@ -125,6 +125,8 @@ export type ActivityOccupant = {
 };
 
 export type SidePanelProps = {
+  /** A question can fill the entire scroll area, including its top controls. */
+  reserveLauncherSpace?: boolean;
   panel: SidePanelStore;
   messages: readonly EneoUIMessage[];
   contents: PanelContents;
@@ -162,6 +164,7 @@ export type SidePanelProps = {
  * cover. Until that region is measured it is not beside.
  */
 export function SidePanel({
+  reserveLauncherSpace = false,
   panel,
   messages,
   contents,
@@ -510,7 +513,12 @@ export function SidePanel({
   // The panel's own way in: a button above the conversation while it is closed.
   const launcher = hasContents && !shown && (
     // The conversation's scrollbar runs along this edge; the button keeps clear of it.
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-end pt-2 pr-7 pl-4">
+    <div
+      className={cn(
+        "pointer-events-none flex shrink-0 justify-end pt-2 pr-7 pl-4",
+        !reserveLauncherSpace && "absolute inset-x-0 top-0 z-10"
+      )}
+    >
       <button
         ref={trigger}
         type="button"

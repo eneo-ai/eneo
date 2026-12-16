@@ -19,6 +19,7 @@ from eneo.flows.application import flow_authoring_chat
 from eneo.flows.application.flow_authoring_chat import (
     AUTHORING_INSTRUCTIONS,
     CONFIGURATION_EXAMPLES,
+    AuthoringChatBinding,
     starts_in_edit_mode,
     tool_runtime_capabilities,
 )
@@ -48,9 +49,24 @@ def test_the_instructions_resolve_introduced_suggestions_in_the_same_turn() -> N
 
     assert "Design every step by these rules from the start" in instructions
     assert "introduced_suggestions" in instructions
-    assert "Resolve each in the same turn" in instructions
+    assert "Resolve each within scope in the same turn" in instructions
     assert "unless the user explicitly asked for that shape" in instructions
     assert chr(0x2014) not in AUTHORING_INSTRUCTIONS
+
+
+def test_estimated_usage_cannot_stand_in_for_verified_savings() -> None:
+    instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
+
+    assert (
+        "Attribute estimated usage to the sampled runs. The draft may differ"
+        in instructions
+    )
+    assert "For advice alone, stop after explaining" in instructions
+    assert "Never present it as savings" in instructions
+    assert "a before-and-after comparison on the same inputs" in instructions
+    assert "Check result quality and preserve review steps" in instructions
+    assert "Keep independent checks unless explicitly asked" in instructions
+    assert "preview affected fields and wait for agreement" in instructions
 
 
 def test_the_instructions_turn_a_pasted_task_into_a_flow_instead_of_doing_it() -> None:
@@ -59,7 +75,7 @@ def test_the_instructions_turn_a_pasted_task_into_a_flow_instead_of_doing_it() -
     assert "you do not do the work a flow is for" in instructions
     assert "Never carry such a task out in the chat" in instructions
     assert "In edit mode, build it" in instructions
-    assert "When edit mode is off, describe the steps" in instructions
+    assert 'For a requested build in "Fråga", describe the steps' in instructions
 
 
 def test_the_instructions_build_the_whole_flow_in_the_turn_that_asks() -> None:
@@ -114,10 +130,12 @@ def test_the_instructions_offer_only_what_a_flow_can_do() -> None:
     assert "whatever words they use, say in one sentence" in instructions
     assert "Never offer it as a choice" in instructions
     assert "Put a choice in the flow's own words" in instructions
-    assert "A choice is a complete answer, sent when it is clicked" in instructions
+    assert "A choice is a complete answer on its own" in instructions
     assert (
-        "read here in Eneo, or received by a system at an HTTPS address" in instructions
+        "read the result, review it before it continues, or use another system"
+        in instructions
     )
+    assert "Do not promise access, assignment or notification" in instructions
     assert "A delivery step cannot be saved without its address" in instructions
     assert "ask for the address in plain words" in instructions
     assert "address left empty" not in instructions
@@ -153,12 +171,16 @@ def test_the_instructions_name_the_switch_to_redigera_in_the_uis_words() -> None
     )
     # A round where one change was saved and another refused is told as it
     # was, never as if nothing changed.
-    assert "When no change was saved, the first sentence" in instructions
+    assert (
+        "When no change was saved for a requested edit, the first sentence"
+        in instructions
+    )
     assert (
         "say which changes were saved, which were refused and why, and what is "
         "uncertain" in instructions
     )
     assert "read the flow again before you say" in instructions
+    assert "For advice, answer directly" in instructions
     # HTTP or a named receiver already answers where the result goes.
     assert "the person has named no HTTP, address or receiving system" in (instructions)
 
@@ -285,9 +307,11 @@ def test_the_instructions_settle_the_speakers_of_a_recorded_conversation() -> No
     assert "A flow that receives a finished transcript, typed or as a file" in (
         instructions
     )
-    assert "whether a run brings the recording or a finished transcript" in (
-        instructions
+    assert (
+        "written notes or minutes, a finished transcript, and a recording"
+        in instructions
     )
+    assert "Skip that question when the source is clear" in instructions
     # A space without a speaker service is not offered named speakers.
     assert "when transcription_offer lists no speaker service" in instructions
     assert "do not offer to name them as if it could" in instructions
@@ -310,7 +334,7 @@ def test_the_instructions_account_for_what_blocks_publishing() -> None:
         in instructions
     )
     assert "account for every blocker that is left" in instructions
-    assert "Fix in the same turn what a setting fixes" in instructions
+    assert "Within scope, fix in the same turn what a setting fixes" in instructions
     assert "What only the person can do, say in one plain sentence each" in (
         instructions
     )
@@ -352,6 +376,9 @@ def test_the_instructions_take_a_contract_from_an_example() -> None:
         instructions
     )
     assert "the example itself is not saved" in instructions
+    assert "For an exact shape use output_contract instead" in instructions
+    assert "upload.max_files" in instructions
+    assert "an array of records even for a single file" in instructions
     assert "ask for one when the wanted result is structured" in instructions
 
 
@@ -391,7 +418,10 @@ def test_the_instructions_describe_the_result_after_the_build_in_the_same_answer
     # A question that shapes the flow is still asked before the build, and
     # outside edit mode the steps are still described.
     assert "ask it before you build, not between two steps" in instructions
-    assert "When edit mode is off, describe the steps you would build" in instructions
+    assert (
+        'For a requested build in "Fråga", describe the steps you would build'
+        in instructions
+    )
 
 
 def test_the_instructions_carry_a_change_to_the_steps_that_read_it() -> None:
@@ -582,13 +612,48 @@ async def test_a_change_to_a_published_flow_is_refused_before_anything_happens(
     chat = SimpleNamespace(editing=True, space_id=uuid4(), flow_id=uuid4())
 
     with pytest.raises(BadRequestException) as refused:
-        await flow_authoring_chat.require_authoring_edit(MagicMock(), chat, draft=True)
+        await flow_authoring_chat.require_authoring_edit(MagicMock(), chat)
     assert refused.value.code == "flow_published"
     assert '"Avpublicera" button' in str(refused.value)
     assert "Avpublicera för att ändra" not in str(refused.value)
 
-    # Publishing itself is not a draft change and passes the same flow.
-    await flow_authoring_chat.require_authoring_edit(MagicMock(), chat)
+
+@pytest.mark.parametrize(
+    ("saved", "published", "can_edit", "offered"),
+    [
+        (True, None, True, True),
+        (True, 1, True, False),
+        (False, 2, False, False),
+        (True, None, False, False),
+        (False, None, True, False),
+    ],
+)
+async def test_offered_edit_tools_follow_the_editor_without_changing_the_preference(
+    monkeypatch, saved, published, can_edit, offered
+) -> None:
+    chat = SimpleNamespace(editing=saved, flow_id=uuid4())
+    access = SimpleNamespace(
+        flow=SimpleNamespace(published_version=published),
+        actor=object(),
+        scope_filter=object(),
+    )
+    monkeypatch.setattr(
+        flow_authoring_chat,
+        "load_authoring_chat_with_access",
+        AsyncMock(return_value=(chat, access)),
+    )
+    monkeypatch.setattr(
+        flow_authoring_chat,
+        "flow_permissions",
+        lambda *args, **kwargs: SimpleNamespace(can_edit=can_edit),
+    )
+
+    assert await flow_authoring_chat.authoring_chat_binding(
+        MagicMock(), session_id=uuid4(), assistant_id=uuid4()
+    ) == AuthoringChatBinding(
+        flow_id=chat.flow_id, editing=offered, published_version=published
+    )
+    assert chat.editing is saved
 
 
 # --- Edit mode after a pause -------------------------------------------------

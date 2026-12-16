@@ -176,6 +176,186 @@
           }
         },
         {
+          "id": "flow-chat-structured-results",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Specify how your flow should return a list",
+            "sv": "Ange hur flödet ska lämna en lista"
+          },
+          "body": {
+            "en": "In the new web app, you can ask the flow assistant for a single list of decisions from several documents. Tell it how many files to accept and which fields each decision needs.",
+            "sv": "I den nya webbappen kan du be flödesassistenten samla beslut från flera dokument i en lista. Ange hur många filer du vill kunna lägga till och vilka uppgifter varje beslut ska innehålla."
+          }
+        },
+        {
+          "id": "flow-chat-diagrams",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "new",
+          "area": "spaces",
+          "title": {
+            "en": "Follow a flow from input to result",
+            "sv": "Följ ett flöde från underlag till resultat"
+          },
+          "body": {
+            "en": "In the new web app, ask for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps to follow the data, export an image or JSON description, or print an explanation. If Try again fails, copy any unsaved text before choosing Reload page.",
+            "sv": "I den nya webbappen kan du be om en skiss eller stänga av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen för att följa informationen, hämta en bild eller en beskrivning i JSON eller skriva ut en förklaring. Om Försök igen inte hjälper, kopiera osparad text innan du väljer Ladda om sidan."
+          }
+        },
+        {
+          "id": "chat-token-estimate-files",
+          "type": "improved",
+          "area": "chat",
+          "title": {
+            "en": "See what the token estimate includes",
+            "sv": "Se vad tokenmätaren räknar med"
+          },
+          "body": {
+            "en": "In the new web app, the meter shows how many files have contents missing from the estimate. Open it to see token usage for the conversation. If you can edit flows, you can pin the meter for all chats in the flow assistant’s settings.",
+            "sv": "I den nya webbappen visar mätaren hur många filers innehåll som saknas i uppskattningen. Öppna den för att se chattens tokenåtgång. Om du får redigera flöden kan du fästa mätaren i alla chattar via flödesassistentens inställningar."
+          }
+        },
+        {
+          "id": "flow-chat-saved-changes",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "See which steps the flow assistant changed",
+            "sv": "Se vilka steg flödesassistenten ändrade"
+          },
+          "body": {
+            "en": "In the new web app, you can compare upload requirements and file limits in chat. You can also see when a change updates another step’s instructions. If the preview cannot show the difference, open the step to check its settings.",
+            "sv": "I den nya webbappen kan du jämföra filkrav och filgränser i chatten. Du ser också när en ändring påverkar instruktionen i ett annat steg. Om skillnaden inte syns i chatten kan du öppna steget och kontrollera inställningarna."
+          }
+        },
+        {
+          "id": "flow-chat-step-models",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Compare models for a flow step",
+            "sv": "Jämför modeller för ett steg i flödet"
+          },
+          "body": {
+            "en": "Ask the flow assistant which models in your space meet the step’s security classification. You can also check whether a model lacks a required token limit and which saved settings it would skip.",
+            "sv": "Fråga flödesassistenten vilka modeller i din yta som klarar stegets säkerhetsklassning. Du kan också fråga om en modell saknar en tokengräns som krävs för körning och vilka sparade inställningar den skulle hoppa över."
+          }
+        },
+        {
+          "id": "flow-chat-confirmed-mode",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Check the flow assistant’s mode before sending",
+            "sv": "Se vilket läge flödesassistenten använder"
+          },
+          "body": {
+            "en": "In the new web app, sending pauses until the flow assistant confirms Ask or Edit. If checking again opens another conversation, you can choose whether to bring your unsent message and attachments. Copy any answers on follow-up cards before checking again.",
+            "sv": "I den nya webbappen kan du skicka först när flödesassistenten bekräftat läget Fråga eller Redigera. Om en ny kontroll öppnar en annan konversation får du välja om du vill ta med ditt oskickade meddelande och bilagor. Kopiera eventuella svar på följdfrågor före kontrollen."
+          }
+        },
+        {
+          "id": "flow-chat-phone-workspace",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Use the flow assistant on your phone",
+            "sv": "Använd flödesassistenten på mobilen"
+          },
+          "body": {
+            "en": "In the new web app, open a flow you can edit and select Open workspace, then Chat. You can still start a published flow directly from the first screen.",
+            "sv": "Öppna ett flöde som du får redigera i den nya webbappen. Välj Öppna arbetsytan och sedan Chatten. Du kan fortfarande köra ett publicerat flöde direkt från första vyn."
+          }
+        },
+        {
+          "id": "flow-chat-tablet-answer",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Keep typing when you split the screen on a tablet",
+            "sv": "Fortsätt skriva i delad vy på surfplattan"
+          },
+          "body": {
+            "en": "In the new web app, your unsent answer to the flow assistant stays in place when you narrow the window. You can switch to the flow’s steps and return to the chat without losing your text.",
+            "sv": "I den nya webbappen finns ditt oskickade svar till flödesassistenten kvar när du gör fönstret smalare. Du kan också växla till flödets steg och tillbaka till chatten utan att förlora texten."
+          }
+        },
+        {
+          "id": "flow-duplicate-read-preview",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Review duplicate references before fixing a flow",
+            "sv": "Granska dubbla hänvisningar innan du ändrar flödet"
+          },
+          "body": {
+            "en": "In the new web app, choose “Insert a question about improvements” to add it below your text in the flow chat. Review duplicate references before saving. If you can view run traces, you can see how many runs support a finding and the latest version included, when known. Token estimates use only runs with measurements. Choose Fix now to save a single change to the flow draft.",
+            "sv": "Välj ”Infoga fråga om förbättringar” i den nya webbappen så hamnar frågan under din text i flödeschatten. Granska dubbla hänvisningar innan du sparar. Om du får se körningsspår ser du hur många körningar som ligger bakom förslaget och, när det är känt, den senaste versionen i urvalet. Tokenåtgången uppskattas bara utifrån körningar med mätvärden. Välj Åtgärda direkt för att spara ett enskilt förslag i flödets utkast."
+          }
+        },
+        {
+          "id": "chat-cancel-before-send",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "Take back a message before it sends",
+            "sv": "Ta tillbaka ett meddelande innan det skickas"
+          },
+          "body": {
+            "en": "In the new web app, choose Stop and edit while a file uploads or a model setting is saved. A message returns to the message box. A follow-up answer returns to its question.",
+            "sv": "Välj Stoppa och ändra i den nya webbappen medan en fil laddas upp eller en modellinställning sparas. Meddelandet kommer tillbaka till skrivrutan. Ett svar på en följdfråga finns kvar vid frågan."
+          }
+        },
+        {
+          "id": "chat-fresh-attachment",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "Send the file you just selected",
+            "sv": "Skicka den fil du just har valt"
+          },
+          "body": {
+            "en": "When you select a file again in the new web app, the chat uploads it again. If you remove an attachment that returned to the message box after an error, you can edit and send the remaining draft. Try again disappears for that question.",
+            "sv": "När du väljer en fil på nytt i den nya webbappen laddar chatten upp den igen. Om du tar bort en bilaga som kom tillbaka till skrivrutan efter ett fel försvinner Försök igen för den frågan. Du kan ändra och skicka resten av utkastet."
+          }
+        },
+        {
+          "id": "chat-review-answer",
+          "type": "improved",
+          "area": "chat",
+          "title": {
+            "en": "Review your choice before sending it",
+            "sv": "Ändra ditt val innan du svarar"
+          },
+          "body": {
+            "en": "In the new web app, you can change your choices and add a comment before you select Answer. Multiple choices appear on separate lines. In the flow chat, the mode next to Answer tells you whether your reply can change the draft.",
+            "sv": "I den nya webbappen kan du ändra dina val och lägga till en kommentar innan du väljer Svara. Flera val visas på varsin rad. I flödeschatten ser du intill Svara om svaret kan ändra utkastet."
+          }
+        },
+        {
           "id": "conversation-names-follow-retention",
           "type": "improved",
           "area": "chat",

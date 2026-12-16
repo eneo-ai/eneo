@@ -20,13 +20,16 @@ from referencing.jsonschema import DRAFT202012, Schema
 from eneo.flows.domain.schema_engine import (
     CONTRACT_FAILURES,
     LOCAL_SCHEMA_REGISTRY,
+    ROOT_COMBINATORS,
     ContractFinding,
     ContractNotEvaluable,
     SchemaValidator,
     build_schema_validator,
     check_metaschema,
     dialect_of,
+    enumerated_objects,
     evaluate_contract,
+    object_literals,
 )
 from eneo.flows.domain.strict_schema_limits import (
     COMMON_STRICT_SCHEMA_LIMITS,
@@ -890,20 +893,172 @@ def schema_expects_structured(schema: dict[str, Any]) -> bool:
     return isinstance(schema.get("properties"), dict) or "items" in schema
 
 
+def _declared_root_types(schema: Mapping[str, object]) -> set[str]:
+    value = schema.get("type")
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, list):
+        return {item for item in cast(list[object], value) if isinstance(item, str)}
+    return set()
+
+
 def schema_yields_top_level_object(schema: dict[str, Any]) -> bool:
-    raw_type = schema.get("type")
-    if isinstance(raw_type, str):
-        return raw_type == "object"
-    if isinstance(raw_type, list):
-        declared = {
-            item for item in cast(list[object], raw_type) if isinstance(item, str)
-        }
-        return "object" in declared and "array" not in declared
-    if isinstance(schema.get("properties"), dict):
-        return True
-    if "items" in schema:
+    if "type" not in schema:
+        return isinstance(schema.get("properties"), dict)
+    declared = _declared_root_types(schema)
+    return "object" in declared and "array" not in declared
+
+
+def _have_distinct_required_tags(branches: list[Mapping[str, object]]) -> bool:
+    """One required property must distinguish every object branch of a oneOf."""
+    tags: dict[str, set[tuple[bool, object]]] = {}
+    for branch in branches:
+        required = branch.get("required")
+        properties = branch.get("properties")
+        if (
+            branch.get("$schema", _SCHEMA_DIALECT) != _SCHEMA_DIALECT
+            or not isinstance(required, list)
+            or not isinstance(properties, dict)
+        ):
+            return False
+        for name in cast(list[object], required):
+            if not isinstance(name, str):
+                return False
+            field = cast(dict[str, object], properties).get(name)
+            if not isinstance(field, dict) or "const" not in field:
+                continue
+            spec = cast(dict[str, object], field)
+            value = spec["const"]
+            if spec.get("$schema", _SCHEMA_DIALECT) != _SCHEMA_DIALECT:
+                continue
+            if value is not None and not _is_scalar(value):
+                continue
+            if "type" in spec and not any(
+                jsonschema.Draft202012Validator.TYPE_CHECKER.is_type(value, kind)
+                for kind in _declared_root_types(spec)
+                if kind in (*PRIMITIVE_FIELD_TYPES, "null")
+            ):
+                continue
+            # JSON Schema equates 1 and 1.0, but distinguishes true from both.
+            tags.setdefault(name, set()).add((isinstance(value, bool), value))
+    return any(len(values) == len(branches) for values in tags.values())
+
+
+def _root_schemas(schema: Mapping[str, object]) -> Iterator[Mapping[str, object]]:
+    """Schemas applied to the whole result, excluding properties and items."""
+    yield schema
+    for keyword in ROOT_COMBINATORS:
+        branches = schema.get(keyword)
+        if isinstance(branches, list):
+            for branch in cast(list[object], branches):
+                if isinstance(branch, dict):
+                    yield from _root_schemas(cast(dict[str, object], branch))
+
+
+def declared_object_alternative(schema: dict[str, object]) -> bool | None:
+    """Return None only when an object literal needs a separate contract check."""
+    declared = _declared_root_types(schema)
+    if declared and "object" not in declared:
+        return False
+    if "enum" in schema or "const" in schema:
+        return None if next(object_literals(schema), None) is not None else False
+
+    # A branch alone cannot establish compatibility across an intersection.
+    # Let the isolated check test concrete candidates against the whole contract.
+    constraints = {"$dynamicRef", "not", "if", "allOf"}
+    choices = {"$ref", "oneOf", "anyOf"}.intersection(schema)
+    try:
+        if not constraints.intersection(schema) and len(choices) <= 1:
+            if not choices:
+                return "object" in declared
+            choice = choices.pop()
+            alternatives = [schema] if choice == "$ref" else schema[choice]
+            if isinstance(alternatives, list):
+                branches = cast(list[object], alternatives)
+                # An unconditional anyOf leaves the declared type in force.
+                # Other root constraints still need proof, as does exclusivity.
+                if (
+                    choice == "anyOf"
+                    and "object" in declared
+                    and not schema.keys() - _REFERENCE_KEYS - {"anyOf"}
+                    and any(item is True or item == {} for item in branches)
+                ):
+                    return True
+                if _explicit_object_branch(schema, branches, constraints):
+                    return True
+
+        for branch in _root_schemas(schema):
+            if next(object_literals(branch), None) is not None:
+                return None
+            if {"$ref", "$dynamicRef"}.intersection(branch):
+                # A reference may reach a definition. Only use a child if
+                # there is an object candidate somewhere in this contract.
+                return (
+                    None
+                    if next(enumerated_objects(schema), None) is not None
+                    else False
+                )
+    except CONTRACT_FAILURES:
         return False
     return False
+
+
+_REFERENCE_KEYS = {
+    "$ref",
+    "$schema",
+    "$defs",
+    "definitions",
+    "title",
+    "description",
+    "$comment",
+    "type",
+}
+
+
+def _explicit_object_branch(
+    schema: dict[str, object], alternatives: list[object], constraints: set[str]
+) -> bool:
+    resolver = None
+    objects: list[Mapping[str, object]] = []
+    for item in alternatives:
+        if item is False:
+            continue
+        if not isinstance(item, dict):
+            return False
+        branch = cast(dict[str, object], item)
+        if "$ref" in branch:
+            # Follow one local hop, without dropping constraints beside the
+            # reference or on the enclosing union. A second hop may be cyclic.
+            reference = branch["$ref"]
+            if (
+                not isinstance(reference, str)
+                or not reference.startswith("#")
+                or schema.keys() - _REFERENCE_KEYS - {"anyOf", "oneOf"}
+                or branch.keys() - _REFERENCE_KEYS
+                or ("type" in branch and "object" not in _declared_root_types(branch))
+            ):
+                return False
+            if resolver is None:
+                resolver = _crawled_resolver(
+                    Resource.from_contents(schema, default_specification=DRAFT202012)
+                )
+            target = resolver.lookup(reference).contents
+            if not isinstance(target, dict) or "$ref" in target:
+                return False
+            branch = target
+        types = _declared_root_types(branch)
+        if not types:
+            return False
+        if "object" not in types:
+            continue
+        if (constraints | {"anyOf", "oneOf", "enum", "const"}).intersection(branch):
+            return False
+        objects.append(branch)
+    if "anyOf" in schema or len(objects) < 2:
+        return bool(objects)
+    if schema.get("$schema", _SCHEMA_DIALECT) != _SCHEMA_DIALECT:
+        return False
+    return _have_distinct_required_tags(objects)
 
 
 def compile_validators(

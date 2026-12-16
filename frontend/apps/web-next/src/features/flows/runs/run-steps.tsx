@@ -12,7 +12,7 @@ import { StatusLabel } from "@/components/composites/status-label";
 import { LongMaterialCoverage } from "../long-material-coverage";
 import { CitationSummary } from "./run-citations";
 import { CopyButton } from "./run-copy";
-import { formatCount, formatSeconds, stepInputFiles } from "./run-format";
+import { formatSeconds, formatStepTokens, stepInputFiles } from "./run-format";
 import { JsonBlock, JsonValue } from "./run-json";
 import { runErrorText, stepWarningText, type Translator } from "./run-messages";
 import { isJsonObject } from "../editor/step-types";
@@ -21,7 +21,6 @@ import {
   outputStructured,
   outputText,
   stepNeverRan,
-  tokenTotal,
   type RunStepView
 } from "./run-progress";
 import { RunFiles, RunInputFiles } from "./run-files";
@@ -392,17 +391,16 @@ function StepCard({
   const view = notRun ? NOT_RUN_STEP_VIEW : stepStatusView(step.status);
   const result = step.result;
   const duration = result ? stepDurationMs(result) : null;
-  const tokens = result ? tokenTotal(result.num_tokens_input, result.num_tokens_output) : null;
-  // A model step that ran and ended without counts: its usage was not recorded, not zero. A step
-  // with no prompt (an HTTP call, a file) uses no tokens to record.
-  const usageNotRecorded =
+  // A failed attempt can contribute to the run total even when its
+  // result has no counts. Don't claim that the entire usage is missing.
+  const endedModelStep =
     !notRun &&
-    tokens === null &&
     (result?.status === "completed" || result?.status === "failed") &&
-    Boolean(result.started_at) &&
-    Boolean(result.effective_prompt);
-  // A step that used no tokens (a transcription, a document) has nothing to count.
-  const shownTokens = tokens !== null && tokens > 0 ? tokens : null;
+    result.started_at &&
+    result.effective_prompt;
+  const shownTokens = result
+    ? formatStepTokens(result, locale, t, endedModelStep ? t("flow_run_step_tokens_missing") : null)
+    : null;
   const title = stepTitle(step, t);
   const warnings = (result?.diagnostics ?? []).filter((item) => item.severity !== "info");
   // A transcribing step's text is its transcript: shown as its result. Any
@@ -434,21 +432,13 @@ function StepCard({
             : t("flow_run_progress_running_body")}
         </p>
       ) : null}
-      {duration !== null || shownTokens !== null || usageNotRecorded ? (
+      {duration !== null || shownTokens !== null ? (
         <p className="text-ax-text-secondary text-sm">
           {[
             duration !== null
               ? t("flow_runs_step_took", { time: formatSeconds(duration / 1000, t) })
               : null,
-            shownTokens !== null && result
-              ? t("flow_run_journey_step_tokens", {
-                  total: formatCount(shownTokens, locale),
-                  input: formatCount(result.num_tokens_input ?? 0, locale),
-                  output: formatCount(result.num_tokens_output ?? 0, locale)
-                })
-              : usageNotRecorded
-                ? t("flow_run_token_usage_not_recorded")
-                : null
+            shownTokens
           ]
             .filter(Boolean)
             .join(" · ")}

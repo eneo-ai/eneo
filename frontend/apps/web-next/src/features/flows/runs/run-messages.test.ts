@@ -6,6 +6,20 @@ import { runErrorText } from "./run-messages";
 const t = testTranslator();
 
 describe("runErrorText", () => {
+  it("only attributes a format error to a side the run identified", () => {
+    const code = "typed_io_contract_violation";
+    const text = (side: "input" | "output") =>
+      runErrorText(
+        { code, details: { contract_violation: { side, schema_rule: "type", json_pointer: "" } } },
+        t
+      );
+    expect(text("input")).toBe(messages.flow_run_contract_input);
+    expect(text("output")).toBe(messages.flow_run_contract_output);
+    expect(runErrorText({ code, details: null }, t)).toBe(
+      messages.flow_error_typed_io_contract_violation
+    );
+  });
+
   it("names the service and its status when an HTTP step was answered with an error", () => {
     const http = (status: number) =>
       runErrorText(

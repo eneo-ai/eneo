@@ -1542,7 +1542,7 @@ describe("FlowRunPage", () => {
     queryClient.setQueryData(flowKeys.flow(flow.id), flow);
     queryClient.setQueryData(["spaces", "space-1"], makeSpace({}));
     const { rerender } = renderInApp(
-      <FlowRunCard flowId="flow-1" flowName="A" runId="run-1" spaceRouteId="space-1" />,
+      <FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" />,
       { queryClient, appContext: testAppContext({ permissions: ["flows_view", "flows_run"] }) }
     );
     await screen.findByText(messages.flow_runs_status_running);

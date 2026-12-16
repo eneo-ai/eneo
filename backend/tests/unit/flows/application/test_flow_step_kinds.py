@@ -769,6 +769,15 @@ async def test_long_material_is_saved_beside_the_upload_it_is_given_with(
     assert later.input_config == digest
 
 
+@pytest.mark.parametrize("value", [True, 0, -1, 1.5, "2"])
+def test_upload_takes_only_positive_integer_limits(value: object) -> None:
+    with pytest.raises(ValidationError) as failure:
+        StepKindValues.model_validate(
+            {"upload": {"input_format": "document", "max_files": value}}
+        )
+    assert failure.value.errors()[0]["loc"] == ("upload", "max_files")
+
+
 def test_long_material_takes_only_the_modes_a_saved_step_takes() -> None:
     with pytest.raises(ValidationError):
         StepKindValues.model_validate({"long_material": {"mode": "summary"}})
@@ -824,7 +833,21 @@ def test_a_step_put_first_hands_over_from_its_final_shape() -> None:
             {"url": _URL, "review": {"mode": "edit"}},
             "not use review",
         ),
-        (FlowStepKind.STRUCTURED, {"instruction": "Ta fram."}, "needs example"),
+        (FlowStepKind.STRUCTURED, {"instruction": "Ta fram."}, "exactly one"),
+        (
+            FlowStepKind.STRUCTURED,
+            {
+                "instruction": "Läs.",
+                "example": _FACTS,
+                "output_contract": {"type": "array"},
+            },
+            "exactly one",
+        ),
+        (
+            FlowStepKind.AI,
+            {"instruction": "Läs.", "output_contract": {"type": "array"}},
+            "not use output_contract",
+        ),
         (FlowStepKind.SEND_HTTP, {}, "needs url"),
     ],
 )

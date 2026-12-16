@@ -1,7 +1,7 @@
-import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, Clock, LoaderCircle } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { cn } from "@/lib/utils";
-import { currentStep, type Activity } from "./activity";
+import { awaitsApproval, currentStep, type Activity } from "./activity";
 import { ACTIVITY_PANEL_ID } from "./activity-panel";
 import { stepTitle } from "./activity-steps";
 import type { TurnDurations } from "./activity-timings";
@@ -26,9 +26,12 @@ export function ActivityPill({
   const t = useTranslations();
   const locale = useLocale();
   const live = currentStep(activity);
+  const needsApproval = live && awaitsApproval(live);
   const stepCount = activity.steps.length;
   const label = live
-    ? t("chat_activity_running_step", { step: stepTitle(live, t) })
+    ? needsApproval
+      ? t("chat_tool_awaiting_approval")
+      : t("chat_activity_running_step", { step: stepTitle(live, t) })
     : [
         stepCount > 0 ? t("chat_activity_steps", { count: stepCount }) : null,
         durations?.totalMs != null ? formatSeconds(durations.totalMs, locale) : null,
@@ -39,7 +42,13 @@ export function ActivityPill({
       ]
         .filter(Boolean)
         .join(" · ");
-  const Icon = live ? LoaderCircle : activity.errorCount > 0 ? CircleAlert : CircleCheck;
+  const Icon = live
+    ? needsApproval || live.status === "waiting"
+      ? Clock
+      : LoaderCircle
+    : activity.errorCount > 0
+      ? CircleAlert
+      : CircleCheck;
 
   return (
     <button
@@ -58,12 +67,16 @@ export function ActivityPill({
         aria-hidden="true"
         className={cn(
           "size-[15px] shrink-0",
-          live && "animate-spin",
+          Icon === LoaderCircle && "motion-safe:animate-spin",
           !live && !expanded && (activity.errorCount > 0 ? "text-ax-warning" : "text-ax-success")
         )}
       />
-      <span className="sr-only">{t("chat_activity_label")}: </span>
-      <span className="truncate">{label}</span>
+      <span className="truncate">
+        <span className={live || !stepCount ? "sr-only" : undefined}>
+          {t("chat_activity_label")}:{" "}
+        </span>
+        {label}
+      </span>
       <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
     </button>
   );

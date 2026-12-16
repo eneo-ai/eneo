@@ -14,12 +14,13 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import Enum
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from pydantic import ValidationError
 
 from eneo.flows.application.flow_suggestion_service import suggestion_flow
+from eneo.flows.domain.canonical_json_hash import json_values_differ
 from eneo.flows.domain.flow import Flow
 from eneo.flows.domain.flow_suggestion_model import (
     DraftReads,
@@ -42,6 +43,10 @@ from eneo.flows.http_transport.authored_config import (
 from eneo.flows.infrastructure.flow_repo import StoredAssistantPrompt
 from eneo.flows.step_lineage import StepRead
 from eneo.main.exceptions import BadRequestException
+
+if TYPE_CHECKING:
+    from eneo.ai_models.completion_models.completion_model import ModelKwargs
+    from eneo.completion_models.domain import CompletionModel
 
 
 def read_reference(read: StepRead) -> str:
@@ -98,6 +103,36 @@ def step_reads_summary(
             item["unreadable"] = True
         summary[step.step_order] = item
     return summary
+
+
+def step_model_choice(model: CompletionModel, saved: ModelKwargs) -> dict[str, Any]:
+    """Settings, filtered values and any missing limits that prevent a run."""
+    supported = model.get_supported_model_kwargs()
+    settings = {
+        name: capability.model_dump(
+            include={"control", "minimum", "maximum", "step", "options"},
+            exclude_none=True,
+        )
+        for name, capability in supported
+        if capability.supported
+    }
+    sendable = saved.filter_unsupported(supported)
+    omitted = [
+        name
+        for name, value in saved
+        if value is not None and getattr(sendable, name) is None
+    ]
+    choice = {
+        "id": model.id,
+        "name": (model.nickname or "").strip() or model.name,
+        "settings": settings,
+        "omitted_saved_settings": omitted,
+    }
+    # Classification alone does not ensure the model can run. Declared limits
+    # are not a promise that a particular input will fit.
+    if missing := model.capacity.missing_dimensions():
+        choice["cannot_run_without"] = list(missing)
+    return choice
 
 
 def transcription_offer(space: Any) -> dict[str, Any]:
@@ -291,6 +326,8 @@ def run_summary(
     steps: Sequence[Any],
     labels: Mapping[int, str],
     checkpoints: Sequence[Any],
+    *,
+    draft_orders: Mapping[UUID, int],
 ) -> dict[str, Any]:
     """The compact view of one run the chat reasons from: the run's status,
     timing, tokens, error and result in short, and each step in one line
@@ -301,7 +338,8 @@ def run_summary(
     lets the result be edited: that is the one place a run's content can
     still be corrected. ``detail`` is the run's audited detail, ``steps`` its
     step results, ``labels`` the step names of the run's version by order and
-    ``checkpoints`` its review checkpoints."""
+    ``checkpoints`` its review checkpoints. Only the step id links a run to
+    this draft. Names and positions can be reused after a deletion."""
     reviews: dict[int, Any] = {}
     open_review: dict[str, Any] | None = None
     for checkpoint in checkpoints:
@@ -326,6 +364,7 @@ def run_summary(
         review = reviews.get(order)
         item: dict[str, Any] = {
             "step_order": order,
+            "draft_step_order": draft_orders.get(step.step_id),
             "name": labels.get(order) or f"Steg {order}",
             "status": _value(step.status),
             "attempts": getattr(step, "current_attempt_no", None),
@@ -418,6 +457,12 @@ def _shown(value: object, *, card: bool = False) -> object:
     return text
 
 
+def _model_id(value: object) -> object:
+    if isinstance(value, Mapping):
+        return cast(Mapping[str, object], value).get("id")
+    return None
+
+
 def _assistant_value(field: str, value: object) -> object:
     """An assistant field by what a person reads of it: a prompt by its
     text, a model by its name."""
@@ -448,7 +493,7 @@ def step_changes(
     fields: list[dict[str, Any]] = []
     for name, after in (changes or {}).items():
         before = saved.get(name)
-        if before != after:
+        if json_values_differ(before, after):
             fields.append(
                 {
                     "field": name,
@@ -457,9 +502,15 @@ def step_changes(
                 }
             )
     for name, value in (assistant_changes or {}).items():
-        before = _assistant_value(name, (assistant_before or {}).get(name))
+        original = (assistant_before or {}).get(name)
+        before = _assistant_value(name, original)
         after = _assistant_value(name, value)
-        if before != after:
+        # A display name alone can hide a switch between two deployments.
+        if name == "completion_model" and before == after:
+            old_id, new_id = _model_id(original), _model_id(value)
+            if old_id and new_id and old_id != new_id:
+                before, after = f"{before} ({old_id})", f"{after} ({new_id})"
+        if json_values_differ(before, after):
             fields.append(
                 {
                     "field": f"assistant.{name}",
@@ -467,7 +518,61 @@ def step_changes(
                     "after": _shown(after, card=card),
                 }
             )
-    return fields[:MAX_CHANGED_FIELDS]
+    return fields
+
+
+def saved_change_fields(
+    before: Flow,
+    after: Flow,
+    previous_prompts: Mapping[UUID, StoredAssistantPrompt],
+    current_prompts: Mapping[UUID, StoredAssistantPrompt],
+    step_fields: Sequence[str],
+    reported: Mapping[UUID, set[str]],
+    *,
+    order_reported: bool = False,
+) -> list[dict[str, Any]]:
+    """Name changes not in the primary receipt, including rewritten readers.
+    Only compare domain data here. Never expose raw configuration or prompts."""
+    changes: list[dict[str, Any]] = []
+    settings = [
+        key
+        for key in ("name", "description", "metadata_json")
+        if json_values_differ(getattr(before, key), getattr(after, key))
+    ]
+    if settings:
+        changes.append({"settings": settings})
+    # Renumbering many steps must not crowd a rewritten reader out of the receipt.
+    compared = list(step_fields)
+    if not order_reported:
+        compared.append("step_order")
+    compared.append("assistant_id")
+    current = {step.id: step for step in after.steps}
+    for old in before.steps:
+        if old.id is None:
+            continue
+        step = current.pop(old.id, None)
+        if step is None:
+            if not order_reported:
+                changes.append({"removed_step_order": old.step_order})
+            continue
+        fields = [
+            key
+            for key in compared
+            if json_values_differ(getattr(old, key), getattr(step, key))
+        ]
+        if previous_prompts.get(old.assistant_id) != current_prompts.get(
+            step.assistant_id
+        ):
+            fields.append("assistant.prompt")
+        shown = reported.get(old.id, set())
+        remaining = [name for name in fields if name not in shown]
+        if remaining:
+            changes.append({"step_order": step.step_order, "fields": remaining})
+    if not order_reported:
+        changes.extend(
+            {"added_step_order": step.step_order} for step in current.values()
+        )
+    return changes
 
 
 def output_fields(output_contract: Mapping[str, object] | None) -> list[str] | None:

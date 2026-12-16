@@ -12,14 +12,8 @@ import { StatusLabel } from "@/components/composites/status-label";
 import { flowDeliverables, type DeliverablePlace } from "../flow-deliverables";
 import { formFieldsOf as formFieldDrafts } from "../flow-form-fields";
 import { senderReads, stepReadersByNameOrPlace } from "../flow-steps";
-import {
-  Anchor,
-  EditorSection,
-  focusAnchor,
-  problemStatus,
-  useFocusHandoff,
-  VariablePicker
-} from "./editor-fields";
+import { Anchor, EditorSection, focusAnchor, problemStatus, VariablePicker } from "./editor-fields";
+import { useFocusHandoff } from "../use-focus-handoff";
 import type { FieldProblems } from "./field-problems";
 import {
   oneLineStart,

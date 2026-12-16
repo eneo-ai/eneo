@@ -22,6 +22,11 @@ from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
 )
+from eneo.completion_models.domain.user_questions import (
+    ASK_USER_TOOL_NAME,
+    LEGACY_ASKED_RESULT,
+    asked_question_result,
+)
 from eneo.completion_models.infrastructure.message_payload import (
     build_turn_messages,
     countable_messages,
@@ -109,6 +114,15 @@ def _replayable_tool_calls(
         call_id = replayable_tool_call_id(tc)
         if call_id is None:
             continue
+        # Older question receipts told the model to treat even a new topic as an answer.
+        result = _with_generated_image_references(tc, file_reference_urls, revisions)
+        if (
+            tc.is_internal
+            and tc.mcp_tool_name == ASK_USER_TOOL_NAME
+            and tc.result_status == "succeeded"
+            and result == LEGACY_ASKED_RESULT
+        ):
+            result = asked_question_result()
         replayable.append(
             MessageToolCall(
                 tool_call_id=call_id,
@@ -118,9 +132,7 @@ def _replayable_tool_calls(
                     "dict[str, object] | None",
                     model_file_references(tc.arguments, file_reference_urls or {}),
                 ),
-                result=_with_generated_image_references(
-                    tc, file_reference_urls, revisions
-                ),
+                result=result,
             )
         )
     return replayable

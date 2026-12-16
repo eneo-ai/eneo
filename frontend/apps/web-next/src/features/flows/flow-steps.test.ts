@@ -35,6 +35,29 @@ describe("stepReads", () => {
     ]);
   });
 
+  it("does not attribute the system date to a step named datum on a step card", () => {
+    const dated = [makeStep(1, { user_description: "datum" }), steps[1]!, steps[2]!];
+    const prompts = new Map([[dated[2]!.assistant_id, "{{datum}}"]]);
+    expect(stepReads(dated[2]!, dated, prompts)).toEqual([
+      { kind: "step", order: 2, step: dated[1] }
+    ]);
+  });
+
+  it("counts a run input once alongside all previous results, also with a prompt reference", () => {
+    const reader = makeStep(3, {
+      input_source: "all_previous_steps",
+      input_config: { runtime_input: true }
+    });
+    const expected = [
+      { kind: "step", order: 1, step: steps[0] },
+      { kind: "step", order: 2, step: steps[1] },
+      { kind: "flow_input" }
+    ];
+    expect(stepReads(reader, steps)).toEqual(expected);
+    const prompts = new Map([[reader.assistant_id, "{{flow_input.diarienummer}}"]]);
+    expect(stepReads(reader, steps, prompts)).toEqual(expected);
+  });
+
   it("reads what the bindings name instead, by alias, by name and as the previous step", () => {
     const reader = makeStep(3, {
       input_bindings: {
@@ -56,6 +79,21 @@ describe("stepReads", () => {
       input_bindings: { question: "{{step_2}} {{step_3}} {{step_1_deleted}}" }
     });
     expect(stepReads(reader, steps)).toEqual([{ kind: "step", order: 1, step: null }]);
+  });
+
+  it("keeps the first match and leaves gaps and deleted references missing in unsorted steps", () => {
+    const first = makeStep(1);
+    const third = makeStep(3, { user_description: "Granska" });
+    const duplicate = makeStep(3, { user_description: "Sammanfatta" });
+    const reader = makeStep(5, {
+      input_bindings: { question: "{{step_3}} {{step_2}} {{step_1}} {{step_4_deleted}}" }
+    });
+    expect(stepReads(reader, [third, first, duplicate, makeStep(4), reader])).toEqual([
+      { kind: "step", order: 1, step: first },
+      { kind: "step", order: 2, step: null },
+      { kind: "step", order: 3, step: third },
+      { kind: "step", order: 4, step: null }
+    ]);
   });
 
   it("reads a tool step's whole-reference arguments next to the tool", () => {

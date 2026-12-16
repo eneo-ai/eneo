@@ -3,9 +3,8 @@ import { LazyCollapsible } from "@/components/astryx/collapsible";
 import { useState } from "react";
 import { StatusLabel, type StatusTone } from "@/components/composites/status-label";
 import type { Schema } from "@/lib/api/models";
-import { formatCount, formatSeconds } from "./run-format";
+import { formatSeconds, formatStepTokens } from "./run-format";
 import { runErrorText } from "./run-messages";
-import { tokenTotal } from "./run-progress";
 import { attemptDurationMs, attemptsByStep } from "./run-trace-rules";
 import { JsonBlock } from "./run-json";
 
@@ -24,28 +23,20 @@ function AttemptRow({ attempt }: { attempt: Attempt }) {
   const [open, setOpen] = useState(false);
   const view = ATTEMPT_VIEWS[attempt.status] ?? ATTEMPT_VIEWS.started;
   const duration = attemptDurationMs(attempt);
-  const tokens = tokenTotal(attempt.num_tokens_input, attempt.num_tokens_output);
   const model = attempt.response_model?.trim() || attempt.requested_model?.trim();
   const facts = [
     duration !== null
       ? t("flow_runs_step_took", { time: formatSeconds(duration / 1000, t) })
       : null,
     model ? t("flow_run_extras_attempt_model", { model }) : null,
-    // No tokens used (a transcription, a document) is nothing to count; none recorded is said.
-    tokens !== null && tokens > 0
-      ? t("flow_run_journey_step_tokens", {
-          total: formatCount(tokens, locale),
-          input:
-            attempt.num_tokens_input == null ? "–" : formatCount(attempt.num_tokens_input, locale),
-          output:
-            attempt.num_tokens_output == null ? "–" : formatCount(attempt.num_tokens_output, locale)
-        }) +
-        (attempt.num_tokens_input == null || attempt.num_tokens_output == null
-          ? ` ${t("flow_runs_usage_incomplete")}`
-          : "")
-      : tokens === null && attempt.status !== "started"
-        ? t("flow_run_token_usage_not_recorded")
-        : null,
+    formatStepTokens(
+      attempt,
+      locale,
+      t,
+      attempt.status === "started" || (attempt.status === "completed" && !model)
+        ? null
+        : t("flow_run_token_usage_not_recorded")
+    ),
     attempt.finish_reason?.trim()
       ? t("flow_run_extras_attempt_finish_reason", { reason: attempt.finish_reason.trim() })
       : null

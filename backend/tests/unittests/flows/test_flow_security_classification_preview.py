@@ -371,6 +371,17 @@ async def test_preview_without_candidate_state_explains_the_saved_flow(world):
 
 
 @pytest.mark.asyncio
+async def test_step_choices_use_the_classification_of_the_saved_inputs(world):
+    world.flow.steps = world.candidate_steps(
+        input_source="previous_step", input_bindings=None
+    )
+    choices = await world.service.qualifying_step_models(
+        flow=world.flow, step_id=world.flow.steps[1].id
+    )
+    assert choices == [world.strong_model]
+
+
+@pytest.mark.asyncio
 async def test_preview_evaluates_candidate_steps_the_saved_flow_does_not_have(world):
     saved = await world.preview()
     candidate = await world.preview(

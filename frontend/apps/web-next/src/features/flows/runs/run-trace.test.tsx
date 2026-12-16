@@ -310,21 +310,27 @@ describe("RunTrace", () => {
     expect(screen.getByRole("list", { name: messages.flow_run_extras_calls_heading })).toBeTruthy();
   });
 
-  it("counts no tokens for an attempt that used none, apart from one whose count is missing", async () => {
-    const response = evidence();
-    response.step_attempts[0]!.num_tokens_input = 0;
-    response.step_attempts[0]!.num_tokens_output = 0;
-    response.step_attempts[1]!.num_tokens_input = null;
-    state.routes[EVIDENCE] = () => ({ body: response });
-    renderTrace();
-    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_extras_trace_show }));
-    const attempts = await screen.findByRole("list", { name: "Steg 2: Skriv svar" });
-    expect(within(attempts).queryByText(/0 token \(0 in, 0 ut\)/)).toBeNull();
-    expect(
-      within(attempts).queryByText(new RegExp(messages.flow_run_token_usage_not_recorded))
-    ).toBeNull();
-    expect(within(attempts).getByText(/200 token \(– in, 200 ut\) \(ofullständigt\)/)).toBeTruthy();
-  });
+  it.each([null, 0])(
+    "keeps a completed non-model attempt quiet (output %s), apart from measured usage",
+    async (output) => {
+      const response = evidence();
+      response.step_attempts[0]!.status = "completed";
+      response.step_attempts[0]!.num_tokens_input = 0;
+      response.step_attempts[0]!.num_tokens_output = output;
+      response.step_attempts[1]!.num_tokens_input = null;
+      state.routes[EVIDENCE] = () => ({ body: response });
+      renderTrace();
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_extras_trace_show }));
+      const attempts = await screen.findByRole("list", { name: "Steg 2: Skriv svar" });
+      expect(within(attempts).queryByText(/0 token \(0 in,/)).toBeNull();
+      expect(
+        within(attempts).queryByText(new RegExp(messages.flow_run_token_usage_not_recorded))
+      ).toBeNull();
+      expect(
+        within(attempts).getByText(/200 token \(– in, 200 ut\) \(ofullständigt\)/)
+      ).toBeTruthy();
+    }
+  );
 
   it("writes out the diagnostic export only to copy or save it", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);

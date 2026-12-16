@@ -6,6 +6,7 @@ forwarding facts are tested in ``test_flow_suggestion_forwarding``."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from uuid import UUID
 
 from eneo.flows.domain.flow_suggestion_evidence import EvidenceAttempt
@@ -59,6 +60,11 @@ def test_a_duplicate_costs_its_redundant_edge_averaged_over_the_runs() -> None:
     evidence = make_evidence(
         steps, [[_duplicate_attempt(600)], [_duplicate_attempt(800)]]
     )
+
+    # The average can span versions. The reported version is the highest
+    # one used for comparison with the draft, not a filter on the average.
+    newest, earlier = evidence.runs
+    evidence = replace(evidence, runs=(newest, replace(earlier, version=2)))
 
     (duplicate,) = of_code(
         analyze_flow(SuggestionFlow(steps=steps), evidence),
@@ -186,7 +192,7 @@ def test_the_same_text_from_two_producers_is_identical_inputs() -> None:
     # The second edge's 1000 of 2000 bytes, at 600 tokens.
     assert item.impact.tokens_per_run == 300
     assert item.fix.kind == "assisted"
-    assert "In 1 of the last 1 runs, step 3 received the same text" in item.message
+    assert "In the measured run, step 3 received the same text" in item.message
 
 
 def test_different_texts_or_a_short_text_are_not_identical_inputs() -> None:

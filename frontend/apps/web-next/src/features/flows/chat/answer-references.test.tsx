@@ -102,34 +102,41 @@ describe("references in an answer", () => {
     ).toBeTruthy();
   });
 
-  it("names a step's service and opens the step at its connection field", async () => {
-    const onConnectStep = vi.fn();
-    const delivering = makeFlow({
-      steps: [
-        makeStep(1, { user_description: "Sammanfatta" }),
-        makeStep(2, {
-          user_description: "Skicka",
-          output_mode: "http_post",
-          output_config: {
-            url: "https://hooks.example.se/in",
-            auth: { mode: "bearer_token", token: "" }
-          }
-        })
-      ]
-    });
-    const view = renderAnswer(
-      "Anslut @[Skicka](step:step-2) först.",
-      undefined,
-      onConnectStep,
-      delivering
-    );
-    fireEvent.click(view.getByRole("button", { name: /Skicka/ }));
-    const card = await screen.findByRole("dialog", { name: "Referens" });
-    expect(within(card).getByText(/Skickar till hooks.example.se/)).toBeTruthy();
-    expect(within(card).getByText("uppgifter saknas")).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Anslut tjänst" }));
-    expect(onConnectStep).toHaveBeenCalledWith("step-2", "output_config.http");
-  });
+  it.each([
+    { auth: { mode: "bearer_token", token: "" } },
+    { auth: { mode: "none" }, custom_headers: [{ name: "X-Signature", value: "", secret: true }] }
+  ])(
+    "shows missing credentials and opens the step at its connection field (%#)",
+    async (settings) => {
+      const onConnectStep = vi.fn();
+      const delivering = makeFlow({
+        steps: [
+          makeStep(1, { user_description: "Sammanfatta" }),
+          makeStep(2, {
+            user_description: "Skicka",
+            output_mode: "http_post",
+            output_config: {
+              url: "https://hooks.example.se/in",
+              ...settings
+            }
+          })
+        ]
+      });
+      const view = renderAnswer(
+        "Anslut @[Skicka](step:step-2) först.",
+        undefined,
+        onConnectStep,
+        delivering
+      );
+      fireEvent.click(view.getByRole("button", { name: /Skicka/ }));
+      const card = await screen.findByRole("dialog", { name: "Referens" });
+      expect(within(card).getByText(/Skickar till hooks.example.se/)).toBeTruthy();
+      expect(within(card).getByText("uppgifter saknas")).toBeTruthy();
+      expect(within(card).queryByText("ingen inloggning")).toBeNull();
+      fireEvent.click(within(card).getByRole("button", { name: "Anslut tjänst" }));
+      expect(onConnectStep).toHaveBeenCalledWith("step-2", "output_config.http");
+    }
+  );
 
   it("draws a reference the answer put in backticks, spaces and all", () => {
     renderAnswer("Läser `{{ step_1.output.structured.atgard }}` och `step_1`.");
@@ -187,6 +194,29 @@ function ComposerHarness({
 }
 
 describe("insertMessage", () => {
+  it.each(["", "\n"])(
+    "keeps selected draft text and pills on their own line (trailing break %j)",
+    (trailing) => {
+      const ref = createRef<ComposerHandle>();
+      const onChange = vi.fn();
+      const onSubmit = vi.fn();
+      renderInApp(<ComposerHarness inputRef={ref} onChange={onChange} onSubmit={onSubmit} />);
+      const draft = "Behåll @[Extrahera](step:step-1) i utkastet.";
+      const question = "Granska @[Bedömning](step:step-3) igen.";
+      act(() => insertMessage(ref.current!, draft + trailing, flow));
+      const field = screen.getByRole("textbox");
+      window.getSelection()!.selectAllChildren(field);
+
+      act(() => insertMessage(ref.current!, question, flow));
+
+      const value = onChange.mock.lastCall?.[0] as string;
+      expect(value.replaceAll("\u00a0", " ")).toBe(draft + "\n" + question);
+      expect(field.querySelectorAll("[data-astryx-token-value]")).toHaveLength(2);
+      expect(document.activeElement).toBe(field);
+      expect(onSubmit).not.toHaveBeenCalled();
+    }
+  );
+
   it("puts a prepared message in the composer, steps as pills, and sends nothing", async () => {
     const ref = createRef<ComposerHandle>();
     const onChange = vi.fn();

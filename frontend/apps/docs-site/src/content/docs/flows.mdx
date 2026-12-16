@@ -6,6 +6,17 @@ A Flow is a multi-step AI pipeline you build inside a space. You design it as a 
 
 Flows are built, run and administered in the new web app: open a space and choose **Flows**, and an administrator finds the organization's flow settings under **Admin → Flows**. The SvelteKit app has no flow screens; its space menu links to the new app's flows page when the deployment sets `NEW_APP_URL`.
 
+On a phone, open a published flow to run it or review earlier results.
+In the new web app, if you have edit access, select **Öppna arbetsytan** to
+see the steps and then **Chatten** to use the flow assistant. A published
+flow stays read-only until it is unpublished. Opening the workspace keeps
+your current chat mode. When editing a flow with several steps, tap the
+step number to choose another step or **Alla steg** to return to the list.
+
+You can switch tabs or turn the phone while answering. The workspace stays
+open for this visit. Leaving the flow or reloading the page can discard an
+unsent answer.
+
 <Callout type="info">
   If you want to build on Flows from your own application, read this page first
   and then continue with the{" "}
@@ -106,8 +117,11 @@ In the API and backend this maps to `created_by_user_id` and `owner_user_id`. Th
 ## Export and import a flow
 
 Choose **Export** in the flow editor to download an `.eneopkg` package. It carries
-step instructions, form fields, settings, and resource requirements. Run history,
-credentials, and knowledge-source contents are excluded. At import, choose the
+the flow name and description, step instructions, form fields, settings and
+resource requirements. Changing the package name does not remove the original
+flow name. Check the text for API keys, passwords and other sensitive information
+before sharing. Run history,
+stored credentials and knowledge-source contents are excluded. At import, choose the
 local models and knowledge sources that the new draft should use.
 
 If the flow fills a Word template, **Include Word templates** is selected by
@@ -857,13 +871,222 @@ The draft API under `/api/v1/flows/` covers:
 A person can edit a draft from an ordinary assistant chat bound to the flow.
 The chat's loopback flow tools read the definition and change it through the
 same editor update, validation, permissions, classification and audit as the
-editor. The chat requires a user principal and edit mode in the editor; it is
-not a service-key authoring surface.
+editor. You need a user account with edit access. Use **Fråga** for advice
+and **Redigera** to change a draft. A published flow opens in **Fråga** even
+if you were editing before publication. After a concurrent save, the assistant
+may need to read the flow again before continuing.
 
-**Suggestions.** The chat reads the same suggestions as the editor
+**Switch modes.** Wait for the mode button to show **Fråga** or **Redigera**
+before sending. If Eneo cannot confirm the mode, copy any unsent answer
+on a follow-up card before choosing **Kontrollera läget igen**. Check
+the mode before sending your message. Nothing is sent automatically.
+
+In the new web app, a message sent in **Fråga** cannot edit your draft
+even if another tab switches to **Redigera**. **Try again** (**Försök igen**)
+keeps that limit. When you reopen a conversation with an unanswered
+message, retrying also leaves the draft unchanged. If Eneo puts your
+question back in the message box, sending that text unchanged still uses
+**Fråga**. Once you edit the text, the selected mode applies.
+
+After a pause, switching to **Redigera** can start a new conversation.
+When Eneo confirms that switch here, your unsent message and its attachments
+stay in the message box. A reply on a question card belongs to the old
+conversation. Send that reply before switching if you want to use it.
+If a mode recheck opens a different conversation with the same assistant,
+choose **Ta med** to bring over the text and attachments from the message
+box or **Fortsätt utan** to leave them behind. Answers on follow-up cards
+stay with the old conversation and unsent answers are lost. Choosing
+**Ny konversation** starts with an empty message box.
+
+**Discuss a proposal.** In the new web app, choose **Ask** (**Fråga**)
+to keep the draft unchanged. Describe your input and what you want to get
+out of it. For example, “Sketch how we could check a grant application for
+missing documents and let a case officer review the reply.” You can also
+ask for a sketch in **Edit** (**Redigera**), where the assistant can make
+changes to your draft.
+
+Under **Tools** (**Verktyg**) → **Functions** (**Funktioner**), **Flow sketches**
+(**Flödesskisser**) is on by default. Switch it off for text replies about
+proposed flows. You can still open previous sketches. To view or export the
+actual steps in your flow, choose **Show diagram** (**Visa diagram**) next to
+**Steps** (**Steg**). This works with flow sketches on or off.
+If a sketch or diagram fails to load, choose **Retry** (**Försök igen**)
+to try again without leaving the editor. If it still fails to load, copy
+any unsaved text before choosing **Reload page** (**Ladda om sidan**).
+
+Choose **View sketch** (**Visa skissen**) to explore a proposal. Check the
+steps, their sources, where a person reviews the result and who receives it.
+In Ask mode, **Ask about a step** (**Fråga om ett steg**) inserts an editable
+follow-up question. Review it before sending. To build the proposal, request
+that change in a new message in Edit.
+
+The **Activity** (**Aktivitet**) count describes how the assistant answered.
+The numbered steps in the sketch describe the proposed flow. If the
+assistant asks a question first, an action marked **Not run** (**Kördes
+inte**) has no result. Check the next reply to see which tools ran.
+
+In this mobile example, the proposed language check reads step 1 and
+passes its result to step 4. Select either link below the picture to
+inspect that step.
+
+<img
+  src="/images/flows/proposed-step.png"
+  alt="Unsaved proposal on a phone with step 3 selected. The links list step 1 as its source and step 4 as its destination."
+  width="260"
+  loading="lazy"
+/>
+
+**Check a run before approving it.** The assistant asks for approval to
+start a published flow even when connected tools run automatically.
+Check the version and choose **Show input and details** (**Visa indata
+och detaljer**). On a phone, choose **Review** (**Granska**). A single
+run opens with its input visible. If several actions are listed, check
+each one before approving them together. Reject a request with the wrong
+version or input. If the flow changes while you decide, check whether
+the run actually started before requesting another one.
+
+**Check the configured flow.** In the new web app, editors can select
+**Show diagram** (**Visa diagram**) beside the steps. Numbers show
+execution order. Arrows show what each step reads. Choose **Follow a step**
+(**Följ ett steg**) or select a box to trace its sources and see which
+steps use its result. The diagram describes the revision shown in the
+editor. It does not show what happened in a run. Use the step list for
+details or if a diagram is unavailable.
+
+Here the Word and PDF steps both read the decision from step 2.
+Step 4 runs after step 3, but it does not read the Word document.
+
+![Configured flow in which step 2 supplies both the Word and PDF steps for delivery.](/images/flows/configured-flow.png)
+
+Select a step to see its connections and known input and output formats.
+Choose **Detailed** (**Detaljerad**) to see these on all steps. A sketch
+shows proposed connections without confirmed formats. In a configured
+flow, check the selected step for processing, review and connected resources.
+HTTP and MCP labels show which connections are configured. The counts
+refer to resources linked to the step’s assistant. To check what a run
+actually used, look at its recorded evidence where available.
+
+On a phone the diagram reads from top to bottom in
+portrait and from left to right in landscape. You can change direction,
+pan, zoom and fit the view to the diagram.
+
+Select a step and choose **Animate** (**Animera**) to follow its incoming
+and outgoing arrows. A long diagram opens at the first step. For a full
+diagram, choose **Simple** (**Enkel**) if available, then **Fit diagram to view**
+(**Visa hela diagrammet**) to clear the selection. Choose **Animate** to follow all the arrows.
+**Stop** (**Stoppa**) ends the animation. These controls are
+hidden when reduced motion is enabled. Playing the animation never
+runs the flow.
+
+For a densely connected flow, the picture shows up to two incoming
+and two outgoing connections for the selected step. The lists below the picture show
+all its connections. Select a source or a destination there to bring it
+into view, even when it is outside the picture.
+
+Open **Export** (**Exportera**) to share an explanation. The files use
+step numbers and omit custom names, proposed names, instructions and
+addresses. Check that you can share the structure of the flow before
+passing the file on.
+
+- **Save SVG** (**Hämta SVG**) saves the whole diagram at any zoom.
+  **Save excerpt as SVG** (**Hämta utsnitt som SVG**) saves the pictured
+  connections in a dense flow.
+- **Print or save as PDF** (**Skriv ut eller spara som PDF**) opens a
+  new tab with the picture and a readable list of all steps, including
+  the connections outside an excerpt. Choose a PDF destination if your
+  browser offers one.
+- **Save description as JSON** (**Hämta beskrivning som JSON**) includes
+  all steps and connections. To transfer an editable flow, use a flow
+  package instead.
+
+**Answer a question.** Select the options that apply, add details in your
+own words if needed, then choose **Svara**. In the new web app, multiple
+choices appear on separate lines in your reply. Your own words follow in
+a separate paragraph. You can change your selection or use **Rensa
+val** to keep just your text. Check the mode shown next to **Svara**.
+In **Redigera**, your answer can change the draft immediately. Wait for a
+mode change to finish before sending. If you have started answering and
+switch from **Fråga** to **Redigera**, you may need to start a new conversation
+after a pause. Choose **Fortsätt svara** to stay with your unsent answer.
+
+If a settings check fails, choose **Läs in inställningarna igen**. If the
+chat was closed because you lost access, choose **Kontrollera åtkomsten
+igen** once your access has been restored. Neither action sends a message.
+
+Use Shift+Enter for a new line in your answer. Enter alone can send the
+answer, even on a touch screen if a mouse or trackpad is the main pointer.
+Choose **Svara** or press Ctrl+Enter or Command+Enter to send.
+In a narrow window, scroll past the question to reach the main message box.
+Sending your answer leaves any text and attachments in that box in place.
+You can use it to change the subject.
+
+**While a message is waiting.** If you send before a file has finished
+uploading, the message box becomes read-only. Choose **Stoppa och ändra**
+to return the message to the message box. If an answer is waiting for chat
+settings to be saved, the same button returns you to the follow-up question
+with your answer intact. Once a message has been sent, you can type the
+next one.
+
+If a retry is waiting for chat settings to be saved, the button tells
+you where to continue.
+
+- **Stop and edit** (**Stoppa och ändra**) returns a reply to its open
+  follow-up question. Other editable messages return to the message box.
+- **Cancel retry** (**Avbryt nytt försök**) takes you back to **Try again**
+  (**Försök igen**) in the conversation. Any separate draft stays in the
+  message box.
+
+If a retry in **Ask** (**Fråga**) fails after you switch to **Edit**
+(**Redigera**), choose **Try again** to resend the question in Ask with
+its attachments. A new message in Edit uses the files in the message box.
+If the retry still holds unsent files, open **Show details** (**Visa detaljer**)
+to check their names. **Discard retry** (**Ta bort försöket**) removes that
+retry and its temporary files. It keeps your separate draft. Sending a
+different message also removes those temporary files.
+
+Removing an attachment that came back to the message box withdraws
+**Try again** for that question. You can still edit and send the remaining
+draft. If only the text came back, attach any files you need before
+sending an edited question.
+
+If Eneo cannot confirm the mode or detects a change to the mode or
+publication while the message waits, it stops the send. Check the mode
+and attachments before sending again. If the flow could not be refreshed,
+choose **Läs in flödet igen** to check it without losing your message.
+When changing the chat model, wait for the setting to be saved and then
+send the message yourself.
+
+**Describe the result.** For example, ask for a single list of decisions
+from up to two documents in one upload field. Specify one item per decision
+and which fields must be present. If an owner can be unknown, ask for a
+required owner field that accepts `null`. The file limit applies to the
+upload field, independently of the number of items in the result. A lower
+limit set for runs still applies. Check the saved step before publishing.
+
+**Check a saved change.** In the new web app, expand a step in the chat
+reply to compare selected settings before and after the edit. You can
+see whether an upload became required or the file limit changed. If the
+preview cannot show the difference, choose **Show the step** (**Visa
+steget**) to check its current settings. If the step is no longer in the
+flow, you can still read the earlier reply.
+
+**Suggestions.** In the new web app, choose **Insert a question about improvements**
+(**Infoga fråga om förbättringar**) in the flow chat. Prepared questions
+start on a new line after your draft, even if you have selected text or step
+references. You can edit the question before sending it. Inserting it keeps
+your current chat mode.
+
+The chat reads the same suggestions as the editor
 (`read_flow_suggestions`) when asked to make a flow simpler or cheaper, applies
 a fix only after the person agrees (`apply_flow_suggestions`, in edit mode),
-and checks every step it writes for the patterns the suggestions look for. See
+and checks every step it writes for the patterns the suggestions look for.
+
+Ask the chat to include recent runs if you have permission to view traces.
+The suggestions tool returns aggregate figures. A finding may draw on fewer
+runs than the overall check, and some runs may lack token counts. The token
+estimate describes usage in the sampled runs. The current draft may differ.
+To see what you save, try the same inputs before and after the edit and
+compare both the recorded usage and the quality of the results. See
 [Let the suggestions point out waste](/docs/flows-best-practices#let-the-suggestions-point-out-waste).
 
 **Model.** Each person chooses the chat's model in the chat header
@@ -881,10 +1104,17 @@ otherwise. Opening the chat and every change bring its assistant in line, so a
 new default reaches existing chats the next time they are opened. The
 instructions belong to the core and cannot be configured.
 
-**Conversations.** The flow is the source of truth: the chat reads it with
-`read_flow` on every turn, and what changed lives in the flow's revisions and
-the audit log. A long conversation adds noise rather than value, and an old
-refusal could keep steering the model. So turning edit mode on after
+**Step models.** Ask which models meet a particular step's requirements.
+The assistant can check the space's models against the step's inputs and
+security classification. It can also tell you which saved settings a model
+would skip and whether an administrator still needs to set a token limit
+before the model can run. A declared limit does not guarantee that the
+input will fit. Changing a step's model leaves the chat model unchanged.
+Check the saved step and test the result before publishing.
+
+**Conversations.** The assistant can read the saved flow as needed.
+The flow's revisions and audit log record changes. An old refusal in a long
+conversation could keep steering the model. So turning edit mode on after
 `FLOW_AUTHORING_CHAT_IDLE_MINUTES` (45 by default) without a question or a
 mode change starts a new conversation with the same assistant, and "Ny
 konversation" in the chat header starts one at any time

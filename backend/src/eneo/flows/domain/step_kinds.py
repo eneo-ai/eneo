@@ -17,7 +17,7 @@ from enum import StrEnum
 from typing import Any, Final, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from eneo.flows.domain.contract_from_example import contract_from_example
 from eneo.flows.domain.flow import FlowPersistedJsonObject, FlowStep
@@ -92,6 +92,11 @@ class StepKindUpload(BaseModel):
     input_format: Literal["document", "file"] = Field(
         description="document: a text document read as text; file: any file."
     )
+    max_files: StrictInt | None = Field(
+        default=None,
+        gt=0,
+        description="Upper limit on files in this field, not a required count. Run policy can lower it.",
+    )
     required: bool = Field(
         default=True,
         description=(
@@ -129,10 +134,13 @@ class StepKindValues(BaseModel):
     example: str | dict[str, Any] | None = Field(
         default=None,
         description=(
-            "One example of the result as a JSON object (or its text); its keys "
-            "become the required fields of the step's output contract, typed "
-            "by their values."
+            "The complete result as an object, not one row of a list. "
+            "Keys become required fields typed by their example values."
         ),
+    )
+    output_contract: dict[str, Any] | None = Field(
+        default=None,
+        description="JSON Schema instead of example. Declare type object or array at the root.",
     )
     input_bindings: dict[str, Any] | None = Field(
         default=None,
@@ -149,8 +157,8 @@ class StepKindValues(BaseModel):
     upload: StepKindUpload | None = Field(
         default=None,
         description=(
-            "The run brings an upload the step reads; the save refuses it on any "
-            "step but the first."
+            "First step only. A single document field can take several files "
+            "for one combined result."
         ),
     )
     long_material: LongMaterialConfig | None = Field(
@@ -204,6 +212,22 @@ class StepKindValues(BaseModel):
         description="The tool: mcp_server_id, tool_id and arguments.",
     )
 
+    @field_validator("output_contract")
+    @classmethod
+    def _structured_result_root(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        # Only the new explicit creation path requires a declared shape.
+        # The editor still validates the whole schema before saving.
+        if value is not None:
+            root = value.get("type")
+            types = cast(list[object], root) if isinstance(root, list) else [root]
+            if not types or any(t not in ("array", "object") for t in types):
+                raise ValueError(
+                    "Declare the output_contract root type as object or array."
+                )
+        return value
+
     @field_validator("review", mode="before")
     @classmethod
     def _review_with_the_default_mode(cls, value: object) -> object:
@@ -224,6 +248,8 @@ class StepKindValues(BaseModel):
         )
 
 
+_CONTRACT_CHOICES: Final = ("example", "output_contract")
+
 # The values each kind takes, those it cannot do without first.
 STEP_KIND_VALUES: Final[Mapping[FlowStepKind, tuple[str, ...]]] = {
     FlowStepKind.AI: (
@@ -235,7 +261,7 @@ STEP_KIND_VALUES: Final[Mapping[FlowStepKind, tuple[str, ...]]] = {
     ),
     FlowStepKind.STRUCTURED: (
         "instruction",
-        "example",
+        *_CONTRACT_CHOICES,
         "input_bindings",
         "review",
         "upload",
@@ -258,7 +284,7 @@ STEP_KIND_VALUES: Final[Mapping[FlowStepKind, tuple[str, ...]]] = {
 }
 STEP_KIND_REQUIRED_VALUES: Final[Mapping[FlowStepKind, tuple[str, ...]]] = {
     FlowStepKind.AI: ("instruction",),
-    FlowStepKind.STRUCTURED: ("instruction", "example"),
+    FlowStepKind.STRUCTURED: ("instruction",),
     FlowStepKind.FETCH_HTTP: ("url",),
     FlowStepKind.TOOL: ("tool",),
     FlowStepKind.SEND_HTTP: ("url",),
@@ -269,10 +295,16 @@ STEP_KIND_REQUIRED_VALUES: Final[Mapping[FlowStepKind, tuple[str, ...]]] = {
 _HTTP_VALUE_KEYS: Final = HTTP_CONFIG_KEYS - {"url"}
 
 
-def step_kind_value_names(kind: FlowStepKind) -> tuple[list[str], list[str]]:
-    """The values ``kind`` needs, and those it may take besides."""
+def step_kind_value_names(
+    kind: FlowStepKind,
+) -> tuple[list[str], list[str], list[str]]:
+    """Required values, alternatives (exactly one), and optional values."""
     needs: list[str] = list(STEP_KIND_REQUIRED_VALUES.get(kind, ()))
-    return needs, [name for name in STEP_KIND_VALUES[kind] if name not in needs]
+    choices: list[str] = (
+        list(_CONTRACT_CHOICES) if kind is FlowStepKind.STRUCTURED else []
+    )
+    optional = [name for name in STEP_KIND_VALUES[kind] if name not in needs + choices]
+    return needs, choices, optional
 
 
 def step_kind_takes(kind: FlowStepKind) -> str:
@@ -292,19 +324,22 @@ def check_step_kind_values(kind: FlowStepKind, values: StepKindValues) -> None:
         for name in values.model_fields_set
         if name not in takes and getattr(values, name) is not None
     )
-    missing = [
-        name
-        for name in STEP_KIND_REQUIRED_VALUES.get(kind, ())
-        if getattr(values, name) in (None, "")
-    ]
+    needs, choices, _ = step_kind_value_names(kind)
+    missing = [name for name in needs if getattr(values, name) in (None, "")]
+    invalid_choice = (
+        bool(choices)
+        and sum(getattr(values, name) is not None for name in choices) != 1
+    )
     stray = sorted(set(values.http or {}) - _HTTP_VALUE_KEYS) if "http" in takes else []
-    if not unused and not missing and not stray:
+    if not unused and not missing and not invalid_choice and not stray:
         return
     message = step_kind_takes(kind)
     if unused:
         message += f" It does not use {', '.join(unused)}: leave it out."
     if missing:
         message += f" It needs {', '.join(missing)}."
+    if invalid_choice:
+        message += f" Give exactly one of {', '.join(choices)}."
     if stray:
         message += (
             f" http takes {', '.join(sorted(_HTTP_VALUE_KEYS))}, not {', '.join(stray)}"
@@ -344,7 +379,7 @@ def step_kind_configuration(
     input_config: FlowPersistedJsonObject = {}
     if (upload := given("upload")) is not None:
         configuration["input_type"] = FlowInputType(upload.input_format)
-        input_config["runtime_input"] = upload.model_dump()
+        input_config["runtime_input"] = upload.model_dump(exclude_none=True)
     if (long_material := given("long_material")) is not None:
         input_config[LONG_MATERIAL_KEY] = long_material.model_dump(mode="json")
     if input_config:
@@ -352,6 +387,8 @@ def step_kind_configuration(
     if (example := given("example")) is not None:
         text = example if isinstance(example, str) else json.dumps(example)
         configuration["output_contract"] = contract_from_example(text).contract
+    elif (contract := given("output_contract")) is not None:
+        configuration["output_contract"] = contract
     if given("format") == "pdf":
         configuration["output_type"] = FlowOutputType.PDF
     template_asset_id, template_bindings = (

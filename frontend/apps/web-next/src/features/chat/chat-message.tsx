@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { deriveActivity, modelName, type ActivitySource } from "./activity";
 import type { ActivityTab } from "./activity-panel";
 import type { ChatReferences } from "./chat-references";
-import type { AskedQuestion } from "./questions";
+import { questionAskedBy } from "./questions";
 import type { DocumentDraft } from "./side-panel/document-draft";
 import { ActivityPill } from "./activity-pill";
 import { ConsultationTrace } from "./consultation-trace";
@@ -177,20 +177,17 @@ function QuestionQuote({
 
 /**
  * A question as sent: a filled bubble on the right, its files (`children`)
- * below. `caption` is the assistant's question this message answers, in
- * small print above the answer.
+ * below.
  */
 function Question({
   text: sent,
   conversationFiles,
   references,
-  caption = null,
   children
 }: {
   text: string;
   conversationFiles: readonly PreviewFile[];
   references?: ChatReferences;
-  caption?: string | null;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -205,11 +202,12 @@ function Question({
       {(text || quote) && (
         <ChatMessageBubble className="bg-ax-muted rounded-ax-page flex max-w-[min(100%,32.5rem)] flex-col gap-2 px-[15px] py-2.5 text-[14.5px] leading-normal">
           {quote && <QuestionQuote quote={quote} conversationFiles={conversationFiles} />}
-          {caption && <span className="text-ax-text-secondary text-xs">{caption}</span>}
           {/* Pasted text arrives as Markdown; a line break typed in a paragraph stays one.
               A page's references are drawn as pills in the text as it was typed. */}
           {references ? (
-            <ChatTokenizedText tokens={references.tokens(text)}>{text}</ChatTokenizedText>
+            <ChatTokenizedText className="whitespace-pre-wrap" tokens={references.tokens(text)}>
+              {text}
+            </ChatTokenizedText>
           ) : (
             text && <MessageResponse className="[&_p]:whitespace-pre-wrap">{text}</MessageResponse>
           )}
@@ -224,13 +222,11 @@ function Question({
 function UserMessage({
   message,
   conversationFiles,
-  references,
-  answersQuestion
+  references
 }: {
   message: EneoUIMessage;
   conversationFiles: readonly PreviewFile[];
   references?: ChatReferences;
-  answersQuestion?: AskedQuestion | null;
 }) {
   const files = message.metadata?.files ?? [];
   return (
@@ -238,7 +234,6 @@ function UserMessage({
       text={messageText(message)}
       conversationFiles={conversationFiles}
       references={references}
-      caption={answersQuestion?.question ?? null}
     >
       {files.length > 0 && <MessageFiles files={files} />}
     </Question>
@@ -642,7 +637,9 @@ function AssistantMessage({
   documents,
   draft,
   references,
-  toolCards
+  previousMessage,
+  toolCards,
+  showQuestion
 }: {
   message: EneoUIMessage;
   assistant: AssistantIdentity;
@@ -659,8 +656,11 @@ function AssistantMessage({
   documents: ConversationDocument[];
   draft: DocumentDraft | null;
   references?: ChatReferences;
+  previousMessage?: EneoUIMessage;
   toolCards?: ToolCards;
+  showQuestion: boolean;
 }) {
+  const question = showQuestion ? questionAskedBy(message)?.question : null;
   // Only a document link's click reads the panel; its document lines follow it themselves.
   const panel = useSidePanelStore();
   const text = messageText(message);
@@ -721,6 +721,10 @@ function AssistantMessage({
   );
   const textParts = message.parts.filter((part) => part.type === "text");
   const hasText = text.trim().length > 0;
+  const awaitingText =
+    isStreaming &&
+    !hasText &&
+    !message.parts.some((part) => approvalForPart(part)?.status === "pending");
 
   return (
     <AxChatMessage
@@ -743,17 +747,21 @@ function AssistantMessage({
             onToggle={(trigger) => onActivityToggle?.(trigger)}
           />
         )}
-        {toolCards
-          ? messageToolCalls(message).map((call) => (
-              <Fragment key={call.toolCallId}>{toolCards(call)}</Fragment>
-            ))
-          : null}
-        {isStreaming && !hasText && !activity.hasActivity && <ThinkingStatus />}
-        {isStreaming && !hasText && <AnswerSkeleton />}
+        {awaitingText && !activity.hasActivity && <ThinkingStatus />}
+        {awaitingText && <AnswerSkeleton />}
         {message.parts.map((part, index) => {
           if (part.type === "text") {
             if (!part.text.trim()) return null;
-            const streamingThis = isStreaming && part === textParts.at(-1);
+            const last = part === textParts.at(-1);
+            const streamingThis = isStreaming && last;
+            const preview =
+              last &&
+              !isStreaming &&
+              part.state !== "streaming" &&
+              !message.parts.some((item) => item.type === "data-error")
+                ? references?.answerPreview?.(part.text, message, previousMessage)
+                : null;
+            const body = preview?.before ?? part.text;
             return (
               <CitationSourcesProvider
                 key={index}
@@ -762,17 +770,17 @@ function AssistantMessage({
                 onOpenSource={openSource}
               >
                 <DocumentLinksProvider value={documentLinks}>
-                  <MessageResponse
-                    className={ANSWER_TEXT_CLASS}
-                    remarkPlugins={remarkPlugins}
-                    components={references?.components ?? answerLinkComponents}
-                    isAnimating={streamingThis}
-                  >
-                    {resolveInrefs(
-                      streamingThis ? trimPartialInref(part.text) : part.text,
-                      sourceIds
-                    )}
-                  </MessageResponse>
+                  {body.trim() && (
+                    <MessageResponse
+                      className={ANSWER_TEXT_CLASS}
+                      remarkPlugins={remarkPlugins}
+                      components={references?.components ?? answerLinkComponents}
+                      isAnimating={streamingThis}
+                    >
+                      {resolveInrefs(streamingThis ? trimPartialInref(body) : body, sourceIds)}
+                    </MessageResponse>
+                  )}
+                  {preview?.content}
                 </DocumentLinksProvider>
               </CitationSourcesProvider>
             );
@@ -784,6 +792,16 @@ function AssistantMessage({
           }
           return null;
         })}
+        {toolCards
+          ? messageToolCalls(message).map((call) => (
+              <Fragment key={call.toolCallId}>{toolCards(call)}</Fragment>
+            ))
+          : null}
+        {question && (
+          <p className="text-ax-text m-0 text-sm font-medium">
+            {references?.plainText?.(question) ?? question}
+          </p>
+        )}
         <McpImageStrip references={mcpReferences} />
         <ConsultationTrace
           parts={message.parts}
@@ -842,8 +860,9 @@ export function ChatMessage({
   documents = NO_DOCUMENTS,
   draft = null,
   references,
+  previousMessage,
   toolCards,
-  answersQuestion = null
+  showQuestion = false
 }: {
   message: EneoUIMessage;
   assistant: AssistantIdentity;
@@ -872,10 +891,11 @@ export function ChatMessage({
   draft?: DocumentDraft | null;
   /** What the conversation can refer to: pills in questions and answers. */
   references?: ChatReferences;
-  /** A page's own card for a tool call of an answer (the flow chat's run card), drawn above the text. */
+  previousMessage?: EneoUIMessage;
+  /** A page's own card for a tool call of an answer (the flow chat's run card), drawn after the answer. */
   toolCards?: ToolCards;
-  /** The assistant's question this message answers, shown above the answer. */
-  answersQuestion?: AskedQuestion | null;
+  /** A past question belongs to its assistant turn, regardless of what came next. */
+  showQuestion?: boolean;
 }) {
   if (message.role === "user") {
     return (
@@ -883,7 +903,6 @@ export function ChatMessage({
         message={message}
         conversationFiles={conversationFiles}
         references={references}
-        answersQuestion={answersQuestion}
       />
     );
   }
@@ -904,7 +923,9 @@ export function ChatMessage({
       documents={documents}
       draft={draft}
       references={references}
+      previousMessage={previousMessage}
       toolCards={toolCards}
+      showQuestion={showQuestion}
     />
   );
 }

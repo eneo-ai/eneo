@@ -198,8 +198,7 @@ export function McpAppFrame({
   const offerMessage = useCallback((text: string): boolean => {
     const { panel } = latest.current;
     if (!panel || document.activeElement !== frameRef.current) return false;
-    panel.suggestMessage(text);
-    return true;
+    return panel.suggestMessage(text);
   }, []);
 
   // What the view says the reader has selected in it is quoted in the next

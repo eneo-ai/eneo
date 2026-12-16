@@ -113,7 +113,7 @@ function RunLink({ id, run, href }: { id: string; run: RunSummary; href: string 
   const time = useClientTimeText(startedAt, "date_time");
   const label = run.run_label?.trim();
   const linkClass =
-    "text-ax-text focus-visible:outline-ring rounded-ax-inner inline-flex min-h-6 max-w-full items-center font-medium pointer-coarse:min-h-11 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2";
+    "text-ax-text focus-visible:outline-ring rounded-ax-inner inline-flex min-h-6 max-w-full items-center font-medium pointer-coarse:min-h-11 underline-offset-2 hover:underline pointer-coarse:underline focus-visible:outline-2 focus-visible:outline-offset-2";
   if (label) {
     return (
       <span className="flex min-w-0 flex-col items-start">
@@ -218,12 +218,14 @@ export function FlowRunsList({
   flowId,
   spaceRouteId,
   publishedVersion,
+  onFiltersActive,
   headingLevel = 2
 }: {
   flowId: string;
   spaceRouteId: string;
   /** The flow's published version, for the empty list's words and the run page's rules. */
   publishedVersion: number | null;
+  onFiltersActive?: (active: boolean) => void;
   headingLevel?: 2 | 3;
 }) {
   const t = useTranslations();
@@ -256,6 +258,12 @@ export function FlowRunsList({
   const [searchInput, setSearchInput] = useState("");
   const [sort, setSort] = useState<RunsSort>(DEFAULT_SORT);
   const search = useDebouncedValue(searchInput.trim(), SEARCH_DELAY_MS);
+  const filtersActive = searchInput !== "" || status !== null || mine;
+  useEffect(() => {
+    if (!filtersActive || !onFiltersActive) return;
+    onFiltersActive(true);
+    return () => onFiltersActive(false);
+  }, [filtersActive, onFiltersActive]);
   const [clock] = useState(() => createPollClock());
   const seen = useRef(new Map<string, string>());
 
@@ -438,6 +446,11 @@ export function FlowRunsList({
       >
         {t("flow_runs_heading")}
       </Heading>
+      {publishedVersion === null && (shownCount > 0 || search || status) ? (
+        <p className="text-ax-text-secondary m-0 text-sm">
+          {t("flow_runs_empty_description_unpublished")}
+        </p>
+      ) : null}
       {showFilters ? (
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
           <TextInput
@@ -500,12 +513,7 @@ export function FlowRunsList({
               : status
                 ? t("flow_run_extras_status_empty")
                 : publishedVersion === null
-                  ? // A phone cannot publish: it says where that is done.
-                    t(
-                      phone
-                        ? "flow_runs_empty_description_unpublished_phone"
-                        : "flow_runs_empty_description_unpublished"
-                    )
+                  ? t("flow_runs_empty_description_unpublished")
                   : t("flow_runs_empty_description")
           }
         />

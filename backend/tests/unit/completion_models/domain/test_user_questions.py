@@ -124,7 +124,8 @@ def test_a_question_the_chat_cannot_show_is_refused_with_the_reason(
 def test_the_tool_results_tell_the_model_what_happened() -> None:
     asked = json.loads(asked_question_result())
     assert asked["asked"] is True
-    assert "next message" in asked["note"]
+    assert "Do not assume the next message answers it" in asked["note"]
+    assert "change the subject" in ask_user_function_definition().description
     refused = json.loads(refused_question_result("options must be a list"))
     assert refused == {"asked": False, "error": "options must be a list"}
     pending = json.loads(pending_question_result())
@@ -135,7 +136,7 @@ def test_the_tool_results_tell_the_model_what_happened() -> None:
     }
 
 
-def test_the_tool_tells_the_model_a_click_is_the_answer_and_typed_values_are_asked_in_text():
+def test_the_tool_offers_complete_answers_and_asks_for_typed_values_in_text():
     description = ask_user_function_definition().description
 
     assert "Each option is a complete answer" in description

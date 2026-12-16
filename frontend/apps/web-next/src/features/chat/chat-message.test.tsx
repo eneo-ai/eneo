@@ -236,6 +236,26 @@ describe("ChatMessage", () => {
     expect(file.textContent).toContain("184 kB");
   });
 
+  it("keeps line breaks around references in the user's message", () => {
+    const text = "Läs @steg\n\nSammanfatta.";
+    const message: EneoUIMessage = { id: "q", role: "user", parts: [{ type: "text", text }] };
+    renderMessages(
+      <ChatMessage
+        message={message}
+        assistant={assistant}
+        references={{
+          triggers: [],
+          tokens: () => [{ value: "@steg", label: "Steg 1" }],
+          remarkPlugins: [],
+          components: {}
+        }}
+      />
+    );
+    const line = screen.getByText(/Sammanfatta\./);
+    expect(line.textContent).toBe("Läs Steg 1\n\nSammanfatta.");
+    expect(line.classList.contains("whitespace-pre-wrap")).toBe(true);
+  });
+
   it("renders an answer: named by its sender, with model, activity pill, table and citation", () => {
     const onActivityToggle = vi.fn();
     renderMessages(

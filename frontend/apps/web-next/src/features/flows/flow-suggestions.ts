@@ -203,6 +203,8 @@ export type SuggestionText = {
   title: string;
   /** A few sentences: why it matters, shown behind a disclosure. */
   explanation: string;
+  /** A change the core identifies precisely, without serialising the patch. */
+  preview?: string;
 };
 
 /** One read of `duplicate_read`'s `params.reads`, as the core sites it. */
@@ -229,7 +231,7 @@ export function duplicateReads(params: Record<string, unknown>): DuplicateRead[]
 }
 
 /**
- * "som indata (föregående steg)", "i prompten ({{step_1.output.text}})", ...
+ * "som indata från föregående steg", "via {{step_1.output.text}} i instruktionen", ...
  * A value read is written as the chat writes it, so it shows as its pill.
  */
 export function readText(
@@ -248,10 +250,45 @@ export function readText(
     return t("flow_suggestion_read_source_ref", { index: Number(sourceRef[1]) + 1 });
   }
   if (read.site.startsWith(PROMPT_SITE_PREFIX)) {
-    const expression = read.site.slice(PROMPT_SITE_PREFIX.length);
-    return t("flow_suggestion_read_prompt", { token: valueReference(expression.trim()) });
+    const expression = read.site.slice(PROMPT_SITE_PREFIX.length).trim();
+    // Only show simple step references. Never echo a literal from a template.
+    return /^step_\d+\.output(?:\.[\p{L}\p{N}_-]+)*$/u.test(expression)
+      ? t("flow_suggestion_read_prompt", { token: valueReference(expression) })
+      : t("flow_suggestion_read_prompt_location");
   }
-  return t("flow_suggestion_read_other", { site: read.site });
+  return t("flow_suggestion_read_other");
+}
+
+/** Indices refer to the unfiltered server array. Never shift one past a bad record. */
+function duplicatePreview(
+  suggestion: FlowSuggestion,
+  sites: string[],
+  t: Translate
+): string | undefined {
+  const { reads, redundant_reads: removed } = suggestion.params;
+  if (
+    !isPatchable(suggestion) ||
+    !Array.isArray(reads) ||
+    reads.length !== sites.length ||
+    !Array.isArray(removed) ||
+    !removed.length ||
+    removed.length >= sites.length ||
+    !removed.every((index) => Number.isInteger(index) && index >= 0 && index < sites.length)
+  )
+    return;
+  const indices = new Set(removed);
+  if (indices.size !== removed.length) return;
+  // Multiple reads can have the same location label. Their server indices
+  // are not line numbers, so describe the count instead of guessing a line.
+  const kept = sites.filter((_, index) => !indices.has(index));
+  const dropped = sites.filter((_, index) => indices.has(index));
+  if (dropped.some((site) => kept.includes(site))) {
+    return t("flow_suggestion_duplicate_count", { count: dropped.length, total: sites.length });
+  }
+  return t("flow_suggestion_duplicate_preview", {
+    removed: joinReads(dropped, t),
+    kept: joinReads(kept, t)
+  });
 }
 
 /** "a och b", "a, b och c". */
@@ -285,7 +322,7 @@ function numberOr(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-/** "I 4 av de 5 senaste körningarna": the runs a forwarding finding held in, of those that measured it. */
+/** "I 4 av de 5 uppmätta körningarna": the runs a forwarding finding held in, of those that measured it. */
 function heldRuns(params: Record<string, unknown>): { runs: number; held: number } {
   const runs = numberOr(params.run_count, 0);
   return { runs, held: numberOr(params.held_runs, runs) };
@@ -340,16 +377,17 @@ export function suggestionText(
     case "duplicate_read": {
       const producer = ref(params.producer_step_order, params.producer_step_id);
       const contained = params.contained === true;
-      const reads = joinReads(
-        duplicateReads(params).map((read) => readText(read, t, step)),
-        t
-      );
+      const sites = duplicateReads(params).map((read) => readText(read, t, step));
+      const reads = joinReads(sites, t);
+      const preview = duplicatePreview(suggestion, sites, t);
       return contained
         ? {
+            preview,
             title: t("flow_suggestion_duplicate_read_title_contained", { producer }),
             explanation: t("flow_suggestion_duplicate_read_explanation_contained", { reads })
           }
         : {
+            preview,
             title: t("flow_suggestion_duplicate_read_title", { producer }),
             explanation: t("flow_suggestion_duplicate_read_explanation", { reads })
           };
@@ -564,31 +602,22 @@ function readableCount(value: number): number {
 }
 
 /**
- * What a measured suggestion's numbers say, as one line under its title:
- * about how many tokens per run it costs, over how many runs of which
- * version, and whether the step has changed since. A finding without a
- * token cost of its own says its run count only. Null for an impact judged
- * from the definition.
+ * A finding can span versions. Its version is the highest one represented,
+ * and its token estimate may use only the calls with available measurements.
  */
 export function measuredImpactText(impact: FlowSuggestionImpact, t: Translate): string | null {
   if (impact.basis !== "runs" || impact.run_count == null) return null;
   const count = impact.run_count;
-  const measured =
-    impact.tokens_per_run == null
+  const lines = [
+    impact.version == null
       ? t("flow_suggestion_measured_runs", { count })
-      : impact.version == null
-        ? t("flow_suggestion_measured_tokens", {
-            tokens: readableCount(impact.tokens_per_run),
-            count
-          })
-        : t("flow_suggestion_measured_tokens_version", {
-            tokens: readableCount(impact.tokens_per_run),
-            count,
-            version: impact.version
-          });
-  return impact.step_changed_since === true
-    ? `${measured} ${t("flow_suggestion_measured_step_changed")}`
-    : measured;
+      : t("flow_suggestion_measured_runs_version", { count, version: impact.version }),
+    impact.tokens_per_run == null
+      ? null
+      : t("flow_suggestion_measured_tokens", { tokens: readableCount(impact.tokens_per_run) }),
+    impact.step_changed_since === true ? t("flow_suggestion_measured_step_changed") : null
+  ];
+  return lines.filter((line) => line !== null).join(" ");
 }
 
 /**
@@ -751,6 +780,15 @@ export function dismissedByText(
   return dismissed.dismissed_by === userId
     ? t("flow_suggestion_dismissed_by_you")
     : t("flow_suggestion_dismissed_by_other");
+}
+
+/** A previous answer may stay visible while the next draft is loading. */
+export function suggestionsMatchDraft(
+  answer: FlowSuggestions | undefined,
+  flowId: string,
+  draftRevision: number
+): boolean {
+  return answer?.flow_id === flowId && answer.draft_revision === draftRevision;
 }
 
 /** Whether "Åtgärda" can make the suggestion's fix in one step: a patch, and not dismissed. */

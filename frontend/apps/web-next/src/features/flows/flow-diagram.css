@@ -1,0 +1,157 @@
+.flow-map .react-flow {
+  --xy-edge-stroke: var(--color-text-secondary);
+  --xy-edge-stroke-width: 2;
+  --xy-background-color: var(--color-background-muted);
+  --xy-attribution-background-color: var(--color-background-surface);
+}
+.flow-map .react-flow__attribution a {
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding-inline: 8px;
+  font-size: 12px;
+}
+.flow-map .flow-map-mini {
+  width: 144px;
+  height: 96px;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-element);
+  overflow: hidden;
+}
+.flow-map-box {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 16px;
+  font-size: 16px;
+  line-height: 20px;
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  border: 1.5px solid var(--eneo-color-border-control);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-low);
+  cursor: pointer;
+}
+.flow-map-number {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 36px;
+  height: 36px;
+  background: var(--color-background-blue);
+  color: var(--color-text-blue);
+  border-radius: var(--radius-element);
+  font-weight: 650;
+  font-size: 20px;
+}
+.flow-map-box[data-kind="step"] {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 5px;
+}
+.flow-map-format {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  border-top: 1px solid var(--color-border-emphasized);
+  padding-top: 4px;
+  font-size: 14px;
+  line-height: 17px;
+}
+.flow-map-format > div {
+  display: flex;
+  gap: 5px;
+}
+.flow-map-format dt {
+  color: var(--color-text-secondary);
+}
+.flow-map-format dd {
+  font-weight: 600;
+}
+.flow-map-box:not([data-kind="step"]) {
+  justify-content: center;
+  font-size: 14px;
+  border-radius: var(--radius-full);
+}
+.flow-map-box svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.flow-map-box[data-kind="source"] {
+  background: var(--color-background-blue);
+  border-color: var(--color-text-blue);
+}
+.flow-map-box[data-kind="delivery"] {
+  background: var(--color-background-green);
+  border-color: var(--color-text-green);
+}
+.flow-map-box:hover {
+  border-color: var(--color-text-accent);
+}
+.flow-map-box[data-active="true"] {
+  outline: 3px solid var(--color-text-accent);
+  outline-offset: 3px;
+}
+.flow-map-box .react-flow__handle {
+  visibility: hidden;
+}
+.flow-map .flow-map-current {
+  stroke: var(--color-text-accent);
+  stroke-width: 4;
+}
+.flow-map-pulse {
+  pointer-events: none;
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-dasharray: 0.18 1;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Only the selected card follows the incoming and outgoing arrows. */
+  .flow-map[data-tracing="true"] .flow-map-box[data-active="true"] .flow-map-format > div {
+    animation-name: flow-map-field;
+    animation-duration: var(--flow-hop);
+    animation-timing-function: ease-in-out;
+    border-radius: var(--radius-element);
+  }
+  .flow-map[data-tracing="true"] .flow-map-format > [data-output] {
+    animation-delay: var(--flow-out);
+  }
+  .flow-map-pulse {
+    animation: flow-map-trace ease-in-out;
+  }
+}
+@keyframes flow-map-field {
+  30%,
+  75% {
+    outline: 2px solid var(--color-text-accent);
+    outline-offset: 1px;
+  }
+}
+@keyframes flow-map-trace {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 0.18;
+  }
+  20%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    stroke-dashoffset: -1;
+  }
+}
+@media (pointer: coarse) {
+  .flow-map .react-flow__attribution a {
+    min-height: 44px;
+  }
+}

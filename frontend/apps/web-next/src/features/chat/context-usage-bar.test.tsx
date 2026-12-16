@@ -6,7 +6,7 @@
  */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ContextUsage } from "@/lib/chat/use-preflight";
+import { deriveContextUsage, type ContextUsage } from "@/lib/chat/use-preflight";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { ContextUsageBar, SHOW_FROM_PERCENT, setContextUsagePinned } from "./context-usage-bar";
@@ -23,6 +23,7 @@ function usage(usedTokens: number, overrides: Partial<ContextUsage> = {}): Conte
     lockedOutputTokens: 0,
     pendingTextTokens: Math.min(200, usedTokens),
     pendingFileTokens: 0,
+    excludedFileCount: 0,
     assistantPromptTokens: 0,
     assistantAttachmentTokens: 0,
     skillContextTokens: 0,
@@ -78,6 +79,42 @@ describe("ContextUsageBar", () => {
     );
   });
 
+  it("explains excluded file contents even below the threshold with zero file tokens", async () => {
+    renderMeter(usage(0, { excludedFileCount: 20 }));
+    const trigger = screen.getByRole("button", { name: /20 filer ej medräknade/ });
+    fireEvent.click(trigger);
+    const details = await screen.findByRole("dialog", { name: "Beräknad kontextanvändning" });
+    expect(within(details).getByText(/Innehållet i 20 filer ingår inte/)).toBeTruthy();
+    expect(within(details).queryByText("Dölj mätaren")).toBeNull();
+    expect(within(details).getByText("Konversationens tokenåtgång")).toBeTruthy();
+  });
+
+  it("keeps the file popover and focus while recalculating and after failure", async () => {
+    const { rerender } = renderMeter(usage(1_000, { excludedFileCount: 20 }));
+    const trigger = screen.getByRole("button", { name: /20 filer ej medräknade/ });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Stäng" });
+    close.focus();
+    for (const pending of [true, false]) {
+      rerender(
+        <ContextUsageBar
+          usage={usage(800)}
+          pending={pending}
+          fileEstimateMissing
+          cumulativeTokens={9_000}
+          turnCount={2}
+        />
+      );
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(document.activeElement).toBe(close);
+      expect(meter()).toBe(trigger);
+      expect(trigger.textContent).toContain(pending ? "Beräknar" : "saknas");
+      expect(trigger.textContent).not.toContain("%");
+      expect(within(dialog).queryByText(/Innehållet i 20 filer/)).toBeNull();
+    }
+  });
+
   it("renders nothing while the window has room", () => {
     renderMeter(usage(5_900));
     expect(SHOW_FROM_PERCENT).toBe(60);
@@ -99,6 +136,41 @@ describe("ContextUsageBar", () => {
     );
     // sv-SE groups thousands with a narrow no-break space.
     expect(meter()?.textContent).toMatch(/10.500 \/ 10.000/);
+  });
+
+  it("warns about the conversation when the last request and reply alone exceed the limit", async () => {
+    const conversation = deriveContextUsage({
+      preflight: null,
+      lockedInputTokens: 9_500,
+      lockedOutputTokens: 1_000,
+      fallbackContextLimit: 10_000
+    });
+    renderInApp(
+      <ContextUsageBar
+        usage={conversation}
+        pending={false}
+        cumulativeTokens={10_500}
+        turnCount={1}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Kontextanvändning:.*105%/ }));
+    const details = within(await screen.findByRole("dialog"));
+    expect(details.getByText(/Enligt beräkningen är konversationen för lång/)).toBeTruthy();
+    expect(details.queryByText(/meddelande|bilagor/i)).toBeNull();
+  });
+
+  it("suggests removing a file when the draft alone exceeds the limit", async () => {
+    renderMeter(
+      usage(10_500, {
+        lockedInputTokens: 0,
+        pendingTextTokens: 0,
+        pendingFileTokens: 10_500,
+        willExceedContext: true
+      })
+    );
+    fireEvent.click(meter()!);
+    const details = within(await screen.findByRole("dialog"));
+    expect(details.getByText(/ta bort bilagor/i)).toBeTruthy();
   });
 
   it("explains the estimate in a popover and cannot be hidden while it warns", async () => {

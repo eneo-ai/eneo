@@ -36,6 +36,28 @@ async function openDraftStep(page: Page, spaceName: string) {
   return flow;
 }
 
+test.describe("a touch workspace", () => {
+  test.use({ viewport: { width: 820, height: 1040 }, hasTouch: true, isMobile: true });
+
+  test(
+    "keeps a step field visible across a keyboard-sized resize",
+    { tag: "@vite" },
+    async ({ page }) => {
+      await openDraftStep(page, "E2E tablet flow");
+      const name = page.getByRole("textbox", { name: /^Stegnamn/ });
+      await name.tap();
+      await name.fill("Osparat steg");
+      await page.setViewportSize({ width: 820, height: 430 });
+      await expect(name).toBeFocused();
+      await expect(name).toBeInViewport({ ratio: 0.99 });
+      await page.getByRole("tab", { name: "Chatten" }).tap();
+      await page.setViewportSize({ width: 600, height: 900 });
+      await page.getByRole("tab", { name: "Definition" }).tap();
+      await expect(name).toHaveValue("Osparat steg");
+    }
+  );
+});
+
 test(
   "keeps a flow draft on Stay and confirms a missing-chunk departure once",
   { tag: "@vite" },

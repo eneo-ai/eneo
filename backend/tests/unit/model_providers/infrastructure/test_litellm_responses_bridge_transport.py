@@ -148,6 +148,9 @@ class _FakeMCPProxy:
     def is_internal_tool(self, prefixed_tool_name: str) -> bool:
         return False
 
+    def round_refusals(self, tool_names) -> dict[int, str]:
+        return {}
+
     def requires_confirmation(self, prefixed_tool_name: str) -> bool:
         return False
 

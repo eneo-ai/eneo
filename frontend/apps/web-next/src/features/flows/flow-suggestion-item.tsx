@@ -32,13 +32,13 @@ import {
 } from "./flow-suggestions";
 
 /**
- * "Åtgärda" for suggestions whose fix is a patch: the page makes the fixes
+ * "Åtgärda direkt" for suggestions whose fix is a patch: the page makes the fixes
  * named by fingerprint (one for a single suggestion, several for "Åtgärda
- * alla") on the draft revision on screen and resolves to whether they were
- * saved; a refusal is the page's to show. Absent, no "Åtgärda" is offered.
+ * alla") on the draft revision on screen and resolves to the number actually
+ * applied, or null on refusal. The page shows the refusal. Absent, no "Åtgärda direkt" is offered.
  */
 export type SuggestionFix = {
-  onFix: (fingerprints: string[]) => Promise<boolean>;
+  onFix: (fingerprints: string[]) => Promise<number | null>;
   /** A fix is being saved: the buttons show it and ignore another press. */
   pending: boolean;
 };
@@ -104,7 +104,7 @@ export type SuggestionActions = {
   onFix?: (suggestion: FlowSuggestion) => void;
   fixPending?: boolean;
   /**
-   * The id of a visible reason "Åtgärda" cannot be used now (the step
+   * The id of a visible reason "Åtgärda direkt" cannot be used now (the step
    * editor has unsaved changes); the button is then disabled.
    */
   fixBlockedBy?: string;
@@ -136,54 +136,31 @@ export function useSuggestionFix(
   if (!fix) return undefined;
   return (fingerprints) => {
     if (fix.pending || fingerprints.length === 0) return;
-    void fix.onFix(fingerprints).then((saved) => {
-      if (!saved) return;
-      announce(t("flow_suggestions_fixed", { count: fingerprints.length }));
+    void fix.onFix(fingerprints).then((applied) => {
+      if (applied === null) return;
+      if (applied > 0) announce(t("flow_suggestions_fixed", { count: applied }));
       rescue(rescueTarget);
     });
   };
 }
 
 const LEVEL_BADGES = {
-  high: {
-    variant: "info",
-    label: "flow_suggestion_level_high",
-    named: "flow_suggestion_level_high_named"
-  },
-  medium: {
-    variant: "neutral",
-    label: "flow_suggestion_level_medium",
-    named: "flow_suggestion_level_medium_named"
-  },
-  low: {
-    variant: "neutral",
-    label: "flow_suggestion_level_low",
-    named: "flow_suggestion_level_low_named"
-  }
+  high: { variant: "info", label: "flow_suggestion_level_high" },
+  medium: { variant: "neutral", label: "flow_suggestion_level_medium" },
+  low: { variant: "neutral", label: "flow_suggestion_level_low" }
 } as const;
 
-/** How much a suggestion is worth, in a word: the badge says it, its colour only repeats it. */
+/** Name the impact in words so the colour and the level need no legend. */
 function LevelBadge({ level }: { level: string }) {
   const t = useTranslations();
   const badge = LEVEL_BADGES[level as keyof typeof LEVEL_BADGES];
-  if (!badge) return null;
-  return (
-    <Badge
-      variant={badge.variant}
-      label={
-        <>
-          <span aria-hidden="true">{t(badge.label)}</span>
-          <span className="sr-only">{t(badge.named)}</span>
-        </>
-      }
-    />
-  );
+  return badge ? <Badge variant={badge.variant} label={t(badge.label)} /> : null;
 }
 
 /**
  * One suggestion as a row of a suggestion list: its level, what was found
  * (steps and values as the chat's pills), for a measured one what the runs
- * measured (always in view) and, for a patch, "Åtgärda" on the right. The
+ * measured (always in view) and, for a patch, "Åtgärda direkt" alongside it. The
  * chevron before it shows why, with the secondary actions:
  * "Fråga assistenten" for every kind (an author may want any of them
  * explained), "Ignorera" for an editor and "Ta bort steget" for a step
@@ -220,6 +197,7 @@ export function SuggestionRow({
   const { user } = useAppContext();
   const refs = useFlowReferences();
   const panelId = useId();
+  const previewId = useId();
   const label = step ? stepLabel(step, t) : null;
   const text = suggestionText(suggestion, t, step ?? undefined, steps);
   const measured = measuredSuggestionText(suggestion, t);
@@ -231,6 +209,38 @@ export function SuggestionRow({
   const removable =
     onRemoveStep && step && label && !dismissed && suggestion.code === "unread_result";
   const busy = dismissBusy === suggestion.fingerprint;
+
+  // Keep the action in reading order. Wrap below the text on a narrow card
+  // instead of reserving a button-width column beside every line.
+  const action = dismissed ? (
+    onRestore ? (
+      <Button
+        label={t("flow_suggestion_restore")}
+        aria-label={t("flow_suggestion_restore_named", { title })}
+        size="sm"
+        icon={<Eye aria-hidden="true" className="size-4" />}
+        isLoading={busy}
+        isInterruptible
+        onClick={() => {
+          if (dismissBusy === null) onRestore(suggestion);
+        }}
+      />
+    ) : undefined
+  ) : onFix && isPatchable(suggestion) ? (
+    <Button
+      label={t("flow_suggestion_fix")}
+      aria-label={t("flow_suggestion_fix_named", { title })}
+      size="sm"
+      icon={<Wrench aria-hidden="true" className="size-4" />}
+      isLoading={fixPending}
+      isInterruptible
+      isDisabled={fixBlockedBy !== undefined}
+      aria-describedby={fixBlockedBy ?? (text.preview ? previewId : undefined)}
+      onClick={() => {
+        if (!fixPending && !fixBlockedBy) onFix(suggestion);
+      }}
+    />
+  ) : undefined;
 
   return (
     <ListItem
@@ -247,101 +257,89 @@ export function SuggestionRow({
         />
       }
       label={
-        <div className="flex min-w-0 flex-col gap-1 py-0.5">
-          <p className="text-ax-text m-0 text-sm leading-6">
-            <span className="mr-2 inline-block align-middle">
-              <LevelBadge level={suggestion.impact.level} />
-            </span>
-            <ReferenceText text={text.title} />
-          </p>
-          {dismissed ? (
-            <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
-              {label ?? t("flow_suggestions_fix_all_form")} ·{" "}
-              {dismissedByText(dismissed, user.id, t)} ·{" "}
-              <ClientTime value={dismissed.dismissed_at} format="auto" />
-            </Text>
-          ) : null}
-          {measured ? (
-            <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
-              {measured}
-            </Text>
-          ) : null}
-          <div id={panelId} hidden={!isOpen} className="flex flex-col gap-1">
-            <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
-              <ReferenceText text={text.explanation} />
-            </Text>
-            {askable || dismissable || removable ? (
-              <div className="-ml-2 flex flex-wrap items-center gap-1">
-                {askable ? (
-                  <Button
-                    label={t("flow_suggestion_ask")}
-                    aria-label={t("flow_suggestion_ask_named", { title })}
-                    size="sm"
-                    variant="ghost"
-                    icon={<MessageSquareText aria-hidden="true" className="size-4" />}
-                    onClick={() => askable(suggestionRequest(suggestion, steps, t))}
-                  />
-                ) : null}
-                {dismissable ? (
-                  <Button
-                    label={t("flow_suggestion_dismiss")}
-                    aria-label={t("flow_suggestion_dismiss_named", { title })}
-                    tooltip={t("flow_suggestion_dismiss_hint")}
-                    size="sm"
-                    variant="ghost"
-                    icon={<EyeOff aria-hidden="true" className="size-4" />}
-                    isLoading={busy}
-                    isInterruptible
-                    onClick={() => {
-                      if (dismissBusy === null) dismissable(suggestion);
-                    }}
-                  />
-                ) : null}
-                {removable ? (
-                  <Button
-                    label={t("flow_suggestion_remove_step")}
-                    aria-label={t("flow_suggestion_remove_step_named", { step: label })}
-                    size="sm"
-                    variant="ghost"
-                    icon={<Trash2 aria-hidden="true" className="size-4" />}
-                    onClick={() => onRemoveStep(step)}
-                  />
-                ) : null}
-              </div>
+        <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2 py-0.5">
+          <div className="flex min-w-0 flex-[1_1_18rem] flex-col gap-1">
+            <p className="text-ax-text m-0 text-sm leading-6">
+              <span className="mr-2 inline-block align-middle">
+                <LevelBadge level={suggestion.impact.level} />
+              </span>
+              <ReferenceText text={text.title} />
+            </p>
+            {text.preview && onFix ? (
+              <Text
+                id={previewId}
+                type="supporting"
+                as="p"
+                display="block"
+                className="m-0 leading-6"
+              >
+                <ReferenceText text={text.preview} interactive={false} />
+              </Text>
             ) : null}
+            {dismissed ? (
+              <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
+                {label ?? t("flow_suggestions_fix_all_form")} ·{" "}
+                {dismissedByText(dismissed, user.id, t)} ·{" "}
+                <ClientTime value={dismissed.dismissed_at} format="auto" />
+              </Text>
+            ) : null}
+            {measured ? (
+              <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
+                {measured}
+              </Text>
+            ) : null}
+            <div id={panelId} hidden={!isOpen} className="flex flex-col gap-1">
+              <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
+                <ReferenceText text={text.explanation} />
+              </Text>
+              {text.preview ? (
+                <Text type="supporting" size="sm" as="p" display="block" className="m-0 leading-6">
+                  {t("flow_suggestion_duplicate_check")}
+                </Text>
+              ) : null}
+              {askable || dismissable || removable ? (
+                <div className="-ml-2 flex flex-wrap items-center gap-1">
+                  {askable ? (
+                    <Button
+                      label={t("flow_suggestion_ask")}
+                      aria-label={t("flow_suggestion_ask_named", { title })}
+                      size="sm"
+                      variant="ghost"
+                      icon={<MessageSquareText aria-hidden="true" className="size-4" />}
+                      onClick={() => askable(suggestionRequest(suggestion, steps, t))}
+                    />
+                  ) : null}
+                  {dismissable ? (
+                    <Button
+                      label={t("flow_suggestion_dismiss")}
+                      aria-label={t("flow_suggestion_dismiss_named", { title })}
+                      tooltip={t("flow_suggestion_dismiss_hint")}
+                      size="sm"
+                      variant="ghost"
+                      icon={<EyeOff aria-hidden="true" className="size-4" />}
+                      isLoading={busy}
+                      isInterruptible
+                      onClick={() => {
+                        if (dismissBusy === null) dismissable(suggestion);
+                      }}
+                    />
+                  ) : null}
+                  {removable ? (
+                    <Button
+                      label={t("flow_suggestion_remove_step")}
+                      aria-label={t("flow_suggestion_remove_step_named", { step: label })}
+                      size="sm"
+                      variant="ghost"
+                      icon={<Trash2 aria-hidden="true" className="size-4" />}
+                      onClick={() => onRemoveStep(step)}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
+          {action}
         </div>
-      }
-      endContent={
-        dismissed ? (
-          onRestore ? (
-            <Button
-              label={t("flow_suggestion_restore")}
-              aria-label={t("flow_suggestion_restore_named", { title })}
-              size="sm"
-              icon={<Eye aria-hidden="true" className="size-4" />}
-              isLoading={busy}
-              isInterruptible
-              onClick={() => {
-                if (dismissBusy === null) onRestore(suggestion);
-              }}
-            />
-          ) : undefined
-        ) : onFix && isPatchable(suggestion) ? (
-          <Button
-            label={t("flow_suggestion_fix")}
-            aria-label={t("flow_suggestion_fix_named", { title })}
-            size="sm"
-            icon={<Wrench aria-hidden="true" className="size-4" />}
-            isLoading={fixPending}
-            isInterruptible
-            isDisabled={fixBlockedBy !== undefined}
-            aria-describedby={fixBlockedBy}
-            onClick={() => {
-              if (!fixPending && !fixBlockedBy) onFix(suggestion);
-            }}
-          />
-        ) : undefined
       }
     />
   );

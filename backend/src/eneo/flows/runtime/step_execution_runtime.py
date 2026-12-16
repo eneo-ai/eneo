@@ -44,6 +44,7 @@ from eneo.flows.citation_sidecar import (
     resolve_citation_mode,
     strip_inline_reference_tags,
 )
+from eneo.flows.domain.canonical_json_hash import json_values_differ
 from eneo.flows.domain.flow import FlowRun, FlowStepResult, FlowStepResultStatus
 from eneo.flows.domain.mapped_execution_policy import SummarizationBudget
 from eneo.flows.domain.provider_call import DigestCallInput, SummarizationCallInput
@@ -83,7 +84,10 @@ from eneo.flows.flow_run_provenance import (
     MappedProviderCallProvenance,
     merge_resolved_input_edges,
 )
-from eneo.flows.output_processing import schema_yields_top_level_object
+from eneo.flows.output_processing import (
+    declared_object_alternative,
+    schema_yields_top_level_object,
+)
 from eneo.flows.runtime.execution_heartbeat import (
     FlowExecutionOwnershipLost,
     execution_ownership_is_lost,
@@ -125,6 +129,10 @@ from eneo.flows.runtime.step_input_validation import (
 )
 from eneo.flows.runtime.step_result_builder import build_step_input_payload
 from eneo.flows.runtime.structured_output_budget import ensure_structured_output_allowed
+from eneo.flows.runtime.tool_argument_check import (
+    OBJECT_ALTERNATIVE_TIMEOUT_SECONDS,
+    check_object_alternative,
+)
 from eneo.flows.variable_resolver import (
     FlowVariableContext,
     FlowVariableInterpolation,
@@ -471,11 +479,46 @@ def json_mode_cache_key(assistant: RuntimeAssistantProtocol) -> str:
 @dataclass(frozen=True, slots=True)
 class JsonResponseFormatPlan:
     response_format: dict[str, object] | None
-    fallback_call_possible: bool
     strip_stored_response_format: bool
 
+    @property
+    def fallback_call_possible(self) -> bool:
+        return self.response_format is not None
 
-def resolve_json_response_format_plan(
+
+async def _supports_saved_object_format(
+    schema: dict[str, object], state: RunExecutionState
+) -> bool:
+    declared = declared_object_alternative(schema)
+    if declared is not None:
+        return declared
+    try:
+        # Keep the actual serialized number representation (draft 4 distinguishes
+        # 1.0 from 1) and never retain the document past the check.
+        digest = hashlib.sha256(json.dumps(schema, allow_nan=False).encode()).digest()
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+    async with state.object_format_lock:
+        if digest in state.object_format_proofs:
+            return state.object_format_proofs[digest]
+        # All optional probes together cost at most one timeout per run.
+        remaining = OBJECT_ALTERNATIVE_TIMEOUT_SECONDS - state.object_format_seconds
+        if remaining <= 0:
+            return False
+        start = time.monotonic()
+        try:
+            async with asyncio.timeout(remaining):
+                allowed = await check_object_alternative(schema)
+        except TimeoutError:
+            allowed = False
+        finally:
+            state.object_format_seconds += time.monotonic() - start
+        state.object_format_proofs[digest] = allowed
+        return allowed
+
+
+async def resolve_json_response_format_plan(
     *,
     step: RuntimeStep,
     assistant: RuntimeAssistantProtocol,
@@ -489,17 +532,19 @@ def resolve_json_response_format_plan(
         # existing no-fallback behavior.
         return JsonResponseFormatPlan(
             response_format=None,
-            fallback_call_possible=False,
             strip_stored_response_format=False,
         )
 
     cache_key = json_mode_cache_key(assistant)
+    schema_rejected = cache_key in state.json_schema_rejected_models
     cached_support = state.json_mode_supported.get(cache_key)
     if cached_support is None:
         detected_support = detect_native_json_output_support(assistant)
         if detected_support is not None:
             state.json_mode_supported[cache_key] = detected_support
             cached_support = detected_support
+    stored_format = assistant.completion_model_kwargs.response_format
+    stored_mode = stored_format.get("type") if stored_format is not None else None
     response_format: dict[str, object] | None = None
     if cached_support is not False:
         model_route = _resolve_litellm_model_name(assistant)
@@ -508,7 +553,7 @@ def resolve_json_response_format_plan(
             step.output_contract is not None
             and model_route
             and completion_model
-            and cache_key not in state.json_schema_rejected_models
+            and not schema_rejected
         ):
             response_format = schema_response_format(
                 litellm_model=model_route,
@@ -516,20 +561,35 @@ def resolve_json_response_format_plan(
                 schema=step.output_contract,
                 name="flow_step_output",
             )
+        # A mixed root permits a saved object preference but cannot imply one.
         if response_format is None and (
             step.output_contract is None
             or schema_yields_top_level_object(step.output_contract)
+            or (
+                stored_mode == "json_object"
+                and await _supports_saved_object_format(step.output_contract, state)
+            )
         ):
             response_format = {"type": "json_object"}
-    stored_response_format_present = (
-        assistant.completion_model_kwargs.response_format is not None
-    )
+    strip_stored = False
+    if stored_format is not None and response_format is None:
+        # A saved JSON mode must not turn a list into an object. Keep an
+        # explicitly configured schema only if it matches the step exactly.
+        strip_stored = cached_support is False or stored_mode == "json_object"
+        if not strip_stored and stored_mode == "json_schema":
+            saved = stored_format.get("json_schema")
+            strip_stored = (
+                schema_rejected
+                or not isinstance(saved, dict)
+                or json_values_differ(
+                    cast(dict[str, object], saved).get("schema"), step.output_contract
+                )
+            )
+            if not strip_stored:
+                response_format = stored_format
     return JsonResponseFormatPlan(
         response_format=response_format,
-        fallback_call_possible=response_format is not None,
-        strip_stored_response_format=(
-            cached_support is False and stored_response_format_present
-        ),
+        strip_stored_response_format=strip_stored,
     )
 
 
@@ -1465,7 +1525,7 @@ def effective_completion_prompt(
     return prompt_override
 
 
-def build_prepared_completion_call(
+async def build_prepared_completion_call(
     *,
     step: RuntimeStep,
     state: RunExecutionState,
@@ -1485,7 +1545,7 @@ def build_prepared_completion_call(
             completion_model_id=completion_model.id,
         )
     preferred_kwargs = original_kwargs
-    response_format_plan = resolve_json_response_format_plan(
+    response_format_plan = await resolve_json_response_format_plan(
         step=step,
         assistant=prepared.assistant,
         state=state,
@@ -1626,7 +1686,7 @@ async def preview_step_execution_context(
             "external MCP tools; remove them from the published Flow assistant.",
             code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED.value,
         )
-    completion_call = prepared.completion_call or build_prepared_completion_call(
+    completion_call = prepared.completion_call or await build_prepared_completion_call(
         step=step,
         state=state,
         prepared=prepared,
@@ -1732,7 +1792,7 @@ async def _complete_step_execution(
 ) -> StepExecutionOutput:
     diagnostics = list(prepared.diagnostics)
     citation_mode = citation_mode_for_step(step)
-    completion_call = prepared.completion_call or build_prepared_completion_call(
+    completion_call = prepared.completion_call or await build_prepared_completion_call(
         step=step,
         state=state,
         prepared=prepared,

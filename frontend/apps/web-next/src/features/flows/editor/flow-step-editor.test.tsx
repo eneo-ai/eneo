@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { expectNoAxeViolations } from "@/test/axe";
 import { cachedText, renderInApp, testQueryClient } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import messages from "@/lib/i18n/messages/sv.json";
 import type { SuggestionDismissal, SuggestionFix } from "../flow-suggestion-item";
 import { flowEditorKeys } from "./editor-api";
@@ -669,7 +670,9 @@ describe("FlowStepEditor", () => {
     const toggle = await screen.findByRole("button", { name: "1 förslag" });
     const section = document.getElementById(toggle.getAttribute("aria-controls") ?? "")!;
     expect(within(section).getByText("Steget behöver ofta två anrop till modellen")).toBeTruthy();
-    expect(within(section).getByText("Mätt i 8 körningar.")).toBeTruthy();
+    expect(
+      within(section).getByText("Underlaget omfattar 8 körningar till och med version 3.")
+    ).toBeTruthy();
     const reads = api.stub.calls.filter((call) => `${call.method} ${call.path}` === SUGGESTIONS);
     expect(
       reads.map((call) => (call.init as { params: { query?: unknown } }).params.query)
@@ -677,7 +680,7 @@ describe("FlowStepEditor", () => {
     await expectNoAxeViolations(container);
   });
 
-  it("offers Åtgärda on the open step, and holds it while the step has unsaved changes", async () => {
+  it("offers Åtgärda direkt on the open step, and holds it while the step has unsaved changes", async () => {
     api.routes["GET /api/v1/flows/{id}/suggestions/"] = () => ({
       body: {
         flow_id: "flow-1",
@@ -695,10 +698,13 @@ describe("FlowStepEditor", () => {
         ]
       }
     });
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     const { container } = renderEditor(makeFlow(), { suggestionFix: fix });
 
-    const button = await screen.findByRole("button", { name: "Åtgärda ”Förslag”" });
+    const button = await screen.findByRole("button", { name: "Åtgärda direkt ”Förslag”" });
     expect(button.getAttribute("aria-disabled")).toBeNull();
     fireEvent.change(await nameField(), { target: { value: "Sammanfatta ärendet" } });
     await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
@@ -779,9 +785,8 @@ describe("FlowStepEditor", () => {
     expect(document.activeElement?.closest("form")).toBeTruthy();
   });
 
-  it("leads back to all steps and on to the neighbouring ones from the top", async () => {
-    const onGo = vi.fn();
-    const navigation: StepNavigation = {
+  function firstStepNavigation(): StepNavigation {
+    return {
       position: 1,
       count: 2,
       previous: null,
@@ -800,8 +805,60 @@ describe("FlowStepEditor", () => {
           suggestions: 1
         }
       ],
-      onGo
+      onGo: vi.fn()
     };
+  }
+
+  it.each(["phone", "desktop"] as const)(
+    "offers only the way back when there is just one step on %s",
+    async (viewport) => {
+      setViewport(viewport);
+      const navigation = firstStepNavigation();
+      const { onCancel } = renderEditor(makeFlow(), {
+        navigation: { ...navigation, count: 1, next: null, steps: navigation.steps.slice(0, 1) }
+      });
+      await nameField();
+      const bar = within(screen.getByRole("navigation", { name: "Stegen" }));
+      const back = bar.getByRole("button", { name: "Alla steg" });
+      expect(bar.getAllByRole("button")).toEqual([back]);
+      fireEvent.click(back);
+      expect(onCancel).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each(["phone", "phone-landscape"] as const)(
+    "reaches every step from the menu without neighbour arrows on %s",
+    async (viewport) => {
+      setViewport(viewport);
+      const navigation = firstStepNavigation();
+      renderEditor(makeFlow(), { navigation });
+      await nameField();
+      const bar = within(screen.getByRole("navigation", { name: "Stegen" }));
+      const menu = bar.getByRole("button", { name: "Steg 1 av 2" });
+      expect(bar.getAllByRole("button")).toEqual([
+        bar.getByRole("button", { name: "Alla steg" }),
+        menu
+      ]);
+      fireEvent.click(menu);
+      expect(await screen.findByText("Steg 1: Sammanfatta")).toBeTruthy();
+      fireEvent.click(screen.getByText("Steg 2: Skriv svar"));
+      expect(navigation.onGo).toHaveBeenCalledWith("step-2");
+    }
+  );
+
+  it("moves focus from the next arrow to the step menu when the phone takes over", async () => {
+    setViewport("tablet-portrait");
+    renderEditor(makeFlow(), { navigation: firstStepNavigation() });
+    await nameField();
+    screen.getByRole("button", { name: "Nästa steg: Skriv svar" }).focus();
+    act(() => setViewport("phone"));
+    const menu = screen.getByRole("button", { name: "Steg 1 av 2" });
+    await waitFor(() => expect(menu.matches(":focus")).toBe(true));
+  });
+
+  it("leads back to all steps and on to the neighbouring ones from the top", async () => {
+    const navigation = firstStepNavigation();
+    const onGo = vi.mocked(navigation.onGo);
     const { onCancel, container } = renderEditor(makeFlow(), { navigation });
     await nameField();
     const bar = screen.getByRole("navigation", { name: "Stegen" });

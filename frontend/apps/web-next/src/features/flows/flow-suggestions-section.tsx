@@ -2,10 +2,20 @@ import { Button } from "@astryxdesign/core/Button";
 import { List } from "@astryxdesign/core/List";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, EyeOff, History, Lightbulb, Undo2, Wrench } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  EyeOff,
+  History,
+  Lightbulb,
+  ListChecks,
+  Undo2
+} from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
+import { useFocusRescue } from "@/lib/focus-rescue";
+import { useFocusHandoff } from "./use-focus-handoff";
 import { ReferenceText } from "./chat/reference-text";
 import type { FlowPublic, FlowStep } from "./flows-api";
 import { stepLabel } from "./flow-labels";
@@ -22,11 +32,13 @@ import {
   inSuggestionOrder,
   isPatchable,
   measuredBasisText,
+  suggestionsMatchDraft,
   suggestionsOnPage,
   suggestionText,
   type DismissedSuggestion,
   type FlowSuggestion,
   type FlowSuggestionRuns,
+  type SuggestionText,
   type ShownSuggestion
 } from "./flow-suggestions";
 
@@ -114,7 +126,7 @@ export function SuggestionSection({
   rows: OpenKeys;
   /** What the button says instead of "3 förslag" (the run form's, the dismissed ones'). */
   summary?: string;
-  /** Shown above the rows (why "Åtgärda" waits). */
+  /** Shown above the rows (why "Åtgärda direkt" waits). */
   note?: ReactNode;
   /** The button's icon instead of the light bulb. */
   icon?: ReactNode;
@@ -125,6 +137,7 @@ export function SuggestionSection({
   const ownButtonId = useId();
   const buttonId = givenButtonId ?? ownButtonId;
   const panelId = useId();
+  const handoff = useFocusHandoff(!onFix, () => document.getElementById(buttonId));
   if (items.length === 0) return null;
   const isOpen = open.isOpen(openKey);
   const fixable = items.filter(({ suggestion }) => isPatchable(suggestion)).length;
@@ -154,17 +167,17 @@ export function SuggestionSection({
             )
           }
           onClick={() => open.setOpen(openKey, !isOpen)}
-          className="-ml-2"
+          className="-ml-2 h-auto min-h-7 pointer-coarse:min-h-11"
         >
-          <span>
+          <span className="flex flex-wrap gap-x-2 text-start whitespace-normal">
             {count}
             {fixableText ? (
-              <span className="text-ax-text-secondary font-normal"> · {fixableText}</span>
+              <span className="text-ax-text-secondary font-normal">{fixableText}</span>
             ) : null}
           </span>
         </Button>
       </Heading>
-      <div id={panelId} hidden={!isOpen} className="flex flex-col gap-1">
+      <div id={panelId} hidden={!isOpen} className="flex flex-col gap-1" {...handoff}>
         {note}
         <List hasDividers density="compact" edge="flush">
           {inSuggestionOrder(items).map(({ suggestion, step }) => (
@@ -227,7 +240,7 @@ export function StepCardSuggestions({
 
 /**
  * The top of the step list while the core has suggestions: how many there
- * are, "Åtgärda alla" for those with a patch (after a confirmation that
+ * are, the review button for those with a patch (after a confirmation that
  * lists them step by step), and the suggestions about the run form, which
  * no step card can hold. For an editor, "Visa ignorerade (2)" lists the
  * suggestions an editor of the flow dismissed, each with "Visa igen"; the
@@ -236,6 +249,8 @@ export function StepCardSuggestions({
  * focus on it (`showSuggestionsSummary`).
  */
 export function SuggestionsSummary({
+  flowId,
+  draftRevision,
   shown,
   formItems,
   dismissed = [],
@@ -245,6 +260,8 @@ export function SuggestionsSummary({
   onAskChat,
   rescueTarget
 }: {
+  flowId: string;
+  draftRevision: number;
   /** The suggestions on the step cards. */
   shown: readonly ShownSuggestion[];
   /** The suggestions about the run form (an unused field). */
@@ -261,7 +278,16 @@ export function SuggestionsSummary({
 }) {
   const t = useTranslations();
   const dismissedButtonId = useId();
-  const [confirming, setConfirming] = useState(false);
+  const [review, setReview] = useState<
+    | {
+        flowId: string;
+        draftRevision: number;
+        fingerprints: string[];
+      }
+    | "changed"
+    | null
+  >(null);
+  const rescue = useFocusRescue();
   const runFix = useSuggestionFix(fix, rescueTarget);
   const forForm = useSuggestionDismissal(dismissal, rescueTarget);
   // A restored suggestion leaves the dismissed list: focus stays on its
@@ -275,18 +301,39 @@ export function SuggestionsSummary({
   const rows = useOpenKeys(false);
   const count = shown.length + formItems.length;
   const listedDismissed = dismissal ? dismissed : [];
-  if (count === 0 && listedDismissed.length === 0) return null;
-
   const patchable = [
     ...shown.filter(({ suggestion }) => isPatchable(suggestion)),
     ...formItems.filter(isPatchable).map((suggestion) => ({ suggestion, step: null }))
   ];
-  // What "Åtgärda alla" changes, by step in run order, the run form last.
-  const byStep = new Map<string, { step: FlowStep | null; titles: string[] }>();
+  const canFix = !!runFix && patchable.length > 0;
+  const handoff = useFocusHandoff(!canFix, rescueTarget);
+  if (count === 0 && listedDismissed.length === 0 && !review) return null;
+  const fingerprints = patchable.map(({ suggestion }) => suggestion.fingerprint);
+  // A refetch must never turn a confirmation into consent to a different edit.
+  const stale = review === "changed";
+  const reviewCount = review && !stale ? review.fingerprints.length : 0;
+  if (
+    review !== null &&
+    !stale &&
+    (!runFix ||
+      review.flowId !== flowId ||
+      review.draftRevision !== draftRevision ||
+      review.fingerprints.length !== fingerprints.length ||
+      review.fingerprints.some((id, index) => id !== fingerprints[index]))
+  ) {
+    // Even if the original list comes back, Back must not become Fix under the pointer.
+    setReview("changed");
+  }
+  function closeReview() {
+    if (stale) rescue(rescueTarget);
+    setReview(null);
+  }
+  // What the review button changes, by step in run order, the run form last.
+  const byStep = new Map<string, { step: FlowStep | null; items: SuggestionText[] }>();
   for (const { suggestion, step } of patchable) {
     const key = step?.id ?? "";
-    const group = byStep.get(key) ?? { step, titles: [] };
-    group.titles.push(suggestionText(suggestion, t, step ?? undefined, steps).title);
+    const group = byStep.get(key) ?? { step, items: [] };
+    group.items.push(suggestionText(suggestion, t, step ?? undefined, steps));
     byStep.set(key, group);
   }
   const groups = [...byStep.values()].sort(
@@ -324,15 +371,16 @@ export function SuggestionsSummary({
                   : t("flow_suggestions_summary_all_dismissed_description")}
               </Text>
             </div>
-            {runFix && patchable.length > 0 ? (
+            {canFix ? (
               <Button
+                {...handoff}
                 label={t("flow_suggestions_fix_all", { count: patchable.length })}
                 size="sm"
-                icon={<Wrench aria-hidden="true" className="size-4" />}
+                icon={<ListChecks aria-hidden="true" className="size-4" />}
                 isLoading={fix?.pending}
                 isInterruptible
                 onClick={() => {
-                  if (!fix?.pending) setConfirming(true);
+                  if (!fix?.pending) setReview({ flowId, draftRevision, fingerprints });
                 }}
               />
             ) : null}
@@ -379,38 +427,64 @@ export function SuggestionsSummary({
           ) : null}
         </div>
       </div>
-      {runFix ? (
-        <ConfirmDialogControlled
-          open={confirming}
-          onOpenChange={setConfirming}
-          title={t("flow_suggestions_fix_all_title", { count: patchable.length })}
-          description={t("flow_suggestions_fix_all_description")}
-          confirmLabel={t("flow_suggestions_fix_all_confirm")}
-          variant="default"
-          pending={fix?.pending}
-          onConfirm={() => {
-            setConfirming(false);
-            runFix(patchable.map(({ suggestion }) => suggestion.fingerprint));
-          }}
-        >
-          <ul className="m-0 flex list-none flex-col gap-3 p-0">
-            {groups.map(({ step, titles }) => (
-              <li key={step?.id ?? "form"} className="flex flex-col gap-1">
-                <span className="text-ax-text text-sm font-semibold">
-                  {step ? stepLabel(step, t) : t("flow_suggestions_fix_all_form")}
-                </span>
-                <ul className="text-ax-text m-0 flex list-disc flex-col gap-1 pl-5 text-sm leading-7">
-                  {titles.map((title, index) => (
-                    <li key={index}>
-                      <ReferenceText text={title} interactive={false} />
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </ConfirmDialogControlled>
-      ) : null}
+      <ConfirmDialogControlled
+        open={review !== null}
+        onOpenChange={(open) => {
+          if (!open) closeReview();
+        }}
+        title={
+          stale
+            ? t("flow_suggestions_changed")
+            : t("flow_suggestions_fix_all_title", { count: reviewCount })
+        }
+        description={
+          stale
+            ? t(canFix ? "flow_suggestions_review_again" : "flow_suggestions_nothing_to_review")
+            : t("flow_suggestions_fix_all_description", { count: reviewCount })
+        }
+        confirmLabel={stale ? null : t("flow_suggestions_fix_all_confirm")}
+        variant="default"
+        pending={!stale && fix?.pending}
+        onConfirm={() => {
+          closeReview();
+          if (review && !stale) runFix?.(review.fingerprints);
+        }}
+      >
+        {stale ? (
+          <span role="alert" className="sr-only">
+            {t("flow_suggestions_changed")}
+          </span>
+        ) : (
+          <>
+            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+              {groups.map(({ step, items }) => (
+                <li key={step?.id ?? "form"} className="flex flex-col gap-1">
+                  <span className="text-ax-text text-sm font-semibold">
+                    {step ? stepLabel(step, t) : t("flow_suggestions_fix_all_form")}
+                  </span>
+                  <ul className="text-ax-text m-0 flex list-disc flex-col gap-1 pl-5 text-sm leading-7">
+                    {items.map(({ title, preview }, index) => (
+                      <li key={index}>
+                        <ReferenceText text={title} interactive={false} />
+                        {preview ? (
+                          <p className="m-0">
+                            <ReferenceText text={preview} interactive={false} />
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+            {groups.some(({ items }) => items.some(({ preview }) => preview)) ? (
+              <Text type="supporting" as="p" size="sm" display="block" className="m-0 leading-6">
+                {t("flow_suggestion_duplicate_check")}
+              </Text>
+            ) : null}
+          </>
+        )}
+      </ConfirmDialogControlled>
     </>
   );
 }
@@ -514,7 +588,7 @@ export function StepSuggestions({
   dismissal?: SuggestionDismissal;
   /**
    * The editor has unsaved changes: a fix would be made on the saved draft
-   * beneath them, so "Åtgärda" waits, and says why, until they are saved or
+   * beneath them, so "Åtgärda direkt" waits, and says why, until they are saved or
    * undone.
    */
   fixBlocked?: boolean;
@@ -524,7 +598,8 @@ export function StepSuggestions({
   const t = useTranslations();
   const blockedId = useId();
   const query = useQuery(flowSuggestionsQueryOptions(flow.id, flow.draft_revision, runs));
-  const runFix = useSuggestionFix(fix, rescueTarget);
+  const current = suggestionsMatchDraft(query.data, flow.id, flow.draft_revision);
+  const runFix = useSuggestionFix(current ? fix : undefined, rescueTarget);
   const dismiss = useSuggestionDismissal(dismissal, rescueTarget);
   // The person opened the step on purpose: its suggestions start open.
   const open = useOpenKeys(true);

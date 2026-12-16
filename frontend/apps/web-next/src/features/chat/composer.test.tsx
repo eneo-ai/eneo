@@ -23,22 +23,26 @@ const partner: ChatPartner = {
 
 function Harness({
   busy = false,
+  cancelSendLabel,
   onSubmit = vi.fn(),
   onStop = vi.fn(),
   initial = "",
   sendBlocked = null,
   unavailable = null,
   inputRef,
+  references = Boolean(inputRef),
   knowledgeMode,
   beforeAnswer = false
 }: {
   busy?: boolean;
+  cancelSendLabel?: string;
   onSubmit?: () => void;
   onStop?: () => void;
   initial?: string;
   sendBlocked?: string | null;
   unavailable?: string | null;
   inputRef?: Ref<ComposerHandle>;
+  references?: boolean;
   knowledgeMode?: "tool" | "inject";
   beforeAnswer?: boolean;
 }) {
@@ -52,6 +56,7 @@ function Harness({
       sendBlocked={sendBlocked}
       unavailable={unavailable}
       busy={busy}
+      cancelSendLabel={cancelSendLabel}
       onStop={onStop}
       label="Fråga Upphandlingsassistenten"
       placeholder="Fråga Upphandlingsassistenten"
@@ -59,7 +64,7 @@ function Harness({
       onOpenFileDialog={vi.fn()}
       knowledge={partner.knowledge}
       inputRef={inputRef}
-      triggers={inputRef ? [] : undefined}
+      triggers={references ? [] : undefined}
       knowledgeMode={knowledgeMode}
       beforeAnswer={beforeAnswer}
     />
@@ -148,6 +153,39 @@ describe("Composer", () => {
     expect(onSubmit).toHaveBeenCalledOnce();
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ctrlKey: true });
     expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])(
+    "keeps a separate draft when Return repeats after focus moves to the composer (references: %s)",
+    (references) => {
+      const onSubmit = vi.fn();
+      renderComposer({ onSubmit, initial: "Nästa fråga", references });
+      const field = screen.getByRole("textbox");
+      field.focus();
+      for (const ctrlKey of [false, true]) {
+        expect(fireEvent.keyDown(field, { key: "Enter", ctrlKey, repeat: true })).toBe(false);
+      }
+      expect(onSubmit).not.toHaveBeenCalled();
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(onSubmit).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("uses the browser's line break at the caret in the reference input", () => {
+    const onSubmit = vi.fn();
+    renderComposer({ onSubmit, initial: "Rad 1", inputRef: createRef<ComposerHandle>() });
+    const insert = vi.fn(() => true);
+    // jsdom has no editing commands. A browser keeps the caret and undo stack.
+    Object.defineProperty(document, "execCommand", { configurable: true, value: insert });
+    try {
+      const field = screen.getByRole("textbox");
+      field.focus();
+      fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+      expect(insert).toHaveBeenCalledWith("insertLineBreak", false, undefined);
+      expect(onSubmit).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, "execCommand");
+    }
   });
 
   it.each([false, true])(
@@ -271,6 +309,28 @@ describe("Composer", () => {
     expect(group?.contains(screen.getByRole("button", { name: "Bifoga filer" }))).toBe(true);
   });
 
+  it.each([true, false])("reserves the draft only until dispatch (references %s)", (references) => {
+    const onStop = vi.fn();
+    const view = renderComposer({
+      busy: true,
+      cancelSendLabel: "Stoppa och ändra",
+      references,
+      onStop
+    });
+    const field = screen.getByRole("textbox");
+    expect(descriptionOf(field)).toContain("Väntar på att skicka");
+    expect(screen.queryByRole("button", { name: "Bifoga filer" })).toBeNull();
+    if (references) expect(field.getAttribute("contenteditable")).toBe("false");
+    else expect((field as HTMLTextAreaElement).readOnly).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Stoppa och ändra" }));
+    expect(onStop).toHaveBeenCalledOnce();
+
+    view.rerender(<Harness busy references={references} />);
+    expect(screen.getByRole("textbox")).toBe(field);
+    if (references) expect(field.getAttribute("contenteditable")).toBe("true");
+    else expect((field as HTMLTextAreaElement).readOnly).toBe(false);
+  });
+
   it("turns send into a keyboard-reachable stop button while generating", () => {
     const onStop = vi.fn();
     const onSubmit = vi.fn();
@@ -283,15 +343,65 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("shows the knowledge and attach pills and the data-sovereignty note", () => {
+  it("keeps the source reminder without making a claim about processing location", () => {
     renderComposer();
     expect(screen.getByRole("button", { name: /Kunskap: Upphandling/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bifoga filer" })).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Data behandlas inom er infrastruktur. Kontrollera viktiga uppgifter mot källorna."
-      )
-    ).toBeTruthy();
+    const note = screen.getByText("Kontrollera viktiga uppgifter mot källorna.");
+    expect(note.querySelector("svg")).toBeNull();
+    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
+  });
+
+  it("appends a full request without replacing a selection in the plain textarea", () => {
+    const inputRef = createRef<ComposerHandle>();
+    renderComposer({ inputRef, references: false, initial: "Behåll detta." });
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+    field.select();
+    act(() => {
+      inputRef.current!.startLineAtEnd();
+      inputRef.current!.insertText("Min fråga");
+    });
+    expect(field.value).toBe("Behåll detta.\nMin fråga");
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("writes on the blank line left by Shift+Enter just like ordinary typing", () => {
+    const inputRef = createRef<ComposerHandle>();
+    renderComposer({ inputRef });
+    const field = screen.getByRole("textbox");
+    // Chromium and WebKit keep a separate newline for the trailing caret.
+    // Editing a longer draft can also leave an empty text node after it.
+    field.replaceChildren("Min text", "\n", "\n", "");
+    act(() => {
+      inputRef.current!.startLineAtEnd();
+      inputRef.current!.insertText("Min fråga");
+    });
+    expect(field.textContent).toBe("Min text\nMin fråga");
+  });
+
+  it("reveals the appended line after pending scrolling and respects the next wheel gesture", async () => {
+    const inputRef = createRef<ComposerHandle>();
+    renderComposer({ inputRef });
+    const field = screen.getByRole("textbox");
+    Object.defineProperties(field, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+    const append = () => {
+      inputRef.current!.startLineAtEnd();
+      inputRef.current!.insertText("Min fråga");
+    };
+    act(append);
+    await waitFor(() => expect(field.scrollTop).toBeGreaterThanOrEqual(400));
+    field.scrollTop = 30;
+    fireEvent(field, new Event("scrollend"));
+    expect(field.scrollTop).toBeGreaterThanOrEqual(400);
+
+    field.scrollTop = 0;
+    act(append);
+    await waitFor(() => expect(field.scrollTop).toBeGreaterThanOrEqual(400));
+    fireEvent.wheel(field, { deltaY: -120 });
+    field.scrollTop = 280;
+    fireEvent(field, new Event("scrollend"));
+    expect(field.scrollTop).toBe(280);
   });
 
   it("counts a pill put in from outside as content: placeholder gone, Send enabled", () => {
@@ -313,7 +423,7 @@ describe("Composer", () => {
 
   it("hides the note before the first answer but keeps its room, so the docked field stays put", () => {
     renderComposer({ beforeAnswer: true });
-    const note = screen.getByText(/Data behandlas inom er infrastruktur/);
+    const note = screen.getByText("Kontrollera viktiga uppgifter mot källorna.");
     expect(note.className).toContain("invisible");
     expect(note.getAttribute("aria-hidden")).toBe("true");
   });
@@ -364,7 +474,7 @@ describe("Composer panels", () => {
           <ChatTools
             servers={[{ id: "lou", name: "LOU-register", description: null, icon_url: null }]}
             autoAcceptTools={false}
-            onDisabledServerIdsChange={vi.fn()}
+            onDisabledToolsChange={vi.fn()}
             onAutoAcceptToolsChange={vi.fn()}
           />
         }

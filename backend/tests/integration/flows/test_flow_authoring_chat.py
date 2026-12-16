@@ -19,7 +19,7 @@ from eneo.audit.domain.action_types import ActionType
 from eneo.database.tables.ai_models_table import CompletionModels
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.flow_authoring_chats_table import FlowAuthoringChats
-from eneo.database.tables.flow_tables import Flows
+from eneo.database.tables.flow_tables import Flows, FlowSteps
 from eneo.database.tables.prompts_table import Prompts, PromptsAssistants
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.security_classifications_table import (
@@ -28,6 +28,7 @@ from eneo.database.tables.security_classifications_table import (
 from eneo.database.tables.tenant_table import Tenants
 from eneo.flows.application.flow_authoring_chat import (
     AUTHORING_INSTRUCTIONS,
+    authoring_chat_binding,
     load_authoring_chat,
 )
 from eneo.flows.domain.step_kinds import FlowStepKind, StepKindValues
@@ -541,6 +542,15 @@ async def test_reordered_steps_keep_reading_the_steps_they_read(client, enabled_
     assert len(current["steps"]) == 3
 
 
+def _assert_reader_changes(result, *expected):
+    receipt = json.loads(_page(result)["content"])
+    assert receipt["saved"] and receipt.get("changes_complete", True)
+    assert receipt["also_changed"] == result.structuredContent["also_changed"]
+    assert [item for item in receipt["also_changed"] if "settings" not in item] == [
+        {"step_order": order, "fields": [field]} for order, field in expected
+    ]
+
+
 async def test_chat_moves_and_removes_steps_through_the_same_rules(
     client, enabled_flow, db_container, admin_user
 ):
@@ -583,6 +593,7 @@ async def test_chat_moves_and_removes_steps_through_the_same_rules(
 
     moved = await flows.move_step(ctx, revision, UUID(draft["id"]), 2)
     assert not moved.isError, moved.content[0].text
+    assert moved.structuredContent["order_change"] == {"before": 3, "after": 2}
     revision += 1
     order = json.loads(_page(moved)["content"])["steps"]
     assert [item["step_id"] for item in order] == [
@@ -594,9 +605,12 @@ async def test_chat_moves_and_removes_steps_through_the_same_rules(
     assert await _prompt(client, base, headers, write) == (
         "Write from {{step_3.output}}."
     )
+    _assert_reader_changes(moved, (4, "assistant.prompt"))
+    assert "Write from" not in moved.content[0].text
 
     removed = await flows.remove_step(ctx, revision, UUID(draft["id"]))
     assert not removed.isError, removed.content[0].text
+    assert removed.structuredContent["order_change"] == {"before": 2, "after": None}
     revision += 1
     current = (await client.get(base + "/", headers=headers)).json()
     assert [step["id"] for step in current["steps"]] == [
@@ -607,6 +621,7 @@ async def test_chat_moves_and_removes_steps_through_the_same_rules(
     assert await _prompt(client, base, headers, write) == (
         "Write from {{step_2.output}}."
     )
+    _assert_reader_changes(removed, (3, "assistant.prompt"))
 
     ahead = await flows.move_step(ctx, revision, UUID(write["id"]), 2)
     assert ahead.isError
@@ -687,6 +702,11 @@ async def test_chat_renames_carry_reads_and_a_refused_edit_audits_nothing(
     assert not renamed.isError, renamed.content[0].text
     # The change is judged against the suggestions: a rename introduces none.
     assert _page(renamed)["introduced_suggestions"] == []
+    receipt = json.loads(_page(renamed)["content"])
+    assert receipt["also_changed"] == [
+        {"step_order": 2, "fields": ["assistant.prompt"]}
+    ]
+    assert "Write from" not in renamed.content[0].text
     assert isinstance(_page(renamed)["suggestion_count"], int)
     revision += 1
     assert await _prompt(client, base, headers, write) == (
@@ -708,6 +728,7 @@ async def test_chat_renames_carry_reads_and_a_refused_edit_audits_nothing(
     assert await _prompt(client, base, headers, write) == (
         "Write from {{ Facts }} for {{ flow_input.ort }}."
     )
+    _assert_reader_changes(field_renamed, (2, "assistant.prompt"))
 
     removed = await flows.update_flow_settings(
         ctx, revision, {"metadata_json": {"form_schema": {"fields": []}}}
@@ -780,7 +801,18 @@ async def test_chat_edit_of_a_shared_assistant_gives_the_step_its_own_copy(
     )
 
     assert not result.isError, result.content[0].text
-    copy_id = json.loads(_page(result)["content"])["assistant_id"]
+    receipt = json.loads(_page(result)["content"])
+    copy_id = receipt["assistant_id"]
+    assert receipt["changes"] == [{"field": "assistant.prompt"}]
+    assert receipt["also_changed"] == [{"step_order": 2, "fields": ["assistant_id"]}]
+    assert "Shared prompt." not in result.content[0].text
+    assert result.structuredContent["changes"][0]["fields"] == [
+        {
+            "field": "assistant.prompt",
+            "before": "Shared prompt.",
+            "after": "Only for Check.",
+        }
+    ]
     assert copy_id != collect["assistant_id"]
     current = (await client.get(base + "/", headers=headers)).json()
     assert current["draft_revision"] == revision + 1
@@ -792,6 +824,173 @@ async def test_chat_edit_of_a_shared_assistant_gives_the_step_its_own_copy(
     assert await _prompt(client, base, headers, current["steps"][1]) == (
         "Only for Check."
     )
+
+
+async def test_chat_receipt_reflects_public_assistant_values_on_the_new_copy(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    collect, check, revision = await _two_steps_sharing_an_assistant(
+        client, flow, headers, base
+    )
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    result = await flows.update_step(
+        ctx,
+        revision,
+        UUID(check["id"]),
+        assistant_changes={"description": "Second step only"},
+    )
+    assert not result.isError, result.content[0].text
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["steps"][0]["assistant_id"] == collect["assistant_id"]
+    copied = saved["steps"][1]["assistant_id"]
+    assert copied != collect["assistant_id"]
+    read = await client.get(base + f"/assistants/{copied}/", headers=headers)
+    (field,) = result.structuredContent["changes"][0]["fields"]
+    assert field["field"] == "assistant.description"
+    assert field["after"] == read.json()["description"] == "Second step only"
+    assert "Second step only" not in result.content[0].text
+
+
+async def test_missing_room_for_a_receipt_rolls_back_the_revision_and_copy(
+    client, enabled_flow, db_container, admin_user, monkeypatch
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    _, check, revision = await _two_steps_sharing_an_assistant(
+        client, flow, headers, base
+    )
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    original = (await client.get(base + "/", headers=headers)).json()
+    monkeypatch.setattr(flows, "default_page_cap", lambda: 120)
+    result = await flows.update_step(
+        ctx,
+        revision,
+        UUID(check["id"]),
+        assistant_changes={"description": "Never persisted"},
+    )
+    assert result.isError is True
+    assert "rolled back" in result.content[0].text
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["draft_revision"] == revision
+    assert saved["steps"] == original["steps"]
+
+
+async def test_a_suggestion_previews_targets_and_names_the_saved_effects(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    steps = [
+        _new_step("Read", "First task.", input_source="flow_input"),
+        _new_step(
+            "Check",
+            "Check independently.\n{{ step_1.output.text }}",
+            input_source="previous_step",
+        ),
+    ]
+    for step in steps:
+        step["configuration"]["output_mode"] = "pass_through"
+    created = await client.patch(
+        base + "/editor/",
+        headers=headers,
+        json={
+            "expected_revision": flow["draft_revision"],
+            "definition": {},
+            "new_steps": steps,
+        },
+    )
+    assert created.status_code == 200, created.text
+    first, second = created.json()["steps"]
+    revision = created.json()["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    read = await flows.read_flow_suggestions(ctx)
+    assert not read.isError
+    data = json.loads(_page(read)["content"])
+    assert data["runs"] is None
+    item = next(item for item in data["items"] if item["code"] == "duplicate_read")
+    assert item["fix"] == {
+        "kind": "patch",
+        "writes": [{"step_id": second["id"], "fields": ["assistant.prompt"]}],
+    }
+    assert "Check independently." not in read.content[0].text
+    assert "step_1.output.text" in await _prompt(client, base, headers, second)
+    changed = await flows.apply_flow_suggestions(ctx, [item["fingerprint"]], revision)
+    assert not changed.isError, changed.content[0].text
+    receipt = json.loads(_page(changed)["content"])
+    assert receipt["also_changed"] == [
+        {"step_order": 2, "fields": ["assistant.prompt"]}
+    ]
+    assert changed.structuredContent["also_changed"] == receipt["also_changed"]
+    assert await _prompt(client, base, headers, first) == "First task."
+    assert (
+        await _prompt(client, base, headers, second)
+    ).strip() == "Check independently."
+    stale = await flows.apply_flow_suggestions(ctx, [item["fingerprint"]], revision)
+    assert stale.isError
+    assert (await client.get(base + "/", headers=headers)).json()[
+        "draft_revision"
+    ] == revision + 1
+
+
+async def test_applying_only_the_second_suggestion_keeps_the_first_available(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    first_prompt = "Check dates.\n{{ step_1.output.text }}"
+    second_prompt = "Check names.\n{{ step_2.output.text }}"
+    steps = [
+        _new_step("Read", "Read the notes.", input_source="flow_input"),
+        _new_step("Dates", first_prompt, input_source="previous_step"),
+        _new_step("Names", second_prompt, input_source="previous_step"),
+    ]
+    for step in steps:
+        step["configuration"]["output_mode"] = "pass_through"
+    created = await client.patch(
+        base + "/editor/",
+        headers=headers,
+        json={
+            "expected_revision": flow["draft_revision"],
+            "definition": {},
+            "new_steps": steps,
+        },
+    )
+    assert created.status_code == 200, created.text
+    _, dates, names = created.json()["steps"]
+    revision = created.json()["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+
+    async def duplicate_reads():
+        read = await flows.read_flow_suggestions(ctx)
+        assert not read.isError, read.content[0].text
+        data = json.loads(_page(read)["content"])
+        return [item for item in data["items"] if item["code"] == "duplicate_read"]
+
+    first, second = await duplicate_reads()
+    for item, step in [(first, dates), (second, names)]:
+        assert item["fix"]["writes"] == [
+            {"step_id": step["id"], "fields": ["assistant.prompt"]}
+        ]
+
+    chosen = second["fingerprint"]
+    changed = await flows.apply_flow_suggestions(ctx, [chosen], revision)
+    assert not changed.isError, changed.content[0].text
+    receipt = json.loads(_page(changed)["content"])
+    assert receipt["applied"] == [chosen]
+    assert receipt["skipped"] == []
+    assert receipt["also_changed"] == [
+        {"step_order": 3, "fields": ["assistant.prompt"]}
+    ]
+
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["draft_revision"] == revision + 1
+    _, saved_dates, saved_names = saved["steps"]
+    assert await _prompt(client, base, headers, saved_dates) == first_prompt
+    assert (await _prompt(client, base, headers, saved_names)).strip() == "Check names."
+    (remaining,) = await duplicate_reads()
+    assert remaining["fingerprint"] == first["fingerprint"]
 
 
 async def test_an_empty_assistant_change_leaves_a_shared_assistant_shared(
@@ -1006,6 +1205,154 @@ async def model_choices(
         without_tools_id=ids[1],
         outside_id=ids[2],
     )
+
+
+async def test_step_assistant_cannot_pair_a_cached_model_with_a_new_revision(
+    client, model_choices: ModelChoices, db_container, admin_user, monkeypatch
+):
+    from eneo.flows.infrastructure.flow_repo import FlowRepository
+
+    m = model_choices
+    base = f"/api/v1/flows/{m.flow['id']}"
+    response = await client.patch(
+        base + "/editor/",
+        headers=m.headers,
+        json={
+            "expected_revision": m.flow["draft_revision"],
+            "definition": {},
+            "new_steps": [_new_step("Check", "Check.", input_source="flow_input")],
+        },
+    )
+    assert response.status_code == 200, response.text
+    revision = response.json()["draft_revision"]
+    step = response.json()["steps"][0]
+    ctx = await _editing_chat(
+        client, db_container, admin_user, base, m.headers, revision
+    )
+    step_id = UUID(step["id"])
+    version = FlowRepository.definition_version
+    held = []
+
+    async def commit_after_settings(repo, **kwargs):
+        if not held:
+            # Keep the first reader's ORM value alive while a separate
+            # authoring transaction changes both the model and its settings.
+            held.append(await repo.session.get(Assistants, UUID(step["assistant_id"])))
+            assert held[0].completion_model_id != UUID(m.strong_id)
+            changed = await flows.update_step(
+                ctx,
+                revision,
+                step_id,
+                assistant_changes={
+                    "completion_model": {"id": m.strong_id},
+                    "completion_model_kwargs": {"reasoning_effort": "low"},
+                },
+            )
+            assert not changed.isError, changed.content[0].text
+        return await version(repo, **kwargs)
+
+    monkeypatch.setattr(FlowRepository, "definition_version", commit_after_settings)
+    result = await flows.read_step_assistant(ctx, step_id, section="models")
+    assert not result.isError, result.content[0].text
+    page = _page(result)
+    assert page["draft_revision"] == revision + 1
+    value = json.loads(page["content"])
+    assert value["completion_model"]["id"] == m.strong_id
+    assert value["completion_model_kwargs"]["reasoning_effort"] == "low"
+
+
+async def test_step_model_choices_and_settings_follow_the_saved_step_only(
+    client, model_choices: ModelChoices, db_container, admin_user
+):
+    m = model_choices
+    base = f"/api/v1/flows/{m.flow['id']}"
+    collect, check, revision = await _two_steps_sharing_an_assistant(
+        client, m.flow, m.headers, base
+    )
+    ctx = await _editing_chat(
+        client, db_container, admin_user, base, m.headers, revision
+    )
+    step_id = UUID(check["id"])
+
+    async def read(section="settings"):
+        result = await flows.read_step_assistant(ctx, step_id, section=section)
+        assert not result.isError, result.content[0].text
+        page = _page(result)
+        assert page["next_offset"] is None
+        return page["draft_revision"], json.loads(page["content"])
+
+    chosen = await flows.update_step(
+        ctx,
+        revision,
+        step_id,
+        assistant_changes={
+            "completion_model": {"id": m.strong_id},
+            "completion_model_kwargs": {"reasoning_effort": "low"},
+        },
+    )
+    assert not chosen.isError, chosen.content[0].text
+    saved_revision, settings = await read()
+    assert saved_revision == revision + 1
+    assert settings["step_id"] == str(step_id)
+    assert settings["id"] != collect["assistant_id"]
+    assert settings["completion_model"]["id"] == m.strong_id
+    assert settings["completion_model_kwargs"]["reasoning_effort"] == "low"
+    assert settings["prompt"] == {"text": "Shared prompt.", "description": None}
+    assert (
+        not {"user", "allowed_attachments", "mcp_servers", "qualifying_models"}
+        & settings.keys()
+    )
+    assert set(settings["completion_model"]) <= {"id", "name", "nickname"}
+    before = await _assistant_model(db_container, settings["id"])
+
+    edited = await flows.update_step(
+        ctx,
+        saved_revision,
+        step_id,
+        assistant_changes={"prompt": {"text": "Check again."}},
+    )
+    assert not edited.isError, edited.content[0].text
+    assert await _assistant_model(db_container, settings["id"]) == before
+
+    revision, options = await read("models")
+    assert revision == saved_revision + 1
+    assert "prompt" not in options
+    models = {item["id"]: item for item in options["qualifying_models"]}
+    assert m.outside_id not in models
+    assert models[m.strong_id]["settings"]["reasoning_effort"]["options"] == [
+        "low",
+        "medium",
+        "high",
+    ]
+    # A step model need not be able to call the chat's tools.
+    assert models[m.without_tools_id]["omitted_saved_settings"] == ["reasoning_effort"]
+    switched = await flows.update_step(
+        ctx,
+        revision,
+        step_id,
+        assistant_changes={"completion_model": {"id": m.without_tools_id}},
+    )
+    assert not switched.isError, switched.content[0].text
+    revision, actual = await read()
+    assert revision == saved_revision + 2
+    assert actual["completion_model"]["id"] == m.without_tools_id
+    assert actual["completion_model_kwargs"] == settings["completion_model_kwargs"]
+    assert actual["prompt"]["text"] == "Check again."
+
+    # A legacy model may have lost a limit. Its classification and the
+    # draft revision are unchanged, but the model can no longer run.
+    assert "cannot_run_without" not in models[m.without_tools_id]
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(CompletionModels)
+            .where(CompletionModels.id == UUID(m.without_tools_id))
+            .values(max_output_tokens=None)
+        )
+    same_revision, options = await read("models")
+    assert same_revision == revision
+    updated = {item["id"]: item for item in options["qualifying_models"]}
+    assert updated.keys() == models.keys()
+    assert updated[m.without_tools_id]["cannot_run_without"] == ["max_output_tokens"]
 
 
 async def test_a_chosen_model_reaches_the_chats_assistant_and_null_returns_to_the_default(
@@ -1379,7 +1726,9 @@ async def _set_editing(client, setup: ModelChoices, chat: dict, editing: bool) -
     return response.json()
 
 
-def _capture_model_history(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+def _capture_model_history(
+    monkeypatch: pytest.MonkeyPatch, *, offered_tools: list[set[str]] | None = None
+) -> list[list[str]]:
     """Answer every turn without a provider; record the history it was given."""
     histories: list[list[str]] = []
 
@@ -1388,6 +1737,14 @@ def _capture_model_history(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         histories.append(
             [item.question for item in (session.questions if session else [])]
         )
+        if offered_tools is not None:
+            offered_tools.append(
+                {
+                    tool.name
+                    for server in kwargs["internal_mcp_servers"]
+                    for tool in server.tools
+                }
+            )
         model = kwargs.get("completion_model_override") or self.completion_model
         return (
             CompletionModelResponse(
@@ -1398,6 +1755,72 @@ def _capture_model_history(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     monkeypatch.setattr(Assistant, "ask", ask)
     return histories
+
+
+async def test_a_flow_message_can_only_narrow_the_saved_mode(
+    client, model_choices: ModelChoices, monkeypatch: pytest.MonkeyPatch
+):
+    setup = model_choices
+    offered: list[set[str]] = []
+    _capture_model_history(monkeypatch, offered_tools=offered)
+
+    async def send(**options):
+        response = await client.post(
+            "/api/v1/conversations/?version=3",
+            headers=setup.headers,
+            json={
+                "session_id": setup.chat["session_id"],
+                "question": "Beskriv stegen.",
+                **options,
+            },
+        )
+        assert response.status_code == 200, response.text
+        tools = offered[-1]
+        assert "read_flow" in tools
+        # This flow is a draft. Only an editing turn can publish and then run.
+        assert ("run_flow" in tools) == ("publish_flow" in tools)
+        return tools & flows.EDIT_MODE_TOOLS
+
+    # A second tab enables editing before the first tab's Ask reaches us.
+    editing = await _set_editing(client, setup, setup.chat, True)
+    assert editing["session_id"] == setup.chat["session_id"]
+    assert not await send(flow_draft_editing_allowed=False)
+    # This did not change the saved mode, including for older clients.
+    assert await send() == flows.EDIT_MODE_TOOLS
+    assert await send(flow_draft_editing_allowed=True) == flows.EDIT_MODE_TOOLS
+    await _set_editing(client, setup, editing, False)
+    assert not await send(flow_draft_editing_allowed=True)
+
+
+@pytest.mark.parametrize("editing", [False, True])
+async def test_flow_sketch_is_opt_in_per_message_and_preserves_editing_tools(
+    client, model_choices: ModelChoices, monkeypatch: pytest.MonkeyPatch, editing: bool
+):
+    setup = model_choices
+    chat = setup.chat
+    if editing:
+        chat = await _set_editing(client, setup, chat, True)
+    offered: list[set[str]] = []
+    _capture_model_history(monkeypatch, offered_tools=offered)
+
+    for options in ({"flow_sketch_enabled": True}, {}, {"flow_sketch_enabled": False}):
+        response = await client.post(
+            "/api/v1/conversations/?version=3",
+            headers=setup.headers,
+            json={
+                "session_id": chat["session_id"],
+                "question": "Beskriv stegen.",
+                **options,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    enabled, omitted, disabled = offered
+    assert "sketch_flow" not in omitted
+    assert enabled == omitted | {"sketch_flow"}
+    assert disabled == omitted
+    expected_edits = flows.EDIT_MODE_TOOLS if editing else set()
+    assert enabled & flows.EDIT_MODE_TOOLS == expected_edits
 
 
 async def test_edit_mode_after_a_pause_starts_a_new_conversation_the_model_sees_alone(
@@ -2033,6 +2456,7 @@ async def test_a_recording_put_first_takes_the_run_input_over_in_one_revision(
     assert steps[2]["input_bindings"] == {
         "question": "Sammanfattning: {{ step_2.output.text }}"
     }
+    _assert_reader_changes(added, (2, "input_source"), (3, "input_bindings"))
     metadata = current["metadata_json"]
     assert metadata["form_schema"]["fields"][0]["role"] == "run_label"
     assert metadata["wizard"]["transcription_enabled"] is True
@@ -2148,6 +2572,286 @@ async def test_a_flow_is_built_by_kinds_with_the_values_each_takes(
         "Beslut {{ step_1.output.structured.beslut }}"
     )
     assert (word["output_mode"], word["output_type"]) == ("template_fill", "docx")
+
+
+async def test_editor_publication_masks_edit_tools_and_refuses_pending_actions(
+    client, enabled_flow, db_container, admin_user, monkeypatch
+):
+    from eneo.flows.api import (
+        flow_run_lifecycle_router,
+        flow_run_retry_router,
+        flow_run_review_router,
+    )
+
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    chat = (await client.post(base + "/authoring-chat/", headers=headers)).json()
+    ctx = _loopback_ctx(await _chat_token(db_container, admin_user, chat))
+
+    async def binding():
+        async with db_container() as container:
+            bound = await authoring_chat_binding(
+                container,
+                session_id=UUID(chat["session_id"]),
+                assistant_id=UUID(chat["assistant_id"]),
+            )
+            assert str(bound.flow_id) == flow["id"]
+            return bound.editing, bound.published_version
+
+    saved = await client.patch(
+        base + "/editor/",
+        headers=headers,
+        json={
+            "expected_revision": flow["draft_revision"],
+            "definition": {},
+            "new_steps": [_new_step("Write", "Write.", input_source="flow_input")],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()["draft_revision"]
+    assert await binding() == (True, None)
+
+    published = await client.post(base + "/publish/", headers=headers)
+    assert published.status_code == 200, published.text
+    assert await binding() == (False, 1)
+    assert not (await flows.read_flow(ctx)).isError
+
+    # Approved runtime actions still get as far as their own permission
+    # checks. Stop at the route so no job is dispatched.
+    async def reached_runtime(*, id, **kwargs):
+        assert id == UUID(flow["id"])
+        raise NotFoundException("Reached runtime.")
+
+    monkeypatch.setattr(flow_run_lifecycle_router, "create_flow_run", reached_runtime)
+    monkeypatch.setattr(flow_run_lifecycle_router, "cancel_flow_run", reached_runtime)
+    monkeypatch.setattr(
+        flow_run_retry_router, "retry_flow_run_from_failed_step", reached_runtime
+    )
+    monkeypatch.setattr(
+        flow_run_review_router, "approve_flow_run_review_checkpoint", reached_runtime
+    )
+    for action in (
+        await flows.run_flow(ctx, 1, "new", {}),
+        await flows.retry_run(ctx, uuid4(), "retry"),
+        await flows.cancel_run(ctx, uuid4()),
+        await flows.review_run(ctx, uuid4(), uuid4(), 1, "approve"),
+    ):
+        assert action.isError and _page(action)["message"] == "Reached runtime."
+
+    # The earlier turn could still have these calls waiting for approval.
+    for action in (
+        await flows.publish_flow(ctx, revision),
+        await flows.dismiss_flow_suggestion(ctx, "pending", "unused_step"),
+    ):
+        assert action.isError and _page(action)["code"] == "flow_published"
+
+    unpublished = await client.post(base + "/unpublish/", headers=headers)
+    assert unpublished.status_code == 200, unpublished.text
+    assert await binding() == (True, None)
+
+
+@pytest.mark.parametrize("changes", [1, 2])
+async def test_read_flow_never_mixes_revisions_when_the_editor_saves_between_queries(
+    client, enabled_flow, db_container, admin_user, monkeypatch, changes
+):
+    from eneo.flows.application import flow_authoring_operations as operations
+    from eneo.flows.infrastructure.flow_repo import FlowRepository
+
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    revision = flow["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    read = operations.get_flow_definition
+    get_steps = FlowRepository._get_flow_steps
+    committed = 0
+    reader = None
+
+    async def commit_before_steps(repo, **kwargs):
+        nonlocal committed
+        # The editor also reads the steps, in its own transaction.
+        if repo.session is reader and committed < changes:
+            committed += 1
+            response = await client.patch(
+                base + "/editor/",
+                headers=headers,
+                json={
+                    "expected_revision": revision + committed - 1,
+                    "definition": {"name": f"Changed in editor {committed}"},
+                    "new_steps": []
+                    if committed > 1
+                    else [_new_step("Added", "Edited", input_source="flow_input")],
+                },
+            )
+            assert response.status_code == 200, response.text
+        return await get_steps(repo, **kwargs)
+
+    async def interleaved(flow_id, request, container):
+        nonlocal reader
+        reader = container.session()
+        # Only the definition read, after the chat binding check.
+        with monkeypatch.context() as patch:
+            patch.setattr(FlowRepository, "_get_flow_steps", commit_before_steps)
+            return await read(flow_id, request, container)
+
+    monkeypatch.setattr(operations, "get_flow_definition", interleaved)
+    result = await flows.read_flow(ctx, section="steps")
+
+    assert committed == changes
+    page = _page(result)
+    if changes == 2:
+        assert result.isError and page["code"] == "stale_revision"
+        assert page["current_revision"] == revision + 2
+        assert "content" not in page
+        return
+    assert not result.isError, result.content[0].text
+    assert page["draft_revision"] == revision + 1
+    content = json.loads(page["content"])
+    assert content["name"] == "Changed in editor 1"
+    assert [step["prompt"] for step in content["steps"]] == ["Edited"]
+
+
+async def test_read_flow_cannot_pair_a_cached_step_with_a_new_prompt(
+    client, enabled_flow, db_container, admin_user, monkeypatch
+):
+    from eneo.flows.infrastructure.flow_repo import FlowRepository
+
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    saved = await client.patch(
+        base + "/editor/",
+        headers=headers,
+        json={
+            "expected_revision": flow["draft_revision"],
+            "definition": {},
+            "new_steps": [_new_step("Before", "Old prompt", input_source="flow_input")],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()["draft_revision"]
+    step_id = UUID(saved.json()["steps"][0]["id"])
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    version = FlowRepository.definition_version
+    held = []
+
+    async def commit_after_prompts(repo, **kwargs):
+        # Keep the old entities alive in the reader's identity map through
+        # the retry. The writer changes both the step and its selected prompt.
+        if not held:
+            held.append(await repo.session.get(FlowSteps, step_id))
+            held.append(await repo.session.get(Flows, UUID(flow["id"])))
+            assert held[0].user_description == "Before"
+            changed = await flows.update_step(
+                ctx,
+                revision,
+                step_id,
+                changes={"user_description": "After"},
+                assistant_changes={"prompt": {"text": "New prompt"}},
+            )
+            assert not changed.isError, changed.content[0].text
+        return await version(repo, **kwargs)
+
+    monkeypatch.setattr(FlowRepository, "definition_version", commit_after_prompts)
+    result = await flows.read_flow(ctx, section="steps")
+    assert not result.isError, result.content[0].text
+    assert _page(result)["draft_revision"] == revision + 1
+    (step,) = json.loads(_page(result)["content"])["steps"]
+    assert (step["user_description"], step["prompt"]) == ("After", "New prompt")
+
+
+@pytest.mark.parametrize("invalid", [{}, {"type": "string"}, {"type": "unknown"}])
+async def test_chat_refuses_unusable_structured_roots_without_saving(
+    client, enabled_flow, db_container, admin_user, invalid
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    revision = flow["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    refused = await flows.add_step(
+        ctx,
+        revision,
+        "Invalid",
+        FlowStepKind.STRUCTURED,
+        values={"instruction": "Return decisions.", "output_contract": invalid},
+    )
+    assert refused.isError
+    unchanged = (await client.get(base + "/", headers=headers)).json()
+    assert unchanged["draft_revision"] == revision and not unchanged["steps"]
+
+
+async def test_large_example_saves_once_and_the_last_field_can_be_checked(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    revision = flow["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    added = await flows.add_step(
+        ctx,
+        revision,
+        "Extract",
+        FlowStepKind.AI,
+        values={"instruction": "Extract fields."},
+    )
+    assert not added.isError, added.content[0].text
+    step_id = UUID(json.loads(_page(added)["content"])["step_id"])
+    example = {f"field{n}": n for n in range(499)}
+    example["last.field"] = 500
+    result = await flows.contract_from_example(
+        ctx, revision + 1, step_id, json.dumps(example)
+    )
+    assert not result.isError, result.content[0].text
+    page = _page(result)
+    assert page["next_offset"] is None
+    receipt = json.loads(page["content"])
+    assert receipt["saved"] and receipt["not_variable"] == ["last.field"]
+    assert receipt["not_word"] == ["last.field"]
+    saved = (await client.get(base + "/", headers=headers)).json()
+    assert saved["draft_revision"] == page["draft_revision"] == revision + 2
+    assert set(saved["steps"][0]["output_contract"]["properties"]) == set(example)
+
+
+async def test_chat_saves_an_exact_array_contract_and_upload_limit_together(
+    client, enabled_flow, db_container, admin_user
+):
+    flow, headers = enabled_flow
+    base = f"/api/v1/flows/{flow['id']}"
+    revision = flow["draft_revision"]
+    ctx = await _editing_chat(client, db_container, admin_user, base, headers, revision)
+    contract = {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "required": ["decision", "owner"],
+            "properties": {
+                "decision": {"type": "string"},
+                "owner": {"type": ["string", "null"]},
+            },
+            "additionalProperties": False,
+        },
+    }
+    values = {
+        "instruction": "One record per decision. Preserve missing owners as null.",
+        "upload": {"input_format": "document", "max_files": 2},
+        "output_contract": contract,
+    }
+    added = await flows.add_step(
+        ctx, revision, "Decisions", FlowStepKind.STRUCTURED, values=values
+    )
+
+    assert not added.isError, added.content[0].text
+    page = _page(added)
+    assert page["draft_revision"] == revision + 1
+    receipt = json.loads(page["content"])["step"]
+    (step,) = (await client.get(base + "/", headers=headers)).json()["steps"]
+    assert receipt["output_contract"] == step["output_contract"] == contract
+    assert (
+        receipt["configured_max_files"]
+        == step["input_config"]["runtime_input"]["max_files"]
+        == 2
+    )
+    overview = json.loads(_page(await flows.read_flow(ctx))["content"])
+    assert overview["steps"][0]["configured_max_files"] == 2
+    assert overview["steps"][0]["upload_required"] is True
 
 
 async def test_a_step_added_with_an_upload_and_long_material_is_saved_with_both(

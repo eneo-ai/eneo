@@ -219,6 +219,8 @@ export type EneoMessageMetadata = {
   feedback?: AnswerRating;
   /** A saved question whose turn ended without any answer (failed or stopped at once). */
   unanswered?: boolean;
+  /** A saved group question can name its own recipient. */
+  retryTools?: ConversationBody["tools"];
 };
 
 export type EneoUIMessage = UIMessage<EneoMessageMetadata, EneoDataParts>;
@@ -236,5 +238,9 @@ export type ConversationBody = {
   require_tool_approval?: boolean;
   /** The chat shows a question the assistant asks (its `ask_user` step) above the composer. */
   allow_questions?: boolean;
+  /** A flow message may narrow the tools available in the server's saved mode. */
+  flow_draft_editing_allowed?: boolean;
+  /** Only the flow chat can display a structured workflow proposal. */
+  flow_sketch_enabled?: boolean;
   disabled_mcp_server_ids?: string[];
 };

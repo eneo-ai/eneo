@@ -1,7 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Spinner } from "@astryxdesign/core/Spinner";
-import { useMediaQuery, useMergedRefs } from "@astryxdesign/core/hooks";
+import { useMediaQuery, useMergedRefs, useScrollableArea } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter, Stack } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
 import { useTranslations } from "use-intl";
@@ -10,6 +10,7 @@ import {
   cloneElement,
   isValidElement,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -33,7 +34,7 @@ type ConfirmSurfaceProps = {
   onRequestClose: () => void;
   title: string;
   description: string;
-  confirmLabel: string;
+  confirmLabel: string | null;
   /** The way back, when "Avbryt" would read as the action (an editor's own "Avbryt" opened it). */
   cancelLabel?: string;
   variant: "default" | "destructive";
@@ -80,15 +81,35 @@ function ConfirmSurface({
   const titleId = useId();
   const descriptionId = useId();
   const isSmallScreen = useMediaQuery(SMALL_SCREEN_QUERY);
+  // LayoutContent alone can leave a long explanation out of the tab order.
+  // Give it a named keyboard stop only when the available height clips it.
+  const { getViewportProps, getContentProps } = useScrollableArea({
+    axis: "block",
+    keyboardAccess: { owner: "viewport", role: "region", label: title },
+    overscroll: "contain"
+  });
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
+
+  // The owner can withdraw the action while it has focus. Leave one way
+  // out and focus it, including when the old confirmation button went away.
+  const notice = confirmLabel === null;
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open && notice) cancelRef.current?.focus();
+  }, [open, notice]);
+
   if (!mounted) return null;
 
   const cancel = (
     <Button
       key="cancel"
-      variant="ghost"
-      label={cancelLabel ?? t("cancel")}
+      ref={cancelRef}
+      variant={notice ? "primary" : "ghost"}
+      label={cancelLabel ?? (notice ? t("close") : t("cancel"))}
+      // The dialog is already open when a confirmation is withdrawn.
+      // Give the remaining button the reason even without a dialog re-entry.
+      aria-describedby={notice ? descriptionId : undefined}
       // eslint-disable-next-line eneo/no-busy-disabled-button -- the dismiss button, named by the caller; it waits while the action runs, whose own button holds the focus.
       isDisabled={busy}
       width={isSmallScreen ? "100%" : undefined}
@@ -98,7 +119,7 @@ function ConfirmSurface({
       data-autofocus=""
     />
   );
-  const action = (
+  const action = notice ? null : (
     <Button
       key="action"
       variant={variant === "destructive" ? "destructive" : "primary"}
@@ -130,10 +151,15 @@ function ConfirmSurface({
       width={440}
     >
       <Layout
-        height="auto"
         content={
-          <LayoutContent>
-            <div className="flex flex-col gap-4">
+          <LayoutContent
+            isScrollable={false}
+            {...getViewportProps<HTMLDivElement>({
+              className:
+                "focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
+            })}
+          >
+            <div {...getContentProps<HTMLDivElement>({ className: "flex flex-col gap-4" })}>
               <div className="flex flex-col gap-2 wrap-anywhere">
                 <Heading level={2} id={titleId}>
                   {title}
@@ -201,7 +227,8 @@ export function ConfirmDialogControlled({
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
-  confirmLabel: string;
+  /** Null withdraws a confirmation that no longer applies, leaving only Close. */
+  confirmLabel: string | null;
   cancelLabel?: string;
   variant?: "default" | "destructive";
   pending?: boolean;

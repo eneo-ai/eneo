@@ -106,6 +106,29 @@ it("says when an estimate for the current request is on its way, and only then",
   expect(result.current).toEqual({ estimate: null, pending: false });
 });
 
+it("drops the omitted count as soon as the attachments leave the draft", async () => {
+  vi.useFakeTimers();
+  api.POST.mockResolvedValueOnce({
+    data: { ...baseline, excluded_file_count: 20 },
+    response: new Response()
+  });
+  api.POST.mockImplementation(() => new Promise(() => {}));
+  const question = "Which documents were used?";
+  const { result, rerender } = renderHook(usePreflight, {
+    initialProps: {
+      question,
+      fileIds: Array.from({ length: 20 }, (_, i) => String(i)),
+      sessionId: "session"
+    }
+  });
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  expect(result.current.estimate?.excluded_file_count).toBe(20);
+  rerender({ question, fileIds: [], sessionId: "session" });
+  expect(result.current).toEqual({ pending: true, estimate: null });
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  expect(result.current).toEqual({ pending: true, estimate: null });
+});
+
 it("never warns of an overflow from an earlier request's estimate", async () => {
   vi.useFakeTimers();
   const huge = { ...baseline, input_tokens: 20_000 };
@@ -131,7 +154,7 @@ it("never warns of an overflow from an earlier request's estimate", async () => 
 it("counts the assistant baseline once and exposes Skills as a subset of its prompt", () => {
   expect(
     deriveContextUsage({
-      preflight: baseline,
+      preflight: { ...baseline, excluded_file_count: 2 },
       lockedInputTokens: 0,
       lockedOutputTokens: 0,
       fallbackContextLimit: 0
@@ -140,6 +163,7 @@ it("counts the assistant baseline once and exposes Skills as a subset of its pro
     assistantPromptTokens: 500,
     assistantAttachmentTokens: 300,
     skillContextTokens: 200,
+    excludedFileCount: 2,
     usedTokens: 800
   });
 });
