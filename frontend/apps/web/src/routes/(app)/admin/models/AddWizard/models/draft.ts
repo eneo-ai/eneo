@@ -61,8 +61,9 @@ export interface ModelDraftState {
   maxInputStr: string;
   hosting: string;
   description: string;
-  /** USD per token. Stored as a string while the user types so empty input is
-   *  unambiguous (vs. NaN/0). Converted on submit. */
+  /** Saved rates in form units, only for an existing model whose ID can be edited. */
+  storedTokenPrices?: Readonly<{ name: string; input: string; output: string }>;
+  /** USD per million tokens. Converted to USD per token on submit. */
   inputCostPerTokenStr: string;
   outputCostPerTokenStr: string;
   /** USD per minute of audio (transcription only). */
@@ -386,6 +387,11 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     base.supportsToolCalling = model.supports_tool_calling ?? false;
     base.inputCostPerTokenStr = perMillionFromTokenCost(model.input_cost_per_token);
     base.outputCostPerTokenStr = perMillionFromTokenCost(model.output_cost_per_token);
+    base.storedTokenPrices = {
+      name: model.name.trim(),
+      input: base.inputCostPerTokenStr,
+      output: base.outputCostPerTokenStr
+    };
   } else if (modelType === "embedding" && "dimensions" in model) {
     base.dimensionsStr = model.dimensions != null ? String(model.dimensions) : "";
     base.maxInputStr = model.max_input != null ? String(model.max_input) : "";
@@ -407,12 +413,14 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
 
 /** A deployment's prices must never follow its name into another deployment. */
 export function changeDraftName(draft: ModelDraftState, name: string): ModelDraftState {
-  if (name.trim() === draft.name.trim()) return { ...draft, name };
+  const id = name.trim();
+  if (id === draft.name.trim()) return { ...draft, name };
+  const saved = draft.storedTokenPrices?.name === id ? draft.storedTokenPrices : undefined;
   return {
     ...draft,
     name,
-    inputCostPerTokenStr: "",
-    outputCostPerTokenStr: "",
+    inputCostPerTokenStr: saved?.input ?? "",
+    outputCostPerTokenStr: saved?.output ?? "",
     costPerMinuteStr: "",
     costPerImageStr: ""
   };
