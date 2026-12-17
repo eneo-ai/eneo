@@ -17,6 +17,7 @@ from eneo.widgets.domain.widget import (
     is_public_id,
     normalize_allowed_origins,
 )
+from eneo.widgets.domain.widget_access import WidgetGrant
 
 
 def _widget(**overrides) -> Widget:
@@ -125,6 +126,26 @@ def test_activation_blockers_cover_origins_disclosure_and_target():
     widget.allowed_origins = ["https://www.kommun.se"]
     widget.texts = WidgetTexts()
     assert widget.activation_blockers(target_published=True) == []
+
+
+def test_pause_preserves_bindings_and_archive_releases_them_without_changing_appearance():
+    widget = _widget()
+    template_id = uuid4()
+    grant = WidgetGrant(
+        assistant_id=widget.target_id, kind="collection", resource_id=uuid4()
+    )
+    widget.template_id = template_id
+    widget.approved_access = [grant]
+    widget.activate(by=uuid4())
+    appearance = widget.theme.model_copy()
+    widget.pause()
+    assert widget.template_id == template_id
+    assert widget.approved_access == [grant]
+
+    widget.archive()
+    assert widget.template_id is None
+    assert widget.approved_access is None
+    assert widget.theme == appearance
 
 
 def test_status_transitions_and_token_generation():

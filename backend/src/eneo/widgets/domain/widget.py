@@ -60,9 +60,12 @@ TOKEN_GENERATION_FIELDS = frozenset(
     {"allowed_origins", "limits", "privacy", "bot_protection"}
 )
 
-# The columns pause and archive write. They never touch configuration, so
-# they bypass the revision check: a kill switch must not lose to an autosave.
-LIFECYCLE_FIELDS = frozenset({"status", "paused_at", "token_generation"})
+# These writes hold the widget row lock. Neither can lose to an autosave.
+PAUSE_FIELDS = frozenset({"status", "paused_at", "token_generation"})
+ARCHIVE_FIELDS = frozenset(
+    {"status", "token_generation", "template_id", "approved_access"}
+)
+
 
 # The settings a tenant admin reviewed at activation: where the widget may be
 # framed, what it keeps and how visitors are admitted. On an active widget
@@ -413,7 +416,7 @@ class Widget(BaseModel):
     show_specialist_answers: bool = False
     approved_access: list[WidgetGrant] | None = None
     # The template this widget follows; None for a stand-alone widget. Only
-    # the link/detach commands change it, never a plain update.
+    # link, detach and archive change it, never a plain update.
     template_id: Optional[UUID] = None
     created_by_user_id: Optional[UUID] = None
     activated_by_user_id: Optional[UUID] = None
@@ -532,6 +535,9 @@ class Widget(BaseModel):
             raise BadRequestException("Widget is already archived.")
         self.status = WidgetStatus.ARCHIVED
         self.token_generation += 1
+        # History keeps its own appearance, never a live template or grants.
+        self.template_id = None
+        self.approved_access = None
 
     def apply_update(self, changes: Mapping[str, object]) -> bool:
         """Apply admin-editable fields. Returns True when the token generation

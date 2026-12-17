@@ -41,8 +41,9 @@ from eneo.widgets.domain.visitor import (
     external_tools_for_widget,
 )
 from eneo.widgets.domain.widget import (
+    ARCHIVE_FIELDS,
     GOVERNED_FIELDS,
-    LIFECYCLE_FIELDS,
+    PAUSE_FIELDS,
     BotProtection,
     Widget,
     WidgetLanguage,
@@ -993,9 +994,7 @@ class WidgetService:
             validate_permission(self.user, Permission.WIDGETS)
             await self._require_space_access(widget.space_id, require_edit=True)
         widget.pause()
-        widget = await self.repo.update(
-            widget, check_revision=False, only=LIFECYCLE_FIELDS
-        )
+        widget = await self.repo.update(widget, check_revision=False, only=PAUSE_FIELDS)
         return WidgetView(
             widget,
             ["package_not_checked"],
@@ -1007,8 +1006,6 @@ class WidgetService:
         widget = await self._owned_widget(widget_id, for_update=True)
         widget.archive()
         widget = await self.repo.update(
-            widget, check_revision=False, only=LIFECYCLE_FIELDS
+            widget, check_revision=False, only=ARCHIVE_FIELDS
         )
-        return WidgetView(
-            widget, ["archived"], template=await self._template_of(widget)
-        )
+        return WidgetView(widget, ["archived"])

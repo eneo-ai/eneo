@@ -91,9 +91,7 @@ class WidgetRepo(Protocol):
 
     async def list_by_space(self, space_id: UUID) -> list[Widget]: ...
 
-    async def list_by_template(
-        self, template_id: UUID, *, include_archived: bool = False
-    ) -> list[Widget]: ...
+    async def list_by_template(self, template_id: UUID) -> list[Widget]: ...
 
     async def follower_ids_by_template(
         self, tenant_id: UUID, template_id: UUID | None = None

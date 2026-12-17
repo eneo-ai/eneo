@@ -300,15 +300,14 @@ class WidgetRepoImpl:
         )
         return [to_entity(row) for row in rows]
 
-    async def list_by_template(
-        self, template_id: UUID, *, include_archived: bool = False
-    ) -> list[Widget]:
+    async def list_by_template(self, template_id: UUID) -> list[Widget]:
         """The followers, locked for the rest of the transaction: a template
         publication writes onto them and must not race a concurrent editor.
         Archived widgets are frozen history and follow nothing."""
-        stmt = sa.select(Widgets).where(Widgets.template_id == template_id)
-        if not include_archived:
-            stmt = stmt.where(Widgets.status != WidgetStatus.ARCHIVED.value)
+        stmt = sa.select(Widgets).where(
+            Widgets.template_id == template_id,
+            Widgets.status != WidgetStatus.ARCHIVED.value,
+        )
         rows = await self.session.scalars(
             stmt.order_by(Widgets.created_at.asc(), Widgets.id)
             .with_for_update()

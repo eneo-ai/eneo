@@ -51,12 +51,11 @@ class _InMemoryRepo:
     async def list_by_space(self, space_id):
         return [w for w in self.rows.values() if w.space_id == space_id]
 
-    async def list_by_template(self, template_id, *, include_archived=False):
+    async def list_by_template(self, template_id):
         return [
             w
             for w in self.rows.values()
-            if w.template_id == template_id
-            and (include_archived or w.status != WidgetStatus.ARCHIVED)
+            if w.template_id == template_id and w.status != WidgetStatus.ARCHIVED
         ]
 
     async def is_target_published(self, widget):

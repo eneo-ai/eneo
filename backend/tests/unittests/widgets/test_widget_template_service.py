@@ -78,12 +78,11 @@ class _InMemoryWidgetRepo:
     async def get(self, widget_id, *, for_update=False):
         return self.rows.get(widget_id)
 
-    async def list_by_template(self, template_id, *, include_archived=False):
+    async def list_by_template(self, template_id):
         return [
             w
             for w in self.rows.values()
-            if w.template_id == template_id
-            and (include_archived or w.status != WidgetStatus.ARCHIVED)
+            if w.template_id == template_id and w.status != WidgetStatus.ARCHIVED
         ]
 
     async def follower_ids_by_template(self, tenant_id, template_id=None):
@@ -169,7 +168,7 @@ async def test_review_binds_the_exact_follower_set_even_when_the_count_is_unchan
             template.id, publication_fingerprint=no_followers
         )
     previous = draft.publication_fingerprint([linked.id])
-    linked.status = WidgetStatus.ARCHIVED
+    linked.archive()
     replacement = await widgets.add(first)
     with pytest.raises(WidgetTemplateConflictError):
         await service.publish_template(template.id, publication_fingerprint=previous)
@@ -379,17 +378,16 @@ async def test_saving_edits_the_draft_and_publishing_updates_the_followers():
     await service.get_template(template.id)
     assert repo.locked_reads == 1
 
-    def follower(**overrides):
+    def follower():
         widget = Widget.create(
             tenant_id=admin.tenant_id, space_id=uuid4(), target_id=uuid4(), name="w"
         )
         widget.template_id = template.id
-        for key, value in overrides.items():
-            setattr(widget, key, value)
         return widget
 
     linked = await widgets.add(follower())
-    archived = await widgets.add(follower(status=WidgetStatus.ARCHIVED))
+    archived = await widgets.add(follower())
+    archived.archive()
     stranger = await widgets.add(
         Widget.create(
             tenant_id=admin.tenant_id, space_id=uuid4(), target_id=uuid4(), name="s"
@@ -492,10 +490,8 @@ async def test_archived_followers_never_block_deletion():
         await service.delete_template(template.id)
     assert await service.linked_widget_ids() == {template.id: [linked.id]}
 
-    # An archived widget cannot be detached, so it must not hold the template.
-    widgets.rows[linked.id] = linked.model_copy(
-        update={"status": WidgetStatus.ARCHIVED}
-    )
+    linked.archive()
+    assert linked.template_id is None
     await service.delete_template(template.id)
     assert await repo.get(template.id) is None
 

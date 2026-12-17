@@ -15,7 +15,7 @@ from eneo.audit.infrastructure.audit_config_repository import AuditConfigReposit
 from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
 from eneo.feature_flag.feature_flag_repo import FeatureFlagRepository
 from eneo.feature_flag.feature_flag_service import FeatureFlagService
-from eneo.widgets.domain.widget import LIFECYCLE_FIELDS, Widget
+from eneo.widgets.domain.widget import ARCHIVE_FIELDS, Widget
 from eneo.widgets.domain.widget_access import WidgetAccessReview
 from eneo.widgets.infrastructure.widget_repo_impl import WidgetRepoImpl
 
@@ -148,7 +148,7 @@ async def _archive(
     for widget in widgets:
         widget.archive()
         archived.append(
-            await repo.update(widget, check_revision=False, only=LIFECYCLE_FIELDS)
+            await repo.update(widget, check_revision=False, only=ARCHIVE_FIELDS)
         )
     if not archived:
         return archived
