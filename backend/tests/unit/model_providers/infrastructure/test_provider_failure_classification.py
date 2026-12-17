@@ -211,3 +211,23 @@ def test_public_errors_carry_the_reason_and_whether_a_retry_can_help():
     }
     assert down.code == "provider_unavailable"
     assert down.details == {"reason": "provider_unavailable", "retryable": True}
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        litellm_transport.PROVIDER_TIMEOUT,
+        litellm_transport.PROVIDER_RATE_LIMITED,
+        litellm_transport.PROVIDER_UNAVAILABLE,
+        litellm_transport.PROVIDER_PERMISSION_DENIED,
+        litellm_transport.PROVIDER_MODEL_NOT_FOUND,
+        litellm_transport.PROVIDER_REJECTED_REQUEST,
+    ],
+)
+def test_adapter_retries_match_public_provider_contract(
+    failure: litellm_transport.ProviderFailure,
+):
+    assert (
+        litellm_transport.should_retry_provider_error(failure.to_exception())
+        == failure.retryable
+    )

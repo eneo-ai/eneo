@@ -196,13 +196,20 @@ _FAILURE_TEXT: tuple[tuple[str, ProviderFailure], ...] = (
     ("timed out", PROVIDER_TIMEOUT),
 )
 
-# Deterministic failures (invalid request/config, bad credentials) that adapter
-# retry policies must not re-attempt — a retry can never change the outcome.
-NON_RETRYABLE_PROVIDER_ERRORS: tuple[type[BaseException], ...] = (
-    BadRequestException,
-    ProviderRejectedRequestException,
-    APIKeyNotConfiguredException,
-)
+
+def should_retry_provider_error(exc: BaseException) -> bool:
+    """Adapters see public errors as well as errors from the SDK itself."""
+    if isinstance(
+        exc,
+        (
+            BadRequestException,
+            ProviderRejectedRequestException,
+            APIKeyNotConfiguredException,
+            AuthenticationError,
+        ),
+    ):
+        return False
+    return isinstance(exc, Exception) and classify_provider_failure(exc).retryable
 
 
 def get_supported_openai_params(model: str) -> list[str] | None:
@@ -221,11 +228,17 @@ async def acompletion(**kwargs: Any) -> Any:
 
 
 async def aembedding(**kwargs: Any) -> Any:
+    # Strict OpenAI-compatible APIs reject LiteLLM's null default.
+    # Probes and inference both consume lists of floats.
+    kwargs.setdefault("encoding_format", "float")
     call = cast(Callable[..., Any], getattr(litellm, "aembedding"))
     return await call(**kwargs)
 
 
 async def arerank(**kwargs: Any) -> Any:
+    # The rerank transport drops extra_headers and reads headers instead.
+    if "extra_headers" in kwargs:
+        kwargs["headers"] = kwargs.pop("extra_headers")
     call = cast(Callable[..., Any], getattr(litellm, "arerank"))
     return await call(**kwargs)
 

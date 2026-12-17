@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Optional
 
 from tenacity import (
     retry,
+    retry_if_exception,
     retry_if_not_exception_type,
     stop_after_attempt,
     wait_random_exponential,
@@ -148,12 +149,8 @@ class LiteLLMEmbeddingAdapter(EmbeddingModelAdapter):
     @retry(
         wait=wait_random_exponential(min=1, max=20),
         stop=stop_after_attempt(3),
-        retry=retry_if_not_exception_type(
-            (
-                *litellm_transport.NON_RETRYABLE_PROVIDER_ERRORS,
-                _EmbeddingRequestDeadlineExceeded,
-            )
-        ),
+        retry=retry_if_exception(litellm_transport.should_retry_provider_error)
+        & retry_if_not_exception_type(_EmbeddingRequestDeadlineExceeded),
         reraise=True,
     )
     async def _get_embeddings(self, texts: list[str]) -> list[list[float]]:
@@ -165,16 +162,9 @@ class LiteLLMEmbeddingAdapter(EmbeddingModelAdapter):
                 )
                 return []
 
-            # Prepare the parameters for the embeddings.
-            # Set encoding_format explicitly: LiteLLM otherwise defaults it to
-            # null for OpenAI-compatible providers, which strict APIs (e.g.
-            # Berget.ai) reject with "Expected 'float' | 'base64', received
-            # null". "float" is the universal default and matches our expected
-            # list-of-floats output.
             params: dict[str, object] = {
                 "input": texts,
                 "model": self.litellm_model,
-                "encoding_format": "float",
             }
 
             # If dimensions exists on the model, add it to the parameters
