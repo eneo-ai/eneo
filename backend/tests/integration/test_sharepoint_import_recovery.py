@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from arq.constants import result_key_prefix
 from arq.jobs import Job as ArqJob
 from arq.jobs import JobStatus
 from arq.worker import create_worker
@@ -250,8 +251,9 @@ async def test_rejected_import_waits_for_a_writer_and_preserves_a_later_result(
             assert "Full Sync" in source.last_sync_error
 
 
+@pytest.mark.parametrize("old_worker", [False, True])
 async def test_redis_redelivery_keeps_the_original_import_identity(
-    db_container, lost_import
+    db_container, lost_import, old_worker
 ):
     job_id, original = lost_import
     manager = JobManager()
@@ -259,10 +261,20 @@ async def test_redis_redelivery_keeps_the_original_import_identity(
     try:
         job = ArqJob(str(job_id), redis=manager._redis)
         assert await job.status() == JobStatus.not_found
+        if old_worker:
+            # ARQ caches deserialization failures before it knows the function's
+            # keep_result setting. Normal enqueue cannot replace that result.
+            await manager._redis.set(
+                result_key_prefix + str(job_id), b"unreadable import", ex=3600
+            )
+            assert (
+                await manager.enqueue(Task.PULL_SHAREPOINT_CONTENT, job_id, original)
+                is None
+            )
         async with db_container() as c:
             due = datetime.now(timezone.utc) + DISPATCH_STALE_AFTER
             result = await redispatch_stale_jobs(
-                c.session(), enqueue=manager.enqueue, now=due
+                c.session(), enqueue=manager.redispatch_knowledge, now=due
             )
         assert result.enqueued == 1
         assert await job.status() == JobStatus.queued
@@ -273,9 +285,12 @@ async def test_redis_redelivery_keeps_the_original_import_identity(
         assert delivery.args[0] == original
         async with db_container() as c:
             repeated = await redispatch_stale_jobs(
-                c.session(), enqueue=manager.enqueue, now=due + DISPATCH_STALE_AFTER
+                c.session(),
+                enqueue=manager.redispatch_knowledge,
+                now=due + DISPATCH_STALE_AFTER,
             )
         assert repeated.enqueued == 0
+        assert await job.status() == JobStatus.queued
     finally:
         await manager.close()
 

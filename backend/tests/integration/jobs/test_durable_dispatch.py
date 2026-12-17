@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from arq.constants import result_key_prefix
 from arq.jobs import Job as ArqJob
 from arq.jobs import JobStatus
 
@@ -253,6 +254,24 @@ async def test_redispatch_refusal_advances_but_complete_job_is_ignored(
         )
         is None
     )
+
+
+@pytest.mark.parametrize("task", [Task.UPLOAD_FILE, Task.TRANSCRIPTION])
+async def test_sharepoint_recovery_leaves_other_task_results_intact(
+    async_session, admin_user, task: Task
+) -> None:
+    job_id = await _insert_stale_job(async_session, task=task, user_id=admin_user.id)
+    key = result_key_prefix + str(job_id)
+    await job_manager.init()
+    try:
+        await job_manager._redis.set(key, b"other task", ex=3600)
+        result = await redispatch_stale_jobs(
+            async_session, enqueue=job_manager.redispatch_knowledge
+        )
+        assert (result.claimed, result.enqueued) == (1, 0)
+        assert await job_manager._redis.get(key) == b"other task"
+    finally:
+        await job_manager.close()
 
 
 async def test_corrupt_envelope_fails_without_enqueue_or_path_influence(
