@@ -240,7 +240,10 @@ describe("WidgetChat", () => {
         feedback: { value: 1 }
       })
     );
-    await screen.findByText("Tack för din återkoppling på konversationen");
+    const thanks = "Tack för din återkoppling på konversationen";
+    // The visible acknowledgement and the polite live region can coexist.
+    await within(screen.getByRole("main", { name: "Kaffehjälpen" })).findByText(thanks);
+    await waitFor(() => expect(announced()).toContain(thanks));
     expect(screen.getByRole("button", { name: "Ändra omdöme" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Hjälpsam konversation" })).toBeNull();
   });
