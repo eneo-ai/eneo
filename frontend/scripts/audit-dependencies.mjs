@@ -14,18 +14,10 @@ const cwd = fileURLToPath(new URL("..", import.meta.url));
 // while it fails, the advisory is not accepted.
 const ACCEPTED = [
   {
-    name: "braces",
-    url: "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm",
-    vulnerable_versions: "<=3.0.3",
-    expires: "2026-12-15",
-    reason:
-      "mitigated by the tested downstream patch; GitHub withdrew the advisory on 2026-10-23 and no fixed release exists, so the patch and its regression tests stay",
-  },
-  {
     name: "@sveltejs/kit",
     url: "https://github.com/advisories/GHSA-pfhg-q3qv-9q6r",
     vulnerable_versions: "<3.0.0",
-    expires: "2026-12-15",
+    expires: "2027-02-01",
     reason:
       "open redirect needs use:enhance on a route that accepts paths starting with //; web has no catch-all routes and its enhanced forms are on fixed paths. Fixed only in SvelteKit 3",
   },
@@ -33,15 +25,15 @@ const ACCEPTED = [
     name: "@sveltejs/kit",
     url: "https://github.com/advisories/GHSA-27mw-82g8-phjj",
     vulnerable_versions: "<3.0.0",
-    expires: "2026-12-15",
+    expires: "2027-02-01",
     reason:
-      "affects prerendered pages only; web prerenders none. Fixed only in SvelteKit 3",
+      "affects prerendered pages only; web prerenders none. SvelteKit 2.70.4, which is installed, also escapes the header, but the advisory lists only SvelteKit 3 as fixed",
   },
   {
     name: "@sveltejs/kit",
     url: "https://github.com/advisories/GHSA-3r8g-jcqq-3p5j",
     vulnerable_versions: ">=2.42.0 <=3.1.0",
-    expires: "2026-12-15",
+    expires: "2027-02-01",
     reason:
       "only remote functions parse the affected form data, and neither web nor ui turns on kit.experimental.remoteFunctions. Fixed only in SvelteKit 3.1.1",
     check: "scripts/remote-functions-off.test.mjs",

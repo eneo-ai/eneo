@@ -65,15 +65,16 @@ test("missing and unsupported severity cannot be downgraded to warnings", () => 
 
 test("an exception matches only its advisory, package and vulnerable range", () => {
   const accepted = advisory("high", {
-    url: "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm",
-    vulnerable_versions: "<=3.0.3",
+    url: "https://github.com/advisories/GHSA-pfhg-q3qv-9q6r",
+    vulnerable_versions: "<3.0.0",
   });
-  assert.equal(evaluate({ braces: [accepted] }, NOW).accepted.length, 1);
+  const report = { "@sveltejs/kit": [accepted] };
+  assert.equal(evaluate(report, NOW).accepted.length, 1);
   for (const report of [
     { other: [accepted] },
-    { braces: [{ ...accepted, vulnerable_versions: "<=4.0.0" }] },
+    { "@sveltejs/kit": [{ ...accepted, vulnerable_versions: "<4.0.0" }] },
     {
-      braces: [
+      "@sveltejs/kit": [
         {
           ...accepted,
           url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
@@ -85,11 +86,11 @@ test("an exception matches only its advisory, package and vulnerable range", () 
 });
 
 test("expired exceptions still fail when the finding is absent or below high", () => {
-  const expired = new Date("2026-12-15T00:00:00Z");
+  const expired = new Date("2027-02-01T00:00:00Z");
   for (const report of [{}, { example: [advisory("low")] }]) {
     assert.match(
       evaluate(report, expired).errors[0],
-      /Review braces.*before 2026-12-15/,
+      /Review @sveltejs\/kit.*before 2027-02-01/,
     );
   }
 });
