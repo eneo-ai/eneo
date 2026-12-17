@@ -228,6 +228,8 @@
   }
 
   function handleCredentialsCompleted(detail: { providerId: string }) {
+    // The credentials step can still be mounted during its exit transition.
+    if (!dialogOpen || currentStep !== "credentials") return;
     selectProvider({ ...detail, providerType: wizardData.providerType, isNew: false });
   }
 

@@ -11,7 +11,8 @@
 
 <script lang="ts">
   import type { OutboundHeaderOptions } from "@eneo/eneo-js";
-  import { onMount, tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { invalidate } from "$app/navigation";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import { getEneo } from "$lib/core/Eneo";
@@ -106,6 +107,13 @@
     document.getElementById("cred-provider-name")?.focus();
   });
 
+  // Leaving the form does not cancel a create that reached the server.
+  // Its result can refresh the list, but must never advance a later form.
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+  });
+
   async function submit() {
     if (!isValid || isSubmitting) return;
 
@@ -132,6 +140,10 @@
       });
 
       toast.success(m.provider_created_success());
+      if (destroyed) {
+        void invalidate("admin:model-providers:load");
+        return;
+      }
       onComplete({ providerId: provider.id });
     } catch (e: unknown) {
       error = getErrorMessage(e);
