@@ -1,6 +1,7 @@
+import { reviewedWidget } from "./widgetReviewFixture";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import type { Eneo, Widget, WidgetUsage as Usage } from "@eneo/eneo-js";
+import type { Eneo, WidgetUsage as Usage } from "@eneo/eneo-js";
 import { describe, expect, test, vi } from "vitest";
 
 vi.mock("$lib/paraglide/messages", () => ({
@@ -16,11 +17,7 @@ vi.mock("$lib/paraglide/runtime", () => ({ getLocale: () => "sv" }));
 
 import WidgetUsage from "./WidgetUsage.svelte";
 
-const widget = {
-  id: "w1",
-  limits: { daily_token_budget: 4000 },
-  updated_at: "2026-09-21T10:00:00Z"
-} as unknown as Widget;
+const widget = reviewedWidget({ id: "w1" });
 
 function usage(overrides: Partial<Usage> = {}): Usage {
   return {
@@ -127,7 +124,7 @@ describe("WidgetUsage freshness", () => {
         ...widget,
         limits: { daily_token_budget: 8000 },
         updated_at: "2026-09-21T10:05:00Z"
-      } as unknown as Widget
+      }
     });
     await expect.element(page.getByText(/widget_admin_budget_used\(0\|8\s000\)/)).toBeVisible();
     expect(fetchUsage).toHaveBeenCalledTimes(2);

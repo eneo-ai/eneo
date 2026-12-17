@@ -1,3 +1,4 @@
+import { reviewedWidget } from "./org/fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiErrorFromResponse } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
@@ -15,22 +16,17 @@ const options = (delay?: number) => ({
 });
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
+  return reviewedWidget({
     id: "w1",
     name: "Chatt",
-    texts: { title: "", welcome: "" },
-    theme: { primary_color: "#1F4E79", radius: 12 },
-    limits: { daily_token_budget: 1000 },
-    privacy: { retention_days: 30 },
     status: "draft",
-    token_generation: 0,
-    show_sources: true,
-    show_tool_activity: true,
-    show_specialist_answers: false,
+    texts: { title: "", welcome: "" },
+    limits: { daily_token_budget: 1000 },
     revision: 0,
+    token_generation: 0,
     allowed_origins: [],
     ...overrides
-  } as unknown as Widget;
+  });
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -278,7 +274,7 @@ describe("WidgetAutosave refusals", () => {
     expect(autosave.hasPending).toBe(true);
     expect(Object.keys(autosave.refusals)).toEqual(["limits.daily_token_budget"]);
 
-    autosave.patch({ limits: { daily_token_budget: 900 } as Widget["limits"] });
+    autosave.patch({ limits: { daily_token_budget: 900 } });
     expect(autosave.refusals).toEqual({});
     await vi.runAllTimersAsync();
     expect(save).toHaveBeenLastCalledWith({

@@ -3,8 +3,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSyncExternalStore } from "react";
 import { renderInApp } from "@/test/render";
-import { WidgetAutosave, type Widget } from "./autosave";
-import { accessReview } from "./org/fixtures";
+import { WidgetAutosave } from "./autosave";
+import { accessReview, reviewedWidget as widget } from "./org/fixtures";
 import { WidgetRulesFields } from "./widget-rules-fields";
 
 // Astryx's NumberInput clamps what is typed to its range before it reports
@@ -40,31 +40,6 @@ vi.mock("@astryxdesign/core/NumberInput", () => ({
     </label>
   )
 }));
-
-function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Kaffe",
-    status: "draft",
-    revision: 3,
-    texts: { title: "Kaffehjälpen", welcome: "" },
-    theme: { primary_color: "#1F4E79", radius: 12 },
-    persona: {},
-    limits: {
-      daily_token_budget: 500000,
-      messages_per_visitor_10min: 10,
-      messages_per_ip_hour: 60,
-      max_question_chars: 1000,
-      max_session_turns: 20
-    },
-    privacy: { retention_days: 30, store_feedback_text: false },
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    activation_blockers: [],
-    template: null,
-    ...overrides
-  } as unknown as Widget;
-}
 
 /** The rules fields as the editor mounts them: state read from the store. */
 function Rules({ autosave, isAdmin }: { autosave: WidgetAutosave; isAdmin?: boolean }) {

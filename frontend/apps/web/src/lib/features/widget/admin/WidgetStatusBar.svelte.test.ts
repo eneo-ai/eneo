@@ -1,4 +1,4 @@
-import { accessReview } from "./widgetReviewFixture";
+import { accessReview, reviewedWidget } from "./widgetReviewFixture";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { EneoError, type Widget } from "@eneo/eneo-js";
@@ -19,17 +19,7 @@ import WidgetStatusBar from "./WidgetStatusBar.svelte";
 import { WidgetAutosave } from "./widgetAutosave.svelte";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Chatt",
-    status: "active",
-    revision: 0,
-    activated_at: "2026-09-01T00:00:00Z",
-    allowed_origins: ["https://www.kommun.se"],
-    activation_blockers: [],
-    access_review: accessReview(),
-    ...overrides
-  } as unknown as Widget;
+  return reviewedWidget({ id: "w1", name: "Chatt", ...overrides });
 }
 
 function renderBar(autosave: WidgetAutosave, isAdmin = true) {
@@ -207,7 +197,7 @@ describe("WidgetStatusBar", () => {
       { delay: 0 }
     );
     renderBar(autosave);
-    autosave.patch({ privacy: { retention_days: 400 } as Widget["privacy"] });
+    autosave.patch({ privacy: { retention_days: 400 } });
     await autosave.flush();
 
     await expect.element(page.getByText("widget_admin_save_refused")).toBeVisible();

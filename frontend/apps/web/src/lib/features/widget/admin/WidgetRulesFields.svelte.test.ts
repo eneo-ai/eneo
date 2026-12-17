@@ -1,4 +1,3 @@
-/* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { EneoError, type Widget, type WidgetPolicy, type WidgetUpdate } from "@eneo/eneo-js";
@@ -15,31 +14,12 @@ vi.mock("$lib/paraglide/messages", () => ({
   )
 }));
 
-import { accessReview } from "./widgetReviewFixture";
+import { accessReview, reviewedWidget } from "./widgetReviewFixture";
 import WidgetRulesFields from "./WidgetRulesFields.svelte";
 import { WidgetAutosave } from "./widgetAutosave.svelte";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Chatt",
-    status: "draft",
-    revision: 0,
-    texts: { title: "", welcome: "" },
-    theme: { primary_color: "#1F4E79", radius: 12 },
-    limits: {
-      messages_per_visitor_10min: 10,
-      messages_per_ip_hour: 60,
-      daily_token_budget: 4000,
-      max_question_chars: 2000,
-      max_session_turns: 30
-    },
-    privacy: { retention_days: 30, store_feedback_text: false },
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    activation_blockers: [],
-    ...overrides
-  } as unknown as Widget;
+  return reviewedWidget({ id: "w1", name: "Chatt", status: "draft", ...overrides });
 }
 
 const policy: WidgetPolicy = {

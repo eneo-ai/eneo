@@ -7,7 +7,7 @@ import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 import type { Space } from "@/features/spaces/space";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import type { Widget, WidgetTemplate } from "./autosave";
-import { template, accessReview } from "./org/fixtures";
+import { template, accessReview, reviewedWidget as widget } from "./org/fixtures";
 
 const state = vi.hoisted(() => ({ space: null as unknown as Space, routeId: "space-1" }));
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() }));
@@ -26,51 +26,6 @@ const SPACE_ID = "s1";
 
 function ok(data: unknown) {
   return Promise.resolve({ data, response: new Response("{}") });
-}
-
-function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    public_id: "wgt_aaaaaaaaaaaaaaaaaaaaaa",
-    space_id: SPACE_ID,
-    target_type: "assistant",
-    target_id: ASSISTANT,
-    status: "draft",
-    token_generation: 0,
-    revision: 3,
-    name: "Kaffe",
-    texts: {
-      title: "Kaffehjälpen",
-      subtitle: "Du chattar med en AI-assistent.",
-      welcome: "Hej!",
-      placeholder: "",
-      suggested_questions: [],
-      footer_text: "",
-      footer_link_url: null,
-      footer_link_label: null
-    },
-    theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto", position: "bottom-right" },
-    persona: { name: "", avatar_icon_id: null, avatar_in_launcher: false },
-    limits: {
-      daily_token_budget: 500000,
-      messages_per_ip_hour: 60,
-      max_question_chars: 1000,
-      max_session_turns: 20
-    },
-    privacy: { retention_days: 30, store_feedback_text: false },
-    language: "auto",
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    show_sources: true,
-    show_tool_activity: true,
-    show_specialist_answers: false,
-    activation_blockers: [],
-    access_review: accessReview(),
-    template: null,
-    updated_at: "2026-10-28T08:00:00Z",
-    created_at: "2026-10-28T08:00:00Z",
-    ...overrides
-  } as unknown as Widget;
 }
 
 function assistant() {
@@ -693,9 +648,9 @@ describe("WidgetAdminPage", () => {
     await act(async () => finishSave(widget({ name: "Kaffe och te", revision: 4 })));
     await waitFor(() =>
       expect(
-        (queryClient.getQueryData(["spaces", "s1", "widgets"]) as Widget[]).find(
-          (item) => item.id === "w1"
-        )
+        queryClient
+          .getQueryData<Widget[]>(["spaces", "s1", "widgets"])
+          ?.find((item) => item.id === "w1")
       ).toMatchObject({ name: "Kaffe och te", revision: 4 })
     );
   });
@@ -723,9 +678,9 @@ describe("WidgetAdminPage", () => {
     await act(async () => finishPause(widget({ status: "paused", revision: 7 })));
     await waitFor(() =>
       expect(
-        (queryClient.getQueryData(["spaces", "s1", "widgets"]) as Widget[]).find(
-          (item) => item.id === "w1"
-        )
+        queryClient
+          .getQueryData<Widget[]>(["spaces", "s1", "widgets"])
+          ?.find((item) => item.id === "w1")
       ).toMatchObject({ status: "paused", revision: 7 })
     );
   });

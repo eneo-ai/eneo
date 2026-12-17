@@ -1,5 +1,5 @@
 /* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
-import type { WidgetTemplate } from "../autosave";
+import type { Widget, WidgetTemplate } from "../autosave";
 import type { WidgetPolicy } from "../queries";
 import type { WidgetOverviewItem } from "./queries";
 
@@ -26,6 +26,52 @@ export function accessReview(
     max_question_chars: 800,
     max_session_turns: 30,
     bot_protection: "altcha"
+  };
+}
+
+export function reviewedWidget(overrides: Partial<Widget> = {}): Widget {
+  return {
+    id: "w1",
+    public_id: "wgt_aaaaaaaaaaaaaaaaaaaaaa",
+    space_id: "s1",
+    target_type: "assistant",
+    target_id: "a1",
+    status: "draft",
+    token_generation: 0,
+    revision: 3,
+    name: "Kaffe",
+    texts: {
+      title: "Kaffehjälpen",
+      subtitle: "Du chattar med en AI-assistent.",
+      welcome: "Hej!",
+      placeholder: "",
+      suggested_questions: [],
+      footer_text: "",
+      footer_link_url: null,
+      footer_link_label: ""
+    },
+    theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto", position: "bottom-right" },
+    persona: { name: "", avatar_icon_id: null, avatar_in_launcher: false },
+    limits: {
+      daily_token_budget: 500000,
+      messages_per_visitor_10min: 10,
+      messages_per_ip_hour: 60,
+      max_question_chars: 1000,
+      max_session_turns: 20
+    },
+    privacy: { retention_days: 30, store_feedback_text: false },
+    language: "auto",
+    allowed_origins: ["https://www.kommun.se"],
+    bot_protection: "altcha",
+    show_sources: true,
+    show_tool_activity: true,
+    show_specialist_answers: false,
+    activation_blockers: [],
+    access_review: accessReview(),
+    template: null,
+    updated_at: "2026-10-28T08:00:00Z",
+    created_at: "2026-10-28T08:00:00Z",
+    ...overrides
   };
 }
 

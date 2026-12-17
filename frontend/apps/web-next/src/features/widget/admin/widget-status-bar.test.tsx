@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { accessReview } from "./org/fixtures";
+import { accessReview, reviewedWidget } from "./org/fixtures";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -8,17 +8,7 @@ import { WidgetAutosave, type Widget } from "./autosave";
 import { WidgetStatusBar } from "./widget-status-bar";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Chatt",
-    status: "draft",
-    revision: 0,
-    activated_at: null,
-    allowed_origins: ["https://www.kommun.se"],
-    activation_blockers: [],
-    access_review: accessReview(),
-    ...overrides
-  } as unknown as Widget;
+  return reviewedWidget({ name: "Chatt", revision: 0, activated_at: null, ...overrides });
 }
 
 const live = (overrides: Partial<Widget> = {}) =>
@@ -130,7 +120,7 @@ describe("WidgetStatusBar focus", () => {
       const onActivate = vi.fn<Handlers["onActivate"]>();
       const onPause = vi.fn<Handlers["onPause"]>();
       const { autosave } = renderBar(from, { onActivate, onPause });
-      const done = async () => autosave.replace({ ...from, ...to } as Widget);
+      const done = async () => autosave.replace({ ...from, ...to });
       onActivate.mockImplementation(done);
       onPause.mockImplementation(done);
 
