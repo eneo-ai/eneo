@@ -141,6 +141,11 @@ them first, and the image builds them in its own stage, so React, Astryx and
 Vite are development dependencies only. A page larger than the 2 MB a host
 reads fails the build.
 
+ExcelJS 4.4.0 requests `unzipper ^0.10.11`, so `package.json` pins it to
+0.12.5 for [GHSA-2756-j7rr-9464](https://github.com/advisories/GHSA-2756-j7rr-9464).
+Remove the resolution when ExcelJS accepts a patched version and verify that
+the lockfile still selects it.
+
 The runtime reads the built pages when it starts. Eneo stores its own copy of
 each view and replaces it by itself when the runtime's catalog changes; the
 backend caches that catalog for up to five minutes. To see a changed view in
