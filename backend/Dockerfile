@@ -36,11 +36,6 @@ COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
     uv sync --frozen --no-dev --no-editable
 
-# Handle tiktoken cache
-ENV TIKTOKEN_CACHE_DIR=/tiktoken
-RUN mkdir -p /tiktoken
-ADD --chmod=644 https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken /tiktoken/9b5ad71b2ce5302211f9c61530b329a4922fc6a4
-
 # The Vite app served by FastAPI when WEB_APP_ENABLED is enabled.
 # Build from the repository root with the required named frontend context:
 # docker buildx build --build-context web=./frontend backend
@@ -80,9 +75,8 @@ FROM python:3.11-slim-bookworm
 RUN apt-get update && apt-get install -y ffmpeg libmagic1 && rm -rf /var/lib/apt/lists/* \
     && apt-get purge -y --allow-remove-essential --auto-remove apt
 
-# Copy venv and tiktoken from builder
+# Copy the Python environment and application from the builder
 COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /tiktoken /tiktoken
 COPY --from=builder /app /app
 COPY --from=web-app /repo/apps/web-next/dist /app/web-dist
 COPY --from=web-app /repo/packages/widget-loader/dist /app/widget-loader/dist
@@ -99,6 +93,12 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     TIKTOKEN_CACHE_DIR=/tiktoken \
     LITELLM_LOCAL_MODEL_COST_MAP=True
+
+# Reuse the locked wheel's cache files even when tiktoken runs first. Leave
+# out __init__.py so /tiktoken cannot shadow the installed Python package.
+RUN --network=none mkdir -p "$TIKTOKEN_CACHE_DIR" && \
+    ln -s /app/.venv/lib/python*/site-packages/litellm/litellm_core_utils/tokenizers/[0-9a-f]* "$TIKTOKEN_CACHE_DIR/" && \
+    python -IB -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base')"
 
 # OTel service version — pass --build-arg OTEL_SERVICE_VERSION=<version> at
 # build time so it surfaces as resource.service.version in every log line and
