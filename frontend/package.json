@@ -47,7 +47,7 @@
     "esbuild": ">0.25.0",
     "prettier": "3.9.4",
     "@xmldom/xmldom": "0.9.12",
-    "postcss": "8.5.31",
+    "postcss": "8.5.34",
     "mermaid": "11.16.1",
     "sharp": "0.35.5",
     "seroval": "1.6.11",
