@@ -5,7 +5,8 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from eneo.main.models import NOT_PROVIDED, ModelId, NotProvided
-from eneo.model_providers.domain.model_route import ModelRouteIssue, model_route_issue
+from eneo.model_providers.domain.model_route import model_route_issue
+from eneo.model_providers.presentation.model_provider_models import OptionalRouteIssue
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
@@ -38,7 +39,7 @@ class TranscriptionModelPublic(BaseModel):
     # Provider info for grouped display in UI
     provider_name: Optional[str] = None
     provider_type: Optional[str] = None
-    route_issue: ModelRouteIssue | None = None
+    route_issue: OptionalRouteIssue = None
     deprecation_date: Optional[str] = None
     migrated_to_model_id: Optional[UUID] = None
 

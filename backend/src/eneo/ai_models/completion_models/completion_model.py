@@ -18,10 +18,10 @@ from eneo.files.file_models import File
 from eneo.logging.logging import LoggingDetails
 from eneo.main.models import NOT_PROVIDED, InDB, ModelId, NotProvided, partial_model
 from eneo.model_providers.domain.model_route import (
-    ModelRouteIssue,
     model_route_issue,
     resolve_model_route,
 )
+from eneo.model_providers.presentation.model_provider_models import OptionalRouteIssue
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
@@ -453,7 +453,7 @@ class CompletionModelPublic(CompletionModel):
     credential_provider: Optional[str] = None
     security_classification: Optional[SecurityClassificationPublic] = None
     provider_name: Optional[str] = None
-    route_issue: ModelRouteIssue | None = None
+    route_issue: OptionalRouteIssue = None
     deprecation_date: Optional[str] = None
     migrated_to_model_id: Optional[UUID] = None
 
