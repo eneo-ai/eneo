@@ -596,22 +596,6 @@ class TestEmbedding:
         assert request.path.endswith("/embeddings")
         _assert_headers_on_wire(request)
 
-    async def test_permission_denied_is_not_retried(self, loopback: LoopbackProvider):
-        loopback.fail_with = 403
-
-        with pytest.raises(ProviderRejectedRequestException) as exc_info:
-            await _embedding_adapter(loopback.base_url, None).get_embedding_for_query(
-                "q"
-            )
-
-        assert exc_info.value.code == "provider_permission_denied"
-        assert exc_info.value.details == {
-            "reason": "provider_permission_denied",
-            "retryable": False,
-        }
-        assert "upstream failure" not in str(exc_info.value)
-        assert [request.path for request in loopback.captured] == ["/v1/embeddings"]
-
     async def test_no_configuration(self, loopback: LoopbackProvider):
         await _embedding_adapter(loopback.base_url, None).get_embedding_for_query("q")
 
@@ -1239,11 +1223,23 @@ async def test_validation_rejects_bad_region_even_for_skipped_probes(
 
 
 @pytest.mark.parametrize("kind", ["embedding", "transcription"])
-async def test_missing_model_is_not_retried(
-    loopback: LoopbackProvider, tmp_path: Path, kind: str
+@pytest.mark.parametrize(
+    ("status", "code", "error"),
+    [
+        (403, "provider_permission_denied", ProviderRejectedRequestException),
+        (404, "provider_model_not_found", OpenAIException),
+    ],
+)
+async def test_permanent_failure_is_returned_after_one_request(
+    loopback: LoopbackProvider,
+    tmp_path: Path,
+    kind: str,
+    status: int,
+    code: str,
+    error: type[OpenAIException],
 ):
-    loopback.fail_with = 404
-    with pytest.raises(OpenAIException) as exc_info:
+    loopback.fail_with = status
+    with pytest.raises(error) as exc_info:
         if kind == "embedding":
             await _embedding_adapter(loopback.base_url, None).get_embedding_for_query(
                 "query"
@@ -1252,5 +1248,8 @@ async def test_missing_model_is_not_retried(
             await _transcription_adapter(loopback.base_url, None)._transcribe_chunk(
                 _audio(tmp_path)
             )
-    assert exc_info.value.code == "provider_model_not_found"
-    assert len(loopback.captured) == 1
+    assert exc_info.value.code == code
+    assert exc_info.value.details == {"reason": code, "retryable": False}
+    assert "upstream failure" not in str(exc_info.value)
+    path = "/v1/embeddings" if kind == "embedding" else "/v1/audio/transcriptions"
+    assert [request.path for request in loopback.captured] == [path]
