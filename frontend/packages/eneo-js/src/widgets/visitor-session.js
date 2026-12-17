@@ -6,14 +6,14 @@
  *   expires_at: number, session_id: string | null}} StoredVisitor
  * @typedef {Pick<Storage, "getItem" | "setItem" | "removeItem">} StorageLike
  * @typedef {{client: WidgetClient,
- *   config: Pick<WidgetPublicConfig, "public_id" | "bot_protection" | "token_generation">,
+ *   config: Pick<WidgetPublicConfig, "public_id" | "bot_protection" | "token_grace_seconds">,
  *   solve: () => Promise<string>, storage?: StorageLike | null, now?: () => number,
- *   graceSeconds?: number, fixedToken?: string | null}} VisitorSessionOptions
+ *   fixedToken?: string | null}} VisitorSessionOptions
  *
  * Identity and conversation continuity inside the iframe. visitor_key proves
  * the server-issued pseudonym. Nothing is stored before the first message.
- * A fixed admin-preview token is never persisted or rotated. graceSeconds is
- * the server's expired-token renewal window (15 minutes by default).
+ * A fixed admin-preview token is never persisted or rotated. The public
+ * config sets the renewal window, including when renewal is disabled.
  */
 import { EneoError } from "../client/client.js";
 import { widgetErrorCode } from "./errors.js";
@@ -44,8 +44,6 @@ export class VisitorSession {
   #storage;
   /** @type {() => number} */
   #now;
-  /** @type {number} */
-  #grace;
   /** @type {StoredVisitor | null} */
   #state;
   /** @type {Promise<string> | null} */
@@ -65,7 +63,6 @@ export class VisitorSession {
           ? safeLocalStorage()
           : options.storage;
     this.#now = options.now ?? (() => Date.now());
-    this.#grace = (options.graceSeconds ?? 900) * 1000;
     this.#state = this.#load();
   }
   /** True for the admin page's live preview; nothing is remembered.
@@ -88,7 +85,8 @@ export class VisitorSession {
     return this.#state?.session_id ?? null;
   }
   get #withinRenewalWindow() {
-    return this.#state !== null && this.#state.expires_at + this.#grace > this.#now();
+    const graceMs = this.#config.token_grace_seconds * 1000;
+    return this.#state !== null && this.#state.expires_at + graceMs > this.#now();
   }
   /** True when a still-valid or silently-rotatable token is at hand.
    * @returns {boolean} */

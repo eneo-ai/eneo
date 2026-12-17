@@ -36,7 +36,7 @@ function setup(options = {}) {
     config: {
       public_id: "wgt_x",
       bot_protection: options.botProtection ?? "altcha",
-      token_generation: 0
+      token_grace_seconds: options.graceSeconds ?? 900
     },
     solve,
     storage,
@@ -45,6 +45,51 @@ function setup(options = {}) {
   return { session, createVisitorSession, solve, storage, advance: (ms) => (now += ms) };
 }
 describe("VisitorSession", () => {
+  for (const graceSeconds of [0, 60, 1800]) {
+    it(`respects the current server window of ${graceSeconds}s on reload, including its cutoff`, async () => {
+      for (const delta of [-1, 0, 1]) {
+        const { session, storage } = setup();
+        await session.ensureToken();
+        session.rememberSession("previous");
+        const reopened = setup({ storage, graceSeconds, botProtection: "none" });
+        reopened.advance((900 + graceSeconds) * 1000 + delta);
+        const load = mock.fn(async () => {});
+        assert.equal(
+          await reopened.session.restoreConversation(load),
+          delta < 0 ? "restored" : "gone"
+        );
+        assert.equal(load.mock.callCount(), delta < 0 ? 1 : 0);
+        if (delta >= 0) {
+          assert.equal(reopened.createVisitorSession.mock.callCount(), 0);
+          await reopened.session.ensureToken();
+          assert.deepEqual(reopened.createVisitorSession.mock.calls[0].arguments, [
+            { visitorId: "visitor-1", visitorKey: "key-1" }
+          ]);
+          assert.equal(setup({ storage }).session.sessionId, null);
+        }
+      }
+    });
+  }
+
+  it("does not restore when a rejected rotation crosses the configured cutoff", async () => {
+    const { session, advance, createVisitorSession } = setup({
+      graceSeconds: 60,
+      botProtection: "none"
+    });
+    await session.ensureToken();
+    session.rememberSession("previous");
+    advance(960_000 - 1);
+    createVisitorSession.mock.mockImplementationOnce(async () => {
+      advance(1);
+      throw rejected(401);
+    });
+    const load = mock.fn(async () => {});
+    assert.equal(await session.restoreConversation(load), "gone");
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(session.sessionId, null);
+    assert.equal(session.visitorId, "visitor-1");
+  });
+
   for (const error of [new TypeError("offline"), rejected(429), rejected(503)]) {
     it(`keeps the previous conversation through ${error.status ?? "offline"} until retry`, async () => {
       const { session, storage } = setup();
@@ -300,7 +345,7 @@ describe("VisitorSession", () => {
     const createVisitorSession = mock.fn();
     const session = new VisitorSession({
       client: { createVisitorSession },
-      config: { public_id: "wgt_x", bot_protection: "altcha", token_generation: 0 },
+      config: { public_id: "wgt_x", bot_protection: "altcha", token_grace_seconds: 900 },
       solve: mock.fn(),
       storage,
       fixedToken: "preview-token"

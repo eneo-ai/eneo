@@ -46,6 +46,7 @@ describe("embed page on the server", () => {
             bot_protection: "altcha",
             max_question_chars: 2000,
             token_generation: 0,
+            token_grace_seconds: 900,
             show_sources: true,
             show_tool_activity: true,
             collects_feedback_text: false,

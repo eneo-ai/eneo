@@ -228,6 +228,7 @@ function config(overrides: Partial<WidgetPublicConfig> = {}): WidgetPublicConfig
     bot_protection: "none",
     max_question_chars: 2000,
     token_generation: 0,
+    token_grace_seconds: 900,
     show_sources: true,
     show_tool_activity: true,
     collects_feedback_text: true,

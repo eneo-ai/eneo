@@ -27283,8 +27283,7 @@ export interface components {
     };
     /**
      * WidgetPublicConfig
-     * @description What the embed page needs to render. Display fields only — no origins,
-     *     limits beyond the question length, internal ids or model names.
+     * @description Display and session settings for the embed page, without internal IDs or model names.
      */
     WidgetPublicConfig: {
       /** Public Id */
@@ -27301,6 +27300,11 @@ export interface components {
       max_question_chars: number;
       /** Token Generation */
       token_generation: number;
+      /**
+       * Token Grace Seconds
+       * @description Seconds after token expiry during which a conversation can automatically reopen.
+       */
+      token_grace_seconds: number;
       /**
        * Show Sources
        * @description False when answers are shown without citations or a source list.

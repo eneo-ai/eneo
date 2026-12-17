@@ -93,6 +93,7 @@ async def get_widget_config(request: Request, response: Response, widget: Active
         bot_protection=widget.bot_protection,
         max_question_chars=widget.limits.max_question_chars,
         token_generation=widget.token_generation,
+        token_grace_seconds=get_settings().widget_visitor_token_grace_seconds,
         show_sources=widget.show_sources,
         show_tool_activity=widget.show_tool_activity,
         show_specialist_answers=widget.show_specialist_answers,
