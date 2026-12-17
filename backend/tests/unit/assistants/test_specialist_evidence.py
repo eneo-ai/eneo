@@ -47,6 +47,7 @@ class Scenario:
     def __init__(self, tool_limit: int = 48):
         self.parent = uuid4()
         self.child = uuid4()
+        self.other = uuid4()
         self.revoked: set[UUID] = set()
         self.refs = [reference("a1234567", "Full text of the first decision.")]
         self.reply = 'Approved. <inref id="a1234567"/>'
@@ -54,6 +55,7 @@ class Scenario:
             parent_assistant_id=self.parent,
             candidates=(
                 AssistantCandidate(self.child, "Reviewer", "Review documents"),
+                AssistantCandidate(self.other, "Auditor", "Audit records"),
             ),
             attachment_ids=frozenset(),
             budget=ExecutionBudget(ExecutionLimits(tool_calls=tool_limit)),
@@ -88,9 +90,11 @@ class Scenario:
             pass
         return self.runtime.result_for("same")
 
-    async def consult(self) -> str:
+    async def consult(self, assistant_id: UUID | None = None) -> str:
         return await self.call(
-            CONSULT_ASSISTANT_TOOL, assistant_id=str(self.child), question="Review?"
+            CONSULT_ASSISTANT_TOOL,
+            assistant_id=str(assistant_id or self.child),
+            question="Review?",
         )
 
     async def read(self, **overrides: object) -> str:
@@ -104,6 +108,157 @@ class Scenario:
         result = await self.call(READ_SPECIALIST_SOURCE_TOOL, **fields)
         assert not self.runtime.references_for("same")
         return result
+
+
+async def test_two_specialists_trigger_original_checks_without_a_model_read():
+    scene = Scenario()
+    filler = "Unrelated archive text. " * 1200
+    original = "QZ-15 covers every region. Limit 517230 units."
+    scope = "Only the northern office. Part of the regional total. Limit 321515."
+    scene.reply = 'Limit 517 230. <inref id="a1234567"/>'
+    scene.refs = [reference("a1234567", filler + original + filler)]
+    first = json.loads(await scene.consult())
+    assert "verification" not in first
+    scene.reply = 'Limit 321515. <inref id="b1234567"/>'
+    scene.refs = [reference("b1234567", filler + scope + filler)]
+    second = json.loads(await scene.consult(scene.other))
+    left, right = second["verification"]
+    assert left["consultation_id"] == first["consultation_id"]
+    assert left["source_id"] == "a1234567"
+    assert original in left["content"]
+    assert right["consultation_id"] == second["consultation_id"]
+    assert right["source_id"] == "b1234567"
+    assert scope in right["content"]
+    assert scene.runtime.budget.consultations == 2
+    assert scene.runtime.budget.tool_calls == 4
+    assert len(scene.runtime.result_for("same")) < 2000
+    small = json.loads(scene.runtime.result_for("same", characters=256))
+    assert small["verification"] == [{"outcome": "insufficient_budget"}]
+    assert small["answer"] == scene.reply
+    assert scene.runtime.budget.tool_calls == 4
+
+
+async def test_automatic_checks_skip_uncited_text_and_leave_other_citations_readable():
+    scene = Scenario()
+    scene.reply = "The files do not establish which decision applies."
+    first = json.loads(await scene.consult())
+    keys = ["b0000001", "b0000002", "b0000003", "b0000004"]
+    scene.refs = [reference(key, f"Original for {key}") for key in keys]
+    scene.reply = "Approved. " + " ".join(f'<inref id="{key}"/>' for key in keys)
+    second = json.loads(await scene.consult(scene.other))
+    checks = second["verification"]
+    assert checks[0] == {
+        "consultation_id": first["consultation_id"],
+        "outcome": "no_cited_text",
+    }
+    assert [check["source_id"] for check in checks[1:-1]] == keys[:3]
+    assert checks[-1]["outcome"] == "more_sources"
+    assert scene.runtime.budget.tool_calls == 5
+    assert "Original for b0000004" in await scene.read(source_id=keys[3])
+
+
+async def test_followups_only_check_each_report_once_after_a_second_specialist_replies():
+    scene = Scenario()
+    first = json.loads(await scene.consult())
+    scene.reply = 'Clarification. <inref id="b1234567"/>'
+    scene.refs = [reference("b1234567", "Clarification from the first specialist.")]
+    second = json.loads(await scene.consult())
+    assert "verification" not in second
+    scene.reply = 'Update. <inref id="c1234567"/>'
+    scene.refs = [reference("c1234567", "A later decision.")]
+    third = json.loads(await scene.consult(scene.other))
+    assert [item["consultation_id"] for item in third["verification"]] == [
+        item["consultation_id"] for item in (first, second, third)
+    ]
+    scene.reply = 'Applies from May. <inref id="d1234567"/>'
+    scene.refs = [reference("d1234567", "This decision applies from May.")]
+    fourth = json.loads(await scene.consult())
+    assert [item["source_id"] for item in fourth["verification"]] == ["d1234567"]
+    assert scene.runtime.budget.tool_calls == 8
+
+
+async def test_cited_notes_are_grounded_rekeyed_and_separate_from_the_reply():
+    scene = Scenario()
+    await scene.consult()
+    decision = "QZ-47 replaces QZ-15. All regions from 1 May except islands."
+    scene.refs = [reference("a1234567", "old copy " * 300 + decision)]
+    visible = 'Approved subject to exceptions. <inref id="a1234567"/>'
+    note = {
+        "source_id": "a1234567",
+        "decision_id": "QZ-47",
+        "scope": "All regions",
+        "validity": "from 1 May",
+        "supersedes": "QZ-15",
+        "caveats": "except islands",
+    }
+    scene.reply = (
+        visible
+        + "\n<source_notes>"
+        + json.dumps(
+            [
+                {**note, "quote": "Unsupported quote"},
+                {"source_id": "deadbeef", "scope": "Unsupported scope"},
+            ]
+        )
+    )
+    result = json.loads(await scene.consult(scene.other))
+    new_key = result["sources"][0]["source_id"]
+    assert new_key != "a1234567"
+    assert result["source_notes"] == [{**note, "source_id": new_key}]
+    assert decision in result["verification"][1]["content"]
+    assert result["verification"][1]["source_id"] == new_key
+    answer = visible.replace("a1234567", new_key)
+    assert scene.runtime.consultations[-1].answer == result["answer"] == answer
+    assert json.loads(await scene.read(source_id="answer"))["content"] == answer
+
+
+async def test_malformed_notes_never_leak_to_steps_or_overwrite_a_plain_reply():
+    scene = Scenario()
+    visible = scene.reply
+    scene.reply += '\n<source_notes>[{"source_id":"a1234567","scope":"truncated'
+    events = [
+        chunk
+        async for chunk in scene.runtime.call(
+            call_id="same",
+            arguments=json.dumps(
+                {"assistant_id": str(scene.child), "question": "Review?"}
+            ),
+        )
+    ]
+    for chunk in events:
+        for report in chunk.consultations or []:
+            assert "<source_notes>" not in report.answer
+    result = json.loads(scene.runtime.result_for("same"))
+    assert "source_notes" not in result
+    assert result["answer"] == visible
+
+
+async def test_rechecking_a_revoked_first_specialist_withholds_its_excerpt():
+    scene = Scenario()
+    await scene.consult()
+    scene.revoked.add(scene.child)
+    scene.refs = [reference("b1234567", "Second source.")]
+    scene.reply = 'Pending. <inref id="b1234567"/>'
+    result = await scene.consult(scene.other)
+    assert "Full text of the first decision" not in result
+    first, second = json.loads(result)["verification"]
+    assert first["outcome"] == "denied"
+    assert second["content"] == "Second source."
+
+
+async def test_verification_does_not_guess_at_an_ambiguous_match_or_exceed_the_budget():
+    scene = Scenario(tool_limit=3)
+    scene.refs = [reference("a1234567", "Repeated value 345678. " * 300)]
+    scene.reply = 'Repeated value 345678. <inref id="a1234567"/>'
+    await scene.consult()
+    scene.refs = [reference("b1234567", "Private second passage.")]
+    scene.reply = 'Different. <inref id="b1234567"/>'
+    result = await scene.consult(scene.other)
+    assert "Private second passage" not in result
+    first, second = json.loads(result)["verification"]
+    assert first["outcome"] == "no_unique_match"
+    assert second["outcome"] == "execution_limit_reached"
+    assert scene.runtime.budget.tool_calls == 3
 
 
 async def test_two_consultations_of_one_blob_link_to_the_right_excerpt():

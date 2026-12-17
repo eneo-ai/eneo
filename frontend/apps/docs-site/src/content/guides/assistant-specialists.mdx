@@ -81,12 +81,20 @@ Specialists run one at a time. A specialist can make several tool calls, but it
 cannot consult another assistant. The orchestrating assistant can ask it another
 question when the first answer is incomplete.
 
-The orchestrating assistant receives each specialist's reply and source
-identifiers. To check a quote, resolve a discrepancy or find a missing detail,
-it can search the source text the specialist retrieved for this question. It
-can also read the rest of a long reply. Eneo checks access to both assistants
-again before returning an excerpt. Each read uses a tool call and leaves the
-specialist consultation count unchanged.
+Specialists are asked to include qualifications such as which decision applies,
+when it took effect and what it covers. When two or more specialists contribute,
+Eneo automatically looks for short passages in their cited sources. The
+orchestrating assistant receives those passages to compare the answers. For
+example, one amount may cover a whole project and another only its first phase.
+
+The automatic check covers up to three cited sources per reply. If Eneo cannot
+locate a passage reliably or access has changed, it tells the orchestrating
+assistant which evidence is missing. The assistant can search the material
+retrieved for this question, read the rest of a long reply or ask a follow-up.
+When evidence still conflicts, the assistant should explain the disagreement.
+
+Eneo checks access to both assistants before returning source text. Automatic
+and requested reads use the shared tool budget. Neither starts a new consultation.
 
 A citation links to the original source supplied by the specialist. Open the
 source to check that the passage supports the claim. If the retrieved text

@@ -98,10 +98,16 @@ class ObservedDelegation(AssistantDelegation):
     """Observe returned text, not just tool intentions or call counts."""
 
     reads: list[tuple[str, str]]
+    checks: dict[str, list[dict[str, str]]]
+    notes: dict[str, list[dict[str, str]]]
 
     def result_for(self, call_id: str, **options: int) -> str:
         result = super().result_for(call_id, **options)
         item = json.loads(result)
+        if "answer" in item:
+            # Admission can shorten a page. Keep the final version for this report.
+            self.checks[item["consultation_id"]] = item.get("verification", [])
+            self.notes[item["consultation_id"]] = item.get("source_notes", [])
         if "source_id" in item and "content" in item:
             self.reads.append((item["source_id"], item["content"]))
         return result
@@ -161,6 +167,8 @@ async def trial(
         authorize=authorize,
     )
     runtime.reads = []
+    runtime.notes = {}
+    runtime.checks = {}
     context = Context(
         input=(
             "Vilket belopp gäller för projektet Alvik som helhet? Fråga "
@@ -203,6 +211,12 @@ async def trial(
     if mode == "live" and not all(c.input_tokens and c.output_tokens for c in children):
         raise ValueError("Missing specialist usage")
     cited = filter_mcp_tool_references(answer, refs, version=2)
+    checks = [check for group in runtime.checks.values() for check in group]
+    excerpts = [
+        (check["source_id"], check["content"])
+        for check in checks
+        if check["outcome"] == "excerpt"
+    ]
     return {
         "case": case,
         "mode": mode,
@@ -231,15 +245,26 @@ async def trial(
             )
         ],
         "read_attempts": budget.tool_calls - budget.consultations,
+        "automatic_checks": [check["outcome"] for check in checks],
+        "automatic_passages": [
+            r.specialist.name
+            for r in pair
+            if any(
+                key == r.reference.id.hex[:8] and r.passage in text
+                for key, text in excerpts
+            )
+        ],
+        "source_notes": [note for group in runtime.notes.values() for note in group],
         "read_passages": [
             r.specialist.name
             for r in pair
             if any(
                 key == r.reference.id.hex[:8] and r.passage in text
-                for key, text in runtime.reads
+                for key, text in [*runtime.reads, *excerpts]
             )
         ],
-        "read_ids": [key for key, _ in runtime.reads],
+        "read_ids": [key for key, _ in [*runtime.reads, *excerpts]],
+        "model_read_ids": [key for key, _ in runtime.reads],
         "requests": budget.model_requests,
         "seconds": round(elapsed, 3),
         "input": usage.prompt_tokens + sum(c.input_tokens or 0 for c in children),

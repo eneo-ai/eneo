@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from eneo.ai_models.completion_models.completion_model import (
     AssistantConsultation,
@@ -27,6 +27,155 @@ from eneo.assistants.reference_tags import (
 ANSWER_PAGE = 8_000
 SOURCE_PAGE = 2_400
 MAX_SOURCE_DESCRIPTORS = 16
+
+
+# A private, optional suffix keeps the visible reply and the stored conversation
+# in natural language even for providers without JSON response mode.
+NOTES_MARKER = "<source_notes>"
+SPECIALIST_INSTRUCTION = (
+    "\n\nYou are answering a focused question for another assistant. Give a concise "
+    "answer in the user's language with original inline source tags. Preserve the "
+    "scope, decision identifiers, effective dates, supersession and important caveats. "
+    "When citing text, append one final line for the orchestrator starting with "
+    f"{NOTES_MARKER} followed by a JSON array, one object per cited source. "
+    'Use {"source_id":"xxxxxxxx","quote":"short distinctive exact phrase supporting '
+    'the claim","decision_id":"...","scope":"...","validity":"...",'
+    '"supersedes":"...","caveats":"..."}. Copy short exact substrings of that '
+    "source only (up to 160 characters per field). Omit absent fields. "
+    "Keep the readable answer complete without this line."
+)
+MAX_CHECKS_PER_REPLY = 3
+CHECK_CHARACTERS = 480
+
+
+class SourceNote(BaseModel):
+    """Specialist-provided hints. Only fields found in the cited original survive."""
+
+    model_config = ConfigDict(
+        extra="forbid", str_max_length=160, str_strip_whitespace=True
+    )
+
+    source_id: str = Field(pattern=r"^[0-9a-f]{8}$")
+    quote: str = ""
+    decision_id: str = ""
+    scope: str = ""
+    validity: str = ""
+    supersedes: str = ""
+    caveats: str = ""
+
+
+_NOTES = TypeAdapter(list[SourceNote])
+
+
+def split_report(text: str) -> tuple[str, list[SourceNote]]:
+    answer, marker, payload = text.partition(NOTES_MARKER)
+    if not marker:
+        return text, []
+    try:
+        notes = _NOTES.validate_json(
+            payload.strip().removesuffix("</source_notes>").strip()
+        )
+    except ValidationError:
+        # A truncated or invalid suffix must not corrupt a useful answer.
+        notes = []
+    return answer.rstrip(), notes
+
+
+@dataclass(frozen=True)
+class CitedPassage:
+    source_id: str
+    claim: str
+    notes: dict[str, str]
+
+
+def cited_passages(
+    answer: str,
+    refs: list[McpToolReference],
+    notes: list[SourceNote],
+    aliases: dict[str, str],
+) -> list[CitedPassage]:
+    """Bind notes to published IDs, including any re-keyed citations."""
+    by_id = {
+        aliases[note.source_id]: note for note in notes if note.source_id in aliases
+    }
+    claims: dict[str, str] = {}
+    previous = 0
+    claim = ""
+    for tag in INLINE_REFERENCE_PATTERN.finditer(answer):
+        clause = answer[previous : tag.start()].strip()
+        if clause:
+            claim = clause[-640:]
+        claims.setdefault(tag[1], claim)
+        previous = tag.end()
+    passages: list[CitedPassage] = []
+    for ref in refs:
+        key = ref.id.hex[:8]
+        if key not in claims or not ref.content or is_display_only_mime(ref.mime_type):
+            continue
+        fields: dict[str, str] = {}
+        if note := by_id.get(key):
+            fields = {
+                name: value
+                for name, value in note.model_dump(exclude={"source_id"}).items()
+                if value and value in ref.content
+            }
+        passages.append(CitedPassage(key, claims[key], fields))
+    return passages
+
+
+def _unique_anchor(text: str, passage: CitedPassage) -> int | None:
+    """Locate a source-specific quote, identifier or distinctive claim token.
+
+    Short, repeated words in a large document are not evidence. Normalize digit
+    grouping in the reply so a formatted quantity can locate the original.
+    """
+    for field in ("quote", "decision_id", "supersedes"):
+        hint = passage.notes.get(field)
+        if hint and len(hint) >= 3 and text.count(hint) == 1:
+            return text.index(hint)
+    claim = re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d{3}\b)", "", passage.claim)
+    tokens = set(re.findall(r"\b[\w-]{4,80}\b", claim))
+    for token in sorted(
+        tokens, key=lambda t: (not any(c.isdigit() for c in t), -len(t), t)
+    )[:8]:
+        pattern = re.compile(r"(?<!\w)" + re.escape(token) + r"(?!\w)", re.IGNORECASE)
+        match = pattern.search(text)
+        if match and not pattern.search(text, match.end()):
+            return match.start()
+    return None
+
+
+def comparison_excerpt(
+    consultation: AssistantConsultation, passage: CitedPassage
+) -> dict[str, object]:
+    """Return original text and provenance, never a reconstructed model quote."""
+    fields: dict[str, object] = {
+        "consultation_id": str(consultation.id),
+        "source_id": passage.source_id,
+    }
+    text = next(
+        (
+            ref.content
+            for ref in consultation.references
+            if ref.id.hex[:8] == passage.source_id
+        ),
+        None,
+    )
+    if not text:
+        return {**fields, "outcome": "unavailable"}
+    if len(text) <= CHECK_CHARACTERS:
+        start = 0
+    else:
+        match = _unique_anchor(text, passage)
+        if match is None:
+            return {**fields, "outcome": "no_unique_match"}
+        start = max(0, match - CHECK_CHARACTERS // 3)
+    return {
+        **fields,
+        "outcome": "excerpt",
+        "offset": start,
+        "content": text[start : start + CHECK_CHARACTERS],
+    }
 
 
 class EvidenceRequest(BaseModel):
@@ -53,6 +202,11 @@ class EvidencePage:
             start = max(start, self.match - min(320, size // 4))
         end = start + size
         data = self.fields.copy()
+        if characters < CHECK_CHARACTERS:
+            if "verification" in data:
+                data["verification"] = [{"outcome": "insufficient_budget"}]
+            if data.pop("source_notes", None):
+                data["notes_omitted"] = True
         if self.field == "content":
             data["offset"] = start
         if end < len(self.text):
@@ -73,7 +227,8 @@ def publish_sources(
     consultation: AssistantConsultation,
     previous: set[str],
     reserved: set[str],
-) -> list[McpToolReference]:
+    notes: list[SourceNote],
+) -> tuple[list[McpToolReference], list[CitedPassage]]:
     """Bind the child's local tags to unique source rows in the parent turn.
 
     An injected blob keeps its own prefix in every specialist's prompt. Two
@@ -109,11 +264,14 @@ def publish_sources(
                     replacements.get(i, i) for i in ids
                 )
     consultation.answer = validate_inline_references(consultation.answer, aliases)
-    return published
+    return published, cited_passages(consultation.answer, published, notes, aliases)
 
 
 def handoff(
-    consultation: AssistantConsultation, published: list[McpToolReference]
+    consultation: AssistantConsultation,
+    published: list[McpToolReference],
+    passages: list[CitedPassage],
+    verification: list[dict[str, object]],
 ) -> EvidencePage:
     # Put cited IDs first. The model never needs raw URIs or private MCP metadata.
     cited = set(INLINE_REFERENCE_PATTERN.findall(consultation.answer))
@@ -128,6 +286,15 @@ def handoff(
         "outcome": consultation.status,
         "sources": sources[:MAX_SOURCE_DESCRIPTORS],
     }
+    if verification:
+        fields["verification"] = verification
+    notes = [
+        {"source_id": passage.source_id, **passage.notes}
+        for passage in passages[:MAX_CHECKS_PER_REPLY]
+        if passage.notes
+    ]
+    if notes:
+        fields["source_notes"] = notes
     if len(sources) > MAX_SOURCE_DESCRIPTORS:
         fields["omitted_sources"] = len(sources) - MAX_SOURCE_DESCRIPTORS
     return EvidencePage(fields, consultation.answer, "answer")

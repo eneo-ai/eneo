@@ -45,7 +45,7 @@ from eneo.assistants.delegation import (
     current_assistant_delegation,
 )
 from eneo.assistants.reference_tags import mint_reference_id
-from eneo.assistants.specialist_evidence import ANSWER_PAGE
+from eneo.assistants.specialist_evidence import ANSWER_PAGE, SPECIALIST_INSTRUCTION
 from eneo.authentication.signed_urls import redact_reference_tokens_in_json
 from eneo.completion_models.domain.execution_budget import (
     ExecutionLimitReached,
@@ -1359,9 +1359,12 @@ class TenantModelAdapter(CompletionModelAdapter):
         """
         messages: list[dict[str, Any]] = []
 
-        # Add system message if prompt exists
-        if context.prompt:
-            messages.append({"role": "system", "content": context.prompt})
+        prompt = context.prompt
+        budget = current_execution_budget()
+        if budget is not None and budget.child_active:
+            prompt += SPECIALIST_INSTRUCTION
+        if prompt:
+            messages.append({"role": "system", "content": prompt})
 
         # Convert previous Q&A pairs to canonical replay messages (with images
         # and tool calls) — the same shape token counting uses.
