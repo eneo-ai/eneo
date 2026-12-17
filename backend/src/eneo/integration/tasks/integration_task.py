@@ -22,6 +22,7 @@ from eneo.integration.domain.task_params import SharePointSyncRetry
 from eneo.integration.infrastructure.detached_tasks import run_detached
 from eneo.integration.infrastructure.repo_impl.integration_knowledge_repo_impl import (
     fail_unstarted_sharepoint_imports,
+    unstarted_sharepoint_imports,
 )
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     leave_marker,
@@ -226,7 +227,8 @@ async def _queue_follow_up(redis_client: "redis.Redis", knowledge_id: UUID) -> N
 
 @asynccontextmanager
 async def _sync_lease(
-    container: "Container", params: "SharepointContentTaskParam | SharePointSyncRetry"
+    container: "Container",
+    params: "SharePointImport | SharepointContentTaskParam | SharePointSyncRetry",
 ) -> AsyncGenerator[tuple["redis.Redis", bool]]:
     """Open Redis and take the knowledge's sync lease for the block.
 
@@ -249,7 +251,9 @@ async def _sync_lease(
     redis_client = None
     try:
         redis_client = await _open_redis()
-        await release_sync_queue_slot(redis_client, knowledge_id_str)
+        # A first import never reserves the notification queue slot.
+        if not isinstance(params, SharePointImport):
+            await release_sync_queue_slot(redis_client, knowledge_id_str)
         acquired = await lease.enter_async_context(
             redis_lease(
                 redis_client,
@@ -505,9 +509,10 @@ SKIPPED_DELTA_SYNC_RESULT = (
 
 async def _resolve_initial_import(
     container: "Container", request: SharePointImport
-) -> "SharepointContentTaskParam":
+) -> "SharepointContentTaskParam | None":
+    session = cast(AsyncSession, container.session())
     try:
-        return (
+        resolved = (
             await container.integration_knowledge_service().resolve_sharepoint_import(
                 request
             )
@@ -516,7 +521,7 @@ async def _resolve_initial_import(
         # The content service never runs on a rejected delivery. Only the
         # original, still untouched source may leave the waiting state here.
         waiting = await fail_unstarted_sharepoint_imports(
-            cast(AsyncSession, container.session()),
+            session,
             [request],
             error=(
                 "The first SharePoint import could not start. Check access "
@@ -528,6 +533,11 @@ async def _resolve_initial_import(
             # after the writer commits, under the original job deadline.
             raise _SyncStartUnavailable("SharePoint source is locked") from exc
         raise
+    # A different job may already have established a cursor, stopped, or
+    # scheduled a retry. The job id alone cannot establish that work is due.
+    if await session.scalar(unstarted_sharepoint_imports([request])) is None:
+        return None
+    return resolved
 
 
 async def _run_full_sync(
@@ -604,10 +614,17 @@ async def pull_sharepoint_content(
             trigger = "retry"
         elif getattr(params, "sync_trigger", None) == "webhook":
             trigger = "webhook"
-        if isinstance(params, SharePointImport):
-            params = await _resolve_initial_import(container, params)
         async with _sync_lease(container, params) as (redis_client, acquired):
-            if isinstance(params, SharePointSyncRetry):
+            if isinstance(params, SharePointImport):
+                if not acquired:
+                    # Preserve the durable job and its deadline. A manual
+                    # marker would override the current holder's retry plan.
+                    raise _SyncStartUnavailable("Another sync holds the source")
+                current = await _resolve_initial_import(container, params)
+                if current is None:
+                    return "Skipped: another job already attempted this import"
+                params = current
+            elif isinstance(params, SharePointSyncRetry):
                 if not acquired:
                     # The schedule survives until the holder records its outcome.
                     return "Skipped: another sync of this source is running"

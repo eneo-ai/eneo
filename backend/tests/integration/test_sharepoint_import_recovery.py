@@ -18,6 +18,7 @@ from eneo.database.tables.integration_table import (
     UserIntegration,
 )
 from eneo.database.tables.job_table import Jobs
+from eneo.database.tables.sync_log_table import SyncLog
 from eneo.database.tables.users_table import Users
 from eneo.integration.infrastructure import (
     sharepoint_subscription_worker as maintenance,
@@ -48,12 +49,15 @@ from eneo.jobs.job_manager import JobManager, job_manager
 from eneo.jobs.job_models import Task
 from eneo.jobs.task_models import SharePointImport, build_dispatch_envelope
 from eneo.worker.arq import WorkerSettings
+from tests.integration import test_sharepoint_sync_catch_up as catch_up
 from tests.integration.spaces import test_integration_knowledge_writes as writes
 from tests.unittests.integration.infrastructure.content_service.helpers import (
+    http_error,
     mock_graph_client,
 )
 
 import_spaces = writes.setup
+retry_graph = catch_up.retry_graph
 
 pytestmark = [
     pytest.mark.integration,
@@ -669,3 +673,119 @@ async def test_organization_import_uses_the_current_app_and_stops_when_disabled(
             assert stored.last_sync_status == "error"
             assert "Full Sync" in stored.last_sync_error
     assert verified_secrets == (["initial", "changed"] if active else ["initial"])
+
+
+def _outcome(source: IntegrationKnowledge):
+    return (
+        source.last_sync_status,
+        source.last_sync_attempted_at,
+        source.last_synced_at,
+        source.delta_token,
+        source.full_sync_retry_count,
+        source.full_sync_retry_at,
+    )
+
+
+@pytest.mark.parametrize("path", ["manual", "notification"])
+@pytest.mark.parametrize("failure", [None, 503, 403], ids=["success", "retry", "stop"])
+async def test_a_late_import_preserves_a_newer_outcome(
+    db_container, import_spaces, lost_import, retry_graph, monkeypatch, path, failure
+):
+    """The job id is still queued but another job already attempted this source."""
+    original_id, original = lost_import
+    sid = original.integration_knowledge_id
+    deliveries = catch_up._Dispatches()
+    monkeypatch.setattr(job_manager, "enqueue", deliveries.record)
+    if failure:
+        retry_graph.initialize_delta_token.side_effect = http_error(
+            failure, "baseline failed"
+        )
+    async with db_container() as c:
+        if path == "manual":
+            await c.integration_knowledge_service().trigger_full_sync(
+                import_spaces.personal_space, sid
+            )
+        else:
+            assert await catch_up._queue_by_path(c, path, sid) == 1
+    await deliveries.wait_for(1)
+    job_id, incoming = deliveries.deliveries[0]
+    assert job_id != original_id
+    result = await pull_sharepoint_content({"job_id": str(job_id)}, incoming)
+    assert result == (failure is None)
+
+    enqueue = AsyncMock()
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledge, sid)
+        assert bool(source.delta_token) == (failure is None)
+        assert bool(source.full_sync_retry_at) == (failure == 503)
+        before = _outcome(source)
+        due = datetime.now(timezone.utc) + DISPATCH_STALE_AFTER
+        await redispatch_stale_jobs(c.session(), enqueue=enqueue, now=due)
+
+    if failure is None:
+        retry_graph.get_drive_root_children.side_effect = http_error(503, "unavailable")
+    _, outgoing_id, original = enqueue.await_args.args
+    assert outgoing_id == original_id
+    await pull_sharepoint_content({"job_id": str(original_id)}, original)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledge, sid)
+        count = await c.session().scalar(
+            sa.select(sa.func.count())
+            .select_from(SyncLog)
+            .where(SyncLog.integration_knowledge_id == sid)
+        )
+        assert (count, _outcome(source)) == (1, before)
+        job = await c.session().get(Jobs, original_id)
+        assert job.status == "complete"
+        assert job.dispatch_envelope is None
+
+
+async def test_busy_import_cannot_force_a_manual_retry(
+    db_container, import_spaces, lost_import, retry_graph, monkeypatch, redis_client
+):
+    """Keep the other sync inside Graph until the first import has been delivered."""
+    first_id, initial = lost_import
+    sid = initial.integration_knowledge_id
+    deliveries = catch_up._Dispatches()
+    monkeypatch.setattr(job_manager, "enqueue", deliveries.record)
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def fail_after_delivery(*args, **kwargs):
+        entered.set()
+        await finish.wait()
+        raise http_error(503, "failed")
+
+    retry_graph.initialize_delta_token.side_effect = fail_after_delivery
+    async with db_container() as c:
+        await c.integration_knowledge_service().trigger_full_sync(
+            import_spaces.personal_space, sid
+        )
+    await deliveries.wait_for(1)
+    job_id, params = deliveries.deliveries[0]
+    running = asyncio.create_task(
+        pull_sharepoint_content({"job_id": str(job_id)}, params)
+    )
+    try:
+        async with asyncio.timeout(10):
+            await entered.wait()
+            await pull_sharepoint_content({"job_id": str(first_id)}, initial)
+            manual_requested = await redis_client.exists(
+                sync_pending_full_key(str(sid))
+            )
+    finally:
+        finish.set()
+        result = await running
+    assert not result
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledge, sid)
+        assert source.full_sync_retry_count == 1
+        assert source.full_sync_retry_at is not None
+    assert not manual_requested
+    async with db_container() as c:
+        job = await c.session().get(Jobs, first_id)
+        assert job.status == "queued" and job.dispatch_envelope is not None
+    assert await pull_sharepoint_content({"job_id": str(first_id)}, initial)
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledge, sid)
+        assert source.full_sync_retry_count == 1
+        assert (await c.session().get(Jobs, first_id)).status == "complete"

@@ -436,6 +436,8 @@ The reasons are the ones listed under [Supported File Types](#supported-file-typ
 
 If delivery is interrupted or the worker temporarily cannot start the import, Eneo can send the same queued job again after five minutes. You can leave the import in the queue. When it starts, Eneo checks that the source still uses the original connection and that you still have permission to import. If the connection or access is no longer valid, the source reports that the first import could not start. Restore access and choose **Full Sync**.
 
+If a manual synchronization or a change notification starts the first sync before the original job arrives, the delayed job keeps that result and any scheduled retry. You can still choose **Full Sync** to start a new synchronization yourself.
+
 If the first job stays queued for more than two hours, Eneo can mark it as failed. If the source has never synced, its status shows that the import timed out. If the source is being edited, Eneo checks again later and keeps any newer sync result or scheduled retry. Choose **Full Sync** to try again.
 
 The import dialog's last step is **Import queued**: _N items were queued. The first sync runs in the background and you get a notice when the import finishes._ If some items could not be queued, the step adds _N items could not be queued._ **Show the import** closes the dialog and opens the source page, or the **Integrations** tab when the items do not form one source.

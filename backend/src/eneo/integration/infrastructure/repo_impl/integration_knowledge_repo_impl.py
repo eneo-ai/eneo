@@ -80,16 +80,13 @@ async def fail_unstarted_sharepoint_imports(
     return waiting
 
 
-async def _fail_import_batch(
-    session: "AsyncSession", imports: Sequence["SharePointImport"], error: str
-) -> set["UUID"]:
-    """A plain read after the conditional update sees the pre-commit version
-    of a locked row without blocking. A newer outcome or deletion needs no
-    more work. A rollback or rename leaves the original import eligible.
-    """
+def unstarted_sharepoint_imports(
+    imports: Sequence["SharePointImport"],
+) -> sa.Select[tuple["UUID"]]:
+    """Only these sources can still be started or failed by the first job."""
     source = IntegrationKnowledgeDBModel
     connection = UserIntegrationDBModel
-    pending = (
+    return (
         sa.select(source.id)
         .join(connection, source.user_integration_id == connection.id)
         .join(Users, Users.tenant_id == source.tenant_id)
@@ -121,6 +118,17 @@ async def _fail_import_batch(
             source.full_sync_retry_at.is_(None),
         )
     )
+
+
+async def _fail_import_batch(
+    session: "AsyncSession", imports: Sequence["SharePointImport"], error: str
+) -> set["UUID"]:
+    """A plain read after the conditional update sees the pre-commit version
+    of a locked row without blocking. A newer outcome or deletion needs no
+    more work. A rollback or rename leaves the original import eligible.
+    """
+    source = IntegrationKnowledgeDBModel
+    pending = unstarted_sharepoint_imports(imports)
     changed = await session.scalars(
         sa.update(source)
         .where(source.id.in_(pending.with_for_update(of=source, skip_locked=True)))
