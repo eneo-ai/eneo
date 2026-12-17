@@ -13,13 +13,18 @@ from unittest.mock import MagicMock, patch
 import litellm
 import pytest
 
-from eneo.model_providers.domain.model_defaults_lookup import resolve_model_defaults
+from eneo.model_providers.domain.model_defaults_lookup import (
+    ModelCostInfo,
+    resolve_model_defaults,
+)
+from eneo.model_providers.domain.model_provider_service import (
+    _enrich_with_litellm_metadata,
+)
 from eneo.model_providers.infrastructure.provider_type_support import (
     bucket_placements,
     is_supported_provider_type,
 )
 from eneo.model_providers.presentation.model_provider_router import (
-    ModelCostInfo,
     ProviderCapabilities,
     get_model_defaults,
     get_provider_capabilities,
@@ -206,6 +211,36 @@ async def test_the_ids_that_pricing_templates_refer_to_stay() -> None:
     ]
 
 
+async def test_bundled_and_live_suggestions_give_the_same_model_fields() -> None:
+    providers = await _catalog()
+    for provider, data in providers.items():
+        for mode, models in data["models"].items():
+            for model in models:
+                live = _enrich_with_litellm_metadata(model["name"], provider)
+                assert live == {"mode": mode, **model}, (provider, model["name"])
+
+
+async def test_transcription_suggestions_and_defaults_share_the_per_minute_price() -> (
+    None
+):
+    prices: dict[str, ModelCostInfo] = {
+        "zoom_ai/auto": {
+            "litellm_provider": "zoom_ai",
+            "mode": "audio_transcription",
+            "input_cost_per_second": 0.000055,
+        }
+    }
+    with patch("litellm.model_cost", prices):
+        providers = await _catalog()
+        defaults = await get_model_defaults(
+            "auto", _user=MagicMock(), provider_type="zoom_ai"
+        )
+
+    [suggestion] = providers["zoom_ai"]["models"]["transcription"]
+    assert suggestion["cost_per_minute"] == pytest.approx(0.0033)
+    assert defaults["cost_per_minute"] == suggestion["cost_per_minute"]
+
+
 async def test_bundled_chat_model_is_selectable_with_its_provider_defaults() -> None:
     providers = await _catalog()
     name = "gpt-6.2-astra"
@@ -325,27 +360,22 @@ async def test_a_moved_bucket_row_still_resolves_its_defaults() -> None:
     # The bundled map must have moved rows, or the check below is vacuous.
     assert moved & offered
     for provider, name in moved & offered:
-        assert (
-            resolve_model_defaults(
-                cast(dict[str, dict[str, object]], model_cost), name, provider
-            )
-            is not None
-        ), (provider, name)
+        assert resolve_model_defaults(model_cost, name, provider) is not None, (
+            provider,
+            name,
+        )
 
 
-_REASONING_ROWS = cast(
-    dict[str, ModelCostInfo],
-    {
-        "openai/gpt-5.2": {
-            "litellm_provider": "openai",
-            "mode": "chat",
-            "supports_reasoning": True,
-            "supports_minimal_reasoning_effort": True,
-            "supports_max_reasoning_effort": True,
-        },
-        "openai/gpt-4o": {"litellm_provider": "openai", "mode": "chat"},
+_REASONING_ROWS: dict[str, ModelCostInfo] = {
+    "openai/gpt-5.2": {
+        "litellm_provider": "openai",
+        "mode": "chat",
+        "supports_reasoning": True,
+        "supports_minimal_reasoning_effort": True,
+        "supports_max_reasoning_effort": True,
     },
-)
+    "openai/gpt-4o": {"litellm_provider": "openai", "mode": "chat"},
+}
 
 
 async def test_the_catalog_carries_each_models_reasoning_levels() -> None:

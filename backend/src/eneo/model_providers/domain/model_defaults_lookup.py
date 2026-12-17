@@ -23,14 +23,42 @@ Resolution order:
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
+
+
+class ModelCostInfo(TypedDict, total=False):
+    litellm_provider: str
+    mode: str
+    deprecation_date: str
+    max_input_tokens: int | None
+    max_output_tokens: int | None
+    output_vector_size: int | None
+    supports_vision: bool
+    supports_function_calling: bool
+    supports_reasoning: bool
+    reasoning_effort_levels: list[str]
+    supports_none_reasoning_effort: bool
+    supports_minimal_reasoning_effort: bool
+    supports_low_reasoning_effort: bool
+    supports_xhigh_reasoning_effort: bool
+    supports_max_reasoning_effort: bool
+    # Cost fields. Token-based for chat/completion/embedding; per-second for
+    # most audio_transcription entries (Whisper et al.).
+    input_cost_per_token: float | None
+    output_cost_per_token: float | None
+    input_cost_per_second: float | None
+    output_cost_per_second: float | None
+    # Per-image for image_generation entries (Imagen: output_, DALL-E: input_).
+    input_cost_per_image: float | None
+    output_cost_per_image: float | None
 
 
 def resolve_model_defaults(
-    model_cost: dict[str, dict[str, Any]],
+    model_cost: Mapping[str, ModelCostInfo],
     names: list[str | None] | str,
     provider_type: str | None,
-) -> dict[str, Any] | None:
+) -> ModelCostInfo | None:
     """Resolve a LiteLLM cost entry for the given candidate name(s).
 
     ``names`` accepts either a single string or a list; the list form lets
@@ -66,7 +94,7 @@ def resolve_model_defaults(
     return None
 
 
-def is_ambiguous(model_cost: dict[str, Any], name: str | None) -> bool:
+def is_ambiguous(model_cost: Mapping[str, object], name: str | None) -> bool:
     """True iff ``name`` appears under more than one provider prefix and is
     not listed without prefix. Used by the backfill to count rows that were
     deliberately skipped so admins can disambiguate via the UI."""

@@ -1,9 +1,11 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timezone
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, Optional
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
+
+from typing_extensions import Required, TypedDict
 
 from eneo.completion_models.domain.model_kwargs_capabilities import (
     reasoning_effort_options_from_model_info,
@@ -21,7 +23,10 @@ from eneo.model_providers.domain.connection_check import (
     ConnectionCheck,
     ConnectionCheckError,
 )
-from eneo.model_providers.domain.model_defaults_lookup import resolve_model_defaults
+from eneo.model_providers.domain.model_defaults_lookup import (
+    ModelCostInfo,
+    resolve_model_defaults,
+)
 from eneo.model_providers.domain.model_provider import ModelProvider
 from eneo.model_providers.domain.outbound_header_destinations import (
     DestinationProblem,
@@ -262,7 +267,34 @@ _IMAGE_NAME_KEYWORDS: tuple[str, ...] = (
 )
 
 
-def per_image_cost(info: dict[str, Any]) -> float | None:
+class ModelCapability(TypedDict, total=False):
+    name: Required[str]
+    max_input_tokens: int | None
+    max_output_tokens: int | None
+    output_vector_size: int | None
+    supports_vision: bool
+    supports_function_calling: bool
+    supports_reasoning: bool
+    # The levels the registry gives the model, least effort first; empty when
+    # it lists none. Forms offer them to an administrator setting levels by hand.
+    reasoning_effort_options: list[str]
+    # Indicative pricing — surfaced so that picking a suggestion in the wizard
+    # populates the cost fields without a second `/model-defaults/` round-trip.
+    # Token-priced for completion + embedding; per-minute for transcription
+    # (derived from LiteLLM's per-second value × 60); per-image for image.
+    input_cost_per_token: float | None
+    output_cost_per_token: float | None
+    cost_per_minute: float | None
+    cost_per_image: float | None
+
+
+def per_minute_cost(info: ModelCostInfo) -> float | None:
+    # LiteLLM quotes transcription per second. The wizard uses minutes.
+    rate = info.get("input_cost_per_second")
+    return rate * 60 if isinstance(rate, (int, float)) else None
+
+
+def per_image_cost(info: Mapping[str, object]) -> float | None:
     """Flat USD price per generated image from a litellm.model_cost entry.
 
     Providers that price per image put it under ``output_cost_per_image``
@@ -292,6 +324,13 @@ _NAME_FILTER_SUBSTRINGS: tuple[str, ...] = (
 )
 
 
+def is_hidden_model_name(name: str) -> bool:
+    lower = name.lower()
+    return name.endswith("-latest") or any(
+        kw in lower for kw in _NAME_FILTER_SUBSTRINGS
+    )
+
+
 def _infer_mode_from_name(name: str) -> str | None:
     """Best-effort mode inference for names not in litellm.model_cost.
 
@@ -316,18 +355,44 @@ def _infer_mode_from_name(name: str) -> str | None:
     return "completion"
 
 
+def model_capability(name: str, mode: str, info: ModelCostInfo) -> ModelCapability:
+    """Wizard fields shared by the bundled catalog and live provider listings."""
+    model: ModelCapability = {"name": name}
+    if mode in ("completion", "embedding"):
+        model["max_input_tokens"] = info.get("max_input_tokens")
+        model["input_cost_per_token"] = info.get("input_cost_per_token")
+        model["output_cost_per_token"] = info.get("output_cost_per_token")
+
+    if mode == "completion":
+        model["max_output_tokens"] = info.get("max_output_tokens")
+        model["supports_vision"] = info.get("supports_vision", False)
+        model["supports_function_calling"] = info.get(
+            "supports_function_calling", False
+        )
+        model["supports_reasoning"] = info.get("supports_reasoning", False)
+        model["reasoning_effort_options"] = reasoning_effort_options_from_model_info(
+            info
+        )
+    elif mode == "embedding":
+        model["output_vector_size"] = info.get("output_vector_size")
+    elif mode == "transcription":
+        price = per_minute_cost(info)
+        if price is not None:
+            model["cost_per_minute"] = price
+    elif mode == "image":
+        model["cost_per_image"] = per_image_cost(info)
+    return model
+
+
 def _enrich_with_litellm_metadata(
     name: str, provider_type: str, mode_hint: str | None = None
 ) -> dict[str, Any] | None:
     """Look up `name` in litellm.model_cost and return an enriched capability
     dict, or None if the model should be hidden.
 
-    This function owns presentation policy only: which models are surfaced
-    (filter substrings, mode mapping) and which fields are extracted per mode.
-    Which ``model_cost`` row a ``(name, provider_type)`` pair maps to is
-    delegated to ``resolve_model_defaults`` so the runtime enrichment and
-    ``/model-defaults/`` paths agree structurally. The one-shot cost backfill
-    keeps an intentionally frozen copy of the same documented semantics.
+    Live providers can also list models missing from the bundled catalog.
+    For known models, use the same pricing row as the defaults endpoint and
+    the same fields as the catalog.
 
     Returns None when the name matches a non-text filter substring or maps to
     a litellm mode we don't surface (tts, moderation, etc.).
@@ -339,10 +404,7 @@ def _enrich_with_litellm_metadata(
     """
     import litellm
 
-    lower = name.lower()
-    if any(kw in lower for kw in _NAME_FILTER_SUBSTRINGS):
-        return None
-    if name.endswith("-latest") or "/container" in lower:
+    if is_hidden_model_name(name) or "/container" in name.lower():
         return None
 
     model_cost = getattr(litellm, "model_cost", {})
@@ -359,34 +421,7 @@ def _enrich_with_litellm_metadata(
     if mode is None:
         return None
 
-    enriched: dict[str, Any] = {"name": name, "mode": mode}
-    if mode == "completion":
-        enriched["max_input_tokens"] = info.get("max_input_tokens")
-        enriched["max_output_tokens"] = info.get("max_output_tokens")
-        enriched["supports_vision"] = info.get("supports_vision", False)
-        enriched["supports_function_calling"] = info.get(
-            "supports_function_calling", False
-        )
-        enriched["supports_reasoning"] = info.get("supports_reasoning", False)
-        enriched["reasoning_effort_options"] = reasoning_effort_options_from_model_info(
-            info
-        )
-        enriched["input_cost_per_token"] = info.get("input_cost_per_token")
-        enriched["output_cost_per_token"] = info.get("output_cost_per_token")
-    elif mode == "embedding":
-        enriched["max_input_tokens"] = info.get("max_input_tokens")
-        enriched["output_vector_size"] = info.get("output_vector_size")
-        enriched["input_cost_per_token"] = info.get("input_cost_per_token")
-        enriched["output_cost_per_token"] = info.get("output_cost_per_token")
-    elif mode == "transcription":
-        # LiteLLM stores transcription rates per second on most entries
-        # (Whisper et al.); surface a per-minute view for the form.
-        input_per_second = info.get("input_cost_per_second")
-        if isinstance(input_per_second, (int, float)):
-            enriched["cost_per_minute"] = input_per_second * 60
-    elif mode == "image":
-        enriched["cost_per_image"] = per_image_cost(info)
-    return enriched
+    return {"mode": mode, **model_capability(name, mode, info)}
 
 
 class ModelProviderService:

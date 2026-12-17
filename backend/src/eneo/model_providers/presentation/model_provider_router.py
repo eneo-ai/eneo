@@ -28,15 +28,22 @@ from eneo.model_providers.domain.connection_check import (
     ConnectionCheckError,
     ConnectionCheckStatus,
 )
-from eneo.model_providers.domain.model_defaults_lookup import resolve_model_defaults
+from eneo.model_providers.domain.model_defaults_lookup import (
+    ModelCostInfo,
+    resolve_model_defaults,
+)
 from eneo.model_providers.domain.model_provider import ModelProvider
 from eneo.model_providers.domain.model_provider_service import (
     LITELLM_MODE_TO_OUR_MODE,
     UNCHANGED,
     ConnectionCheckNotSupportedException,
+    ModelCapability,
     ModelProviderService,
+    is_hidden_model_name,
+    model_capability,
     normalize_destination,
     per_image_cost,
+    per_minute_cost,
 )
 from eneo.model_providers.domain.outbound_header_destinations import (
     without_credentials,
@@ -94,51 +101,6 @@ SerializedField = TypedDict(
     "SerializedField",
     {"name": str, "required": bool, "secret": bool, "in": str},
 )
-
-
-class ModelCostInfo(TypedDict, total=False):
-    litellm_provider: str
-    mode: str
-    deprecation_date: str
-    max_input_tokens: int | None
-    max_output_tokens: int | None
-    output_vector_size: int | None
-    supports_vision: bool
-    supports_function_calling: bool
-    supports_reasoning: bool
-    # Cost fields. Token-based for chat/completion/embedding; per-second for
-    # most audio_transcription entries (Whisper et al.).
-    input_cost_per_token: float | None
-    output_cost_per_token: float | None
-    input_cost_per_second: float | None
-    output_cost_per_second: float | None
-    # Per-image for image_generation entries (Imagen: output_, DALL-E: input_).
-    input_cost_per_image: float | None
-    output_cost_per_image: float | None
-
-
-class ModelCapabilityBase(TypedDict):
-    name: str
-
-
-class ModelCapability(ModelCapabilityBase, total=False):
-    max_input_tokens: int | None
-    max_output_tokens: int | None
-    output_vector_size: int | None
-    supports_vision: bool
-    supports_function_calling: bool
-    supports_reasoning: bool
-    # The levels the registry gives the model, least effort first; empty when
-    # it lists none. Forms offer them to an administrator setting levels by hand.
-    reasoning_effort_options: list[str]
-    # Indicative pricing — surfaced so that picking a suggestion in the wizard
-    # populates the cost fields without a second `/model-defaults/` round-trip.
-    # Token-priced for completion + embedding; per-minute for transcription
-    # (derived from LiteLLM's per-second value × 60); per-image for image.
-    input_cost_per_token: float | None
-    output_cost_per_token: float | None
-    cost_per_minute: float | None
-    cost_per_image: float | None
 
 
 class ProviderCapabilities(TypedDict):
@@ -355,8 +317,7 @@ async def get_provider_capabilities(
         if dep and dep <= today:
             continue
 
-        # Skip *-latest aliases (the concrete dated versions are more useful)
-        if model_key.endswith("-latest"):
+        if is_hidden_model_name(model_key) or model_key.lower().endswith("/container"):
             continue
 
         # LiteLLM's is_bedrock_pricing_only_model also matches valid routes
@@ -367,23 +328,6 @@ async def get_provider_capabilities(
         if model_key.startswith("zoom_ai/add-on/"):
             continue
         if _image_size_segment.search(model_key):
-            continue
-
-        # Skip non-standard model types that aren't useful for text chat/embedding
-        model_lower = model_key.lower()
-        if model_lower.endswith("/container"):
-            continue
-        if any(
-            kw in model_lower
-            for kw in (
-                "realtime",
-                "-audio-",
-                "gpt-audio",
-                "search-preview",
-                "search-api",
-                "-diarize",
-            )
-        ):
             continue
 
         # Map to canonical provider type (e.g. "vllm" -> "hosted_vllm")
@@ -406,37 +350,7 @@ async def get_provider_capabilities(
         # LiteLLM can list a model both bare and as "<provider>/<name>". Keep
         # the qualified row: /model-defaults/ resolves that one for the provider.
         if provider and mode and (is_qualified or name not in raw[provider][mode]):
-            model_info: ModelCapability = {"name": name}
-            if mode == "completion":
-                model_info["max_input_tokens"] = info.get("max_input_tokens")
-                model_info["max_output_tokens"] = info.get("max_output_tokens")
-                model_info["supports_vision"] = info.get("supports_vision", False)
-                model_info["supports_function_calling"] = info.get(
-                    "supports_function_calling", False
-                )
-                model_info["supports_reasoning"] = info.get("supports_reasoning", False)
-                model_info["reasoning_effort_options"] = (
-                    reasoning_effort_options_from_model_info(info)
-                )
-                model_info["input_cost_per_token"] = info.get("input_cost_per_token")
-                model_info["output_cost_per_token"] = info.get("output_cost_per_token")
-            elif mode == "embedding":
-                model_info["max_input_tokens"] = info.get("max_input_tokens")
-                model_info["output_vector_size"] = info.get("output_vector_size")
-                model_info["input_cost_per_token"] = info.get("input_cost_per_token")
-                model_info["output_cost_per_token"] = info.get("output_cost_per_token")
-            elif mode == "transcription":
-                # LiteLLM stores transcription rates per-second on most entries
-                # (Whisper, Deepgram). Expose per-minute so the form shows a
-                # human-readable number directly.
-                input_per_second = info.get("input_cost_per_second")
-                if isinstance(input_per_second, (int, float)):
-                    model_info["cost_per_minute"] = input_per_second * 60
-            elif mode == "image":
-                model_info["cost_per_image"] = per_image_cost(
-                    cast(dict[str, Any], info)
-                )
-            raw[provider][mode][name] = model_info
+            raw[provider][mode][name] = model_capability(name, mode, info)
 
     # Build response sorted by release date (newest first)
     providers: dict[str, ProviderCapabilities] = {}
@@ -546,23 +460,10 @@ async def get_model_defaults(
     import litellm
 
     model_cost = cast(dict[str, ModelCostInfo], getattr(litellm, "model_cost"))
-    info = resolve_model_defaults(
-        cast(dict[str, dict[str, Any]], model_cost), model_name, provider_type
-    )
+    info = resolve_model_defaults(model_cost, model_name, provider_type)
 
     if info is None:
         return {"found": False}
-
-    # Cost fields differ by mode. Frontend asks for both shapes; we surface
-    # whichever the model actually has so the wizard/edit dialog can write the
-    # right column. cost_per_minute is derived from per-second when present;
-    # cost_per_image from the flat per-image price image models carry.
-    input_cost_per_token = info.get("input_cost_per_token")
-    output_cost_per_token = info.get("output_cost_per_token")
-    input_per_second = info.get("input_cost_per_second")
-    cost_per_minute = (
-        input_per_second * 60 if isinstance(input_per_second, (int, float)) else None
-    )
 
     return {
         "found": True,
@@ -572,9 +473,9 @@ async def get_model_defaults(
         "supports_function_calling": info.get("supports_function_calling", False),
         "supports_reasoning": info.get("supports_reasoning", False),
         "reasoning_effort_options": reasoning_effort_options_from_model_info(info),
-        "input_cost_per_token": input_cost_per_token,
-        "output_cost_per_token": output_cost_per_token,
-        "cost_per_minute": cost_per_minute,
+        "input_cost_per_token": info.get("input_cost_per_token"),
+        "output_cost_per_token": info.get("output_cost_per_token"),
+        "cost_per_minute": per_minute_cost(info),
         "cost_per_image": per_image_cost(info),
     }
 
