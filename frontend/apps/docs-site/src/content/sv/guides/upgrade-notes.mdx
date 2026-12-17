@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@a98c5d0a671d
+translationSource: guides/upgrade-notes.mdx@513c1cc2f5f1
 ---
 
 import { Callout } from "nextra/components";
@@ -34,6 +34,7 @@ Varje punkt kan hindra backend från att starta, stoppa inloggningen eller förl
 11. Exportera granskningsloggen först om du behöver filnamnen: uppgraderingen tar bort dem för gott. Se [Exportera granskningsloggar](/guides/audit-logging#exporting-audit-logs).
 12. Kör kontrollen av sessioner mot databasen från 2.3: en session som har både användare och API-nyckel, eller ingen av dem, stoppar `db-init`. Se [Webbwidgetar](#widgets).
 13. Ersätt API-nycklar som integrationer eller moduler fortfarande använder men som har statusen Utgången, eller som policyn för oanvända nycklar kommer att låta gå ut: de slutar fungera vid den första nattliga körningen. Se [API-nycklar som borde ha gått ut](#api-keys-expire).
+14. Om ni använder Amazon Bedrock eller utgående HTTP-huvuden, [kontrollera modellernas id och vilken användare som utför modelltestet](#model-provider-upgrade).
 
 **Gå tillbaka till 2.3:** läs tillbaka säkerhetskopian från `pg_dump` som togs före `db-init`, tillsammans med en matchande ögonblicksbild av objektlagringen. En nedgradering av schemat stannar vid migreringen `202610291900` ("Cannot discard approved Skill reference history") så snart en godkänd Skill-version hänvisar till en annan Skill. En nedgradering tar aldrig tillbaka tömda eller borttagna loggar, tömda namn eller omskrivna granskningsposter.
 
@@ -134,6 +135,7 @@ flowchart TB
 
 | Ändring | Vem | Gör |
 |---|---|---|
+| [Modellanrop, validering och standardvärden](#model-provider-upgrade) | Modelladministratörer och API-klienter | Kontrollera Bedrock-regioner, utgående HTTP-huvuden och valfria fält i svaren |
 | [Ett felformat](#error-envelope) | API-konsumenter, genererade klienter | Läs `code` och `message` |
 | [Ikoner](#icons) | API-konsumenter för ikoner, administratörer med flera organisationer | Driftsätt backend och båda frontends tillsammans |
 | Granskningshändelsen `user_access_token_issued` registrerar varje token som driftansvarig tar ut för en användare med super-API-nyckeln, alltid och innan tokenet lämnas ut | Klienter med en fast lista över granskningshändelser | Godta det nya värdet |
@@ -333,6 +335,14 @@ Lösenord som en administratör satt måste bytas vid första inloggningen (`403
 **Gör:** kontrollera `DEFAULT_USER_PASSWORD`; integrationer hanterar 9070 eller använder API-nycklar.
 
 ## Detaljer: API-kontrakt [#details-api-contract]
+
+### Modellanrop, validering och standardvärden [#model-provider-upgrade]
+
+Kontrollera före uppgraderingen att LiteLLM 1.114.0 stöder de regioner som anges i era Bedrock-modellers id. Om ett id exempelvis börjar med `ap-southeast-3/` kan LiteLLM välja en annan region. Eneo stoppar nu sådana anrop. Efter uppgraderingen ser ni de berörda modellerna under **Administration › Modeller** med markeringen **Bedrock-regionen stöds inte**. Ange ett modell-id i en godkänd region som stöds innan ni använder modellen igen. Sparade inställningar och priser finns kvar.
+
+När en administratör testar eller lägger till en modell för textgenerering, embeddings eller omrangordning skickar Eneo de utgående HTTP-huvuden som har konfigurerats för leverantören. Kontrollera [inställningarna för HTTP-huvuden](/guides/ai-providers) före testet. Dynamiska värden hämtas från den administratör som utför testet.
+
+API-klienter kan läsa `route_issue` för en sparad modell och `code` vid ett misslyckat modelltest. Svaret från `model-defaults/` innehåller nu bara fält som är relevanta för modelltypen. Kontrollera `found` och `mode` innan ni använder standardvärdena. Ett saknat pris betyder att priset är okänt. Behåll ett angivet nollpris.
 
 ### Ett felformat [#error-envelope]
 
