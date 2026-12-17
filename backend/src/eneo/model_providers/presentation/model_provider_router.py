@@ -316,7 +316,7 @@ async def get_provider_capabilities(
     _date_compact = re.compile(r"(?:@|-)(\d{8})(?:\D|$)|(\d{8})$")
     # LiteLLM prices image generation per "[<quality>/]<W>-x-<H>/<model>" key
     # (default_image_cost_calculator); the model id is the last segment.
-    _image_size_segment = re.compile(r"(?:^|/)\d+-x-\d+/")
+    _image_size_segment = re.compile(r"(?:^|/)(?:\d+-x-\d+|max-x-max)/")
 
     def _extract_model_date(name: str) -> str:
         """Extract date from model name, normalized to YYYYMMDD for sorting."""
@@ -359,11 +359,12 @@ async def get_provider_capabilities(
         if model_key.endswith("-latest"):
             continue
 
-        # Skip LiteLLM's pricing-only keys: a wildcard is never a model id,
-        # "month-commitment" marks Bedrock provisioned-throughput prices
-        # (litellm.is_bedrock_pricing_only_model), and a size-prefixed key
-        # prices one image format, not a model.
+        # LiteLLM's is_bedrock_pricing_only_model also matches valid routes
+        # like bedrock/mantle/..., so only skip explicit pricing templates.
         if "*" in model_key or "month-commitment" in model_key:
+            continue
+        # Zoom bills transcription options (e.g. diarization) separately.
+        if model_key.startswith("zoom_ai/add-on/"):
             continue
         if _image_size_segment.search(model_key):
             continue

@@ -363,6 +363,20 @@
           }
         },
         {
+          "id": "model-catalog-pricing-entries",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Choose models without extra price entries",
+            "sv": "Välj modeller utan extra prisrader"
+          },
+          "body": {
+            "en": "When you add a model under Administration › Models, the catalog no longer lists Zoom transcription options or image size prices as separate models.",
+            "sv": "När du lägger till en modell under Administration › Modeller visas inte längre tillval för Zooms transkribering eller priser för olika bildstorlekar som egna modeller."
+          }
+        },
+        {
           "id": "model-reasoning-levels",
           "type": "new",
           "area": "admin",

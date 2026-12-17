@@ -143,6 +143,14 @@ async def test_only_a_whole_prefix_segment_is_stripped() -> None:
         ),
         ("1024-x-1024/gpt-image-1.5", "openai", "image_generation"),
         ("azure/hd/1024-x-1024/dall-e-3", "azure", "image_generation"),
+        (
+            "max-x-max/50-steps/stability.stable-diffusion-xl-v0",
+            "bedrock",
+            "image_generation",
+        ),
+        ("zoom_ai/add-on/diarization", "zoom_ai", "audio_transcription"),
+        ("zoom_ai/add-on/language_detection", "zoom_ai", "audio_transcription"),
+        ("zoom_ai/add-on/text_polishing", "zoom_ai", "audio_transcription"),
     ],
 )
 async def test_litellm_pricing_templates_are_not_offered(
@@ -166,6 +174,14 @@ async def test_the_ids_that_pricing_templates_refer_to_stay() -> None:
                 "mode": "chat",
             },
             "cohere.command-text-v14": {"litellm_provider": "bedrock", "mode": "chat"},
+            "bedrock/mantle/anthropic.claude-sonnet-5": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "zoom_ai/zoom-scribe-en": {
+                "litellm_provider": "zoom_ai",
+                "mode": "audio_transcription",
+            },
             "1024-x-1024/gpt-image-1.5": {
                 "litellm_provider": "openai",
                 "mode": "image_generation",
@@ -179,7 +195,11 @@ async def test_the_ids_that_pricing_templates_refer_to_stay() -> None:
         }
     )
 
-    assert _names(providers, "bedrock", "completion") == ["cohere.command-text-v14"]
+    assert set(_names(providers, "bedrock", "completion")) == {
+        "cohere.command-text-v14",
+        "mantle/anthropic.claude-sonnet-5",
+    }
+    assert _names(providers, "zoom_ai", "transcription") == ["zoom-scribe-en"]
     assert _names(providers, "openai", "image") == ["gpt-image-1.5"]
     assert _names(providers, "together_ai", "completion") == [
         "mistralai/Mixtral-8x7B-Instruct-v0.1"
