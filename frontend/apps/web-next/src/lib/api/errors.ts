@@ -277,6 +277,7 @@ const ERROR_REASON_MESSAGE_KEYS = new Map<string, string>([
   ["provider_connection_lost", "provider_failure_connection_lost"],
   ["provider_rate_limited", "provider_failure_rate_limited"],
   ["provider_model_not_found", "provider_failure_model_not_found"],
+  ["provider_permission_denied", "provider_failure_permission_denied"],
   ["provider_rejected_request", "provider_failure_rejected_request"],
   ["provider_error", "eneo_error_9010"],
   ["stream_error", "chat_answer_failed_internal"],

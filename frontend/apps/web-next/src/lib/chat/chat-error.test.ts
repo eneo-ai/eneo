@@ -44,9 +44,10 @@ describe("describeChatFailure", () => {
     );
   });
 
-  it("uses the same provider and quota reasons for HTTP and JSON failures", () => {
+  it("uses the same provider and quota reasons for HTTP, JSON and stream failures", () => {
     for (const [reason, key] of [
       ["provider_timeout", "provider_failure_timeout"],
+      ["provider_permission_denied", "provider_failure_permission_denied"],
       ["tenant_quota_exceeded", "job_failure_tenant_quota_exceeded"],
       ["user_quota_exceeded", "job_failure_user_quota_exceeded"]
     ]) {
@@ -56,6 +57,7 @@ describe("describeChatFailure", () => {
         JSON.stringify({ message: "Refused", eneo_error_code: 9008, code: reason })
       );
       expect(describeChatFailure(json, null, t).message).toBe(key);
+      expect(describeChatFailure(new Error("Refused"), { reason }, t).message).toBe(key);
     }
   });
 
