@@ -5,9 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// audit-dependencies.mjs accepts GHSA-3r8g-jcqq-3p5j because only remote
-// functions parse the affected form data. This keeps that reason true by
-// reading kit.experimental.remoteFunctions from the config a production build
+// audit-dependencies.mjs accepts GHSA-3r8g-jcqq-3p5j and GHSA-6cf5-gc4q-fm3x
+// because both need remote functions. This keeps that reason true by reading
+// kit.experimental.remoteFunctions from the config a production build
 // resolves: SvelteKit's setup plugin carries it, taken from svelte.config.js
 // or, when options are passed to sveltekit() in the Vite config, from those
 // options alone. This is SvelteKit's own lookup (load_config_from_vite in
