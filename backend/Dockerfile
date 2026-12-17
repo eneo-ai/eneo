@@ -85,14 +85,13 @@ COPY --from=web-app /repo/packages/widget-loader/releases /app/widget-loader/rel
 # web-dist so module metadata is not served by the web app.
 COPY --from=web-app /repo/apps/web-next/node_modules/.cache/vite-bundle-report.json /app/web-bundle-report.json
 
-# Set PATH to use venv and environment variables.
-# LITELLM_LOCAL_MODEL_COST_MAP keeps LiteLLM on the model and price catalog
-# bundled with the pinned version; otherwise every start fetches it from
-# LiteLLM's GitHub main branch.
+# Use the locked SDK's registry at startup and its beta header rules on the
+# first Claude call. Neither should depend on live GitHub access.
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     TIKTOKEN_CACHE_DIR=/tiktoken \
-    LITELLM_LOCAL_MODEL_COST_MAP=True
+    LITELLM_LOCAL_MODEL_COST_MAP=True \
+    LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True
 
 # Reuse the locked wheel's cache files even when tiktoken runs first. Leave
 # out __init__.py so /tiktoken cannot shadow the installed Python package.

@@ -113,10 +113,10 @@ Eneo uses LiteLLM's built-in model registry to determine which providers and mod
 
 2. **If a provider is missing from LiteLLM** — you can still connect it using any provider type that speaks the OpenAI protocol. For example, use **`hosted_vllm`**, **`openai`**, or **`ollama`** and point it at your endpoint. The only requirement is that the server exposes an OpenAI-compatible API (`/v1/chat/completions`, `/v1/embeddings`).
 
-3. **Want a provider to appear with its own name and model list?** Send a PR to the [LiteLLM project](https://github.com/BerriAI/litellm) to add it to their model registry. Once merged, it will automatically appear in Eneo with its models listed.
+3. **Want a provider to appear with its own name and model list?** Send a PR to the [LiteLLM project](https://github.com/BerriAI/litellm) to add it to their model registry. The provider appears when Eneo ships a LiteLLM version that includes it.
 
 <Callout type="info">
-  The Admin UI fetches capabilities from LiteLLM's model registry on load, including supported models, context windows, and feature flags (vision, tool use, reasoning). The backend Docker image sets `LITELLM_LOCAL_MODEL_COST_MAP=True`, so this is the catalog bundled with the installed LiteLLM version: it changes when Eneo upgrades LiteLLM, and the backend does not download it from GitHub at startup. Set the same variable if you run the backend outside the image.
+  The Admin UI fetches capabilities from LiteLLM's model registry on load, including supported models, context windows, and feature flags (vision, tool use, reasoning). The backend Docker image uses the model catalog and Anthropic beta header rules bundled with the installed LiteLLM version. This avoids a GitHub download at startup and on the first Claude request, including through Bedrock Mantle. If you run the backend outside the image, set both `LITELLM_LOCAL_MODEL_COST_MAP=True` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True` for the same behaviour.
 </Callout>
 
 ---
