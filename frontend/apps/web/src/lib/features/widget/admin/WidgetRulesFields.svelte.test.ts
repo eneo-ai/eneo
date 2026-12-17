@@ -47,7 +47,9 @@ const policy: WidgetPolicy = {
   min_retention_days: 7,
   max_retention_days: 90,
   allow_bot_protection_none: false,
-  allow_external_tools: true
+  allow_external_tools: true,
+  allow_web_search: true,
+  require_access_approval: false
 };
 
 type Save = (update: WidgetUpdate) => Promise<Widget>;
@@ -181,21 +183,14 @@ describe("WidgetRulesFields origins", () => {
     expect(autosave.stranded).toBe(false);
   });
 
-  test("a saved wildcard the API no longer accepts is explained, and is no edit until changed", async () => {
+  test("rejects a top-level wildcard until a valid website is entered", async () => {
     const save = vi.fn(async (update: WidgetUpdate) => widget(update as Partial<Widget>));
-    const { autosave } = setup(
-      widget({
-        allowed_origins: ["https://*.se"],
-        activation_blockers: ["allowed_origin_too_broad"]
-      }),
-      save
-    );
-    await expect.element(origins()).toHaveAttribute("aria-invalid", "true");
-    await expect
-      .element(origins())
-      .toHaveAccessibleDescription(/widget_admin_blocker_origin_too_broad/);
-    // Leaving the page asks nothing: nothing was typed.
-    expect(autosave.stranded).toBe(false);
+    const { autosave } = setup(widget({ allowed_origins: ["https://www.kommun.se"] }), save);
+    await userEvent.fill(origins(), "https://*.se");
+    await userEvent.tab();
+    await expect.element(origins()).toHaveAccessibleDescription(/widget_admin_origins_invalid/);
+    expect(autosave.stranded).toBe(true);
+    expect(save).not.toHaveBeenCalled();
 
     await userEvent.fill(origins(), "https://*.kommun.se");
     await userEvent.tab();
@@ -203,24 +198,6 @@ describe("WidgetRulesFields origins", () => {
       expect(save).toHaveBeenCalledWith({ allowed_origins: ["https://*.kommun.se"], revision: 0 })
     );
     await expect.element(origins()).toHaveAttribute("aria-invalid", "false");
-  });
-
-  test("a list typed back to the saved one is explained as the saved one", async () => {
-    setup(
-      widget({
-        allowed_origins: ["https://*.se"],
-        activation_blockers: ["allowed_origin_too_broad"]
-      })
-    );
-    await userEvent.fill(origins(), "https://*.se\nkontakt");
-    await userEvent.tab();
-    await expect.element(origins()).toHaveAccessibleDescription(/widget_admin_origins_invalid/);
-
-    await userEvent.fill(origins(), "https://*.se");
-    await userEvent.tab();
-    await expect
-      .element(origins())
-      .toHaveAccessibleDescription(/widget_admin_blocker_origin_too_broad/);
   });
 
   test("follows the saved list after a reload instead of keeping a stale copy", async () => {

@@ -466,7 +466,7 @@
                   <Switch
                     id="policy-allow-external-tools"
                     aria-describedby="policy-allow-external-tools-help"
-                    checked={policy.allow_external_tools ?? true}
+                    checked={policy.allow_external_tools}
                     onCheckedChange={(checked) => patch({ allow_external_tools: checked })}
                   />
                 </Field.Field>
@@ -482,7 +482,7 @@
                   <Switch
                     id="policy-allow-web-search"
                     aria-describedby="policy-allow-web-search-help"
-                    checked={policy.allow_web_search ?? true}
+                    checked={policy.allow_web_search}
                     onCheckedChange={(checked) => patch({ allow_web_search: checked })}
                   />
                 </Field.Field>
@@ -498,7 +498,7 @@
                   <Switch
                     id="policy-require-access-approval"
                     aria-describedby="policy-require-access-approval-help"
-                    checked={policy.require_access_approval ?? false}
+                    checked={policy.require_access_approval}
                     onCheckedChange={(checked) => patch({ require_access_approval: checked })}
                   />
                 </Field.Field>

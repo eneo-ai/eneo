@@ -29,15 +29,17 @@ def _to_entity(row: WidgetTemplates) -> WidgetTemplate:
         id=row.id,
         tenant_id=row.tenant_id,
         name=row.name,
-        description=row.description or "",
-        texts=WidgetTexts.model_validate(row.texts or {}),
-        theme=WidgetTheme.model_validate(row.theme or {}),
-        persona=WidgetPersona.model_validate(row.persona or {}),
+        description=row.description,
+        texts=WidgetTexts.model_validate(row.texts),
+        theme=WidgetTheme.model_validate(row.theme),
+        persona=WidgetPersona.model_validate(row.persona),
         language=WidgetLanguage(row.language),
-        is_default=bool(row.is_default),
-        locked_groups=[TemplateLockGroup(group) for group in (row.locked_groups or [])],
+        is_default=row.is_default,
+        locked_groups=[TemplateLockGroup(group) for group in row.locked_groups],
         published=(
-            TemplateRelease.model_validate(row.published) if row.published else None
+            TemplateRelease.model_validate(row.published)
+            if row.published is not None
+            else None
         ),
         published_at=row.published_at,
         published_by_user_id=row.published_by_user_id,

@@ -51,6 +51,18 @@ function item(overrides: Partial<WidgetOverviewItem>): WidgetOverviewItem {
   } as WidgetOverviewItem;
 }
 
+function reviewWithServers(...names: string[]) {
+  return accessReview(
+    names.map((name) => ({
+      kind: "tool",
+      name: "Lookup",
+      server_name: name,
+      state: "allowed",
+      grant: { assistant_id: "a1", kind: "tool", server_id: name, resource_id: "t1" }
+    }))
+  );
+}
+
 function renderList(items: WidgetOverviewItem[], activate = vi.fn(), latest = vi.fn()) {
   const overview = {
     totals: { widgets: items.length, active: 0, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 },
@@ -72,7 +84,7 @@ describe("WidgetOverviewList", () => {
         name: "Historik",
         status: "archived",
         questions_7d: 37,
-        external_tools: ["New server"]
+        access_review: reviewWithServers("New server")
       }),
       item({})
     ]);
@@ -261,7 +273,7 @@ describe("WidgetOverviewList", () => {
   });
 
   test("names the MCP servers outside Eneo a widget reaches", async () => {
-    renderList([item({ external_tools: ["Ärendesystemet", "Bokningen"] })]);
+    renderList([item({ access_review: reviewWithServers("Ärendesystemet", "Bokningen") })]);
     await expect
       .element(page.getByText("widget_admin_overview_external_tools(Ärendesystemet, Bokningen)"))
       .toBeVisible();

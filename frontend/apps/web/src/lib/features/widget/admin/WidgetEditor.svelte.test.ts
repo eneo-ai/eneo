@@ -58,34 +58,8 @@ const icons = vi.hoisted(() => ({
 }));
 vi.mock("$lib/core/Eneo", () => ({ getEneo: () => ({ icons }) }));
 
-import { accessReview } from "./widgetReviewFixture";
+import { accessReview, reviewedWidget as widget } from "./widgetReviewFixture";
 import WidgetEditor from "./WidgetEditor.svelte";
-
-function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "11111111-1111-4111-8111-111111111111",
-    public_id: "wgt_test",
-    name: "Kontaktchatt",
-    status: "active",
-    activated_at: "2026-09-01T00:00:00Z",
-    revision: 0,
-    token_generation: 1,
-    language: "sv",
-    texts: { title: "", welcome: "", suggested_questions: [], subtitle: "AI" },
-    theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
-    persona: { name: "", avatar_icon_id: null, avatar_in_launcher: false },
-    limits: { daily_token_budget: 4000, max_question_chars: 2000 },
-    privacy: { retention_days: 30 },
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    show_sources: true,
-    show_tool_activity: true,
-    activation_blockers: [],
-    access_review: accessReview(),
-    updated_at: "2026-09-21T10:00:00Z",
-    ...overrides
-  } as unknown as Widget;
-}
 
 function renderEditor(
   current: Widget,

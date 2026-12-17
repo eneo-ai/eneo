@@ -108,7 +108,7 @@ async def test_widget_lifecycle(client, admin_token, space_with_assistant):
     resp = await client.post(
         f"/api/v1/widgets/{widget_id}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, widget_id)},
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 400, resp.text
     assert "allowed_origins_empty" in resp.text
@@ -152,7 +152,7 @@ async def test_widget_lifecycle(client, admin_token, space_with_assistant):
     resp = await client.post(
         f"/api/v1/widgets/{widget_id}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, widget_id)},
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "active"
@@ -266,7 +266,7 @@ async def test_widget_permissions(
     resp = await client.post(
         f"/api/v1/widgets/{widget_id}/activate/",
         headers=_auth(regular_user_token),
-        json={"revision": await _revision(client, admin_token, widget_id)},
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code in (403, 404), resp.text
 
@@ -339,6 +339,16 @@ async def test_widget_editors_read_the_policy_but_cannot_change_it(
     assert resp.json()["max_daily_token_budget"] == 300_000
 
 
+async def _reviewed_activation(client, token, widget_id):
+    response = await client.get(f"/api/v1/widgets/{widget_id}/", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    widget = response.json()
+    return {
+        "revision": widget["revision"],
+        "access_fingerprint": widget["access_review"]["fingerprint"],
+    }
+
+
 async def _revision(client, token, widget_id) -> int:
     resp = await client.get(f"/api/v1/widgets/{widget_id}/", headers=_auth(token))
     return resp.json()["revision"]
@@ -376,7 +386,7 @@ async def test_rule_errors_carry_their_codes(client, admin_token, space_with_ass
     resp = await client.post(
         f"/api/v1/widgets/{widget_id}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, widget_id)},
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 400, resp.text
     detail = resp.json()["detail"]
@@ -762,7 +772,7 @@ async def test_widget_overview(
     resp = await client.post(
         f"/api/v1/widgets/{created[0]['id']}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, created[0]["id"])},
+        json=await _reviewed_activation(client, admin_token, created[0]["id"]),
     )
     assert resp.status_code == 200, resp.text
 
@@ -864,16 +874,21 @@ async def test_activation_rejects_an_unreviewed_revision(
     assert edited.status_code == 200
     missing = await client.post(path + "activate/", headers=headers)
     assert missing.status_code == 422
-    stale = await client.post(
-        path + "activate/", headers=headers, json={"revision": paused["revision"]}
-    )
-    assert stale.status_code == 409
-    assert (await client.get(path, headers=headers)).json()["status"] == "paused"
-    reviewed = await client.post(
+    missing_review = await client.post(
         path + "activate/",
         headers=headers,
         json={"revision": edited.json()["revision"]},
     )
+    assert missing_review.status_code == 422
+    review = await _reviewed_activation(client, admin_token, active_widget["id"])
+    for stale in (
+        {**review, "revision": paused["revision"]},
+        {**review, "access_fingerprint": active_widget["access_review"]["fingerprint"]},
+    ):
+        rejected = await client.post(path + "activate/", headers=headers, json=stale)
+        assert rejected.status_code == 409, rejected.text
+        assert (await client.get(path, headers=headers)).json()["status"] == "paused"
+    reviewed = await client.post(path + "activate/", headers=headers, json=review)
     assert reviewed.status_code == 200
     assert reviewed.json()["allowed_origins"] == ["https://new.example.org"]
 
@@ -1032,7 +1047,7 @@ async def test_a_templated_persona_keeps_its_icon_for_every_follower(
     resp = await client.post(
         f"/api/v1/widgets/{second['id']}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, second["id"])},
+        json=await _reviewed_activation(client, admin_token, second["id"]),
     )
     assert resp.status_code == 200, resp.text
     resp = await client.get(f"/api/v1/widgets/{second['public_id']}/config/")
@@ -1082,7 +1097,7 @@ async def test_a_preview_token_is_minted_for_drafts_and_active_widgets_only(
     resp = await client.post(
         f"/api/v1/widgets/{widget_id}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, widget_id)},
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 200, resp.text
     resp = await client.post(
@@ -1182,7 +1197,7 @@ async def test_editor_tool_change_records_the_active_widget_in_the_assistant_aud
     resp = await client.post(
         f"/api/v1/widgets/{widget['id']}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, widget["id"])},
+        json=await _reviewed_activation(client, admin_token, widget["id"]),
     )
     assert resp.status_code == 200, resp.text
     resp = await client.post(
@@ -1309,7 +1324,7 @@ async def test_an_editor_changes_governed_settings_only_while_the_widget_is_paus
     resp = await client.post(
         f"/api/v1/widgets/{widget_id}/activate/",
         headers=_auth(admin_token),
-        json={"revision": await _revision(client, admin_token, widget_id)},
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 200, resp.text
 
@@ -1412,7 +1427,7 @@ async def test_an_editor_switches_a_live_widgets_template_only_while_it_is_pause
     resp = await client.post(
         f"/api/v1/widgets/{widget_id}/activate/",
         headers=admin,
-        json={"revision": await _revision(client, admin_token, widget_id)},
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 200, resp.text
 

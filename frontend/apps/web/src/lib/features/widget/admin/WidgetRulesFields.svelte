@@ -84,7 +84,7 @@
     rangeErrors = rest;
     apply(value);
   }
-  const blockers = $derived(widget.activation_blockers ?? []);
+  const blockers = $derived(widget.activation_blockers);
   // What is wrong with a field: the value just typed, the value the server
   // refused, or the saved value breaking the organisation's policy.
   function problem(key: string, path: string, ...codes: string[]): string | undefined {
@@ -116,7 +116,7 @@
   // The list is committed when the field is left, and only when every line
   // is an origin the API accepts; the text stays as typed until then.
   const origins = new TextDraft(
-    () => (autosave.widget.allowed_origins ?? []).join("\n"),
+    () => autosave.widget.allowed_origins.join("\n"),
     (text) => {
       const parsed = parseOrigins(text);
       return parsed.invalid.length === 0 && !parsed.tooMany ? parsed.origins.join("\n") : null;
@@ -130,7 +130,7 @@
       parsedOrigins.invalid.length === 0
   );
   let originsTouched = $state(false);
-  const savedOrigins = $derived((widget.allowed_origins ?? []).join("\n"));
+  const savedOrigins = $derived(widget.allowed_origins.join("\n"));
   // Typed back to the saved list, the field is explained as the saved list.
   const originsEdited = $derived(origins.text !== savedOrigins);
   const originsProblem = $derived.by(() => {
@@ -144,16 +144,11 @@
       if (emptiedWhileActive) return blockerLabel("allowed_origins_empty");
     }
     if (autosave.refusals["allowed_origins"]) return autosave.refusals["allowed_origins"];
-    // Saved before the rule was tightened; the API keeps it but never serves it.
-    if (blockers.includes("allowed_origin_too_broad")) {
-      return blockerLabel("allowed_origin_too_broad");
-    }
-    if ((widget.allowed_origins ?? []).length === 0) return blockerLabel("allowed_origins_empty");
+    if (widget.allowed_origins.length === 0) return blockerLabel("allowed_origins_empty");
     return undefined;
   });
   // Lines that cannot be sent yet hold back the valid ones with them, and a
-  // valid list typed but not yet committed (blur) is an edit too. The saved
-  // list as it stands is no edit, even with a line the API no longer accepts.
+  // valid list typed but not yet committed (blur) is an edit too.
   $effect(() => {
     const held =
       originsEdited &&
@@ -183,7 +178,7 @@
     originsTouched = true;
     emptiedHeld = emptiedWhileActive;
     if (parsedOrigins.invalid.length > 0 || parsedOrigins.tooMany || emptiedWhileActive) return;
-    const saved = widget.allowed_origins ?? [];
+    const saved = widget.allowed_origins;
     if (parsedOrigins.origins.join("\n") !== saved.join("\n")) {
       autosave.patch({ allowed_origins: parsedOrigins.origins });
     }
@@ -469,7 +464,7 @@
         <Field.Label for="widget-protection">{m.widget_admin_bot_protection()}</Field.Label>
         <Select.Root
           type="single"
-          value={widget.bot_protection ?? "altcha"}
+          value={widget.bot_protection}
           disabled={governedLocked}
           onValueChange={(value) =>
             autosave.patch({ bot_protection: value as NonNullable<Widget["bot_protection"]> })}
@@ -487,9 +482,7 @@
                 .join(" ") || undefined
             )}
           >
-            <span data-slot="select-value"
-              >{protectionLabels[widget.bot_protection ?? "altcha"]}</span
-            >
+            <span data-slot="select-value">{protectionLabels[widget.bot_protection]}</span>
           </Select.Trigger>
           <Select.Content>
             <Select.Item value="altcha" label={protectionLabels.altcha}

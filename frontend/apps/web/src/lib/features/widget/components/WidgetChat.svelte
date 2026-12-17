@@ -547,9 +547,9 @@
                   {index}
                   isLast={index === messages.length - 1}
                   isLoading={chat.askQuestion.isLoading}
-                  showSources={config.show_sources ?? true}
-                  showActivity={config.show_tool_activity ?? true}
-                  showSpecialists={config.show_specialist_answers ?? false}
+                  showSources={config.show_sources}
+                  showActivity={config.show_tool_activity}
+                  showSpecialists={config.show_specialist_answers}
                   {persona}
                 />
               {/each}

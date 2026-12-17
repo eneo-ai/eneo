@@ -180,7 +180,11 @@ def _service(*, ask_result=None, session_questions=0, tokens=(120, 80)):
     budget = MagicMock()
     budget.reserve = AsyncMock(
         return_value=BudgetReservation(
-            id=uuid4(), widget_id=uuid4(), day=date.today(), reserved_tokens=8_000
+            id=uuid4(),
+            widget_id=uuid4(),
+            day=date.today(),
+            reserved_tokens=8_000,
+            preview=False,
         )
     )
     budget.settle = AsyncMock()

@@ -16,6 +16,18 @@ function ok(data: unknown) {
   return Promise.resolve({ data, response: new Response("{}") });
 }
 
+function reviewWithServers(...names: string[]) {
+  return accessReview(
+    names.map((name) => ({
+      kind: "tool",
+      name: "Lookup",
+      server_name: name,
+      state: "allowed",
+      grant: { assistant_id: "a1", kind: "tool", server_id: name, resource_id: "t1" }
+    }))
+  );
+}
+
 function showPage({
   items = [overviewItem()],
   templates = [template()],
@@ -61,7 +73,7 @@ describe("WidgetsAdminPage", () => {
           name: "Historik",
           status: "archived",
           questions_7d: 37,
-          external_tools: ["New server"]
+          access_review: reviewWithServers("New server")
         }),
         overviewItem()
       ]
@@ -277,7 +289,9 @@ describe("WidgetsAdminPage", () => {
   });
 
   it("names the MCP servers outside Eneo a widget reaches", async () => {
-    showPage({ items: [overviewItem({ external_tools: ["Ärendesystemet", "Bokningen"] })] });
+    showPage({
+      items: [overviewItem({ access_review: reviewWithServers("Ärendesystemet", "Bokningen") })]
+    });
     expect(
       await screen.findByText("MCP-servrar utanför Eneo: Ärendesystemet, Bokningen")
     ).toBeTruthy();

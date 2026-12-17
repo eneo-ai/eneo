@@ -278,7 +278,7 @@ class BudgetReservation:
     widget_id: UUID
     day: date
     reserved_tokens: int
-    preview: bool = False
+    preview: bool
 
 
 class WidgetBudget:
@@ -295,19 +295,14 @@ class WidgetBudget:
     def today(self) -> date:
         return datetime.now(ZoneInfo(self.settings.widget_budget_timezone)).date()
 
-    def reservation_size(self, limit: int, tokens: int | None = None) -> int:
-        estimate = (
-            self.settings.widget_budget_reservation_tokens if tokens is None else tokens
-        )
-        return min(max(0, estimate), limit)
+    def reservation_size(self, limit: int) -> int:
+        return min(self.settings.widget_budget_reservation_tokens, limit)
 
     def allows_question(self, limit: int, used: int) -> bool:
         """Informational snapshot. The database decides admission at reservation time."""
         return used + self.reservation_size(limit) <= limit
 
-    async def reserve(
-        self, widget: Widget, tokens: int | None = None, *, preview: bool = False
-    ) -> BudgetReservation:
+    async def reserve(self, widget: Widget, *, preview: bool) -> BudgetReservation:
         assert widget.id is not None
         zone = ZoneInfo(self.settings.widget_budget_timezone)
         now = datetime.now(zone)
@@ -326,7 +321,7 @@ class WidgetBudget:
                     uuid4(),
                     widget.id,
                     now.date(),
-                    self.reservation_size(limit, tokens),
+                    self.reservation_size(limit),
                     preview,
                 )
                 admitted = await WidgetUsageRepoImpl(session).reserve(

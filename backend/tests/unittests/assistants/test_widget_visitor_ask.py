@@ -146,9 +146,9 @@ def test_visitor_policy_controls_only_loaded_external_tools(preview, allow_exter
     unloaded = _server("unloaded", tools_loaded=False)
 
     assert context.preview is preview
-    assert context.reachable_servers([internal, external, unloaded]) == (
-        [internal, external] if allow_external else [internal]
-    )
+    assert context.reachable_servers(
+        [internal, external, unloaded], assistant_id=context.target_id
+    ) == ([internal, external] if allow_external else [internal])
     assert "allow_external_tools" not in context.model_dump()
 
 
@@ -165,7 +165,9 @@ def test_visitors_get_only_the_model_visible_part_of_a_mixed_server(web_search):
     previous.requires_approval = True
     previous.meta = {"ui": {"visibility": ["model"]}}
 
-    [selected] = context.reachable_servers([server], web_search=web_search)
+    [selected] = context.reachable_servers(
+        [server], assistant_id=context.target_id, web_search=web_search
+    )
 
     assert selected.tools == [find, previous]
     assert server.tools == [find, render, pending, removed, previous]

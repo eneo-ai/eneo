@@ -2,7 +2,7 @@
 /**
  * @typedef {import('../../index.js').WidgetClient} WidgetClient
  * @typedef {import('../../index.js').WidgetPublicConfig} WidgetPublicConfig
- * @typedef {{visitor_id: string, visitor_key: string | null, token: string,
+ * @typedef {{visitor_id: string, visitor_key: string, token: string,
  *   expires_at: number, session_id: string | null}} StoredVisitor
  * @typedef {Pick<Storage, "getItem" | "setItem" | "removeItem">} StorageLike
  * @typedef {{client: WidgetClient,
@@ -96,8 +96,7 @@ export class VisitorSession {
   /** A failed renewal can be retried with the visitor key, but it must
    * never extend the window for automatically reopening a conversation. */
   get canRestore() {
-    const state = this.#state;
-    return !!state?.session_id && !!(state.token || state.visitor_key) && this.#withinRenewalWindow;
+    return !!this.#state?.session_id && this.#withinRenewalWindow;
   }
 
   /**
@@ -186,11 +185,9 @@ export class VisitorSession {
         if (!isTokenRejected(error)) throw error;
       }
     }
-    // The pseudonym is only worth sending with the key the server issued for it.
-    const identity =
-      previous?.visitor_id && previous.visitor_key
-        ? { visitorId: previous.visitor_id, visitorKey: previous.visitor_key }
-        : {};
+    const identity = previous
+      ? { visitorId: previous.visitor_id, visitorKey: previous.visitor_key }
+      : {};
     if (this.#config.bot_protection === "none") {
       try {
         return this.#store(await this.#client.createVisitorSession(identity));
@@ -232,13 +229,24 @@ export class VisitorSession {
       const raw = this.#storage?.getItem(storageKey(this.#config.public_id));
       if (!raw) return null;
       const parsed = /** @type {Partial<StoredVisitor>} */ (JSON.parse(raw));
-      if (typeof parsed.visitor_id !== "string" || typeof parsed.token !== "string") return null;
+      if (
+        typeof parsed.visitor_id !== "string" ||
+        !parsed.visitor_id ||
+        typeof parsed.visitor_key !== "string" ||
+        !parsed.visitor_key ||
+        typeof parsed.token !== "string" ||
+        typeof parsed.expires_at !== "number" ||
+        !Number.isFinite(parsed.expires_at) ||
+        (parsed.session_id !== null && typeof parsed.session_id !== "string")
+      ) {
+        return null;
+      }
       return {
         visitor_id: parsed.visitor_id,
-        visitor_key: typeof parsed.visitor_key === "string" ? parsed.visitor_key : null,
+        visitor_key: parsed.visitor_key,
         token: parsed.token,
-        expires_at: typeof parsed.expires_at === "number" ? parsed.expires_at : 0,
-        session_id: typeof parsed.session_id === "string" ? parsed.session_id : null
+        expires_at: parsed.expires_at,
+        session_id: parsed.session_id
       };
     } catch {
       return null;

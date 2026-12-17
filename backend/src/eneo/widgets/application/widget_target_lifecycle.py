@@ -3,7 +3,7 @@
 # Licensed under the MIT License.
 
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import UUID
 
 from eneo.audit.application.audit_config_service import AuditConfigService
@@ -16,11 +16,58 @@ from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
 from eneo.feature_flag.feature_flag_repo import FeatureFlagRepository
 from eneo.feature_flag.feature_flag_service import FeatureFlagService
 from eneo.widgets.domain.widget import LIFECYCLE_FIELDS, Widget
+from eneo.widgets.domain.widget_access import WidgetAccessReview
 from eneo.widgets.infrastructure.widget_repo_impl import WidgetRepoImpl
 
 if TYPE_CHECKING:
     from eneo.database.database import AsyncSession
     from eneo.users.user import UserInDB
+
+
+class _AuditedTool(TypedDict):
+    id: str
+    name: str
+
+
+class _AuditedServer(TypedDict):
+    id: str
+    name: str
+    tools: list[_AuditedTool]
+
+
+def audit_external_tools(review: WidgetAccessReview) -> list[_AuditedServer]:
+    """Record each callable tool once even when several assistants share it."""
+    servers: dict[UUID, _AuditedServer] = {}
+    seen: set[tuple[UUID, UUID]] = set()
+    for assistant in review.assistants:
+        for resource in assistant.resources:
+            grant = resource.grant
+            if (
+                resource.kind != "tool"
+                or resource.state != "allowed"
+                or grant is None
+                or grant.server_id is None
+                or resource.server_name is None
+            ):
+                continue
+            key = (grant.server_id, grant.resource_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            server = servers.setdefault(
+                grant.server_id,
+                {
+                    "id": str(grant.server_id),
+                    "name": resource.server_name,
+                    "tools": [],
+                },
+            )
+            server["tools"].append(
+                {"id": str(grant.resource_id), "name": resource.name}
+            )
+    for server in servers.values():
+        server["tools"].sort(key=lambda tool: tool["name"].casefold())
+    return sorted(servers.values(), key=lambda server: server["name"].casefold())
 
 
 def audit_snapshot(widget: Widget) -> dict[str, Any]:

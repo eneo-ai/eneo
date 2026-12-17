@@ -17,7 +17,6 @@ function widget(overrides: Partial<Widget> = {}): Widget {
     allowed_origins: ["https://www.kommun.se"],
     activation_blockers: [],
     access_review: accessReview(),
-    external_tools: [],
     ...overrides
   } as unknown as Widget;
 }
@@ -113,7 +112,7 @@ describe("WidgetStatusBar focus", () => {
   it.each([
     {
       action: "activating",
-      from: widget({ external_tools: [] }),
+      from: widget(),
       button: "Aktivera",
       to: { status: "active", activated_at: "2026-09-01T00:00:00Z" },
       next: "Pausa"

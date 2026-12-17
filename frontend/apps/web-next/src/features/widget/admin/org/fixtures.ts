@@ -72,7 +72,9 @@ export const policy: WidgetPolicy = {
   min_retention_days: 0,
   max_retention_days: 365,
   allow_bot_protection_none: false,
-  allow_external_tools: true
+  allow_external_tools: true,
+  allow_web_search: true,
+  require_access_approval: false
 };
 
 export function overviewItem(overrides: Partial<WidgetOverviewItem> = {}): WidgetOverviewItem {
@@ -89,7 +91,6 @@ export function overviewItem(overrides: Partial<WidgetOverviewItem> = {}): Widge
     allowed_origins: ["https://www.kommun.se"],
     activation_blockers: [],
     access_review: accessReview(),
-    external_tools: [],
 
     updated_at: "2026-10-28T08:00:00Z",
     daily_token_budget: 1000,

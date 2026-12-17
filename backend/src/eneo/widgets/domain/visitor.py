@@ -32,14 +32,10 @@ def external_tools_for_widget(server: "MCPServer") -> list["MCPServerTool"]:
     ]
 
 
-class WidgetVisitorContext(BaseModel):
-    """Carried on the synthetic visitor ``UserInDB`` (``active_widget``).
+class WidgetVisitorScope(BaseModel):
+    """Visitor identity carried by a signed internal tool token."""
 
-    Mirrors ``active_api_key`` for service keys: the only access path into a
-    space is the widget itself, and sessions are owned by widget + visitor.
-    """
-
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     widget_id: UUID
     visitor_id: UUID
@@ -47,23 +43,22 @@ class WidgetVisitorContext(BaseModel):
     space_id: UUID
     target_id: UUID
     token_generation: int = Field(ge=0, strict=True)
-    preview: bool = Field(default=False, strict=True)
-    # Retention 0: conversation content must never be committed, so the
-    # session service keeps placeholders inside the request transaction.
-    never_persist: bool = False
-    retention_days: int | None = Field(default=None, exclude=True)
-    # Request-scoped policy supplied by build_visitor_user, also for previews.
-    allow_specialists: bool = Field(default=False, exclude=True)
-    allow_external_tools: bool = Field(default=False, exclude=True)
+    preview: bool = Field(strict=True)
 
-    allow_web_search: bool = Field(default=True, exclude=True)
-    access: WidgetAccessScope = Field(default_factory=WidgetAccessScope, exclude=True)
+
+class WidgetVisitorContext(WidgetVisitorScope):
+    """Live policy resolved from the widget and tenant, never from token claims."""
+
+    retention_days: int = Field(ge=0, le=3650, exclude=True)
+    allow_external_tools: bool = Field(exclude=True)
+    allow_web_search: bool = Field(exclude=True)
+    access: WidgetAccessScope = Field(exclude=True)
 
     def reachable_servers(
         self,
         servers: Sequence["MCPServer"],
         *,
-        assistant_id: UUID | None = None,
+        assistant_id: UUID,
         web_search: bool = False,
     ) -> list["MCPServer"]:
         """Intersect the live selection with the organisation's policy and reviewed IDs."""
@@ -77,8 +72,6 @@ class WidgetVisitorContext(BaseModel):
                 continue
             tools = external_tools_for_widget(server)
             if self.access.approved is not None:
-                if assistant_id is None:
-                    continue
                 kind: ResourceKind = "web_search" if web_search else "tool"
                 tools = [
                     tool
@@ -106,7 +99,7 @@ class VisitorClaims:
     expires_at: datetime
     jti: str
     # Minted for an editor's live preview: also admits a draft widget.
-    preview: bool = False
+    preview: bool
 
 
 @dataclass(frozen=True)

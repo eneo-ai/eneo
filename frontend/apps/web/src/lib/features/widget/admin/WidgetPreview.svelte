@@ -34,7 +34,7 @@
   // widget, so nothing is asked for and the frame says why it is empty.
   const paused = $derived(widget.status === "paused");
   const externalToolsWithheld = $derived(
-    (widget.activation_blockers ?? []).includes("external_tools_not_allowed")
+    widget.activation_blockers.includes("external_tools_not_allowed")
   );
   // A widget pinned to light or dark previews that way whatever the toggle says.
   const pinnedScheme = $derived(

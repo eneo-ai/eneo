@@ -45,6 +45,7 @@ function config(persona: WidgetPublicConfig["persona"]): WidgetPublicConfig {
     token_grace_seconds: 900,
     show_sources: true,
     show_tool_activity: true,
+    show_specialist_answers: false,
     collects_feedback_text: true,
     single_turn: false,
     frame_ancestors: []

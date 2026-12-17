@@ -40,9 +40,9 @@ class WidgetUsageDay:
 @dataclass(frozen=True)
 class RetentionTarget:
     widget_id: UUID
-    retention_days: int
-    # The raw ``tenants.widget_policy`` document.
-    tenant_policy: Optional[Mapping[str, Any]]
+    # Validate settings per widget so one bad row cannot stop the nightly job.
+    privacy: Mapping[str, object]
+    tenant_policy: Optional[Mapping[str, object]]
 
 
 class WidgetUsageRepoImpl:
@@ -259,7 +259,7 @@ class WidgetUsageRepoImpl:
         rows = await self.session.execute(
             sa.select(
                 Widgets.id,
-                Widgets.privacy["retention_days"].as_integer(),
+                Widgets.privacy,
                 Tenants.widget_policy,
             )
             .join(Tenants, Tenants.id == Widgets.tenant_id)
@@ -268,8 +268,8 @@ class WidgetUsageRepoImpl:
         return [
             RetentionTarget(
                 widget_id=widget_id,
-                retention_days=int(retention) if retention is not None else 30,
+                privacy=privacy,
                 tenant_policy=policy,
             )
-            for widget_id, retention, policy in rows.all()
+            for widget_id, privacy, policy in rows.all()
         ]

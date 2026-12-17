@@ -1,4 +1,3 @@
-/* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { readable } from "svelte/store";
@@ -33,28 +32,10 @@ vi.mock("$lib/features/spaces/SpacesManager.js", () => ({
   getSpacesManager: () => ({ state: { currentSpace: readable({ id: "s1", routeId: "s1" }) } })
 }));
 
+import { reviewedWidget } from "$lib/features/widget/admin/widgetReviewFixture";
 import WidgetPage from "./+page.svelte";
 
-const widget = {
-  id: "11111111-1111-4111-8111-111111111111",
-  public_id: "wgt_test",
-  name: "Kontaktchatt",
-  status: "paused",
-  activated_at: "2026-09-01T00:00:00Z",
-  revision: 2,
-  token_generation: 1,
-  language: "sv",
-  texts: { title: "", welcome: "", suggested_questions: [], subtitle: "AI" },
-  theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
-  limits: { daily_token_budget: 4000, max_question_chars: 2000 },
-  privacy: { retention_days: 30 },
-  allowed_origins: ["https://www.kommun.se"],
-  bot_protection: "altcha",
-  show_sources: true,
-  show_tool_activity: true,
-  activation_blockers: [],
-  updated_at: "2026-09-21T10:00:00Z"
-} as unknown as Widget;
+const widget = reviewedWidget({ status: "paused", revision: 2 });
 
 const click = (locator: { element: () => Element }) => (locator.element() as HTMLElement).click();
 

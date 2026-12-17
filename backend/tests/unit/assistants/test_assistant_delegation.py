@@ -4,7 +4,6 @@ import asyncio
 import copy
 import dataclasses
 import json
-import logging
 from collections.abc import AsyncGenerator
 from functools import partial
 from types import SimpleNamespace
@@ -15,7 +14,6 @@ from uuid import UUID, uuid4
 import litellm
 import pytest
 
-import eneo.assistants.assistant_service as assistant_service_module
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
     ResponseType,
@@ -794,7 +792,6 @@ def _visit_package(turn: TurnFixture) -> None:
         update={
             "id": uuid4(),
             "status": WidgetStatus.ACTIVE,
-            "specialists_enabled": True,
         }
     )
     visitor = build_visitor_user(widget, uuid4(), turn.user.tenant)
@@ -851,7 +848,7 @@ async def test_widget_checks_actual_inline_content_per_owner_before_history(
     assert [candidate.id for candidate in resolved.plan.candidates] == [healthy.id]
     assert resolved.unavailable_candidates == 1
     turn.service.space_repo.get_widget_package_space.assert_awaited_once_with(
-        turn.space.id, turn.assistant.id, include_specialists=True
+        turn.space.id, turn.assistant.id
     )
 
     turn.assistant.deferred_attachment_metadata = (metadata,)
@@ -1012,29 +1009,14 @@ async def test_widget_loses_its_last_published_specialist_before_persisting_a_qu
     turn.history.create_session_with_question_placeholder.assert_not_awaited()
 
 
-async def test_a_widget_without_package_activation_is_answered_by_its_target_alone(
+async def test_widget_with_unapproved_specialist_uses_only_the_main_assistant(
     turn: TurnFixture,
-    caplog: pytest.LogCaptureFixture,
-    monkeypatch: pytest.MonkeyPatch,
 ):
-    """Previously approved widgets keep their original deployment scope."""
-    from eneo.actors import ActorFactory, ActorManager
-    from eneo.widgets.application.visitor_user import build_visitor_user
-    from eneo.widgets.domain.widget import Widget
-
     specialist = copy.deepcopy(turn.assistant)
     specialist.id = uuid4()
     give_specialists(turn, specialist)
-    widget = Widget.create(
-        tenant_id=turn.user.tenant_id,
-        space_id=turn.space.id,
-        target_id=turn.assistant.id,
-        name="Procurement widget",
-    ).model_copy(update={"id": uuid4()})
-    visitor = build_visitor_user(widget, uuid4(), turn.user.tenant)
-    turn.service.user = visitor
-    turn.service.actor_manager = ActorManager(user=visitor, factory=ActorFactory())
-    turn.space.members.clear()
+    turn.user.tenant.widget_policy = {"require_access_approval": True}
+    _visit_package(turn)
     offered: list[object] = []
 
     async def answer(**kwargs: object):
@@ -1043,18 +1025,13 @@ async def test_a_widget_without_package_activation_is_answered_by_its_target_alo
 
     turn.provider.side_effect = answer
 
-    # The module's logger is not in the logging registry; a standard one is.
-    monkeypatch.setattr(
-        assistant_service_module, "logger", logging.getLogger("test.assistant_service")
-    )
-    with caplog.at_level(logging.INFO, logger="test.assistant_service"):
-        async with turn.service.repo.session.begin():
-            reply = await turn.service.ask(
-                question="Which policy applies?",
-                assistant_id=turn.assistant.id,
-                stream=True,
-                version=2,
-            )
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="Which policy applies?",
+            assistant_id=turn.assistant.id,
+            stream=True,
+            version=2,
+        )
     events = [event async for event in reply.answer]
 
     assert [
@@ -1064,18 +1041,6 @@ async def test_a_widget_without_package_activation_is_answered_by_its_target_alo
     ] == []
     assert "".join(event.text or "" for event in events) == "Check the policy."
     assert offered == [None]
-    # Skipping the specialists is logged, so an operator can see why.
-    [skipped] = [
-        record
-        for record in caplog.records
-        if record.getMessage()
-        == "Answered a widget visitor without consulting specialists"
-    ]
-    assert (
-        getattr(skipped, "widget_id"),
-        getattr(skipped, "assistant_id"),
-        getattr(skipped, "specialist_count"),
-    ) == (str(widget.id), str(turn.assistant.id), 1)
 
 
 async def test_closing_after_injected_sources_releases_the_unread_specialist_stream(

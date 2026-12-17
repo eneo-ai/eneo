@@ -31,8 +31,10 @@ const widget = {
   public_id: "wgt_test",
   status: "draft",
   token_generation: 1,
+  activation_blockers: [],
   show_sources: true,
   show_tool_activity: true,
+  show_specialist_answers: false,
   revision: 3,
   language: "sv",
   theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
@@ -200,8 +202,6 @@ describe("WidgetPreview external tools", () => {
     render(WidgetPreview, {
       widget: {
         ...widget,
-        external_tools: [{ id: "m1", name: "Ärenden", tools: [{ id: "t1", name: "Sök" }] }],
-
         activation_blockers: [],
         ...overrides
       } as unknown as Widget,

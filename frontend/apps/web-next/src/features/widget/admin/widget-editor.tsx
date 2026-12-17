@@ -122,7 +122,7 @@ export function WidgetEditor({
     await autosave.exclusive(async () => (result.widget = await action(widget.id)));
     // Keep the cache in sync even if the page was left during the request.
     if (result.widget) onSaved?.(result.widget);
-    if (result.widget?.activation_blockers?.includes("package_not_checked")) {
+    if (result.widget?.activation_blockers.includes("package_not_checked")) {
       // The saved pause remains visible even when diagnostics cannot be read.
       await autosave.exclusive(async () => {
         const checked = await widgetApi.get(widget.id).catch(() => null);
@@ -218,7 +218,7 @@ export function WidgetEditor({
     { value: "en", label: t("widget_admin_language_en") }
   ];
 
-  const blockers = current.activation_blockers ?? [];
+  const blockers = current.activation_blockers;
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
   const detachLocked = current.status === "active" && !isAdmin;
@@ -380,7 +380,7 @@ export function WidgetEditor({
                     label={t("widget_admin_language")}
                     description={t("widget_admin_language_description")}
                     options={languageOptions}
-                    value={current.language ?? "auto"}
+                    value={current.language}
                     isDisabled={languageLocked}
                     disabledMessage={languageLocked ? lockHint : undefined}
                     onChange={(value) =>
@@ -392,7 +392,7 @@ export function WidgetEditor({
                 <Switch
                   label={t("widget_admin_show_sources")}
                   description={t("widget_admin_show_sources_description")}
-                  value={current.show_sources ?? true}
+                  value={current.show_sources}
                   labelPosition="start"
                   labelSpacing="spread"
                   width="100%"
@@ -401,7 +401,7 @@ export function WidgetEditor({
                 <Switch
                   label={t("widget_admin_show_tool_activity")}
                   description={t("widget_admin_show_tool_activity_description")}
-                  value={current.show_tool_activity ?? true}
+                  value={current.show_tool_activity}
                   labelPosition="start"
                   labelSpacing="spread"
                   width="100%"
@@ -410,7 +410,7 @@ export function WidgetEditor({
                 <Switch
                   label={t("widget_admin_show_specialist_answers")}
                   description={t("widget_admin_show_specialist_answers_description")}
-                  value={current.show_specialist_answers ?? false}
+                  value={current.show_specialist_answers}
                   labelPosition="start"
                   labelSpacing="spread"
                   width="100%"
@@ -452,7 +452,7 @@ export function WidgetEditor({
                   <p className="text-ax-red text-sm">{state.refusals["persona"]}</p>
                 )}
                 <WidgetPersonaFields
-                  persona={current.persona ?? {}}
+                  persona={current.persona}
                   chatTitle={current.texts.title ?? ""}
                   assistantIconId={assistant.icon_id ?? null}
                   locked={personaLocked}
@@ -602,11 +602,6 @@ export function WidgetEditor({
                     {t("widget_admin_visitor_access_description")}
                   </p>
                   <WidgetAccessReview widget={current} heading="h4" />
-                  {current.status === "active" && !current.specialists_enabled && (
-                    <p className="text-ax-text-secondary text-sm">
-                      {t("widget_specialists_legacy_activation")}
-                    </p>
-                  )}
                   <details className="text-ax-text-secondary mt-2 text-sm">
                     <summary className="focus-visible:outline-ring cursor-pointer py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11">
                       {t("widget_admin_visitor_access_never")}

@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from enum import Enum
 from hashlib import sha256
-from typing import Any, Optional
+from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -19,6 +19,7 @@ from eneo.widgets.domain.widget import (
     WidgetPersona,
     WidgetTexts,
     WidgetTheme,
+    WidgetUpdate,
     clean_text,
 )
 
@@ -68,26 +69,6 @@ LOCK_GROUP_TEXT_FIELDS: dict[TemplateLockGroup, tuple[str, ...]] = {
     ),
     TemplateLockGroup.WORDING: ("title", "welcome", "placeholder"),
 }
-
-
-def _as_texts(value: Any) -> WidgetTexts:
-    return (
-        value if isinstance(value, WidgetTexts) else WidgetTexts.model_validate(value)
-    )
-
-
-def _as_theme(value: Any) -> WidgetTheme:
-    return (
-        value if isinstance(value, WidgetTheme) else WidgetTheme.model_validate(value)
-    )
-
-
-def _as_persona(value: Any) -> WidgetPersona:
-    return (
-        value
-        if isinstance(value, WidgetPersona)
-        else WidgetPersona.model_validate(value)
-    )
 
 
 class TemplateContent(BaseModel):
@@ -150,7 +131,7 @@ class TemplateContent(BaseModel):
         if TemplateLockGroup.PERSONA in wanted and widget.persona != self.persona:
             widget.persona = self.persona.model_copy(deep=True)
             changed = True
-        text_updates: dict[str, Any] = {}
+        text_updates: dict[str, object] = {}
         for group, fields in LOCK_GROUP_TEXT_FIELDS.items():
             if group not in wanted:
                 continue
@@ -163,7 +144,7 @@ class TemplateContent(BaseModel):
             changed = True
         return changed
 
-    def locked_changes(self, widget: Widget, changes: Mapping[str, Any]) -> list[str]:
+    def locked_changes(self, widget: Widget, update: WidgetUpdate) -> list[str]:
         """Dotted names of locked fields an update would change on the widget.
 
         Unchanged locked values pass, so a client that sends a group whole
@@ -172,29 +153,28 @@ class TemplateContent(BaseModel):
         violations: list[str] = []
         if (
             self.is_locked(TemplateLockGroup.APPEARANCE)
-            and "theme" in changes
-            and _as_theme(changes["theme"]) != widget.theme
+            and update.theme is not None
+            and update.theme != widget.theme
         ):
             violations.append("theme")
         if (
             self.is_locked(TemplateLockGroup.LANGUAGE)
-            and "language" in changes
-            and WidgetLanguage(changes["language"]) != widget.language
+            and update.language is not None
+            and update.language != widget.language
         ):
             violations.append("language")
         if (
             self.is_locked(TemplateLockGroup.PERSONA)
-            and "persona" in changes
-            and _as_persona(changes["persona"]) != widget.persona
+            and update.persona is not None
+            and update.persona != widget.persona
         ):
             violations.append("persona")
-        if "texts" in changes:
-            new_texts = _as_texts(changes["texts"])
+        if update.texts is not None:
             for group, fields in LOCK_GROUP_TEXT_FIELDS.items():
                 if not self.is_locked(group):
                     continue
                 for field in fields:
-                    if getattr(new_texts, field) != getattr(widget.texts, field):
+                    if getattr(update.texts, field) != getattr(widget.texts, field):
                         violations.append(f"texts.{field}")
         return violations
 
@@ -268,7 +248,7 @@ class WidgetTemplate(TemplateContent):
             created_by_user_id=created_by_user_id,
         )
 
-    def apply_update(self, changes: dict[str, Any]) -> None:
+    def apply_update(self, changes: Mapping[str, object]) -> None:
         for field, value in changes.items():
             if field not in TEMPLATE_FIELDS or value is None:
                 continue

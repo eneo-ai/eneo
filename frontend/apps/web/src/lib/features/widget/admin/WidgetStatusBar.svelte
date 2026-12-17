@@ -34,7 +34,7 @@
   let { autosave, isAdmin, latest, onActivate, onPause, onArchive, onReload }: Props = $props();
 
   const widget = $derived(autosave.widget);
-  const blockers = $derived(widget.activation_blockers ?? []);
+  const blockers = $derived(widget.activation_blockers);
   const refusals = $derived([...new Set(Object.values(autosave.refusals))]);
   const canActivate = $derived(isAdmin && !autosave.unsaved && blockers.length === 0);
   let archiveOpen = $state(false);

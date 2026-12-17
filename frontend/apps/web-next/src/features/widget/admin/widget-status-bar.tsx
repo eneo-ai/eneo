@@ -39,7 +39,7 @@ export function WidgetStatusBar({
   const t = useTranslations();
   const ids = useId();
   const widget = state.widget;
-  const blockers = widget.activation_blockers ?? [];
+  const blockers = widget.activation_blockers;
   const refusals = [...new Set(Object.values(state.refusals))];
   const canActivate = isAdmin && !state.unsaved && blockers.length === 0;
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -51,7 +51,7 @@ export function WidgetStatusBar({
 
   async function activate() {
     await autosave.flush();
-    if (!review || autosave.unsaved || autosave.widget.activation_blockers?.length) return;
+    if (!review || autosave.unsaved || autosave.widget.activation_blockers.length) return;
     await onActivate(review);
     rescueFocus(heading.current);
   }

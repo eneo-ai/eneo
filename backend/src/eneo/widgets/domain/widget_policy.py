@@ -4,16 +4,15 @@
 
 
 from collections.abc import Callable, Iterable
-from typing import Any, Mapping, Optional
+from typing import Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from eneo.allowed_origins.origin_matching import is_too_broad_wildcard
 from eneo.widgets.domain.widget import MAX_DAILY_TOKEN_BUDGET, BotProtection, Widget
 from eneo.widgets.domain.widget_access import WidgetAccessScope, WidgetGrant
 
 # The widget setting each violation is about.
-_VIOLATION_SETTINGS: dict[str, Callable[[Widget], Any]] = {
+_VIOLATION_SETTINGS: dict[str, Callable[[Widget], object]] = {
     "daily_token_budget_exceeds_policy": lambda widget: (
         widget.limits.daily_token_budget
     ),
@@ -32,7 +31,7 @@ class WidgetPolicy(BaseModel):
     the budget reservation and the retention job), never outside it.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     max_daily_token_budget: int = Field(
         default=2_000_000, ge=1_000, le=MAX_DAILY_TOKEN_BUDGET
@@ -52,7 +51,7 @@ class WidgetPolicy(BaseModel):
         return self
 
     @classmethod
-    def from_tenant(cls, raw: Optional[Mapping[str, Any]]) -> "WidgetPolicy":
+    def from_tenant(cls, raw: Optional[Mapping[str, object]]) -> "WidgetPolicy":
         return cls.model_validate(dict(raw or {}))
 
     def access_scope(self, grants: Iterable[WidgetGrant] | None) -> WidgetAccessScope:
@@ -128,16 +127,9 @@ class WidgetPolicy(BaseModel):
         A copy with the budget capped, a challenge required where the policy
         forbids ``none``, and retention for a new conversation.
         Existing conversations retain their original upper bound.
-        A wildcard over a whole top-level domain is never served: it was
-        saved before the two-label rule and the overview reports it.
         """
         return widget.serving_copy(
             {
-                "allowed_origins": [
-                    origin
-                    for origin in widget.allowed_origins
-                    if not is_too_broad_wildcard(origin)
-                ],
                 "limits": widget.limits.model_copy(
                     update={"daily_token_budget": self.daily_token_budget_for(widget)}
                 ),

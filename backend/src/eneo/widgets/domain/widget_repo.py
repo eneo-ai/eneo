@@ -36,7 +36,6 @@ class WidgetExposurePath:
 
     space_id: UUID
     target_id: UUID
-    specialists_enabled: bool
     assistant_id: UUID
     published: bool
     approved_access: tuple[WidgetGrant, ...] = ()

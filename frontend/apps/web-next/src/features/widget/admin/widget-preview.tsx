@@ -37,9 +37,7 @@ export function WidgetPreview({ widget }: { widget: Widget }) {
   // A pause is the kill switch: the API mints no preview token for a paused
   // widget, so nothing is asked for and the frame says why it is empty.
   const paused = widget.status === "paused";
-  const externalToolsWithheld = (widget.activation_blockers ?? []).includes(
-    "external_tools_not_allowed"
-  );
+  const externalToolsWithheld = widget.activation_blockers.includes("external_tools_not_allowed");
   // A widget pinned to light or dark previews that way whatever the toggle says.
   const pinnedScheme =
     widget.theme.color_scheme === "light" || widget.theme.color_scheme === "dark"

@@ -2,6 +2,30 @@
 /** @typedef {import("../types/schema").components["schemas"]["WidgetResource"]} Resource */
 
 /**
+ * A server appears once even when several assistants use its tools.
+ * Web search has its own policy and is not an external tool selection.
+ * @param {import("../types/schema").components["schemas"]["WidgetAccessReview"] | null} review
+ */
+export function externalToolServers(review) {
+  /** @type {Map<string, string>} */
+  const servers = new Map();
+  if (!review) return [];
+  for (const assistant of review.assistants) {
+    for (const resource of assistant.resources) {
+      if (
+        resource.kind === "tool" &&
+        resource.state === "allowed" &&
+        resource.grant?.server_id &&
+        resource.server_name
+      ) {
+        servers.set(resource.grant.server_id, resource.server_name);
+      }
+    }
+  }
+  return [...servers.values()];
+}
+
+/**
  * Group anonymous attachments by decision within one assistant. The server
  * keeps individual identities for approval, including same-name replacements.
  * @param {Resource[]} resources

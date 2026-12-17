@@ -24,7 +24,10 @@ from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
 from eneo.widgets.application.widget_service import WidgetView
-from eneo.widgets.application.widget_target_lifecycle import audit_snapshot
+from eneo.widgets.application.widget_target_lifecycle import (
+    audit_external_tools,
+    audit_snapshot,
+)
 from eneo.widgets.domain.widget import WidgetStatus
 from eneo.widgets.domain.widget_template import WidgetTemplate
 from eneo.widgets.presentation.widget_models import (
@@ -406,8 +409,8 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
     response_model=WidgetPublic,
     description=(
         "Activate or resume the reviewed revision. Tenant admins only."
-        " Send the access fingerprint from the review (required when approval"
-        " is enforced). A stale revision or fingerprint returns 409. Fails"
+        " Send the access fingerprint from the review. A stale revision or"
+        " fingerprint returns 409. Fails"
         " with `widget_policy_violation` (listing `violations`) when settings"
         " are outside the tenant's widget policy, with"
         " `widget_serving_blocked` (listing `blockers`) when the configuration"
@@ -428,6 +431,7 @@ async def activate_widget(
     view = await service.activate_widget(
         id, revision=reviewed.revision, access_fingerprint=reviewed.access_fingerprint
     )
+    assert view.access_review is not None
     await _audit(
         container,
         action=ActionType.WIDGET_ACTIVATED,
@@ -437,11 +441,9 @@ async def activate_widget(
         # What the admin took online: the tools outside Eneo a visitor can
         # make the assistant call.
         extra={
-            "external_tools": [server.public() for server in view.external_tools],
+            "external_tools": audit_external_tools(view.access_review),
             "access_fingerprint": reviewed.access_fingerprint,
-            "approval_required": view.access_review.approval_required
-            if view.access_review
-            else None,
+            "approval_required": view.access_review.approval_required,
         },
     )
     return assembler.from_view(view)
@@ -590,23 +592,25 @@ async def get_widget_overview(container: _ContainerWithUser):
     details = await service.overview_details_of([row.widget for row in rows])
     items: list[WidgetOverviewItem] = []
     for row in rows:
-        detail = details[row.id]
-        limit = policy.daily_token_budget_for(row.widget)
+        widget = row.widget
+        assert widget.id is not None and widget.updated_at is not None
+        detail = details[widget.id]
+        limit = policy.daily_token_budget_for(widget)
         items.append(
             WidgetOverviewItem(
-                id=row.id,
-                revision=row.widget.revision,
-                public_id=row.public_id,
-                name=row.name,
-                status=WidgetStatus(row.status),
-                space_id=row.space_id,
+                id=widget.id,
+                revision=widget.revision,
+                public_id=widget.public_id,
+                name=widget.name,
+                status=widget.status,
+                space_id=widget.space_id,
                 space_name=row.space_name,
-                target_id=row.target_id,
+                target_id=widget.target_id,
                 assistant_name=row.assistant_name,
-                allowed_origins=row.allowed_origins,
-                activated_at=row.activated_at,
-                paused_at=row.paused_at,
-                updated_at=row.updated_at,
+                allowed_origins=widget.allowed_origins,
+                activated_at=widget.activated_at,
+                paused_at=widget.paused_at,
+                updated_at=widget.updated_at,
                 questions_7d=row.questions_7d,
                 questions_30d=row.questions_30d,
                 input_tokens_30d=row.input_tokens_30d,
@@ -622,7 +626,6 @@ async def get_widget_overview(container: _ContainerWithUser):
                 budget_used_today=row.budget_used_today,
                 activation_blockers=detail.activation_blockers,
                 access_review=detail.access_review,
-                external_tools=[server.name for server in detail.external_tools],
             )
         )
     totals = WidgetOverviewTotals(
@@ -870,7 +873,6 @@ async def publish_widget_template(
                 widget=widget,
                 activation_blockers=[],
                 template=template,
-                external_tools=[],
             ),
             description=(
                 f"Template '{template.name}' was published onto widget '{widget.name}'"

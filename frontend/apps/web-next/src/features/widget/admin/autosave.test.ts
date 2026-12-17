@@ -26,6 +26,7 @@ function widget(overrides: Partial<Widget> = {}): Widget {
     token_generation: 0,
     show_sources: true,
     show_tool_activity: true,
+    show_specialist_answers: false,
     revision: 0,
     allowed_origins: [],
     ...overrides
@@ -400,7 +401,9 @@ describe("policy autosave", () => {
     min_retention_days: 0,
     max_retention_days: 365,
     allow_bot_protection_none: false,
-    allow_external_tools: true
+    allow_external_tools: true,
+    allow_web_search: true,
+    require_access_approval: false
   } as WidgetPolicy;
 
   it("serialises saves and keeps an edit made while the first save is in flight", async () => {

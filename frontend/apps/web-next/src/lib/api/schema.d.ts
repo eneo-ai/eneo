@@ -3812,7 +3812,7 @@ export interface paths {
     put?: never;
     /**
      * Activate Widget
-     * @description Activate or resume the reviewed revision. Tenant admins only. Send the access fingerprint from the review (required when approval is enforced). A stale revision or fingerprint returns 409. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy, with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
+     * @description Activate or resume the reviewed revision. Tenant admins only. Send the access fingerprint from the review. A stale revision or fingerprint returns 409. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy, with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
      */
     post: operations["activate_widget_api_v1_widgets__id__activate__post"];
     delete?: never;
@@ -26793,7 +26793,7 @@ export interface components {
       /** Revision */
       revision: number;
       /** Access Fingerprint */
-      access_fingerprint?: string | null;
+      access_fingerprint: string;
     };
     /** WidgetAsk */
     WidgetAsk: {
@@ -26878,32 +26878,6 @@ export interface components {
      * @enum {string}
      */
     WidgetExposure: "none" | "on_publication" | "active" | "unavailable" | "unknown";
-    /** WidgetExternalToolPublic */
-    WidgetExternalToolPublic: {
-      /**
-       * Id
-       * Format: uuid
-       */
-      id: string;
-      /** Name */
-      name: string;
-    };
-    /**
-     * WidgetExternalToolServerPublic
-     * @description An MCP server outside Eneo that the widget's assistant reaches, with
-     *     the tools the assistant has switched on there.
-     */
-    WidgetExternalToolServerPublic: {
-      /**
-       * Id
-       * Format: uuid
-       */
-      id: string;
-      /** Name */
-      name: string;
-      /** Tools */
-      tools: components["schemas"]["WidgetExternalToolPublic"][];
-    };
     /**
      * WidgetFeedback
      * @description A visitor's vote on the answer, with an optional comment.
@@ -27090,17 +27064,12 @@ export interface components {
        * @description Durable usage plus in-flight reservations for today's budget.
        */
       budget_used_today: number;
-      access_review?: components["schemas"]["WidgetAccessReview"] | null;
+      access_review: components["schemas"]["WidgetAccessReview"] | null;
       /**
        * Activation Blockers
        * @description Why the widget could not be activated as configured: empty when it can. A policy violation does not stop an active widget: it is served within the policy.
        */
-      activation_blockers?: string[];
-      /**
-       * External Tools
-       * @description Names of external MCP servers with a tool currently available to visitors.
-       */
-      external_tools: string[];
+      activation_blockers: string[];
     };
     /** WidgetOverviewPublic */
     WidgetOverviewPublic: {
@@ -27161,16 +27130,10 @@ export interface components {
       min_retention_days: number;
       /** Max Retention Days */
       max_retention_days: number;
-      /**
-       * Allow Web Search
-       * @default true
-       */
-      allow_web_search?: boolean;
-      /**
-       * Require Access Approval
-       * @default false
-       */
-      require_access_approval?: boolean;
+      /** Allow Web Search */
+      allow_web_search: boolean;
+      /** Require Access Approval */
+      require_access_approval: boolean;
       /**
        * Allow External Tools
        * @description Whether widgets may publish assistants with tools switched on at MCP servers outside Eneo. Default true; off, such widgets cannot be activated, and live ones serve visitors without those tools and are flagged in the overview.
@@ -27267,17 +27230,9 @@ export interface components {
       show_sources: boolean;
       /** Show Tool Activity */
       show_tool_activity: boolean;
-      /**
-       * Show Specialist Answers
-       * @default false
-       */
-      show_specialist_answers?: boolean;
-      /**
-       * Specialists Enabled
-       * @default false
-       */
-      specialists_enabled?: boolean;
-      access_review?: components["schemas"]["WidgetAccessReview"] | null;
+      /** Show Specialist Answers */
+      show_specialist_answers: boolean;
+      access_review: components["schemas"]["WidgetAccessReview"] | null;
       /**
        * Activation Blockers
        * @description Empty when the widget can be activated as configured.
@@ -27285,18 +27240,6 @@ export interface components {
       activation_blockers: string[];
       /** @description Set when the widget follows a template. */
       template?: components["schemas"]["WidgetTemplateLinkPublic"] | null;
-      /**
-       * Visitor Capabilities
-       * @description Capabilities available to visitors under the current policy and provider selection.
-       */
-      visitor_capabilities?: (
-        "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
-      )[];
-      /**
-       * External Tools
-       * @description Tools currently available to visitors on external MCP servers.
-       */
-      external_tools: components["schemas"]["WidgetExternalToolServerPublic"][];
       /** Created By User Id */
       created_by_user_id?: string | null;
       /** Activated By User Id */
@@ -27350,11 +27293,8 @@ export interface components {
        * @description False when the tools and MCP servers behind an answer stay out of the visitor's view; the tools run either way.
        */
       show_tool_activity: boolean;
-      /**
-       * Show Specialist Answers
-       * @default false
-       */
-      show_specialist_answers?: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers: boolean;
       /**
        * Collects Feedback Text
        * @description True when the widget stores what a visitor writes with a vote; the embed page only offers a comment box then.

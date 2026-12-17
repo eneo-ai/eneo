@@ -49,18 +49,17 @@ def to_entity(row: Widgets) -> Widget:
         token_generation=row.token_generation,
         revision=row.revision,
         name=row.name,
-        texts=WidgetTexts.model_validate(row.texts or {}),
-        theme=WidgetTheme.model_validate(row.theme or {}),
-        persona=WidgetPersona.model_validate(row.persona or {}),
-        limits=WidgetLimits.model_validate(row.limits or {}),
-        privacy=WidgetPrivacy.model_validate(row.privacy or {}),
+        texts=WidgetTexts.model_validate(row.texts),
+        theme=WidgetTheme.model_validate(row.theme),
+        persona=WidgetPersona.model_validate(row.persona),
+        limits=WidgetLimits.model_validate(row.limits),
+        privacy=WidgetPrivacy.model_validate(row.privacy),
         language=WidgetLanguage(row.language),
-        allowed_origins=list(row.allowed_origins or []),
+        allowed_origins=list(row.allowed_origins),
         bot_protection=BotProtection(row.bot_protection),
         show_sources=row.show_sources,
         show_tool_activity=row.show_tool_activity,
         show_specialist_answers=row.show_specialist_answers,
-        specialists_enabled=row.specialists_enabled,
         approved_access=[WidgetGrant.model_validate(raw) for raw in row.approved_access]
         if row.approved_access is not None
         else None,
@@ -95,7 +94,6 @@ def _to_values(widget: Widget) -> dict[str, Any]:
         "show_sources": widget.show_sources,
         "show_tool_activity": widget.show_tool_activity,
         "show_specialist_answers": widget.show_specialist_answers,
-        "specialists_enabled": widget.specialists_enabled,
         "approved_access": [
             grant.model_dump(mode="json") for grant in widget.approved_access
         ]
@@ -189,7 +187,6 @@ class WidgetRepoImpl:
             sa.select(
                 Widgets.space_id,
                 Widgets.target_id,
-                Widgets.specialists_enabled,
                 Widgets.approved_access,
             )
             .where(
@@ -203,25 +200,21 @@ class WidgetRepoImpl:
         root_columns = (
             roots.c.space_id,
             roots.c.target_id,
-            roots.c.specialists_enabled,
             roots.c.approved_access,
         )
         direct = sa.select(*root_columns, roots.c.target_id.label("assistant_id"))
-        children = (
-            sa.select(*root_columns, AssistantSpecialists.specialist_id)
-            .join_from(
-                roots,
-                AssistantSpecialists,
-                roots.c.target_id == AssistantSpecialists.assistant_id,
-            )
-            .where(roots.c.specialists_enabled)
+        children = sa.select(
+            *root_columns, AssistantSpecialists.specialist_id
+        ).join_from(
+            roots,
+            AssistantSpecialists,
+            roots.c.target_id == AssistantSpecialists.assistant_id,
         )
         paths = direct.union_all(children).subquery()
         rows = await self.session.execute(
             sa.select(
                 paths.c.space_id,
                 paths.c.target_id,
-                paths.c.specialists_enabled,
                 paths.c.approved_access,
                 Assistants.id,
                 Assistants.published,
@@ -233,12 +226,11 @@ class WidgetRepoImpl:
             WidgetExposurePath(
                 space_id,
                 root,
-                enabled,
                 member,
                 published,
                 tuple(WidgetGrant.model_validate(raw) for raw in grants or ()),
             )
-            for space_id, root, enabled, grants, member, published in rows
+            for space_id, root, grants, member, published in rows
         ]
 
     async def collection_exposure_paths(

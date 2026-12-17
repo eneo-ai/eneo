@@ -15,6 +15,7 @@ from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.spaces_table import Spaces
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.widgets_table import Widgets
+from eneo.main.config import get_settings
 from eneo.main.exceptions import BadRequestException
 from eneo.questions.question import QuestionAdd
 from eneo.widgets.application.visitor_token_service import VisitorTokenService
@@ -142,11 +143,18 @@ async def test_history_metadata_is_scoped_to_widget_and_visitor(
         ]
 
 
+def _budget(reservation: int = 8_000) -> WidgetBudget:
+    settings = get_settings().model_copy(
+        update={"widget_budget_reservation_tokens": reservation}
+    )
+    return WidgetBudget(settings)
+
+
 async def test_usage_tracks_reservations_release_and_new_budget_day(
     active_widget, client, admin_token, monkeypatch
 ):
     widget = await _load_widget(active_widget["id"])
-    budget = WidgetBudget()
+    budget = _budget(widget.limits.daily_token_budget)
     tomorrow = budget.today() + timedelta(days=1)
     headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -157,14 +165,14 @@ async def test_usage_tracks_reservations_release_and_new_budget_day(
         assert response.status_code == 200, response.text
         return response.json()
 
-    receipt = await budget.reserve(widget, widget.limits.daily_token_budget)
+    receipt = await budget.reserve(widget, preview=False)
     current = await usage()
     assert current["reserved_today"] == current["daily_token_budget"]
     assert current["budget_allows_question"] is False
     await budget.release(receipt)
     released = await usage()
     assert released["reserved_today"] == 0 and released["budget_allows_question"]
-    receipt = await budget.reserve(widget, widget.limits.daily_token_budget)
+    receipt = await budget.reserve(widget, preview=False)
     monkeypatch.setattr(WidgetBudget, "today", lambda self: tomorrow)
     next_day = await usage()
     assert next_day["budget_used_today"] == 0 and next_day["budget_allows_question"]
@@ -174,10 +182,10 @@ async def test_usage_tracks_reservations_release_and_new_budget_day(
 async def test_concurrent_budget_admission_and_exactly_once_completion(active_widget):
     widget = await _load_widget(active_widget["id"])
     widget.limits.daily_token_budget = 10_000
-    budget = WidgetBudget()
+    budget = _budget()
     results = await asyncio.gather(
-        budget.reserve(widget, 8_000),
-        budget.reserve(widget, 8_000),
+        budget.reserve(widget, preview=False),
+        budget.reserve(widget, preview=False),
         return_exceptions=True,
     )
     receipts = [result for result in results if isinstance(result, BudgetReservation)]
@@ -237,10 +245,10 @@ async def test_budget_admission_is_capped_by_the_tenant_policy_as_it_stands(
             .values(widget_policy={"max_daily_token_budget": 10_000})
         )
 
-    budget = WidgetBudget()
-    await budget.reserve(widget, 8_000)
+    budget = _budget()
+    await budget.reserve(widget, preview=False)
     with pytest.raises(WidgetBudgetExhaustedError):
-        await budget.reserve(widget, 8_000)
+        await budget.reserve(widget, preview=False)
 
     async with sessionmanager.session() as session, session.begin():
         served = await WidgetRepoImpl(session).get_by_public_id(widget.public_id)
@@ -253,23 +261,23 @@ async def test_budget_admission_is_capped_by_the_tenant_policy_as_it_stands(
 async def test_a_budget_below_the_reservation_still_admits_one_answer(active_widget):
     widget = await _load_widget(active_widget["id"])
     widget.limits.daily_token_budget = 5_000
-    budget = WidgetBudget()
+    budget = _budget()
 
-    receipt = await budget.reserve(widget, 8_000)
+    receipt = await budget.reserve(widget, preview=False)
     assert receipt.reserved_tokens == 5_000
     with pytest.raises(WidgetBudgetExhaustedError):
-        await budget.reserve(widget, 8_000)
+        await budget.reserve(widget, preview=False)
     await budget.settle(receipt, 2_000, 400)
     # The settled answer closes the day for a budget this small.
     with pytest.raises(WidgetBudgetExhaustedError):
-        await budget.reserve(widget, 8_000)
+        await budget.reserve(widget, preview=False)
     assert await budget.used_today(widget) == 2_400
 
 
 async def test_release_is_idempotent_and_old_days_do_not_charge_today(active_widget):
     widget = await _load_widget(active_widget["id"])
-    budget = WidgetBudget()
-    receipt = await budget.reserve(widget, 8_000)
+    budget = _budget()
+    receipt = await budget.reserve(widget, preview=False)
     await asyncio.gather(budget.release(receipt), budget.release(receipt))
     await budget.settle(receipt, 5_000, 2_000)
     assert await budget.used_today(widget) == 0
@@ -281,7 +289,9 @@ async def test_release_is_idempotent_and_old_days_do_not_charge_today(active_wid
             previous_id, widget.id, yesterday, tokens=8_000, limit=10_000
         )
     await budget.settle(
-        BudgetReservation(previous_id, widget.id, yesterday, 8_000), 100, 50
+        BudgetReservation(previous_id, widget.id, yesterday, 8_000, preview=False),
+        100,
+        50,
     )
     assert await budget.used_today(widget) == 0
 
@@ -340,9 +350,13 @@ async def test_pause_revokes_tokens_minted_after_a_concurrent_rules_change(
     assert paused.token_generation == edited.token_generation + 1
 
     async with db_container() as admin:
+        review = (await admin.widget_service().get_widget(widget_id)).access_review
+        assert review is not None
         resumed = (
             await admin.widget_service().activate_widget(
-                widget_id, revision=paused.revision
+                widget_id,
+                revision=paused.revision,
+                access_fingerprint=review.fingerprint,
             )
         ).widget
     assert resumed.token_generation == paused.token_generation
@@ -602,6 +616,7 @@ async def test_retention_deletes_owned_logs_and_preserves_other_content(
                 sa.insert(Sessions).values(
                     id=session_id,
                     widget_id=owner,
+                    widget_retention_days=30,
                     visitor_id=uuid4(),
                     name="Conversation",
                     assistant_id=widget.target_id,
@@ -656,6 +671,7 @@ async def test_retention_visits_only_widgets_that_have_conversations(active_widg
         await session.execute(
             sa.insert(Sessions).values(
                 widget_id=talked.id,
+                widget_retention_days=talked.privacy.retention_days,
                 visitor_id=uuid4(),
                 name="Conversation",
                 assistant_id=widget.target_id,
@@ -673,8 +689,8 @@ async def test_overview_includes_durable_inflight_budget_without_per_widget_read
     active_widget,
 ):
     widget = await _load_widget(active_widget["id"])
-    budget = WidgetBudget()
-    await budget.reserve(widget, 8_000)
+    budget = _budget()
+    await budget.reserve(widget, preview=False)
     async with sessionmanager.session() as session, session.begin():
         foreign_tenant = uuid4()
         await session.execute(
@@ -721,8 +737,8 @@ async def test_overview_includes_durable_inflight_budget_without_per_widget_read
             connection.sync_connection, "before_cursor_execute", record_statement
         )
         assert len(statements) == 1
-    assert {row.id for row in rows} == {widget.id}
-    row = next(row for row in rows if row.id == widget.id)
+    [row] = rows
+    assert row.widget.id == widget.id
     assert row.budget_used_today == 8_000
     assert row.questions_30d == 0
     assert row.last_activity is None

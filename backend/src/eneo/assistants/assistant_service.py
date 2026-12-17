@@ -3710,7 +3710,6 @@ class AssistantService:
             return await self.space_repo.get_widget_package_space(
                 widget.space_id,
                 widget.target_id,
-                include_specialists=widget.allow_specialists,
             )
         return await self.space_repo.get_space_by_assistant(
             assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
@@ -4355,7 +4354,6 @@ class AssistantService:
                 raise UnauthorizedException("Widget is no longer available.") from exc
             if (
                 visitor.active_widget is None
-                or not visitor.active_widget.allow_specialists
                 or visitor.active_widget.allow_external_tools
                 != self.user.active_widget.allow_external_tools
                 or visitor.active_widget.allow_web_search
@@ -4633,26 +4631,11 @@ class AssistantService:
                 )
 
         if (
-            visitor is not None
-            and not visitor.allow_specialists
-            and assistant_to_ask.specialists
-        ):
-            logger.info(
-                "Answered a widget visitor without consulting specialists",
-                extra={
-                    "widget_id": str(visitor.widget_id),
-                    "assistant_id": str(assistant_to_ask.id),
-                    "specialist_count": len(assistant_to_ask.specialists),
-                },
-            )
-        # Existing active widgets gain specialist access at their next activation.
-        if (
             delegation_plan is None
             and group_chat_id is None
             and tool_assistant_id is None
             and assistant_to_ask.specialists
             and effective_completion_model.supports_tool_calling
-            and (visitor is None or visitor.allow_specialists)
         ):
             assert prepared.space.id is not None
             delegation_plan = AssistantDelegationPlan(

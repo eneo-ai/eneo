@@ -23,7 +23,6 @@ function widget(overrides: Partial<Widget> = {}): Widget {
     language: "sv",
     theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
     activation_blockers: [],
-    external_tools: [],
 
     updated_at: "2026-09-21T10:00:00Z",
     ...overrides
@@ -114,7 +113,6 @@ describe("WidgetPreview", () => {
     renderInApp(
       <WidgetPreview
         widget={widget({
-          external_tools: [{ id: "m1", name: "Ärenden", tools: [{ id: "t1", name: "Sök" }] }],
           ...overrides
         } as Partial<Widget>)}
       />

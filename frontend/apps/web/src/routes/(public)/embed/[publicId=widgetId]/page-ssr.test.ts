@@ -49,6 +49,7 @@ describe("embed page on the server", () => {
             token_grace_seconds: 900,
             show_sources: true,
             show_tool_activity: true,
+            show_specialist_answers: false,
             collects_feedback_text: false,
             single_turn: false,
             frame_ancestors: []

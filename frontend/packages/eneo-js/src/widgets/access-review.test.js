@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accessSummary, reviewRows } from "./access-review.js";
+import { accessSummary, externalToolServers, reviewRows } from "./access-review.js";
 
 test("reviews count attachments separately by state and never render their titles", () => {
   const file = { kind: "attachment", name: "private.pdf", state: "allowed" };
@@ -78,4 +78,22 @@ test("distinguishes live changes from approval without any pending resources", (
   const review = { assistants: [], approval_required: true };
   assert.equal(accessSummary(review, false).policy, "approved");
   assert.equal(accessSummary({ ...review, approval_required: false }, true).policy, "live");
+});
+
+test("only reachable external servers appear once across all assistants", () => {
+  const tool = { kind: "tool", server_name: "Cases", state: "allowed", grant: { server_id: "s1" } };
+  const review = {
+    assistants: [
+      { resources: [tool, { ...tool, kind: "web_search", server_name: "Search" }] },
+      {
+        resources: [
+          tool,
+          { ...tool, state: "pending", server_name: "Pending", grant: { server_id: "s2" } },
+          { ...tool, state: "blocked", server_name: "Blocked", grant: { server_id: "s3" } }
+        ]
+      }
+    ]
+  };
+  assert.deepEqual(externalToolServers(review), ["Cases"]);
+  assert.deepEqual(externalToolServers(null), []);
 });

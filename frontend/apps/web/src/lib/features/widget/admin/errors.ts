@@ -50,7 +50,6 @@ const CODE_FIELDS: Record<string, string> = {
   retention_above_policy_maximum: "privacy.retention_days",
   bot_protection_none_not_allowed: "bot_protection",
   allowed_origins_empty: "allowed_origins",
-  allowed_origin_too_broad: "allowed_origins",
   subtitle_empty: "texts.subtitle",
   subtitle_required_for_legal_texts_lock: "texts.subtitle"
 };

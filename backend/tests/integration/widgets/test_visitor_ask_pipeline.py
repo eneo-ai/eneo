@@ -221,10 +221,12 @@ async def visitor_pipeline(
 
     widget_url = f"/api/v1/widgets/{active_widget['id']}/"
     resp = await client.get(widget_url, headers=_auth(admin_token))
-    listed = resp.json()["external_tools"]
     assert [
-        (server["id"], [t["name"] for t in server["tools"]]) for server in listed
-    ] == [(str(casefiles_id), ["run"])]
+        (tool["grant"]["server_id"], tool["name"])
+        for group in resp.json()["access_review"]["assistants"]
+        for tool in group["resources"]
+        if tool["kind"] == "tool" and tool["state"] == "allowed"
+    ] == [(str(casefiles_id), "run")]
     seen = _Pipeline()
     blob_with_score = InfoBlobInDBWithScore(
         **blob.model_dump(exclude={"original_available"}),
@@ -660,8 +662,7 @@ async def test_app_only_tools_are_absent_from_widget_review_and_visitors(
         )
     path = f"/api/v1/widgets/{active_widget['id']}/"
     detail = (await client.get(path, headers=headers)).json()
-    assert detail["external_tools"] == []
-    assert detail["visitor_capabilities"] == []
+    assert "external_tools" not in detail and "visitor_capabilities" not in detail
     assert not any(
         r["kind"] == "tool"
         for group in detail["access_review"]["assistants"]
@@ -731,10 +732,8 @@ async def test_widget_review_and_policy_follow_live_tool_access(
     await policy(allow_web_search=True, allow_external_tools=False)
     assert await ask_as_visitor(token) == {visitor_pipeline["web_search_id"]}
     restricted = await view()
-    assert restricted["external_tools"] == []
-    assert (await client.get("/api/v1/admin/widgets/", headers=headers)).json()[
-        "items"
-    ][0]["external_tools"] == []
+    overview = (await client.get("/api/v1/admin/widgets/", headers=headers)).json()
+    assert overview["items"][0]["access_review"] == restricted["access_review"]
     assert {
         r["kind"]: r["state"]
         for r in restricted["access_review"]["assistants"][0]["resources"]
@@ -748,7 +747,7 @@ async def test_widget_review_and_policy_follow_live_tool_access(
         await client.post(
             path + "activate/", headers=headers, json={"revision": before["revision"]}
         )
-    ).status_code == 409
+    ).status_code == 422
 
     async def select(enabled):
         changed = await client.post(
@@ -1239,7 +1238,12 @@ async def test_package_with_only_unpublished_specialists_cannot_reactivate(
     assert detail.status_code == 200, detail.text
     assert "no_available_specialists" in detail.json()["activation_blockers"]
     blocked = await client.post(
-        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+        f"{url}activate/",
+        headers=headers,
+        json={
+            "revision": paused.json()["revision"],
+            "access_fingerprint": detail.json()["access_review"]["fingerprint"],
+        },
     )
     assert blocked.status_code == 400, blocked.text
     assert "no_available_specialists" in blocked.json()["detail"]["blockers"]
@@ -1377,7 +1381,12 @@ async def test_broken_specialist_attachment_keeps_widgets_visible_and_stoppable(
     assert old_visitor.status_code == 404, old_visitor.text
     assert old_visitor.json()["detail"]["code"] == "widget_not_active"
     blocked = await client.post(
-        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+        f"{url}activate/",
+        headers=headers,
+        json={
+            "revision": paused.json()["revision"],
+            "access_fingerprint": active_widget["access_review"]["fingerprint"],
+        },
     )
     assert blocked.status_code == 400, blocked.text
     assert blocked.json()["detail"]["blockers"] == ["package_unavailable"]
@@ -1480,7 +1489,12 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
     assert detail.status_code == 200, detail.text
     assert "no_available_specialists" in detail.json()["activation_blockers"]
     blocked = await client.post(
-        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+        f"{url}activate/",
+        headers=headers,
+        json={
+            "revision": paused.json()["revision"],
+            "access_fingerprint": detail.json()["access_review"]["fingerprint"],
+        },
     )
     assert blocked.status_code == 400, blocked.text
     assert "no_available_specialists" in blocked.json()["detail"]["blockers"]
@@ -1503,8 +1517,14 @@ async def test_activation_skips_a_specialist_whose_visitor_attachments_cannot_fi
         headers=headers,
     )
     assert linked.status_code == 200, linked.text
+    reviewed = (await client.get(url, headers=headers)).json()
     activated = await client.post(
-        f"{url}activate/", headers=headers, json={"revision": paused.json()["revision"]}
+        f"{url}activate/",
+        headers=headers,
+        json={
+            "revision": reviewed["revision"],
+            "access_fingerprint": reviewed["access_review"]["fingerprint"],
+        },
     )
     assert activated.status_code == 200, activated.text
     assert activated.json()["activation_blockers"] == []
@@ -1744,7 +1764,12 @@ async def test_a_specialists_external_tools_follow_the_widget_policy(
     widget = await client.get(
         f"/api/v1/widgets/{active_widget['id']}/", headers=headers
     )
-    assert server in {UUID(s["id"]) for s in widget.json()["external_tools"]}
+    assert server in {
+        UUID(tool["grant"]["server_id"])
+        for group in widget.json()["access_review"]["assistants"]
+        for tool in group["resources"]
+        if tool["kind"] == "tool" and tool["state"] == "allowed"
+    }
     token = await _mint(client, active_widget["public_id"])
     for allowed in (True, False):
         policy = await client.patch(

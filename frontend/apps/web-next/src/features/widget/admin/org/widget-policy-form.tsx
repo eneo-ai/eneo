@@ -161,7 +161,7 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
       <Switch
         label={t("widget_admin_policy_allow_external_tools")}
         description={t("widget_admin_policy_allow_external_tools_description")}
-        value={policy.allow_external_tools ?? true}
+        value={policy.allow_external_tools}
         labelPosition="start"
         labelSpacing="spread"
         width="100%"
@@ -170,7 +170,7 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
       <Switch
         label={t("widget_admin_policy_allow_web_search")}
         description={t("widget_admin_policy_allow_web_search_description")}
-        value={policy.allow_web_search ?? true}
+        value={policy.allow_web_search}
         labelPosition="start"
         labelSpacing="spread"
         width="100%"
@@ -179,7 +179,7 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
       <Switch
         label={t("widget_admin_policy_require_access_approval")}
         description={t("widget_admin_policy_require_access_approval_description")}
-        value={policy.require_access_approval ?? false}
+        value={policy.require_access_approval}
         labelPosition="start"
         labelSpacing="spread"
         width="100%"

@@ -117,7 +117,7 @@
   const lifecycle = (action: (params: { id: string }) => Promise<Widget>) => async () => {
     const id = widget.id;
     await autosave.exclusive(() => action({ id }));
-    if (autosave.widget.activation_blockers?.includes("package_not_checked")) {
+    if (autosave.widget.activation_blockers.includes("package_not_checked")) {
       // The stop is already saved. Refresh readiness independently, preserving
       // both the paused state and outstanding edits if this read fails.
       await autosave.exclusive(() => eneo.widgets.get({ id }).catch(() => null));
@@ -223,7 +223,7 @@
     en: m.widget_admin_language_en()
   });
 
-  const blockers = $derived(current.activation_blockers ?? []);
+  const blockers = $derived(current.activation_blockers);
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
   const detachLocked = $derived(current.status === "active" && !isAdmin);
@@ -335,7 +335,7 @@
                   <Field.Label for="widget-language">{m.widget_admin_language()}</Field.Label>
                   <Select.Root
                     type="single"
-                    value={current.language ?? "auto"}
+                    value={current.language}
                     disabled={languageLocked}
                     onValueChange={(value) =>
                       autosave.patch({ language: value as NonNullable<Widget["language"]> })}
@@ -347,9 +347,7 @@
                         ? "widget-language-help widget-language-lock"
                         : "widget-language-help"}
                     >
-                      <span data-slot="select-value"
-                        >{languageLabels[current.language ?? "auto"]}</span
-                      >
+                      <span data-slot="select-value">{languageLabels[current.language]}</span>
                     </Select.Trigger>
                     <Select.Content>
                       {#each Object.entries(languageLabels) as [value, label] (value)}
@@ -376,7 +374,7 @@
                   <Switch
                     id="widget-show-sources"
                     aria-describedby="widget-show-sources-help"
-                    checked={current.show_sources ?? true}
+                    checked={current.show_sources}
                     onCheckedChange={(checked) => autosave.patch({ show_sources: checked })}
                   />
                 </Field.Field>
@@ -392,7 +390,7 @@
                   <Switch
                     id="widget-show-tool-activity"
                     aria-describedby="widget-show-tool-activity-help"
-                    checked={current.show_tool_activity ?? true}
+                    checked={current.show_tool_activity}
                     onCheckedChange={(checked) => autosave.patch({ show_tool_activity: checked })}
                   />
                 </Field.Field>
@@ -408,7 +406,7 @@
                   <Switch
                     id="widget-show-specialist-answers"
                     aria-describedby="widget-show-specialist-answers-help"
-                    checked={current.show_specialist_answers ?? false}
+                    checked={current.show_specialist_answers}
                     onCheckedChange={(checked) =>
                       autosave.patch({ show_specialist_answers: checked })}
                   />
@@ -453,7 +451,7 @@
                 <Field.Error id="widget-persona-error">{autosave.refusals["persona"]}</Field.Error>
               {/if}
               <WidgetPersonaFields
-                persona={current.persona ?? {}}
+                persona={current.persona}
                 title={current.texts.title}
                 assistantIconId={assistant.icon_id ?? null}
                 locked={personaLocked}
@@ -605,9 +603,6 @@
                 </h3>
                 <p class="text-secondary text-sm">{m.widget_admin_visitor_access_description()}</p>
                 <WidgetAccessReview widget={current} heading="h4" />
-                {#if current.status === "active" && !current.specialists_enabled}
-                  <p class="text-secondary text-sm">{m.widget_specialists_legacy_activation()}</p>
-                {/if}
                 <details class="text-secondary mt-2 text-sm">
                   <summary class="cursor-pointer py-1 font-medium pointer-coarse:min-h-11"
                     >{m.widget_admin_visitor_access_never()}</summary

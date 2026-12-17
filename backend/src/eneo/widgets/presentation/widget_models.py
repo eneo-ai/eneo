@@ -9,7 +9,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.widgets.domain.widget import (
     MAX_DAILY_TOKEN_BUDGET,
     BotProtection,
@@ -62,7 +61,7 @@ class WidgetActivation(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=0, strict=True)
-    access_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    access_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class WidgetLinkTemplate(BaseModel):
@@ -76,20 +75,6 @@ class WidgetDetachTemplate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     revision: int = Field(ge=0)
-
-
-class WidgetExternalToolPublic(BaseModel):
-    id: UUID
-    name: str
-
-
-class WidgetExternalToolServerPublic(BaseModel):
-    """An MCP server outside Eneo that the widget's assistant reaches, with
-    the tools the assistant has switched on there."""
-
-    id: UUID
-    name: str
-    tools: list[WidgetExternalToolPublic]
 
 
 class WidgetTemplateLinkPublic(BaseModel):
@@ -154,22 +139,14 @@ class WidgetPublic(BaseModel):
     bot_protection: BotProtection
     show_sources: bool
     show_tool_activity: bool
-    show_specialist_answers: bool = False
-    specialists_enabled: bool = False
-    access_review: WidgetAccessReview | None = None
+    show_specialist_answers: bool
+    access_review: WidgetAccessReview | None
     activation_blockers: list[str] = Field(
         description="Empty when the widget can be activated as configured."
     )
     template: Optional[WidgetTemplateLinkPublic] = Field(
         default=None,
         description="Set when the widget follows a template.",
-    )
-    visitor_capabilities: list[CapabilityPurpose] = Field(
-        default_factory=list[CapabilityPurpose],
-        description="Capabilities available to visitors under the current policy and provider selection.",
-    )
-    external_tools: list[WidgetExternalToolServerPublic] = Field(
-        description="Tools currently available to visitors on external MCP servers."
     )
     created_by_user_id: Optional[UUID] = None
     activated_by_user_id: Optional[UUID] = None
@@ -294,18 +271,12 @@ class WidgetOverviewItem(BaseModel):
     budget_used_today: int = Field(
         description="Durable usage plus in-flight reservations for today's budget."
     )
-    access_review: WidgetAccessReview | None = None
+    access_review: WidgetAccessReview | None
     activation_blockers: list[str] = Field(
-        default_factory=list,
         description=(
             "Why the widget could not be activated as configured: empty when"
             " it can. A policy violation does not stop an active widget: it is"
             " served within the policy."
-        ),
-    )
-    external_tools: list[str] = Field(
-        description=(
-            "Names of external MCP servers with a tool currently available to visitors."
         ),
     )
 
@@ -367,8 +338,8 @@ class WidgetPolicyPublic(BaseModel):
     allow_bot_protection_none: bool
     min_retention_days: int
     max_retention_days: int
-    allow_web_search: bool = True
-    require_access_approval: bool = False
+    allow_web_search: bool
+    require_access_approval: bool
     allow_external_tools: bool = Field(
         description=(
             "Whether widgets may publish assistants with tools switched on at MCP"

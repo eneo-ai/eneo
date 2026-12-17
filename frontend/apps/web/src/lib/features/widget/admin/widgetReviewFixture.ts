@@ -1,4 +1,5 @@
-import type { WidgetOverviewItem } from "@eneo/eneo-js";
+/* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
+import type { Widget, WidgetOverviewItem } from "@eneo/eneo-js";
 
 export function accessReview(
   resources: NonNullable<
@@ -23,5 +24,36 @@ export function accessReview(
     max_question_chars: 800,
     max_session_turns: 30,
     bot_protection: "altcha"
+  };
+}
+
+export function reviewedWidget(overrides: Partial<Widget> = {}): Widget {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    public_id: "wgt_test",
+    space_id: "s1",
+    target_id: "a1",
+    target_type: "assistant",
+    created_at: "2026-09-01T00:00:00Z",
+    name: "Kontaktchatt",
+    status: "active",
+    activated_at: "2026-09-01T00:00:00Z",
+    revision: 0,
+    token_generation: 1,
+    language: "sv",
+    texts: { title: "", welcome: "", suggested_questions: [], subtitle: "AI" },
+    theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
+    persona: { name: "", avatar_icon_id: null, avatar_in_launcher: false },
+    limits: { daily_token_budget: 4000, max_question_chars: 2000 },
+    privacy: { retention_days: 30 },
+    allowed_origins: ["https://www.kommun.se"],
+    bot_protection: "altcha",
+    show_sources: true,
+    show_tool_activity: true,
+    show_specialist_answers: false,
+    activation_blockers: [],
+    access_review: accessReview(),
+    updated_at: "2026-09-21T10:00:00Z",
+    ...overrides
   };
 }

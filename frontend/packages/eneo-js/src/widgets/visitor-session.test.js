@@ -147,6 +147,24 @@ describe("VisitorSession", () => {
     assert.equal(load.mock.callCount(), 0);
     assert.equal(reopened.session.sessionId, null);
   });
+  it("ignores incomplete storage instead of reusing a partial visitor identity", async () => {
+    const { session, storage } = setup();
+    await session.ensureToken();
+    session.rememberSession("previous");
+    const key = storageKey("wgt_x");
+    const saved = JSON.parse(storage.getItem(key));
+    for (const field of Object.keys(saved)) {
+      storage.setItem(key, JSON.stringify({ ...saved, [field]: undefined }));
+      const reopened = setup({ storage });
+      assert.equal(reopened.session.visitorId, null);
+      assert.equal(reopened.session.sessionId, null);
+      await reopened.session.ensureToken();
+      assert.deepEqual(reopened.createVisitorSession.mock.calls[0].arguments, [
+        { altcha: "payload" }
+      ]);
+    }
+  });
+
   it("has no identity and stores nothing until a token is needed", () => {
     const { session, storage } = setup();
     assert.deepStrictEqual(session.hasIdentity, false);

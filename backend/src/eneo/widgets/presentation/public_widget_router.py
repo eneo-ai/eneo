@@ -29,10 +29,7 @@ from eneo.widgets.domain.exceptions import (
     VisitorTokenInvalidError,
 )
 from eneo.widgets.domain.visitor import WidgetPrincipal
-from eneo.widgets.domain.widget import (
-    BotProtection,
-    frame_ancestor_sources,
-)
+from eneo.widgets.domain.widget import BotProtection
 from eneo.widgets.presentation.public_widget_models import (
     VisitorSession,
     VisitorSessionRequest,
@@ -100,7 +97,7 @@ async def get_widget_config(request: Request, response: Response, widget: Active
         collects_feedback_text=widget.privacy.store_feedback_text
         and not widget.privacy.never_persists,
         single_turn=widget.privacy.never_persists,
-        frame_ancestors=frame_ancestor_sources(widget.allowed_origins),
+        frame_ancestors=widget.allowed_origins,
     )
     etag = _etag(config)
     response.headers["ETag"] = etag

@@ -5,6 +5,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Pause, Play } from "lucide-react";
+import { externalToolServers } from "@eneo/eneo-js/widgets/access-review";
 import { WidgetAccessReview } from "../widget-access-review";
 import { WidgetActivation } from "../widget-activation";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
@@ -84,9 +85,8 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
           : t("widget_admin_status_draft");
   const widgetHref = (item: WidgetOverviewItem) =>
     `/spaces/${item.space_id}/assistants/${item.target_id}/widget?widget=${item.id}`;
-  const externalTools = (item: WidgetOverviewItem) => item.external_tools ?? [];
   const blockedReason = (item: WidgetOverviewItem) => {
-    const reasons = (item.activation_blockers ?? []).map((code) => blockerLabel(code, t));
+    const reasons = item.activation_blockers.map((code) => blockerLabel(code, t));
     return reasons.join(", ");
   };
   const budgetPercent = (item: WidgetOverviewItem) =>
@@ -120,6 +120,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
       <ul className="grid gap-4 xl:grid-cols-2" aria-label={t("widget_admin_overview_caption")}>
         {items.map((item) => {
           const reason = blockedReason(item);
+          const servers = item.status === "archived" ? [] : externalToolServers(item.access_review);
           const percent = budgetPercent(item);
           return (
             <li key={item.id}>
@@ -177,11 +178,11 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                 )}
                 {item.status !== "archived" && (
                   <>
-                    {externalTools(item).length > 0 && (
+                    {servers.length > 0 && (
                       // The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call.
                       <p className="text-ax-text-secondary text-sm">
                         {t("widget_admin_overview_external_tools", {
-                          servers: externalTools(item).join(", ")
+                          servers: servers.join(", ")
                         })}
                       </p>
                     )}

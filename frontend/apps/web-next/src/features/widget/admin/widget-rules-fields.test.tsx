@@ -201,23 +201,17 @@ describe("WidgetRulesFields governed settings", () => {
 });
 
 describe("WidgetRulesFields allowed websites", () => {
-  it("explains a saved wildcard the API no longer accepts, and holds no edit until it changes", async () => {
+  it("rejects a top-level wildcard until a valid website is entered", async () => {
     const save = vi.fn(async (update: Record<string, unknown>) => ({ ...widget(), ...update }));
-    const autosave = new WidgetAutosave(
-      widget({
-        allowed_origins: ["https://*.se"],
-        activation_blockers: ["allowed_origin_too_broad"]
-      }),
-      save,
-      { delay: 10 }
-    );
+    const autosave = new WidgetAutosave(widget(), save, { delay: 10 });
     renderInApp(<Rules autosave={autosave} />);
-
     const origins = screen.getByRole("textbox", { name: "Webbplatser som får bädda in chatten" });
+    fireEvent.change(origins, { target: { value: "https://*.se" } });
+    fireEvent.blur(origins);
     expect(origins.getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByText(/täcker en hel toppdomän/)).toBeTruthy();
-    // Nothing was typed, so leaving the page has nothing to ask about.
-    expect(autosave.hasDrafts).toBe(false);
+    expect(screen.getByText(/Ingen giltig origin/)).toBeTruthy();
+    expect(autosave.hasDrafts).toBe(true);
+    expect(save).not.toHaveBeenCalled();
 
     fireEvent.change(origins, { target: { value: "https://*.kommun.se" } });
     fireEvent.blur(origins);
@@ -226,32 +220,5 @@ describe("WidgetRulesFields allowed websites", () => {
         expect.objectContaining({ allowed_origins: ["https://*.kommun.se"] })
       )
     );
-  });
-
-  it("a saved list left, or typed back, as it was is explained as the saved one", () => {
-    const autosave = new WidgetAutosave(
-      widget({
-        allowed_origins: ["https://*.se"],
-        activation_blockers: ["allowed_origin_too_broad"]
-      }),
-      vi.fn(),
-      { delay: 10 }
-    );
-    renderInApp(<Rules autosave={autosave} />);
-    const origins = screen.getByRole("textbox", { name: "Webbplatser som får bädda in chatten" });
-    const tooBroad = /täcker en hel toppdomän/;
-
-    fireEvent.focus(origins);
-    fireEvent.blur(origins);
-    expect(screen.getByText(tooBroad)).toBeTruthy();
-
-    fireEvent.change(origins, { target: { value: "https://*.se\nkontakt" } });
-    fireEvent.blur(origins);
-    expect(screen.getByText(/Ingen giltig origin/)).toBeTruthy();
-
-    fireEvent.change(origins, { target: { value: "https://*.se" } });
-    fireEvent.blur(origins);
-    expect(screen.getByText(tooBroad)).toBeTruthy();
-    expect(screen.queryByText(/Ingen giltig origin/)).toBeNull();
   });
 });

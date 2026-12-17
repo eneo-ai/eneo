@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
   import type { Eneo, WidgetOverview, WidgetOverviewItem } from "@eneo/eneo-js";
+  import { externalToolServers } from "@eneo/eneo-js/widgets/access-review";
   import WidgetAccessReview from "./WidgetAccessReview.svelte";
   import WidgetActivation from "./WidgetActivation.svelte";
   import { invalidateAll } from "$app/navigation";
@@ -89,12 +90,8 @@
     );
   }
 
-  function externalTools(item: WidgetOverviewItem): string[] {
-    return item.external_tools ?? [];
-  }
-
   function blockedReason(item: WidgetOverviewItem): string {
-    const reasons = (item.activation_blockers ?? []).map(blockerLabel);
+    const reasons = item.activation_blockers.map(blockerLabel);
     return reasons.join(", ");
   }
 
@@ -128,6 +125,7 @@
       aria-label={m.widget_admin_overview_caption()}
     >
       {#each items as item (item.id)}
+        {@const servers = item.status === "archived" ? [] : externalToolServers(item.access_review)}
         <li>
           <Card.Root class="h-full">
             <Card.Header class="flex flex-wrap justify-between gap-3 border-b wrap-anywhere">
@@ -182,11 +180,11 @@
                 </p>
               {/if}
               {#if item.status !== "archived"}
-                {#if externalTools(item).length > 0}
+                {#if servers.length > 0}
                   <!-- The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call. -->
                   <p class="text-secondary text-sm">
                     {m.widget_admin_overview_external_tools({
-                      servers: externalTools(item).join(", ")
+                      servers: servers.join(", ")
                     })}
                   </p>
                 {/if}

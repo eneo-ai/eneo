@@ -109,7 +109,7 @@ export function WidgetRulesFields({
     widget.privacy.retention_days === 0 ||
     policy?.max_retention_days === 0 ||
     review?.retention_days === 0;
-  const blockers = widget.activation_blockers ?? [];
+  const blockers = widget.activation_blockers;
   // Allowed websites, privacy and bot protection are what a tenant admin
   // reviewed at activation. The API refuses an editor's change to them on an
   // active widget; the fields say so instead of failing a save.
@@ -135,7 +135,7 @@ export function WidgetRulesFields({
 
   // The list is committed when the field is left, and only when every line
   // is an origin the API accepts; the text stays as typed until then.
-  const savedOrigins = (widget.allowed_origins ?? []).join("\n");
+  const savedOrigins = widget.allowed_origins.join("\n");
   const origins = useTextDraft(savedOrigins, (text) => {
     const parsed = parseOrigins(text);
     return parsed.invalid.length === 0 && !parsed.tooMany ? parsed.origins.join("\n") : null;
@@ -157,17 +157,12 @@ export function WidgetRulesFields({
         ? t("widget_admin_origins_too_many", { max: MAX_ALLOWED_ORIGINS })
         : originsChecked && emptiedWhileActive
           ? blockerLabel("allowed_origins_empty", t)
-          : state.refusals["allowed_origins"]
-            ? state.refusals["allowed_origins"]
-            : // Saved before the rule was tightened; the API keeps it but never serves it.
-              blockers.includes("allowed_origin_too_broad")
-              ? blockerLabel("allowed_origin_too_broad", t)
-              : (widget.allowed_origins ?? []).length === 0
-                ? blockerLabel("allowed_origins_empty", t)
-                : undefined;
+          : (state.refusals["allowed_origins"] ??
+            (widget.allowed_origins.length === 0
+              ? blockerLabel("allowed_origins_empty", t)
+              : undefined));
   // Lines that cannot be sent yet hold back the valid ones with them, and a
-  // valid list typed but not yet committed (blur) is an edit too. The saved
-  // list as it stands is no edit, even with a line the API no longer accepts.
+  // valid list typed but not yet committed (blur) is an edit too.
   const originsHeld =
     originsEdited &&
     (parsedOrigins.invalid.length > 0 ||
@@ -367,7 +362,7 @@ export function WidgetRulesFields({
             { value: "altcha", label: t("widget_admin_bot_protection_altcha") },
             { value: "none", label: t("widget_admin_bot_protection_none"), disabled: !noneAllowed }
           ]}
-          value={widget.bot_protection ?? "altcha"}
+          value={widget.bot_protection}
           isDisabled={governedLocked}
           disabledMessage={governedMessage}
           onChange={(value) =>

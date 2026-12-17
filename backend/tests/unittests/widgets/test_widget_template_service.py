@@ -15,7 +15,13 @@ from eneo.widgets.domain.exceptions import (
     WidgetTemplateInUseError,
     WidgetTemplateLocksUnenforceableError,
 )
-from eneo.widgets.domain.widget import Widget, WidgetLanguage, WidgetStatus, WidgetTheme
+from eneo.widgets.domain.widget import (
+    Widget,
+    WidgetLanguage,
+    WidgetStatus,
+    WidgetTheme,
+    WidgetUpdate,
+)
 from eneo.widgets.domain.widget_template import (
     ALL_LOCK_GROUPS,
     TemplateLockGroup,
@@ -313,19 +319,22 @@ def test_locked_changes_names_only_locked_parts_that_differ():
     ]
     widget = _widget_for(template)
     template.project_onto(widget, ALL_LOCK_GROUPS)
-    texts = widget.texts.model_dump()
 
-    assert template.locked_changes(widget, {"texts": {**texts, "title": "Ny"}}) == []
-    assert template.locked_changes(
-        widget, {"texts": {**texts, "footer_text": "Ändrad", "subtitle": "Annan"}}
-    ) == ["texts.subtitle", "texts.footer_text"]
-    assert template.locked_changes(
-        widget, {"theme": {**widget.theme.model_dump(), "radius": 20}}
-    ) == ["theme"]
-    assert template.locked_changes(widget, {"theme": widget.theme.model_dump()}) == []
-    assert template.locked_changes(widget, {"language": "en"}) == []
+    def locked(**changes: object) -> list[str]:
+        update = WidgetUpdate.model_validate({"revision": widget.revision, **changes})
+        return template.locked_changes(widget, update)
+
+    texts = widget.texts.model_dump()
+    assert locked(texts={**texts, "title": "Ny"}) == []
+    assert locked(texts={**texts, "footer_text": "Ändrad", "subtitle": "Annan"}) == [
+        "texts.subtitle",
+        "texts.footer_text",
+    ]
+    assert locked(theme={**widget.theme.model_dump(), "radius": 20}) == ["theme"]
+    assert locked(theme=widget.theme) == []
+    assert locked(language="en") == []
     template.locked_groups = [TemplateLockGroup.LANGUAGE]
-    assert template.locked_changes(widget, {"language": "en"}) == ["language"]
+    assert locked(language="en") == ["language"]
 
 
 def test_locking_legal_texts_requires_a_disclosure():
@@ -516,12 +525,14 @@ def test_persona_is_a_templated_part_with_its_own_lock():
     assert template.project_onto(widget, [TemplateLockGroup.PERSONA]) is False
 
     # A locked persona refuses a different value and passes the same one.
-    assert template.locked_changes(widget, {"persona": widget.persona}) == []
-    assert template.locked_changes(
-        widget, {"persona": {"name": "Annan", "avatar_icon_id": None}}
-    ) == ["persona"]
+    same = WidgetUpdate(revision=widget.revision, persona=widget.persona)
+    changed = WidgetUpdate(
+        revision=widget.revision, persona=WidgetPersona(name="Annan")
+    )
+    assert template.locked_changes(widget, same) == []
+    assert template.locked_changes(widget, changed) == ["persona"]
     template.locked_groups = []
-    assert template.locked_changes(widget, {"persona": {"name": "Annan"}}) == []
+    assert template.locked_changes(widget, changed) == []
 
     # Not locked by default: a new template only governs look and language.
     assert (
