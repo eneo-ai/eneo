@@ -2,10 +2,19 @@
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 
-from eneo.database.tables.integration_table import Integration
+from eneo.database.tables.integration_table import (
+    Integration,
+    IntegrationKnowledge,
+    UserIntegration,
+)
+from eneo.database.tables.tenant_sharepoint_app_table import (
+    TenantSharePointApp as AppRow,
+)
 from eneo.integration.domain.entities.tenant_sharepoint_app import TenantSharePointApp
 from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
     SignInReplacedError,
@@ -22,8 +31,15 @@ from eneo.integration.infrastructure.auth_service.service_account_auth_service i
 from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
     TenantAppAuthService,
 )
+from eneo.integration.infrastructure.sharepoint_subscription_service import (
+    SharePointSubscriptionService,
+)
+from eneo.jobs.job_manager import job_manager
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
+from tests.integration.spaces import test_integration_knowledge_writes as writes
+
+import_spaces = writes.setup
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -31,9 +47,10 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 async def _sign_in(container: Container, grant: str) -> TenantSharePointApp:
     user = container.user()
     service = container.tenant_sharepoint_app_service()
+    existing = await service.get_active_app_for_tenant(user.tenant_id)
     return await service.configure_service_account(
         tenant_id=user.tenant_id,
-        expected_revision=await service.configuration_revision(user.tenant_id),
+        expected_revision=existing.credential_revision if existing else None,
         created_by=user.id,
         client_id="review-client",
         client_secret="review-secret",
@@ -46,9 +63,10 @@ async def _sign_in(container: Container, grant: str) -> TenantSharePointApp:
 async def _configure_app(container: Container, secret: str) -> TenantSharePointApp:
     user = container.user()
     service = container.tenant_sharepoint_app_service()
+    existing = await service.get_active_app_for_tenant(user.tenant_id)
     return await service.configure_tenant_app(
         tenant_id=user.tenant_id,
-        expected_revision=await service.configuration_revision(user.tenant_id),
+        expected_revision=existing.credential_revision if existing else None,
         created_by=user.id,
         client_id="review-client",
         client_secret=secret,
@@ -501,8 +519,9 @@ async def test_two_configuration_flows_cannot_replace_one_another(
                 integration_type="sharepoint",
             )
         )
+        revision = None
         if configured:
-            await _sign_in(c, "initial")
+            revision = str((await _sign_in(c, "initial")).credential_revision)
         token = c.auth_service().create_access_token_for_user(admin_user)
     headers = {"Authorization": f"Bearer {token}"}
     endpoint = "/api/v1/admin/sharepoint/service-account/auth"
@@ -514,6 +533,7 @@ async def test_two_configuration_flows_cannot_replace_one_another(
             json={
                 "client_id": "review-client",
                 "client_secret": "review-secret",
+                "expected_revision": revision,
                 "tenant_domain": "test.onmicrosoft.com",
             },
         )
@@ -566,7 +586,7 @@ async def test_slow_client_credentials_check_cannot_replace_a_later_save(
                 integration_type="sharepoint",
             )
         )
-        await _configure_app(c, "initial")
+        original = await _configure_app(c, "initial")
         token = c.auth_service().create_access_token_for_user(admin_user)
 
     async def accept_after_repair(self, app):
@@ -581,9 +601,175 @@ async def test_slow_client_credentials_check_cannot_replace_a_later_save(
         json={
             "client_id": "review-client",
             "client_secret": "late",
+            "expected_revision": str(original.credential_revision),
             "tenant_domain": "test.onmicrosoft.com",
         },
     )
     assert delayed.status_code == 409
     async with db_container() as c:
         assert (await _read_app(c)).client_secret == "new-secret"
+
+
+@pytest.mark.usefixtures("sharepoint_webhook_configured", "app")
+@pytest.mark.parametrize(
+    "action",
+    ["save", "delete", "unversioned_save", "unversioned_delete", "service_account"],
+)
+async def test_old_dialog_cannot_change_a_replacement(
+    db_container,
+    client,
+    admin_user,
+    patch_auth_service_jwt,
+    import_spaces,
+    monkeypatch,
+    action,
+):
+    """Tab A stays open while another admin replaces the app and imports a library."""
+    monkeypatch.setattr(
+        TenantAppAuthService, "test_credentials", AsyncMock(return_value=(True, None))
+    )
+    monkeypatch.setattr(
+        TenantAppAuthService, "get_access_token", AsyncMock(return_value="access")
+    )
+    monkeypatch.setattr(
+        SharePointSubscriptionService,
+        "ensure_subscription_for_site",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(job_manager, "enqueue", AsyncMock(return_value=None))
+    async with db_container() as c:
+        token = c.auth_service().create_access_token_for_user(admin_user)
+    headers = {"Authorization": f"Bearer {token}"}
+    endpoint = "/api/v1/admin/sharepoint/app"
+
+    def credentials(client_id: str):
+        return {
+            "client_id": client_id,
+            "tenant_domain": "test.onmicrosoft.com",
+            "client_secret": "fixture-only",
+        }
+
+    initial = await client.post(endpoint, headers=headers, json=credentials("clientA"))
+    assert initial.status_code == 201
+    stale = (await client.get(endpoint, headers=headers)).json()
+    assert stale["client_id"] == "clientA"
+    revision = {"expected_revision": stale["configuration_revision"]}
+    assert (
+        await client.delete(endpoint, headers=headers, params=revision)
+    ).status_code == 200
+    new = await client.post(endpoint, headers=headers, json=credentials("clientB"))
+    assert new.status_code == 201 and new.json()["id"] != stale["id"]
+    new_id = UUID(new.json()["id"])
+    async with db_container() as c:
+        connection = await c.session().scalar(
+            sa.select(UserIntegration).where(UserIntegration.tenant_app_id == new_id)
+        )
+        assert connection is not None
+        (
+            source,
+            _,
+        ) = await c.integration_knowledge_service().create_space_integration_knowledge(
+            user_integration_id=connection.id,
+            name="New library",
+            embedding_model_id=import_spaces.embedding_model,
+            space_id=import_spaces.organization_space,
+            key="contoso.sharepoint.com,site,web",
+            url="https://contoso.sharepoint.com/sites/New",
+        )
+        sid = source.id
+
+    if action.startswith("unversioned"):
+        revision = {}
+    if action.endswith("save"):
+        body = {
+            **revision,
+            "client_id": stale["client_id"],
+            "tenant_domain": stale["tenant_domain"],
+            "client_secret": "new-secret-for-clientA",
+        }
+        response = await client.post(endpoint, headers=headers, json=body)
+    elif action == "service_account":
+        monkeypatch.setattr(
+            get_settings(),
+            "oauth_callback_url",
+            "https://eneo.example/integrations/callback/token/",
+        )
+        response = await client.post(
+            "/api/v1/admin/sharepoint/service-account/auth/start",
+            headers=headers,
+            json={**credentials("clientA"), **revision},
+        )
+    else:
+        response = await client.delete(endpoint, headers=headers, params=revision)
+    async with db_container() as c:
+        current = await c.session().get(AppRow, new_id)
+        source = await c.session().get(IntegrationKnowledge, sid)
+        assert current is not None and current.client_id == "clientB"
+        assert source is not None
+        assert response.status_code == (428 if action == "unversioned_delete" else 409)
+
+    # A fresh confirmation may delete B but must leave personal connections alone.
+    removed = await client.delete(
+        endpoint,
+        headers=headers,
+        params={"expected_revision": new.json()["configuration_revision"]},
+    )
+    assert removed.status_code == 200
+    async with db_container() as c:
+        assert await c.session().get(IntegrationKnowledge, sid) is None
+        assert (
+            await c.session().get(UserIntegration, import_spaces.connection) is not None
+        )
+
+
+@pytest.mark.usefixtures("sharepoint_webhook_configured", "app")
+async def test_confirmations_follow_configuration_changes_but_not_token_refresh(
+    db_container, client, admin_user, patch_auth_service_jwt, import_spaces, monkeypatch
+):
+    """Health checks and delegated grant rotation must not invalidate an open dialog."""
+    monkeypatch.setattr(
+        get_settings(),
+        "oauth_callback_url",
+        "https://eneo.example/integrations/callback/token/",
+    )
+    async with db_container() as c:
+        app = await _sign_in(c, "grant")
+        token = c.auth_service().create_access_token_for_user(admin_user)
+    headers = {"Authorization": f"Bearer {token}"}
+    endpoint = "/api/v1/admin/sharepoint/app"
+    reauth = "/api/v1/admin/sharepoint/service-account/auth/reauth"
+    opened = (await client.get(endpoint, headers=headers)).json()
+    revision = {"expected_revision": opened["configuration_revision"]}
+    async with db_container() as c:
+        current = await _read_app(c)
+        current.update_refresh_token("rotated")
+        assert await c.tenant_sharepoint_app_repo().record_auth_outcome(
+            current, rotated=True
+        )
+
+    verify = AsyncMock(return_value=(True, None))
+    monkeypatch.setattr(TenantAppAuthService, "test_credentials", verify)
+    body = {
+        **revision,
+        "client_id": opened["client_id"],
+        "client_secret": "fresh",
+        "tenant_domain": opened["tenant_domain"],
+    }
+    saved = await client.post(endpoint, headers=headers, json=body)
+    assert saved.status_code == 201
+    assert saved.json()["id"] == str(app.id)
+    assert saved.json()["configuration_revision"] != opened["configuration_revision"]
+    assert (await client.post(endpoint, headers=headers, json=body)).status_code == 409
+    assert (
+        await client.post(reauth, headers=headers, json=revision)
+    ).status_code == 409
+    assert (
+        await client.delete(endpoint, headers=headers, params=revision)
+    ).status_code == 409
+    verify.assert_awaited_once()
+    async with db_container() as c:
+        latest = await _read_app(c)
+        assert (
+            latest.client_secret == "fresh"
+            and latest.service_account_refresh_token == "rotated"
+        )

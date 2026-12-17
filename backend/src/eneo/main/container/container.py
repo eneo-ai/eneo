@@ -1591,6 +1591,9 @@ class Container(containers.DeclarativeContainer):
     tenant_app_auth_service = providers.Singleton(TenantAppAuthService)
     tenant_sharepoint_app_service = providers.Factory(
         TenantSharePointAppService,
+        integration_repo=integration_repo,
+        tenant_integration_repo=tenant_integration_repo,
+        user_integration_repo=user_integration_repo,
         tenant_app_repo=tenant_sharepoint_app_repo,
         tenant_app_auth_service=tenant_app_auth_service,
     )
@@ -1598,7 +1601,7 @@ class Container(containers.DeclarativeContainer):
     # SharePoint auth service with tenant app support
     sharepoint_auth_service = providers.Factory(
         SharepointAuthService,
-        tenant_sharepoint_app_service=tenant_sharepoint_app_service,
+        tenant_app_repo=tenant_sharepoint_app_repo,
     )
 
     # Each job builds a new container. Share only verified access tokens

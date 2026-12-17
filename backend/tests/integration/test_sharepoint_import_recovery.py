@@ -630,13 +630,14 @@ async def test_organization_import_requires_the_original_admin_and_an_active_app
     async def configure(c, secret: str):
         user = c.user()
         service = c.tenant_sharepoint_app_service()
+        existing = await service.get_active_app_for_tenant(user.tenant_id)
         return await service.configure_tenant_app(
             tenant_id=user.tenant_id,
             created_by=user.id,
             client_id="client",
             client_secret=secret,
             tenant_domain="test.onmicrosoft.com",
-            expected_revision=await service.configuration_revision(user.tenant_id),
+            expected_revision=existing.credential_revision if existing else None,
         )
 
     async with db_container() as c:

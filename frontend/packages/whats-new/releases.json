@@ -224,8 +224,8 @@
             "sv": "Kontrollera SharePoint-inloggningen och logga in igen"
           },
           "body": {
-            "en": "Under Administration › Integrations, check the SharePoint sign-in, change notifications and connection. Each check shows errors and how to fix them. Sign in again with a service account to clear the old sign-in error and keep your configuration and imported knowledge.",
-            "sv": "Under Administration › Integrationer kan du kontrollera SharePoint-inloggningen, ändringsaviseringarna och anslutningen. Varje kontroll visar fel och hur du åtgärdar dem. När du loggar in med tjänstekontot igen försvinner det gamla inloggningsfelet och du behåller konfigurationen och all importerad kunskap."
+            "en": "Under Administration › Integrations, check the SharePoint sign-in, change notifications and connection. Sign in again with a service account to clear a sign-in error and keep your imported knowledge. If the connection changes while you have its settings open, Eneo asks you to review it again before saving or deleting it.",
+            "sv": "Under Administration › Integrationer kan du kontrollera SharePoint-inloggningen, ändringsaviseringarna och anslutningen. Logga in med tjänstekontot igen för att lösa ett inloggningsfel och behålla importerad kunskap. Om anslutningen ändras medan du har inställningarna öppna ber Eneo dig att kontrollera den igen innan du sparar eller tar bort den."
           },
           "showMe": {
             "href": "/admin/integrations",

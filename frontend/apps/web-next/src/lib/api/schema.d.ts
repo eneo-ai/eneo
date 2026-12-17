@@ -21975,6 +21975,8 @@ export interface components {
      * @description Request model to start service account OAuth flow.
      */
     ServiceAccountAuthStart: {
+      /** Expected Revision */
+      expected_revision?: string | null;
       /**
        * Redirect Uri
        * @description An exact operator-registered OAuth callback URL.
@@ -22020,6 +22022,11 @@ export interface components {
      * @description Request model to restart the service account sign-in with stored credentials.
      */
     ServiceAccountReauthStart: {
+      /**
+       * Expected Revision
+       * Format: uuid
+       */
+      expected_revision: string;
       /**
        * Redirect Uri
        * @description An exact operator-registered OAuth callback URL.
@@ -24877,6 +24884,11 @@ export interface components {
      */
     TenantSharePointAppCreate: {
       /**
+       * Expected Revision
+       * @description Configuration revision from GET. Omit only when creating an app.
+       */
+      expected_revision?: string | null;
+      /**
        * Client Id
        * @description Microsoft Entra ID Application (Client) ID
        * @example 12345678-1234-1234-1234-123456789012
@@ -24910,6 +24922,12 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /**
+       * Configuration Revision
+       * Format: uuid
+       * @description Version to confirm on update, service account sign-in or deletion.
+       */
+      configuration_revision: string;
       /**
        * Tenant Id
        * Format: uuid
@@ -58442,7 +58460,9 @@ export interface operations {
   };
   delete_sharepoint_app_api_v1_admin_sharepoint_app_delete: {
     parameters: {
-      query?: never;
+      query?: {
+        expected_revision?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -58474,8 +58494,24 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description No SharePoint app configured */
-      404: {
+      /** @description The confirmed SharePoint configuration changed. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Include the expected_revision query parameter from GET. */
+      428: {
         headers: {
           [name: string]: unknown;
         };
@@ -58748,6 +58784,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The SharePoint configuration changed. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -58766,9 +58809,9 @@ export interface operations {
       path?: never;
       cookie?: never;
     };
-    requestBody?: {
+    requestBody: {
       content: {
-        "application/json": components["schemas"]["ServiceAccountReauthStart"] | null;
+        "application/json": components["schemas"]["ServiceAccountReauthStart"];
       };
     };
     responses: {
@@ -58797,6 +58840,13 @@ export interface operations {
       };
       /** @description Admin permissions required */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The SharePoint configuration changed. */
+      409: {
         headers: {
           [name: string]: unknown;
         };

@@ -12,13 +12,16 @@ test("restarting the service-account sign-in posts to the reauth endpoint withou
     }
   });
 
-  const result = await integrations.admin.sharepoint.restartServiceAccountAuth();
+  const result = await integrations.admin.sharepoint.restartServiceAccountAuth("seen-version");
 
   assert.deepEqual(result, { auth_url: "https://login.microsoftonline.com/x", state: "state-1" });
   assert.deepEqual(calls, [
     {
       endpoint: "/api/v1/admin/sharepoint/service-account/auth/reauth",
-      request: { method: "post" }
+      request: {
+        method: "post",
+        requestBody: { "application/json": { expected_revision: "seen-version" } }
+      }
     }
   ]);
 });

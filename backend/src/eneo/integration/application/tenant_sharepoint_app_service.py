@@ -3,16 +3,27 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
+from eneo.integration.domain.entities.tenant_integration import TenantIntegration
 from eneo.integration.domain.entities.tenant_sharepoint_app import (
     AUTH_METHOD_SERVICE_ACCOUNT,
     TenantSharePointApp,
 )
+from eneo.integration.domain.entities.user_integration import UserIntegration
 from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
     SignInReplacedError,
     TenantSharePointAppRepository,
 )
 
 if TYPE_CHECKING:
+    from eneo.integration.domain.repositories.integration_repo import (
+        IntegrationRepository,
+    )
+    from eneo.integration.domain.repositories.tenant_integration_repo import (
+        TenantIntegrationRepository,
+    )
+    from eneo.integration.domain.repositories.user_integration_repo import (
+        UserIntegrationRepository,
+    )
     from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
         TenantAppAuthService,
     )
@@ -26,10 +37,17 @@ class TenantSharePointAppService:
     def __init__(
         self,
         tenant_app_repo: TenantSharePointAppRepository,
+        *,
+        integration_repo: "IntegrationRepository",
+        tenant_integration_repo: "TenantIntegrationRepository",
+        user_integration_repo: "UserIntegrationRepository",
         tenant_app_auth_service: Optional["TenantAppAuthService"] = None,
     ) -> None:
         super().__init__()
         self.tenant_app_repo = tenant_app_repo
+        self.integration_repo = integration_repo
+        self.tenant_integration_repo = tenant_integration_repo
+        self.user_integration_repo = user_integration_repo
         self.tenant_app_auth_service = tenant_app_auth_service
 
     def _forget_cached_token(self, app: Optional[TenantSharePointApp]) -> None:
@@ -51,11 +69,6 @@ class TenantSharePointAppService:
             return None
 
         return app
-
-    async def configuration_revision(self, tenant_id: UUID) -> UUID | None:
-        """Capture the configuration before leaving Eneo to verify a sign-in."""
-        app = await self.tenant_app_repo.get_by_tenant(tenant_id)
-        return app.credential_revision if app else None
 
     async def _configuration_for_update(
         self, tenant_id: UUID, expected_revision: UUID | None
@@ -143,22 +156,68 @@ class TenantSharePointAppService:
         self._forget_cached_token(await self.tenant_app_repo.get_by_tenant(tenant_id))
         return await self.tenant_app_repo.deactivate(tenant_id)
 
-    async def delete_app(self, tenant_id: UUID) -> bool:
-        """Delete the SharePoint app configuration for a tenant.
+    async def checked_revision(
+        self, tenant_id: UUID, viewed_revision: UUID | None
+    ) -> UUID | None:
+        """Bind verification to the configuration the administrator actually saw.
 
-        WARNING: This will break all integrations using this app for authentication.
-        Use deactivate_app() for a safer emergency shutoff.
-
-        Returns:
-            True if deleted, False if not found
+        GET hides deactivated apps. Keep their internal revision across the
+        network call so activation cannot overwrite a concurrent replacement.
         """
         app = await self.tenant_app_repo.get_by_tenant(tenant_id)
-        if not app:
-            return False
+        visible = app.credential_revision if app and app.is_active else None
+        if visible != viewed_revision:
+            raise SignInReplacedError()
+        return app.credential_revision if app else None
 
-        logger.warning(f"Deleting SharePoint app for tenant {tenant_id}")
+    async def ensure_organization_connection(self, app: TenantSharePointApp) -> None:
+        """Both verified sign-in methods provide the same shared connection."""
+        integration = await self.integration_repo.one(integration_type="sharepoint")
+        tenant_integration = await self.tenant_integration_repo.one_or_none(
+            tenant_id=app.tenant_id, integration_id=integration.id
+        )
+        if tenant_integration is None:
+            tenant_integration = await self.tenant_integration_repo.add(
+                TenantIntegration(tenant_id=app.tenant_id, integration=integration)
+            )
+        connection = await self.user_integration_repo.one_or_none(
+            tenant_integration_id=tenant_integration.id,
+            auth_type="tenant_app",
+            tenant_app_id=app.id,
+        )
+        if connection is None:
+            await self.user_integration_repo.add(
+                UserIntegration(
+                    tenant_integration=tenant_integration,
+                    user_id=None,
+                    authenticated=True,
+                    auth_type="tenant_app",
+                    tenant_app_id=app.id,
+                )
+            )
+        elif not connection.authenticated:
+            connection.authenticated = True
+            await self.user_integration_repo.update(connection)
+
+    async def delete_app(self, tenant_id: UUID, expected_revision: UUID) -> None:
+        """Lock and verify the confirmed version before the first cascade."""
+        app = await self._configuration_for_update(tenant_id, expected_revision)
+        if app is None or not app.is_active:
+            raise SignInReplacedError()
+        connections = await self.user_integration_repo.query(
+            tenant_app_id=app.id, auth_type="tenant_app"
+        )
+        for connection in connections:
+            await self.user_integration_repo.remove(id=connection.id)
+        if not await self.tenant_app_repo.delete(app.id):
+            raise SignInReplacedError()
         self._forget_cached_token(app)
-        return await self.tenant_app_repo.delete(app.id)
+        logger.info(
+            "Deleted SharePoint app %s and %d organization connections for tenant %s",
+            app.id,
+            len(connections),
+            tenant_id,
+        )
 
     async def configure_service_account(
         self,

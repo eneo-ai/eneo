@@ -249,7 +249,7 @@ The SharePoint card on the integrations page shows the credential status as a ba
 - **Credential problem** – the last attempt was refused. Eneo shows short guidance for the common Microsoft errors (a wrong or expired client secret, a sign-in Microsoft requires to be repeated, a saved sign-in that is no longer valid), when it failed, and the Microsoft error text under **Technical details**.
 - **Credentials not verified yet** – the credentials have not been used since they were saved.
 
-Saving a verified tenant app or signing in with a service account clears any previous credential problem. An earlier sign-in attempt that finishes later cannot replace the new sign-in or its status. If another administrator saves a configuration while you are signing in, reload the current configuration before trying again.
+Saving a verified tenant app or signing in with a service account clears any previous credential problem. An earlier sign-in attempt that finishes later cannot replace the new sign-in or its status. If the connection changes after you open its settings, Eneo stops an outdated save, sign-in or deletion. Open the settings again and check the current app and tenant before you continue. To delete the connection, confirm the deletion again.
 
 If you change only the app secret for an existing service account, use **Run test** to verify the saved sign-in with that secret.
 

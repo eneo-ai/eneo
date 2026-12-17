@@ -13,7 +13,7 @@ afterEach(() => vi.clearAllMocks());
 
 it("deletes only with DELETE typed, and says so at the labelled field otherwise", async () => {
   api.DELETE.mockReturnValue(new Promise(() => {}));
-  renderInApp(<SharePointAppDeleteDialog open onOpenChange={() => {}} />);
+  renderInApp(<SharePointAppDeleteDialog open revision="reviewed" onOpenChange={() => {}} />);
   const dialog = screen.getByRole("dialog", { name: "Ta bort integration" });
   const field = within(dialog).getByRole("textbox", { name: "Skriv DELETE för att bekräfta" });
   const remove = within(dialog).getByRole("button", { name: "Permanent borttagning" });
@@ -31,5 +31,9 @@ it("deletes only with DELETE typed, and says so at the labelled field otherwise"
 
   fireEvent.change(field, { target: { value: "delete" } });
   fireEvent.click(remove);
-  await waitFor(() => expect(api.DELETE).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app"));
+  await waitFor(() =>
+    expect(api.DELETE).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
+      params: { query: { expected_revision: "reviewed" } }
+    })
+  );
 });

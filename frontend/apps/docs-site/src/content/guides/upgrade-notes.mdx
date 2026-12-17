@@ -436,6 +436,8 @@ The first nightly run empties the name and feedback text of every conversation o
 
 **Do:** before, let syncs finish or stop workers. After, recreate subscriptions if the public address changed, review the Problems tab and convert legacy files. Personal connections stop syncing when their owner is deactivated; re-import those sources with an active account.
 
+**API clients.** Read `configuration_revision` from `GET /api/v1/admin/sharepoint/app` and keep that value with the form. Pass it as `expected_revision` in the JSON body when updating the app or starting a service account sign-in for an existing app, including reauthentication. Omit it only for a new app. For `DELETE /api/v1/admin/sharepoint/app`, supply it as a query parameter. A missing deletion precondition returns HTTP 428. On HTTP 409 or 428, reload the settings and ask the administrator to confirm the new version before retrying. Update custom clients together with the backend.
+
 **Rollback:** downgrading loses the health history.
 
 ### Web widgets [#widgets]

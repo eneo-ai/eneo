@@ -96,11 +96,19 @@ def _require_timestamp(value: datetime | None, field_name: str) -> datetime:
     return value
 
 
+def _configuration_conflict() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="The SharePoint configuration changed. Reload it and review the current settings.",
+    )
+
+
 def _to_app_public(
     app: "TenantSharePointApp", encryption_service: EncryptionService
 ) -> TenantSharePointAppPublic:
     return TenantSharePointAppPublic(
         id=app.id,
+        configuration_revision=app.credential_revision,
         tenant_id=app.tenant_id,
         client_id=app.client_id,
         client_secret_masked=encryption_service.mask_secret(app.client_secret),
@@ -258,7 +266,9 @@ async def configure_sharepoint_app(
             certificate_path=app_config.certificate_path,
         )
 
-        expected_revision = await tenant_app_service.configuration_revision(tenant_id)
+        expected_revision = await tenant_app_service.checked_revision(
+            tenant_id, app_config.expected_revision
+        )
         success, error_msg = await tenant_app_auth_service.test_credentials(temp_app)
         if not success:
             raise HTTPException(
@@ -280,103 +290,11 @@ async def configure_sharepoint_app(
             f"Configured SharePoint app for tenant {tenant_id} by user {user.id}"
         )
 
-        user_integration_repo = container.user_integration_repo()
-        tenant_integration_repo = container.tenant_integration_repo()
-        integration_repo = container.integration_repo()
-
-        sharepoint_integrations = await tenant_integration_repo.query(
-            tenant_id=tenant_id
-        )
-        sharepoint_integration = next(
-            (
-                ti
-                for ti in sharepoint_integrations
-                if ti.integration.integration_type == "sharepoint"
-            ),
-            None,
-        )
-
-        if not sharepoint_integration:
-            logger.info(
-                f"SharePoint TenantIntegration not found for tenant {tenant_id}, creating it"
-            )
-
-            sharepoint_system_integration = await integration_repo.one_or_none(
-                integration_type="sharepoint"
-            )
-
-            if not sharepoint_system_integration:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="SharePoint integration not found in system",
-                )
-
-            from eneo.integration.domain.entities.tenant_integration import (
-                TenantIntegration,
-            )
-
-            sharepoint_integration = TenantIntegration(
-                tenant_id=tenant_id,
-                integration=sharepoint_system_integration,
-            )
-            sharepoint_integration = await tenant_integration_repo.add(
-                sharepoint_integration
-            )
-            logger.info(
-                f"Created SharePoint TenantIntegration {sharepoint_integration.id} for tenant {tenant_id}"
-            )
-
-        if sharepoint_integration:
-            # Tenant app integrations are person-independent (user_id=None)
-            existing_integration = await user_integration_repo.one_or_none(
-                tenant_integration_id=sharepoint_integration.id,
-                auth_type="tenant_app",
-                tenant_app_id=app.id,
-            )
-
-            if existing_integration:
-                logger.info(
-                    f"Found existing tenant_app integration {existing_integration.id}, updating"
-                )
-                try:
-                    existing_integration.authenticated = True
-                    await user_integration_repo.update(existing_integration)
-                    logger.info(
-                        f"Updated tenant_app integration {existing_integration.id}"
-                    )
-                except Exception as update_error:
-                    log_error(
-                        logger,
-                        logging.ERROR,
-                        "Failed to update tenant_app integration",
-                        error=update_error,
-                    )
-                    raise
-            else:
-                # Create new person-independent tenant_app integration
-                from eneo.integration.domain.entities.user_integration import (
-                    UserIntegration,
-                )
-
-                new_user_integration = UserIntegration(
-                    tenant_integration=sharepoint_integration,
-                    user_id=None,  # Person-independent! Not tied to any specific user
-                    authenticated=True,
-                    auth_type="tenant_app",
-                    tenant_app_id=app.id,
-                )
-                await user_integration_repo.add(new_user_integration)
-                logger.info(
-                    f"Created new person-independent tenant_app integration for tenant {tenant_id}"
-                )
-
+        await tenant_app_service.ensure_organization_connection(app)
         return _to_app_public(app, encryption_service)
 
     except SignInReplacedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="The SharePoint configuration changed. Reload it before saving.",
-        ) from exc
+        raise _configuration_conflict() from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -564,7 +482,8 @@ async def _test_stored_sharepoint_app(container: Container) -> TenantAppTestResu
     ),
     responses={
         200: {"description": "SharePoint app permanently deleted"},
-        404: {"description": "No SharePoint app configured"},
+        409: {"description": "The confirmed SharePoint configuration changed."},
+        428: {"description": "Include the expected_revision query parameter from GET."},
         401: {"description": "Authentication required"},
         403: {"description": "Admin permissions required"},
     },
@@ -576,59 +495,21 @@ async def _test_stored_sharepoint_app(container: Container) -> TenantAppTestResu
 )
 async def delete_sharepoint_app(
     container: Annotated[Container, Depends(get_container(with_user=True))],
+    expected_revision: UUID | None = None,
 ) -> dict[str, str]:
-    """Permanently delete the tenant's SharePoint app and all associated data."""
+    """Require the revision the administrator confirmed before cascading."""
     try:
-        user = container.user()
-
-        tenant_app_service: TenantSharePointAppService = (
-            container.tenant_sharepoint_app_service()
-        )
-        user_integration_repo = container.user_integration_repo()
-
-        tenant_id = user.tenant_id
-
-        app = await tenant_app_service.tenant_app_repo.get_by_tenant(tenant_id)
-        if not app:
+        if expected_revision is None:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No SharePoint app configured for this tenant",
+                status_code=428,
+                detail="Reload the SharePoint configuration before deleting it.",
             )
-
-        # CRITICAL: Delete all user_integrations that use this tenant app first
-        # This triggers database CASCADE DELETE for:
-        # - oauth_tokens (via user_integration_id FK)
-        # - integration_knowledge (via user_integration_id FK)
-        # - sharepoint_subscriptions (via user_integration_id FK)
-        # - info_blobs (via integration_knowledge_id FK from integration_knowledge)
-        # - info_blob_chunks (via info_blob_id FK from info_blobs)
-        user_integrations = await user_integration_repo.query(tenant_app_id=app.id)
-
-        logger.warning(
-            f"Deleting {len(user_integrations)} user_integrations for SharePoint app {app.id} "
-            f"(tenant {tenant_id}) - this will cascade delete all related knowledge and tokens"
+        await container.tenant_sharepoint_app_service().delete_app(
+            container.user().tenant_id, expected_revision
         )
-
-        for user_integration in user_integrations:
-            await user_integration_repo.remove(id=user_integration.id)
-            logger.info(f"Deleted user_integration {user_integration.id}")
-
-        # Now delete the app itself
-        success = await tenant_app_service.delete_app(tenant_id)
-
-        if not success:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to delete SharePoint app after cleaning up integrations",
-            )
-
-        logger.warning(
-            f"Permanently deleted SharePoint app for tenant {tenant_id} by user {user.id}. "
-            f"Deleted {len(user_integrations)} user_integrations and all associated data."
-        )
-
         return {"message": "SharePoint app and all associated data permanently deleted"}
-
+    except SignInReplacedError as exc:
+        raise _configuration_conflict() from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -1097,6 +978,7 @@ async def recreate_subscription(
     ),
     responses={
         200: {"description": "OAuth authorization URL generated"},
+        409: {"description": "The SharePoint configuration changed."},
         400: {"description": "OAuth configuration is invalid"},
         401: {"description": "Authentication required"},
         403: {"description": "Admin permissions required"},
@@ -1127,10 +1009,8 @@ async def start_service_account_auth(
         state = secrets.token_urlsafe(32)
 
         # A new configuration flow may also replace a previous sign-in.
-        revision = (
-            await container.tenant_sharepoint_app_service().configuration_revision(
-                user.tenant_id
-            )
+        revision = await container.tenant_sharepoint_app_service().checked_revision(
+            user.tenant_id, app_config.expected_revision
         )
         await _oauth_state_store(container).store(
             state,
@@ -1165,6 +1045,8 @@ async def start_service_account_auth(
             state=state,
         )
 
+    except SignInReplacedError as exc:
+        raise _configuration_conflict() from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -1189,6 +1071,7 @@ async def start_service_account_auth(
     ),
     responses={
         200: {"description": "OAuth authorization URL generated"},
+        409: {"description": "The SharePoint configuration changed."},
         400: {"description": "No service account is configured"},
         401: {"description": "Authentication required"},
         403: {"description": "Admin permissions required"},
@@ -1201,14 +1084,12 @@ async def start_service_account_auth(
 )
 async def restart_service_account_auth(
     container: Annotated[Container, Depends(get_container(with_user=True))],
-    body: Annotated[Optional[ServiceAccountReauthStart], Body()] = None,
+    body: ServiceAccountReauthStart,
 ) -> ServiceAccountAuthStartResponse:
     user = container.user()
     _require_sharepoint_webhook_client_state()
     try:
-        redirect_uri = get_settings().integration_callback_uri(
-            body.redirect_uri if body else None
-        )
+        redirect_uri = get_settings().integration_callback_uri(body.redirect_uri)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1216,7 +1097,9 @@ async def restart_service_account_auth(
         container.tenant_sharepoint_app_service()
     )
     app = await tenant_app_service.get_active_app_for_tenant(user.tenant_id)
-    if app is None or not app.is_service_account():
+    if app is None or body.expected_revision != app.credential_revision:
+        raise _configuration_conflict()
+    if not app.is_service_account():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No active service account is configured for this organization.",
@@ -1324,12 +1207,11 @@ async def service_account_auth_callback(
             stored_app = await tenant_app_service.get_active_app_for_tenant(
                 user.tenant_id
             )
-            if stored_app is None or not stored_app.is_service_account():
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="No active service account is configured for this organization.",
-                )
-            if expected_revision != stored_app.credential_revision:
+            if (
+                stored_app is None
+                or not stored_app.is_service_account()
+                or expected_revision != stored_app.credential_revision
+            ):
                 raise SignInReplacedError()
             client_id = stored_app.client_id
             client_secret = stored_app.client_secret
@@ -1365,83 +1247,7 @@ async def service_account_auth_callback(
             created_by=user.id,
         )
 
-        # Create or update the person-independent UserIntegration
-        user_integration_repo = container.user_integration_repo()
-        tenant_integration_repo = container.tenant_integration_repo()
-        integration_repo = container.integration_repo()
-
-        sharepoint_integrations = await tenant_integration_repo.query(
-            tenant_id=user.tenant_id
-        )
-        sharepoint_integration = next(
-            (
-                ti
-                for ti in sharepoint_integrations
-                if ti.integration.integration_type == "sharepoint"
-            ),
-            None,
-        )
-
-        if not sharepoint_integration:
-            logger.info(
-                f"SharePoint TenantIntegration not found for tenant {user.tenant_id}, creating it"
-            )
-
-            sharepoint_system_integration = await integration_repo.one_or_none(
-                integration_type="sharepoint"
-            )
-
-            if not sharepoint_system_integration:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="SharePoint integration not found in system",
-                )
-
-            from eneo.integration.domain.entities.tenant_integration import (
-                TenantIntegration,
-            )
-
-            sharepoint_integration = TenantIntegration(
-                tenant_id=user.tenant_id,
-                integration=sharepoint_system_integration,
-            )
-            sharepoint_integration = await tenant_integration_repo.add(
-                sharepoint_integration
-            )
-            logger.info(
-                f"Created SharePoint TenantIntegration {sharepoint_integration.id}"
-            )
-
-        if sharepoint_integration:
-            existing_integration = await user_integration_repo.one_or_none(
-                tenant_integration_id=sharepoint_integration.id,
-                auth_type="tenant_app",
-                tenant_app_id=app.id,
-            )
-
-            if existing_integration:
-                existing_integration.authenticated = True
-                await user_integration_repo.update(existing_integration)
-                logger.info(
-                    f"Updated service account integration {existing_integration.id}"
-                )
-            else:
-                from eneo.integration.domain.entities.user_integration import (
-                    UserIntegration,
-                )
-
-                new_user_integration = UserIntegration(
-                    tenant_integration=sharepoint_integration,
-                    user_id=None,
-                    authenticated=True,
-                    auth_type="tenant_app",
-                    tenant_app_id=app.id,
-                )
-                await user_integration_repo.add(new_user_integration)
-                logger.info(
-                    f"Created new person-independent service account integration for tenant {user.tenant_id}"
-                )
-
+        await tenant_app_service.ensure_organization_connection(app)
         logger.info(
             f"Configured service account for tenant {user.tenant_id} "
             f"({token_result.email}) by user {user.id}"
