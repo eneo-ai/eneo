@@ -186,6 +186,21 @@ async def test_the_ids_that_pricing_templates_refer_to_stay() -> None:
     ]
 
 
+async def test_bundled_chat_model_is_selectable_with_its_provider_defaults() -> None:
+    providers = await _catalog()
+    name = "gpt-6.2-astra"
+    assert name in _names(providers, "openai", "completion")
+
+    defaults = await get_model_defaults(name, _user=MagicMock(), provider_type="openai")
+
+    assert defaults["found"] is True
+    assert defaults["max_input_tokens"] == 922_000
+    assert defaults["max_output_tokens"] == 128_000
+    assert defaults["supports_function_calling"] is True
+    assert defaults["supports_reasoning"] is True
+    assert defaults["supports_vision"] is True
+
+
 async def test_no_bundled_catalog_name_is_one_of_litellms_prefixed_keys() -> None:
     model_cost = cast(dict[str, ModelCostInfo], getattr(litellm, "model_cost"))
 

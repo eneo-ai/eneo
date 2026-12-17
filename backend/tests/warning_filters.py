@@ -128,18 +128,39 @@ IGNORED_WARNINGS: list[WarningFilter] = [
         ),
     ),
     WarningFilter(
-        pattern=r"Item '\w+' on TypedDict class '\w+' is using the `ReadOnly` qualifier.*",
+        pattern=(
+            r"Items? '\w+'(, '\w+')* on TypedDict class "
+            r"'(ChatCompletionReasoningItem|ChatCompletionThinkingBlock|"
+            r"ChatCompletionRedactedThinkingBlock|RerankBilledUnits|"
+            r"MistralRequestRouting|MistralCacheKeyParams|MistralReasoningEffortParams|"
+            r"MistralFilePart|_DashScopeUsage|_DashScopeEmbeddingResponse|"
+            r"_DeviceCode(Payload)?|_AccessTokenPoll(Payload)?|"
+            r"_GithubUserPayload|_CopilotUserPayload|_CopilotEndpointsPayload)' "
+            r"(is|are) using the `ReadOnly` qualifier\."
+        ),
         category="UserWarning",
+        module=r"^pydantic\._internal\._generate_schema$",
         reason=(
-            "litellm >=1.101 marks TypedDict items (ChatCompletionReasoningItem.summary "
-            "and friends in litellm/types/llms/openai.py) as ReadOnly; pydantic 2.13 "
-            "warns once when it builds the Message schema that embeds them, which is "
-            "the first ModelResponse constructed in a process."
+            "LiteLLM 1.114.0 uses ReadOnly on provider and rerank payloads. "
+            "Pydantic warns that it cannot enforce this static annotation "
+            "when the SDK loads a provider or builds a response schema."
         ),
         resolution=(
-            "Bump litellm once upstream drops ReadOnly from the TypedDicts pydantic "
-            "consumes (grep `ReadOnly[` in litellm/types/llms/openai.py), or once "
-            "pydantic stops warning about it, then delete this entry."
+            "Remove when LiteLLM drops ReadOnly on these schemas or Pydantic "
+            "supports the qualifier."
+        ),
+    ),
+    WarningFilter(
+        pattern=r"Accessing the 'model_(computed_)?fields' attribute on the instance is deprecated\.",
+        category="pydantic.warnings.PydanticDeprecatedSince211",
+        module=r"^litellm\.litellm_core_utils\.model_response_utils$",
+        reason=(
+            "LiteLLM 1.114.0 reads these Pydantic attributes while checking "
+            "whether a streaming response contains data."
+        ),
+        resolution=(
+            "Remove when LiteLLM skips these attributes or reads them on the "
+            "model class, before upgrading to Pydantic 3."
         ),
     ),
     WarningFilter(
