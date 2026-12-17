@@ -602,9 +602,9 @@ async def test_expired_import_only_changes_its_own_untouched_source(
 
 
 @pytest.mark.usefixtures("app")  # Keep the storage runtime active for the worker.
-@pytest.mark.parametrize("active", [True, False])
-async def test_organization_import_uses_the_current_app_and_stops_when_disabled(
-    db_container, import_spaces, monkeypatch, active
+@pytest.mark.parametrize("change", ["rotated", "disabled", "removed_admin"])
+async def test_organization_import_requires_the_original_admin_and_an_active_app(
+    db_container, import_spaces, monkeypatch, change
 ):
     """The admin starts the import. The shared connection has no personal token."""
     received = asyncio.get_running_loop().create_future()
@@ -657,14 +657,17 @@ async def test_organization_import_uses_the_current_app_and_stops_when_disabled(
         )
     job_id, params = await asyncio.wait_for(received, timeout=5)
     async with db_container() as c:
-        if active:
+        if change == "rotated":
             await configure(c, "changed")
+        elif change == "removed_admin":
+            await c.user_repo().soft_delete(params.user_id)
         else:
             await c.tenant_sharepoint_app_service().deactivate_app(c.user().tenant_id)
     graph = mock_graph_client(MagicMock())
     monkeypatch.setattr(
         SharePointContentService, "_graph_client", MagicMock(return_value=graph)
     )
+    active = change == "rotated"
     assert await pull_sharepoint_content({"job_id": str(job_id)}, params) == active
     async with db_container() as c:
         stored = await c.session().get(IntegrationKnowledge, source.id)

@@ -1050,7 +1050,9 @@ async def test_background_sync_cannot_use_an_invalidated_connection(
 
 
 @pytest.mark.parametrize("full", [True, False], ids=["manual-full", "notification"])
-@pytest.mark.parametrize("change", ["inactive", "demoted", "no_admin"])
+@pytest.mark.parametrize(
+    "change", ["inactive", "demoted", "no_admin", "deleted", "deleted_no_admin"]
+)
 async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
     db_container,
     admin_user,
@@ -1097,16 +1099,20 @@ async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
                     users_roles_table.c.user_id == old_admin
                 )
             )
+        elif change.startswith("deleted"):
+            await c.user_repo().soft_delete(old_admin)
         else:
             (await c.session().get(Users, old_admin)).state = "inactive"
-        if change == "no_admin":
+        if change.endswith("no_admin"):
             (await c.session().get(Users, admin_user.id)).state = "inactive"
 
     run = pull_sharepoint_content if full else sync_sharepoint_delta
     assert not await run({"job_id": str(job_id)}, first)
     token.assert_not_awaited()
     assert await redis_client.exists(marker)
-    if change == "no_admin":
+    async with db_container() as c:
+        assert (await c.session().get(Jobs, job_id)).status == "failed"
+    if change.endswith("no_admin"):
         # Neither the follow-up nor periodic selection may use a disabled admin.
         async with asyncio.timeout(5):
             while await redis_client.exists(sync_lock_key(str(sid))):
@@ -1114,11 +1120,15 @@ async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
         assert (await _catch_up_now())["queued"] == 0
         assert await redis_client.exists(marker)
         assert len(dispatches.calls) == 1
+        assert not await redis_client.exists(sync_queued_key(str(sid)))
         return
 
     await dispatches.wait_for(2)
     job_id, next_job = dispatches.deliveries[1]
     assert next_job.user_id == admin_user.id
+    # An obsolete delivery may not clear the successor’s reservation.
+    assert not await run({"job_id": str(dispatches.deliveries[0][0])}, first)
+    assert await redis_client.exists(sync_queued_key(str(sid)))
     assert (
         dispatches.calls
         == [("pull_sharepoint_content" if full else "sync_sharepoint_delta", sid)] * 2

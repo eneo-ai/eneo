@@ -18,7 +18,10 @@ from eneo.database.transaction_callbacks import after_outer_transaction
 from eneo.integration.domain.entities.integration_knowledge import (
     sharepoint_change_can_sync,
 )
-from eneo.integration.domain.task_params import SharePointSyncRetry
+from eneo.integration.domain.task_params import (
+    SharepointContentTaskParam,
+    SharePointSyncRetry,
+)
 from eneo.integration.infrastructure.detached_tasks import run_detached
 from eneo.integration.infrastructure.repo_impl.integration_knowledge_repo_impl import (
     fail_unstarted_sharepoint_imports,
@@ -37,7 +40,7 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_pending_key as _pending_key,
 )
-from eneo.jobs.task_models import SharePointImport
+from eneo.jobs.task_models import ResourceTaskParams, SharePointImport
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.exceptions import (
@@ -60,7 +63,6 @@ if TYPE_CHECKING:
     )
     from eneo.integration.domain.task_params import (
         ConfluenceContentTaskParam,
-        SharepointContentTaskParam,
     )
     from eneo.integration.infrastructure.content_service.sharepoint_content_service import (
         SharePointContentService,
@@ -310,7 +312,7 @@ async def _sync_lease(
 
     try:
         yield redis_client, True
-    except _SyncStartUnavailable:
+    except (_SyncStartUnavailable, JobStartDeferred):
         # A failed acknowledgement leaves its marker in place. Immediate
         # follow-ups would loop on it. Redelivery or catch-up will retry.
         follow_up = False
@@ -507,6 +509,45 @@ SKIPPED_DELTA_SYNC_RESULT = (
 )
 
 
+async def _reject_initial_import(
+    session: AsyncSession, request: SharePointImport
+) -> None:
+    """Only the untouched source may leave the waiting state on rejection."""
+    waiting = await fail_unstarted_sharepoint_imports(
+        session,
+        [request],
+        error=(
+            "The first SharePoint import could not start. Check access "
+            "and the connection, then choose Full Sync."
+        ),
+    )
+    if waiting:
+        # Keep the original deadline and revisit after the writer commits.
+        raise JobStartDeferred()
+
+
+async def _recover_missing_owner(
+    container: "Container", params: ResourceTaskParams
+) -> None:
+    """Never borrow another identity for an import or personal connection."""
+    if isinstance(params, SharePointImport):
+        await _reject_initial_import(cast(AsyncSession, container.session()), params)
+        return
+    if not isinstance(params, (SharepointContentTaskParam, SharePointSyncRetry)):
+        return
+
+    # Release the queue slot and let normal follow-up selection check the
+    # binding, current admins and retry schedule after commit. A notification
+    # may have been the only copy of a change. Never manufacture a manual sync.
+    async with _sync_lease(container, params) as (client, _):
+        if (
+            isinstance(params, SharepointContentTaskParam)
+            and params.tenant_app_id is not None
+            and getattr(params, "sync_trigger", None) == "webhook"
+        ):
+            await _leave_marker_or_fail(client, str(params.integration_knowledge_id))
+
+
 async def _resolve_initial_import(
     container: "Container", request: SharePointImport
 ) -> "SharepointContentTaskParam | None":
@@ -517,21 +558,8 @@ async def _resolve_initial_import(
                 request
             )
         )
-    except (BadRequestException, NotFoundException, UnauthorizedException) as exc:
-        # The content service never runs on a rejected delivery. Only the
-        # original, still untouched source may leave the waiting state here.
-        waiting = await fail_unstarted_sharepoint_imports(
-            session,
-            [request],
-            error=(
-                "The first SharePoint import could not start. Check access "
-                "and the connection, then choose Full Sync."
-            ),
-        )
-        if waiting:
-            # Roll back the claim. Redelivery rechecks access and the source
-            # after the writer commits, under the original job deadline.
-            raise _SyncStartUnavailable("SharePoint source is locked") from exc
+    except (BadRequestException, NotFoundException, UnauthorizedException):
+        await _reject_initial_import(session, request)
         raise
     # A different job may already have established a cursor, stopped, or
     # scheduled a retry. The job id alone cannot establish that work is due.
@@ -592,7 +620,11 @@ async def _run_full_sync(
     return result
 
 
-@worker.task(channel_type=ChannelType.PULL_SHAREPOINT_CONTENT, keep_result=0)
+@worker.task(
+    channel_type=ChannelType.PULL_SHAREPOINT_CONTENT,
+    keep_result=0,
+    on_missing_user=_recover_missing_owner,
+)
 async def pull_sharepoint_content(
     params: "SharePointImport | SharepointContentTaskParam | SharePointSyncRetry",
     container: "Container",
@@ -663,6 +695,8 @@ async def pull_sharepoint_content(
         )
         return DEFERRED_FULL_SYNC_RESULT
 
+    except JobStartDeferred:
+        raise
     except Exception as exc:
         if initial_import and isinstance(exc, _SyncStartUnavailable):
             # Only first imports have durable delivery instructions. The
@@ -678,7 +712,10 @@ async def pull_sharepoint_content(
         raise IntegrationSyncError(exc) from exc
 
 
-@worker.task(channel_type=ChannelType.SYNC_SHAREPOINT_DELTA)
+@worker.task(
+    channel_type=ChannelType.SYNC_SHAREPOINT_DELTA,
+    on_missing_user=_recover_missing_owner,
+)
 async def sync_sharepoint_delta(
     params: "SharepointContentTaskParam", container: "Container", **kw: Any
 ):
