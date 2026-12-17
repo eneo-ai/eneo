@@ -893,13 +893,20 @@ async def test_non_streaming_handle_response_persists_tool_calls_for_replay():
     assert persisted_call.mcp_tool_name == "server__tool"
 
 
-async def test_non_streaming_handle_response_persists_no_tool_calls_when_none():
-    """A plain non-streaming answer without tool use persists tool_calls=None."""
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize(
+    ("text", "expected_answer"),
+    [("ok", "ok"), ("", ""), (None, "")],
+)
+async def test_non_streaming_answer_without_tools_is_saved_as_returned(
+    version: int, text: str | None, expected_answer: str
+):
+    """A successful completion can have no visible text even when tokens were used."""
 
     response = SimpleNamespace(
-        completion=Completion(text="ok"),
+        completion=Completion(text=text),
         total_token_count=10,
-        usage=None,
+        usage=TokenUsage(prompt_tokens=10, completion_tokens=7),
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
@@ -909,7 +916,7 @@ async def test_non_streaming_handle_response_persists_no_tool_calls_when_none():
     from eneo.assistants.assistant_service import AssistantService
 
     with patch("eneo.assistants.assistant_service.count_tokens", return_value=4):
-        await AssistantService._handle_response(  # pyright: ignore[reportPrivateUsage]
+        answer = await AssistantService._handle_response(  # pyright: ignore[reportPrivateUsage]
             svc,  # pyright: ignore[reportArgumentType]
             response=response,
             datastore_result=SimpleNamespace(info_blobs=[], no_duplicate_chunks=[]),
@@ -920,10 +927,14 @@ async def test_non_streaming_handle_response_persists_no_tool_calls_when_none():
             stream=False,
             assistant_id=uuid4(),
             question_id=uuid4(),
+            version=version,
             **_skill_runtime_args(),
         )
 
+    assert answer == NonStreamingAnswer(text=expected_answer)
     persisted = session_service_mock.complete_question_with_answer.await_args.kwargs
+    assert persisted["answer"] == expected_answer
+    assert persisted["num_tokens_answer"] == 7
     assert persisted["tool_calls"] is None
 
 

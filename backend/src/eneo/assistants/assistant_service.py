@@ -3420,7 +3420,8 @@ class AssistantService:
                     final_answer = answer
                 else:
                     reasoning_token_count = getattr(answer, "reasoning_token_count", 0)
-                    final_answer = getattr(answer, "text", "")
+                    # A completion can have no visible text. References and stored answers require a string.
+                    final_answer = answer.text or ""
                     non_streaming_mcp_refs = (
                         getattr(answer, "mcp_tool_references", None) or []
                     )
