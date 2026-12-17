@@ -11,13 +11,16 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 
 import litellm
+from litellm.llms.bedrock.common_utils import (
+    split_bedrock_region_path,
+    strip_bedrock_routing_prefix,
+)
+from litellm.llms.bedrock_mantle.common_utils import split_mantle_region_prefix
 
 # Imported without a fallback on purpose: if a LiteLLM upgrade moves this
 # internal module, startup and CI must fail rather than silently reject every
 # provider that only this registry knows (aihubmix, crusoe, gmi, ...).
-from litellm.llms.openai_like.json_loader import (  # pyright: ignore[reportMissingTypeStubs]  # internal LiteLLM module without stubs
-    JSONProviderRegistry,
-)
+from litellm.llms.openai_like.json_loader import JSONProviderRegistry
 
 from eneo.tenants.provider_field_config import get_canonical_provider_type
 
@@ -48,20 +51,27 @@ def is_supported_provider_type(provider_type: str) -> bool:
     return provider_type_problem(provider_type) is None
 
 
-def has_unsupported_bedrock_region(model_name: str) -> bool:
-    """A regional price can exist before LiteLLM routes that region.
+def has_unsupported_bedrock_region(provider: str, model_name: str) -> bool:
+    """Reject explicit regions that the selected SDK transport would ignore.
 
-    An unrecognised region stays in the model ID and the request can go to
-    the default AWS region. Named routes such as mantle/ are independent.
+    Mantle parses a leading region directly. Bedrock also understands named
+    transports before the region. A price row alone proves neither.
     """
-    region = re.match(
-        r"^(?:bedrock/)?(?:(?:invoke|converse)/)?([a-z]{2}(?:-[a-z]+)+-\d+)/",
-        model_name,
+    if provider not in ("bedrock", "bedrock_mantle"):
+        return False
+
+    requested, separator, _ = strip_bedrock_routing_prefix(
+        model_name.removeprefix("bedrock_mantle/")
+    ).partition("/")
+    if not separator or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d+", requested):
+        return False
+
+    parsed, _ = (
+        split_mantle_region_prefix(model_name)
+        if provider == "bedrock_mantle"
+        else split_bedrock_region_path(model_name)
     )
-    return (
-        region is not None
-        and region[1] not in litellm.AmazonBedrockGlobalConfig().get_all_regions()
-    )
+    return parsed != requested
 
 
 def bucket_placements(

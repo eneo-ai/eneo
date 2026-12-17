@@ -537,7 +537,8 @@ def test_sparse_projection_preserves_admin_completion_model_provider_type():
 
 def test_public_completion_model_preserves_litellm_capabilities():
     now = datetime.now(timezone.utc)
-    source_model = SimpleNamespace(
+    source_model = CompletionModelDomain(
+        user=SimpleNamespace(tenant=None, tenant_id=uuid4()),
         id=uuid4(),
         created_at=now,
         updated_at=now,
@@ -547,8 +548,6 @@ def test_public_completion_model_preserves_litellm_capabilities():
         max_input_tokens=128000,
         max_output_tokens=4096,
         is_deprecated=False,
-        is_effectively_deprecated=False,
-        litellm_deprecation_date=None,
         nr_billion_parameters=None,
         hf_link=None,
         stability=None,
@@ -571,9 +570,6 @@ def test_public_completion_model_preserves_litellm_capabilities():
         },
         is_org_enabled=True,
         is_org_default=False,
-        can_access=True,
-        is_locked=False,
-        lock_reason=None,
         security_classification=None,
         tenant_id=uuid4(),
         provider_id=uuid4(),
@@ -628,3 +624,47 @@ def test_new_mistral_levels_replace_discovery_but_keep_manual_choices():
     ]
     stored.reasoning_effort.manual = True
     assert model.supported_model_kwargs.reasoning_effort.options == ["none", "high"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "name", "level", "supported"),
+    [
+        ("vertex_ai", "gemini-3.1-flash-lite", "minimal", True),
+        ("azure_ai", "claude-fable-5", "max", False),
+    ],
+)
+def test_individual_reasoning_flags_refresh_automatic_levels_only(
+    provider, name, level, supported
+):
+    stored = snapshot_supported_model_kwargs(
+        ["reasoning_effort"], reasoning=True, reasoning_effort_options=["high", "max"]
+    )
+    model = _completion_model_sparse(
+        name=name,
+        provider_type=provider,
+        reasoning=True,
+        model_kwargs_capabilities=stored,
+    )
+    assert model.supported_model_kwargs.reasoning_effort.accepts(level) is supported
+    stored.reasoning_effort.manual = True
+    assert model.supported_model_kwargs.reasoning_effort.options == ["high", "max"]
+
+
+def test_registry_limits_do_not_overwrite_ranges_manual_controls_or_private_models():
+    stored = snapshot_supported_model_kwargs(
+        ["temperature", "presence_penalty", "frequency_penalty"], reasoning=False
+    )
+    stored.temperature.maximum = 0.8
+    stored.presence_penalty.manual = True
+    model = _completion_model_sparse(
+        name="anthropic.claude-haiku-4-5",
+        provider_type="bedrock_mantle",
+        model_kwargs_capabilities=stored,
+    )
+    effective = model.supported_model_kwargs
+    assert not effective.frequency_penalty.supported
+    assert effective.presence_penalty == stored.presence_penalty
+    assert effective.temperature == stored.temperature
+    assert not effective.top_p.supported
+    private = model.model_copy(update={"name": "my-deployment"})
+    assert private.supported_model_kwargs == stored

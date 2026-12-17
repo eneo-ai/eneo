@@ -19,13 +19,14 @@ Resolution order:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import TypedDict, cast
 
 import litellm
 
+from eneo.model_providers.domain.model_route import model_route_issue
 from eneo.model_providers.infrastructure.provider_type_support import (
-    has_unsupported_bedrock_region,
     is_supported_provider_type,
     pricing_bucket_provider,
 )
@@ -63,6 +64,25 @@ class ModelCostInfo(TypedDict, total=False):
     output_cost_per_image: float | None
 
 
+_IMAGE_SIZE_SEGMENT = re.compile(r"(?:^|/)(?:\d+-x-\d+|max-x-max)/")
+
+
+def is_model_candidate(name: str, provider_type: str | None) -> bool:
+    """Exclude unroutable IDs and billing rows before live type inference too."""
+    if model_route_issue(model_name=name, provider_type=provider_type):
+        return False
+    # LiteLLM's general pricing-only predicate also matches valid named
+    # Bedrock transports. Only exclude explicit price templates and add-ons.
+    return not (
+        "*" in name
+        or "month-commitment" in name
+        or _IMAGE_SIZE_SEGMENT.search(name)
+        or name.lower().endswith("/container")
+        or name.startswith("zoom_ai/add-on/")
+        or (provider_type == "zoom_ai" and name.startswith("add-on/"))
+    )
+
+
 def lookup_model_defaults(name: str, provider_type: str | None) -> ModelCostInfo | None:
     """Use the installed registry for an exact deployment name."""
     costs = cast(Mapping[str, ModelCostInfo], getattr(litellm, "model_cost"))
@@ -83,18 +103,17 @@ def resolve_model_defaults(
 
     Returns the raw ``model_cost`` row, or ``None`` if no unambiguous match.
     """
+    if provider_type:
+        provider_type = get_canonical_provider_type(provider_type)
     candidates: list[str] = [
-        n for n in ([names] if isinstance(names, str) else names) if n
+        n
+        for n in ([names] if isinstance(names, str) else names)
+        if n and is_model_candidate(n, provider_type)
     ]
     if not candidates:
         return None
 
     if provider_type:
-        provider_type = get_canonical_provider_type(provider_type)
-        if provider_type == "bedrock":
-            candidates = [
-                n for n in candidates if not has_unsupported_bedrock_region(n)
-            ]
         prefixes = [
             provider_type,
             *(
@@ -113,9 +132,11 @@ def resolve_model_defaults(
         info = model_cost.get(n)
         if info is None:
             continue
-        if not provider_type:
-            return info
         owner = get_canonical_provider_type(info.get("litellm_provider", ""))
+        if not provider_type:
+            if owner and not is_model_candidate(n.removeprefix(f"{owner}/"), owner):
+                continue
+            return info
         if owner == provider_type:
             return info
         if (
@@ -129,7 +150,7 @@ def resolve_model_defaults(
         all_prefixes = {key.split("/", 1)[0] for key in model_cost if "/" in key}
         for n in candidates:
             matching = [p for p in all_prefixes if f"{p}/{n}" in model_cost]
-            if len(matching) == 1:
+            if len(matching) == 1 and is_model_candidate(n, matching[0]):
                 return model_cost[f"{matching[0]}/{n}"]
     return None
 

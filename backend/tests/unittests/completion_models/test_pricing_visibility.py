@@ -99,11 +99,28 @@ def test_blocked_region_is_reported_even_when_pricing_is_hidden():
     model = _make_model()
     model.provider_type = "bedrock"
     model.name = "ap-southeast-99/example"
-    public = CompletionModelSecurityStatus.from_domain(model, show_pricing=False)
-    assert public.model_dump(mode="json")["route_issue"] == "unsupported_bedrock_region"
-    assert public.input_cost_per_token is None
-    assert not public.is_deprecated
+    model.nickname = None
+    assembler = CompletionModelAssembler()
+
+    def responses():
+        return [
+            CompletionModelSecurityStatus.from_domain(model, show_pricing=False),
+            assembler.from_completion_model_to_model(model, show_pricing=False),
+            assembler.from_completion_models_to_models(
+                [model], show_pricing=False
+            ).items[0],
+        ]
+
+    for public in responses():
+        assert (
+            public.model_dump(mode="json")["route_issue"]
+            == "unsupported_bedrock_region"
+        )
+        assert public.nickname == model.name
+        assert public.input_cost_per_token is None
+        assert public.output_cost_per_token is None
+        assert not public.is_deprecated
 
     model.name = "eu-west-1/example"
-    healthy = CompletionModelPublic.from_domain(model)
-    assert "route_issue" not in healthy.model_dump(mode="json")
+    for healthy in responses():
+        assert "route_issue" not in healthy.model_dump(mode="json")

@@ -1,0 +1,3 @@
+class JSONProviderRegistry:
+    @classmethod
+    def exists(cls, slug: str) -> bool: ...

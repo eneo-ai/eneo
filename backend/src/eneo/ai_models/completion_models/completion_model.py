@@ -466,7 +466,7 @@ class CompletionModelPublic(CompletionModel):
             created_at=completion_model.created_at,
             updated_at=completion_model.updated_at,
             name=completion_model.name,
-            nickname=completion_model.nickname,
+            nickname=completion_model.nickname or completion_model.name,
             family=completion_model.family,
             max_input_tokens=completion_model.max_input_tokens,
             max_output_tokens=completion_model.max_output_tokens,
@@ -588,15 +588,7 @@ class ModelKwargs(BaseModel):
         # provider. response_format is intentionally unmanaged here — it is not
         # a SupportedModelKwargs field.
         updates: dict[str, None] = {}
-        for field_name in (
-            "temperature",
-            "top_p",
-            "reasoning_effort",
-            "verbosity",
-            "presence_penalty",
-            "frequency_penalty",
-            "top_k",
-        ):
+        for field_name in SupportedModelKwargs.model_fields:
             capability = getattr(supported, field_name)
             value = getattr(self, field_name)
             if not capability.accepts(value):

@@ -27,6 +27,7 @@ from eneo.model_providers.domain.connection_check import (
 )
 from eneo.model_providers.domain.model_defaults_lookup import (
     ModelCostInfo,
+    is_model_candidate,
     lookup_model_defaults,
 )
 from eneo.model_providers.domain.model_provider import ModelProvider
@@ -73,7 +74,6 @@ from eneo.model_providers.infrastructure.provider_connection_probe import (
 )
 from eneo.model_providers.infrastructure.provider_type_support import (
     ProviderTypeProblem,
-    has_unsupported_bedrock_region,
     provider_type_problem,
 )
 from eneo.model_providers.infrastructure.tenant_model_credential_resolver import (
@@ -428,10 +428,7 @@ def _enrich_with_litellm_metadata(
     inference, so embedding models with non-obvious names like
     ``intfloat/multilingual-e5-large`` get classified correctly.
     """
-    if is_hidden_model_name(name) or "/container" in name.lower():
-        return None
-
-    if provider_type == "bedrock" and has_unsupported_bedrock_region(name):
+    if is_hidden_model_name(name) or not is_model_candidate(name, provider_type):
         return None
 
     info = lookup_model_defaults(name, provider_type)

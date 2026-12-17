@@ -1212,12 +1212,20 @@ async def test_validation_obeys_destination_policy(
 @pytest.mark.parametrize(
     "kind", ["completion", "embedding", "rerank", "image", "transcription"]
 )
+@pytest.mark.parametrize(
+    ("provider", "name"),
+    [
+        ("bedrock", "ap-southeast-99/qwen.qwen3-coder-next"),
+        ("bedrock", "mantle/ap-southeast-99/qwen.qwen3-coder-next"),
+        ("bedrock_mantle", "ap-southeast-99/deepseek.v3.1"),
+    ],
+)
 async def test_validation_rejects_bad_region_even_for_skipped_probes(
-    loopback: LoopbackProvider, kind: str
+    loopback: LoopbackProvider, kind: str, provider: str, name: str
 ):
     with pytest.raises(BadRequestException, match="Bedrock region"):
-        await _validation_service(loopback, "bedrock").validate_model(
-            uuid4(), "ap-southeast-99/qwen.qwen3-coder-next", kind, user=_user()
+        await _validation_service(loopback, provider).validate_model(
+            uuid4(), name, kind, user=_user()
         )
     assert not loopback.captured
 

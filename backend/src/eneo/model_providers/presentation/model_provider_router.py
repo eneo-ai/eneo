@@ -27,6 +27,7 @@ from eneo.model_providers.domain.connection_check import (
 )
 from eneo.model_providers.domain.model_defaults_lookup import (
     ModelCostInfo,
+    is_model_candidate,
     lookup_model_defaults,
 )
 from eneo.model_providers.domain.model_provider import ModelProvider
@@ -60,7 +61,6 @@ from eneo.model_providers.infrastructure.model_provider_repository import (
 )
 from eneo.model_providers.infrastructure.provider_type_support import (
     bucket_placements,
-    has_unsupported_bedrock_region,
     is_supported_provider_type,
 )
 from eneo.model_providers.presentation.model_provider_models import (
@@ -275,9 +275,6 @@ async def get_provider_capabilities(
     # Supports: YYYY-MM-DD (OpenAI), YYYYMMDD (Anthropic), @YYYYMMDD (Vertex)
     _date_dashed = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
     _date_compact = re.compile(r"(?:@|-)(\d{8})(?:\D|$)|(\d{8})$")
-    # LiteLLM prices image generation per "[<quality>/]<W>-x-<H>/<model>" key
-    # (default_image_cost_calculator); the model id is the last segment.
-    _image_size_segment = re.compile(r"(?:^|/)(?:\d+-x-\d+|max-x-max)/")
 
     def _extract_model_date(name: str) -> str:
         """Extract date from model name, normalized to YYYYMMDD for sorting."""
@@ -316,19 +313,7 @@ async def get_provider_capabilities(
         if dep and dep <= today:
             continue
 
-        if is_hidden_model_name(
-            model_key, hide_latest=False
-        ) or model_key.lower().endswith("/container"):
-            continue
-
-        # LiteLLM's is_bedrock_pricing_only_model also matches valid routes
-        # like bedrock/mantle/..., so only skip explicit pricing templates.
-        if "*" in model_key or "month-commitment" in model_key:
-            continue
-        # Zoom bills transcription options (e.g. diarization) separately.
-        if model_key.startswith("zoom_ai/add-on/"):
-            continue
-        if _image_size_segment.search(model_key):
+        if is_hidden_model_name(model_key, hide_latest=False):
             continue
 
         # Map to canonical provider type (e.g. "vllm" -> "hosted_vllm")
@@ -346,7 +331,7 @@ async def get_provider_capabilities(
         name = model_key.removeprefix(f"{provider}/")
         if name == model_key and raw_provider != provider:
             name = model_key.removeprefix(f"{raw_provider}/")
-        if provider == "bedrock" and has_unsupported_bedrock_region(name):
+        if not is_model_candidate(name, provider):
             continue
         is_qualified = name != model_key
 

@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from typing import Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError
 
 from eneo.model_providers.domain.model_defaults_lookup import lookup_model_defaults
+from eneo.model_providers.infrastructure.litellm_transport import (
+    get_supported_openai_params,
+)
+from eneo.tenants.provider_field_config import get_canonical_provider_type
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +326,13 @@ def coerce_model_kwargs_capabilities(
         return None
 
 
+@lru_cache(maxsize=1024)
+def _registry_parameters(route: str) -> frozenset[str] | None:
+    """Cache only installed model metadata, never tenant choices or credentials."""
+    params = get_supported_openai_params(route)
+    return frozenset(params) if params is not None else None
+
+
 def _apply_registry_constraints(
     capabilities: SupportedModelKwargs,
     *,
@@ -337,16 +349,38 @@ def _apply_registry_constraints(
         provider_type, _, model_name = litellm_model_name.partition("/")
     if not provider_type or not model_name:
         return capabilities
+    provider_type = get_canonical_provider_type(provider_type)
     info = lookup_model_defaults(model_name, provider_type)
     if not info or info.get("mode") not in ("chat", "completion"):
         return capabilities
 
+    # A previous SDK may have advertised controls the installed transport
+    # now silently drops. Intersect, never widen a stored range or enable
+    # a disabled control. Reasoning has its own level and override rules.
+    route = f"{provider_type}/{model_name}"
+    try:
+        current = _registry_parameters(route)
+    except Exception:
+        logger.warning(
+            "Cannot refresh supported parameters for %s", route, exc_info=True
+        )
+        current = None
     changes: dict[str, ModelKwargCapability] = {}
+    if current is not None:
+        for name in SupportedModelKwargs.model_fields:
+            if name == "reasoning_effort" or name in current:
+                continue
+            control: ModelKwargCapability = getattr(capabilities, name)
+            if control.supported and not control.manual:
+                changes[name] = ModelKwargCapability()
     if info.get("supports_sampling_params") is False:
         for name in ("temperature", "top_p", "top_k"):
             changes[name] = ModelKwargCapability()
     effort = capabilities.reasoning_effort
-    if effort.supported and not effort.manual and info.get("reasoning_effort_levels"):
+    declared_levels = info.get("reasoning_effort_levels") or any(
+        flag.endswith("_reasoning_effort") for flag in info
+    )
+    if effort.supported and not effort.manual and declared_levels:
         levels = reasoning_effort_options_from_model_info(info)
         if levels and levels != effort.options:
             changes["reasoning_effort"] = effort.model_copy(update={"options": levels})

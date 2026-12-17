@@ -19,9 +19,9 @@ def model_route_issue(
     """Explain a blocked route without preventing admins from listing or editing it."""
     if not provider_type:
         provider_type, _, model_name = (litellm_model_name or model_name).partition("/")
-    if get_canonical_provider_type(
-        provider_type
-    ) == "bedrock" and has_unsupported_bedrock_region(model_name):
+    if has_unsupported_bedrock_region(
+        get_canonical_provider_type(provider_type), model_name
+    ):
         return "unsupported_bedrock_region"
     return None
 

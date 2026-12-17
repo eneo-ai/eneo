@@ -161,9 +161,18 @@ async def test_only_a_whole_prefix_segment_is_stripped() -> None:
 async def test_litellm_pricing_templates_are_not_offered(
     pricing_key: str, provider: str, litellm_mode: str
 ) -> None:
-    providers = await _catalog(
-        {pricing_key: {"litellm_provider": provider, "mode": litellm_mode}},
-    )
+    name = pricing_key.removeprefix(f"{provider}/")
+    row = {"litellm_provider": provider, "mode": litellm_mode}
+    with patch("litellm.model_cost", {pricing_key: row}):
+        providers = await _catalog()
+        assert (
+            _enrich_with_litellm_metadata(name, provider, mode_hint="transcription")
+            is None
+        )
+        assert await get_model_defaults(name, MagicMock(), provider) == {"found": False}
+        assert await get_model_defaults(pricing_key, MagicMock(), None) == {
+            "found": False
+        }
 
     # Providers with their own field definitions are listed even when empty.
     assert not any(
@@ -475,16 +484,6 @@ async def test_rolling_alias_keeps_provider_and_mode_for_manual_entry() -> None:
         assert providers[name]["models"]["completion"] == []
 
 
-async def test_unroutable_bedrock_price_is_not_a_manual_or_live_default() -> None:
-    name = "ap-southeast-99/qwen.qwen3-coder-next"
-    row = {"litellm_provider": "bedrock", "mode": "chat", "max_input_tokens": 4000}
-    with patch("litellm.model_cost", {f"bedrock/{name}": row}):
-        assert await get_model_defaults(name, MagicMock(), "bedrock") == {
-            "found": False
-        }
-        assert _enrich_with_litellm_metadata(name, "bedrock") is None
-
-
 async def test_live_deployment_cannot_inherit_a_foreign_models_settings() -> None:
     name = "shared-id"
     row = {"litellm_provider": "openai", "mode": "chat", "input_cost_per_token": 0.1}
@@ -516,3 +515,57 @@ async def test_manual_embedding_defaults_share_alias_and_dimension_with_catalog(
         defaults = await get_model_defaults(model["name"], MagicMock(), "hosted_vllm")
     assert defaults["mode"] == "embedding"
     assert defaults["output_vector_size"] == model["output_vector_size"] == 384
+
+
+@pytest.mark.parametrize(
+    ("provider", "name"),
+    [
+        ("bedrock", "ap-southeast-99/qwen.qwen3-coder-next"),
+        ("bedrock_mantle", "ap-southeast-99/deepseek.v3.1"),
+        ("bedrock", "chat_completions/ap-southeast-99/openai.gpt-oss-20b-1:0"),
+        ("bedrock", "mantle/ap-southeast-99/qwen.qwen3-coder-next"),
+    ],
+)
+async def test_unroutable_ids_are_excluded_from_all_model_sources(
+    provider: str, name: str
+):
+    key = f"{provider}/{name}"
+    with patch(
+        "litellm.model_cost", {key: {"litellm_provider": provider, "mode": "chat"}}
+    ):
+        catalog = await _catalog()
+        assert not catalog.get(provider, {}).get("models", {}).get("completion")
+        assert _enrich_with_litellm_metadata(name, provider) is None
+        for candidate, owner in [(key, None), (name, None), (name, provider)]:
+            assert await get_model_defaults(candidate, MagicMock(), owner) == {
+                "found": False
+            }
+
+
+def test_zoom_add_ons_do_not_hide_transcription_or_private_deployments():
+    assert _enrich_with_litellm_metadata(
+        "add-on/private", "openai", mode_hint="transcription"
+    ) == {"name": "add-on/private", "mode": "transcription"}
+    assert (
+        _enrich_with_litellm_metadata("zoom-scribe-en", "zoom_ai")["mode"]
+        == "transcription"
+    )
+
+
+def test_bare_or_case_insensitive_lookups_still_apply_the_registry_owner_rules():
+    rows: dict[str, ModelCostInfo] = {
+        "add-on/diarization": {
+            "litellm_provider": "zoom_ai",
+            "mode": "audio_transcription",
+        },
+        "ap-southeast-99/example": {
+            "litellm_provider": "bedrock_mantle",
+            "mode": "chat",
+        },
+    }
+    for name in rows:
+        assert resolve_model_defaults(rows, name, None) is None
+        assert (
+            resolve_model_defaults(rows, name, rows[name]["litellm_provider"].upper())
+            is None
+        )

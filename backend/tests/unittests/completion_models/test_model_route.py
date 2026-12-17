@@ -81,13 +81,30 @@ def test_model_route_rejects_an_oversized_route():
         resolve_model_route(model_name="m" * (MAX_MODEL_ROUTE_LENGTH + 1))
 
 
-@pytest.mark.parametrize("prefix", ["", "invoke/", "converse/"])
-def test_unroutable_bedrock_region_never_falls_back_to_default(prefix: str):
+@pytest.mark.parametrize("provider", ["bedrock", "bedrock_mantle"])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "invoke/",
+        "converse/",
+        "chat_completions/",
+        "openai/",
+        "mantle/",
+        "nova/",
+        "nova-2/",
+    ],
+)
+def test_unroutable_bedrock_region_never_falls_back_to_default(
+    provider: str, prefix: str
+):
     name = f"{prefix}ap-southeast-99/qwen.qwen3-coder-next"
     with pytest.raises(BadRequestException, match="Bedrock region"):
-        resolve_model_route(provider_type="bedrock", model_name=name)
+        resolve_model_route(provider_type=provider, model_name=name)
     with pytest.raises(BadRequestException, match="Bedrock region"):
-        resolve_model_route(model_name="legacy", litellm_model_name=f"bedrock/{name}")
+        resolve_model_route(
+            model_name="legacy", litellm_model_name=f"{provider}/{name}"
+        )
     assert (
         resolve_model_route(provider_type="azure", model_name=name) == f"azure/{name}"
     )
