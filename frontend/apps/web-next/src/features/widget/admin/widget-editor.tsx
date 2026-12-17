@@ -24,6 +24,7 @@ import { collapseWhitespace } from "./text";
 import { DraftWrapper, useTextDraft } from "./use-text-draft";
 import { useUrlTab } from "./use-url-tab";
 import { useWidgetAutosave } from "./use-widget-autosave";
+import { WidgetFieldGrid } from "./widget-field-grid";
 import { WidgetLiveTest } from "./widget-live-test";
 import { WidgetPersonaFields } from "./widget-persona-fields";
 import { WidgetPreview } from "./widget-preview";
@@ -349,7 +350,7 @@ export function WidgetEditor({
                 title={t("general")}
                 description={t("widget_admin_content_description")}
               >
-                <div className="grid gap-6 sm:grid-cols-2">
+                <WidgetFieldGrid>
                   <DraftWrapper onFocus={name.onFocus} onBlur={name.onBlur}>
                     <TextInput
                       label={t("name")}
@@ -377,7 +378,7 @@ export function WidgetEditor({
                     }
                     width="100%"
                   />
-                </div>
+                </WidgetFieldGrid>
                 <Switch
                   label={t("widget_admin_show_sources")}
                   description={t("widget_admin_show_sources_description")}
