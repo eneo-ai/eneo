@@ -22,6 +22,7 @@ import {
 } from "@/features/ai-models/format-model-stats";
 import { securityClassificationsQueryOptions } from "@/features/admin/security-classifications/security-classifications";
 import { browserApi } from "@/lib/api/browser";
+import { getErrorMessageForReason } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { matchesSearch } from "@/lib/search";
 import { toast } from "@/lib/toast";
@@ -202,6 +203,11 @@ export function ModelCatalogStep({
   const [search, setSearch] = useState("");
   const [manualName, setManualName] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
+  // A manual lookup may finish after a catalog pick, a mode change or a new ID.
+  const currentSelection = useRef({ selected, providerId, mode, manualName });
+  useLayoutEffect(() => {
+    currentSelection.current = { selected, providerId, mode, manualName };
+  }, [selected, providerId, mode, manualName]);
   /** An id typed in that the provider has already. */
   const [manualTaken, setManualTaken] = useState<string | null>(null);
   const [hosting, setHosting] = useState(() => defaultModelHosting(providerType));
@@ -306,13 +312,20 @@ export function ModelCatalogStep({
     }
     if (!model) {
       setManualBusy(true);
-      const defaults = await getModelDefaults(browserApi, name, providerType);
+      const defaults = await getModelDefaults(browserApi, name, providerType, mode);
       setManualBusy(false);
+      const current = currentSelection.current;
+      if (
+        current.mode !== mode ||
+        current.providerId !== providerId ||
+        current.manualName !== manualName
+      )
+        return;
       const source = { ...(defaults ?? NO_CAPABILITIES), name };
       model = source;
       setManualSources((previous) => new Map(previous).set(name, source));
     }
-    const next = new Map(selected).set(name, model);
+    const next = new Map(currentSelection.current.selected).set(name, model);
     setSelected(next);
     setManualName("");
     // Focus stays in the field; the list shows the pick at the top.
@@ -339,19 +352,18 @@ export function ModelCatalogStep({
   async function validateSelectedModels(models: CatalogModel[]) {
     const results = await Promise.all(
       models.map(async (model) => {
-        const result = (await validateProviderModel(browserApi, providerId, {
+        const result = await validateProviderModel(browserApi, providerId, {
           model_name: model.name,
           model_type: mode
-        })) as Record<string, unknown>;
-        if (result.success === true) return null;
+        });
+        if (result.success) return null;
         return {
           model: model.display_name ?? model.name,
           message:
-            typeof result.error === "string"
-              ? result.error
-              : typeof result.message === "string"
-                ? result.message
-                : t("model_validation_failed")
+            getErrorMessageForReason(result.code, t) ??
+            result.error ??
+            result.message ??
+            t("model_validation_failed")
         };
       })
     );

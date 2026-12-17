@@ -26,7 +26,7 @@
   import { getEneo } from "$lib/core/Eneo";
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
-  import { getErrorMessage, toastError } from "$lib/core/errors";
+  import { getErrorMessage, getProviderFailureMessage, toastError } from "$lib/core/errors";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -287,7 +287,7 @@
           { model_name: model.name, model_type: modelType }
         );
         if (!result.success && result.error) {
-          warnings.push(`${model.name}: ${result.error}`);
+          warnings.push(`${model.name}: ${getProviderFailureMessage(result.code) ?? result.error}`);
         }
       } catch (error: unknown) {
         warnings.push(`${model.name}: ${getErrorMessage(error)}`);

@@ -115,6 +115,14 @@
     </Tooltip.Root>
   {/if}
 
+  {#if model.route_issue === "unsupported_bedrock_region"}
+    <span
+      class="bg-warning-dimmer text-warning-stronger rounded-full px-2 py-0.5 text-xs font-medium"
+    >
+      {m.model_region_unsupported()}
+    </span>
+  {/if}
+
   {#if usedBy.length > 0}
     <Tooltip.Root delayDuration={150}>
       <Tooltip.Trigger>

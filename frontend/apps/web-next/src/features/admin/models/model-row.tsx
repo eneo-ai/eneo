@@ -305,6 +305,9 @@ export function ModelRow({
   const badges = (
     <>
       {isDefault && <Badge variant="blue" label={t("admin_models_default_badge")} />}
+      {model.route_issue === "unsupported_bedrock_region" && (
+        <Badge variant="error" label={t("model_region_unsupported")} />
+      )}
       {lifecycle.kind === "deprecated" && (
         <Badge variant="error" label={t("model_label_deprecated")} />
       )}

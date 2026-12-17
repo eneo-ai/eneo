@@ -32,6 +32,7 @@ vi.mock("$lib/paraglide/messages", () => ({
     provider_failure_connection_lost: () => "The connection was lost.",
     provider_failure_rate_limited: () => "A usage limit was reached.",
     provider_failure_model_not_found: () => "The provider does not offer this model.",
+    unsupported_bedrock_region: () => "Choose a supported region.",
     provider_failure_permission_denied: () => "The provider denied access to the model.",
     provider_failure_rejected_request: () => "The provider rejected the request.",
     job_failure_tenant_quota_exceeded: () => "The organization's quota is full.",
@@ -44,7 +45,11 @@ vi.mock("$lib/paraglide/messages", () => ({
   }
 }));
 
-import { getAnswerFailureMessage, getErrorMessage } from "./getErrorMessage";
+import {
+  getAnswerFailureMessage,
+  getErrorMessage,
+  getProviderFailureMessage
+} from "./getErrorMessage";
 
 /** Reason codes for the Skill lifecycle conflicts, and the code that used to
     answer for all of them: a taken name. */
@@ -52,6 +57,17 @@ const SKILL_CONFLICT_CODES = [9048, 9049, 9050, 9051, 9052] as const;
 const NAME_COLLISION = 9017;
 
 describe("getErrorMessage", () => {
+  it("uses the provider translation for model probes and ignores unknown reasons", () => {
+    expect(getProviderFailureMessage("provider_permission_denied")).toBe(
+      "The provider denied access to the model."
+    );
+    expect(getProviderFailureMessage("unsupported_bedrock_region")).toBe(
+      "Choose a supported region."
+    );
+    expect(getProviderFailureMessage("unknown_reason")).toBeUndefined();
+    expect(getProviderFailureMessage("constructor")).toBeUndefined();
+  });
+
   it("distinguishes a published widget from a required password change", () => {
     expect(getErrorMessage(new EneoError("Fallback", "RESPONSE", 409, 9071))).toBe(
       "Archive the widget before moving the assistant."
@@ -229,6 +245,7 @@ describe("getErrorMessage", () => {
       "provider_failure_rate_limited",
       "provider_failure_model_not_found",
       "provider_failure_permission_denied",
+      "unsupported_bedrock_region",
       "provider_failure_rejected_request",
       "chat_answer_failed_internal",
       "chat_answer_failed"

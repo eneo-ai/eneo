@@ -129,7 +129,7 @@ function renderWizard({
           ]);
         return ok(liveModels);
       }
-      if (path.endsWith("/model-defaults/")) return ok({ error: "not found" });
+      if (path.endsWith("/model-defaults/")) return ok({ found: false });
       if (path === "/api/v1/admin/model-providers/") return ok(providerList);
       if (path === "/api/v1/admin/model-providers/capabilities/") return new Promise(() => {});
       return ok([]);
@@ -709,6 +709,37 @@ describe("the add-model wizard's catalog", () => {
         "1 modell vald"
       )
     );
+  });
+
+  it("keeps a catalog pick made during a manual model lookup", async () => {
+    const { dialog } = await toModels();
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.GET.mockImplementationOnce(async () => {
+      await pending;
+      return ok({ found: true, max_input_tokens: 4096, max_output_tokens: 512 });
+    });
+    fireEvent.change(id, { target: { value: "manual-model" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+    finish();
+    await within(dialog).findByRole("checkbox", { name: /manual-model/ });
+    expect(within(dialog).getByRole("button", { name: "Lägg till 2 modeller" })).toBeTruthy();
+  });
+
+  it("translates a denied model probe with the provider error code", async () => {
+    const { dialog } = await toModels();
+    api.POST.mockImplementation(() =>
+      ok({ success: false, code: "provider_permission_denied", error: "Access denied" })
+    );
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("AI-leverantören nekade åtkomst till modellen");
+    expect(alert.textContent).not.toContain("Access denied");
   });
 
   it("asks before creating models the provider did not accept", async () => {

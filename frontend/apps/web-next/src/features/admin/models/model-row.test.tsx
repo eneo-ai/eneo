@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import type { AdminModel } from "./models";
 import { ModelRow } from "./model-row";
@@ -31,4 +32,31 @@ it("locks a historical migrated model even when rendered directly", () => {
   expect(toggle.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(toggle);
   expect(api.POST).not.toHaveBeenCalled();
+});
+
+it("identifies a blocked Bedrock region on the saved model without hiding it", async () => {
+  const model = {
+    id: "bedrock",
+    name: "ap-southeast-99/example",
+    nickname: "Saved model",
+    provider_type: "bedrock",
+    is_org_enabled: true,
+    is_deprecated: false,
+    route_issue: "unsupported_bedrock_region"
+  } satisfies AdminModel;
+  const { container } = renderInApp(
+    <ul>
+      <ModelRow
+        model={model}
+        kind="transcription"
+        layout="list"
+        classifications={[]}
+        securityEnabled={false}
+        onAction={vi.fn()}
+      />
+    </ul>
+  );
+  expect(screen.getByText("Bedrock-regionen stöds inte")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Saved model" })).toBeTruthy();
+  await expectNoAxeViolations(container);
 });

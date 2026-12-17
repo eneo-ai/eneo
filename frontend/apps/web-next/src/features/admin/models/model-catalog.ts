@@ -113,15 +113,16 @@ export function staticCatalogModels(
 export async function getModelDefaults(
   api: EneoClient,
   modelName: string,
-  providerType?: string
+  providerType: string,
+  mode: ModelKind
 ): Promise<CatalogModel | null> {
   try {
-    const result = (await unwrap(
+    const result = await unwrap(
       api.GET("/api/v1/admin/model-providers/model-defaults/", {
-        params: { query: { model_name: modelName, provider_type: providerType ?? null } }
+        params: { query: { model_name: modelName, provider_type: providerType } }
       })
-    )) as Record<string, unknown>;
-    if (!result || typeof result !== "object" || result.error) return null;
+    );
+    if (!result.found || (result.mode && result.mode !== mode)) return null;
     return mapCatalogModel({ name: modelName, ...result });
   } catch {
     return null;

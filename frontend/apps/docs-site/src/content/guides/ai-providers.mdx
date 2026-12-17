@@ -65,6 +65,12 @@ function tools, including Eneo's MCP tools. Tool calls with reasoning enabled
 require the Responses API; selecting `none` is not a replacement for configuring
 that API when reasoning is needed. See [Azure's reasoning model documentation](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning).
 
+### Model settings after an upgrade
+
+Eneo keeps your model settings when you change a description, label or price. Changing the model ID or switching reasoning on or off updates the available settings. Manually chosen reasoning levels stay in effect while reasoning is enabled.
+
+An upgrade can change which settings a provider accepts. Eneo hides sampling controls when the registry explicitly rules them out and uses the registry’s current list of reasoning levels for automatically configured models. Your saved settings stay in place. Check your assistants after an upgrade if they depend on a particular level or sampling value.
+
 ### Reasoning levels for models Eneo cannot look up
 
 Eneo reads a model's reasoning levels from LiteLLM's model registry. A model the
@@ -133,11 +139,15 @@ Navigate to **Admin** → **Models** and click **Add Model**. The wizard guides 
 
 3. **Select models** — The wizard queries the provider's API (or LiteLLM's registry) to list available models with metadata (context window, vision support, etc.). Select the models you want to enable.
 
-   The bundled catalog skips separate price entries for Zoom transcription options and image sizes. For Amazon Bedrock, it only suggests region-prefixed model names when LiteLLM recognises the region. Check the region on existing or manually entered models. An unrecognised prefix can send the request to the default AWS region.
+   Prices and limits are specific to the provider. When you select another model, check its price. A blank price means Eneo has no price for the model. Zero means the price is known to be zero. The catalog skips separate price entries for Zoom transcription options and image sizes. If the provider only lists a rolling alias, you can still select the provider and enter the model ID yourself.
+
+   For Amazon Bedrock, use a region prefix that the installed LiteLLM version recognises. Eneo blocks an unsupported explicit region before sending a request. Previously saved models with this problem are marked **Unsupported Bedrock region** under **Administration › Models**. Check the region in the model ID. Use a supported region only if it meets your organisation’s requirements.
 
 ### Step 2: Test Connectivity
 
-After adding a provider, use the **Test** button to verify that credentials are valid and the endpoint is reachable. The system makes a minimal API call to confirm connectivity.
+Check the provider connection to verify that the endpoint is reachable and the credentials work. This check lists models where supported.
+
+When you test or add a completion, embedding or rerank model, Eneo also makes a small request using the model’s credentials and outbound headers. Dynamic header values come from the administrator running the test. A different user’s request can therefore have a different result. Image and transcription models are checked for a valid route without generating an image or uploading audio.
 
 A stored API key is only ever sent to the endpoint it was entered for. When you change a provider's endpoint (scheme, host, port or base path), the edit dialog asks for the API key again and the backend rejects the change unless a new key is supplied. Renaming a provider, toggling it, or re-entering the same endpoint in a different spelling does not require the key. Providers configured without a key can change endpoint freely.
 
@@ -224,7 +234,8 @@ Outbound headers are available for the self-hosted OpenAI-compatible provider ty
 | Transcription | Yes |
 | Image generation, including edits of an existing image | Yes |
 | Reranking of search results | Yes |
-| Connectivity tests, model validation and model listing in the admin UI | No; these are not user traffic |
+| Model validation when testing or adding a completion, embedding or rerank model | Yes, using the administrator’s attributes |
+| Provider connectivity checks and model listing in the admin UI | No |
 
 A provider with no headers configured sends exactly what it sent before.
 

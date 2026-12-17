@@ -7,6 +7,7 @@ vi.mock("$lib/paraglide/messages", () => ({
 import type { CompletionModel, ImageModel, RerankModel } from "@eneo/eneo-js";
 import {
   applyCatalogModelToDraft,
+  changeDraftName,
   createEmptyDraft,
   draftToWizardModel,
   findDraftCostOverflow,
@@ -337,5 +338,45 @@ describe("reasoning levels", () => {
       draftToWizardModel({ ...draft, reasoning: false, ownReasoningLevels: true })
         .reasoningEffortOptions
     ).toBeUndefined();
+  });
+});
+
+describe("prices follow the selected deployment", () => {
+  it.each(["completion", "embedding", "transcription", "image"] as const)(
+    "drops the old %s price when the next model has no price",
+    (kind) => {
+      const priced = applyCatalogModelToDraft(
+        createEmptyDraft(kind, "openai"),
+        {
+          name: "priced",
+          input_cost_per_token: 0.0000025,
+          output_cost_per_token: 0.00001,
+          cost_per_minute: 0.003,
+          cost_per_image: 0.04
+        },
+        kind
+      );
+      const unpriced = applyCatalogModelToDraft(priced, { name: "unpriced" }, kind);
+      for (const draft of [unpriced, changeDraftName(priced, "typed-id")]) {
+        expect(draftToWizardModel(draft)).toMatchObject({
+          inputCostPerToken: null,
+          outputCostPerToken: null,
+          costPerMinute: null,
+          costPerImage: null
+        });
+      }
+    }
+  );
+
+  it("keeps zero prices and does not erase manual prices on a whitespace edit", () => {
+    const draft = applyCatalogModelToDraft(
+      createEmptyDraft("completion", "openai"),
+      { name: "free-input", input_cost_per_token: 0, output_cost_per_token: 0.000001 },
+      "completion"
+    );
+    expect(draftToWizardModel(changeDraftName(draft, " free-input "))).toMatchObject({
+      inputCostPerToken: 0,
+      outputCostPerToken: 0.000001
+    });
   });
 });

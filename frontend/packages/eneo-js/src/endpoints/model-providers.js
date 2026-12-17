@@ -173,7 +173,6 @@ export function initModelProviders(client) {
      * Validate that a model works with a provider by making a minimal API call.
      * @param {{id: string}} provider
      * @param {{model_name: string, model_type?: string}} body
-     * @returns {Promise<any>}
      * @throws {EneoError}
      * */
     validateModel: async ({ id }, { model_name, model_type = "completion" }) => {
@@ -200,7 +199,6 @@ export function initModelProviders(client) {
      * Azure-served gpt-4o would otherwise resolve to openai/gpt-4o prices.
      * @param {string} modelName The model identifier to look up
      * @param {string} [providerType] Canonical provider type (e.g. "openai", "azure")
-     * @returns {Promise<any>}
      * @throws {EneoError}
      * */
     getModelDefaults: async (modelName, providerType) => {

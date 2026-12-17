@@ -140,6 +140,7 @@ const ANSWER_FAILURE_MESSAGES: Record<string, () => string> = {
   provider_rate_limited: () => m.provider_failure_rate_limited(),
   provider_model_not_found: () => m.provider_failure_model_not_found(),
   provider_permission_denied: () => m.provider_failure_permission_denied(),
+  unsupported_bedrock_region: () => m.unsupported_bedrock_region(),
   provider_rejected_request: () => m.provider_failure_rejected_request(),
   provider_error: () => m.eneo_error_9010(),
   stream_error: () => m.chat_answer_failed_internal(),
@@ -161,7 +162,14 @@ export function getAnswerFailureMessage(error: unknown): string | undefined {
   // user needs the same instruction whichever limit it was.
   if (reason.startsWith("execution_limit_")) return m.chat_answer_failed_execution_limit();
   if (reason === "assistant_access_changed") return m.chat_answer_failed_access_changed();
-  return ANSWER_FAILURE_MESSAGES[reason]?.();
+  return getProviderFailureMessage(reason);
+}
+
+/** Model probes return the same public failure codes without an HTTP error. */
+export function getProviderFailureMessage(reason: unknown): string | undefined {
+  return typeof reason === "string" && Object.hasOwn(ANSWER_FAILURE_MESSAGES, reason)
+    ? ANSWER_FAILURE_MESSAGES[reason]?.()
+    : undefined;
 }
 
 /**

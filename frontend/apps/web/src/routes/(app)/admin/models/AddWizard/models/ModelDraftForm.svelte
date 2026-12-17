@@ -35,11 +35,11 @@
     imageSizeLabel
   } from "$lib/features/ai-models/imageModelOptions";
   import {
-    lookedUpReasoningLevels,
+    applyCatalogModelToDraft,
+    changeDraftName,
     MAX_COST_INPUT,
     type ModelDraftState,
     type ModelType,
-    perMillionFromTokenCost,
     RERANK_CANDIDATE_FACTOR,
     RERANK_MAX_CANDIDATES
   } from "./draft";
@@ -91,64 +91,38 @@
   });
 
   async function lookupDefaults() {
-    if (!draft.name.trim()) return;
+    const name = draft.name.trim();
+    if (!name || isLookingUpDefaults) return;
+    const target = draft;
+    const provider = providerType;
+    const kind = modelType;
+    const stillCurrent = () =>
+      draft === target &&
+      draft.name.trim() === name &&
+      providerType === provider &&
+      modelType === kind;
+
     isLookingUpDefaults = true;
     try {
-      // The hand-maintained client typings don't include the cost fields yet,
-      // so we read them through an explicit cast.
-      const result = (await eneo.modelProviders.getModelDefaults(
-        draft.name.trim(),
-        providerType
-      )) as unknown as {
-        found: boolean;
-        max_input_tokens?: number | null;
-        max_output_tokens?: number | null;
-        supports_vision?: boolean;
-        supports_reasoning?: boolean;
-        reasoning_effort_options?: string[];
-        supports_function_calling?: boolean;
-        input_cost_per_token?: number | null;
-        output_cost_per_token?: number | null;
-        cost_per_minute?: number | null;
-        cost_per_image?: number | null;
-      };
-      if (!result.found) {
-        toast.info(m.reset_to_defaults_not_found({ model: draft.name.trim() }));
+      const result = await eneo.modelProviders.getModelDefaults(name, provider);
+      if (!stillCurrent()) return;
+      if (!result.found || (result.mode && result.mode !== kind)) {
+        toast.info(m.reset_to_defaults_not_found({ model: name }));
         return;
       }
-      if (modelType === "completion") {
-        if (result.max_input_tokens != null)
-          draft.maxInputTokensStr = String(result.max_input_tokens);
-        if (result.max_output_tokens != null)
-          draft.maxOutputTokensStr = String(result.max_output_tokens);
-        draft.vision = result.supports_vision ?? false;
-        draft.reasoning = result.supports_reasoning ?? false;
-        Object.assign(draft, lookedUpReasoningLevels(result.reasoning_effort_options));
-        draft.supportsToolCalling = result.supports_function_calling ?? false;
-      } else if (modelType === "embedding") {
-        if (result.max_input_tokens != null) draft.maxInputStr = String(result.max_input_tokens);
-      }
-      if (modelType === "transcription") {
-        if (result.cost_per_minute != null) {
-          draft.costPerMinuteStr = String(result.cost_per_minute);
-        }
-      } else if (modelType === "image") {
-        if (result.cost_per_image != null) {
-          draft.costPerImageStr = String(result.cost_per_image);
-        }
-      } else {
-        // Backend returns USD/token (LiteLLM's native unit); we display
-        // and store the form value as USD per 1M tokens for readability.
-        if (result.input_cost_per_token != null) {
-          draft.inputCostPerTokenStr = perMillionFromTokenCost(result.input_cost_per_token);
-        }
-        if (result.output_cost_per_token != null) {
-          draft.outputCostPerTokenStr = perMillionFromTokenCost(result.output_cost_per_token);
-        }
-      }
+
+      // Manual lookup keeps the administrator's label and any limits the
+      // registry cannot supply. Catalog selection starts a different model.
+      const next = applyCatalogModelToDraft(draft, { ...result, name }, kind);
+      next.displayName = draft.displayName;
+      if (!next.maxInputTokensStr) next.maxInputTokensStr = draft.maxInputTokensStr;
+      if (!next.maxOutputTokensStr) next.maxOutputTokensStr = draft.maxOutputTokensStr;
+      if (!next.maxInputStr) next.maxInputStr = draft.maxInputStr;
+      if (!next.dimensionsStr) next.dimensionsStr = draft.dimensionsStr;
+      draft = next;
       toast.success(m.reset_to_defaults_success());
     } catch {
-      toast.info(m.reset_to_defaults_not_found({ model: draft.name.trim() }));
+      if (stillCurrent()) toast.info(m.reset_to_defaults_not_found({ model: name }));
     } finally {
       isLookingUpDefaults = false;
     }
@@ -167,7 +141,7 @@
     </Field.Label>
     <Input
       id="model-name"
-      bind:value={draft.name}
+      bind:value={() => draft.name, (name) => (draft = changeDraftName(draft, name))}
       readonly={nameReadOnly}
       placeholder={modelType === "completion"
         ? m.model_identifier_placeholder_completion()

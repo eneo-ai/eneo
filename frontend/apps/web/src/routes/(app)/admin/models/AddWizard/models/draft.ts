@@ -320,14 +320,14 @@ export interface ModelInfo {
   name: string;
   display_name?: string;
   mode?: string;
-  max_input_tokens?: number;
-  max_output_tokens?: number;
+  max_input_tokens?: number | null;
+  max_output_tokens?: number | null;
   supports_vision?: boolean;
   supports_function_calling?: boolean;
   supports_reasoning?: boolean;
   /** The levels the registry lists for the model; empty or absent when it lists none. */
   reasoning_effort_options?: string[];
-  output_vector_size?: number;
+  output_vector_size?: number | null;
   input_cost_per_token?: number | null;
   output_cost_per_token?: number | null;
   cost_per_minute?: number | null;
@@ -405,16 +405,26 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
   return base;
 }
 
+/** A deployment's prices must never follow its name into another deployment. */
+export function changeDraftName(draft: ModelDraftState, name: string): ModelDraftState {
+  if (name.trim() === draft.name.trim()) return { ...draft, name };
+  return {
+    ...draft,
+    name,
+    inputCostPerTokenStr: "",
+    outputCostPerTokenStr: "",
+    costPerMinuteStr: "",
+    costPerImageStr: ""
+  };
+}
+
 export function applyCatalogModelToDraft(
   draft: ModelDraftState,
   info: ModelInfo,
   modelType: ModelType
 ): ModelDraftState {
-  const next: ModelDraftState = {
-    ...draft,
-    name: info.name,
-    displayName: info.display_name ?? info.name
-  };
+  const next = changeDraftName(draft, info.name);
+  next.displayName = info.display_name ?? info.name;
   if (modelType === "completion") {
     next.maxInputTokensStr = info.max_input_tokens != null ? String(info.max_input_tokens) : "";
     next.maxOutputTokensStr = info.max_output_tokens != null ? String(info.max_output_tokens) : "";

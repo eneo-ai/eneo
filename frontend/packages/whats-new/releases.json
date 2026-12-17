@@ -215,6 +215,20 @@
           }
         },
         {
+          "id": "model-settings-and-prices",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Keep model settings when editing a description",
+            "sv": "Behåll modellens inställningar när du ändrar texten"
+          },
+          "body": {
+            "en": "In Administration › Models, you can edit a description without resetting the model’s settings. When you switch models in the wizard, the previous price is cleared. Model tests now use the provider’s configured headers and your user attributes.",
+            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att modellens inställningar återställs. När du byter modell i guiden rensas det tidigare priset. Modelltestet använder nu leverantörens konfigurerade HTTP-headers och dina användarattribut."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",
@@ -372,8 +386,8 @@
             "sv": "Få träffsäkrare förslag när du väljer modell"
           },
           "body": {
-            "en": "When you add a model under Administration › Models, the catalog skips Amazon Bedrock regions that Eneo cannot route to. Zoom transcription options and image size prices no longer appear as separate models.",
-            "sv": "När du lägger till en modell under Administration › Modeller döljer katalogen de Amazon Bedrock-regioner som Eneo inte kan skicka anrop till. Tillval för Zooms transkribering och priser för olika bildstorlekar visas inte längre som egna modeller."
+            "en": "Administration › Models flags saved models with an unsupported Amazon Bedrock region. Eneo blocks requests to those models and omits them from the catalog. Zoom transcription options and image size prices no longer appear as separate models.",
+            "sv": "Under Administration › Modeller ser du vilka sparade modeller som har en Amazon Bedrock-region utan stöd. Eneo stoppar anrop till dessa modeller och döljer dem i katalogen. Tillval för Zooms transkribering och priser för olika bildstorlekar visas inte längre som egna modeller."
           }
         },
         {
