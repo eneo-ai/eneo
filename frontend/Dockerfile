@@ -2,7 +2,7 @@
 # vite itself runs under Node, as it does in CI and on developer machines.
 # Without a Node binary, Bun runs vite on its own JavaScript runtime, which
 # has crashed (1.3.0) or starved the CI runner (1.3.14) on this build.
-FROM node:22.23.5-bookworm-slim AS builder
+FROM node:22.24.0-bookworm-slim AS builder
 COPY --from=oven/bun:1.4.4-slim /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /app
@@ -40,7 +40,7 @@ RUN bun run --filter @eneo/ui build && bun run --filter @eneo/web build
 # Stage 2: Production runtime using Node.js
 # Required ENV vars, see README.md
 # ORIGIN, JWT_SECRET, PUBLIC_API_URL
-FROM node:22.23.5-bookworm-slim AS runner
+FROM node:22.24.0-bookworm-slim AS runner
 # The runtime only executes node. Debian's security fixes reach Debian before this base image,
 # and the release image vulnerability gate fails on every fix the image lacks: take them with an
 # upgrade first. Then drop the package managers, npm's and Debian's, with what only they need.

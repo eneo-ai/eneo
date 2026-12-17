@@ -18,6 +18,8 @@ const SV: Record<string, string> = {
   "@astryx.dateInput.outOfRangeDate":
     "{bounds, select, both {Ange ett datum från {min} till {max}} min {Ange ett datum från och med {min}} max {Ange ett datum till och med {max}} other {Ange ett tillgängligt datum}}",
   "@astryx.dropdownMenu.backTo": "Tillbaka till {parent}",
+  "@astryx.field.errorFallback": "Ogiltigt värde",
+  "@astryx.field.labelTooltip": "Mer om {label}",
   "@astryx.fileInput.fileSize.bytes": "{size, number, ::group-off} B",
   "@astryx.fileInput.fileSize.kilobytes": "{size, number, :: .0 group-off} kB",
   "@astryx.fileInput.fileSize.megabytes": "{size, number, :: .0 group-off} MB",
