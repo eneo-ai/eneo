@@ -24,7 +24,6 @@ from eneo.ai_models.completion_models.completion_model import (
 from eneo.assistants.specialist_evidence import (
     ANSWER_PAGE,
     MAX_CHECKS_PER_REPLY,
-    NOTES_MARKER,
     CitedPassage,
     EvidencePage,
     EvidenceRequest,
@@ -32,7 +31,6 @@ from eneo.assistants.specialist_evidence import (
     handoff,
     publish_sources,
     read_evidence,
-    split_report,
 )
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
@@ -272,11 +270,9 @@ class AssistantDelegation:
 
     @staticmethod
     def _event(consultation: AssistantConsultation) -> Completion:
-        visible = copy.deepcopy(consultation)
-        visible.answer = visible.answer.partition(NOTES_MARKER)[0]
         return Completion(
             response_type=ResponseType.CONSULTATION,
-            consultations=[visible],
+            consultations=[copy.deepcopy(consultation)],
         )
 
     @staticmethod
@@ -569,17 +565,13 @@ class AssistantDelegation:
                 await self.authorize(request.assistant_id)
                 await self.authorize(self.parent_assistant_id)
                 if call_id not in self._results:
-                    consultation.answer, notes = split_report(consultation.answer)
                     published, passages = publish_sources(
                         consultation,
                         previous_prefixes,
                         self.budget.reference_prefixes,
-                        notes,
                     )
                     checks = await self._comparison(consultation, passages)
-                    self._results[call_id] = handoff(
-                        consultation, published, passages, checks
-                    )
+                    self._results[call_id] = handoff(consultation, published, checks)
                     self._result_references[call_id] = published
             except _ACCESS_DENIED:
                 consultation = self._withhold(consultation, call_id)

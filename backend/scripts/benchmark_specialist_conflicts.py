@@ -99,7 +99,6 @@ class ObservedDelegation(AssistantDelegation):
 
     reads: list[tuple[str, str]]
     checks: dict[str, list[dict[str, str]]]
-    notes: dict[str, list[dict[str, str]]]
 
     def result_for(self, call_id: str, **options: int) -> str:
         result = super().result_for(call_id, **options)
@@ -107,7 +106,6 @@ class ObservedDelegation(AssistantDelegation):
         if "answer" in item:
             # Admission can shorten a page. Keep the final version for this report.
             self.checks[item["consultation_id"]] = item.get("verification", [])
-            self.notes[item["consultation_id"]] = item.get("source_notes", [])
         if "source_id" in item and "content" in item:
             self.reads.append((item["source_id"], item["content"]))
         return result
@@ -167,7 +165,6 @@ async def trial(
         authorize=authorize,
     )
     runtime.reads = []
-    runtime.notes = {}
     runtime.checks = {}
     context = Context(
         input=(
@@ -254,7 +251,6 @@ async def trial(
                 for key, text in excerpts
             )
         ],
-        "source_notes": [note for group in runtime.notes.values() for note in group],
         "read_passages": [
             r.specialist.name
             for r in pair

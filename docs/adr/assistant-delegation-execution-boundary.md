@@ -139,9 +139,12 @@ can recursively delegate. Tool approval uses the parent's session and existing
 approval manager; cancellation closes child generators before proxy cleanup and
 partial history saving. Already completed remote side effects are not undone.
 
-Specialists can append structured source notes to their readable reply. Only
-verbatim fields attached to a valid citation enter the handoff. The notes stay
-out of history and chat events. When a second specialist contributes, the
+Specialists give one readable reply with inline references and relevant
+qualifications. The same text is used for the chat and the handoff. Source IDs
+are validated and made unique before matching a claim to the original. A
+short source can be returned directly. For a longer source, the lookup needs
+a distinctive term from the claim that occurs only once. If no term qualifies,
+the orchestrator can search the retrieved text explicitly. When a second specialist contributes, the
 runtime checks up to three cited originals per reply under the shared tool
 budget. It includes short passages in the handoff and reports missing checks.
 This bounds the evidence available for comparison even when the orchestrator

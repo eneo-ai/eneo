@@ -177,60 +177,41 @@ async def test_followups_only_check_each_report_once_after_a_second_specialist_r
     assert scene.runtime.budget.tool_calls == 8
 
 
-async def test_cited_notes_are_grounded_rekeyed_and_separate_from_the_reply():
+async def test_rekeyed_citation_finds_the_decision_when_the_amount_is_repeated():
     scene = Scenario()
     await scene.consult()
-    decision = "QZ-47 replaces QZ-15. All regions from 1 May except islands."
-    scene.refs = [reference("a1234567", "old copy " * 300 + decision)]
-    visible = 'Approved subject to exceptions. <inref id="a1234567"/>'
-    note = {
-        "source_id": "a1234567",
-        "decision_id": "QZ-47",
-        "scope": "All regions",
-        "validity": "from 1 May",
-        "supersedes": "QZ-15",
-        "caveats": "except islands",
-    }
-    scene.reply = (
-        visible
-        + "\n<source_notes>"
-        + json.dumps(
-            [
-                {**note, "quote": "Unsupported quote"},
-                {"source_id": "deadbeef", "scope": "Unsupported scope"},
-            ]
-        )
-    )
+    decision = "QZ-47 grants 517230 units from 1 May except for the islands."
+    previous = "Draft. 517230 units were proposed."
+    scene.refs = [reference("a1234567", previous + " unrelated " * 300 + decision)]
+    scene.reply = '517 230 units under QZ-47. <inref id="a1234567"/>'
     result = json.loads(await scene.consult(scene.other))
     new_key = result["sources"][0]["source_id"]
     assert new_key != "a1234567"
-    assert result["source_notes"] == [{**note, "source_id": new_key}]
-    assert decision in result["verification"][1]["content"]
-    assert result["verification"][1]["source_id"] == new_key
-    answer = visible.replace("a1234567", new_key)
+    excerpt = result["verification"][1]
+    assert excerpt["source_id"] == new_key
+    assert decision in excerpt["content"]
+    assert previous not in excerpt["content"]
+    answer = scene.reply.replace("a1234567", new_key)
     assert scene.runtime.consultations[-1].answer == result["answer"] == answer
     assert json.loads(await scene.read(source_id="answer"))["content"] == answer
 
 
-async def test_malformed_notes_never_leak_to_steps_or_overwrite_a_plain_reply():
+async def test_automatic_excerpt_does_not_prevent_reading_a_distant_correction():
     scene = Scenario()
-    visible = scene.reply
-    scene.reply += '\n<source_notes>[{"source_id":"a1234567","scope":"truncated'
-    events = [
-        chunk
-        async for chunk in scene.runtime.call(
-            call_id="same",
-            arguments=json.dumps(
-                {"assistant_id": str(scene.child), "question": "Review?"}
-            ),
-        )
-    ]
-    for chunk in events:
-        for report in chunk.consultations or []:
-            assert "<source_notes>" not in report.answer
-    result = json.loads(scene.runtime.result_for("same"))
-    assert "source_notes" not in result
-    assert result["answer"] == visible
+    await scene.consult()
+    decision = "Signed decision. Grant of 329141 units."
+    correction = "Correction. This decision was withdrawn from 10 June."
+    scene.refs = [reference("b1234567", decision + " unrelated " * 300 + correction)]
+    scene.reply = 'Grant of 329141 units. <inref id="b1234567"/>'
+    result = json.loads(await scene.consult(scene.other))
+    excerpt = result["verification"][1]
+    assert decision in excerpt["content"]
+    assert correction not in excerpt["content"]
+    update = json.loads(await scene.read(source_id="b1234567", query="Correction"))
+    assert correction in update["content"]
+    assert update["source_id"] == excerpt["source_id"]
+    assert update["consultation_id"] == excerpt["consultation_id"]
+    assert scene.runtime.budget.consultations == 2
 
 
 async def test_rechecking_a_revoked_first_specialist_withholds_its_excerpt():

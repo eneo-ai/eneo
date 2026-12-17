@@ -34,6 +34,7 @@ from eneo.assistants.delegation import (
     ConsultationRequest,
     current_assistant_delegation,
 )
+from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
     ExecutionLimitReached,
@@ -1615,7 +1616,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         system = str(messages[0]["content"])
         offered = {item["function"]["name"] for item in kwargs.get("tools", [])}
         if "Use the IT evidence." not in system:
-            assert "<source_notes>" not in system
+            assert SPECIALIST_INSTRUCTION not in system
             if messages[-1]["role"] != "tool":
                 return response(
                     tool=CONSULT_ASSISTANT_TOOL,
@@ -1627,11 +1628,12 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
                     ),
                     stream=True,
                 )
-            handoff = str(messages[-1]["content"])
-            assert evidence in handoff
-            assert json.loads(handoff)["source_notes"][0]["quote"] == evidence
+            handoff = json.loads(str(messages[-1]["content"]))
+            assert evidence in handoff["answer"]
+            assert "source_notes" not in handoff
             return response("SSO and an exit plan are required.", stream=True)
-        assert "<source_notes>" in system
+        assert SPECIALIST_INSTRUCTION in system
+        assert "<source_notes>" not in system
         assert CONSULT_ASSISTANT_TOOL not in offered
         assert READ_SPECIALIST_SOURCE_TOOL not in offered
         if "Apply the configured IT checklist." not in system:
@@ -1655,10 +1657,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         else:
             assert evidence in str(messages)
             citation = str(source_id)[:8]
-        notes = json.dumps([{"source_id": citation, "quote": evidence}])
-        return response(
-            f'{evidence} <inref id="{citation}"/>\n<source_notes>{notes}', stream=True
-        )
+        return response(f'{evidence} <inref id="{citation}"/>', stream=True)
 
     monkeypatch.setattr(
         "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
