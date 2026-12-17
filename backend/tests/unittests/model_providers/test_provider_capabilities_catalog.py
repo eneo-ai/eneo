@@ -153,6 +153,8 @@ async def test_only_a_whole_prefix_segment_is_stripped() -> None:
             "bedrock",
             "image_generation",
         ),
+        ("openai/container", "openai", "chat"),
+        ("azure/container", "azure", "chat"),
         ("zoom_ai/add-on/diarization", "zoom_ai", "audio_transcription"),
         ("zoom_ai/add-on/language_detection", "zoom_ai", "audio_transcription"),
         ("zoom_ai/add-on/text_polishing", "zoom_ai", "audio_transcription"),
@@ -542,7 +544,11 @@ async def test_unroutable_ids_are_excluded_from_all_model_sources(
             }
 
 
-def test_zoom_add_ons_do_not_hide_transcription_or_private_deployments():
+def test_provider_specific_fees_do_not_hide_models_at_other_providers():
+    assert _enrich_with_litellm_metadata("container", "hosted_vllm") == {
+        "name": "container",
+        "mode": "completion",
+    }
     assert _enrich_with_litellm_metadata(
         "add-on/private", "openai", mode_hint="transcription"
     ) == {"name": "add-on/private", "mode": "transcription"}
@@ -569,3 +575,19 @@ def test_bare_or_case_insensitive_lookups_still_apply_the_registry_owner_rules()
             resolve_model_defaults(rows, name, rows[name]["litellm_provider"].upper())
             is None
         )
+
+
+async def test_installed_session_prices_are_never_completion_suggestions() -> None:
+    providers = await _catalog()
+    prices = [
+        (key, row["litellm_provider"])
+        for key, row in litellm.model_cost.items()
+        if "code_interpreter_cost_per_session" in row
+        and "input_cost_per_token" not in row
+    ]
+    assert prices
+    for key, provider in prices:
+        name = key.removeprefix(f"{provider}/")
+        assert name not in _names(providers, provider, "completion")
+        assert _enrich_with_litellm_metadata(name, provider) is None
+        assert await get_model_defaults(name, MagicMock(), provider) == {"found": False}

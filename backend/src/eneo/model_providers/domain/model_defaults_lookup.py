@@ -71,15 +71,23 @@ def is_model_candidate(name: str, provider_type: str | None) -> bool:
     """Exclude unroutable IDs and billing rows before live type inference too."""
     if model_route_issue(model_name=name, provider_type=provider_type):
         return False
+    # The catalog has already removed the provider prefix, whereas manual
+    # lookup also accepts full keys. Match provider-specific fees by full key
+    # so a private deployment named "container" remains selectable.
+    key = name
+    if provider_type:
+        prefix = f"{get_canonical_provider_type(provider_type)}/"
+        if not name.startswith(prefix):
+            key = prefix + name
+
     # LiteLLM's general pricing-only predicate also matches valid named
     # Bedrock transports. Only exclude explicit price templates and add-ons.
     return not (
-        "*" in name
-        or "month-commitment" in name
-        or _IMAGE_SIZE_SEGMENT.search(name)
-        or name.lower().endswith("/container")
-        or name.startswith("zoom_ai/add-on/")
-        or (provider_type == "zoom_ai" and name.startswith("add-on/"))
+        "*" in key
+        or "month-commitment" in key
+        or _IMAGE_SIZE_SEGMENT.search(key)
+        or key in ("openai/container", "azure/container")
+        or key.startswith("zoom_ai/add-on/")
     )
 
 
