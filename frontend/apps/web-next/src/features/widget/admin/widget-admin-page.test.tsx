@@ -360,13 +360,13 @@ describe("WidgetAdminPage", () => {
       )
     );
     fireEvent.click(confirm);
-    expect(await screen.findByText(/Kan bäddas in på https:\/\/new.example.org/)).toBeTruthy();
-    expect(
-      within(screen.getByRole("dialog")).getByText(/Kan bäddas in på https:\/\/www.kommun.se/)
-    ).toBeTruthy();
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText("https://new.example.org")).toBeTruthy();
+    fireEvent.click(dialog.getByText("Visa tidigare uppgifter"));
+    expect(dialog.getByText("https://www.kommun.se")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Godkänn och aktivera" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Hämta aktuella uppgifter" }));
-    await waitFor(() => expect(screen.queryByText(/Uppgifter du granskade/)).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.POST.mock.calls.filter(([path]) => path.endsWith("/activate/"))).toHaveLength(1);
   });
 
@@ -420,8 +420,8 @@ describe("WidgetAdminPage", () => {
   });
 
   it.each([
-    ["allowed", "Tillåten"],
-    ["blocked", "Blockerad av organisationen"],
+    ["allowed", "Tillåtna"],
+    ["blocked", "Blockerade av organisationen"],
     ["pending", "Väntar på godkännande"]
   ] as const)("shows each visitor resource and its %s decision", async (state, label) => {
     showPage([
@@ -447,11 +447,14 @@ describe("WidgetAdminPage", () => {
     const access = within(
       await screen.findByRole("region", { name: "Besökare får tillgång till" })
     );
-    expect(access.getAllByRole("listitem").map((i) => i.textContent)).toEqual([
-      "Samling · Taxor · Tillåten",
-      `Verktyg · Kommunens ärenden · Sök ärende · ${label}`,
-      "Webbsökning · Sök · Ingen tillgänglig leverantör"
-    ]);
+    expect(access.getByRole("heading", { name: "Resurser för Kontakt" })).toBeTruthy();
+    const decision = (name: string) => within(access.getByRole("list", { name }));
+    expect(decision("Tillåtna").getByText("Taxor")).toBeTruthy();
+    expect(decision(label).getByText("Sök ärende")).toBeTruthy();
+    expect(decision(label).getByText(/Verktyg · Kommunens ärenden/)).toBeTruthy();
+    expect(decision("Ingen tillgänglig leverantör").getByText("Sök")).toBeTruthy();
+    const resources = access.getAllByRole("list").filter((list) => list.hasAttribute("aria-label"));
+    expect(resources.flatMap((list) => within(list).getAllByRole("listitem"))).toHaveLength(3);
     expect(access.queryByText(/verktygsaktivitet är av/) !== null).toBe(state === "allowed");
   });
 
@@ -466,6 +469,11 @@ describe("WidgetAdminPage", () => {
     ]);
     fireEvent.click(await screen.findByRole("tab", { name: /Publicera/ }));
     expect(await screen.findByText(/verktygsaktivitet är av/)).toBeTruthy();
+    const limitations = screen.getByText("Alltid avstängt för besökare");
+    expect(limitations.closest("details")?.open).toBe(false);
+    fireEvent.click(limitations);
+    expect(limitations.closest("details")?.open).toBe(true);
+    expect(screen.getByText("Bilder och filer från verktyg")).toBeTruthy();
   });
 
   it.each([

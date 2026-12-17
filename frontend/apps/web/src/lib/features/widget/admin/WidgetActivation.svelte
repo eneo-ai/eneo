@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Widget, WidgetOverviewItem } from "@eneo/eneo-js";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import WidgetPublicationDialog from "./WidgetPublicationDialog.svelte";
   import { m } from "$lib/paraglide/messages";
   import { widgetErrorCode, widgetErrorMessage, toastWidgetError } from "./errors";
   import WidgetAccessReview from "./WidgetAccessReview.svelte";
@@ -53,45 +53,36 @@
   }
 </script>
 
-<AlertDialog.Root
+<WidgetPublicationDialog
   open
-  onOpenChange={(open) => {
-    if (!open && !loading) close();
-  }}
+  title={m.widget_admin_review_title({ name: widget.name })}
+  description={m.widget_admin_visitor_access_description()}
+  confirmLabel={changed || !widget.access_review
+    ? m.widget_admin_review_reload()
+    : m.widget_admin_review_confirm()}
+  {loading}
+  {close}
+  confirm={() => void submit()}
 >
-  <AlertDialog.Content
-    class="max-h-[85dvh] overflow-y-auto"
-    escapeKeydownBehavior={loading ? "ignore" : "close"}
-  >
-    <AlertDialog.Header>
-      <AlertDialog.Title>{m.widget_admin_review_title({ name: widget.name })}</AlertDialog.Title>
-      <AlertDialog.Description
-        >{m.widget_admin_visitor_access_description()}</AlertDialog.Description
-      >
-    </AlertDialog.Header>
-    {#if changed}
-      <p use:focusChange tabindex="-1" class="text-warning-stronger scroll-mt-1">{changed}</p>
-      {#if current}
-        <h3 class="font-medium">{m.widget_admin_review_current()}</h3>
-        <WidgetAccessReview widget={current} />
-      {/if}
-      <h3 class="font-medium">{m.widget_admin_review_previous()}</h3>
+  {#if changed}
+    <p
+      use:focusChange
+      tabindex="-1"
+      class="text-warning-stronger bg-warning-dimmer scroll-mt-1 focus-visible:outline-2 focus-visible:outline-offset-2 rounded-lg px-3 py-2 text-sm"
+    >
+      {changed}
+    </p>
+    {#if current}
+      <h3 class="font-medium">{m.widget_admin_review_current()}</h3>
+      <WidgetAccessReview widget={current} heading="h4" />
     {/if}
-    <WidgetAccessReview {widget} />
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel disabled={loading}>{m.cancel()}</AlertDialog.Cancel>
-      <AlertDialog.Action
-        aria-busy={loading}
-        aria-disabled={loading}
-        class="aria-busy:cursor-wait aria-disabled:opacity-50"
-        onclick={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-        >{changed || !widget.access_review
-          ? m.widget_admin_review_reload()
-          : m.widget_admin_review_confirm()}</AlertDialog.Action
+    <details class="border-default border-t pt-2">
+      <summary class="pointer-coarse:min-h-11 mb-2 cursor-pointer py-2 text-sm font-medium"
+        >{m.widget_admin_review_previous()}</summary
       >
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
+      <WidgetAccessReview {widget} />
+    </details>
+  {:else}
+    <WidgetAccessReview {widget} />
+  {/if}
+</WidgetPublicationDialog>

@@ -7,11 +7,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Pause, Play } from "lucide-react";
 import { WidgetAccessReview } from "../widget-access-review";
 import { WidgetActivation } from "../widget-activation";
-import { AlertDialog } from "@/components/astryx/alert-dialog";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import Link from "@/lib/link";
 import { browserApi } from "@/lib/api/browser";
 import { useLocale, useTranslations } from "use-intl";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
 import { blockerLabel } from "../blockers";
 import { toastWidgetError } from "../errors";
@@ -33,8 +34,9 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
   const t = useTranslations();
   const locale = useLocale();
   const queryClient = useQueryClient();
-  const onlyActiveId = useId();
-  const specialistNoticeId = useId();
+  const activeFilter = useRef<HTMLInputElement>(null);
+  const rescueFocus = useFocusRescue();
+  const activationNoticeId = useId();
   const intlLocale = locale === "sv" ? "sv-SE" : "en-US";
   const number = new Intl.NumberFormat(intlLocale);
   const day = new Intl.DateTimeFormat(intlLocale, { day: "numeric", month: "short" });
@@ -60,6 +62,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
       await widgetApi.pause(item.id);
       setToPause(null);
       await refresh(item);
+      if (onlyActive) rescueFocus(activeFilter.current);
     } catch (error) {
       toastWidgetError(error, t);
     } finally {
@@ -99,7 +102,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
     <div className="flex flex-col gap-4">
       <div className="flex justify-end">
         <Switch
-          id={onlyActiveId}
+          ref={activeFilter}
           label={t("widget_admin_overview_only_active")}
           value={onlyActive}
           labelPosition="start"
@@ -108,8 +111,10 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
       </div>
 
       {items.some((item) => item.status === "draft" || item.status === "paused") && (
-        <p id={specialistNoticeId} className="text-ax-text-secondary text-sm">
-          {t("widget_admin_visitor_access_specialists")}
+        <p id={activationNoticeId} className="text-ax-text-secondary text-sm">
+          {items.some((item) => item.access_review?.approval_required)
+            ? t("widget_admin_external_tools_note")
+            : t("widget_admin_visitor_access_specialists")}
         </p>
       )}
       <ul className="grid gap-4 xl:grid-cols-2" aria-label={t("widget_admin_overview_caption")}>
@@ -180,9 +185,12 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                 )}
 
                 <details>
-                  <summary className="cursor-pointer py-1 text-sm font-medium">
+                  <summary className="focus-visible:outline-ring cursor-pointer py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11">
                     {t("widget_admin_review_access")}
                   </summary>
+                  <p className="text-ax-text-secondary mb-2 text-sm">
+                    {t("widget_admin_visitor_access_description")}
+                  </p>
                   <WidgetAccessReview widget={item} />
                 </details>
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
@@ -286,7 +294,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                             }
                             icon={<Play aria-hidden="true" className="size-4" />}
                             isDisabled={reason !== ""}
-                            aria-describedby={reason ? undefined : specialistNoticeId}
+                            aria-describedby={reason ? undefined : activationNoticeId}
                             tooltip={reason || undefined}
                             isLoading={busyId === item.id}
                             isInterruptible
@@ -328,18 +336,16 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
           }}
         />
       )}
-      <AlertDialog
-        isOpen={toPause !== null}
+      <ConfirmDialogControlled
+        open={toPause !== null}
         onOpenChange={(open) => {
           if (!open && !busyId) setToPause(null);
         }}
         title={t("widget_admin_overview_pause_title", { name: toPause?.name ?? "" })}
         description={t("widget_admin_overview_pause_description")}
-        actionLabel={t("widget_admin_pause")}
-        cancelLabel={t("cancel")}
-        actionVariant="destructive"
-        isActionLoading={busyId !== null}
-        onAction={() => {
+        confirmLabel={t("widget_admin_pause")}
+        pending={busyId !== null}
+        onConfirm={() => {
           if (toPause) void pause(toPause);
         }}
       />

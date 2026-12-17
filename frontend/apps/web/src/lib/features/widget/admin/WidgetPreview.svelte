@@ -174,7 +174,7 @@
     {#if paused}
       <p class="text-secondary py-10 text-sm">{m.widget_admin_preview_paused()}</p>
     {:else if failed}
-      <p role="alert" class="text-negative-default py-10 text-sm">
+      <p role="alert" class="text-negative-stronger py-10 text-sm">
         {m.widget_admin_preview_failed()}
       </p>
     {:else if src}

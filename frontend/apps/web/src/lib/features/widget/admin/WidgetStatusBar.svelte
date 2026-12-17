@@ -6,9 +6,10 @@
   editor has.
 -->
 <script lang="ts">
+  import { restoreWidgetFocus } from "./restoreWidgetFocus";
   import { tick } from "svelte";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
-  import { Badge } from "$lib/components/ui/badge/index.js";
+  import WidgetPublicationDialog from "./WidgetPublicationDialog.svelte";
+  import WidgetStatusBadge from "./WidgetStatusBadge.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
@@ -42,20 +43,6 @@
     const active = document.activeElement;
     return active instanceof HTMLElement && active !== document.body ? active : null;
   };
-  const usable = (element: HTMLElement | null): element is HTMLElement =>
-    !!element?.isConnected && !element.matches(":disabled");
-
-  async function refocus(
-    button: HTMLElement | null,
-    fallback: () => HTMLElement | null | undefined
-  ) {
-    await tick();
-    const active = document.activeElement;
-    // Focus the user has moved on stays where it is. Focus still on a button
-    // the action left disabled is not: browsers drop it, or strand it there.
-    if (active && active !== document.body && !active.matches(":disabled")) return;
-    (usable(button) ? button : fallback())?.focus();
-  }
 
   let review = $state.raw<Widget | null>(null);
   async function activate() {
@@ -76,7 +63,7 @@
   async function startPause() {
     const button = pressed();
     await pause();
-    await refocus(button, () => heading);
+    await restoreWidgetFocus(button, () => heading);
   }
   const archive = createAsyncState(async () => {
     try {
@@ -84,19 +71,6 @@
       archiveOpen = false;
     } catch (error) {
       toastError(error, m.widget_admin_could_not_archive());
-    }
-  });
-
-  const statusLabel = $derived.by(() => {
-    switch (widget.status) {
-      case "active":
-        return m.widget_admin_status_active();
-      case "paused":
-        return m.widget_admin_status_paused();
-      case "archived":
-        return m.widget_admin_status_archived();
-      default:
-        return m.widget_admin_status_draft();
     }
   });
 
@@ -138,7 +112,9 @@
   );
   const externalToolsNote = $derived(
     isAdmin && blockers.length === 0 && (widget.status === "draft" || widget.status === "paused")
-      ? `${m.widget_admin_visitor_access_specialists()} ${m.widget_admin_external_tools_note()}`
+      ? widget.access_review?.approval_required
+        ? m.widget_admin_external_tools_note()
+        : `${m.widget_admin_visitor_access_specialists()} ${m.widget_admin_external_tools_note()}`
       : null
   );
   const activateReasonId = $derived(
@@ -168,23 +144,21 @@
       >
         {m.widget_admin_status()}
       </h2>
-      <Badge
-        variant={widget.status === "active"
-          ? "default"
-          : widget.status === "paused"
-            ? "destructive"
-            : "outline"}>{statusLabel}</Badge
-      >
+      <WidgetStatusBadge status={widget.status} />
       <span class="text-secondary text-sm" aria-live="polite" aria-atomic="true">
         {saveLabel}
         {#if autosave.status === "error"}
-          <Button variant="link" size="sm" onclick={() => autosave.retry()}
-            >{m.widget_admin_retry_save()}</Button
+          <Button
+            variant="link"
+            class="text-accent-stronger whitespace-normal"
+            size="sm"
+            onclick={() => autosave.retry()}>{m.widget_admin_retry_save()}</Button
           >
         {/if}
         {#if autosave.status === "conflict"}
           <Button
             variant="link"
+            class="text-accent-stronger whitespace-normal"
             size="sm"
             onclick={async () => {
               try {
@@ -226,7 +200,9 @@
         {:else}
           <Button
             variant="default"
-            onclick={() => {
+            onclick={(event) => {
+              // Give the dialog a return target even when Safari clicks without focusing.
+              event.currentTarget.focus({ preventScroll: true });
               review = widget;
             }}
             disabled={!canActivate}
@@ -237,8 +213,13 @@
         {/if}
       {/if}
       {#if isAdmin && widget.status !== "archived"}
-        <Button variant="destructive" onclick={() => (archiveOpen = true)}
-          >{m.widget_admin_archive()}</Button
+        <Button
+          variant="destructive"
+          class="text-primary"
+          onclick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            archiveOpen = true;
+          }}>{m.widget_admin_archive()}</Button
         >
       {/if}
     </div>
@@ -291,22 +272,13 @@
   />
 {/if}
 
-<AlertDialog.Root bind:open={archiveOpen}>
-  <AlertDialog.Content escapeKeydownBehavior={archive.isLoading ? "ignore" : "close"}>
-    <AlertDialog.Header>
-      <AlertDialog.Title>{m.widget_admin_archive_title()}</AlertDialog.Title>
-      <AlertDialog.Description>{m.widget_admin_archive_description()}</AlertDialog.Description>
-    </AlertDialog.Header>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel disabled={archive.isLoading}>{m.cancel()}</AlertDialog.Cancel>
-      <AlertDialog.Action
-        class="bg-negative-default text-on-fill"
-        disabled={archive.isLoading}
-        onclick={(event) => {
-          event.preventDefault();
-          void archive();
-        }}>{m.widget_admin_archive()}</AlertDialog.Action
-      >
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
+<WidgetPublicationDialog
+  open={archiveOpen}
+  title={m.widget_admin_archive_title()}
+  description={m.widget_admin_archive_description()}
+  confirmLabel={m.widget_admin_archive()}
+  loading={archive.isLoading}
+  close={() => (archiveOpen = false)}
+  confirm={() => void archive()}
+  destructive
+/>

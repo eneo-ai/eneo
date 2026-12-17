@@ -285,7 +285,7 @@
         <Rocket aria-hidden="true" />
         {m.widget_admin_tab_publish()}
         {#if blockers.length > 0}
-          <Badge variant="destructive" class="ml-1"
+          <Badge variant="outline" class="bg-negative-dimmer text-primary ml-1"
             ><span aria-hidden="true">{blockers.length}</span><span class="sr-only"
               >{blockers.length === 1
                 ? m.widget_admin_tab_issues_one()
@@ -486,7 +486,7 @@
                     <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from a typed route segment -->
                     <Button
                       variant="link"
-                      class="h-auto px-0"
+                      class="text-accent-stronger h-auto px-0 whitespace-normal"
                       href={localizeHref(`/admin/widgets/templates/${link.id}`)}
                     >
                       {m.widget_admin_template_open()}
@@ -574,17 +574,20 @@
           <Card.Root>
             <Card.Header>
               <Card.Title><h2>{m.widget_admin_publish_checklist()}</h2></Card.Title>
-              <Card.Description>
-                {assistant.published
-                  ? m.widget_admin_publish_checklist_description()
-                  : m.widget_admin_assistant_unpublished_description()}
-              </Card.Description>
+              {#if !assistant.published}
+                <Card.Description
+                  >{m.widget_admin_assistant_unpublished_description()}</Card.Description
+                >
+              {:else if blockers.length > 0}
+                <Card.Description>{m.widget_admin_publish_checklist_description()}</Card.Description
+                >
+              {/if}
             </Card.Header>
             <Card.Content>
               {#if autosave.unsaved && current.status !== "active"}
                 <p class="text-secondary text-sm">{m.widget_admin_finish_edits()}</p>
               {:else if blockers.length === 0}
-                <p class="text-positive-default text-sm">
+                <p class="text-positive-stronger text-sm">
                   {current.status === "active"
                     ? m.widget_admin_publish_live()
                     : m.widget_admin_publish_ready()}
@@ -601,11 +604,21 @@
                   {m.widget_admin_visitor_access()}
                 </h3>
                 <p class="text-secondary text-sm">{m.widget_admin_visitor_access_description()}</p>
-                <WidgetAccessReview widget={current} />
+                <WidgetAccessReview widget={current} heading="h4" />
                 {#if current.status === "active" && !current.specialists_enabled}
                   <p class="text-secondary text-sm">{m.widget_specialists_legacy_activation()}</p>
                 {/if}
-                <p class="text-secondary text-sm">{m.widget_admin_visitor_access_never()}</p>
+                <details class="text-secondary mt-2 text-sm">
+                  <summary class="cursor-pointer py-1 font-medium pointer-coarse:min-h-11"
+                    >{m.widget_admin_visitor_access_never()}</summary
+                  >
+                  <ul class="list-disc space-y-1 pl-5">
+                    <li>{m.widget_admin_never_images()}</li>
+                    <li>{m.widget_admin_never_files()}</li>
+                    <li>{m.widget_admin_never_outputs()}</li>
+                    <li>{m.widget_admin_never_providers()}</li>
+                  </ul>
+                </details>
               </section>
             </Card.Content>
           </Card.Root>

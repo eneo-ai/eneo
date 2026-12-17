@@ -80,6 +80,14 @@ function press(button: HTMLElement) {
 }
 
 describe("WidgetStatusBar activation notice", () => {
+  it("does not describe automatic access when the organisation requires approval", () => {
+    renderBar(widget({ status: "paused", access_review: accessReview([], true) }));
+    const note = screen.getByText(/Kontrollera vilka källor/);
+    expect(note.textContent).not.toMatch(/utan ny aktivering/);
+    expect(
+      screen.getByRole("button", { name: "Återuppta" }).getAttribute("aria-describedby")
+    ).toContain(note.id);
+  });
   it.each(["draft", "paused"] as const)("describes %s activation to an admin", (status) => {
     renderBar(widget({ status }));
     const note = screen.getByText(/Kontrollera vilka källor/);

@@ -2,7 +2,6 @@
 
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
-import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -11,7 +10,6 @@ import { FileText, Palette } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useId, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
-import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { PageHeader } from "@/components/composites/page-header";
 import { SaveStatusIndicator, SaveStatusProvider } from "@/components/composites/save-status";
@@ -28,6 +26,7 @@ import { collapseWhitespace } from "../text";
 import { DraftWrapper, useTextDraft } from "../use-text-draft";
 import { useAutosave } from "../use-widget-autosave";
 import { WidgetPersonaFields } from "../widget-persona-fields";
+import { WidgetPublicationDialog } from "../widget-publication-dialog";
 import { WidgetTextsFields } from "../widget-texts-fields";
 import { WidgetThemeFields } from "../widget-theme-fields";
 import {
@@ -471,95 +470,58 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
         </div>
       </div>
 
-      <Dialog
-        isOpen={confirmOpen}
-        onOpenChange={(open) => {
-          if (!publishing) setConfirmOpen(open);
-        }}
-        purpose="form"
-        width={480}
-      >
-        <Layout
-          height="auto"
-          header={
-            <DialogHeader
-              title={
-                template.linked_widgets === 1
-                  ? t("widget_admin_template_publish_confirm_title_one")
-                  : t("widget_admin_template_publish_confirm_title", {
-                      count: String(template.linked_widgets)
-                    })
-              }
-              onOpenChange={(open) => {
-                if (!publishing) setConfirmOpen(open);
-              }}
-            />
+      {confirmOpen && (
+        <WidgetPublicationDialog
+          title={
+            template.linked_widgets === 1
+              ? t("widget_admin_template_publish_confirm_title_one")
+              : t("widget_admin_template_publish_confirm_title", {
+                  count: String(template.linked_widgets)
+                })
           }
-          content={
-            <LayoutContent>
-              <div className="flex flex-col gap-3">
-                <p className="text-ax-text-secondary text-sm">
-                  {t("widget_admin_template_publish_confirm_description")}
-                </p>
-                <ul
-                  className="flex list-disc flex-col gap-1 pl-5 text-sm"
-                  aria-label={t("widget_admin_template_publish_changes_label")}
-                >
-                  {summary.written.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_writes", {
-                        parts: groupNames(summary.written)
-                      })}
-                    </li>
-                  )}
-                  {summary.newlyLocked.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_new_locks", {
-                        parts: groupNames(summary.newlyLocked)
-                      })}
-                    </li>
-                  )}
-                  {summary.released.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_released_locks", {
-                        parts: groupNames(summary.released)
-                      })}
-                    </li>
-                  )}
-                  {summary.changedUnlocked.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_unlocked_changes", {
-                        parts: groupNames(summary.changedUnlocked)
-                      })}
-                    </li>
-                  )}
-                  {changesNothing && (
-                    <li>{t("widget_admin_template_publish_no_widget_changes")}</li>
-                  )}
-                </ul>
-              </div>
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter>
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button
-                  label={t("cancel")}
-                  isDisabled={publishing}
-                  onClick={() => setConfirmOpen(false)}
-                />
-                <Button
-                  variant="primary"
-                  label={t("widget_admin_template_publish")}
-                  isLoading={publishing}
-                  isInterruptible
-                  onClick={() => void publish()}
-                />
-              </div>
-            </LayoutFooter>
-          }
-        />
-      </Dialog>
+          description={t("widget_admin_template_publish_confirm_description")}
+          reviewLabel={t("widget_admin_template_publish_changes_label")}
+          confirmLabel={t("widget_admin_template_publish")}
+          loading={publishing}
+          close={() => setConfirmOpen(false)}
+          confirm={() => void publish()}
+        >
+          <ul
+            className="flex list-disc flex-col gap-1 pl-5 text-sm"
+            aria-label={t("widget_admin_template_publish_changes_label")}
+          >
+            {summary.written.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_writes", {
+                  parts: groupNames(summary.written)
+                })}
+              </li>
+            )}
+            {summary.newlyLocked.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_new_locks", {
+                  parts: groupNames(summary.newlyLocked)
+                })}
+              </li>
+            )}
+            {summary.released.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_released_locks", {
+                  parts: groupNames(summary.released)
+                })}
+              </li>
+            )}
+            {summary.changedUnlocked.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_unlocked_changes", {
+                  parts: groupNames(summary.changedUnlocked)
+                })}
+              </li>
+            )}
+            {changesNothing && <li>{t("widget_admin_template_publish_no_widget_changes")}</li>}
+          </ul>
+        </WidgetPublicationDialog>
+      )}
     </>
   );
 }

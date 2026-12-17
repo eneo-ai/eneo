@@ -94,7 +94,7 @@
   </div>
 
   {#if failed}
-    <p role="alert" class="text-negative-default text-sm">{m.widget_admin_usage_failed()}</p>
+    <p role="alert" class="text-negative-stronger text-sm">{m.widget_admin_usage_failed()}</p>
   {:else if !usage}
     <p class="text-secondary text-sm" aria-live="polite">{m.loading()}</p>
   {:else}

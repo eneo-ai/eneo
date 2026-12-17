@@ -62,9 +62,17 @@ describe("WidgetsAdminPage", () => {
     expect(document.querySelectorAll('a[href*="widget=w1"]')).toHaveLength(2);
   });
   it("compares changed access from the overview without space membership", async () => {
-    const paused = overviewItem({ status: "paused", revision: 2 });
+    const paused = overviewItem({
+      status: "paused",
+      revision: 2,
+      access_review: accessReview([], true)
+    });
     showPage({ items: [paused] });
-    fireEvent.click(await screen.findByRole("button", { name: "Återuppta" }));
+    const resume = await screen.findByRole("button", { name: "Återuppta" });
+    expect(resume.getAttribute("aria-describedby")).toBe(
+      screen.getByText(/Kontrollera vilka källor/).id
+    );
+    fireEvent.click(resume);
     const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
     const updated = overviewItem({
       ...paused,
@@ -88,13 +96,26 @@ describe("WidgetsAdminPage", () => {
     fireEvent.click(confirm);
     const dialog = within(screen.getByRole("dialog"));
     const review = within(dialog.getByRole("region", { name: "Åtkomst och regler för besökare" }));
-    await review.findByText(/Kan bäddas in på https:\/\/new.example.org/);
+    await review.findByText("https://new.example.org");
     expect(document.activeElement).toBe(
       review.getByText(/Widgeten eller dess åtkomst har ändrats/)
     );
-    expect(review.getByText(/Visa källor Nej · Visa specialistsvar Ja/)).toBeTruthy();
-    expect(review.getByText(/Visa källor Ja · Visa specialistsvar Nej/)).toBeTruthy();
-    expect(review.getByText(/Kan bäddas in på https:\/\/www.kommun.se/)).toBeTruthy();
+    const previous = review.getByText("Visa tidigare uppgifter");
+    expect(previous.closest("details")?.open).toBe(false);
+    expect(review.getByText("Version 3")).toBeTruthy();
+    fireEvent.click(previous);
+    expect(previous.closest("details")?.open).toBe(true);
+    expect(review.getByText("Version 2")).toBeTruthy();
+    expect(review.getByText("https://www.kommun.se")).toBeTruthy();
+    const values = (label: string) =>
+      review
+        .getAllByText(label, { selector: "dt" })
+        .map((term) => term.nextElementSibling?.textContent);
+    expect(values("Visa källor")).toEqual(["Nej", "Ja"]);
+    expect(values("Visa specialistsvar")).toEqual(["Ja", "Nej"]);
+    await act(async () => {
+      await expectNoAxeViolations(document.body);
+    });
     expect(api.POST).toHaveBeenCalledOnce();
   });
 
@@ -184,6 +205,22 @@ describe("WidgetsAdminPage", () => {
     );
     // Reopening the editor within its stale time must not reuse the old revision.
     expect(queryClient.getQueryState(editorKey)?.isInvalidated).toBe(true);
+  });
+
+  it("returns focus to the active filter when pausing removes the card", async () => {
+    showPage();
+    const filter = await screen.findByRole("switch", { name: "Visa bara aktiva" });
+    fireEvent.click(filter);
+    const paused = overviewItem({ status: "paused" });
+    api.POST.mockImplementation(() => ok(paused));
+    api.GET.mockImplementation(() => ok(overview([paused])));
+    const pause = screen.getByRole("button", { name: "Pausa" });
+    pause.focus();
+    fireEvent.click(pause);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Pausa" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: /Kontaktchatt/ })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(filter));
   });
 
   it("only offers activation when nothing blocks it", async () => {

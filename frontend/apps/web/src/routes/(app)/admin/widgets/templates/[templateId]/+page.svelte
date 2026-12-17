@@ -5,7 +5,8 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { Page } from "$lib/components/layout";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { restoreWidgetFocus } from "$lib/features/widget/admin/restoreWidgetFocus";
+  import WidgetPublicationDialog from "$lib/features/widget/admin/WidgetPublicationDialog.svelte";
   import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
@@ -225,9 +226,25 @@
     }
   });
 
-  function requestPublish() {
-    if (template.linked_widgets > 0) confirmPublish = true;
-    else void publish();
+  let publishButton = $state<HTMLElement | null>(null);
+  let publicationState = $state<HTMLElement | null>(null);
+
+  async function submitPublication() {
+    const visit = owner;
+    const withoutDialog = !confirmPublish;
+    await publish();
+    if (isCurrent(visit) && withoutDialog) {
+      // The button is disabled after a successful release. Its status explains why.
+      await restoreWidgetFocus(publishButton, () => publicationState);
+    }
+  }
+
+  function requestPublish(event: MouseEvent & { currentTarget: HTMLElement }) {
+    if (template.linked_widgets > 0) {
+      // Safari does not focus a button on pointer click. Give the dialog a return target.
+      event.currentTarget.focus({ preventScroll: true });
+      confirmPublish = true;
+    } else void submitPublication();
   }
 </script>
 
@@ -256,12 +273,15 @@
       >
       <Badge
         id="template-publication-state"
+        bind:ref={publicationState}
+        tabindex={-1}
         variant={template.has_unpublished_changes ? "default" : "secondary"}
       >
         {publicationLabel}
       </Badge>
       <!-- The visible badge explains the state; a title on a disabled button would not. -->
       <Button
+        bind:ref={publishButton}
         onclick={requestPublish}
         disabled={publish.isLoading || autosave.unsaved || !template.has_unpublished_changes}
         aria-describedby="template-publication-state"
@@ -271,7 +291,7 @@
     </Page.Flex>
   </Page.Header>
   {#if publicationConflict}
-    <p role="alert" class="text-negative-default text-sm">
+    <p role="alert" class="bg-negative-dimmer text-negative-stronger rounded-lg px-3 py-2 text-sm">
       {m.widget_admin_template_publish_conflict()}
     </p>
   {/if}
@@ -509,57 +529,44 @@
   </Page.Main>
 </Page.Root>
 
-<AlertDialog.Root bind:open={confirmPublish}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>
-        {template.linked_widgets === 1
-          ? m.widget_admin_template_publish_confirm_title_one()
-          : m.widget_admin_template_publish_confirm_title({
-              count: String(template.linked_widgets)
-            })}
-      </AlertDialog.Title>
-      <AlertDialog.Description>
-        {m.widget_admin_template_publish_confirm_description()}
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-    <ul
-      class="flex list-disc flex-col gap-1 pl-5 text-sm"
-      aria-label={m.widget_admin_template_publish_changes_label()}
-    >
-      {#if summary.written.length > 0}
-        <li>{m.widget_admin_template_publish_writes({ parts: groupNames(summary.written) })}</li>
-      {/if}
-      {#if summary.newlyLocked.length > 0}
-        <li>
-          {m.widget_admin_template_publish_new_locks({ parts: groupNames(summary.newlyLocked) })}
-        </li>
-      {/if}
-      {#if summary.released.length > 0}
-        <li>
-          {m.widget_admin_template_publish_released_locks({ parts: groupNames(summary.released) })}
-        </li>
-      {/if}
-      {#if summary.changedUnlocked.length > 0}
-        <li>
-          {m.widget_admin_template_publish_unlocked_changes({
-            parts: groupNames(summary.changedUnlocked)
-          })}
-        </li>
-      {/if}
-      {#if changesNothing}
-        <li>{m.widget_admin_template_publish_no_widget_changes()}</li>
-      {/if}
-    </ul>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel disabled={publish.isLoading}>{m.cancel()}</AlertDialog.Cancel>
-      <AlertDialog.Action
-        disabled={publish.isLoading}
-        onclick={(event) => {
-          event.preventDefault();
-          void publish();
-        }}>{m.widget_admin_template_publish()}</AlertDialog.Action
-      >
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
+<WidgetPublicationDialog
+  open={confirmPublish}
+  title={template.linked_widgets === 1
+    ? m.widget_admin_template_publish_confirm_title_one()
+    : m.widget_admin_template_publish_confirm_title({ count: String(template.linked_widgets) })}
+  description={m.widget_admin_template_publish_confirm_description()}
+  confirmLabel={m.widget_admin_template_publish()}
+  loading={publish.isLoading}
+  focusAfterClose={() => (publishButton?.matches(":disabled") ? publicationState : publishButton)}
+  close={() => (confirmPublish = false)}
+  confirm={() => void submitPublication()}
+>
+  <ul
+    class="flex list-disc flex-col gap-1 pl-5 text-sm"
+    aria-label={m.widget_admin_template_publish_changes_label()}
+  >
+    {#if summary.written.length > 0}
+      <li>{m.widget_admin_template_publish_writes({ parts: groupNames(summary.written) })}</li>
+    {/if}
+    {#if summary.newlyLocked.length > 0}
+      <li>
+        {m.widget_admin_template_publish_new_locks({ parts: groupNames(summary.newlyLocked) })}
+      </li>
+    {/if}
+    {#if summary.released.length > 0}
+      <li>
+        {m.widget_admin_template_publish_released_locks({ parts: groupNames(summary.released) })}
+      </li>
+    {/if}
+    {#if summary.changedUnlocked.length > 0}
+      <li>
+        {m.widget_admin_template_publish_unlocked_changes({
+          parts: groupNames(summary.changedUnlocked)
+        })}
+      </li>
+    {/if}
+    {#if changesNothing}
+      <li>{m.widget_admin_template_publish_no_widget_changes()}</li>
+    {/if}
+  </ul>
+</WidgetPublicationDialog>

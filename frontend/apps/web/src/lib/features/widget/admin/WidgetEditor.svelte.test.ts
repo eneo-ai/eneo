@@ -167,9 +167,7 @@ describe("WidgetEditor", () => {
     complete(saved);
     await expect.element(resume).toBeEnabled();
     await userEvent.click(resume);
-    await expect
-      .element(page.getByRole("alertdialog").getByText(/widget_admin_review_embed.*ny.kommun.se/))
-      .toBeVisible();
+    await expect.element(page.getByRole("alertdialog").getByText(origin)).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
     await vi.waitFor(() =>
       expect(activate).toHaveBeenCalledWith({
@@ -226,6 +224,15 @@ describe("WidgetEditor", () => {
     }
   );
 
+  test("returns focus to the editor action after a click without focus and a cancellation", async () => {
+    renderEditor(widget({ status: "paused" }));
+    const resume = page.getByRole("button", { name: "widget_admin_resume" });
+    click(resume);
+    await expect.element(page.getByRole("alertdialog")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(resume).toHaveFocus();
+  });
+
   test("a conflict compares the old and current rules and requires a fresh review", async () => {
     const first = widget({ status: "paused", revision: 5 });
     const get = vi.fn(async () => ({
@@ -244,12 +251,12 @@ describe("WidgetEditor", () => {
     expect(activate).not.toHaveBeenCalled();
     await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
     await expect.element(page.getByText("widget_admin_review_changed")).toBeVisible();
-    await expect
-      .element(page.getByText(/widget_admin_review_embed.*new.example.org/))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("alertdialog").getByText(/widget_admin_review_embed.*www.kommun.se/))
-      .toBeVisible();
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("https://new.example.org")).toBeVisible();
+    const previous = dialog.getByText("widget_admin_review_previous");
+    await expect.element(dialog.getByText("https://www.kommun.se")).not.toBeVisible();
+    await userEvent.click(previous);
+    await expect.element(dialog.getByText("https://www.kommun.se")).toBeVisible();
     expect(activate).toHaveBeenCalledWith({ id: first.id, revision: 5, access_fingerprint: "abc" });
     expect(page.getByRole("button", { name: "widget_admin_review_confirm" }).query()).toBeNull();
     await userEvent.click(page.getByRole("button", { name: "widget_admin_review_reload" }));
@@ -658,16 +665,18 @@ describe("WidgetEditor", () => {
       await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
       const access = page.getByRole("region", { name: "widget_admin_visitor_access" });
       await expect.element(access.getByText("widget_admin_visitor_access_never")).toBeVisible();
-      expect(
-        access
-          .getByRole("listitem")
-          .elements()
-          .map((i) => i.textContent?.trim())
-      ).toEqual([
-        "widget_admin_kind_collection · Taxor · widget_admin_access_allowed",
-        `widget_admin_kind_tool · Kommunens ärenden · Sök ärende · widget_admin_access_${state}`,
-        "widget_admin_kind_web_search · Sök · widget_admin_access_unavailable"
-      ]);
+      await expect
+        .element(access.getByRole("heading", { name: /widget_admin_review_assistant.*Kontakt/ }))
+        .toBeVisible();
+      const decision = (name: string) =>
+        access.getByRole("list", { name: "widget_admin_access_" + name });
+      await expect.element(decision("allowed").getByText("Taxor")).toBeVisible();
+      await expect.element(decision(state).getByText("Sök ärende")).toBeVisible();
+      await expect
+        .element(decision(state).getByText(/widget_admin_kind_tool · Kommunens ärenden/))
+        .toBeVisible();
+      await expect.element(decision("unavailable").getByText("Sök", { exact: true })).toBeVisible();
+      expect(access.element().querySelectorAll("ul[aria-label] > li")).toHaveLength(3);
       expect(access.getByText("widget_admin_visitor_access_hidden").elements()).toHaveLength(
         state === "allowed" ? 1 : 0
       );
@@ -686,6 +695,9 @@ describe("WidgetEditor", () => {
     );
     await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
     await expect.element(page.getByText("widget_admin_visitor_access_hidden")).toBeVisible();
+    await expect.element(page.getByText("widget_admin_never_outputs")).not.toBeVisible();
+    await userEvent.click(page.getByText("widget_admin_visitor_access_never"));
+    await expect.element(page.getByText("widget_admin_never_outputs")).toBeVisible();
   });
 
   test("usage is fetched when the Publish tab is opened, not while it is hidden", async () => {

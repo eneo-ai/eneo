@@ -572,9 +572,11 @@ export function WidgetEditor({
               <SettingsGroup
                 title={t("widget_admin_publish_checklist")}
                 description={
-                  assistant.published
-                    ? t("widget_admin_publish_checklist_description")
-                    : t("widget_admin_assistant_unpublished_description")
+                  !assistant.published
+                    ? t("widget_admin_assistant_unpublished_description")
+                    : blockers.length > 0
+                      ? t("widget_admin_publish_checklist_description")
+                      : undefined
                 }
               >
                 {state.unsaved && current.status !== "active" ? (
@@ -599,15 +601,23 @@ export function WidgetEditor({
                   <p className="text-ax-text-secondary text-sm">
                     {t("widget_admin_visitor_access_description")}
                   </p>
-                  <WidgetAccessReview widget={current} />
+                  <WidgetAccessReview widget={current} heading="h4" />
                   {current.status === "active" && !current.specialists_enabled && (
                     <p className="text-ax-text-secondary text-sm">
                       {t("widget_specialists_legacy_activation")}
                     </p>
                   )}
-                  <p className="text-ax-text-secondary text-sm">
-                    {t("widget_admin_visitor_access_never")}
-                  </p>
+                  <details className="text-ax-text-secondary mt-2 text-sm">
+                    <summary className="focus-visible:outline-ring cursor-pointer py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11">
+                      {t("widget_admin_visitor_access_never")}
+                    </summary>
+                    <ul className="list-disc space-y-1 pl-5">
+                      <li>{t("widget_admin_never_images")}</li>
+                      <li>{t("widget_admin_never_files")}</li>
+                      <li>{t("widget_admin_never_outputs")}</li>
+                      <li>{t("widget_admin_never_providers")}</li>
+                    </ul>
+                  </details>
                 </section>
               </SettingsGroup>
               <WidgetSnippet widget={current} release={release} origin={appOrigin} />

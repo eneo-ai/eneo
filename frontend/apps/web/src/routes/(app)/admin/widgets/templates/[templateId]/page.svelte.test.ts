@@ -115,6 +115,31 @@ describe("widget template page", () => {
     await expect.element(publishButton).toBeEnabled();
   });
 
+  test("a short screen keeps the publish button reachable and Escape returns to the opener", async () => {
+    const before = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(320, 218);
+    try {
+      const { publish } = renderPage(template({ has_unpublished_changes: true }));
+      const open = page.getByRole("button", { name: "widget_admin_template_publish" });
+      // A pointer click in Safari does not necessarily give the button focus.
+      open.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      const dialog = page.getByRole("alertdialog");
+      await expect.element(dialog).toHaveFocus();
+      const action = dialog.getByRole("button", { name: "widget_admin_template_publish" });
+      await userEvent.keyboard("{End}");
+      await vi.waitFor(() => {
+        const bounds = action.element().getBoundingClientRect();
+        expect(bounds.top).toBeGreaterThanOrEqual(0);
+        expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
+      });
+      await userEvent.keyboard("{Escape}");
+      await expect.element(open).toHaveFocus();
+      expect(publish).not.toHaveBeenCalled();
+    } finally {
+      await page.viewport(before.width, before.height);
+    }
+  });
+
   test("publishing to followers asks first and then shows the release as current", async () => {
     const { publish } = renderPage(template({ has_unpublished_changes: true }));
     click(page.getByRole("button", { name: "widget_admin_template_publish" }));
@@ -125,7 +150,7 @@ describe("widget template page", () => {
     const dialogButtons = page.getByRole("button", { name: "widget_admin_template_publish" });
     click(dialogButtons.nth(1));
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    await expect.element(page.getByText("widget_admin_template_published_at")).toBeVisible();
+    await expect.element(page.getByText("widget_admin_template_published_at")).toHaveFocus();
   });
 
   test("reloads a changed publication and requires a new decision when a widget has linked", async () => {
@@ -148,6 +173,7 @@ describe("widget template page", () => {
     const button = page.getByRole("button", { name: "widget_admin_template_publish" });
     click(button);
     await expect.element(page.getByText("widget_admin_template_publish_conflict")).toBeVisible();
+    await expect.element(button).toHaveFocus();
     await expect.element(page.getByLabelText("name", { exact: true })).toHaveValue("Ändrad mall");
     expect(publish).toHaveBeenCalledWith({ id: "t1", publication_fingerprint: "reviewed" });
     click(button);

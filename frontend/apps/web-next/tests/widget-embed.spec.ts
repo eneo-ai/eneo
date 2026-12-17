@@ -4,6 +4,7 @@ import http from "node:http";
 import type { Schema } from "../src/lib/api/models";
 import { expect, test } from "./csp";
 import { apiPost, apiPostJson, apiWriteJson, MOCK_REPLY, uniqueName } from "./helpers";
+import { applyTextSpacing } from "./responsive-measure";
 
 type Widget = Schema<"WidgetPublic">;
 type LoaderRelease = { version: string; channel: string; integrity: string };
@@ -114,6 +115,36 @@ test.afterEach(async ({ page }) => {
   for (const id of createdWidgets.splice(0)) {
     await apiPostJson(page, `/widgets/${id}/archive/`, {});
   }
+});
+
+test("a short viewport with increased spacing keeps the review and activation reachable", async ({
+  page
+}) => {
+  const widget = await createWidget(page, false);
+  await page.goto("/admin/widgets");
+  const open = page
+    .getByRole("group", { name: `Åtgärder för ${widget.name}`, exact: true })
+    .getByRole("button", { name: "Aktivera", exact: true });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: `Granska ${widget.name} före aktivering` });
+  const review = dialog.getByRole("region", { name: "Åtkomst och regler för besökare" });
+  await expect(review).toBeVisible();
+
+  // A 1280 × 872 window at 400% zoom. Fixed actions used to leave only a few
+  // pixels of the settings in view, even though the dialog fit the viewport.
+  await page.setViewportSize({ width: 320, height: 218 });
+  await applyTextSpacing(page);
+  const setting = review.getByText("Visa källor", { exact: true });
+  await setting.scrollIntoViewIfNeeded();
+  await expect(setting).toBeInViewport({ ratio: 0.99 });
+  await review.focus();
+  await expect(review).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(dialog.getByRole("button", { name: "Godkänn och aktivera" })).toBeInViewport({
+    ratio: 0.99
+  });
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
 });
 
 test("the Vite widget solves ALTCHA cross-origin, streams and restores feedback without app cookies", async ({

@@ -1,3 +1,4 @@
+import { invalidateAll } from "$app/navigation";
 import { accessReview } from "./widgetReviewFixture";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -55,10 +56,12 @@ function renderList(items: WidgetOverviewItem[], activate = vi.fn(), latest = vi
     totals: { widgets: items.length, active: 0, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 },
     items
   } as unknown as WidgetOverview;
-  render(WidgetOverviewList, {
+  const screen = render(WidgetOverviewList, {
     overview,
-    eneo: { widgets: { activate, overview: latest } } as never
+    eneo: { widgets: { activate, overview: latest, pause: vi.fn() } } as never
   });
+  return (updated: WidgetOverviewItem[]) =>
+    screen.rerender({ overview: { ...overview, items: updated } });
 }
 
 describe("WidgetOverviewList", () => {
@@ -69,7 +72,7 @@ describe("WidgetOverviewList", () => {
     expect(document.querySelectorAll('a[href*="widget=w1"]')).toHaveLength(2);
   });
   test("compares changed access from the overview without requiring space membership", async () => {
-    const paused = item({ status: "paused", revision: 2 });
+    const paused = item({ status: "paused", revision: 2, access_review: accessReview([], true) });
     const updated = item({
       ...paused,
       revision: 3,
@@ -87,19 +90,70 @@ describe("WidgetOverviewList", () => {
     );
     const latest = vi.fn().mockResolvedValue({ items: [item({ id: "unrelated" }), updated] });
     renderList([paused], activate, latest);
+    await expect
+      .element(page.getByRole("button", { name: "widget_admin_resume" }))
+      .toHaveAccessibleDescription("widget_admin_external_tools_note");
     await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
     await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
     const dialog = page.getByRole("alertdialog");
-    await expect.element(dialog.getByText(/widget_admin_review_flags\(3\|no\|yes/)).toBeVisible();
+    await expect.element(dialog.getByText("widget_admin_review_revision(3)")).toBeVisible();
     await expect.element(dialog.getByText("widget_admin_review_changed")).toHaveFocus();
-    await expect.element(dialog.getByText(/widget_admin_review_flags\(2\|yes\|no/)).toBeVisible();
-    await expect
-      .element(dialog.getByText(/widget_admin_review_embed.*new.example.org/))
-      .toBeVisible();
-    await expect
-      .element(dialog.getByText(/widget_admin_review_embed.*www.kommun.se/))
-      .toBeVisible();
+    await expect.element(dialog.getByText("https://new.example.org")).toBeVisible();
+    const values = (label: string) =>
+      dialog
+        .getByText(label, { exact: true })
+        .elements()
+        .filter((term) => term.checkVisibility())
+        .map((term) => term.nextElementSibling?.textContent?.trim());
+    expect(values("widget_admin_show_sources")).toEqual(["no"]);
+    expect(values("widget_admin_show_specialist_answers")).toEqual(["yes"]);
+    await userEvent.tab();
+    await expect.element(dialog.getByText("widget_admin_review_previous")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dialog.getByText("widget_admin_review_revision(2)")).toBeVisible();
+    await expect.element(dialog.getByText("https://www.kommun.se")).toBeVisible();
+    expect(values("widget_admin_show_sources")).toEqual(["no", "yes"]);
+    expect(values("widget_admin_show_specialist_answers")).toEqual(["yes", "no"]);
     expect(activate).toHaveBeenCalledOnce();
+  });
+
+  test("returns focus to the opener when the browser did not focus it on click", async () => {
+    renderList([item({ status: "paused" })]);
+    const resume = page.getByRole("button", { name: "widget_admin_resume" });
+    // Safari can dispatch a click without moving focus to the button.
+    resume.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await expect.element(page.getByRole("alertdialog")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(resume).toHaveFocus();
+  });
+
+  test("focus follows the widget when its status replaces the action button", async () => {
+    const refresh = renderList([item({ status: "paused" })]);
+    vi.mocked(invalidateAll).mockImplementationOnce(async () => {
+      await refresh([item({ status: "active" })]);
+    });
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
+    await expect
+      .element(page.getByRole("heading", { name: /Kontaktchatt.*widget_admin_status_active/ }))
+      .toHaveFocus();
+  });
+
+  test("a paused widget leaves focus on the active filter when its card disappears", async () => {
+    const refresh = renderList([item({ status: "active" })]);
+    vi.mocked(invalidateAll).mockImplementationOnce(async () => {
+      await refresh([item({ status: "paused" })]);
+    });
+    const filter = page.getByRole("switch", { name: "widget_admin_overview_only_active" });
+    await userEvent.click(filter);
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_pause" }));
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "widget_admin_pause" })
+    );
+    await expect
+      .element(page.getByRole("heading", { name: /Kontaktchatt/ }))
+      .not.toBeInTheDocument();
+    await expect.element(filter).toHaveFocus();
   });
 
   test("requires confirmation of the reviewed item from the overview", async () => {

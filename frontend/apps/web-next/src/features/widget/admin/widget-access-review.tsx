@@ -1,9 +1,15 @@
-import { reviewRows } from "@eneo/eneo-js/widgets/access-review";
+import { accessSummary } from "@eneo/eneo-js/widgets/access-review";
 import { useLocale, useTranslations } from "use-intl";
 import type { Widget } from "./queries";
 import type { WidgetOverviewItem } from "./org/queries";
 
-export function WidgetAccessReview({ widget }: { widget: Widget | WidgetOverviewItem }) {
+export function WidgetAccessReview({
+  widget,
+  heading: Heading = "h3"
+}: {
+  widget: Widget | WidgetOverviewItem;
+  heading?: "h3" | "h4";
+}) {
   const t = useTranslations();
   const number = new Intl.NumberFormat(useLocale());
   const review = widget.access_review;
@@ -23,68 +29,118 @@ export function WidgetAccessReview({ widget }: { widget: Widget | WidgetOverview
     pending: t("widget_admin_access_pending"),
     unavailable: t("widget_admin_access_unavailable")
   };
-  const pending = review.assistants.some((a) =>
-    a.resources.some((item) => item.state === "pending")
-  );
-  const notice = review.approval_required
-    ? pending
-      ? widget.status === "active"
-        ? t("widget_admin_review_active_pending")
-        : t("widget_admin_review_pending")
-      : t("widget_admin_review_approved")
-    : t("widget_admin_review_live");
+  const summary = accessSummary(review, widget.status === "active");
+  const policy = {
+    pending: t("widget_admin_review_pending"),
+    activePending: t("widget_admin_review_active_pending"),
+    approved: t("widget_admin_review_approved"),
+    live: t("widget_admin_review_live")
+  };
+  const yesNo = (enabled: boolean) => (enabled ? t("yes") : t("no"));
+  const sections = [
+    {
+      title: t("widget_admin_review_visibility"),
+      rows: [
+        [t("widget_admin_show_sources"), yesNo(review.show_sources)],
+        [t("widget_admin_show_specialist_answers"), yesNo(review.show_specialist_answers)],
+        [t("widget_admin_show_tool_activity"), yesNo(review.show_tool_activity)]
+      ]
+    },
+    {
+      title: t("widget_admin_review_settings"),
+      rows: [
+        [t("widget_admin_retention"), number.format(review.retention_days)],
+        [t("widget_admin_daily_budget"), number.format(review.daily_token_budget)],
+        [
+          t("widget_admin_bot_protection"),
+          review.bot_protection === "altcha" ? "ALTCHA" : t("widget_admin_bot_protection_none")
+        ],
+        [t("widget_admin_store_feedback_text"), yesNo(review.store_feedback_text)]
+      ]
+    }
+  ];
   return (
-    <div className="flex flex-col gap-2 text-sm wrap-anywhere">
-      <p>
-        {t("widget_admin_review_settings", {
-          days: number.format(review.retention_days),
-          budget: number.format(review.daily_token_budget),
-          protection:
-            review.bot_protection === "altcha" ? "ALTCHA" : t("widget_admin_bot_protection_none")
-        })}
-      </p>
-      <p>
-        {t("widget_admin_review_flags", {
-          revision: String(widget.revision),
-          sources: review.show_sources ? t("yes") : t("no"),
-          specialists: review.show_specialist_answers ? t("yes") : t("no"),
-          tools: review.show_tool_activity ? t("yes") : t("no"),
-          feedback: review.store_feedback_text ? t("yes") : t("no")
-        })}
-      </p>
-      {review.allowed_origins.length > 0 && (
-        <p>{t("widget_admin_review_embed", { origins: review.allowed_origins.join(", ") })}</p>
-      )}
-      {review.assistants.map((assistant) => (
-        <div key={assistant.assistant_id}>
-          <p className="font-medium">{assistant.name}</p>
-          {assistant.resources.length ? (
-            <ul className="list-disc space-y-1 pl-5">
-              {reviewRows(assistant.resources).map((resource) => (
-                <li key={resource.key}>
-                  {[
-                    kind[resource.kind],
-                    resource.server,
-                    resource.count ? number.format(resource.count) : resource.name,
-                    state[resource.state]
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+    <div className="flex min-w-0 flex-col gap-4 text-sm wrap-anywhere">
+      <div className="bg-ax-sunken flex flex-wrap items-start justify-between gap-2 rounded-lg px-3 py-2">
+        <dl className="flex min-w-0 flex-wrap gap-x-3">
+          <dt className="font-medium">{t("widget_admin_review_embed")}</dt>
+          <dd className="min-w-0">
+            {review.allowed_origins.length
+              ? review.allowed_origins.map((origin) => <div key={origin}>{origin}</div>)
+              : t("widget_admin_review_no_origins")}
+          </dd>
+        </dl>
+        <span className="text-ax-text-secondary">
+          {t("widget_admin_review_revision", { revision: String(widget.revision) })}
+        </span>
+      </div>
+      <div className="flex flex-col gap-3">
+        <div>
+          <Heading className="text-base font-semibold">
+            {summary.singleAssistant
+              ? t("widget_admin_review_assistant", { name: summary.singleAssistant })
+              : t("widget_admin_review_approval")}
+          </Heading>
+          <p className="text-ax-text-secondary">{policy[summary.policy]}</p>
+        </div>
+        {summary.groups.length === 0 && <p>{t("widget_admin_review_none")}</p>}
+        {summary.groups.map((group) => (
+          <div key={group.state}>
+            <p
+              className={
+                group.state === "pending"
+                  ? "bg-ax-orange-muted text-ax-orange rounded-md px-2 py-1 font-semibold"
+                  : "font-medium"
+              }
+            >
+              {state[group.state]} ({number.format(group.count)})
+            </p>
+            <ul aria-label={state[group.state]} className="mt-1 list-disc space-y-1 pl-5">
+              {group.items.map((item) => (
+                <li key={item.key}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span>
+                      {item.count
+                        ? `${kind[item.kind]} (${number.format(item.count)})`
+                        : item.name || kind[item.kind]}
+                    </span>
+                    <span className="text-ax-text-secondary">
+                      {[
+                        item.name && item.name !== kind[item.kind] && kind[item.kind],
+                        item.server,
+                        item.assistant
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </div>
                 </li>
               ))}
             </ul>
-          ) : (
-            <p className="text-ax-text-secondary">{t("widget_admin_review_none")}</p>
-          )}
-        </div>
-      ))}
-      <p className="text-ax-text-secondary">{notice}</p>
-      {!review.show_tool_activity &&
-        review.assistants.some((a) =>
-          a.resources.some(
-            (r) => (r.kind === "tool" || r.kind === "web_search") && r.state === "allowed"
-          )
-        ) && <p className="text-ax-text-secondary">{t("widget_admin_visitor_access_hidden")}</p>}
+          </div>
+        ))}
+        {summary.hasTools && (
+          <p className="text-ax-text-secondary">{t("widget_admin_review_tools")}</p>
+        )}
+      </div>
+      <div className="border-ax-border grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3 border-t pt-3">
+        {sections.map((section) => (
+          <div key={section.title} className="bg-ax-sunken rounded-lg px-3 py-2">
+            <Heading className="mb-1 font-semibold">{section.title}</Heading>
+            <dl>
+              {section.rows.map(([label, value]) => (
+                <div key={label} className="flex flex-wrap justify-between gap-x-3 py-1">
+                  <dt className="text-ax-text-secondary">{label}</dt>
+                  <dd className="font-medium tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+      {summary.hiddenTools && (
+        <p className="text-ax-text-secondary">{t("widget_admin_visitor_access_hidden")}</p>
+      )}
     </div>
   );
 }

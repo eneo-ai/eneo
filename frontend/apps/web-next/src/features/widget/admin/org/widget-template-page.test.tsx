@@ -241,6 +241,19 @@ describe("WidgetTemplatePage", () => {
     expect(await screen.findByText("Opublicerade ändringar")).toBeTruthy();
   });
 
+  it("Escape dismisses the publication review without publishing", async () => {
+    showPage(template({ has_unpublished_changes: true }));
+    const open = await screen.findByRole("button", { name: "Publicera" });
+    open.focus();
+    fireEvent.click(open);
+    const dialog = await screen.findByRole("dialog", { name: "Publicera till 3 widgetar?" });
+    const target = within(dialog).getByRole("button", { name: "Publicera" });
+    target.focus();
+    fireEvent.keyDown(target, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.POST).not.toHaveBeenCalled();
+  });
+
   it("a template nobody follows publishes without a question", async () => {
     const queryClient = testQueryClient();
     const overviewKey = ["admin", "widgets", "overview"];

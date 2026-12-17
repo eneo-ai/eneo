@@ -29,3 +29,45 @@ export function reviewRows(resources) {
   }
   return rows;
 }
+
+/**
+ * Make the server's decisions scannable across all assistants. The number
+ * next to a decision counts resources, including individual anonymous files.
+ * @param {import("../types/schema").components["schemas"]["WidgetAccessReview"]} review
+ * @param {boolean} active
+ */
+export function accessSummary(review, active) {
+  /** @type {Resource["state"][]} */
+  const decisions = ["pending", "allowed", "blocked", "unavailable"];
+  const singleAssistant =
+    review.assistants.length === 1 ? (review.assistants[0]?.name ?? null) : null;
+  const rows = review.assistants.flatMap((assistant) =>
+    reviewRows(assistant.resources).map((row) => ({
+      ...row,
+      key: assistant.assistant_id + ":" + row.key,
+      assistant: singleAssistant || row.kind === "specialist" ? null : assistant.name
+    }))
+  );
+  const groups = decisions.flatMap((state) => {
+    const items = rows.filter((row) => row.state === state);
+    if (!items.length) return [];
+    return [{ state, items, count: items.reduce((sum, item) => sum + (item.count ?? 1), 0) }];
+  });
+  const pending = groups.some((group) => group.state === "pending");
+  /** @type {"live" | "approved" | "activePending" | "pending"} */
+  const policy = !review.approval_required
+    ? "live"
+    : !pending
+      ? "approved"
+      : active
+        ? "activePending"
+        : "pending";
+  const tools = rows.filter((row) => row.kind === "tool" || row.kind === "web_search");
+  return {
+    groups,
+    singleAssistant,
+    policy,
+    hasTools: tools.some((tool) => tool.state === "allowed" || tool.state === "pending"),
+    hiddenTools: !review.show_tool_activity && tools.some((tool) => tool.state === "allowed")
+  };
+}

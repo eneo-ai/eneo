@@ -4,7 +4,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
-import { AlertDialog } from "@/components/astryx/alert-dialog";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { toastApiError } from "@/lib/api/toast";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
@@ -69,6 +69,7 @@ export function WidgetStatusBar({
     }
   }
   async function archive() {
+    if (archiving) return;
     setArchiving(true);
     try {
       await onArchive();
@@ -120,7 +121,9 @@ export function WidgetStatusBar({
           : null;
   const externalToolsNote =
     isAdmin && blockers.length === 0 && (widget.status === "draft" || widget.status === "paused")
-      ? `${t("widget_admin_visitor_access_specialists")} ${t("widget_admin_external_tools_note")}`
+      ? widget.access_review?.approval_required
+        ? t("widget_admin_external_tools_note")
+        : `${t("widget_admin_visitor_access_specialists")} ${t("widget_admin_external_tools_note")}`
       : null;
   const externalToolsNoteId = `${ids}-external-tools-note`;
   const activateLabel =
@@ -272,17 +275,16 @@ export function WidgetStatusBar({
           reload={onReload}
         />
       )}
-      <AlertDialog
-        isOpen={archiveOpen}
+      <ConfirmDialogControlled
+        open={archiveOpen}
         onOpenChange={(open) => {
           if (!archiving) setArchiveOpen(open);
         }}
         title={t("widget_admin_archive_title")}
         description={t("widget_admin_archive_description")}
-        actionLabel={t("widget_admin_archive")}
-        cancelLabel={t("cancel")}
-        isActionLoading={archiving}
-        onAction={() => void archive()}
+        confirmLabel={t("widget_admin_archive")}
+        pending={archiving}
+        onConfirm={() => void archive()}
       />
     </section>
   );

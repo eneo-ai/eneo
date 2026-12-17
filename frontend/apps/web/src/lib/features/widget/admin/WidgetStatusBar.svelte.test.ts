@@ -46,6 +46,17 @@ function renderBar(autosave: WidgetAutosave, isAdmin = true) {
 }
 
 describe("WidgetStatusBar", () => {
+  test("does not describe automatic access when the organisation requires approval", async () => {
+    renderBar(
+      new WidgetAutosave(
+        widget({ status: "paused", access_review: accessReview([], true) }),
+        vi.fn()
+      )
+    );
+    await expect
+      .element(page.getByRole("button", { name: "widget_admin_resume" }))
+      .toHaveAccessibleDescription("widget_admin_external_tools_note");
+  });
   test.each(["draft", "paused"] as const)("describes %s activation to an admin", async (status) => {
     renderBar(new WidgetAutosave(widget({ status }), vi.fn()));
     const action = status === "paused" ? "widget_admin_resume" : "widget_admin_activate";
