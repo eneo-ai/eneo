@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
+
 import pytest
 from pydantic import ValidationError
 
@@ -204,3 +208,74 @@ def test_payloads_take_only_the_levels_a_model_can_be_sent():
                 "reasoning_effort_options": ["ultra"],
             }
         )
+
+
+@pytest.mark.parametrize("full_form", [False, True])
+async def test_description_edits_preserve_the_entire_snapshot(full_form: bool):
+    snapshot = _discovered()
+    snapshot.temperature.maximum = 0.7
+    model = SimpleNamespace(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        provider_id=uuid4(),
+        name="gpt-4o",
+        reasoning=True,
+        model_kwargs_capabilities=snapshot.model_dump(),
+    )
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.scalar_one_or_none.return_value = model
+    service = tenant_model_service.TenantCompletionModelService(
+        session, SimpleNamespace(tenant_id=model.tenant_id)
+    )
+    payload = TenantCompletionModelUpdate(description="new description")
+    if full_form:
+        payload.name = model.name
+        payload.reasoning = model.reasoning
+    with patch.object(tenant_model_service, "CompletionModelRepository") as repo:
+        repo.return_value.one = AsyncMock(return_value=model)
+        updated = await service.update(model.id, payload)
+    assert updated.description == "new description"
+    assert updated.model_kwargs_capabilities == snapshot.model_dump()
+
+
+async def test_an_explicit_snapshot_cannot_bypass_region_checks_on_create_or_rename():
+    model = SimpleNamespace(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        provider_id=uuid4(),
+        name="eu-west-1/model",
+        reasoning=False,
+        model_kwargs_capabilities=None,
+    )
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.scalar_one_or_none.return_value = model
+    service = tenant_model_service.TenantCompletionModelService(
+        session, SimpleNamespace(tenant_id=model.tenant_id)
+    )
+    name = "ap-southeast-99/model"
+    with patch.object(tenant_model_service, "ModelProviderRepository") as repo:
+        repo.return_value.get_by_id = AsyncMock(
+            return_value=SimpleNamespace(provider_type="bedrock", is_active=True)
+        )
+        with pytest.raises(BadRequestException, match="Bedrock region"):
+            await service.create(
+                TenantCompletionModelCreate(
+                    provider_id=model.provider_id,
+                    name=name,
+                    display_name="Test",
+                    max_input_tokens=4096,
+                    max_output_tokens=64,
+                    model_kwargs_capabilities=_discovered(),
+                )
+            )
+        with pytest.raises(BadRequestException, match="Bedrock region"):
+            await service.update(
+                model.id,
+                TenantCompletionModelUpdate(
+                    name=name, model_kwargs_capabilities=_discovered()
+                ),
+            )
+    assert model.name == "eu-west-1/model"
+    session.flush.assert_not_awaited()

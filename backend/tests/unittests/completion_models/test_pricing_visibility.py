@@ -93,3 +93,16 @@ def test_security_status_projection_hides_pricing_when_not_visible():
 
     assert public.input_cost_per_token is None
     assert public.output_cost_per_token is None
+
+
+def test_blocked_region_is_reported_even_when_pricing_is_hidden():
+    model = _make_model()
+    model.provider_type = "bedrock"
+    model.name = "ap-southeast-99/example"
+    public = CompletionModelSecurityStatus.from_domain(model, show_pricing=False)
+    assert public.route_issue == "unsupported_bedrock_region"
+    assert public.input_cost_per_token is None
+    assert not public.is_deprecated
+
+    model.name = "eu-west-1/example"
+    assert CompletionModelPublic.from_domain(model).route_issue is None

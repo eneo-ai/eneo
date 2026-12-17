@@ -1,20 +1,16 @@
 """Provider-aware resolver for LiteLLM's ``model_cost`` map.
 
-Runtime single source of truth used by:
-  - ``/api/v1/admin/model-providers/model-defaults/`` (interactive lookup).
-  - ``_enrich_with_litellm_metadata`` (live ``/v1/models`` listing enrichment).
-
-The one-shot ``20260501_backfill_model_costs.py`` migration contains an
-intentionally frozen copy of these resolution semantics so it stays runnable
-without importing live application code. Runtime consumers therefore agree
-structurally; changes here must still be checked against that migration copy.
+The catalog, manual defaults, live discovery, deprecation dates and supported
+parameters must agree on which provider owns a model. The older data migration
+20260501_backfill_model_costs.py is frozen and is not run again on upgrades.
 
 Resolution order:
   1. If ``provider_type`` is known, prefer the prefixed entry
      ``{provider_type}/{name}`` so Azure-served ``gpt-4o`` picks up
      ``azure/gpt-4o`` prices and not the bare ``gpt-4o`` (OpenAI) entry.
   2. Exact ``name`` match — LiteLLM lists many models (esp. OpenAI
-     embeddings) only by bare name.
+     embeddings) only by bare name. A known provider must own the row,
+     directly or through an unambiguous LiteLLM pricing bucket.
   3. When provider context is missing, accept a prefixed variant only when
      *exactly one* provider prefix matches. Multiple matches → skip,
      because picking alphabetically silently writes wrong prices to billing
@@ -24,7 +20,19 @@ Resolution order:
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TypedDict
+from typing import TypedDict, cast
+
+import litellm
+
+from eneo.model_providers.infrastructure.provider_type_support import (
+    has_unsupported_bedrock_region,
+    is_supported_provider_type,
+    pricing_bucket_provider,
+)
+from eneo.tenants.provider_field_config import (
+    PROVIDER_ALIASES,
+    get_canonical_provider_type,
+)
 
 
 class ModelCostInfo(TypedDict, total=False):
@@ -36,6 +44,7 @@ class ModelCostInfo(TypedDict, total=False):
     output_vector_size: int | None
     supports_vision: bool
     supports_function_calling: bool
+    supports_sampling_params: bool
     supports_reasoning: bool
     reasoning_effort_levels: list[str]
     supports_none_reasoning_effort: bool
@@ -52,6 +61,12 @@ class ModelCostInfo(TypedDict, total=False):
     # Per-image for image_generation entries (Imagen: output_, DALL-E: input_).
     input_cost_per_image: float | None
     output_cost_per_image: float | None
+
+
+def lookup_model_defaults(name: str, provider_type: str | None) -> ModelCostInfo | None:
+    """Use the installed registry for an exact deployment name."""
+    costs = cast(Mapping[str, ModelCostInfo], getattr(litellm, "model_cost"))
+    return resolve_model_defaults(costs, name, provider_type)
 
 
 def resolve_model_defaults(
@@ -75,20 +90,45 @@ def resolve_model_defaults(
         return None
 
     if provider_type:
+        provider_type = get_canonical_provider_type(provider_type)
+        if provider_type == "bedrock":
+            candidates = [
+                n for n in candidates if not has_unsupported_bedrock_region(n)
+            ]
+        prefixes = [
+            provider_type,
+            *(
+                alias
+                for alias, canonical in PROVIDER_ALIASES.items()
+                if canonical == provider_type
+            ),
+        ]
         for n in candidates:
-            info = model_cost.get(f"{provider_type}/{n}")
-            if info is not None:
-                return info
+            for prefix in prefixes:
+                info = model_cost.get(f"{prefix}/{n}")
+                if info is not None:
+                    return info
 
     for n in candidates:
         info = model_cost.get(n)
-        if info is not None:
+        if info is None:
+            continue
+        if not provider_type:
+            return info
+        owner = get_canonical_provider_type(info.get("litellm_provider", ""))
+        if owner == provider_type:
+            return info
+        if (
+            owner
+            and not is_supported_provider_type(owner)
+            and pricing_bucket_provider(n) == provider_type
+        ):
             return info
 
     if provider_type is None:
-        prefixes = {key.split("/", 1)[0] for key in model_cost if "/" in key}
+        all_prefixes = {key.split("/", 1)[0] for key in model_cost if "/" in key}
         for n in candidates:
-            matching = [p for p in prefixes if f"{p}/{n}" in model_cost]
+            matching = [p for p in all_prefixes if f"{p}/{n}" in model_cost]
             if len(matching) == 1:
                 return model_cost[f"{matching[0]}/{n}"]
     return None

@@ -81,6 +81,10 @@ class TestGetLitellmDeprecationDate:
             result = get_litellm_deprecation_date("nonexistent-model", "openai")
             assert result is None
 
+    def test_self_hosted_name_does_not_inherit_openai_retirement(self, mock_model_cost):
+        with patch("litellm.model_cost", mock_model_cost):
+            assert get_litellm_deprecation_date("gpt-4-0613", "hosted_vllm") is None
+
     def test_self_hosted_model_not_found(self, mock_model_cost):
         """Self-hosted models (hosted_vllm) won't be in model_cost — should return None."""
         with patch("litellm.model_cost", mock_model_cost):

@@ -26,6 +26,7 @@ from eneo.main.exceptions import BadRequestException
 from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
+from eneo.model_providers.domain.model_route import resolve_model_route
 from eneo.sessions.session import SessionUpdate
 
 if TYPE_CHECKING:
@@ -49,12 +50,11 @@ if TYPE_CHECKING:
 
 
 def _litellm_token_counter_name(model: "CompletionModel") -> str:
-    # TenantModelAdapter sends requests as "<provider_type>/<name>" — counting
-    # with the same identifier resolves the same litellm tokenizer instead of
-    # silently falling back to the default one.
-    if model.provider_id and model.provider_type:
-        return f"{model.provider_type}/{model.name}"
-    return model.name
+    """Use the request's route to choose the same tokenizer during preflight."""
+    return resolve_model_route(
+        model_name=model.name,
+        provider_type=model.provider_type if model.provider_id else None,
+    )
 
 
 class ConversationService:

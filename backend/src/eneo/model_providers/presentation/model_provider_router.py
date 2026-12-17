@@ -17,9 +17,6 @@ from eneo.authentication.endpoint_access import (
     Authorization,
     endpoint_access,
 )
-from eneo.completion_models.domain.model_kwargs_capabilities import (
-    reasoning_effort_options_from_model_info,
-)
 from eneo.database.database import AsyncSession, get_session_with_transaction
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
@@ -30,7 +27,7 @@ from eneo.model_providers.domain.connection_check import (
 )
 from eneo.model_providers.domain.model_defaults_lookup import (
     ModelCostInfo,
-    resolve_model_defaults,
+    lookup_model_defaults,
 )
 from eneo.model_providers.domain.model_provider import ModelProvider
 from eneo.model_providers.domain.model_provider_service import (
@@ -38,12 +35,13 @@ from eneo.model_providers.domain.model_provider_service import (
     UNCHANGED,
     ConnectionCheckNotSupportedException,
     ModelCapability,
+    ModelDefaultsResponse,
     ModelProviderService,
+    ModelValidationResult,
     is_hidden_model_name,
     model_capability,
+    model_capability_fields,
     normalize_destination,
-    per_image_cost,
-    per_minute_cost,
 )
 from eneo.model_providers.domain.outbound_header_destinations import (
     without_credentials,
@@ -318,7 +316,9 @@ async def get_provider_capabilities(
         if dep and dep <= today:
             continue
 
-        if is_hidden_model_name(model_key) or model_key.lower().endswith("/container"):
+        if is_hidden_model_name(
+            model_key, hide_latest=False
+        ) or model_key.lower().endswith("/container"):
             continue
 
         # LiteLLM's is_bedrock_pricing_only_model also matches valid routes
@@ -352,8 +352,13 @@ async def get_provider_capabilities(
 
         # LiteLLM can list a model both bare and as "<provider>/<name>". Keep
         # the qualified row: /model-defaults/ resolves that one for the provider.
-        if provider and mode and (is_qualified or name not in raw[provider][mode]):
-            raw[provider][mode][name] = model_capability(name, mode, info)
+        if not provider or not mode:
+            continue
+        # A provider may only have rolling aliases left (e.g. Codestral).
+        # Keep its mode available for manual entry, without recommending aliases.
+        models = raw[provider][mode]
+        if not name.endswith("-latest") and (is_qualified or name not in models):
+            models[name] = model_capability(name, mode, info)
 
     # Build response sorted by release date (newest first)
     providers: dict[str, ProviderCapabilities] = {}
@@ -434,7 +439,7 @@ async def set_favorite_providers(
 
 @router.get(
     "/model-defaults/",
-    response_model=dict[str, object],
+    response_model=ModelDefaultsResponse,
     description=(
         "Look up recommended default values for a model from LiteLLM's "
         "model_cost database."
@@ -458,29 +463,16 @@ async def get_model_defaults(
             "azure/gpt-4o prices instead of openai/gpt-4o."
         ),
     ),
-) -> dict[str, object]:
+) -> ModelDefaultsResponse:
     """Look up recommended default values for a model from LiteLLM's model_cost database."""
-    import litellm
-
-    model_cost = cast(dict[str, ModelCostInfo], getattr(litellm, "model_cost"))
-    info = resolve_model_defaults(model_cost, model_name, provider_type)
+    info = lookup_model_defaults(model_name, provider_type)
 
     if info is None:
         return {"found": False}
-
-    return {
-        "found": True,
-        "max_input_tokens": info.get("max_input_tokens"),
-        "max_output_tokens": info.get("max_output_tokens"),
-        "supports_vision": info.get("supports_vision", False),
-        "supports_function_calling": info.get("supports_function_calling", False),
-        "supports_reasoning": info.get("supports_reasoning", False),
-        "reasoning_effort_options": reasoning_effort_options_from_model_info(info),
-        "input_cost_per_token": info.get("input_cost_per_token"),
-        "output_cost_per_token": info.get("output_cost_per_token"),
-        "cost_per_minute": per_minute_cost(info),
-        "cost_per_image": per_image_cost(info),
-    }
+    mode = LITELLM_MODE_TO_OUR_MODE.get(info.get("mode", ""))
+    if mode is None:
+        return {"found": False}
+    return {"found": True, "mode": mode, **model_capability_fields(mode, info)}
 
 
 @router.get(
@@ -799,11 +791,11 @@ async def test_provider(
 
 @router.post(
     "/{provider_id}/validate-model/",
-    response_model=dict[str, Any],
+    response_model=ModelValidationResult,
     description=(
         "Validate that a model works with this provider by making a minimal API call."
     ),
-    responses=responses.get_responses([403, 404, 503]),
+    responses=responses.get_responses([400, 403, 404, 503]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -815,9 +807,11 @@ async def validate_model(
     body: ValidateModelRequest,
     user: CurrentUser,
     service: ServiceDep,
-) -> dict[str, Any]:
+) -> ModelValidationResult:
     """Validate that a model works with this provider by making a minimal API call."""
-    return await service.validate_model(provider_id, body.model_name, body.model_type)
+    return await service.validate_model(
+        provider_id, body.model_name, body.model_type, user=user
+    )
 
 
 @router.delete(

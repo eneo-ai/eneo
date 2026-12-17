@@ -14,6 +14,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError
 
+from eneo.model_providers.domain.model_defaults_lookup import lookup_model_defaults
+
 logger = logging.getLogger(__name__)
 
 ReasoningEffortLevel = Literal[
@@ -166,8 +168,8 @@ def snapshot_supported_model_kwargs(
     """Convert LiteLLM discovery data into persisted Eneo capabilities.
 
     This is intended for model creation/update, not request-time lookup. The
-    resulting snapshot keeps UI and execution behavior stable across dependency
-    upgrades.
+    resulting snapshot preserves configured ranges. Explicit SDK restrictions
+    are applied separately when resolving the effective controls.
 
     `reasoning` is the admin-declared model flag. It must be honored here:
     discovery is name-based, so opaque routes (e.g. Azure deployment names)
@@ -319,11 +321,44 @@ def coerce_model_kwargs_capabilities(
         return None
 
 
+def _apply_registry_constraints(
+    capabilities: SupportedModelKwargs,
+    *,
+    provider_type: str | None,
+    model_name: str | None,
+    litellm_model_name: str | None,
+) -> SupportedModelKwargs:
+    """Reconcile only explicit SDK declarations, without rewriting stored ranges.
+
+    Unknown deployment names have no registry constraints. A manual selection
+    of reasoning levels (including an empty selection) remains authoritative.
+    """
+    if not (provider_type and model_name) and litellm_model_name:
+        provider_type, _, model_name = litellm_model_name.partition("/")
+    if not provider_type or not model_name:
+        return capabilities
+    info = lookup_model_defaults(model_name, provider_type)
+    if not info or info.get("mode") not in ("chat", "completion"):
+        return capabilities
+
+    changes: dict[str, ModelKwargCapability] = {}
+    if info.get("supports_sampling_params") is False:
+        for name in ("temperature", "top_p", "top_k"):
+            changes[name] = ModelKwargCapability()
+    effort = capabilities.reasoning_effort
+    if effort.supported and not effort.manual and info.get("reasoning_effort_levels"):
+        levels = reasoning_effort_options_from_model_info(info)
+        if levels and levels != effort.options:
+            changes["reasoning_effort"] = effort.model_copy(update={"options": levels})
+    return capabilities.model_copy(update=changes) if changes else capabilities
+
+
 def resolve_supported_model_kwargs(
     *,
     model_kwargs_capabilities: object | None = None,
     reasoning: bool,
     provider_type: str | None = None,
+    model_name: str | None = None,
     litellm_model_name: str | None = None,
     completion_model_id: UUID | None = None,
     tenant_id: UUID | None = None,
@@ -334,24 +369,16 @@ def resolve_supported_model_kwargs(
         tenant_id=tenant_id,
     )
     if override is not None:
-        return _apply_model_capability_flags(override, reasoning=reasoning)
-
-    if reasoning:
-        return _apply_model_capability_flags(
-            _default_supported_model_kwargs(reasoning=reasoning),
-            reasoning=reasoning,
-        )
-
-    # Tenant models run through LiteLLM with drop_params=True, so this contract
-    # can expose the common sampling controls without duplicating provider
-    # support tables in the frontend.
-    if provider_type or litellm_model_name:
-        return _apply_model_capability_flags(
-            _tenant_supported_model_kwargs(),
-            reasoning=reasoning,
-        )
-
-    return _apply_model_capability_flags(
-        _default_supported_model_kwargs(reasoning=reasoning),
-        reasoning=reasoning,
+        capabilities = _apply_model_capability_flags(override, reasoning=reasoning)
+    elif reasoning:
+        capabilities = _default_supported_model_kwargs(reasoning=True)
+    elif provider_type or litellm_model_name:
+        capabilities = _tenant_supported_model_kwargs()
+    else:
+        capabilities = _default_supported_model_kwargs(reasoning=False)
+    return _apply_registry_constraints(
+        capabilities,
+        provider_type=provider_type,
+        model_name=model_name,
+        litellm_model_name=litellm_model_name,
     )

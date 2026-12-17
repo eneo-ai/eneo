@@ -590,3 +590,41 @@ def test_public_completion_model_preserves_litellm_capabilities():
     assert public_model.provider_type == "mistral"
     assert public_model.supported_model_kwargs.reasoning_effort.supported is True
     assert public_model.supported_model_kwargs.top_p.supported is False
+
+
+def test_previous_gemini_snapshot_cannot_offer_sampling_dropped_by_litellm():
+    stored = snapshot_supported_model_kwargs(
+        ["temperature", "top_p", "top_k", "reasoning_effort"], reasoning=True
+    )
+    model = _completion_model_sparse(
+        name="gemini-3.5-flash-lite",
+        provider_type="gemini",
+        reasoning=True,
+        model_kwargs_capabilities=stored,
+    )
+    supported = model.supported_model_kwargs
+    saved = ModelKwargs(temperature=0.2, top_p=0.9, top_k=10, reasoning_effort="high")
+    assert saved.filter_unsupported(supported) == ModelKwargs(reasoning_effort="high")
+    assert stored.temperature.supported
+    assert model.model_copy(
+        update={"provider_type": "hosted_vllm"}
+    ).supported_model_kwargs.temperature.supported
+
+
+def test_new_mistral_levels_replace_discovery_but_keep_manual_choices():
+    stored = snapshot_supported_model_kwargs(
+        ["reasoning_effort"], reasoning=True, reasoning_effort_options=["none", "high"]
+    )
+    model = _completion_model_sparse(
+        name="mistral-large-4",
+        provider_type="mistral",
+        reasoning=True,
+        model_kwargs_capabilities=stored,
+    )
+    assert model.supported_model_kwargs.reasoning_effort.options == [
+        "low",
+        "medium",
+        "high",
+    ]
+    stored.reasoning_effort.manual = True
+    assert model.supported_model_kwargs.reasoning_effort.options == ["none", "high"]

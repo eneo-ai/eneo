@@ -242,13 +242,22 @@ async def test_bedrock_suggestions_only_include_regions_the_sdk_can_route() -> N
     assert _names(providers, "azure", "completion") == ["ap-southeast-99/my-deployment"]
 
 
-async def test_bundled_and_live_suggestions_give_the_same_model_fields() -> None:
+async def test_bundled_live_and_manual_models_have_identical_fields() -> None:
+    user = MagicMock()
     providers = await _catalog()
     for provider, data in providers.items():
         for mode, models in data["models"].items():
             for model in models:
                 live = _enrich_with_litellm_metadata(model["name"], provider)
                 assert live == {"mode": mode, **model}, (provider, model["name"])
+                defaults = await get_model_defaults(
+                    model["name"], _user=user, provider_type=provider
+                )
+                assert {"name": model["name"], **defaults} == {
+                    "found": True,
+                    "mode": mode,
+                    **model,
+                }, (provider, model["name"])
 
 
 async def test_transcription_suggestions_and_defaults_share_the_per_minute_price() -> (
@@ -441,3 +450,69 @@ async def test_model_defaults_carry_the_reasoning_levels() -> None:
     # Nothing is said of a model the registry does not list: the form starts
     # its level boxes empty.
     assert unknown == {"found": False}
+
+
+async def test_rolling_alias_keeps_provider_and_mode_for_manual_entry() -> None:
+    providers = await _catalog(
+        {
+            "codestral/codestral-2405": {
+                "litellm_provider": "codestral",
+                "mode": "chat",
+                "deprecation_date": "2025-06-16",
+            },
+            "codestral/codestral-latest": {
+                "litellm_provider": "codestral",
+                "mode": "chat",
+            },
+            "text-completion-codestral/codestral-latest": {
+                "litellm_provider": "text-completion-codestral",
+                "mode": "completion",
+            },
+        }
+    )
+    for name in ("codestral", "text-completion-codestral"):
+        assert providers[name]["modes"] == ["completion"]
+        assert providers[name]["models"]["completion"] == []
+
+
+async def test_unroutable_bedrock_price_is_not_a_manual_or_live_default() -> None:
+    name = "ap-southeast-99/qwen.qwen3-coder-next"
+    row = {"litellm_provider": "bedrock", "mode": "chat", "max_input_tokens": 4000}
+    with patch("litellm.model_cost", {f"bedrock/{name}": row}):
+        assert await get_model_defaults(name, MagicMock(), "bedrock") == {
+            "found": False
+        }
+        assert _enrich_with_litellm_metadata(name, "bedrock") is None
+
+
+async def test_live_deployment_cannot_inherit_a_foreign_models_settings() -> None:
+    name = "shared-id"
+    row = {"litellm_provider": "openai", "mode": "chat", "input_cost_per_token": 0.1}
+    with patch("litellm.model_cost", {name: row}):
+        assert await get_model_defaults(name, MagicMock(), "hosted_vllm") == {
+            "found": False
+        }
+        assert _enrich_with_litellm_metadata(name, "hosted_vllm", "embedding") == {
+            "name": name,
+            "mode": "embedding",
+        }
+        assert _enrich_with_litellm_metadata(name, "openai", "embedding") == {
+            "name": name,
+            "mode": "embedding",
+        }
+
+
+async def test_manual_embedding_defaults_share_alias_and_dimension_with_catalog():
+    costs: dict[str, ModelCostInfo] = {
+        "vllm/vector": {
+            "litellm_provider": "vllm",
+            "mode": "embedding",
+            "output_vector_size": 384,
+        }
+    }
+    providers = await _catalog(costs)
+    [model] = providers["hosted_vllm"]["models"]["embedding"]
+    with patch("litellm.model_cost", costs):
+        defaults = await get_model_defaults(model["name"], MagicMock(), "hosted_vllm")
+    assert defaults["mode"] == "embedding"
+    assert defaults["output_vector_size"] == model["output_vector_size"] == 384

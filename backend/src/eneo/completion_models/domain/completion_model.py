@@ -130,6 +130,7 @@ class CompletionModel(AIModel):
     def get_supported_model_kwargs(self) -> SupportedModelKwargs:
         return resolve_supported_model_kwargs(
             model_kwargs_capabilities=self.model_kwargs_capabilities,
+            model_name=self.name,
             reasoning=self.reasoning,
             provider_type=self.provider_type,
             litellm_model_name=self.litellm_model_name,

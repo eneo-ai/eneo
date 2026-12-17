@@ -54,7 +54,10 @@ def has_unsupported_bedrock_region(model_name: str) -> bool:
     An unrecognised region stays in the model ID and the request can go to
     the default AWS region. Named routes such as mantle/ are independent.
     """
-    region = re.match(r"^([a-z]{2}(?:-[a-z]+)+-\d+)/", model_name)
+    region = re.match(
+        r"^(?:bedrock/)?(?:(?:invoke|converse)/)?([a-z]{2}(?:-[a-z]+)+-\d+)/",
+        model_name,
+    )
     return (
         region is not None
         and region[1] not in litellm.AmazonBedrockGlobalConfig().get_all_regions()
@@ -84,3 +87,15 @@ def bucket_placements(
         for model_key, providers in homes.items()
         if len(providers) == 1
     }
+
+
+def pricing_bucket_provider(model_key: str) -> str | None:
+    """Resolve one unqualified price using the same membership rule as the catalog."""
+    providers: Mapping[str, Iterable[str]] = getattr(litellm, "models_by_provider")
+    return bucket_placements(
+        {
+            provider: (model_key,)
+            for provider, keys in providers.items()
+            if model_key in keys
+        }
+    ).get(model_key)

@@ -54,10 +54,11 @@ def _service(provider_type: str, endpoint: str = "") -> ModelProviderService:
     provider.provider_type = provider_type
     provider.credentials = {"api_key": "ciphertext"}
     provider.config = {"endpoint": endpoint}
+    provider.outbound_headers = []
     repository = MagicMock()
     repository.get_by_id = AsyncMock(return_value=provider)
     service = ModelProviderService(repository=repository, encryption=MagicMock())
-    service._decrypt_credentials = lambda creds: {"api_key": "test-key"}  # type: ignore[method-assign]
+    service.encryption.decrypt.return_value = "test-key"
     return service
 
 
@@ -103,17 +104,21 @@ class TestValidateRerankModel:
         assert arerank.await_args.kwargs["timeout"] == 7
 
     @pytest.mark.parametrize(
-        ("error_name", "expected"),
+        ("status", "code"),
         [
-            ("AuthenticationError", "Invalid API key"),
-            ("NotFoundError", "Model not found: rerank-v3.5"),
-            ("APIConnectionError", "Could not connect to API"),
+            (403, "provider_permission_denied"),
+            (404, "provider_model_not_found"),
+            (503, "provider_unavailable"),
         ],
     )
-    async def test_provider_errors_map_like_the_other_types(self, error_name, expected):
+    async def test_probe_uses_public_errors(self, status: int, code: str):
         service = _service("cohere")
-        error = type(error_name, (Exception,), {})("boom")
-
+        request = httpx.Request("POST", "https://provider.test/rerank")
+        error = httpx.HTTPStatusError(
+            "upstream failure containing a secret",
+            request=request,
+            response=httpx.Response(status, request=request),
+        )
         with patch.object(
             model_provider_service.litellm_transport,
             "arerank",
@@ -121,7 +126,9 @@ class TestValidateRerankModel:
         ):
             result = await service.validate_model(uuid4(), "rerank-v3.5", "rerank")
 
-        assert result == {"success": False, "error": expected}
+        assert result["success"] is False
+        assert result["code"] == code
+        assert "secret" not in str(result)
 
 
 class TestListAvailableModelsRerankFilter:

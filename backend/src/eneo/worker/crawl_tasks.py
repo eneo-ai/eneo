@@ -32,6 +32,7 @@ from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.logging import get_logger
 from eneo.main.observability import redact_url_query
+from eneo.model_providers.domain.model_route import resolve_model_route
 from eneo.model_providers.infrastructure.litellm_provider import (
     ResolvedLiteLLMProvider,
     load_active_litellm_provider,
@@ -119,10 +120,10 @@ async def _build_embedding_model_spec(
     return EmbeddingModelSpec(
         id=embedding_model.id,
         name=embedding_model.name,
-        litellm_model_name=(
-            f"{provider.provider_type}/{embedding_model.name}"
-            if provider is not None
-            else embedding_model.litellm_model_name
+        litellm_model_name=resolve_model_route(
+            model_name=embedding_model.name,
+            provider_type=provider.provider_type if provider is not None else None,
+            litellm_model_name=embedding_model.litellm_model_name,
         ),
         family=embedding_model.family or None,
         max_input=max_input,

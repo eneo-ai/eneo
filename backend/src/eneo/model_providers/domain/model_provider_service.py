@@ -15,9 +15,11 @@ from eneo.embedding_models.domain.embedding_model_repo import (
 )
 from eneo.main.config import get_settings
 from eneo.main.exceptions import (
+    APIKeyNotConfiguredException,
     BadRequestException,
     EncryptionNotConfiguredException,
     NameCollisionException,
+    ProviderRejectedRequestException,
 )
 from eneo.model_providers.domain.connection_check import (
     ConnectionCheck,
@@ -25,9 +27,10 @@ from eneo.model_providers.domain.connection_check import (
 )
 from eneo.model_providers.domain.model_defaults_lookup import (
     ModelCostInfo,
-    resolve_model_defaults,
+    lookup_model_defaults,
 )
 from eneo.model_providers.domain.model_provider import ModelProvider
+from eneo.model_providers.domain.model_route import resolve_model_route
 from eneo.model_providers.domain.outbound_header_destinations import (
     DestinationProblem,
     destination_problem,
@@ -54,12 +57,15 @@ from eneo.model_providers.domain.provider_api import (
 )
 from eneo.model_providers.infrastructure import litellm_transport
 from eneo.model_providers.infrastructure.litellm_provider import (
+    build_litellm_provider_kwargs,
     embedding_provider_configuration,
 )
 from eneo.model_providers.infrastructure.model_provider_repository import (
     ModelProviderRepository,
 )
 from eneo.model_providers.infrastructure.outbound_headers_runtime import (
+    ProviderOutboundHeaders,
+    apply_outbound_headers,
     decrypt_stored_headers,
 )
 from eneo.model_providers.infrastructure.provider_connection_probe import (
@@ -67,6 +73,7 @@ from eneo.model_providers.infrastructure.provider_connection_probe import (
 )
 from eneo.model_providers.infrastructure.provider_type_support import (
     ProviderTypeProblem,
+    has_unsupported_bedrock_region,
     provider_type_problem,
 )
 from eneo.model_providers.infrastructure.tenant_model_credential_resolver import (
@@ -267,8 +274,14 @@ _IMAGE_NAME_KEYWORDS: tuple[str, ...] = (
 )
 
 
-class ModelCapability(TypedDict, total=False):
-    name: Required[str]
+class ModelValidationResult(TypedDict, total=False):
+    success: Required[bool]
+    message: str
+    error: str
+    code: str
+
+
+class ModelCapabilityFields(TypedDict, total=False):
     max_input_tokens: int | None
     max_output_tokens: int | None
     output_vector_size: int | None
@@ -286,6 +299,15 @@ class ModelCapability(TypedDict, total=False):
     output_cost_per_token: float | None
     cost_per_minute: float | None
     cost_per_image: float | None
+
+
+class ModelCapability(ModelCapabilityFields):
+    name: str
+
+
+class ModelDefaultsResponse(ModelCapabilityFields, total=False):
+    found: Required[bool]
+    mode: str
 
 
 def per_minute_cost(info: ModelCostInfo) -> float | None:
@@ -324,9 +346,9 @@ _NAME_FILTER_SUBSTRINGS: tuple[str, ...] = (
 )
 
 
-def is_hidden_model_name(name: str) -> bool:
+def is_hidden_model_name(name: str, *, hide_latest: bool = True) -> bool:
     lower = name.lower()
-    return name.endswith("-latest") or any(
+    return (hide_latest and name.endswith("-latest")) or any(
         kw in lower for kw in _NAME_FILTER_SUBSTRINGS
     )
 
@@ -356,8 +378,12 @@ def _infer_mode_from_name(name: str) -> str | None:
 
 
 def model_capability(name: str, mode: str, info: ModelCostInfo) -> ModelCapability:
-    """Wizard fields shared by the bundled catalog and live provider listings."""
-    model: ModelCapability = {"name": name}
+    return {"name": name, **model_capability_fields(mode, info)}
+
+
+def model_capability_fields(mode: str, info: ModelCostInfo) -> ModelCapabilityFields:
+    """One projection for the catalog, live provider listings and manual lookup."""
+    model: ModelCapabilityFields = {}
     if mode in ("completion", "embedding"):
         model["max_input_tokens"] = info.get("max_input_tokens")
         model["input_cost_per_token"] = info.get("input_cost_per_token")
@@ -402,13 +428,13 @@ def _enrich_with_litellm_metadata(
     inference, so embedding models with non-obvious names like
     ``intfloat/multilingual-e5-large`` get classified correctly.
     """
-    import litellm
-
     if is_hidden_model_name(name) or "/container" in name.lower():
         return None
 
-    model_cost = getattr(litellm, "model_cost", {})
-    info = resolve_model_defaults(model_cost, name, provider_type)
+    if provider_type == "bedrock" and has_unsupported_bedrock_region(name):
+        return None
+
+    info = lookup_model_defaults(name, provider_type)
 
     if info is None:
         chosen = mode_hint or _infer_mode_from_name(name)
@@ -418,6 +444,10 @@ def _enrich_with_litellm_metadata(
 
     litellm_mode = info.get("mode", "")
     mode = LITELLM_MODE_TO_OUR_MODE.get(litellm_mode)
+    if mode_hint and mode_hint != mode:
+        # A deployment may repurpose an ID. Its live type wins, but prices
+        # and limits for another kind of request do not apply.
+        return {"name": name, "mode": mode_hint}
     if mode is None:
         return None
 
@@ -548,14 +578,18 @@ class ModelProviderService:
         module-level ``effective_endpoint``, which the API-key rule uses, there
         is no vendor default: headers need an explicitly configured endpoint.
         """
-        resolver = TenantModelCredentialResolver(
+        return self._credential_resolver(provider).get_credential_field("endpoint")
+
+    def _credential_resolver(
+        self, provider: ModelProvider
+    ) -> TenantModelCredentialResolver:
+        return TenantModelCredentialResolver(
             provider_id=provider.id,
             provider_type=provider.provider_type,
             credentials=provider.credentials,
             config=provider.config,
             encryption_service=self.encryption,
         )
-        return resolver.get_credential_field("endpoint")
 
     def _header_destination_problem(
         self, provider: ModelProvider
@@ -835,81 +869,69 @@ class ModelProviderService:
         return self._decrypt_credentials(provider.credentials)
 
     async def validate_model(
-        self, provider_id: UUID, model_name: str, model_type: str
-    ) -> dict[str, Any]:
-        """Validate a model by making a minimal LiteLLM call.
-
-        For completion models: sends a single-token completion request.
-        For embedding models: sends a minimal embedding request.
-        For transcription models: skips validation (requires audio file).
-        For image models: skips validation (a real generation is billed and
-        slow; a wrong name surfaces on first use through the provider error).
-        For rerank models: sends one short query with two documents.
-        """
+        self,
+        provider_id: UUID,
+        model_name: str,
+        model_type: str,
+        *,
+        user: "UserInDB | None" = None,
+    ) -> ModelValidationResult:
+        """Run a small request with the same route, credentials and header policy as inference."""
+        provider = await self.repository.get_by_id(provider_id)
+        route = resolve_model_route(
+            provider_type=provider.provider_type, model_name=model_name
+        )
+        # Transcription needs audio and image generation would incur a charge.
         if model_type in ("transcription", "image"):
             return {
                 "success": True,
                 "message": f"Validation skipped for {model_type} models",
             }
 
-        import litellm
-
-        provider = await self.repository.get_by_id(provider_id)
-        decrypted_creds = self._decrypt_credentials(provider.credentials)
-        api_key = str(decrypted_creds.get("api_key") or "").strip()
-        provider_type = provider.provider_type.lower()
-
-        # Build the litellm model identifier
-        # For vLLM, use hosted_vllm prefix for litellm compliance
-        if provider_type == "vllm":
-            litellm_model = f"hosted_vllm/{model_name}"
-        elif provider_type == "azure":
-            litellm_model = f"azure/{model_name}"
-        else:
-            litellm_model = f"{provider_type}/{model_name}"
-
-        kwargs: dict[str, Any] = {"model": litellm_model, "api_key": api_key}
-
-        # Add provider-specific config
-        if provider_type == "azure":
-            kwargs["api_base"] = provider.config.get("endpoint", "")
-            kwargs["api_version"] = provider.config.get(
-                "api_version", "2024-02-15-preview"
-            )
-        elif provider_type in ("vllm",) or provider.config.get("endpoint"):
-            kwargs["api_base"] = provider.config.get("endpoint", "")
-
-        aembedding: Any = getattr(litellm, "aembedding")
-        acompletion: Any = getattr(litellm, "acompletion")
-
         try:
+            kwargs = build_litellm_provider_kwargs(self._credential_resolver(provider))
+            kwargs["model"] = route
+            headers = ProviderOutboundHeaders.load(
+                provider_id=provider.id,
+                provider_type=provider.provider_type,
+                stored=provider.outbound_headers,
+                encryption=self.encryption,
+                user=user,
+            )
+            apply_outbound_headers(kwargs, headers)
             if model_type == "embedding":
-                await aembedding(input=["test"], **kwargs)
+                await litellm_transport.aembedding(input=["test"], **kwargs)
             elif model_type == "rerank":
                 await litellm_transport.arerank(
                     query="test",
-                    documents=["first document", "second document"],
+                    documents=["test", "another document"],
                     top_n=1,
                     timeout=get_settings().rerank_request_timeout_seconds,
                     **kwargs,
                 )
             else:
-                await acompletion(
+                await litellm_transport.acompletion(
                     messages=[{"role": "user", "content": "hi"}],
                     max_completion_tokens=10,
                     drop_params=True,
                     **kwargs,
                 )
-            return {"success": True, "message": "Model validated successfully"}
-        except Exception as e:
-            error_name = e.__class__.__name__
-            if error_name == "AuthenticationError":
-                return {"success": False, "error": "Invalid API key"}
-            if error_name == "NotFoundError":
-                return {"success": False, "error": f"Model not found: {model_name}"}
-            if error_name == "APIConnectionError":
-                return {"success": False, "error": "Could not connect to API"}
-            return {"success": False, "error": f"Validation failed: {str(e)}"}
+        except (APIKeyNotConfiguredException, litellm_transport.AuthenticationError):
+            return {
+                "success": False,
+                "error": "Invalid API key or provider configuration",
+            }
+        except ProviderRejectedRequestException as exc:
+            # Header policy errors have already been sanitized by the runtime.
+            return {
+                "success": False,
+                "error": str(exc),
+                "code": exc.code or "provider_rejected_request",
+            }
+        except Exception as exc:
+            failure = litellm_transport.classify_provider_failure(exc)
+            return {"success": False, "error": failure.message, "code": failure.code}
+        return {"success": True, "message": "Model validated successfully"}
 
     async def _fetch_live_models(
         self, provider_type: str, api_key: str, endpoint: str

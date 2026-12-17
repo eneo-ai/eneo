@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from eneo.main.models import NOT_PROVIDED, ModelId, NotProvided
+from eneo.model_providers.domain.model_route import ModelRouteIssue, model_route_issue
 from eneo.rerank_models.domain.rerank_model import RerankModel
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
@@ -33,6 +34,7 @@ class RerankModelPublic(BaseModel):
     provider_id: Optional[UUID] = None
     provider_name: Optional[str] = None
     provider_type: Optional[str] = None
+    route_issue: ModelRouteIssue | None = None
     deprecation_date: Optional[str] = None
     candidate_factor: int
     max_candidates: int
@@ -65,6 +67,9 @@ class RerankModelPublic(BaseModel):
             provider_id=model.provider_id,
             provider_name=model.provider_name,
             provider_type=model.provider_type,
+            route_issue=model_route_issue(
+                model_name=model.name, provider_type=model.provider_type
+            ),
             deprecation_date=model.litellm_deprecation_date,
             candidate_factor=model.candidate_factor,
             max_candidates=model.max_candidates,

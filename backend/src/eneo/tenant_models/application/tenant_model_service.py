@@ -52,6 +52,7 @@ from eneo.main.exceptions import (
     NotFoundException,
     UnauthorizedException,
 )
+from eneo.model_providers.domain.model_provider import ModelProvider
 from eneo.model_providers.domain.model_route import resolve_model_route
 from eneo.model_providers.infrastructure.litellm_transport import (
     get_model_info,
@@ -109,8 +110,8 @@ logger = logging.getLogger(__name__)
 
 
 async def _validate_active_provider(
-    session: "AsyncSession", provider_id: UUID, tenant_id: UUID
-) -> Any:
+    session: "AsyncSession", provider_id: UUID, tenant_id: UUID, model_name: str
+) -> ModelProvider:
     """Confirm the provider exists in this tenant and is currently active.
 
     Raises `NotFoundException` (cross-tenant or unknown ID) or
@@ -120,6 +121,7 @@ async def _validate_active_provider(
     provider = await repo.get_by_id(provider_id)
     if not provider.is_active:
         raise BadRequestException("Model provider is not active")
+    resolve_model_route(provider_type=provider.provider_type, model_name=model_name)
     return provider
 
 
@@ -304,7 +306,7 @@ class TenantCompletionModelService:
         ):
             raise BadRequestException(_LEVELS_NEED_REASONING)
         provider = await _validate_active_provider(
-            self.session, payload.provider_id, self.user.tenant_id
+            self.session, payload.provider_id, self.user.tenant_id, payload.name
         )
         await _validate_unique_display_name(
             self.session,
@@ -381,6 +383,51 @@ class TenantCompletionModelService:
         )
         return loaded
 
+    async def _updated_capabilities(
+        self, model: CompletionModels, payload: "TenantCompletionModelUpdate"
+    ) -> dict[str, object] | None:
+        """Decide against the original row, before assigning any edited values."""
+        name = payload.name if payload.name is not None else model.name
+        reasoning = (
+            payload.reasoning if payload.reasoning is not None else model.reasoning
+        )
+        levels_provided = "reasoning_effort_options" in payload.model_fields_set
+        explicit = "model_kwargs_capabilities" in payload.model_fields_set
+        changed = name != model.name or reasoning != model.reasoning
+        if not changed and not levels_provided and not explicit:
+            return model.model_kwargs_capabilities
+
+        replacement = payload.model_kwargs_capabilities
+        if explicit and name == model.name:
+            return replacement.model_dump() if replacement is not None else None
+
+        if model.provider_id is None:
+            raise BadRequestException("Tenant completion model is missing its provider")
+        provider = await ModelProviderRepository(
+            session=self.session,
+            tenant_id=self.user.tenant_id,
+        ).get_by_id(model.provider_id)
+        if explicit:
+            # Even a complete replacement snapshot must use a routable model.
+            resolve_model_route(provider_type=provider.provider_type, model_name=name)
+            return replacement.model_dump() if replacement is not None else None
+
+        manual_levels = _manual_levels_after_update(
+            reasoning=reasoning,
+            provided=levels_provided,
+            payload_levels=payload.reasoning_effort_options,
+            stored_capabilities=model.model_kwargs_capabilities,
+        )
+        refreshed = _snapshot_completion_capabilities(
+            provider.provider_type,
+            name,
+            reasoning=reasoning,
+            manual_reasoning_effort_options=manual_levels,
+        )
+        if changed:
+            return refreshed
+        return _with_reasoning_levels_from(model.model_kwargs_capabilities, refreshed)
+
     async def update(
         self, model_id: UUID, payload: "TenantCompletionModelUpdate"
     ) -> "CompletionModel":
@@ -397,6 +444,9 @@ class TenantCompletionModelService:
         _ensure_tenant_owned(model)
 
         provided = payload.model_fields_set
+        model.model_kwargs_capabilities = await self._updated_capabilities(
+            model, payload
+        )
         if payload.name is not None:
             model.name = payload.name
         if payload.display_name is not None:
@@ -431,49 +481,6 @@ class TenantCompletionModelService:
             model.input_cost_per_token = payload.input_cost_per_token
         if "output_cost_per_token" in provided:
             model.output_cost_per_token = payload.output_cost_per_token
-        if "model_kwargs_capabilities" in provided:
-            # A capability payload is the whole snapshot: it wins over
-            # discovery and over reasoning levels sent with it.
-            model.model_kwargs_capabilities = (
-                payload.model_kwargs_capabilities.model_dump()
-                if payload.model_kwargs_capabilities is not None
-                else None
-            )
-        else:
-            levels_provided = "reasoning_effort_options" in provided
-            manual_levels = _manual_levels_after_update(
-                reasoning=model.reasoning,
-                provided=levels_provided,
-                payload_levels=payload.reasoning_effort_options,
-                stored_capabilities=model.model_kwargs_capabilities,
-            )
-            # A name or reasoning change invalidates the stored capability
-            # snapshot; re-discover with the fields settled. Levels on their
-            # own replace only their member of it.
-            invalidated = payload.name is not None or payload.reasoning is not None
-            if invalidated or levels_provided:
-                if model.provider_id is None:
-                    raise BadRequestException(
-                        "Tenant completion model is missing its provider"
-                    )
-                provider_repo = ModelProviderRepository(
-                    session=self.session,
-                    tenant_id=self.user.tenant_id,
-                )
-                provider = await provider_repo.get_by_id(model.provider_id)
-                refreshed = _snapshot_completion_capabilities(
-                    provider.provider_type,
-                    model.name,
-                    reasoning=model.reasoning,
-                    manual_reasoning_effort_options=manual_levels,
-                )
-                model.model_kwargs_capabilities = (
-                    refreshed
-                    if invalidated
-                    else _with_reasoning_levels_from(
-                        model.model_kwargs_capabilities, refreshed
-                    )
-                )
         if "is_default" in provided and payload.is_default is not None:
             if payload.is_default:
                 await _unset_other_defaults(
@@ -557,7 +564,7 @@ class TenantEmbeddingModelService:
 
     async def create(self, payload: "TenantEmbeddingModelCreate") -> "EmbeddingModel":
         await _validate_active_provider(
-            self.session, payload.provider_id, self.user.tenant_id
+            self.session, payload.provider_id, self.user.tenant_id, payload.name
         )
         await _validate_unique_display_name(
             self.session,
@@ -791,7 +798,7 @@ class TenantTranscriptionModelService:
         self, payload: "TenantTranscriptionModelCreate"
     ) -> "TranscriptionModel":
         await _validate_active_provider(
-            self.session, payload.provider_id, self.user.tenant_id
+            self.session, payload.provider_id, self.user.tenant_id, payload.name
         )
         await _validate_unique_display_name(
             self.session,
@@ -995,7 +1002,7 @@ class TenantImageModelService:
 
     async def create(self, payload: "TenantImageModelCreate") -> "ImageModel":
         await _validate_active_provider(
-            self.session, payload.provider_id, self.user.tenant_id
+            self.session, payload.provider_id, self.user.tenant_id, payload.name
         )
         await _validate_unique_display_name(
             self.session,
@@ -1188,7 +1195,7 @@ class TenantRerankModelService:
 
     async def create(self, payload: "TenantRerankModelCreate") -> "RerankModel":
         provider = await _validate_active_provider(
-            self.session, payload.provider_id, self.user.tenant_id
+            self.session, payload.provider_id, self.user.tenant_id, payload.name
         )
         await _validate_unique_display_name(
             self.session,
