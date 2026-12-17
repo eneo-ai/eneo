@@ -211,6 +211,37 @@ async def test_the_ids_that_pricing_templates_refer_to_stay() -> None:
     ]
 
 
+async def test_bedrock_suggestions_only_include_regions_the_sdk_can_route() -> None:
+    # A price row can exist even when LiteLLM would send that model to its
+    # default region. Use a fictitious region so future SDK additions still work.
+    providers = await _catalog(
+        {
+            "bedrock/ap-southeast-99/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "bedrock/eu-west-1/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "bedrock/us-gov-west-1/amazon.nova-lite-v1:0": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "azure/ap-southeast-99/my-deployment": {
+                "litellm_provider": "azure",
+                "mode": "chat",
+            },
+        }
+    )
+
+    assert set(_names(providers, "bedrock", "completion")) == {
+        "eu-west-1/deepseek.v3.2",
+        "us-gov-west-1/amazon.nova-lite-v1:0",
+    }
+    assert _names(providers, "azure", "completion") == ["ap-southeast-99/my-deployment"]
+
+
 async def test_bundled_and_live_suggestions_give_the_same_model_fields() -> None:
     providers = await _catalog()
     for provider, data in providers.items():

@@ -368,12 +368,12 @@
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "Choose models without extra price entries",
-            "sv": "Välj modeller utan extra prisrader"
+            "en": "Choose models from a more accurate catalog",
+            "sv": "Få träffsäkrare förslag när du väljer modell"
           },
           "body": {
-            "en": "When you add a model under Administration › Models, the catalog no longer lists Zoom transcription options or image size prices as separate models.",
-            "sv": "När du lägger till en modell under Administration › Modeller visas inte längre tillval för Zooms transkribering eller priser för olika bildstorlekar som egna modeller."
+            "en": "When you add a model under Administration › Models, the catalog skips Amazon Bedrock regions that Eneo cannot route to. Zoom transcription options and image size prices no longer appear as separate models.",
+            "sv": "När du lägger till en modell under Administration › Modeller döljer katalogen de Amazon Bedrock-regioner som Eneo inte kan skicka anrop till. Tillval för Zooms transkribering och priser för olika bildstorlekar visas inte längre som egna modeller."
           }
         },
         {

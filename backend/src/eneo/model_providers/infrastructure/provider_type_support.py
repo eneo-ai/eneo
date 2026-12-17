@@ -6,6 +6,7 @@ and ``chatgpt`` it starts an OAuth device flow that waits for minutes.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from enum import Enum
 
@@ -45,6 +46,19 @@ def provider_type_problem(provider_type: str) -> ProviderTypeProblem | None:
 
 def is_supported_provider_type(provider_type: str) -> bool:
     return provider_type_problem(provider_type) is None
+
+
+def has_unsupported_bedrock_region(model_name: str) -> bool:
+    """A regional price can exist before LiteLLM routes that region.
+
+    An unrecognised region stays in the model ID and the request can go to
+    the default AWS region. Named routes such as mantle/ are independent.
+    """
+    region = re.match(r"^([a-z]{2}(?:-[a-z]+)+-\d+)/", model_name)
+    return (
+        region is not None
+        and region[1] not in litellm.AmazonBedrockGlobalConfig().get_all_regions()
+    )
 
 
 def bucket_placements(

@@ -62,6 +62,7 @@ from eneo.model_providers.infrastructure.model_provider_repository import (
 )
 from eneo.model_providers.infrastructure.provider_type_support import (
     bucket_placements,
+    has_unsupported_bedrock_region,
     is_supported_provider_type,
 )
 from eneo.model_providers.presentation.model_provider_models import (
@@ -345,6 +346,8 @@ async def get_provider_capabilities(
         name = model_key.removeprefix(f"{provider}/")
         if name == model_key and raw_provider != provider:
             name = model_key.removeprefix(f"{raw_provider}/")
+        if provider == "bedrock" and has_unsupported_bedrock_region(name):
+            continue
         is_qualified = name != model_key
 
         # LiteLLM can list a model both bare and as "<provider>/<name>". Keep
