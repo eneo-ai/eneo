@@ -46,7 +46,12 @@ import { toastApiError } from "@/lib/api/toast";
 import { docsUrl } from "@/lib/docs";
 import { useSecretMutation } from "@/lib/api/use-secret-mutation";
 import { toast } from "@/lib/toast";
-import { SHAREPOINT_APP_KEY, type SharePointApp, sharepointAppQueryOptions } from "./integrations";
+import {
+  SHAREPOINT_APP_KEY,
+  type SharePointApp,
+  sharepointAppQueryOptions,
+  useSharePointConflict
+} from "./integrations";
 import { followServiceAccountSignIn, toastSignInError } from "./service-account-sign-in";
 import {
   classifyMicrosoftAuthError,
@@ -128,9 +133,11 @@ function CautionNote({ children }: { children: ReactNode }) {
 /** The saved app: what it is, a test of the stored sign-in and, for a service account, a new sign-in. */
 function CurrentConfiguration({
   config,
+  onConflict,
   simulate
 }: {
   config: SharePointApp;
+  onConflict: () => void;
   simulate?: (action: "test" | "reauthenticate") => TestResult;
 }) {
   const t = useTranslations();
@@ -139,7 +146,7 @@ function CurrentConfiguration({
   const reauthHintId = useId();
   const [simulatedResult, setSimulatedResult] = useState<TestResult | null>(null);
   const storedTest = useStoredSharePointConnectionTest();
-  const reauth = useServiceAccountReauthentication();
+  const reauth = useServiceAccountReauthentication(config.configuration_revision, onConflict);
   // Stays busy after success: the browser is on its way to Microsoft.
   const result = simulate ? simulatedResult : storedTest.result;
   const redirecting = reauth.isPending || reauth.isSuccess;
@@ -241,7 +248,7 @@ export function SharePointAppConfigDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onRequestDelete: () => void;
+  onRequestDelete: (revision: string) => void;
   demo?: {
     scenario: SetupScenario;
     setScenario: (scenario: SetupScenario) => void;
@@ -262,7 +269,10 @@ export function SharePointAppConfigDialog({
       ? createSharePointSetupFixtureConfig({ authMethod: "service_account" })
       : null
   );
-  const config = demo ? demoConfig : configQuery.data;
+  // A background refetch must not retarget a secret already being edited.
+  const [editing, setEditing] = useState<SharePointApp | null>(null);
+  const config = editing ?? (demo ? demoConfig : configQuery.data);
+  const handleConflict = useSharePointConflict();
   const isPending = !demo && configQuery.isPending;
   const loadFailed = !demo && blockingError(configQuery);
 
@@ -271,7 +281,7 @@ export function SharePointAppConfigDialog({
   const [clientSecret, setClientSecret] = useState("");
   const [clientSecretConfirmation, setClientSecretConfirmation] = useState("");
   const [tenantDomain, setTenantDomain] = useState("");
-  const [updatingSecret, setUpdatingSecret] = useState(false);
+  const updatingSecret = editing !== null;
   const [submitted, setSubmitted] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const clientIdRef = useRef<HTMLInputElement>(null);
@@ -307,7 +317,7 @@ export function SharePointAppConfigDialog({
   function changeOpen(next: boolean) {
     if (!next) {
       clearClientSecret();
-      setUpdatingSecret(false);
+      setEditing(null);
       forgetDraftTest();
     }
     onOpenChange(next);
@@ -318,14 +328,14 @@ export function SharePointAppConfigDialog({
   function startUpdatingSecret() {
     flushSync(() => {
       clearClientSecret();
-      setUpdatingSecret(true);
+      setEditing(config ?? null);
     });
     secretRef.current?.focus();
   }
 
   function stopUpdatingSecret() {
     flushSync(() => {
-      setUpdatingSecret(false);
+      setEditing(null);
       clearClientSecret();
     });
     updateSecretRef.current?.focus();
@@ -390,11 +400,14 @@ export function SharePointAppConfigDialog({
       toast.success(t("sharepoint_app_configured_successfully"));
       void invalidate();
       clearClientSecret();
-      setUpdatingSecret(false);
+      setEditing(null);
       setTestResult(null);
       onOpenChange(false);
     },
-    onError: (error) => toastApiError(error, t)
+    onError: (error) => {
+      if (handleConflict(error)) changeOpen(false);
+      else toastApiError(error, t);
+    }
   });
 
   const startOAuth = useMutation({
@@ -410,7 +423,10 @@ export function SharePointAppConfigDialog({
         })
       ),
     onSuccess: (start) => followServiceAccountSignIn(start, t),
-    onError: (error) => toastSignInError(error, t)
+    onError: (error) => {
+      if (handleConflict(error)) changeOpen(false);
+      else toastSignInError(error, t);
+    }
   });
   // Stays busy after success: the browser is on its way to Microsoft.
   const signingIn = startOAuth.isPending || startOAuth.isSuccess;
@@ -452,13 +468,14 @@ export function SharePointAppConfigDialog({
       );
       demo.onConnected();
       clearClientSecret();
-      setUpdatingSecret(false);
+      setEditing(null);
       setTestResult(null);
       toast.success(t("sharepoint_fixture_simulated_saved"));
     } else if (!config && authMethod === "service_account") {
       startOAuth.mutate();
     } else {
       save.mutate({
+        ...(config && { expected_revision: config.configuration_revision }),
         client_id: config?.client_id ?? clientId.trim(),
         client_secret: clientSecret,
         tenant_domain: config?.tenant_domain ?? tenantDomain.trim()
@@ -517,6 +534,7 @@ export function SharePointAppConfigDialog({
           <div className="flex flex-col gap-4">
             <CurrentConfiguration
               config={config}
+              onConflict={() => changeOpen(false)}
               simulate={demo ? testDemoConnection : undefined}
             />
             {demo && !updatingSecret && (
@@ -668,7 +686,7 @@ export function SharePointAppConfigDialog({
                 <Button
                   label={t("delete_sharepoint_app")}
                   variant="destructive"
-                  onClick={onRequestDelete}
+                  onClick={() => onRequestDelete(config.configuration_revision)}
                 />
               </>
             )

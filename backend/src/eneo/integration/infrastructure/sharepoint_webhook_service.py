@@ -3,8 +3,8 @@ from __future__ import annotations
 import hmac
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import TYPE_CHECKING, cast
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.database.tables.integration_table import (
     Integration,
+    OauthToken,
     TenantIntegration,
 )
 from eneo.database.tables.integration_table import (
@@ -25,6 +26,10 @@ from eneo.database.tables.tenant_sharepoint_app_table import TenantSharePointApp
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.users_table import Users
 from eneo.database.transaction_callbacks import after_outer_transaction
+from eneo.integration.domain.entities.integration_knowledge import (
+    SYNC_STATUS_NEVER,
+    sharepoint_change_can_sync,
+)
 from eneo.integration.domain.entities.sharepoint_subscription import (
     SharePointSubscription,
 )
@@ -32,7 +37,10 @@ from eneo.integration.domain.repositories.oauth_token_repo import OauthTokenRepo
 from eneo.integration.domain.repositories.sharepoint_subscription_repo import (
     SharePointSubscriptionRepository,
 )
-from eneo.integration.domain.task_params import SharepointContentTaskParam
+from eneo.integration.domain.task_params import (
+    SharepointContentTaskParam,
+    SharePointSyncRetry,
+)
 from eneo.integration.infrastructure.connection_owner import owner_can_sign_in
 from eneo.integration.infrastructure.content_service.types import (
     SharePointWebhookNotification,
@@ -101,11 +109,42 @@ class SubscriptionMaintenance:
     event: str
 
 
+_CatchUpReason = Literal["markers", "stale", "retries"]
+
+
 @dataclass(frozen=True)
 class _CatchUpCandidate:
     id: UUID
     has_delta_token: bool
     last_activity: datetime
+    full_sync_retry_at: datetime | None = None
+    last_sync_status: str = SYNC_STATUS_NEVER
+
+    def reason(
+        self, state: _SyncState, *, now: datetime, stale_before: datetime
+    ) -> _CatchUpReason | None:
+        if state.running or state.queued:
+            return None
+        if state.full_requested or (
+            state.delta_requested
+            and sharepoint_change_can_sync(
+                has_delta_token=self.has_delta_token,
+                last_sync_status=self.last_sync_status,
+                full_sync_retry_at=self.full_sync_retry_at,
+            )
+        ):
+            return None if state.marker_recently_caught_up else "markers"
+        if self.has_delta_token:
+            if self.last_activity < stale_before and not state.recently_caught_up:
+                return "stale"
+            return None
+        if (
+            self.full_sync_retry_at is not None
+            and self.full_sync_retry_at <= now
+            and not state.marker_recently_caught_up
+        ):
+            return "retries"
+        return None
 
 
 @dataclass(frozen=True)
@@ -355,7 +394,7 @@ class SharepointWebhookService:
                 knowledge_db,
                 user_integration_db,
                 context=context,
-                fallback_resource=fallback,
+                notification_resource=fallback,
             ):
                 queued += 1
         return queued
@@ -493,7 +532,7 @@ class SharepointWebhookService:
                 knowledge_db,
                 user_integration_db,
                 context=context,
-                fallback_resource=(resource_type, resource_id),
+                notification_resource=(resource_type, resource_id),
             ):
                 queued_knowledge.add(knowledge_id_str)
 
@@ -522,36 +561,14 @@ class SharepointWebhookService:
             knowledge_db, user_integration_db, context=_QueueContext(), full=full
         )
 
-    async def _queue_sync(
+    async def _sync_params(
         self,
         knowledge_db: IntegrationKnowledgeDBModel,
         user_integration_db: UserIntegrationDBModel,
-        *,
-        context: "_QueueContext",
-        full: bool = False,
-        fallback_resource: tuple[str, str] | None = None,
-    ) -> Task | None:
-        """Queue one sync job for a knowledge row; None when nothing was queued.
-
-        The job runs with the connection's own credentials: the tenant app,
-        or the OAuth token of the person who connected. ``fallback_resource``
-        is the notified subscription's (kind, id), used when the row lacks
-        its own site or drive id.
-        """
-        knowledge_id_str = str(knowledge_db.id)
-        # Validate that user_integration_db.id is not None before proceeding
-        # (id is always populated from DB; this guards against unexpected None)
-        ui_id = user_integration_db.id
-        if ui_id is None:  # pyright: ignore[reportUnnecessaryComparison]  # defensive guard: DB id is non-null in practice
-            logger.error(
-                "user_integration_db.id is None for knowledge %s; skipping",
-                knowledge_db.id,
-            )
-            return None
-
-        # Determine authentication method and fetch appropriate credentials
-        # For tenant_app integrations: use tenant_app_id, no OAuth token
-        # For user_oauth integrations: use OAuth token, no tenant_app_id
+        user_id_for_job: UUID,
+        resource_type: str,
+        resource_id: str | None,
+    ) -> SharepointContentTaskParam | None:
         token_id: UUID | None = None
         tenant_app_id: UUID | None = None
 
@@ -584,13 +601,86 @@ class SharepointWebhookService:
                 f"Using OAuth token {token_id} for integration {user_integration_db.id}"
             )
 
-        # Determine which user to use for job creation
-        # For tenant_app integrations (user_id=None), use a tenant admin
-        # For user_oauth integrations, use the specific user
+        site_id_value = (
+            knowledge_db.site_id if isinstance(knowledge_db.site_id, str) else None
+        )
+        drive_id_value = (
+            knowledge_db.drive_id if isinstance(knowledge_db.drive_id, str) else None
+        )
+        resource_type_value = (
+            knowledge_db.resource_type
+            if isinstance(knowledge_db.resource_type, str)
+            and knowledge_db.resource_type in {"site", "onedrive"}
+            else None
+        )
+        site_id_param = site_id_value or (
+            resource_id if resource_type == "site" else None
+        )
+        drive_id_param = drive_id_value or (
+            resource_id if resource_type == "drive" else None
+        )
+        if not site_id_param and not drive_id_param:
+            logger.warning(
+                "Knowledge %s has no site or drive to sync; skipping",
+                knowledge_db.id,
+            )
+            return None
+
+        return SharepointContentTaskParam(
+            user_id=user_id_for_job,
+            id=user_integration_db.id,
+            token_id=token_id,  # None for tenant_app, UUID for user_oauth
+            tenant_app_id=tenant_app_id,  # UUID for tenant_app, None for user_oauth
+            integration_knowledge_id=knowledge_db.id,
+            site_id=site_id_param,
+            drive_id=drive_id_param,
+            folder_id=knowledge_db.folder_id,
+            folder_path=knowledge_db.folder_path,
+            resource_type=resource_type_value
+            or ("onedrive" if resource_type == "drive" else "site"),
+        )
+
+    async def _queue_sync(
+        self,
+        knowledge_db: IntegrationKnowledgeDBModel,
+        user_integration_db: UserIntegrationDBModel,
+        *,
+        context: "_QueueContext",
+        full: bool = False,
+        notification_resource: tuple[str, str] | None = None,
+        retry_at: datetime | None = None,
+    ) -> Task | None:
+        """Queue one sync job for a knowledge row; None when nothing was queued.
+
+        The job runs with the connection's own credentials: the tenant app,
+        or the OAuth token of the person who connected. ``notification_resource``
+        is the notified subscription's (kind, id), used when the row lacks
+        its own site or drive id.
+        """
+        if (
+            not full
+            and retry_at is None
+            and not sharepoint_change_can_sync(
+                has_delta_token=bool(knowledge_db.delta_token),
+                last_sync_status=knowledge_db.last_sync_status,
+                full_sync_retry_at=knowledge_db.full_sync_retry_at,
+            )
+        ):
+            # With catch-up off, a real notification is the only automatic
+            # delivery path. Send the scheduled attempt, never an unrestricted
+            # full sync. The worker rechecks this exact deadline under lease.
+            due = knowledge_db.full_sync_retry_at
+            if (
+                notification_resource is None
+                or get_settings().sharepoint_catch_up_after_hours != 0
+                or due is None
+                or due > datetime.now(timezone.utc)
+            ):
+                return None
+            retry_at = due
+        knowledge_id_str = str(knowledge_db.id)
         user_cache = context.users
-        if user_integration_db.user_id is None:
-            # Tenant app integration - person-independent
-            # Use a tenant admin for job creation
+        if user_integration_db.auth_type == "tenant_app":
             cache_key = f"tenant_admin_{user_integration_db.tenant_id}"
             if cache_key not in user_cache:
                 try:
@@ -614,7 +704,8 @@ class SharepointWebhookService:
             user_id_for_job = user_for_job.id
             job_service_key = cache_key
         else:
-            # User OAuth integration - use the specific user
+            if user_integration_db.user_id is None:
+                return None
             user_id_str = str(user_integration_db.user_id)
             if user_id_str not in user_cache:
                 try:
@@ -639,49 +730,32 @@ class SharepointWebhookService:
             user_id_for_job = user_integration_db.user_id
             job_service_key = user_id_str
 
-        resource_type, resource_id = fallback_resource or (
+        resource_type, resource_id = notification_resource or (
             ("drive", knowledge_db.drive_id)
             if knowledge_db.resource_type == "onedrive"
             else ("site", knowledge_db.site_id)
         )
-        site_id_value = (
-            knowledge_db.site_id if isinstance(knowledge_db.site_id, str) else None
-        )
-        drive_id_value = (
-            knowledge_db.drive_id if isinstance(knowledge_db.drive_id, str) else None
-        )
-        resource_type_value = (
-            knowledge_db.resource_type
-            if isinstance(knowledge_db.resource_type, str)
-            and knowledge_db.resource_type in {"site", "onedrive"}
-            else None
-        )
-        site_id_param = site_id_value or (
-            resource_id if resource_type == "site" else None
-        )
-        drive_id_param = drive_id_value or (
-            resource_id if resource_type == "drive" else None
-        )
-        if not site_id_param and not drive_id_param:
-            logger.warning(
-                "Knowledge %s has no site or drive to sync; skipping",
-                knowledge_id_str,
+        params: SharePointSyncRetry | SharepointContentTaskParam
+        if retry_at is not None:
+            params = SharePointSyncRetry(
+                user_id=user_id_for_job,
+                id=user_integration_db.id,
+                integration_knowledge_id=knowledge_db.id,
+                expected_retry_at=retry_at,
             )
-            return None
-
-        params = SharepointContentTaskParam(
-            user_id=user_id_for_job,
-            id=ui_id,
-            token_id=token_id,  # None for tenant_app, UUID for user_oauth
-            tenant_app_id=tenant_app_id,  # UUID for tenant_app, None for user_oauth
-            integration_knowledge_id=knowledge_db.id,
-            site_id=site_id_param,
-            drive_id=drive_id_param,
-            folder_id=knowledge_db.folder_id,
-            folder_path=knowledge_db.folder_path,
-            resource_type=resource_type_value
-            or ("onedrive" if resource_type == "drive" else "site"),
-        )
+        else:
+            resolved = await self._sync_params(
+                knowledge_db,
+                user_integration_db,
+                user_id_for_job,
+                resource_type,
+                resource_id,
+            )
+            if resolved is None:
+                return None
+            if not full:
+                resolved.sync_trigger = "webhook"
+            params = resolved
 
         if job_service_key not in context.job_services:
             context.job_services[job_service_key] = JobService(
@@ -692,11 +766,15 @@ class SharepointWebhookService:
         # Use delta sync if we have a delta token, otherwise do full sync
         task_type = (
             Task.SYNC_SHAREPOINT_DELTA
-            if knowledge_db.delta_token and not full
+            if knowledge_db.delta_token and not full and retry_at is None
             else Task.PULL_SHAREPOINT_CONTENT
         )
 
         if not await claim_sync_queue_slot(self.redis_client, knowledge_id_str):
+            if retry_at is not None:
+                # The durable schedule remains due. Never turn a conditional
+                # attempt into an unconditional full-sync marker.
+                return None
             # The queued job starts after this change and its pass covers it,
             # removing the marker as it starts. The marker stays if that job
             # never runs (lost delivery, worker gone), and the catch-up serves
@@ -731,15 +809,11 @@ class SharepointWebhookService:
     ) -> dict[str, int]:
         """Queue the syncs notifications should have led to but did not.
 
-        Two kinds of SharePoint source get a job, at most ``limit`` in all and
-        none while a sync of it runs or is queued: one with a marker that no
-        sync is left to read (its sync was interrupted, or the follow-up could
-        not be queued), and one with a delta token that no sync has touched
-        since ``stale_before`` (Graph dropped or never sent its
-        notifications). A source queued for being stale is not queued for it
-        again within ``window_seconds``, and one queued for a marker not
-        within the marker window, whatever became of that attempt; a source
-        that cannot be queued is retried once per window, not on every run.
+        Unread markers take priority. Share the remaining capacity between
+        overdue delta syncs and explicit retries of failed full syncs. A missing
+        cursor alone never requests a pass. Queue failures wait the same window
+        as a successful hand-off. A full retry uses the shorter marker window
+        so a previous delta poll cannot delay recovery for hours.
 
         Only sources whose tenant is active and whose connection can still
         authenticate are considered: an active tenant app whose credentials
@@ -753,30 +827,36 @@ class SharepointWebhookService:
         async with self.session.begin():
             candidates = await self._catch_up_candidates()
         states = await self._sync_states([str(c.id) for c in candidates])
-        with_markers: list[_CatchUpCandidate] = []
-        stale: list[_CatchUpCandidate] = []
+        now = datetime.now(timezone.utc)
+        due: list[tuple[_CatchUpCandidate, _CatchUpReason]] = []
+        waiting_for_retry = 0
         for candidate in candidates:
+            if candidate.full_sync_retry_at is not None:
+                waiting_for_retry += 1
             state = states[str(candidate.id)]
-            if state.running or state.queued:
-                continue
-            if state.full_requested or state.delta_requested:
-                if not state.marker_recently_caught_up:
-                    with_markers.append(candidate)
-            elif (
-                candidate.has_delta_token
-                and candidate.last_activity < stale_before
-                and not state.recently_caught_up
-            ):
-                stale.append(candidate)
-        with_markers.sort(key=lambda c: c.last_activity)
-        stale.sort(key=lambda c: c.last_activity)
-        picked = (with_markers + stale)[:limit]
-        summary = {"queued": 0, "markers": 0, "stale": 0}
-        stale_ids = {c.id for c in stale}
+            reason = candidate.reason(state, now=now, stale_before=stale_before)
+            if reason is not None:
+                due.append((candidate, reason))
+        if waiting_for_retry:
+            logger.info(
+                "SharePoint full syncs awaiting retry: %d eligible sources, %d due",
+                waiting_for_retry,
+                sum(reason == "retries" for _, reason in due),
+            )
+        # Unread notifications first, then the oldest due sources across
+        # both kinds of periodic work. All three share the same run limit.
+        due.sort(
+            key=lambda item: (
+                item[1] != "markers",
+                item[0].full_sync_retry_at or item[0].last_activity,
+            )
+        )
+        summary = {"queued": 0, "markers": 0, "stale": 0, "retries": 0}
         context = _QueueContext()
-        for candidate in picked:
+        for candidate, reason in due[:limit]:
             knowledge_id_str = str(candidate.id)
-            is_stale = candidate.id in stale_ids
+            state = states[knowledge_id_str]
+            is_stale = reason == "stale"
             # Set first, so a source whose queueing fails waits its window too.
             await self.redis_client.set(
                 (sync_catch_up_key if is_stale else sync_catch_up_marker_key)(
@@ -792,10 +872,22 @@ class SharepointWebhookService:
                     )
                     if not records:
                         continue
+                    knowledge, connection = records[0]
+                    if reason == "retries" and (
+                        knowledge.delta_token is not None
+                        or knowledge.full_sync_retry_at != candidate.full_sync_retry_at
+                        or not connection.authenticated
+                    ):
+                        # Another pass already consumed or replaced this retry.
+                        continue
                     queued = await self._queue_sync(
-                        *records[0],
+                        knowledge,
+                        connection,
                         context=context,
-                        full=states[knowledge_id_str].full_requested,
+                        full=state.full_requested,
+                        retry_at=candidate.full_sync_retry_at
+                        if reason == "retries"
+                        else None,
                     )
             except Exception as exc:
                 log_error(
@@ -809,24 +901,19 @@ class SharepointWebhookService:
             if queued is None:
                 continue
             summary["queued"] += 1
-            summary["stale" if is_stale else "markers"] += 1
+            summary[reason] += 1
         return summary
 
-    async def _catch_up_candidates(self) -> list[_CatchUpCandidate]:
+    @staticmethod
+    def _sync_sources() -> sa.Select[
+        tuple[IntegrationKnowledgeDBModel, UserIntegrationDBModel]
+    ]:
+        """Bindings usable by changes, deferred requests and periodic recovery."""
         knowledge = IntegrationKnowledgeDBModel
         connection = UserIntegrationDBModel
-        last_activity = sa.func.coalesce(
-            sa.func.greatest(
-                knowledge.last_sync_attempted_at, knowledge.last_synced_at
-            ),
-            knowledge.created_at,
-        )
-        stmt = (
-            sa.select(
-                knowledge.id,
-                knowledge.delta_token.is_not(None).label("has_delta_token"),
-                last_activity.label("last_activity"),
-            )
+        return (
+            sa.select(knowledge, connection)
+            .select_from(knowledge)
             .join(connection, knowledge.user_integration_id == connection.id)
             .join(
                 TenantIntegration,
@@ -835,45 +922,109 @@ class SharepointWebhookService:
             .join(Integration, TenantIntegration.integration_id == Integration.id)
             .join(Tenants, connection.tenant_id == Tenants.id)
             .outerjoin(
-                TenantSharePointApp, connection.tenant_app_id == TenantSharePointApp.id
+                TenantSharePointApp,
+                sa.and_(
+                    connection.auth_type == "tenant_app",
+                    connection.tenant_app_id == TenantSharePointApp.id,
+                ),
             )
             .outerjoin(Users, connection.user_id == Users.id)
             .where(
                 Integration.integration_type == "sharepoint",
+                knowledge.tenant_id == connection.tenant_id,
+                TenantIntegration.tenant_id == connection.tenant_id,
                 connection.authenticated.is_(True),
                 Tenants.state == TenantState.ACTIVE.value,
-                sa.or_(knowledge.site_id.is_not(None), knowledge.drive_id.is_not(None)),
                 sa.or_(
                     sa.and_(
                         connection.auth_type == "tenant_app",
+                        TenantSharePointApp.tenant_id == connection.tenant_id,
                         TenantSharePointApp.is_active.is_(True),
-                        # As TenantSharePointApp.auth_status: the credentials
-                        # failed last. A sync now would fail the same way; the
-                        # next successful sign-in (a manual or notified sync, a
-                        # renewal) brings the source back.
-                        sa.not_(
-                            sa.and_(
-                                TenantSharePointApp.last_auth_error_at.is_not(None),
-                                sa.or_(
-                                    TenantSharePointApp.last_auth_success_at.is_(None),
-                                    TenantSharePointApp.last_auth_error_at
-                                    >= TenantSharePointApp.last_auth_success_at,
-                                ),
-                            )
-                        ),
                     ),
                     sa.and_(
                         connection.auth_type == "user_oauth",
+                        Users.tenant_id == connection.tenant_id,
+                        sa.exists().where(
+                            OauthToken.user_integration_id == connection.id,
+                            OauthToken.token_type == "sharepoint",
+                        ),
                         owner_can_sign_in(),
                     ),
                 ),
             )
+        )
+
+    @classmethod
+    def _eligible_sources(
+        cls,
+    ) -> sa.Select[tuple[IntegrationKnowledgeDBModel, UserIntegrationDBModel]]:
+        """Periodic work needs its own resource and skips a refused sign-in.
+
+        A notification can supply the resource. A manual or notified sync
+        with working credentials can establish a healthy sign-in again.
+        """
+        knowledge = IntegrationKnowledgeDBModel
+        app = TenantSharePointApp
+        return cls._sync_sources().where(
+            sa.or_(knowledge.site_id.is_not(None), knowledge.drive_id.is_not(None)),
+            sa.or_(
+                app.last_auth_error_at.is_(None),
+                app.last_auth_success_at > app.last_auth_error_at,
+            ),
+        )
+
+    async def resolve_sync_retry(
+        self, request: SharePointSyncRetry, user: UserInDB
+    ) -> SharepointContentTaskParam | None:
+        """Resolve the binding after taking the lease. A superseded job is harmless."""
+        knowledge = IntegrationKnowledgeDBModel
+        if request.user_id != user.id or request.expected_retry_at > datetime.now(
+            timezone.utc
+        ):
+            return None
+        stmt = self._eligible_sources().where(
+            knowledge.id == request.integration_knowledge_id,
+            knowledge.tenant_id == user.tenant_id,
+            knowledge.user_integration_id == request.id,
+            knowledge.delta_token.is_(None),
+            knowledge.full_sync_retry_at == request.expected_retry_at,
+        )
+        pair = (await self.session.execute(stmt)).tuples().one_or_none()
+        if pair is None:
+            return None
+        source, connection = pair
+        if connection.auth_type == "tenant_app":
+            # Use the current administrator selected for background work,
+            # independent of who originally imported this source.
+            if (await self._get_tenant_admin(connection.tenant_id)).id != user.id:
+                return None
+        elif connection.user_id != user.id:
+            return None
+        kind = "drive" if source.resource_type == "onedrive" else "site"
+        return await self._sync_params(source, connection, user.id, kind, None)
+
+    async def _catch_up_candidates(self) -> list[_CatchUpCandidate]:
+        knowledge = IntegrationKnowledgeDBModel
+        last_activity = sa.func.coalesce(
+            sa.func.greatest(
+                knowledge.last_sync_attempted_at, knowledge.last_synced_at
+            ),
+            knowledge.created_at,
+        )
+        stmt = self._eligible_sources().with_only_columns(
+            knowledge.id,
+            knowledge.delta_token.is_not(None).label("has_delta_token"),
+            knowledge.full_sync_retry_at,
+            knowledge.last_sync_status,
+            last_activity.label("last_activity"),
         )
         result = await self.session.execute(stmt)
         return [
             _CatchUpCandidate(
                 id=row.id,
                 has_delta_token=bool(row.has_delta_token),
+                full_sync_retry_at=row.full_sync_retry_at,
+                last_sync_status=row.last_sync_status,
                 last_activity=row.last_activity,
             )
             for row in result.all()
@@ -990,30 +1141,9 @@ class SharepointWebhookService:
     async def _fetch_knowledge(
         self, condition: sa.ColumnElement[bool]
     ) -> list[tuple[IntegrationKnowledgeDBModel, UserIntegrationDBModel]]:
-        """The rows matching ``condition`` that may still sync.
-
-        Every path that queues a sync loads its rows here, so a personal
-        connection whose owner can no longer sign in is left out of all of them.
-        """
-        stmt = (
-            sa.select(IntegrationKnowledgeDBModel, UserIntegrationDBModel)
-            .join(
-                UserIntegrationDBModel,
-                IntegrationKnowledgeDBModel.user_integration_id
-                == UserIntegrationDBModel.id,
-            )
-            .outerjoin(Users, UserIntegrationDBModel.user_id == Users.id)
-            .where(
-                condition,
-                sa.or_(
-                    UserIntegrationDBModel.auth_type == "tenant_app",
-                    owner_can_sign_in(),
-                ),
-            )
-        )
-
+        stmt = self._sync_sources().where(condition)
         result = await self.session.execute(stmt)
-        return result.all()  # type: ignore[return-value]
+        return list(result.tuples().all())
 
     def _is_notification_in_scope(
         self,

@@ -2,9 +2,11 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional, cast
 
+from eneo.actors.actors.space_actor import SpaceAccessFacts
 from eneo.integration.domain.entities.user_integration import (
     UserIntegration,
 )
+from eneo.integration.infrastructure.connection_owner import SIGN_IN_STATES
 from eneo.integration.infrastructure.content_service.types import (
     SharePointTokenProtocol,
 )
@@ -16,6 +18,7 @@ from eneo.main.exceptions import (
 from eneo.main.logging import get_logger
 from eneo.observability.error_log import log_error
 from eneo.roles.permissions import Permission
+from eneo.tenants.tenant import TenantState
 
 logger = get_logger(__name__)
 
@@ -24,6 +27,9 @@ if TYPE_CHECKING:
 
     from eneo.actors import ActorManager
     from eneo.actors.actors.space_actor import SpaceActor
+    from eneo.integration.domain.entities.integration_knowledge import (
+        IntegrationKnowledge,
+    )
     from eneo.integration.domain.entities.tenant_sharepoint_app import (
         TenantSharePointApp,
     )
@@ -39,6 +45,7 @@ if TYPE_CHECKING:
     from eneo.integration.domain.repositories.user_integration_repo import (
         UserIntegrationRepository,
     )
+    from eneo.integration.domain.task_params import SharepointContentTaskParam
     from eneo.integration.infrastructure.sharepoint_subscription_service import (
         SharePointSubscriptionService,
     )
@@ -76,15 +83,21 @@ class UserIntegrationService:
         self.oauth_token_repo = oauth_token_repo
         self.sharepoint_subscription_service = sharepoint_subscription_service
 
-    def _get_readable_space_actor(self, space: "Space") -> "SpaceActor":
+    def _get_readable_space_actor(
+        self, space: "Space | SpaceAccessFacts"
+    ) -> "SpaceActor":
         if space.tenant_id != self.user.tenant_id:
             raise NotFoundException("Space not found")
-        actor = self.actor_manager.get_space_actor_from_space(space)
+        actor = (
+            self.actor_manager.get_space_actor(space)
+            if isinstance(space, SpaceAccessFacts)
+            else self.actor_manager.get_space_actor_from_space(space)
+        )
         if not actor.can_read_space():
             raise NotFoundException("Space not found")
         return actor
 
-    def require_space_import_access(self, space: "Space") -> None:
+    def require_space_import_access(self, space: "Space | SpaceAccessFacts") -> None:
         """Browsing remote content requires import rights, not knowledge read rights."""
         actor = self._get_readable_space_actor(space)
         if not actor.can_create_integrations():
@@ -92,8 +105,59 @@ class UserIntegrationService:
                 "You cannot import integrations into this space"
             )
 
+    def require_active_sync_user(self, user_id: "UUID") -> None:
+        if (
+            user_id != self.user.id
+            or self.user.deleted_at is not None
+            or self.user.state not in SIGN_IN_STATES
+            or self.user.tenant.state != TenantState.ACTIVE
+        ):
+            raise UnauthorizedException(
+                "SharePoint sync requires an active user in an active tenant"
+            )
+
+    def require_sharepoint_sync_access(
+        self, knowledge: "IntegrationKnowledge", request: "SharepointContentTaskParam"
+    ) -> None:
+        """Check the worker identity against the source loaded under its lease.
+
+        A background job runs as the personal owner or a current tenant admin.
+        Space import rights belong to the initial interactive request.
+        """
+        self.require_active_sync_user(request.user_id)
+        connection = knowledge.user_integration
+        if (
+            knowledge.tenant_id != self.user.tenant_id
+            or connection.tenant_integration.tenant_id != self.user.tenant_id
+            or connection.id != request.id
+            or connection.integration_type != "sharepoint"
+            or not connection.authenticated
+        ):
+            raise UnauthorizedException(
+                "Check that the SharePoint source still uses the signed-in connection"
+            )
+        if connection.auth_type == "user_oauth":
+            if (
+                connection.user_id != self.user.id
+                or request.tenant_app_id is not None
+                or request.token_id is None
+            ):
+                raise UnauthorizedException(
+                    "Personal SharePoint sync requires the connection owner's sign-in"
+                )
+        elif (
+            connection.auth_type != "tenant_app"
+            or Permission.ADMIN not in self.user.permissions
+            or connection.tenant_app_id is None
+            or connection.tenant_app_id != request.tenant_app_id
+            or request.token_id is not None
+        ):
+            raise UnauthorizedException(
+                "Organization SharePoint sync requires an administrator and the current app"
+            )
+
     async def get_authorized_integration(
-        self, id: "UUID", *, space: "Space | None" = None
+        self, id: "UUID", *, space: "Space | SpaceAccessFacts | None" = None
     ) -> AuthorizedIntegration:
         """Authorize a connection before preview, browsing or creating an import.
 
