@@ -175,24 +175,28 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                     {t("widget_admin_overview_active_issues", { reasons: reason })}
                   </p>
                 )}
-                {externalTools(item).length > 0 && (
-                  // The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call.
-                  <p className="text-ax-text-secondary text-sm">
-                    {t("widget_admin_overview_external_tools", {
-                      servers: externalTools(item).join(", ")
-                    })}
-                  </p>
-                )}
+                {item.status !== "archived" && (
+                  <>
+                    {externalTools(item).length > 0 && (
+                      // The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call.
+                      <p className="text-ax-text-secondary text-sm">
+                        {t("widget_admin_overview_external_tools", {
+                          servers: externalTools(item).join(", ")
+                        })}
+                      </p>
+                    )}
 
-                <details>
-                  <summary className="focus-visible:outline-ring cursor-pointer py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11">
-                    {t("widget_admin_review_access")}
-                  </summary>
-                  <p className="text-ax-text-secondary mb-2 text-sm">
-                    {t("widget_admin_visitor_access_description")}
-                  </p>
-                  <WidgetAccessReview widget={item} />
-                </details>
+                    <details>
+                      <summary className="focus-visible:outline-ring cursor-pointer py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11">
+                        {t("widget_admin_review_access")}
+                      </summary>
+                      <p className="text-ax-text-secondary mb-2 text-sm">
+                        {t("widget_admin_visitor_access_description")}
+                      </p>
+                      <WidgetAccessReview widget={item} />
+                    </details>
+                  </>
+                )}
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
                   <div>
                     <dt className="text-ax-text-secondary text-xs">

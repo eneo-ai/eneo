@@ -1173,6 +1173,125 @@ async def _activatable(service, space, assistant):
     )
 
 
+async def test_review_counts_replaced_grants_without_disclosing_former_resources(
+    assistant,
+):
+    space, _ = _space(uuid4(), assistant)
+    user = _user(Permission.WIDGETS, widget_policy={"require_access_approval": True})
+    editor = _service(user, space)
+    previous = SimpleNamespace(id=uuid4(), name="Same name")
+    assistant.collections = [previous]
+    draft = await _activatable(editor, space, assistant)
+    widget = draft.widget
+    widget.approved_access = draft.access_review.grants()
+    assistant.collections = [SimpleNamespace(id=uuid4(), name=previous.name)]
+    assistant.mcp_servers = [_external_server("Office", ["search", "lookup"])]
+    review = (await editor.get_widget(widget.id)).access_review
+    assert review.model_dump()["changes_since_approval"] == [
+        {"kind": "collection", "added": 1, "removed": 1},
+        {"kind": "tool", "added": 2, "removed": 0},
+    ]
+    assert str(previous.id) not in review.model_dump_json()
+    assert "previous_grants" not in review.model_dump()
+
+    user.tenant.widget_policy = {"require_access_approval": False}
+    assert (
+        await editor.get_widget(widget.id)
+    ).access_review.changes_since_approval == []
+
+
+async def test_review_includes_the_limits_visitors_actually_encounter(assistant):
+    space, _ = _space(uuid4(), assistant)
+    editor = _service(_user(Permission.WIDGETS), space)
+    draft = await _activatable(editor, space, assistant)
+    widget = draft.widget
+    widget.limits.messages_per_visitor_10min = 3
+    widget.limits.messages_per_ip_hour = 17
+    widget.limits.max_question_chars = 725
+    widget.limits.max_session_turns = 12
+
+    view = (await editor.overview_details_of([widget]))[widget.id]
+    review = view.access_review
+    assert review.messages_per_visitor_10min == 3
+    assert review.messages_per_ip_hour == 17
+    assert review.max_question_chars == 725
+    assert review.max_session_turns == 12
+    assert (
+        review.fingerprint
+        == (await editor.get_widget(widget.id)).access_review.fingerprint
+    )
+
+    widget.limits.messages_per_ip_hour = 18
+    assert (
+        review.fingerprint
+        != (await editor.get_widget(widget.id)).access_review.fingerprint
+    )
+    editor.user.tenant.widget_policy = {"max_retention_days": 0}
+    assert (await editor.get_widget(widget.id)).access_review.max_session_turns == 1
+    assert widget.limits.max_session_turns == 12
+
+
+async def test_archived_widget_never_reviews_later_assistant_changes(assistant):
+    space, _ = _space(uuid4(), assistant)
+    user = _user(Permission.ADMIN, Permission.WIDGETS)
+    admin = _service(user, space)
+    draft = await _activatable(admin, space, assistant)
+    await admin.activate_widget(draft.widget.id, revision=draft.widget.revision)
+    archived = (await admin.archive_widget(draft.widget.id)).widget
+    user.tenant.widget_policy = {"require_access_approval": True}
+    assistant.collections = [SimpleNamespace(id=uuid4(), name="New collection")]
+    assistant.mcp_servers = [_external_server("New server", ["new_tool"])]
+    admin.space_repo.get_widget_package_space.reset_mock()
+
+    overview = await admin.overview_details_of([archived])
+    for view in (
+        overview[archived.id],
+        await admin.get_widget(archived.id),
+        *(await admin.list_widgets(space.id)),
+    ):
+        assert view.activation_blockers == ["archived"]
+        assert view.access_review is None
+        assert view.external_tools == []
+    with pytest.raises(WidgetServingBlockedError) as error:
+        await admin.activate_widget(archived.id, revision=archived.revision)
+    assert error.value.blockers == ["archived"]
+    admin.space_repo.get_widget_package_space.assert_not_awaited()
+
+
+async def test_search_provider_is_shared_per_space_but_approvals_are_per_widget(
+    assistant,
+):
+    space, _ = _space(uuid4(), assistant)
+    user = _user(Permission.WIDGETS, widget_policy={"require_access_approval": True})
+    editor = _service(user, space)
+    first = await _activatable(editor, space, assistant)
+    second = await _activatable(editor, space, assistant)
+    space.enabled_capabilities = assistant.enabled_capabilities = ["web_search"]
+    lookup = editor.assistant_service.widget_web_search
+    lookup.return_value = _external_server("Search", ["search"], purpose="web_search")
+    review = (await editor.get_widget(first.widget.id)).access_review
+    assert review.changes_since_approval == []
+    first.widget.approved_access = review.grants()
+    lookup.reset_mock()
+
+    widgets = [first.widget, second.widget]
+    views = await editor.overview_details_of(widgets)
+    assert views[first.widget.id].access_review.has("web_search", "allowed")
+    assert views[first.widget.id].access_review.changes_since_approval == []
+    assert views[second.widget.id].access_review.has("web_search", "pending")
+    lookup.assert_awaited_once_with(space)
+
+    # A missing provider is also resolved only once, and only for this read.
+    lookup.reset_mock()
+    lookup.return_value = None
+    views = await editor.overview_details_of(widgets)
+    assert all(v.access_review.has("web_search", "unavailable") for v in views.values())
+    assert views[first.widget.id].access_review.model_dump()[
+        "changes_since_approval"
+    ] == [{"kind": "web_search", "added": 0, "removed": 1}]
+    lookup.assert_awaited_once_with(space)
+
+
 async def test_widget_activation_and_visitor_view_follow_the_available_specialists(
     assistant,
 ):

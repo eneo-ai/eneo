@@ -135,15 +135,6 @@ class WidgetView:
     previous: Optional[Widget] = None
 
 
-@dataclass(frozen=True)
-class WidgetOverviewDetails:
-    """What the admin overview shows of a widget besides its row and usage."""
-
-    activation_blockers: list[str]
-    external_tools: list[ExternalToolServer]
-    access_review: WidgetAccessReview | None
-
-
 class WidgetService:
     def __init__(
         self,
@@ -454,6 +445,7 @@ class WidgetService:
         space: "Space",
         widget: Widget,
         assistants: Sequence["Assistant"],
+        search_by_space: dict[UUID, "MCPServer | None"] | None,
     ) -> WidgetAccessReview:
         policy = self.get_policy()
         approved = policy.access_scope(widget.approved_access).approved
@@ -468,7 +460,15 @@ class WidgetService:
                 for assistant in assistants
             )
         ):
-            search = await self.assistant_service.widget_web_search(space)
+            # Cache the anonymous provider (including absence) only for this
+            # read. Grants and availability are still evaluated per widget.
+            if search_by_space is None:
+                search_by_space = {}
+            if widget.space_id not in search_by_space:
+                search_by_space[
+                    widget.space_id
+                ] = await self.assistant_service.widget_web_search(space)
+            search = search_by_space[widget.space_id]
         groups = [
             self._assistant_access(
                 assistant, space, widget.target_id, policy, approved, search
@@ -491,8 +491,15 @@ class WidgetService:
             store_feedback_text=served.privacy.store_feedback_text
             and not served.privacy.never_persists,
             approval_required=policy.require_access_approval,
+            previous_grants=approved if widget.approved_access is not None else None,
             retention_days=served.privacy.retention_days,
             daily_token_budget=served.limits.daily_token_budget,
+            messages_per_visitor_10min=served.limits.messages_per_visitor_10min,
+            messages_per_ip_hour=served.limits.messages_per_ip_hour,
+            max_question_chars=served.limits.max_question_chars,
+            max_session_turns=1
+            if served.privacy.never_persists
+            else served.limits.max_session_turns,
             bot_protection=served.bot_protection.value,
         )
 
@@ -671,6 +678,7 @@ class WidgetService:
         template: Optional[WidgetTemplate] = None,
         *,
         previous: Optional[Widget] = None,
+        search_by_space: dict[UUID, "MCPServer | None"] | None = None,
     ) -> WidgetView:
         include_specialists = (
             widget.specialists_enabled or widget.status != WidgetStatus.ACTIVE
@@ -722,7 +730,7 @@ class WidgetService:
                     ):
                         assistants.append(child)
                         missing_specialists = False
-        review = await self._access_review(space, widget, assistants)
+        review = await self._access_review(space, widget, assistants, search_by_space)
         external = self._external_tools(review)
         blockers = self._activation_blockers(
             space,
@@ -748,20 +756,6 @@ class WidgetService:
             previous=previous,
         )
 
-    async def _read_view(
-        self, space: "Space", widget: Widget, template: Optional[WidgetTemplate] = None
-    ) -> WidgetView:
-        try:
-            return await self._view(space, widget, template)
-        except PACKAGE_CONTENT_ERRORS:
-            pass
-        return WidgetView(
-            widget=widget,
-            activation_blockers=["package_unavailable"],
-            external_tools=[],
-            template=template,
-        )
-
     async def _template_of(self, widget: Widget) -> Optional[WidgetTemplate]:
         if widget.template_id is None:
             return None
@@ -784,15 +778,13 @@ class WidgetService:
         widgets = await self.repo.list_by_space(space_id)
         if not widgets:
             return []
-        space = await self.space_repo.get_widget_package_space(
-            space_id, {widget.target_id for widget in widgets}, include_specialists=True
-        )
         templates = {
             template.id: template
             for template in await self.template_repo.list_by_tenant(self.user.tenant_id)
         }
+        views = await self.overview_details_of(widgets)
         return [
-            await self._read_view(space, widget, templates.get(widget.template_id))
+            replace(views[widget.id], template=templates.get(widget.template_id))
             for widget in widgets
         ]
 
@@ -802,38 +794,43 @@ class WidgetService:
         await self._require_space_access(
             widget.space_id, require_edit=Permission.ADMIN not in self.user.permissions
         )
-        space = await self.space_repo.get_widget_package_space(
-            widget.space_id,
-            widget.target_id,
-            include_specialists=widget.specialists_enabled
-            or widget.status != WidgetStatus.ACTIVE,
-        )
-        return await self._read_view(space, widget, await self._template_of(widget))
+        views = await self.overview_details_of([widget])
+        return replace(views[widget.id], template=await self._template_of(widget))
 
     async def overview_details_of(
         self, widgets: Sequence[Widget]
-    ) -> dict[Optional[UUID], WidgetOverviewDetails]:
-        """The blockers and external tools of widgets from any space, for the
-        tenant admin's overview. What the assistant can do is read from its
-        space, so each space is loaded once."""
+    ) -> dict[Optional[UUID], WidgetView]:
+        """Review already authorised rows. Resolve packages once per space.
+
+        Archived widgets only have history. Their former assistants can change
+        independently and must never contribute to a new access review.
+        """
+        views: dict[Optional[UUID], WidgetView] = {}
         by_space: dict[UUID, list[Widget]] = {}
         for widget in widgets:
-            by_space.setdefault(widget.space_id, []).append(widget)
-        details: dict[Optional[UUID], WidgetOverviewDetails] = {}
-        for space_id, space_widgets in by_space.items():
+            if widget.status == WidgetStatus.ARCHIVED:
+                views[widget.id] = WidgetView(widget, ["archived"], [])
+            else:
+                by_space.setdefault(widget.space_id, []).append(widget)
+
+        search_by_space: dict[UUID, MCPServer | None] = {}
+        for space_id, rows in by_space.items():
             space = await self.space_repo.get_widget_package_space(
                 space_id,
-                {widget.target_id for widget in space_widgets},
-                include_specialists=True,
+                {widget.target_id for widget in rows},
+                include_specialists=any(
+                    widget.specialists_enabled or not widget.is_serving
+                    for widget in rows
+                ),
             )
-            for widget in space_widgets:
-                view = await self._read_view(space, widget)
-                details[widget.id] = WidgetOverviewDetails(
-                    activation_blockers=view.activation_blockers,
-                    external_tools=view.external_tools,
-                    access_review=view.access_review,
-                )
-        return details
+            for widget in rows:
+                try:
+                    views[widget.id] = await self._view(
+                        space, widget, search_by_space=search_by_space
+                    )
+                except PACKAGE_CONTENT_ERRORS:
+                    views[widget.id] = WidgetView(widget, ["package_unavailable"], [])
+        return views
 
     # --- commands ---------------------------------------------------------
 
@@ -1022,6 +1019,8 @@ class WidgetService:
         widget = await self._owned_widget(widget_id)
         if widget.revision != revision:
             raise WidgetRevisionConflictError()
+        if widget.status == WidgetStatus.ARCHIVED:
+            raise WidgetServingBlockedError(["archived"])
         violations = self.get_policy().violations(widget)
         if violations:
             raise WidgetPolicyViolationError(violations)

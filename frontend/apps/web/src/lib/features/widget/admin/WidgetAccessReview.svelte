@@ -3,8 +3,15 @@
   import type { Widget, WidgetOverviewItem } from "@eneo/eneo-js";
   import { m } from "$lib/paraglide/messages";
   import { intlLocale } from "$lib/core/formatting/dateTime";
-  let { widget, heading = "h3" }: { widget: Widget | WidgetOverviewItem; heading?: "h3" | "h4" } =
-    $props();
+  let {
+    widget,
+    heading = "h3",
+    previousBudget
+  }: {
+    widget: Widget | WidgetOverviewItem;
+    heading?: "h3" | "h4";
+    previousBudget?: number;
+  } = $props();
   const review = $derived(widget.access_review);
   const number = new Intl.NumberFormat(intlLocale());
   const kind = {
@@ -31,7 +38,9 @@
   const yesNo = (enabled: boolean) => (enabled ? m.yes() : m.no());
 </script>
 
-{#if review}
+{#if widget.status === "archived"}
+  <p>{m.widget_admin_blocker_archived()}</p>
+{:else if review}
   {@const summary = accessSummary(review, widget.status === "active")}
   {@const sections = [
     {
@@ -53,6 +62,15 @@
         ],
         [m.widget_admin_store_feedback_text(), yesNo(review.store_feedback_text)]
       ]
+    },
+    {
+      title: m.widget_admin_limits(),
+      rows: [
+        [m.widget_admin_messages_per_visitor(), number.format(review.messages_per_visitor_10min)],
+        [m.widget_admin_messages_per_ip(), number.format(review.messages_per_ip_hour)],
+        [m.widget_admin_review_question_length(), number.format(review.max_question_chars)],
+        [m.widget_admin_max_turns(), number.format(review.max_session_turns)]
+      ]
     }
   ]}
   <div class="flex min-w-0 flex-col gap-4 text-sm wrap-anywhere">
@@ -71,6 +89,32 @@
         >{m.widget_admin_review_revision({ revision: String(widget.revision) })}</span
       >
     </div>
+    {#if previousBudget !== undefined && previousBudget !== review.daily_token_budget}
+      <p>
+        {m.widget_admin_review_budget_change({
+          before: number.format(previousBudget),
+          after: number.format(review.daily_token_budget)
+        })}
+      </p>
+    {/if}
+    {#if review.changes_since_approval.length}
+      <div>
+        <svelte:element this={heading} class="font-semibold"
+          >{m.widget_admin_review_grant_changes()}</svelte:element
+        >
+        <ul class="mt-1 list-disc pl-5">
+          {#each review.changes_since_approval as change (change.kind)}
+            <li>
+              {m.widget_admin_review_grant_change({
+                kind: kind[change.kind],
+                added: number.format(change.added),
+                removed: number.format(change.removed)
+              })}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
     <div class="flex flex-col gap-3">
       <div>
         <svelte:element this={heading} class="text-base font-semibold"
@@ -121,7 +165,7 @@
       class="border-default grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3 border-t pt-3"
     >
       {#each sections as section (section.title)}
-        <div class="bg-secondary rounded-lg px-3 py-2">
+        <div class="bg-secondary rounded-lg px-3 py-2 last:col-span-full">
           <svelte:element this={heading} class="mb-1 font-semibold">{section.title}</svelte:element>
           <dl>
             {#each section.rows as [label, value] (label)}

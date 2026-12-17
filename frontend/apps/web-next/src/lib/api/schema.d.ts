@@ -26754,6 +26754,14 @@ export interface components {
       retention_days: number;
       /** Daily Token Budget */
       daily_token_budget: number;
+      /** Messages Per Visitor 10Min */
+      messages_per_visitor_10min: number;
+      /** Messages Per Ip Hour */
+      messages_per_ip_hour: number;
+      /** Max Question Chars */
+      max_question_chars: number;
+      /** Max Session Turns */
+      max_session_turns: number;
       /** Bot Protection */
       bot_protection: string;
       /** Allowed Origins */
@@ -26766,6 +26774,14 @@ export interface components {
       show_tool_activity: boolean;
       /** Store Feedback Text */
       store_feedback_text: boolean;
+      /**
+       * Changes Since Approval
+       * @description Compare identities so a replacement counts even if the name is unchanged.
+       *
+       *     Return only counts. Names and IDs of previously approved resources can
+       *     belong to assistants the reviewer can no longer see.
+       */
+      readonly changes_since_approval: components["schemas"]["WidgetGrantChange"][];
       /** Fingerprint */
       readonly fingerprint: string;
     };
@@ -26930,6 +26946,25 @@ export interface components {
       resource_id: string;
       /** Server Id */
       server_id?: string | null;
+    };
+    /** WidgetGrantChange */
+    WidgetGrantChange: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "specialist"
+        | "collection"
+        | "website"
+        | "integration"
+        | "attachment"
+        | "tool"
+        | "web_search";
+      /** Added */
+      added: number;
+      /** Removed */
+      removed: number;
     };
     /**
      * WidgetLanguage

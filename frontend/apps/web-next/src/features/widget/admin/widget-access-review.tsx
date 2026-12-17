@@ -5,14 +5,17 @@ import type { WidgetOverviewItem } from "./org/queries";
 
 export function WidgetAccessReview({
   widget,
-  heading: Heading = "h3"
+  heading: Heading = "h3",
+  previousBudget
 }: {
   widget: Widget | WidgetOverviewItem;
   heading?: "h3" | "h4";
+  previousBudget?: number;
 }) {
   const t = useTranslations();
   const number = new Intl.NumberFormat(useLocale());
   const review = widget.access_review;
+  if (widget.status === "archived") return <p>{t("widget_admin_blocker_archived")}</p>;
   if (!review) return <p>{t("widget_admin_review_unavailable")}</p>;
   const kind = {
     specialist: t("widget_admin_kind_specialist"),
@@ -57,6 +60,15 @@ export function WidgetAccessReview({
         ],
         [t("widget_admin_store_feedback_text"), yesNo(review.store_feedback_text)]
       ]
+    },
+    {
+      title: t("widget_admin_limits"),
+      rows: [
+        [t("widget_admin_messages_per_visitor"), number.format(review.messages_per_visitor_10min)],
+        [t("widget_admin_messages_per_ip"), number.format(review.messages_per_ip_hour)],
+        [t("widget_admin_review_question_length"), number.format(review.max_question_chars)],
+        [t("widget_admin_max_turns"), number.format(review.max_session_turns)]
+      ]
     }
   ];
   return (
@@ -74,6 +86,30 @@ export function WidgetAccessReview({
           {t("widget_admin_review_revision", { revision: String(widget.revision) })}
         </span>
       </div>
+      {previousBudget !== undefined && previousBudget !== review.daily_token_budget && (
+        <p>
+          {t("widget_admin_review_budget_change", {
+            before: number.format(previousBudget),
+            after: number.format(review.daily_token_budget)
+          })}
+        </p>
+      )}
+      {review.changes_since_approval.length > 0 && (
+        <div>
+          <Heading className="font-semibold">{t("widget_admin_review_grant_changes")}</Heading>
+          <ul className="mt-1 list-disc pl-5">
+            {review.changes_since_approval.map((change) => (
+              <li key={change.kind}>
+                {t("widget_admin_review_grant_change", {
+                  kind: kind[change.kind],
+                  added: number.format(change.added),
+                  removed: number.format(change.removed)
+                })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="flex flex-col gap-3">
         <div>
           <Heading className="text-base font-semibold">
@@ -125,7 +161,7 @@ export function WidgetAccessReview({
       </div>
       <div className="border-ax-border grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3 border-t pt-3">
         {sections.map((section) => (
-          <div key={section.title} className="bg-ax-sunken rounded-lg px-3 py-2">
+          <div key={section.title} className="bg-ax-sunken rounded-lg px-3 py-2 last:col-span-full">
             <Heading className="mb-1 font-semibold">{section.title}</Heading>
             <dl>
               {section.rows.map(([label, value]) => (

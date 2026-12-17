@@ -74,7 +74,11 @@
     </p>
     {#if current}
       <h3 class="font-medium">{m.widget_admin_review_current()}</h3>
-      <WidgetAccessReview widget={current} heading="h4" />
+      <WidgetAccessReview
+        widget={current}
+        heading="h4"
+        previousBudget={widget.access_review?.daily_token_budget}
+      />
     {/if}
     <details class="border-default border-t pt-2">
       <summary class="pointer-coarse:min-h-11 mb-2 cursor-pointer py-2 text-sm font-medium"

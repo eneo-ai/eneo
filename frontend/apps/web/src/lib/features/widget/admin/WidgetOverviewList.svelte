@@ -181,25 +181,27 @@
                   {m.widget_admin_overview_active_issues({ reasons: blockedReason(item) })}
                 </p>
               {/if}
-              {#if externalTools(item).length > 0}
-                <!-- The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call. -->
-                <p class="text-secondary text-sm">
-                  {m.widget_admin_overview_external_tools({
-                    servers: externalTools(item).join(", ")
-                  })}
-                </p>
-              {/if}
-              <details>
-                <summary class="pointer-coarse:min-h-11 cursor-pointer text-sm font-medium"
-                  >{m.widget_admin_review_access()}</summary
-                >
-                <div class="mt-2">
-                  <p class="text-secondary mb-2 text-sm">
-                    {m.widget_admin_visitor_access_description()}
+              {#if item.status !== "archived"}
+                {#if externalTools(item).length > 0}
+                  <!-- The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call. -->
+                  <p class="text-secondary text-sm">
+                    {m.widget_admin_overview_external_tools({
+                      servers: externalTools(item).join(", ")
+                    })}
                   </p>
-                  <WidgetAccessReview widget={item} />
-                </div>
-              </details>
+                {/if}
+                <details>
+                  <summary class="pointer-coarse:min-h-11 cursor-pointer text-sm font-medium"
+                    >{m.widget_admin_review_access()}</summary
+                  >
+                  <div class="mt-2">
+                    <p class="text-secondary mb-2 text-sm">
+                      {m.widget_admin_visitor_access_description()}
+                    </p>
+                    <WidgetAccessReview widget={item} />
+                  </div>
+                </details>
+              {/if}
               <dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
                 <div>
                   <dt class="text-secondary text-xs">{m.widget_admin_overview_questions_7d()}</dt>

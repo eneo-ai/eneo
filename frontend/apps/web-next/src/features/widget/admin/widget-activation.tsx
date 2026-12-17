@@ -84,7 +84,11 @@ export function WidgetActivation({
           {current && (
             <>
               <h3 className="font-medium">{t("widget_admin_review_current")}</h3>
-              <WidgetAccessReview widget={current} heading="h4" />
+              <WidgetAccessReview
+                widget={current}
+                heading="h4"
+                previousBudget={widget.access_review?.daily_token_budget}
+              />
             </>
           )}
           <details className="border-ax-border border-t pt-2">

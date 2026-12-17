@@ -65,10 +65,27 @@ function renderList(items: WidgetOverviewItem[], activate = vi.fn(), latest = vi
 }
 
 describe("WidgetOverviewList", () => {
-  test("keeps archived history without either editor link", async () => {
-    renderList([item({ id: "old", name: "Historik", status: "archived" }), item({})]);
+  test("keeps archived usage without editor links, visitor access or live tools", async () => {
+    renderList([
+      item({
+        id: "old",
+        name: "Historik",
+        status: "archived",
+        questions_7d: 37,
+        external_tools: ["New server"]
+      }),
+      item({})
+    ]);
     await expect.element(page.getByRole("heading", { name: /Historik/ })).toBeVisible();
     expect(document.querySelectorAll('a[href*="widget=old"]')).toHaveLength(0);
+    const history = page
+      .getByRole("heading", { name: /Historik/ })
+      .element()
+      .closest("li");
+    expect(history?.textContent).toContain("37");
+    expect(history?.textContent).not.toContain("New server");
+    expect(history?.textContent).not.toContain("widget_admin_review_access");
+    expect(history?.textContent).not.toContain("widget_admin_review_unavailable");
     expect(document.querySelectorAll('a[href*="widget=w1"]')).toHaveLength(2);
   });
   test("compares changed access from the overview without requiring space membership", async () => {
@@ -80,6 +97,13 @@ describe("WidgetOverviewList", () => {
         ...accessReview(),
         show_sources: false,
         show_specialist_answers: true,
+        approval_required: true,
+        changes_since_approval: [{ kind: "collection", added: 2, removed: 1 }],
+        daily_token_budget: 750000,
+        messages_per_visitor_10min: 3,
+        messages_per_ip_hour: 17,
+        max_question_chars: 725,
+        max_session_turns: 12,
         allowed_origins: ["https://new.example.org"]
       }
     });
@@ -114,6 +138,18 @@ describe("WidgetOverviewList", () => {
     await expect.element(dialog.getByText("https://www.kommun.se")).toBeVisible();
     expect(values("widget_admin_show_sources")).toEqual(["no", "yes"]);
     expect(values("widget_admin_show_specialist_answers")).toEqual(["yes", "no"]);
+    await expect
+      .element(
+        dialog.getByText("widget_admin_review_grant_change(widget_admin_kind_collection|2|1)")
+      )
+      .toBeVisible();
+    await expect
+      .element(dialog.getByText(/widget_admin_review_budget_change\(500\s?000\|750\s?000\)/))
+      .toBeVisible();
+    expect(values("widget_admin_messages_per_visitor")).toEqual(["3", "10"]);
+    expect(values("widget_admin_messages_per_ip")).toEqual(["17", "60"]);
+    expect(values("widget_admin_review_question_length")).toEqual(["725", "800"]);
+    expect(values("widget_admin_max_turns")).toEqual(["12", "30"]);
     expect(activate).toHaveBeenCalledOnce();
   });
 

@@ -53,12 +53,25 @@ afterEach(() => {
 });
 
 describe("WidgetsAdminPage", () => {
-  it("keeps archived history without either editor link", async () => {
+  it("keeps archived usage without editor links, visitor access or live tools", async () => {
     showPage({
-      items: [overviewItem({ id: "old", name: "Historik", status: "archived" }), overviewItem()]
+      items: [
+        overviewItem({
+          id: "old",
+          name: "Historik",
+          status: "archived",
+          questions_7d: 37,
+          external_tools: ["New server"]
+        }),
+        overviewItem()
+      ]
     });
     await screen.findByRole("heading", { name: /Historik/ });
     expect(document.querySelectorAll('a[href*="widget=old"]')).toHaveLength(0);
+    const history = screen.getByRole("heading", { name: /Historik/ }).closest("article");
+    expect(history?.textContent).toContain("37");
+    expect(history?.textContent).not.toContain("New server");
+    expect(history?.textContent).not.toContain("Åtkomst och regler för besökare");
     expect(document.querySelectorAll('a[href*="widget=w1"]')).toHaveLength(2);
   });
   it("compares changed access from the overview without space membership", async () => {
@@ -81,6 +94,13 @@ describe("WidgetsAdminPage", () => {
         ...accessReview(),
         show_sources: false,
         show_specialist_answers: true,
+        approval_required: true,
+        changes_since_approval: [{ kind: "collection", added: 2, removed: 1 }],
+        daily_token_budget: 750000,
+        messages_per_visitor_10min: 3,
+        messages_per_ip_hour: 17,
+        max_question_chars: 725,
+        max_session_turns: 12,
         allowed_origins: ["https://new.example.org"]
       }
     });
@@ -113,6 +133,14 @@ describe("WidgetsAdminPage", () => {
         .map((term) => term.nextElementSibling?.textContent);
     expect(values("Visa källor")).toEqual(["Nej", "Ja"]);
     expect(values("Visa specialistsvar")).toEqual(["Ja", "Nej"]);
+    expect(review.getByText("Samling · 2 tillkommer, 1 försvinner")).toBeTruthy();
+    expect(
+      review.getByText(/Dygnsbudgeten har ändrats från 500\s000 till 750\s000 token/)
+    ).toBeTruthy();
+    expect(values("Meddelanden per besökare på 10 minuter")).toEqual(["3", "10"]);
+    expect(values("Meddelanden per IP-adress och timme")).toEqual(["17", "60"]);
+    expect(values("Maximalt antal tecken per fråga")).toEqual(["725", "800"]);
+    expect(values("Maximalt antal frågor per konversation")).toEqual(["12", "30"]);
     await act(async () => {
       await expectNoAxeViolations(document.body);
     });

@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@1c41f40189aa
+translationSource: guides/embed-widget.mdx@fb8f7d1132a3
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -87,7 +87,11 @@ Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token fr�
   assistenten, med en länk till widgeten för dem som hanterar widgetar.
 </Callout>
 
-Fliken **Publicera** och organisationens widgetöversikt visar samma underlag. Granska specialister, samlingar, webbplatser, integrationer och verktyg. För bilagor ser du antalet per åtkomststatus. Filnamnen visas inte. Du ser även om besökarna får se källor och färdiga specialistsvar. Där ser du också vilka resurser som är blockerade av organisationen, vilka som väntar på godkännande och om webbsökning saknar leverantör. Arkiverade widgetar ligger kvar i översikten med sin historik utan länkar till redigeraren.
+Fliken **Publicera** och organisationens widgetöversikt visar samma underlag. Granska specialister, samlingar, webbplatser, integrationer och verktyg. För bilagor ser du antalet per åtkomststatus. Filnamnen visas inte. Du ser även om besökarna får se källor och färdiga specialistsvar. Där ser du också vilka resurser som är blockerade av organisationen, vilka som väntar på godkännande och om webbsökning saknar leverantör. Om organisationen kräver godkännande av resurser och ett tidigare godkännande finns, ser du hur många resurser av varje typ som tillkommer eller försvinner. Om någon ersätter en resurs med en annan med samma namn syns både tillägget och borttagningen.
+
+Du ser gränserna för meddelanden per besökare och IP-adress, hur lång en fråga får vara och hur många frågor ett samtal får innehålla. Vid noll dagars lagring går det att ställa en fråga per samtal. Om dygnsbudgeten ändras under granskningen visar jämförelsen båda beloppen.
+
+Arkiverade widgetar behåller sin användningshistorik i översikten. Korten saknar länkar till redigeraren och visar inte längre assistentens aktuella resurser.
 
 Alla svar och återlästa konversationer passerar samma filter på servern.
 Filtret tar bort intern metadata om modellen, resonemang, bakomliggande
@@ -421,8 +425,7 @@ Policyn gäller befintliga widgetar så som den ser ut nu, inte bara vid senare
 
 - En daglig budget över taket begränsas till taket för besökarna, och
   användningssiffrorna visar den budget som faktiskt gäller.
-- Den nattliga rensningen använder den kortaste av två tider, den som gällde när samtalet startade och den som gäller nu. För samtal som redan finns vid uppgraderingen gäller tiden vid uppgraderingen som ursprunglig gräns. En widget med lagringstid `0` behåller fortfarande
-  inga konversationer, även om minimum är högre.
+- Den nattliga rensningen använder den kortaste av två tider, den som gällde när samtalet startade och den som gäller nu. För samtal som redan finns vid uppgraderingen gäller tiden vid uppgraderingen som ursprunglig gräns. Vid `0` dagar tar widgeten bort varje nytt samtal efter svaret, även om organisationen senare höjer minimitiden. För tidigare sparade samtal gäller fortfarande minimitiden, upp till samtalets ursprungliga gräns.
 - När widgetar inte längre får köras utan botskydd kräver sådana widgetar
   beräkningsuppgiften igen direkt, och deras utfärdade besökartoken slutar
   gälla. Redaktörer som har en sådan widget öppen behöver ladda om sidan innan
@@ -630,7 +633,7 @@ backend. Standardvärdena passar de flesta installationer.
 | Variabel                                 | Standard           | Betydelse                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `WIDGET_VISITOR_TOKEN_TTL_SECONDS`       | `900`              | Livslängd för en besökartoken. Chatten förnyar den automatiskt.                                                                                                                                                                                                                                                                                                                              |
-| `WIDGET_VISITOR_TOKEN_GRACE_SECONDS`     | `900`              | Hur länge en utgången token fortfarande kan styrka besökarens identitet vid förnyelse, utan ny beräkningsuppgift. Högst livslängden; föregångaren till en förnyad token slutar gälla direkt.                                                                                                                                                                                                 |
+| `WIDGET_VISITOR_TOKEN_GRACE_SECONDS`     | `900`              | Antal sekunder efter att en token gått ut som chatten kan återöppnas automatiskt och token förnyas utan ny beräkningsuppgift. Med `0` upphör båda möjligheterna direkt. Tiden får som mest vara lika lång som tokens livslängd. Vid förnyelse slutar den tidigare token att gälla.                                                                                                                                                                                                 |
 | `WIDGET_PREVIEW_TOKEN_TTL_SECONDS`       | `900`              | Livslängd för token bakom förhandsvisningen och **Testa i Eneo**. Förhandsvisningen får en ny token strax innan den går ut, eller när sidan visas igen om den var dold då. Det gör inte **Testa i Eneo**, så ta bort widgeten från sidan och visa den igen.                                                                                                                                  |
 | `WIDGET_ALTCHA_COST`                     | `1000`             | Hashiterationer per försök i beräkningsuppgiften (minst 1000). Höj värdet för en widget som missbrukas.                                                                                                                                                                                                                                                                                      |
 | `WIDGET_ALTCHA_KEY_PREFIX`               | `0`                | Ett till fyra hexadecimala tecken som varje försök måste träffa; varje extra tecken gör uppgiften 16 gånger dyrare. Standardvärdet håller det första meddelandet under några sekunder på en telefon; `00` skulle kosta besökarna ungefär 4 s medan en specialbyggd klient ändå löser uppgiften på millisekunder, så höj värdet per installation när en widget missbrukas, inte som standard. |
@@ -715,8 +718,11 @@ transaktionen slutförs, även om budgetavräkningen misslyckas. Besökaren erbj
 därefter en ny fråga i stället för följdfrågor eller återkoppling. Lagringstid
 `0` gäller det som Eneo behåller: frågan skickas fortfarande till modellen och
 assistentens verktyg, och webbläsarens lokala lagring av besökaridentitet och
-token stängs inte av. Om en befintlig widget ändras till `0` blir tidigare samtal
-möjliga att rensa vid nästa schemalagda körning.
+token stängs inte av. Om du ändrar lagringstiden till `0` kan besökaren inte längre öppna tidigare samtal.
+Nästa rensning tar bort dem om organisationens minimitid fortfarande är noll.
+Om minimitiden höjs till sju dagar före rensningen tas ett samtal som från början
+fick sparas i 30 dagar bort vid första körningen efter sju dagar. Ett samtal
+som från början fick sparas i tre dagar tas fortfarande bort efter tre dagar.
 
 Daglig statistik och budgetkvitton innehåller varken samtalstext eller
 besökaridentitet. Budgetkvitton löper ut efter sju dagar; den dagliga
