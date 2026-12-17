@@ -616,7 +616,7 @@ test("web-next-only changes do not build the Svelte app", () => {
 });
 
 test("web-next inputs rebuild the backend image that bundles the web app", () => {
-  for (const file of ["frontend/bunfig.toml", "frontend/apps/web-next/src/main.tsx"]) {
+  for (const file of ["frontend/bun.lock", "frontend/apps/web-next/src/main.tsx"]) {
     const plan = planCi([file], "pull_request");
     const backend = plan.docker_matrix.include.find(({ image }) => image === "backend");
     assert.equal(backend?.build_contexts, "web=./frontend", file);

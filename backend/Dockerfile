@@ -50,7 +50,7 @@ COPY --from=oven/bun:1.4.4 /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /repo
 
 # Frozen workspace installation needs every member manifest and its patches.
-COPY --from=web package.json bun.lock bunfig.toml ./
+COPY --from=web package.json bun.lock ./
 COPY --from=web apps/web-next/package.json apps/web-next/package.json
 COPY --from=web apps/web/package.json apps/web/package.json
 COPY --from=web apps/docs-site/package.json apps/docs-site/package.json

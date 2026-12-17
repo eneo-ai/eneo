@@ -276,8 +276,7 @@ open), so the index has no bar of its own and names itself with a heading.
   `bunx astryx upgrade --from <old version> --apply` and
   `bun run theme:build`): `@astryxdesign/core`,
   `@astryxdesign/theme-neutral`, `@stylexjs/stylex` (runtime only), dev
-  `@astryxdesign/cli`. bun installs only releases at least 7 days old
-  (`frontend/bunfig.toml`), so the newest Astryx may have to wait.
+  `@astryxdesign/cli`.
   `frontend/patches/@astryxdesign%2Fcore@0.7.17.patch`
   makes CommandPalette mark the highlighted option as selected, and gives
   the layers' slide-rule `<style>` the page's CSP nonce. After an upgrade bun silently skips
