@@ -81,6 +81,17 @@ Specialists run one at a time. A specialist can make several tool calls, but it
 cannot consult another assistant. The orchestrating assistant can ask it another
 question when the first answer is incomplete.
 
+The orchestrating assistant receives each specialist's reply and source
+identifiers. To check a quote, resolve a discrepancy or find a missing detail,
+it can search the source text the specialist retrieved for this question. It
+can also read the rest of a long reply. Eneo checks access to both assistants
+again before returning an excerpt. Each read uses a tool call and leaves the
+specialist consultation count unchanged.
+
+A citation links to the original source supplied by the specialist. Open the
+source to check that the passage supports the claim. If the retrieved text
+doesn't contain the detail, the assistant may need to ask a follow-up question.
+
 In the chat's tool menu, turn off automatic tool execution if you want to approve
 external tools before they run. This preference also applies to specialist tool
 calls. Approval requests remain visible outside the collapsed specialist steps.
@@ -137,7 +148,7 @@ the deadlines.
 | -------------------------------------------- | ------- | ------------------------------------------------------------------------ |
 | `ORCHESTRATION_MAX_CONSULTATIONS`            | 6       | Specialist consultations per question, follow-ups included.              |
 | `ORCHESTRATION_MAX_MODEL_REQUESTS`           | 24      | Model requests per question, including query embeddings and reranking.   |
-| `ORCHESTRATION_MAX_TOOL_CALLS`               | 48      | Local tool dispatches per question (consultations, Skills, MCP calls).   |
+| `ORCHESTRATION_MAX_TOOL_CALLS`               | 48      | Tool calls per question, including consultations and source reads.       |
 | `ORCHESTRATION_MAX_REQUEST_BYTES`            | 4 MiB   | Largest single model request. Requests are not summed over the question. |
 | `ORCHESTRATION_MAX_OUTPUT_CHARACTERS`        | 100 000 | Generated characters per question, specialists included.                 |
 | `ORCHESTRATION_TIMEOUT_SECONDS`              | 180     | Execution time per question, excluding approval waits.                   |

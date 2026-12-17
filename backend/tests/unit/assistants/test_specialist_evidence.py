@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncGenerator
+from uuid import UUID, uuid4
+
+import pytest
+
+from eneo.ai_models.completion_models.completion_model import (
+    Completion,
+    McpToolReference,
+    ToolCallMetadata,
+)
+from eneo.assistants.delegation import (
+    CONSULT_ASSISTANT_TOOL,
+    READ_SPECIALIST_SOURCE_TOOL,
+    AssistantCandidate,
+    AssistantDelegation,
+    ConsultationRequest,
+)
+from eneo.completion_models.domain.execution_budget import (
+    ExecutionBudget,
+    ExecutionLimits,
+)
+from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+    _ToolResultBudget,
+)
+from eneo.main.exceptions import UnauthorizedException
+
+
+def reference(
+    prefix: str, content: str, mime_type: str = "text/plain"
+) -> McpToolReference:
+    return McpToolReference(
+        id=UUID(hex=prefix + uuid4().hex[8:]),
+        tool_call_id=None,
+        mcp_tool_name=None,
+        uri="eneo://synthetic/private-address",
+        mime_type=mime_type,
+        content=content,
+        meta={"title": "Private MCP metadata"},
+        order=0,
+    )
+
+
+class Scenario:
+    def __init__(self, tool_limit: int = 48):
+        self.parent = uuid4()
+        self.child = uuid4()
+        self.revoked: set[UUID] = set()
+        self.refs = [reference("a1234567", "Full text of the first decision.")]
+        self.reply = 'Approved. <inref id="a1234567"/>'
+        self.runtime = AssistantDelegation(
+            parent_assistant_id=self.parent,
+            candidates=(
+                AssistantCandidate(self.child, "Reviewer", "Review documents"),
+            ),
+            attachment_ids=frozenset(),
+            budget=ExecutionBudget(ExecutionLimits(tool_calls=tool_limit)),
+            execute=self.execute,
+            authorize=self.authorize,
+        )
+
+    async def authorize(self, assistant_id: UUID) -> None:
+        if assistant_id in self.revoked:
+            raise UnauthorizedException()
+
+    async def execute(
+        self, request: ConsultationRequest
+    ) -> AsyncGenerator[Completion, None]:
+        yield Completion(
+            text=self.reply,
+            mcp_tool_references=self.refs,
+            tool_calls_metadata=[
+                ToolCallMetadata(
+                    server_name="knowledge",
+                    tool_name="retrieve",
+                    upload_free_reference_ids=tuple(r.id for r in self.refs),
+                )
+            ],
+        )
+
+    async def call(self, tool: str, **fields: object) -> str:
+        # A provider is allowed to reuse a tool call ID in a later round.
+        async for _ in self.runtime.call(
+            call_id="same", name=tool, arguments=json.dumps(fields)
+        ):
+            pass
+        return self.runtime.result_for("same")
+
+    async def consult(self) -> str:
+        return await self.call(
+            CONSULT_ASSISTANT_TOOL, assistant_id=str(self.child), question="Review?"
+        )
+
+    async def read(self, **overrides: object) -> str:
+        fields: dict[str, object] = {
+            "consultation_id": str(self.runtime.consultations[-1].id),
+            "source_id": "a1234567",
+            "query": "",
+            "offset": 0,
+        }
+        fields.update(overrides)
+        result = await self.call(READ_SPECIALIST_SOURCE_TOOL, **fields)
+        assert not self.runtime.references_for("same")
+        return result
+
+
+async def test_two_consultations_of_one_blob_link_to_the_right_excerpt():
+    scene = Scenario()
+    first = json.loads(await scene.consult())
+    first_id = first["consultation_id"]
+    assert first["sources"][0]["source_id"] == "a1234567"
+    scene.refs = [reference("a1234567", "A different chunk of that document.")]
+    second = json.loads(await scene.consult())
+    second_prefix = second["sources"][0]["source_id"]
+    assert second_prefix != "a1234567"
+    assert second["answer"] == f'Approved. <inref id="{second_prefix}"/>'
+    saved = scene.runtime.consultations[1]
+    assert saved.references[0].id.hex[:8] == second_prefix
+    assert saved.tool_calls[0].upload_free_reference_ids == (saved.references[0].id,)
+    assert saved.references == scene.runtime.references_for("same")
+    assert "first decision" in await scene.read(consultation_id=first_id)
+    assert "different chunk" in await scene.read(source_id=second_prefix)
+    assert json.loads(await scene.read())["outcome"] == "unavailable"
+    assert (
+        json.loads(await scene.read(consultation_id=first_id, source_id=second_prefix))[
+            "outcome"
+        ]
+        == "unavailable"
+    )
+
+
+async def test_ambiguous_invented_and_display_only_sources_cannot_support_a_claim():
+    scene = Scenario()
+    scene.reply += ' <inref id="deadbeef"/> <inref id="10000000"/>'
+    scene.refs.extend(
+        [
+            reference("a1234567", "Ambiguous"),
+            reference("10000000", "Picture", "image/png"),
+        ]
+    )
+    result = json.loads(await scene.consult())
+    assert result["sources"] == []
+    assert "<inref" not in result["answer"]
+    assert "source unavailable" in result["answer"]
+    assert scene.runtime.references_for("same") == [scene.refs[2]]
+    for source_id in ("10000000", "deadbeef", "a1234567"):
+        assert (
+            json.loads(await scene.read(source_id=source_id))["outcome"]
+            == "unavailable"
+        )
+
+
+@pytest.mark.parametrize("role", ["parent", "specialist"])
+async def test_revoking_either_assistant_blocks_a_later_read(role: str):
+    scene = Scenario()
+    await scene.consult()
+    scene.revoked.add(scene.child if role == "specialist" else scene.parent)
+    assert json.loads(await scene.read()) == {"outcome": "denied"}
+    assert json.loads(await scene.read(source_id="answer")) == {"outcome": "denied"}
+
+
+async def test_reads_cannot_escape_the_turn_or_fetch_a_url():
+    scene = Scenario()
+    handoff = await scene.consult()
+    assert "private-address" not in handoff and "Private MCP" not in handoff
+    other = Scenario()
+    await other.consult()
+    foreign_id = str(other.runtime.consultations[0].id)
+    assert (
+        json.loads(await scene.read(consultation_id=foreign_id))["outcome"]
+        == "unavailable"
+    )
+    for fields in (
+        {"offset": -1},
+        {"offset": True},
+        {"query": "x" * 161},
+        {"source_id": "https://example.com"},
+        {"uri": "file:///test"},
+    ):
+        assert json.loads(await scene.read(**fields))["outcome"] == "denied"
+    assert json.loads(await scene.read(query=".*"))["outcome"] == "no_match"
+    assert json.loads(await scene.read(offset=50_000))["outcome"] == "unavailable"
+
+
+async def test_source_paging_and_answer_continuation_use_one_tool_budget():
+    scene = Scenario(tool_limit=4)
+    scene.refs = [reference("a1234567", "Å" * 2500 + "end")]
+    scene.reply = "A" * 7995 + '<inref id="a1234567"/> Additional detail'
+    first = json.loads(await scene.consult())
+    assert "<inref" not in first["answer"]
+    rest = json.loads(await scene.read(source_id="answer", offset=first["next_offset"]))
+    assert first["answer"] + rest["content"] == scene.reply
+    page = json.loads(await scene.read())
+    more = json.loads(await scene.read(offset=page["next_offset"]))
+    assert page["content"] + more["content"] == scene.refs[0].content
+    assert json.loads(await scene.read())["reason"] == "execution_limit_reached"
+    assert scene.runtime.budget.consultations == 1
+    assert scene.runtime.budget.tool_calls == 4
+
+
+async def test_cited_source_precedes_unrelated_sources_and_stays_readable():
+    scene = Scenario()
+    scene.refs = [reference(f"f00000{i:02x}", f"Entry {i}") for i in range(25)]
+    scene.reply = 'See the final decision. <inref id="f0000018"/>'
+    result = json.loads(await scene.consult())
+    assert result["sources"][0]["source_id"] == "f0000018"
+    assert result["omitted_sources"] + len(result["sources"]) == 25
+    assert len(scene.runtime.consultations[0].references) == 25
+    assert json.loads(await scene.read(source_id="f0000018"))["content"] == "Entry 24"
+
+
+async def test_parent_source_id_is_not_reused_by_a_specialist():
+    scene = Scenario()
+    scene.runtime.budget.reference_prefixes.add("a1234567")
+    result = json.loads(await scene.consult())
+    prefix = result["sources"][0]["source_id"]
+    assert prefix != "a1234567"
+    assert result["answer"] == f'Approved. <inref id="{prefix}"/>'
+    assert json.loads(await scene.read())["outcome"] == "unavailable"
+    assert "first decision" in await scene.read(source_id=prefix)
+
+
+async def test_no_read_after_an_unauthorized_consultation():
+    scene = Scenario()
+    scene.revoked.add(scene.parent)
+    assert json.loads(await scene.consult()) == {"outcome": "denied"}
+    scene.revoked.clear()
+    assert json.loads(await scene.read()) == {"outcome": "unavailable"}
+    assert json.loads(await scene.read(source_id="answer")) == {
+        "outcome": "unavailable"
+    }
+
+
+async def test_one_long_reply_leaves_room_for_five_short_replies():
+    scene = Scenario()
+    budget = _ToolResultBudget(token_limit=8192, litellm_model="openai/gpt-4o")
+    for index in range(6):
+        scene.refs = [reference(f"f000000{index}", "Details " * 25_000)]
+        claim = f'Claim {index}. <inref id="f000000{index}"/>'
+        scene.reply = claim + (" 🦊" * 7_000 if index == 0 else "")
+        await scene.consult()
+        result = json.loads(budget.admit_specialist(scene.runtime, "same"))
+        assert result["answer"].startswith(claim)
+        assert result["sources"][0]["source_id"] == f"f000000{index}"
+        assert ("next_offset" in result) == (index == 0)
+        assert scene.runtime.consultations[-1].answer == scene.reply

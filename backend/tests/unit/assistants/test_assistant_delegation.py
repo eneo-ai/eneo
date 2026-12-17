@@ -18,6 +18,8 @@ import pytest
 import eneo.assistants.assistant_service as assistant_service_module
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
+    Context,
+    McpToolReference,
     ResponseType,
     ToolCallMetadata,
 )
@@ -25,6 +27,7 @@ from eneo.assistants.assistant import AssistantSpecialist
 from eneo.assistants.assistant_service import AssistantCompletionFileInputs
 from eneo.assistants.delegation import (
     CONSULT_ASSISTANT_TOOL,
+    READ_SPECIALIST_SOURCE_TOOL,
     AssistantCandidate,
     AssistantDelegation,
     AssistantDelegationPlan,
@@ -226,6 +229,7 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
         child_tool_offers.append(names)
         assert current_assistant_delegation() is None
         assert CONSULT_ASSISTANT_TOOL not in names
+        assert READ_SPECIALIST_SOURCE_TOOL not in names
         # A specialist's question comes from the coordinating assistant, not
         # from a person: it is told the date, and no time of sending.
         assert "[Local time: " not in str(messages)
@@ -517,6 +521,107 @@ async def test_revoked_package_member_cannot_release_specialist_evidence(
     assert stored.public().answer == stored.storage_record()["question"] == ""
     assert "Protected evidence" not in json.dumps(stored.storage_record())
     assert "Protected evidence" not in runtime.result_for("one")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_parent_can_verify_a_detail_without_resending_large_sources(
+    turn: TurnFixture, stream: bool
+):
+    """Measure the handoff the provider actually receives in both tool loops."""
+    child_id = uuid4()
+    source_id = uuid4()
+    prefix = source_id.hex[:8]
+    tag = f'<inref id="{prefix}"/>'
+    document = "Background. " * 12_000 + "Control code DX-308." + " Annex." * 10_000
+    source = McpToolReference(
+        id=source_id,
+        tool_call_id=None,
+        mcp_tool_name=None,
+        uri="eneo://synthetic",
+        mime_type="text/plain",
+        content=document,
+        meta={},
+        order=0,
+    )
+    final = f"Approved with control code DX-308. {tag}"
+
+    async def execute(request: ConsultationRequest) -> AsyncGenerator[Completion, None]:
+        assert current_assistant_delegation() is None
+        yield Completion(text=f"Approved. {tag}", mcp_tool_references=[source])
+
+    async def authorize(assistant_id: UUID) -> None:
+        assert assistant_id in (child_id, turn.assistant.id)
+
+    runtime = AssistantDelegation(
+        parent_assistant_id=turn.assistant.id,
+        candidates=(AssistantCandidate(child_id, "Reviewer", "Check proposals"),),
+        attachment_ids=frozenset(),
+        budget=ExecutionBudget(),
+        execute=execute,
+        authorize=authorize,
+    )
+
+    async def provider(**kwargs: object):
+        respond = partial(response, stream=stream)
+        messages = cast(list[dict[str, object]], kwargs["messages"])
+        results = [str(m["content"]) for m in messages if m["role"] == "tool"]
+        if not results:
+            return respond(
+                tool=CONSULT_ASSISTANT_TOOL,
+                arguments=json.dumps(
+                    {"assistant_id": str(child_id), "question": "Approved?"}
+                ),
+            )
+        assert len(results[0]) < 2000
+        assert "DX-308" not in results[0]
+        manifest, _ = json.JSONDecoder().raw_decode(results[0])
+        assert manifest["answer"] == f"Approved. {tag}"
+        assert manifest["sources"][0]["source_id"] == prefix
+        if len(results) == 1:
+            offered = cast(list[dict[str, dict[str, object]]], kwargs["tools"])
+            assert "eneo_read_specialist_source" in {
+                t["function"]["name"] for t in offered
+            }
+            return respond(
+                tool="eneo_read_specialist_source",
+                arguments=json.dumps(
+                    {
+                        "consultation_id": manifest["consultation_id"],
+                        "source_id": prefix,
+                        "query": "control code",
+                        "offset": 0,
+                    }
+                ),
+            )
+        assert len(results) == 2
+        excerpt, _ = json.JSONDecoder().raw_decode(results[1])
+        assert "Control code DX-308." in excerpt["content"]
+        assert excerpt["source_id"] == prefix
+        assert excerpt["consultation_id"] == manifest["consultation_id"]
+        assert len(results[1]) < 6000
+        return respond(final)
+
+    turn.provider.side_effect = provider
+    adapter = await turn.service.completion_service._get_adapter(
+        turn.assistant.completion_model
+    )
+    context = Context(input="Verify the decision and code.")
+    with runtime.bind():
+        if stream:
+            prepared = await adapter.prepare_streaming(context)
+            events = [e async for e in adapter.iterate_stream(prepared, context)]
+            text = "".join(e.text or "" for e in events)
+            refs = [ref for e in events for ref in e.mcp_tool_references or []]
+        else:
+            result = await adapter.get_response(context, None)
+            text = result.text
+            refs = result.mcp_tool_references
+    assert text == final
+    assert refs == [source]
+    assert runtime.consultations[0].references[0].content == document
+    assert runtime.budget.consultations == 1
+    assert runtime.budget.tool_calls == 2
+    assert len(runtime.consultations) == 1
 
 
 async def test_parent_cancellation_cleans_up_active_child():
@@ -1525,6 +1630,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
             assert evidence in handoff
             return response("SSO and an exit plan are required.", stream=True)
         assert CONSULT_ASSISTANT_TOOL not in offered
+        assert READ_SPECIALIST_SOURCE_TOOL not in offered
         if "Apply the configured IT checklist." not in system:
             assert SKILL_ACTIVATION_TOOL_NAME in offered
             return response(

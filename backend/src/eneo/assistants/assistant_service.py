@@ -41,6 +41,7 @@ from eneo.assistants.delegation import (
 from eneo.assistants.reference_tags import (
     INLINE_REFERENCE_PATTERN,
     InlineReferenceScanner,
+    is_display_only_mime,
 )
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
@@ -497,12 +498,6 @@ def get_references(
     blobs = [_get_blob(blob_id) for blob_id in info_blob_ids]
 
     return [blob for blob in blobs if blob is not None]
-
-
-def is_display_only_mime(mime_type: str | None) -> bool:
-    """Display-only references never carry a ``source_id`` line, so they can
-    never be cited: image thumbnails."""
-    return (mime_type or "").startswith("image/")
 
 
 def filter_mcp_tool_references(

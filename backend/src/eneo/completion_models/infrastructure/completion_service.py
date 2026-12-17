@@ -608,8 +608,9 @@ class CompletionService:
             )
             delegation = current_assistant_delegation()
             if delegation is not None:
-                extra_tools.append(
-                    function_definition_to_tool(delegation.tool_definition)
+                extra_tools.extend(
+                    function_definition_to_tool(tool)
+                    for tool in delegation.tool_definitions
                 )
             context = self.context_builder.build_context(
                 input_str=text_input,
