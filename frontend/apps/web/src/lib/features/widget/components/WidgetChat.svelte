@@ -192,7 +192,8 @@
     );
     if (initial.config.single_turn) {
       session.rememberSession(null);
-    } else if (session.canRestore) {
+    } else if (session.sessionId !== null) {
+      // Let the SDK discard expired references even when no request is needed.
       void restore();
     }
     return () => {

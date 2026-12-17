@@ -289,15 +289,15 @@ function widgetError(status: number, code: string, headers?: Record<string, stri
   );
 }
 
-/** A visitor who was here before, with a live token and a remembered conversation. */
-function rememberVisitor() {
+/** A returning visitor with a remembered conversation. */
+function rememberVisitor(expiresAt = Date.now() + 600_000) {
   localStorage.setItem(
     "eneo-widget:wgt_test",
     JSON.stringify({
       visitor_id: "11111111-1111-4111-8111-111111111111",
       visitor_key: "key",
       token: "visitor-token",
-      expires_at: Date.now() + 600_000,
+      expires_at: expiresAt,
       session_id: "session-9"
     })
   );
@@ -800,6 +800,16 @@ describe("WidgetChat", () => {
     // The turn exists on the server: it is remembered and can be rated.
     expect(JSON.parse(localStorage.getItem("eneo-widget:wgt_test")!).session_id).toBe("session-1");
     await expect.element(page.getByText("widget_feedback_prompt")).toBeVisible();
+  });
+
+  test("forgets the old chat immediately after the configured renewal window", async () => {
+    rememberVisitor(Date.now() - 120_000);
+    renderApp({ token_grace_seconds: 60 });
+    await vi.waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("eneo-widget:wgt_test")!).session_id).toBeNull()
+    );
+    expect(fake.mints).toBe(0);
+    await expect.element(composer()).toBeEnabled();
   });
 
   test("retries the remembered conversation after a temporary outage", async () => {

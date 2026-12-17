@@ -314,6 +314,16 @@ describe("WidgetChat", () => {
     return visitor;
   }
 
+  it("forgets an expired conversation without renewing when the grace period is zero", async () => {
+    const { client } = fakeClient();
+    rememberVisitor();
+    renderChat(config({ token_grace_seconds: 0 }), client);
+    await waitFor(() => expect(rememberedSession()).toBeNull());
+    expect(client.createVisitorSession).not.toHaveBeenCalled();
+    expect(client.conversations.get).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
+  });
+
   it("accepts a new question if the restore window closes while mounting", async () => {
     const { client, ask } = fakeClient();
     rememberVisitor();

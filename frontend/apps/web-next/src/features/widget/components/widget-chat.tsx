@@ -131,7 +131,7 @@ export function WidgetChat({
   // The whole restoration of a remembered conversation, token renewal
   // included: a question sent meanwhile would start a conversation of its own.
   const [restoringSession, setRestoringSession] = useState(
-    () => !config.single_turn && session.canRestore
+    () => !config.single_turn && session.sessionId !== null
   );
   const [restoreFailed, setRestoreFailed] = useState(false);
   const restoring = loadingConversation || restoringSession;

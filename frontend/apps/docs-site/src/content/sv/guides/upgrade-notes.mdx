@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@5e154ee677b6
+translationSource: guides/upgrade-notes.mdx@8c9fb83318a3
 ---
 
 import { Callout } from "nextra/components";
@@ -448,6 +448,8 @@ Den första nattliga körningen tömmer namn och feedbacktext för varje konvers
 **Gör:** sätt `TRUSTED_PROXY_COUNT`. Kör före uppgraderingen `SELECT count(*) FROM sessions WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1` mot databasen från 2.3; den måste returnera 0. En session som frågan räknar stoppar `db-init`: det nya schemat tillåter exakt en av användare, API-nyckel eller widget per session. Efter uppgraderingen räknar frågan också widgetsamtal, så då gäller den inte längre.
 
 Om ni redan använder widgetar i en utvecklingsversion behöver ni uppdatera API:t och båda webbklienterna tillsammans. Kör migreringarna innan ni släpper på trafik. Befintliga widgetsamtal får den lagringsgräns som gäller vid uppgraderingen. En senare policyändring kan inte förlänga den gränsen. Från uppgraderingen särredovisas förhandsvisningens användning inom den gemensamma dagsbudgeten.
+
+Om ni använder widgetens SDK direkt ska ni skicka den aktuella publika konfigurationen till `VisitorSession` vid varje sidladdning. SDK:n läser `token_grace_seconds` därifrån. Ta bort eventuella lokala inställningar av `graceSeconds`. Vid `0` upphör automatisk återöppning så snart besökarens token går ut.
 
 Klienter som anropar `POST /api/v1/widgets/{id}/activate/` måste skicka granskad `revision` i anropets JSON-objekt. Skicka även `access_review.fingerprint` som `access_fingerprint`. Det krävs när organisationen kräver godkännande av nya resurser. Vid HTTP 409 behöver klienten hämta aktuella uppgifter och be administratören bekräfta igen. Gör inget automatiskt nytt aktiveringsförsök.
 
