@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@fb8f7d1132a3
+translationSource: guides/embed-widget.mdx@24c45b1b36bf
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -69,7 +69,7 @@ kontextfönster avvisas besökarnas frågor och servern loggar en varning; se ti
 att bilagorna ryms eller välj en modell med större fönster.
 Publicera bara kunskap och verktyg som är lämpliga för anonyma besökare.
 
-**Specialister.** Vid aktivering får widgeten använda assistentens kopplade, publicerade specialister. Om huvudassistenten är inställd på att rådfråga specialister kräver aktiveringen minst en tillgänglig publicerad specialist. Fasta instruktioner och bilagor måste rymmas både i modellernas kontextfönster och i den gemensamma frågebudgeten med reserv för slutsvaret. Widgeten kan ändå aktiveras om en annan publicerad specialist kan svara. När publicering av en kopplad specialist kan ge besökare åtkomst till en samling visas en varning i samlingen. Även en förhandsvisning använder publicerade specialister. Med standardpolicyn kan en nykopplad eller nypublicerad specialist ge anonyma besökare tillgång till specialistens kunskap och verktyg utan ny aktivering. Ändringar gäller från nästa konsultation, även i en öppen chatt. Om kopplingar finns kvar men ingen publicerad specialist är tillgänglig kan widgeten inte svara förrän en specialist blir tillgänglig eller alla kopplingar tas bort. En äldre aktiv widget använder huvudassistenten ensam tills en administratör pausar och aktiverar den igen. Att skapa och aktivera en widget följer de befintliga widgetbehörigheterna.
+**Specialister.** Vid aktivering får widgeten använda assistentens kopplade, publicerade specialister. Om huvudassistenten är inställd på att rådfråga specialister kräver aktiveringen minst en tillgänglig publicerad specialist. Fasta instruktioner och bilagor måste rymmas både i modellernas kontextfönster och i den gemensamma frågebudgeten med reserv för slutsvaret. Widgeten kan ändå aktiveras om en annan publicerad specialist kan svara. När publicering av en kopplad specialist kan ge besökare åtkomst till en samling visas en varning i samlingen. Även en förhandsvisning använder publicerade specialister. Med standardpolicyn kan en nykopplad eller nypublicerad specialist ge anonyma besökare tillgång till specialistens kunskap och verktyg utan ny aktivering. Ändringar gäller från nästa konsultation, även i en öppen chatt. Om kopplingar finns kvar men ingen publicerad specialist är tillgänglig kan widgeten inte svara förrän en specialist blir tillgänglig eller alla kopplingar tas bort.
 
 I assistenten och samlingen kan redaktörer se om en aktiv widget kan använda innehållet, om konfigurationen hindrar det eller om Eneo saknar underlag för att avgöra det. Om flera specialister använder samma samling räcker det att en av dem är tillgänglig. När en redaktör rättar specialistens konfiguration uppdateras statusen utan att widgeten behöver aktiveras igen.
 
@@ -425,7 +425,7 @@ Policyn gäller befintliga widgetar så som den ser ut nu, inte bara vid senare
 
 - En daglig budget över taket begränsas till taket för besökarna, och
   användningssiffrorna visar den budget som faktiskt gäller.
-- Den nattliga rensningen använder den kortaste av två tider, den som gällde när samtalet startade och den som gäller nu. För samtal som redan finns vid uppgraderingen gäller tiden vid uppgraderingen som ursprunglig gräns. Vid `0` dagar tar widgeten bort varje nytt samtal efter svaret, även om organisationen senare höjer minimitiden. För tidigare sparade samtal gäller fortfarande minimitiden, upp till samtalets ursprungliga gräns.
+- Den nattliga rensningen använder den kortaste av två tider, den som gällde när samtalet startade och den som gäller nu. Vid `0` dagar tar widgeten bort varje nytt samtal efter svaret, även om organisationen senare höjer minimitiden. För tidigare sparade samtal gäller fortfarande minimitiden, upp till samtalets ursprungliga gräns.
 - När widgetar inte längre får köras utan botskydd kräver sådana widgetar
   beräkningsuppgiften igen direkt, och deras utfärdade besökartoken slutar
   gälla. Redaktörer som har en sådan widget öppen behöver ladda om sidan innan
@@ -479,6 +479,21 @@ publicerade versionen på nytt, även olåsta delar, eller **kopplas loss**; en
 lös widget behåller sina värden och alla delar blir redigerbara. En mall som
 widgetar följer kan inte tas bort. Redaktörer med en öppen widgetsida uppmanas
 att ladda om när mallen har ändrat deras widget.
+
+### Publicera via API:t [#publication-api]
+
+För att aktivera eller återuppta en widget skickar du dess `revision` och
+värdet från `access_review.fingerprint` som `access_fingerprint` i JSON-kroppen
+till `POST /api/v1/widgets/{id}/activate/`. Båda värdena krävs även när
+organisationen tillåter nya resurser utan särskilt godkännande. En assistent
+kan få ett nytt verktyg utan att widgetens versionsnummer ändras.
+
+För att publicera en mall skickar du dess `publication_fingerprint` i
+JSON-kroppen till `POST /api/v1/admin/widget-templates/{id}/publish/`.
+Värdet omfattar utkastet, den publicerade versionen och de kopplade widgetarna.
+
+Vid båda åtgärderna betyder HTTP 409 att underlaget har ändrats. Hämta de
+aktuella uppgifterna och be administratören bekräfta dem före ett nytt försök.
 
 ### När assistenten ändras [#when-the-assistant-changes]
 
@@ -542,10 +557,8 @@ kontaktar bara servrar med aktiverade verktyg.
 
 - **Vem som får rama in chatten** avgörs av besökarens webbläsare utifrån
   widgetens tillåtna origins. Ett jokertecken kräver minst två led efter
-  asterisken (`https://*.kommun.se`); ett jokertecken över en hel toppdomän
-  (`https://*.se`) avvisas när det sparas, och ett som sparades före den regeln
-  rapporteras som hinder och serveras aldrig. En webbplats som inte är listad
-  får en tom ram.
+  asterisken (`https://*.kommun.se`). Eneo avvisar jokertecken över en hel
+  toppdomän (`https://*.se`). En webbplats som inte är listad får en tom ram.
   En pausad widget visar ingen chattknapp på nyligen inlästa sidor. En chatt
   som öppnades före pausen visar ett kort meddelande om att den inte är
   tillgänglig vid nästa anrop. Chattsidan är den enda delen av Eneo som kan
