@@ -17,7 +17,8 @@
 -->
 
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import { fly, fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { invalidate } from "$app/navigation";
@@ -41,12 +42,20 @@
     type ModelProviderCapabilities
   } from "../modelProviderCapabilities";
   import {
-    createEmptyWizardData,
+    createWizardData,
+    type ProviderSelection,
     type WizardData,
     type WizardStepId,
     type WizardModelDraft
   } from "./wizardState";
-  import { isCostValueOverflow, MAX_COST_INPUT, type ModelType } from "./models/draft";
+  import {
+    createEmptyDraft,
+    draftToWizardModel,
+    isDraftComplete,
+    isCostValueOverflow,
+    MAX_COST_INPUT,
+    type ModelType
+  } from "./models/draft";
 
   let {
     openController,
@@ -109,14 +118,17 @@
 
   // --- Wizard data --------------------------------------------------------
 
-  let wizardData = $state<WizardData>(createEmptyWizardData());
+  let wizardData = $state<WizardData>(untrack(() => createWizardData(modelType)));
+  let requestedProvider = $state<ProviderSelection | null>(null);
   let currentStep = $state<WizardStepId>("provider");
   let stepDirection = $state<"forward" | "backward">("forward");
 
-  // Pending model — kept here (not bound from child) so we have a single
-  // source of truth for the unsubmitted form. The form publishes its draft
-  // upward via `onDraftChange` whenever it is "complete enough" to save.
-  let pendingDraft = $state<WizardModelDraft | null>(null);
+  // The form and queue belong to the same provider, even while the user
+  // goes back to the provider list or reviews validation warnings.
+  const pendingDraft = $derived(
+    isDraftComplete(wizardData.draft, modelType) ? draftToWizardModel(wizardData.draft) : null
+  );
+  const canFinish = $derived(wizardData.models.length > 0 || pendingDraft !== null);
   let createdIds: string[] = [];
 
   // --- Open transitions --------------------------------------------------
@@ -139,24 +151,23 @@
 
   function resetWizardForOpen() {
     createdIds = [];
-    wizardData = createEmptyWizardData();
-    pendingDraft = null;
+    requestedProvider = null;
     error = null;
-    pendingValidationWarnings = [];
-    pendingModelsToCreate = [];
-    isSubmitting = false;
-    isValidating = false;
+    review = null;
+    phase = "idle";
     stepDirection = "forward";
-
-    if (preSelectedProviderId) {
-      const matched = providers.find((p) => p.id === preSelectedProviderId);
-      wizardData.selectedProviderId = preSelectedProviderId;
-      wizardData.isCreatingNewProvider = false;
-      wizardData.selectedProviderType = matched?.provider_type ?? "openai";
-      currentStep = "models";
-    } else {
-      currentStep = "provider";
-    }
+    const matched = providers.find((p) => p.id === preSelectedProviderId);
+    wizardData = createWizardData(
+      modelType,
+      preSelectedProviderId
+        ? {
+            providerId: preSelectedProviderId,
+            providerType: matched?.provider_type ?? "openai",
+            isNew: false
+          }
+        : undefined
+    );
+    currentStep = preSelectedProviderId ? "models" : "provider";
   }
 
   // --- Step navigation ---------------------------------------------------
@@ -165,11 +176,11 @@
 
   const steps: Step[] = $derived([
     { id: "provider", label: m.wizard_step_provider() },
-    { id: "credentials", label: m.wizard_step_credentials() },
+    { id: "credentials", label: m.wizard_step_credentials(), canJumpTo: wizardData.isNew },
     {
       id: "models",
       label: m.wizard_step_models(),
-      canJumpTo: !wizardData.isCreatingNewProvider && !!wizardData.selectedProviderId
+      canJumpTo: !wizardData.isNew && !!wizardData.providerId
     }
   ]);
 
@@ -187,60 +198,63 @@
     } else if (currentStep === "models") {
       // Skip the credentials step on the way back when the user picked an
       // existing provider — we never visited it on the way forward.
-      currentStep = wizardData.isCreatingNewProvider ? "credentials" : "provider";
+      currentStep = wizardData.isNew ? "credentials" : "provider";
     }
   }
 
   // --- Step events ------------------------------------------------------
 
-  function handleProviderSelected(detail: {
-    providerId: string | null;
-    isNew: boolean;
-    providerType: string;
-  }) {
-    wizardData.selectedProviderId = detail.providerId;
-    wizardData.isCreatingNewProvider = detail.isNew;
-    wizardData.selectedProviderType = detail.providerType;
+  function handleProviderSelected(provider: ProviderSelection) {
+    if (
+      provider.providerId !== wizardData.providerId &&
+      (wizardData.models.length ||
+        wizardData.draft.name.trim() ||
+        wizardData.draft.displayName.trim())
+    ) {
+      requestedProvider = provider;
+      return;
+    }
+    selectProvider(provider);
+  }
+
+  function selectProvider(provider: ProviderSelection) {
+    if (provider.isNew || provider.providerId !== wizardData.providerId) {
+      wizardData = createWizardData(modelType, provider);
+      review = null;
+      error = null;
+    }
     stepDirection = "forward";
-    currentStep = detail.isNew ? "credentials" : "models";
+    currentStep = provider.isNew ? "credentials" : "models";
   }
 
   function handleCredentialsCompleted(detail: { providerId: string }) {
-    wizardData.selectedProviderId = detail.providerId;
-    wizardData.isCreatingNewProvider = false;
-    stepDirection = "forward";
-    currentStep = "models";
+    selectProvider({ ...detail, providerType: wizardData.providerType, isNew: false });
   }
 
   // --- Model creation ---------------------------------------------------
 
-  let isSubmitting = $state(false);
-  let isValidating = $state(false);
+  let phase = $state<"idle" | "validating" | "creating">("idle");
+  const isSubmitting = $derived(phase !== "idle");
   let error = $state<string | null>(null);
 
-  let pendingValidationWarnings = $state<string[]>([]);
-  let pendingModelsToCreate = $state<WizardModelDraft[]>([]);
+  // Keep the validated batch together. Confirming a warning must never
+  // re-read the destination from a later selection.
+  type Batch = { providerId: string; models: WizardModelDraft[] };
+  let review = $state.raw<(Batch & { warnings: string[] }) | null>(null);
 
-  // Step 3 publishes whether finishing is allowed. This includes both
-  // "models already added" and "form is complete enough to flush on finish".
-  let canFinish = $state(false);
-
-  async function finishWizard(skip: boolean) {
-    if (skip) {
-      await reloadAndClose();
-      return;
-    }
-
+  async function finishWizard() {
+    if (isSubmitting) return;
+    const session = wizardData;
     error = null;
-    isSubmitting = true;
+    const confirmed = review;
 
     try {
-      const providerId = wizardData.selectedProviderId;
+      const providerId = confirmed?.providerId ?? session.providerId;
       if (!providerId) throw new Error(m.no_provider_selected());
-
-      const modelsToCreate: WizardModelDraft[] = [...wizardData.models];
-      if (pendingDraft) modelsToCreate.push(pendingDraft);
-
+      const modelsToCreate = confirmed?.models ?? [
+        ...session.models,
+        ...(pendingDraft ? [pendingDraft] : [])
+      ];
       if (modelsToCreate.length === 0) throw new Error(m.add_at_least_one_model());
 
       for (const model of modelsToCreate) {
@@ -254,24 +268,24 @@
         }
       }
 
-      isValidating = true;
-      const warnings = await collectValidationWarnings(modelsToCreate, providerId);
-      isValidating = false;
-
-      if (warnings.length > 0) {
-        pendingValidationWarnings = warnings;
-        pendingModelsToCreate = modelsToCreate;
-        isSubmitting = false;
-        return;
+      if (!confirmed) {
+        phase = "validating";
+        const warnings = await collectValidationWarnings(modelsToCreate, providerId);
+        if (!dialogOpen || session !== wizardData) return;
+        if (warnings.length > 0) {
+          review = { providerId, models: modelsToCreate, warnings };
+          return;
+        }
       }
-
+      review = null;
+      phase = "creating";
       await createModels(modelsToCreate, providerId);
     } catch (e: unknown) {
+      if (session !== wizardData) return;
       error = getErrorMessage(e);
       toastError(e, m.failed_to_create_model());
     } finally {
-      isSubmitting = false;
-      isValidating = false;
+      if (session === wizardData) phase = "idle";
     }
   }
 
@@ -280,7 +294,9 @@
     providerId: string
   ): Promise<string[]> {
     const warnings: string[] = [];
+    const session = wizardData;
     for (const model of models) {
+      if (!dialogOpen || session !== wizardData) break;
       try {
         const result = await eneo.modelProviders.validateModel(
           { id: providerId },
@@ -296,43 +312,25 @@
     return warnings;
   }
 
-  async function createAnyway() {
-    error = null;
-    isSubmitting = true;
-    const models = pendingModelsToCreate;
-    const providerId = wizardData.selectedProviderId;
-    pendingValidationWarnings = [];
-    pendingModelsToCreate = [];
-
-    try {
-      if (!providerId) throw new Error(m.no_provider_selected());
-      await createModels(models, providerId);
-    } catch (e: unknown) {
-      error = getErrorMessage(e);
-      toastError(e, m.failed_to_create_model());
-    } finally {
-      isSubmitting = false;
-    }
-  }
-
-  function dismissValidationWarning() {
-    pendingValidationWarnings = [];
-    pendingModelsToCreate = [];
-  }
-
   async function createModels(models: WizardModelDraft[], providerId: string) {
     // Track per-model outcomes: a single throw mid-loop would leave the
     // already-created rows queued in wizardData.models, so the user could
     // not retry without hitting duplicate-name errors on the backend.
+    const session = wizardData;
     const succeeded: WizardModelDraft[] = [];
     const failures: { model: WizardModelDraft; error: unknown }[] = [];
 
     for (const model of models) {
       try {
         const created = await createOneModel(model, providerId);
+        if (session !== wizardData || !dialogOpen) {
+          await invalidate("admin:models:load");
+          return;
+        }
         if (created) createdIds.push(created.id);
         succeeded.push(model);
       } catch (err) {
+        if (session !== wizardData || !dialogOpen) return;
         failures.push({ model, error: err });
       }
     }
@@ -346,7 +344,7 @@
     if (succeeded.length > 0) {
       wizardData.models = wizardData.models.filter((m) => !succeeded.includes(m));
       if (pendingDraft && succeeded.includes(pendingDraft)) {
-        pendingDraft = null;
+        wizardData.draft = createEmptyDraft(modelType, wizardData.providerType);
       }
     }
 
@@ -475,7 +473,9 @@
   let notifyOnClose = false;
 
   async function reloadAndClose() {
+    const session = wizardData;
     await Promise.all([invalidate("admin:model-providers:load"), invalidate("admin:models:load")]);
+    if (session !== wizardData) return;
     notifyOnClose = true;
     dialogOpen = false;
   }
@@ -501,12 +501,14 @@
   >
     <Dialog.Header class="from-secondary/50 gap-6 bg-gradient-to-b to-transparent px-6 pt-6 pb-4">
       <Dialog.Title>{m.add_provider_and_models()}</Dialog.Title>
-      <Stepper
-        {steps}
-        currentId={currentStep}
-        onJump={jumpToStep}
-        aria-label={m.add_provider_and_models()}
-      />
+      <div inert={isSubmitting || !!review}>
+        <Stepper
+          {steps}
+          currentId={currentStep}
+          onJump={jumpToStep}
+          aria-label={m.add_provider_and_models()}
+        />
+      </div>
     </Dialog.Header>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-8 py-6">
@@ -519,7 +521,7 @@
         </div>
       {/if}
 
-      {#if pendingValidationWarnings.length > 0}
+      {#if review}
         <div
           class="border-warning-default/30 bg-warning-dimmer/50 flex items-start gap-3 rounded-lg border p-4"
           role="alert"
@@ -533,7 +535,7 @@
               {m.model_validation_warning_title()}
             </p>
             <ul class="mt-2 space-y-1">
-              {#each pendingValidationWarnings as warning, i (i)}
+              {#each review.warnings as warning, i (i)}
                 <li class="text-warning-default text-sm">{warning}</li>
               {/each}
             </ul>
@@ -546,6 +548,7 @@
         >
           {#key currentStep}
             <div
+              inert={isSubmitting}
               in:fly={{
                 x: flyX,
                 duration: transitionDuration,
@@ -562,12 +565,12 @@
                   {providers}
                   {favoriteProviders}
                   {capabilities}
-                  selectedProviderId={wizardData.selectedProviderId}
+                  selectedProviderId={wizardData.providerId}
                   onSelect={handleProviderSelected}
                 />
               {:else if currentStep === "credentials"}
                 <StepCredentials
-                  providerType={wizardData.selectedProviderType}
+                  providerType={wizardData.providerType}
                   {capabilities}
                   onComplete={handleCredentialsCompleted}
                   onBack={previousStep}
@@ -576,13 +579,12 @@
                 <StepModels
                   {modelType}
                   {capabilities}
-                  providerType={wizardData.selectedProviderType}
-                  providerId={wizardData.selectedProviderId}
+                  providerType={wizardData.providerType}
+                  providerId={wizardData.providerId}
                   bind:models={wizardData.models}
-                  bind:canFinish
-                  onDraftChange={(draft) => (pendingDraft = draft)}
+                  bind:draft={wizardData.draft}
                   onBack={previousStep}
-                  onSkip={() => finishWizard(true)}
+                  onSkip={reloadAndClose}
                 />
               {/if}
             </div>
@@ -592,28 +594,41 @@
     </div>
 
     <div class="border-border flex justify-end gap-2 border-t px-6 py-4">
-      {#if pendingValidationWarnings.length > 0}
-        <Button variant="outline" onclick={dismissValidationWarning}>{m.back()}</Button>
-        <Button onclick={createAnyway} disabled={isSubmitting}>
-          {#if isSubmitting}
-            <LoaderCircle class="animate-spin" aria-hidden="true" />
-          {/if}
-          {isSubmitting ? m.creating() : m.create_anyway()}
-        </Button>
+      {#if review}
+        <Button variant="outline" onclick={() => (review = null)}>{m.back()}</Button>
+        <Button onclick={finishWizard}>{m.create_anyway()}</Button>
       {:else}
-        <Button variant="outline" onclick={() => reloadAndClose()}>{m.cancel()}</Button>
+        <Button variant="outline" onclick={reloadAndClose} disabled={isSubmitting}
+          >{m.cancel()}</Button
+        >
         {#if currentStep === "models"}
-          <Button
-            onclick={() => finishWizard(false)}
-            disabled={isSubmitting || isValidating || !canFinish}
-          >
-            {#if isSubmitting || isValidating}
+          <Button onclick={finishWizard} disabled={isSubmitting || !canFinish}>
+            {#if isSubmitting}
               <LoaderCircle class="animate-spin" aria-hidden="true" />
             {/if}
-            {isValidating ? m.validating_models() : isSubmitting ? m.creating() : m.finish()}
+            {phase === "validating"
+              ? m.validating_models()
+              : isSubmitting
+                ? m.creating()
+                : m.finish()}
           </Button>
         {/if}
       {/if}
     </div>
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog
+  bind:open={
+    () => requestedProvider !== null,
+    (open) => {
+      if (!open) requestedProvider = null;
+    }
+  }
+  title={m.change_model_provider()}
+  description={m.discard_provider_models()}
+  confirmLabel={m.discard_changes()}
+  onConfirm={() => {
+    if (requestedProvider) selectProvider(requestedProvider);
+  }}
+/>

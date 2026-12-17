@@ -10,7 +10,6 @@
 -->
 
 <script lang="ts">
-  import { untrack } from "svelte";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -51,8 +50,7 @@
     providerId,
     capabilities = null,
     models = $bindable([]),
-    canFinish = $bindable(false),
-    onDraftChange,
+    draft = $bindable(),
     onBack,
     onSkip
   }: {
@@ -61,8 +59,7 @@
     providerId: string | null;
     capabilities?: ModelProviderCapabilities | null;
     models?: WizardModelDraft[];
-    canFinish?: boolean;
-    onDraftChange: (draft: WizardModelDraft | null) => void;
+    draft: ModelDraftState;
     onBack: () => void;
     onSkip: () => void;
   } = $props();
@@ -71,22 +68,7 @@
 
   // --- Draft state -------------------------------------------------------
 
-  // Seed once from the props. The wizard rekeys steps when modelType or
-  // providerType changes, so we don't need a derived/effect here.
-  let draft = $state<ModelDraftState>(untrack(() => createEmptyDraft(modelType, providerType)));
-
   const draftComplete = $derived(isDraftComplete(draft, modelType));
-
-  // Publish a snapshot of the draft to the parent so it can flush an
-  // un-added but valid form when the user clicks "Finish". Replaces the old
-  // bind:this hack.
-  $effect(() => {
-    onDraftChange(draftComplete ? draftToWizardModel(draft) : null);
-  });
-
-  $effect(() => {
-    canFinish = models.length > 0 || draftComplete;
-  });
 
   // --- Suggestions -------------------------------------------------------
 

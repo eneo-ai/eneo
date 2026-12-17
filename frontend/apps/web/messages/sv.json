@@ -3308,6 +3308,8 @@
   "model_used_by_image_generation": "Används av Bildgenerering",
   "model_delete_blocked_used_by": "Kan inte tas bort: används av {names}",
   "validating_models": "Validerar...",
+  "change_model_provider": "Byta leverantör?",
+  "discard_provider_models": "Om du byter leverantör rensas det aktuella utkastet och alla modeller i kön. Sparade modeller påverkas inte.",
   "model_validation_warning_title": "Vissa modeller kunde inte verifieras",
   "test_model": "Testa modell",
   "import_knowledge_from_org_integrations": "Importera kunskap från organisationsövergripande integrationer. Konfigurera dem i",

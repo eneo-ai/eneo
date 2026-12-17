@@ -139,12 +139,26 @@ function EditModelForm({
   const [dimensions, setDimensions] = useState(
     "dimensions" in model ? String(model.dimensions ?? "") : ""
   );
-  const [inputCost, setInputCost] = useState(
-    perTokenToPerMillion("input_cost_per_token" in model ? model.input_cost_per_token : undefined)
+  const savedInputCost = perTokenToPerMillion(
+    "input_cost_per_token" in model ? model.input_cost_per_token : undefined
   );
-  const [outputCost, setOutputCost] = useState(
-    perTokenToPerMillion("output_cost_per_token" in model ? model.output_cost_per_token : undefined)
+  const savedOutputCost = perTokenToPerMillion(
+    "output_cost_per_token" in model ? model.output_cost_per_token : undefined
   );
+  const [inputCost, setInputCost] = useState(savedInputCost);
+  const [outputCost, setOutputCost] = useState(savedOutputCost);
+
+  function changeModelId(value: string) {
+    setLitellmName(value);
+    const id = value.trim();
+    if (id === litellmName.trim()) return;
+    // Only the original deployment owns the stored rates. A new ID may
+    // have a negotiated price, including zero, or no known price at all.
+    const original = id === model.name.trim();
+    setInputCost(original ? savedInputCost : "");
+    setOutputCost(original ? savedOutputCost : "");
+  }
+
   const [costPerMinute, setCostPerMinute] = useState(
     "cost_per_minute" in model ? String(model.cost_per_minute ?? "") : ""
   );
@@ -327,10 +341,16 @@ function EditModelForm({
             <Input
               id="model-litellm-name"
               value={litellmName}
-              onChange={(event) => setLitellmName(event.target.value)}
+              onChange={(event) => changeModelId(event.target.value)}
+              aria-describedby={kind === "completion" ? "model-price-hint" : undefined}
               readOnly={kind !== "completion"}
               required
             />
+            {kind === "completion" && (
+              <p id="model-price-hint" className="text-muted-foreground text-xs">
+                {t("model_identifier_price_hint")}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">

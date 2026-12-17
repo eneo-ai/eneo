@@ -444,6 +444,7 @@ class TenantCompletionModelService:
         _ensure_tenant_owned(model)
 
         provided = payload.model_fields_set
+        renamed = payload.name is not None and payload.name != model.name
         model.model_kwargs_capabilities = await self._updated_capabilities(
             model, payload
         )
@@ -477,9 +478,11 @@ class TenantCompletionModelService:
             model.open_source = payload.open_source
         if payload.stability is not None:
             model.stability = payload.stability
-        if "input_cost_per_token" in provided:
+        # Rates belong to the deployment. On an ID change, omitted prices
+        # are unknown. Otherwise this endpoint is a partial update.
+        if renamed or "input_cost_per_token" in provided:
             model.input_cost_per_token = payload.input_cost_per_token
-        if "output_cost_per_token" in provided:
+        if renamed or "output_cost_per_token" in provided:
             model.output_cost_per_token = payload.output_cost_per_token
         if "is_default" in provided and payload.is_default is not None:
             if payload.is_default:

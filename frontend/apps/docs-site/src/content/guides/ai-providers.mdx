@@ -139,9 +139,11 @@ Navigate to **Admin** → **Models** and click **Add Model**. The wizard guides 
 
 3. **Select models** — The wizard queries the provider's API (or LiteLLM's registry) to list available models with metadata (context window, vision support, etc.). Select the models you want to enable.
 
-   Prices and limits are specific to the provider. When you select another model, check its price. A blank price means Eneo has no price for the model. Zero means the price is known to be zero. The catalog skips separate price entries for Zoom transcription options and image sizes. If the provider only lists a rolling alias, you can still select the provider and enter the model ID yourself.
+   Prices and limits are specific to the provider. When you change a completion model ID, enter the new prices or leave them blank. Changing the display name keeps the prices. A blank price means Eneo has no price for the model. Zero means the price is known to be zero. The catalog skips separate price entries for Zoom transcription options and image sizes. If the provider only lists a rolling alias, you can still select the provider and enter the model ID yourself.
 
-   For Amazon Bedrock, use a region prefix that the installed LiteLLM version recognises. Eneo blocks an unsupported explicit region before sending a request. Previously saved models with this problem are marked **Unsupported Bedrock region** under **Administration › Models**. Check the region in the model ID. Use a supported region only if it meets your organisation’s requirements.
+   In the standard web app, going back and selecting the same provider keeps your draft and queued models. To switch providers, confirm that you want to discard them. Previously saved models stay with their original provider.
+
+   For Amazon Bedrock and Bedrock Mantle, use a region prefix that the installed LiteLLM version recognises. Eneo blocks an unsupported explicit region before sending a request. Previously saved models with this problem are marked **Unsupported Bedrock region** under **Administration › Models**. Check the region in the model ID. Use a supported region only if it meets your organisation’s requirements.
 
 ### Step 2: Test Connectivity
 

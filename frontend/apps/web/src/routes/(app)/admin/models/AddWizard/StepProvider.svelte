@@ -35,6 +35,8 @@
     type ModelProviderCapabilities
   } from "../modelProviderCapabilities";
 
+  import type { ProviderSelection } from "./wizardState";
+
   let {
     providers = [],
     favoriteProviders = [],
@@ -46,7 +48,7 @@
     favoriteProviders?: string[];
     selectedProviderId?: string | null;
     capabilities?: ModelProviderCapabilities | null;
-    onSelect: (detail: { providerId: string | null; isNew: boolean; providerType: string }) => void;
+    onSelect: (detail: ProviderSelection) => void;
   } = $props();
 
   const eneo = getEneo();

@@ -299,3 +299,69 @@ it("offers validated hosting and E5 choices while preserving other embedding met
   );
   expect(api.PUT.mock.calls[0]?.[1]?.body).not.toHaveProperty("is_default");
 });
+
+describe("completion prices belong to a model ID", () => {
+  function editPrices() {
+    api.PUT.mockImplementation(() => ok({}));
+    renderInApp(
+      <EditModelDialog
+        model={{
+          ...completionModel,
+          name: "gpt-4o",
+          input_cost_per_token: "0.0000025",
+          output_cost_per_token: "0.00001"
+        }}
+        kind="completion"
+        classifications={[]}
+        securityEnabled={false}
+        open
+        onOpenChange={vi.fn()}
+      />
+    );
+    return {
+      id: screen.getByLabelText("Modellidentifierare"),
+      input: screen.getByLabelText(/^Indata-pris/) as HTMLInputElement,
+      output: screen.getByLabelText(/^Utdata-pris/) as HTMLInputElement
+    };
+  }
+
+  it("does not submit the old prices for a new ID", async () => {
+    const { id, input, output } = editPrices();
+    expect(input.value).toBe("2.5");
+    expect(output.value).toBe("10");
+    fireEvent.change(id, { target: { value: "gpt-4o-mini" } });
+    expect(input.value).toBe("");
+    expect(output.value).toBe("");
+    await expectNoAxeViolations(screen.getByRole("dialog"));
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+    await waitFor(() => expect(api.PUT).toHaveBeenCalledOnce());
+    expect(api.PUT.mock.calls[0]?.[1].body).toMatchObject({
+      name: "gpt-4o-mini",
+      input_cost_per_token: null,
+      output_cost_per_token: null
+    });
+  });
+
+  it("keeps explicitly entered prices including zero across whitespace edits", async () => {
+    const { id, input, output } = editPrices();
+    fireEvent.change(id, { target: { value: "new" } });
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.change(output, { target: { value: "3" } });
+    fireEvent.change(id, { target: { value: " new " } });
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+    await waitFor(() => expect(api.PUT).toHaveBeenCalledOnce());
+    expect(api.PUT.mock.calls[0]?.[1].body).toMatchObject({
+      name: "new",
+      input_cost_per_token: 0,
+      output_cost_per_token: 0.000003
+    });
+  });
+
+  it("restores the original prices if the ID change is undone", () => {
+    const { id, input, output } = editPrices();
+    fireEvent.change(id, { target: { value: "new" } });
+    fireEvent.change(id, { target: { value: "gpt-4o" } });
+    expect(input.value).toBe("2.5");
+    expect(output.value).toBe("10");
+  });
+});

@@ -1062,6 +1062,7 @@
   "model_group_system": "System models",
   "model_identifier_hint": "Enter the exact model identifier from your provider (can contain slashes)",
   "model_identifier_hint_embedding": "Enter the exact model identifier from your provider",
+  "model_identifier_price_hint": "Changing the model ID clears the prices. Enter new prices below to track costs.",
   "model_identifier_readonly": "The model identifier cannot be changed after creation",
   "model_in_use_error": "Cannot delete this model because it is still used by one or more assistants or spaces. Remove the model from all usage first.",
   "model_label_migrated": "Migrated",

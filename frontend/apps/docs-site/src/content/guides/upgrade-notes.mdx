@@ -333,11 +333,13 @@ Passwords set by an administrator must be changed at first sign-in (`403` code 9
 
 ### Model routes, validation and defaults [#model-provider-upgrade]
 
-Check regional Bedrock model IDs against the regions supported by LiteLLM 1.114.0 before rollout. For example, the SDK can fall back to another region for IDs starting with `ap-southeast-3/`. Eneo now blocks these requests. After the upgrade, look for **Unsupported Bedrock region** under **Administration › Models**. Configure a replacement ID in an approved region before using the model again. Stored settings and prices are preserved.
+Check regional Bedrock and Bedrock Mantle model IDs against the regions supported by LiteLLM 1.114.0 before rollout. For example, the SDK can fall back to another region for IDs starting with `ap-southeast-3/`. Eneo now blocks these requests. After the upgrade, look for **Unsupported Bedrock region** under **Administration › Models**. Configure a replacement ID in an approved region before using the model again. The upgrade preserves stored settings and prices. Eneo hides automatic controls that the installed provider integration no longer supports.
 
 Testing or adding a completion, embedding or rerank model sends the provider’s configured outbound headers. Review the [header configuration](/guides/ai-providers) before testing. Dynamic values come from the administrator running the test.
 
 API clients can read `route_issue` on a saved model and `code` on failed model tests. The `model-defaults/` response now includes only fields relevant to the model type. Check `found` and `mode` before applying defaults. Treat an absent price as unknown and preserve a price of zero.
+
+When changing a completion model's `name` through the tenant model API, send `input_cost_per_token` and `output_cost_per_token` for the new model. Each omitted price is cleared, including a previous custom rate. If the ID stays the same, omitted prices are preserved. Send `null` to clear a price or `0` for a known zero price.
 
 ### One error format [#error-envelope]
 

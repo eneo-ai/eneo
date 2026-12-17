@@ -215,11 +215,20 @@ test("model parity: sorts rows, edits token budgets and default, and names provi
   expect(writes).toEqual([]);
   await edit.getByLabel("Max indatatokens", { exact: true }).fill("128000");
   await edit.getByRole("switch", { name: "Ange som standardmodell" }).uncheck();
+  const identifier = edit.getByRole("textbox", { name: "Modellidentifierare", exact: true });
+  await expect(edit.getByLabel(/^Indata-pris/)).toHaveValue("5");
+  await identifier.fill("provider/new-model");
+  await expect(edit.getByLabel(/^Indata-pris/)).toHaveValue("");
+  await expect(edit.getByLabel(/^Utdata-pris/)).toHaveValue("");
+  await edit.getByLabel(/^Indata-pris/).fill("0");
   await edit.getByRole("button", { name: "Spara", exact: true }).click();
   await expect(edit).not.toBeVisible();
   expect(writes).toEqual([
     expect.objectContaining({
       is_default: false,
+      name: "provider/new-model",
+      input_cost_per_token: 0,
+      output_cost_per_token: null,
       max_input_tokens: 128000,
       max_output_tokens: 4096
     })

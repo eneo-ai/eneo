@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@513c1cc2f5f1
+translationSource: guides/upgrade-notes.mdx@8211c970fbf3
 ---
 
 import { Callout } from "nextra/components";
@@ -338,11 +338,13 @@ Lösenord som en administratör satt måste bytas vid första inloggningen (`403
 
 ### Modellanrop, validering och standardvärden [#model-provider-upgrade]
 
-Kontrollera före uppgraderingen att LiteLLM 1.114.0 stöder de regioner som anges i era Bedrock-modellers id. Om ett id exempelvis börjar med `ap-southeast-3/` kan LiteLLM välja en annan region. Eneo stoppar nu sådana anrop. Efter uppgraderingen ser ni de berörda modellerna under **Administration › Modeller** med markeringen **Bedrock-regionen stöds inte**. Ange ett modell-id i en godkänd region som stöds innan ni använder modellen igen. Sparade inställningar och priser finns kvar.
+Kontrollera före uppgraderingen att LiteLLM 1.114.0 stöder de regioner som anges i modell-id för Bedrock och Bedrock Mantle. Om ett id exempelvis börjar med `ap-southeast-3/` kan LiteLLM välja en annan region. Eneo stoppar nu sådana anrop. Efter uppgraderingen ser ni de berörda modellerna under **Administration › Modeller** med markeringen **Bedrock-regionen stöds inte**. Ange ett modell-id i en godkänd region som stöds innan ni använder modellen igen. Uppgraderingen behåller sparade inställningar och priser. Eneo döljer automatiskt upptäckta inställningar som leverantörens integration inte längre stöder.
 
 När en administratör testar eller lägger till en modell för textgenerering, embeddings eller omrangordning skickar Eneo de utgående HTTP-huvuden som har konfigurerats för leverantören. Kontrollera [inställningarna för HTTP-huvuden](/guides/ai-providers) före testet. Dynamiska värden hämtas från den administratör som utför testet.
 
 API-klienter kan läsa `route_issue` för en sparad modell och `code` vid ett misslyckat modelltest. Svaret från `model-defaults/` innehåller nu bara fält som är relevanta för modelltypen. Kontrollera `found` och `mode` innan ni använder standardvärdena. Ett saknat pris betyder att priset är okänt. Behåll ett angivet nollpris.
+
+När ni byter modell-id genom att ändra `name` för en textgenereringsmodell via organisationens modell-API ska ni skicka `input_cost_per_token` och `output_cost_per_token` för den nya modellen. Varje pris som utelämnas rensas, även om det tidigare var ett avtalat pris. Om modellens id är oförändrat behålls utelämnade priser. Skicka `null` för att rensa ett pris eller `0` för ett känt nollpris.
 
 ### Ett felformat [#error-envelope]
 

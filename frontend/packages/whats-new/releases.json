@@ -224,8 +224,8 @@
             "sv": "Behåll modellens inställningar när du ändrar texten"
           },
           "body": {
-            "en": "In Administration › Models, you can edit a description without resetting the model’s settings. When you switch models in the wizard, the previous price is cleared. Model tests now use the provider’s configured headers and your user attributes.",
-            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att modellens inställningar återställs. När du byter modell i guiden rensas det tidigare priset. Modelltestet använder nu leverantörens konfigurerade HTTP-headers och dina användarattribut."
+            "en": "In Administration › Models, you can edit a description without resetting the model’s settings. Changing the model ID clears the old prices. The wizard asks before discarding queued models when you switch providers. Model tests now use the provider’s configured headers and your user attributes.",
+            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att modellens inställningar återställs. När du byter modell-id rensas de tidigare priserna. Guiden frågar innan den tar bort köade modeller vid ett leverantörsbyte. Modelltestet använder nu leverantörens konfigurerade HTTP-huvuden och dina användarattribut."
           }
         },
         {
