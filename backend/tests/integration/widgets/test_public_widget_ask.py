@@ -818,6 +818,51 @@ async def test_changing_the_vote_keeps_the_visitors_comment(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_zero_retention_with_a_later_minimum_only_preserves_earlier_rows(
+    client, admin_token, active_widget, fake_assistant_ask
+):
+    widget_id = active_widget["id"]
+    public_id = active_widget["public_id"]
+
+    async def ask():
+        token = await _mint(client, public_id)
+        response = await client.post(
+            f"/api/v1/widgets/{public_id}/ask/",
+            json={"question": "Hej"},
+            headers=_auth(token),
+        )
+        assert response.status_code == 200, response.text
+
+    await ask()
+    assert await _stored_conversations(widget_id) == (1, 1)
+    await _patch_widget(
+        client,
+        admin_token,
+        widget_id,
+        privacy={"retention_days": 0, "store_feedback_text": False},
+    )
+    raised = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        headers=_auth(admin_token),
+        json={"min_retention_days": 7},
+    )
+    assert raised.status_code == 200, raised.text
+    await ask()
+    assert await _stored_conversations(widget_id) == (1, 1)
+
+    for age, expected in [(1, (1, 1)), (8, (0, 0))]:
+        async with sessionmanager.session() as db, db.begin():
+            await db.execute(
+                sa.update(Sessions)
+                .where(Sessions.widget_id == UUID(widget_id))
+                .values(created_at=datetime.now(timezone.utc) - timedelta(days=age))
+            )
+        assert (await purge_expired_widget_sessions())["errors"] == 0
+        assert await _stored_conversations(widget_id) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_zero_retention_closes_conversations_stored_before_it(
     client, admin_token, active_widget, fake_assistant_ask
 ):
