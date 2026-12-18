@@ -101,6 +101,11 @@ async def test_every_regional_suggestion_targets_its_own_region(
         "moonshot/eu-north-1/example",
         "imported/eu-north-1/example",
         "stockholm/amazon.titan",
+        "agent/eu-west-1/TSTALIASID",
+        "agent/ABCDEF1234/eu-north-1",
+        "agentcore/arn:aws:bedrock-agentcore:EU-WEST-1:111122223333:runtime/abc-X12DEF1234",
+        "agentcore/arn:aws:bedrock-agentcore::111122223333:runtime/abc-X12DEF1234",
+        "agentcore/eu-west-1/arn:aws:bedrock-agentcore:us-east-1:111122223333:runtime/abc-X12DEF1234",
         "eu-west-1/arn:aws:bedrock:us-east-1:123:inference-profile/model",
         "arn:aws:bedrock:EU-WEST-1:123:inference-profile/model",
         "arn:aws:bedrock::123:inference-profile/model",
@@ -131,6 +136,39 @@ async def test_bedrock_destination_takes_priority_over_environment(
     await _prepare("bedrock", name)
     [request] = requests_sent
     assert request.url.host == "bedrock-runtime.eu-west-1.amazonaws.com"
+
+
+@pytest.mark.parametrize(
+    ("name", "service", "region"),
+    [
+        ("agent/ABCDEF1234/TSTALIASID", "bedrock-agent-runtime", "us-east-1"),
+        (
+            "agentcore/arn:aws:bedrock-agentcore:eu-west-1:111122223333:runtime/abc-X12DEF1234",
+            "bedrock-agentcore",
+            "eu-west-1",
+        ),
+        (
+            "arn:aws-us-gov:bedrock:us-gov-west-1:111122223333:inference-profile/x",
+            "bedrock-runtime",
+            "us-gov-west-1",
+        ),
+    ],
+)
+async def test_bedrock_destination_and_signature_agree(
+    name, service, region, requests_sent, monkeypatch
+):
+    monkeypatch.setenv("AWS_REGION_NAME", "us-east-1")
+    route = resolve_model_route(provider_type="bedrock", model_name=name)
+    with pytest.raises(litellm.PermissionDeniedError):
+        await acompletion(
+            model=route,
+            messages=[{"role": "user", "content": "test"}],
+            num_retries=0,
+            timeout=2,
+        )
+    [request] = requests_sent
+    assert request.url.host == f"{service}.{region}.amazonaws.com"
+    assert f"/{region}/" in request.headers["authorization"]
 
 
 async def test_old_mantle_controls_agree_with_the_outgoing_claude_body(requests_sent):

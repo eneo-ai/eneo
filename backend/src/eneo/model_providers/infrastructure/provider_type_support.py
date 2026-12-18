@@ -63,6 +63,19 @@ _BEDROCK_QUALIFIERS = frozenset(
 )
 
 
+def _valid_regional_arn(value: str, *, service: str) -> bool:
+    # ARN parsing alone accepts an empty or uppercase region. LiteLLM can
+    # then silently use the environment for routing or signing.
+    if not value.startswith("arn:"):
+        return False
+    try:
+        arn = ArnParser().parse_arn(value)
+        BaseAWSLLM.validate_aws_region_name(arn["region"])
+    except ValueError:
+        return False
+    return arn["service"] == service
+
+
 def has_unsupported_bedrock_region(provider: str, model_name: str) -> bool:
     """Fail closed if the transport leaves an unexplained path in the ID."""
     if provider == "bedrock_mantle":
@@ -71,21 +84,28 @@ def has_unsupported_bedrock_region(provider: str, model_name: str) -> bool:
     if provider != "bedrock":
         return False
 
+    # These are complete SDK routes. A Bedrock agent uses two AWS IDs
+    # (Bedrock Agent Id and AgentAliasId), never a regional path. LiteLLM
+    # would also accept "agent/eu-west-1/..." and use the default region.
+    if model_name.startswith("agent/"):
+        agent, _, alias = model_name.removeprefix("agent/").partition("/")
+        return not all(
+            len(part) == 10 and part.isascii() and part.isalnum()
+            for part in (agent, alias)
+        )
+    if model_name.startswith("agentcore/"):
+        return not _valid_regional_arn(
+            model_name.removeprefix("agentcore/"), service="bedrock-agentcore"
+        )
+
     region, model_id = split_bedrock_region_path(model_name)
     qualifier, separator, target = model_id.partition("/")
     if separator and qualifier in _BEDROCK_QUALIFIERS:
         model_id = target
     if is_bedrock_arn(model_id):
-        # The SDK silently falls back to the environment for an empty or
-        # malformed ARN region. Validate it without maintaining a region list.
-        if region is not None:
-            return True
-        try:
-            arn_region = ArnParser().parse_arn(model_id)["region"]
-            BaseAWSLLM.validate_aws_region_name(arn_region)
-        except ValueError:
-            return True
-        return False
+        return region is not None or not _valid_regional_arn(
+            model_id, service="bedrock"
+        )
     return "/" in model_id
 
 

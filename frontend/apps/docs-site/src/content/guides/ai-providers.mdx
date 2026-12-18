@@ -153,6 +153,8 @@ Navigate to **Admin** → **Models** and click **Add Model**. The wizard guides 
 
 For Bedrock and Bedrock Mantle, use the exact lowercase region in the model ID, for example `eu-north-1/<model-id>`, if the region and model are available and approved for your organisation. Eneo blocks IDs with an unrecognised path or a region the installed SDK cannot route. A family prefix such as `llama/` before the region can make the SDK ignore the region. For a Bedrock ARN, include the lowercase region inside the ARN and omit any extra region prefix. Without a region prefix the SDK uses the configured region or a transport default. Removing a prefix can therefore change where your request goes.
 
+For a Bedrock agent, use `agent/<agent-id>/<alias-id>` with the two ten-character AWS identifiers. This format uses the configured region or the SDK default. For AgentCore, use `agentcore/<runtime-arn>` with the lowercase region inside the ARN.
+
 Look for **Unsupported Bedrock region** under **Administration › Models**. Check the ID of an affected completion model and its prices. For other model types, add a replacement in an approved region. [Review the upgrade checklist](/guides/upgrade-notes#model-provider-upgrade) before moving dependencies or reindexing collections.
 
 ### Step 2: Test Connectivity
