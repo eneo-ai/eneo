@@ -70,7 +70,7 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
     setReview({ status: "loading" });
     // Refresh even a cached zero. A publication in another session can change it.
     try {
-      const overview = await queryClient.fetchQuery({
+      const overview = await queryClient.query({
         ...widgetOverviewQueryOptions(browserApi),
         staleTime: 0,
         retry: false
