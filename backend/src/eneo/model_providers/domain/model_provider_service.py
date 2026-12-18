@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timezone
 from enum import Enum
@@ -6,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+import httpx
 from typing_extensions import NotRequired, Required, TypedDict
 
 from eneo.completion_models.domain.model_kwargs_capabilities import (
@@ -22,6 +22,7 @@ from eneo.main.exceptions import (
     NameCollisionException,
     ProviderRejectedRequestException,
 )
+from eneo.main.logging import get_logger
 from eneo.model_providers.domain.connection_check import (
     ConnectionCheck,
     ConnectionCheckError,
@@ -54,6 +55,7 @@ from eneo.model_providers.domain.outbound_headers import (
 )
 from eneo.model_providers.domain.provider_api import (
     DEFAULT_ENDPOINTS,
+    ProviderRequest,
     configured_endpoint,
     connection_check_request,
     models_list_request,
@@ -72,6 +74,7 @@ from eneo.model_providers.infrastructure.outbound_headers_runtime import (
     decrypt_stored_headers,
 )
 from eneo.model_providers.infrastructure.provider_connection_probe import (
+    classify_status,
     probe_connection,
 )
 from eneo.model_providers.infrastructure.provider_type_support import (
@@ -91,7 +94,7 @@ from eneo.tenants.provider_field_config import (
 if TYPE_CHECKING:
     from eneo.users.user import UserInDB
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _PROVIDER_TYPE_MESSAGES: dict[ProviderTypeProblem, str] = {
     ProviderTypeProblem.UNKNOWN_ROUTE: (
@@ -315,6 +318,47 @@ class ModelCapability(ModelCapabilityFields):
 
 class ModelListError(TypedDict):
     error: str
+    code: str
+
+
+def _model_list_error(exc: Exception, request: ProviderRequest) -> ModelListError:
+    # A missing collection is an endpoint problem, not an unknown model.
+    status = litellm_transport.provider_status_code(exc)
+    reason = classify_status(status, request) if status is not None else None
+    if reason == ConnectionCheckError.AUTHENTICATION_FAILED or isinstance(
+        exc, UnicodeEncodeError
+    ):
+        return {
+            "code": "provider_authentication_failed",
+            "error": "Access to the model list was denied. Check the API key and permissions.",
+        }
+    if reason == ConnectionCheckError.NOT_FOUND:
+        return {
+            "code": "provider_model_list_not_found",
+            "error": "The model list was not found. Check the provider endpoint.",
+        }
+    failure = litellm_transport.classify_provider_failure(exc)
+    if failure is not litellm_transport.PROVIDER_ERROR:
+        return {"code": failure.code, "error": failure.message}
+    return {
+        "code": "provider_model_list_failed",
+        "error": "Could not load the provider's model list.",
+    }
+
+
+def _log_provider_failure(
+    event: str, provider_id: UUID, code: str, exc: Exception
+) -> None:
+    # Provider text, request paths and tracebacks can contain credentials.
+    logger.warning(
+        event,
+        extra={
+            "provider_id": str(provider_id),
+            "error_code": code,
+            "provider_status": litellm_transport.provider_status_code(exc),
+            "error_type": type(exc).__name__,
+        },
+    )
 
 
 class LiveModel(ModelCapability):
@@ -945,21 +989,14 @@ class ModelProviderService:
             else:
                 failure = litellm_transport.classify_provider_failure(exc)
                 code, message = failure.code, failure.message
-            # Provider text, request paths and tracebacks can contain credentials.
-            logger.warning(
-                "model_provider.validation_failed",
-                extra={
-                    "provider_id": str(provider_id),
-                    "error_code": code,
-                    "provider_status": litellm_transport.provider_status_code(exc),
-                    "error_type": type(exc).__name__,
-                },
+            _log_provider_failure(
+                "model_provider.validation_failed", provider_id, code, exc
             )
             return {"success": False, "error": message, "code": code}
         return {"success": True, "message": "Model validated successfully"}
 
     async def _fetch_live_models(
-        self, provider_type: str, api_key: str, endpoint: str
+        self, request: ProviderRequest
     ) -> list[DiscoveredModel]:
         """Fetch the live model list from a provider.
 
@@ -975,18 +1012,20 @@ class ModelProviderService:
         ``created_at`` epoch-seconds value used to sort newest-first, and
         an optional ``mode_hint`` from provider-supplied capability fields.
         """
-        import httpx
-
-        request = models_list_request(provider_type, api_key, endpoint)
-        if request is None:
-            return []
-
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(request.url, headers=request.headers)
             resp.raise_for_status()
+            payload: object = resp.json()
+            data = (
+                cast(Mapping[str, object], payload).get("data")
+                if isinstance(payload, dict)
+                else None
+            )
+            if not isinstance(data, list):
+                raise ValueError("Invalid model list")
             return [
                 model
-                for item in resp.json().get("data", [])
+                for item in cast(list[object], data)
                 if (model := _normalize_live_model(item)) is not None
             ]
 
@@ -1012,12 +1051,17 @@ class ModelProviderService:
         provider_type = provider.provider_type.lower()
         endpoint = configured_endpoint(provider.config)
 
+        request = models_list_request(provider_type, api_key, endpoint)
+        if request is None:
+            return []
         try:
-            items = await self._fetch_live_models(provider_type, api_key, endpoint)
+            items = await self._fetch_live_models(request)
         except Exception as exc:
-            # Keep the error entry older clients use for catalog fallback.
-            # An HTTP exception can include a private endpoint or credentials.
-            return [{"error": litellm_transport.classify_provider_failure(exc).message}]
+            error = _model_list_error(exc, request)
+            _log_provider_failure(
+                "model_provider.list_failed", provider_id, error["code"], exc
+            )
+            return [error]
 
         # Sort newest-first by provider-supplied created_at, with id as a
         # stable tiebreaker so models without a timestamp keep alphabetical order.

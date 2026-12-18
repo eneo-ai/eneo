@@ -18507,6 +18507,8 @@ export interface components {
     ModelListError: {
       /** Error */
       error: string;
+      /** Code */
+      code: string;
     };
     /**
      * ModelMigrationHistory

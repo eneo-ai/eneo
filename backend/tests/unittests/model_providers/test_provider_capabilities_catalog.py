@@ -155,6 +155,7 @@ async def test_only_a_whole_prefix_segment_is_stripped() -> None:
         ),
         ("openai/container", "openai", "chat"),
         ("azure/container", "azure", "chat"),
+        ("mistral/private-session", "mistral", "chat"),
         ("zoom_ai/add-on/diarization", "zoom_ai", "audio_transcription"),
         ("zoom_ai/add-on/language_detection", "zoom_ai", "audio_transcription"),
         ("zoom_ai/add-on/text_polishing", "zoom_ai", "audio_transcription"),
@@ -165,6 +166,8 @@ async def test_litellm_pricing_templates_are_not_offered(
 ) -> None:
     name = pricing_key.removeprefix(f"{provider}/")
     row = {"litellm_provider": provider, "mode": litellm_mode}
+    if name in {"container", "private-session"}:
+        row["code_interpreter_cost_per_session"] = 0.03
     with patch("litellm.model_cost", {pricing_key: row}):
         providers = await _catalog()
         assert (
@@ -531,6 +534,7 @@ async def test_manual_embedding_defaults_share_alias_and_dimension_with_catalog(
     ("provider", "name"),
     [
         ("bedrock", "ap-southeast-99/qwen.qwen3-coder-next"),
+        ("bedrock", "llama/eu-north-1/model"),
         ("bedrock_mantle", "ap-southeast-99/deepseek.v3.1"),
         ("bedrock", "chat_completions/ap-southeast-99/openai.gpt-oss-20b-1:0"),
         ("bedrock", "mantle/ap-southeast-99/qwen.qwen3-coder-next"),

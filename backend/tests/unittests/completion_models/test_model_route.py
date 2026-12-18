@@ -93,6 +93,13 @@ def test_model_route_rejects_an_oversized_route():
         "mantle/",
         "nova/",
         "nova-2/",
+        "async_invoke/",
+        "converse_like/",
+        "llama/",
+        "deepseek_r1/",
+        "qwen3/",
+        "imported/",
+        "invoke/converse/",
     ],
 )
 @pytest.mark.parametrize(
@@ -104,6 +111,10 @@ def test_model_route_rejects_an_oversized_route():
         "Eu-North-1",
         "eu-north-1 ",
         " eu-north-1",
+        "eu-north1",
+        "eu_north_1",
+        "eu-north-1a",
+        "stockholm",
     ],
 )
 def test_unroutable_bedrock_region_never_falls_back_to_default(
@@ -126,6 +137,9 @@ def test_unroutable_bedrock_region_never_falls_back_to_default(
     [
         "eu-west-1/deepseek.v3.2",
         "mantle/example",
+        "claude_platform/claude-opus-4-6",
+        "converse_like/example",
+        "llama/arn:aws:bedrock:eu-west-1:123:imported-model/model",
         "us.example",
         "us.anthropic.claude-v2",
         "arn:aws:bedrock:eu-west-1:123:inference-profile/model",

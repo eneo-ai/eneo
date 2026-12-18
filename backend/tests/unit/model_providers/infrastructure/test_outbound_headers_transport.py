@@ -12,6 +12,7 @@ Route: hosted_vllm, the only one v1 allows headers on.
 from __future__ import annotations
 
 import base64
+import io
 import ipaddress
 import json
 import logging
@@ -1278,3 +1279,31 @@ async def test_permanent_failure_is_returned_after_one_request(
     assert "upstream failure" not in str(exc_info.value)
     path = "/v1/embeddings" if kind == "embedding" else "/v1/audio/transcriptions"
     assert [request.path for request in loopback.captured] == [path]
+
+
+async def test_validation_emits_a_structured_diagnostic_without_a_test_handler(
+    loopback: LoopbackProvider, monkeypatch: pytest.MonkeyPatch
+):
+    stream = io.StringIO()
+    monkeypatch.setattr(model_provider_service.logger.handlers[0], "stream", stream)
+    loopback.fail_with = 403
+    provider_id = uuid4()
+    await _validation_service(loopback).validate_model(
+        provider_id, "spike-model", "completion", user=_user()
+    )
+    output = stream.getvalue()
+    [event] = [
+        json.loads(line)
+        for line in output.splitlines()
+        if "model_provider.validation_failed" in line
+    ]
+    assert event["severity_text"] == "WARNING"
+    attrs = event["attributes"]
+    assert attrs["provider_id"] == str(provider_id)
+    assert attrs["error_code"] == "provider_permission_denied"
+    assert attrs["provider_status"] == 403
+    assert attrs["error_type"]
+    assert all(
+        value not in str(event)
+        for value in (CREDENTIAL, "upstream failure", "spike-model")
+    )

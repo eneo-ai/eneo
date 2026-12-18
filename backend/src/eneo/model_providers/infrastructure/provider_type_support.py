@@ -6,14 +6,18 @@ and ``chatgpt`` it starts an OAuth device flow that waits for minutes.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 from enum import Enum
+from typing import get_args
 
 import litellm
+from botocore.utils import ArnParser
+from litellm.constants import BEDROCK_INVOKE_PROVIDERS_LITERAL
+from litellm.litellm_core_utils.aws_partition import is_bedrock_arn
+from litellm.llms.bedrock.base_aws_llm import BaseAWSLLM
 from litellm.llms.bedrock.common_utils import (
+    BedrockRoute,
     split_bedrock_region_path,
-    strip_bedrock_routing_prefix,
 )
 from litellm.llms.bedrock_mantle.common_utils import split_mantle_region_prefix
 
@@ -51,31 +55,38 @@ def is_supported_provider_type(provider_type: str) -> bool:
     return provider_type_problem(provider_type) is None
 
 
+# SDK-declared transports and model families can qualify a model or ARN.
+# They do not all parse a region. Never strip one and try parsing again:
+# that would validate a different route from the one LiteLLM will send.
+_BEDROCK_QUALIFIERS = frozenset(
+    get_args(BedrockRoute) + get_args(BEDROCK_INVOKE_PROVIDERS_LITERAL)
+)
+
+
 def has_unsupported_bedrock_region(provider: str, model_name: str) -> bool:
-    """Reject explicit regions that the selected SDK transport would ignore.
-
-    Mantle parses a leading region directly. Bedrock also understands named
-    transports before the region. A price row alone proves neither.
-    """
-    if provider not in ("bedrock", "bedrock_mantle"):
+    """Fail closed if the transport leaves an unexplained path in the ID."""
+    if provider == "bedrock_mantle":
+        _, model_id = split_mantle_region_prefix(model_name)
+        return "/" in model_id
+    if provider != "bedrock":
         return False
 
-    requested, separator, _ = strip_bedrock_routing_prefix(
-        model_name.removeprefix("bedrock_mantle/")
-    ).partition("/")
-    # Detect intent independently of the SDK's case-sensitive allow-list.
-    # Sovereign regions can start with more than two letters (eusc-de-east-1).
-    if not separator or not re.fullmatch(
-        r"[a-z]{2,}(?:-[a-z]+)+-\d+", requested.strip(), re.ASCII | re.IGNORECASE
-    ):
+    region, model_id = split_bedrock_region_path(model_name)
+    qualifier, separator, target = model_id.partition("/")
+    if separator and qualifier in _BEDROCK_QUALIFIERS:
+        model_id = target
+    if is_bedrock_arn(model_id):
+        # The SDK silently falls back to the environment for an empty or
+        # malformed ARN region. Validate it without maintaining a region list.
+        if region is not None:
+            return True
+        try:
+            arn_region = ArnParser().parse_arn(model_id)["region"]
+            BaseAWSLLM.validate_aws_region_name(arn_region)
+        except ValueError:
+            return True
         return False
-
-    parsed, _ = (
-        split_mantle_region_prefix(model_name)
-        if provider == "bedrock_mantle"
-        else split_bedrock_region_path(model_name)
-    )
-    return parsed != requested
+    return "/" in model_id
 
 
 def bucket_placements(

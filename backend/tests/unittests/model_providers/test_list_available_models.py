@@ -2,6 +2,8 @@
 enrich → sort newest-first. Covers the composition risk that's not exercised
 by the per-helper unit tests."""
 
+import io
+import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -10,7 +12,10 @@ import httpx
 import pytest
 
 from eneo.main.exceptions import BadRequestException
-from eneo.model_providers.domain.model_provider_service import ModelProviderService
+from eneo.model_providers.domain.model_provider_service import (
+    ModelProviderService,
+    logger,
+)
 
 
 def _build_service_with_provider(
@@ -156,21 +161,52 @@ async def test_unknown_provider_without_endpoint_returns_empty() -> None:
     assert result == []
 
 
-@pytest.mark.asyncio
-async def test_http_error_returns_error_entry_for_frontend() -> None:
-    async def fake_get(self, url, headers=None, **kwargs):  # noqa: ARG001
+@pytest.mark.parametrize(
+    ("status", "expected_code"),
+    [
+        (401, "provider_authentication_failed"),
+        (403, "provider_authentication_failed"),
+        (404, "provider_model_list_not_found"),
+        (302, "provider_model_list_not_found"),
+        (429, "provider_rate_limited"),
+        (500, "provider_unavailable"),
+        (504, "provider_timeout"),
+        (200, "provider_model_list_failed"),
+    ],
+)
+async def test_failed_listing_reports_a_safe_reason_and_logs_it(
+    status: int, expected_code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_get(self, url, headers=None, **kwargs):
         return httpx.Response(
-            401,
-            json={"error": "Unauthorized"},
+            status,
+            json=["private-value"],
             request=httpx.Request("GET", url + "?key=private-value"),
         )
 
-    service, _ = _build_service_with_provider("anthropic")
+    # Capture the configured handler's stream without changing its level,
+    # formatter or propagation. A standard child logger would drop the event.
+    stream = io.StringIO()
+    monkeypatch.setattr(logger.handlers[0], "stream", stream)
+    service, provider = _build_service_with_provider("openai")
     with patch("httpx.AsyncClient.get", new=fake_get):
-        result = await service.list_available_models(uuid4())
+        [row] = await service.list_available_models(provider.id)
 
-    assert len(result) == 1 and "error" in result[0]
-    assert "private-value" not in str(result)
+    assert row["code"] == expected_code
+    if status in {401, 403, 404, 302, 200}:
+        assert "model list" in row["error"].lower()
+    assert "private-value" not in str(row)
+    output = stream.getvalue()
+    assert "private-value" not in output
+    [record] = [
+        json.loads(line)
+        for line in output.splitlines()
+        if "model_provider.list_failed" in line
+    ]
+    assert record["attributes"]["provider_id"] == str(provider.id)
+    assert record["attributes"]["error_code"] == expected_code
+    if status >= 400:
+        assert record["attributes"]["provider_status"] == status
 
 
 @pytest.mark.asyncio

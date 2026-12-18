@@ -92,6 +92,19 @@ async def test_every_regional_suggestion_targets_its_own_region(
         "chat_completions/ap-southeast-3/openai.gpt-oss-20b-1:0",
         "chat_completions/eusc-de-east-1/openai.gpt-oss-20b-1:0",
         "mantle/EU-NORTH-1/qwen.qwen3-coder-next",
+        "converse_like/eusc-de-east-1/anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "llama/eu-north-1/meta.llama3",
+        "invoke/converse/eu-north-1/anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "deepseek_r1/EU-NORTH-1/deepseek.v3.2",
+        "qwen2/eu-north-1/example",
+        "qwen3/eu-north-1/example",
+        "moonshot/eu-north-1/example",
+        "imported/eu-north-1/example",
+        "stockholm/amazon.titan",
+        "eu-west-1/arn:aws:bedrock:us-east-1:123:inference-profile/model",
+        "arn:aws:bedrock:EU-WEST-1:123:inference-profile/model",
+        "arn:aws:bedrock::123:inference-profile/model",
+        "llama/arn:aws:bedrock:eu_west_1:123:imported-model/model",
         "mantle/ap-southeast-3/qwen.qwen3-coder-next",
         "openai/ap-southeast-3/openai.gpt-oss-20b-1:0",
     ],
@@ -101,6 +114,23 @@ async def test_unsupported_manual_region_never_reaches_transport(name, requests_
         await _prepare("bedrock", name)
     assert error.value.code == "unsupported_bedrock_region"
     assert requests_sent == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "arn:aws:bedrock:eu-west-1:123456789012:inference-profile/eu.anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "converse/eu-west-1/anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "invoke/eu-west-1/amazon.titan-text-lite-v1",
+    ],
+)
+async def test_bedrock_destination_takes_priority_over_environment(
+    name, requests_sent, monkeypatch
+):
+    monkeypatch.setenv("AWS_REGION_NAME", "us-east-1")
+    await _prepare("bedrock", name)
+    [request] = requests_sent
+    assert request.url.host == "bedrock-runtime.eu-west-1.amazonaws.com"
 
 
 async def test_old_mantle_controls_agree_with_the_outgoing_claude_body(requests_sent):

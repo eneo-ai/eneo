@@ -67,6 +67,7 @@ class ModelCostInfo(TypedDict, total=False):
     supports_max_reasoning_effort: bool
     # Cost fields. Token-based for chat/completion/embedding; per-second for
     # most audio_transcription entries (Whisper et al.).
+    code_interpreter_cost_per_session: float | None
     input_cost_per_token: float | None
     output_cost_per_token: float | None
     input_cost_per_second: float | None
@@ -79,7 +80,11 @@ class ModelCostInfo(TypedDict, total=False):
 _IMAGE_SIZE_SEGMENT = re.compile(r"(?:^|/)(?:\d+-x-\d+|max-x-max)/")
 
 
-def is_model_candidate(name: str, provider_type: str | None) -> bool:
+def is_model_candidate(
+    name: str,
+    provider_type: str | None,
+    registry: Mapping[str, ModelCostInfo] | None = None,
+) -> bool:
     """Exclude unroutable IDs and billing rows before live type inference too."""
     if model_route_issue(model_name=name, provider_type=provider_type):
         return False
@@ -92,13 +97,23 @@ def is_model_candidate(name: str, provider_type: str | None) -> bool:
         if not name.startswith(prefix):
             key = prefix + name
 
+    if registry is None:
+        registry = cast(Mapping[str, ModelCostInfo], getattr(litellm, "model_cost"))
+    info = registry.get(key)
+    if (
+        info is not None
+        and "code_interpreter_cost_per_session" in info
+        and "input_cost_per_token" not in info
+    ):
+        return False
+
     # LiteLLM's general pricing-only predicate also matches valid named
     # Bedrock transports. Only exclude explicit price templates and add-ons.
     return not (
         "*" in key
         or "month-commitment" in key
         or _IMAGE_SIZE_SEGMENT.search(key)
-        or key in ("openai/container", "azure/container")
+        # Zoom bills add-ons as transcription rows without a distinct mode.
         or key.startswith("zoom_ai/add-on/")
     )
 
@@ -128,7 +143,7 @@ def resolve_model_defaults(
     candidates: list[str] = [
         n
         for n in ([names] if isinstance(names, str) else names)
-        if n and is_model_candidate(n, provider_type)
+        if n and is_model_candidate(n, provider_type, model_cost)
     ]
     if not candidates:
         return None
@@ -154,7 +169,9 @@ def resolve_model_defaults(
             continue
         owner = get_canonical_provider_type(info.get("litellm_provider", ""))
         if not provider_type:
-            if owner and not is_model_candidate(n.removeprefix(f"{owner}/"), owner):
+            if owner and not is_model_candidate(
+                n.removeprefix(f"{owner}/"), owner, model_cost
+            ):
                 continue
             return info
         if owner == provider_type:
@@ -170,7 +187,7 @@ def resolve_model_defaults(
         all_prefixes = {key.split("/", 1)[0] for key in model_cost if "/" in key}
         for n in candidates:
             matching = [p for p in all_prefixes if f"{p}/{n}" in model_cost]
-            if len(matching) == 1 and is_model_candidate(n, matching[0]):
+            if len(matching) == 1 and is_model_candidate(n, matching[0], model_cost):
                 return model_cost[f"{matching[0]}/{n}"]
     return None
 
