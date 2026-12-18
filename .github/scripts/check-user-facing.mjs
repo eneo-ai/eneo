@@ -14,6 +14,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { prSection } from "./pr-section.mjs";
 
 export function evaluate({ body, authorType }) {
   const messages = [];
@@ -51,17 +52,7 @@ export function evaluate({ body, authorType }) {
 
 /** The trimmed text of "## User-facing"; "" when empty, null when absent. */
 export function userFacingSection(body) {
-  const match =
-    /^##\s+User-facing\s*$([\s\S]*?)(?=^##\s|\s*$(?![\s\S]))/im.exec(
-      body ?? "",
-    );
-  if (!match) return null;
-  return match[1]
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join("\n");
+  return prSection(body, "User-facing");
 }
 
 export function isNegative(text) {
