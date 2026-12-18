@@ -23,7 +23,7 @@ Each item can stop the backend from starting, stop sign-in or lose data:
 5. `DEFAULT_USER_PASSWORD`, if set, has at least 12 characters and at most 72 bytes, or db-init fails when it creates the default user. See [Password lifecycle](#password-lifecycle).
 6. Go through the [OIDC checklist](#oidc-checklist).
 7. `TRUSTED_PROXY_COUNT` matches the number of proxies. See [`TRUSTED_PROXY_COUNT`](#trusted-proxy-count).
-8. Edit the reference Compose file's new web-app router. See [The React web app](#react-web-app-main-host).
+8. [Choose Svelte, both apps or React](#react-web-app-main-host) before replacing the Compose file. Before routing React traffic to the backend, [check that your public proxy excludes `/internal-mcp` and all its subpaths](/guides/deployment#check-internal-mcp) on the main and beta hosts.
 9. Tell users that names and feedback comments of conversations older than their retention period are removed on the first night. See [Names and feedback text](#names-and-feedback-follow-retention).
 10. Plan downtime for `db-init`: migration `202611091200` locks `sessions` while it rewrites every row, and several migrations build indexes concurrently. If `db-init` is interrupted, run it again. See [Migration `202611091200`](#sessions-migration).
 11. Export the audit log first if you need file names: the upgrade removes them for good. See [Exporting audit logs](/guides/audit-logging#exporting-audit-logs).
@@ -120,7 +120,7 @@ flowchart TB
 | [Sign-out ends the session on the server](#server-side-sessions) | Operators, browser-token API consumers | Check `BROWSER_SESSION_MAX_AGE` |
 | Svelte `GET /logout` shows a sign-out button | Users of `/logout` links | Nothing |
 | [`TRUSTED_PROXY_COUNT` counts proxies exactly](#trusted-proxy-count) | More than one proxy, or nginx | Set it to the proxy count |
-| [The React web app runs on the main host](#react-web-app-main-host) | Reference Compose file users | Choose React or Svelte |
+| [Web app selection](#react-web-app-main-host) | Reference Compose file users | Choose Svelte, both apps or React |
 | [HTTP hardening](#http-hardening) | Proxies that set HSTS or CSP | Decide who owns HSTS and CSP |
 | Password login: a correct password for an inactive account or suspended organisation answers `403` (9019, 9025) instead of `500`; `422` lists only `loc`, `type` and `msg`; an unexpected failure answers `500` with code `login_unavailable` | Password API clients | Handle the two codes; update `422` parsing |
 | [Password lifecycle](#password-lifecycle) | Seeded users, password integrations | Check `DEFAULT_USER_PASSWORD` |
@@ -303,15 +303,27 @@ The client address is the `N`-th `X-Forwarded-For` entry from the right. One Tra
 
 **Do:** set `N` to the number of proxies that append to the header. Never higher.
 
-### The React web app runs on the main host [#react-web-app-main-host]
+### Choose Svelte, both apps or React [#react-web-app-main-host]
 
-The React app is now inside the backend image. The reference Compose file adds a router for the main host, a placeholder (`your-domain.com`) until you edit it.
+The 2.3 Compose file keeps Svelte on the main host when you change images.
+The new reference file selects React by default. [Prepare the new Compose
+files](/guides/deployment#prepare-web-app) before starting the release,
+including the steps for retiring the old Next.js beta if you ran it.
 
-**Do:** to keep Svelte, set `WEB_APP_ENABLED=false` and `FRONTEND_ROUTER_PRIORITY=7`. To switch, set the router host, make the proxy pass the public `Host`, register `https://<public host>/login/callback` at the provider, with Zitadel [move to the OIDC settings](/guides/oidc-federation#migrate-from-the-zitadel-settings) first (the React app has no Zitadel sign-in), and announce that everyone signs in again. Custom builds need `--build-context web=./frontend`; operators of the 2.3 beta remove the web-next profile and move its link settings to `env_backend.env`. Then run `docker compose --env-file .env --env-file release.env up -d --remove-orphans`, with your installation's Compose files and profiles between `docker compose` and `up`; with the bundled store that is `--profile object-content -f docker-compose.yml -f docker-compose.object-content.yml` (see [Review network changes](/guides/deployment#review-network-changes)).
+| What should users see? | Follow this guide |
+| --- | --- |
+| Svelte at the usual address, no beta | [Keep Svelte only](/guides/deployment#svelte-only) |
+| Svelte at the usual address, React on a second host | [Offer React alongside Svelte](/guides/deployment#run-the-react-beta-alongside-the-existing-app) |
+| React at the usual address | [Switch to React](/guides/deployment#react-main) |
 
-**Check:** `HEAD /healthz` answers `200`.
+**For parallel operation**, the new beta overlay adds a hostname. It does
+not choose the app on the main host. Set `FRONTEND_ROUTER_PRIORITY=7` in
+`.env` to keep Svelte there. Both apps use the same data and separate sessions.
 
-**Rollback:** `FRONTEND_ROUTER_PRIORITY=7` brings Svelte back. See [Main host and UI rollback](/guides/deployment#main-host-and-ui-rollback).
+Published backend images include React. Custom builds need
+`--build-context web=./frontend`. [Check both routing and sign-in](/guides/deployment#check-web-app)
+before opening access. [Switching back to Svelte](/guides/deployment#main-host-and-ui-rollback)
+changes routing only. It leaves database migrations and user edits in place.
 
 ### HTTP hardening [#http-hardening]
 
