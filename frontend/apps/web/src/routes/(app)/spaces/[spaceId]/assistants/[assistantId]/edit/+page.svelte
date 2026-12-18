@@ -22,6 +22,7 @@
   import SelectKnowledge from "$lib/features/knowledge/components/select/SelectKnowledge.svelte";
   import SelectMCPServers from "$lib/features/mcp/components/SelectMCPServers.svelte";
   import SpecialistList from "$lib/features/assistants/components/specialists/SpecialistList.svelte";
+  import SpecialistInstructions from "$lib/features/assistants/components/specialists/SpecialistInstructions.svelte";
   import PolicyFunctions from "$lib/features/mcp/components/PolicyFunctions.svelte";
   import CapabilityToggle from "$lib/features/mcp/components/CapabilityToggle.svelte";
   import { CAPABILITIES, getCapability } from "$lib/features/mcp/capabilities";
@@ -575,6 +576,9 @@
             </Button>
           {/if}
           <p class="text-muted mt-2 text-xs">{m.specialists_depth_note()}</p>
+          <SpecialistInstructions
+            loadInstructions={data.eneo.assistants.getSpecialistInstructions}
+          />
         </Settings.Row>
       </Settings.Group>
 
