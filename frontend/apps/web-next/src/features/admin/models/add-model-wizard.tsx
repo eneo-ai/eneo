@@ -573,7 +573,7 @@ export function AddModelWizard({
                 )
               ) : (
                 <ModelCatalogStep
-                  key={`${targetProviderId}:${effectiveModelKind}`}
+                  key={targetProviderId}
                   providerId={targetProviderId}
                   providerType={targetProviderType}
                   mode={effectiveModelKind}

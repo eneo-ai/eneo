@@ -31,7 +31,13 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { modelDisplayName, modelTechnicalId } from "@/lib/models/model-display-name";
 import { useModelTypeLabel } from "./model-type-label";
-import { type AdminModel, imageModelUsedBy, MODELS_KEY, type ModelKind } from "./models";
+import {
+  type AdminModel,
+  imageModelUsedBy,
+  modelRegionAdvice,
+  MODELS_KEY,
+  type ModelKind
+} from "./models";
 import type { ModelAction } from "./model-dialogs";
 import { modelLifecycle, modelPrice } from "./provider-sections";
 
@@ -308,9 +314,7 @@ export function ModelRow({
       {model.route_issue === "unsupported_bedrock_region" && (
         <>
           <Badge variant="error" label={t("model_region_unsupported")} />
-          <span className="text-ax-text-secondary text-sm">
-            {kind === "completion" ? t("model_region_edit") : t("model_region_replace")}
-          </span>
+          <span className="text-ax-text-secondary text-sm">{modelRegionAdvice(t, kind)}</span>
         </>
       )}
       {lifecycle.kind === "deprecated" && (

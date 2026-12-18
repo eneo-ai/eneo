@@ -10,8 +10,9 @@
  *      catalog shipped via the capabilities endpoint.
  *   3. Some providers (Azure) cannot list models at all; we skip both.
  */
+import { m } from "$lib/paraglide/messages";
 import type { Eneo } from "@eneo/eneo-js";
-import { getErrorMessage } from "$lib/core/errors";
+import { getErrorMessage, getProviderFailureMessage } from "$lib/core/errors";
 import {
   NO_SUGGESTIONS_PROVIDERS,
   type ModelProviderCapabilities
@@ -32,7 +33,11 @@ export async function loadLiveModels(
     const result = await eneo.modelProviders.listModels({ id: providerId, mode: modelType });
     const models: ModelInfo[] = [];
     for (const row of result) {
-      if ("error" in row) return { models: [], error: row.error };
+      if ("error" in row)
+        return {
+          models: [],
+          error: getProviderFailureMessage(row.code) ?? m.provider_model_list_failed()
+        };
       models.push(row);
     }
     return { models, error: null };

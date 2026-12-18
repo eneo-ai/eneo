@@ -46,7 +46,13 @@ import {
   isHostingRegion
 } from "./model-metadata-options";
 import { reasoningEffortLabel } from "@/features/chat/reasoning-effort";
-import { type AdminModel, MODELS_KEY, type ModelKind, updateTenantModel } from "./models";
+import {
+  type AdminModel,
+  MODELS_KEY,
+  modelAdminError,
+  type ModelKind,
+  updateTenantModel
+} from "./models";
 import {
   ReasoningLevelList,
   reasoningLevelsPatch,
@@ -186,6 +192,8 @@ function EditModelForm({
   );
   // Out-of-range values are explained at the fields once a save was tried.
   const [saveTried, setSaveTried] = useState(false);
+  const missingId = kind === "completion" && !litellmName.trim();
+  const idProblem = saveTried && missingId ? t("model_identifier_required") : null;
   const candidateProblem = (value: string, bounds: { min: number; max: number }) =>
     kind === "rerank" && saveTried && !isCandidateSetting(value, bounds)
       ? t("form_problem_whole_number_between", bounds)
@@ -304,7 +312,7 @@ function EditModelForm({
       toast.success(t("model_updated_success"));
       onOpenChange(false);
     },
-    onError: (error) => toastApiError(error, t)
+    onError: (error) => toastApiError(error, t, { message: modelAdminError(error, t, kind) })
   });
 
   return (
@@ -318,6 +326,10 @@ function EditModelForm({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
+            if (missingId) {
+              revealProblems(() => setSaveTried(true), "model-litellm-name");
+              return;
+            }
             const invalidToken = inputProblem
               ? "model-max-input"
               : outputProblem
@@ -347,10 +359,15 @@ function EditModelForm({
               id="model-litellm-name"
               value={litellmName}
               onChange={(event) => changeModelId(event.target.value)}
-              aria-describedby={kind === "completion" ? "model-price-hint" : undefined}
+              {...fieldProblemProps(
+                "model-litellm-name",
+                idProblem,
+                kind === "completion" ? "model-price-hint" : undefined
+              )}
               readOnly={kind !== "completion"}
               required
             />
+            <FieldProblem id="model-litellm-name" problem={idProblem} />
             {kind === "completion" && (
               <p id="model-price-hint" className="text-muted-foreground text-xs">
                 {t("model_identifier_price_hint")}
@@ -651,6 +668,7 @@ function EditModelForm({
                   min={0}
                   step="any"
                   inputMode="decimal"
+                  disabled={missingId}
                   value={inputCost}
                   aria-describedby="model-input-cost-help"
                   onChange={(event) => setInputCost(event.target.value)}
@@ -667,6 +685,7 @@ function EditModelForm({
                   min={0}
                   step="any"
                   inputMode="decimal"
+                  disabled={missingId}
                   value={outputCost}
                   aria-describedby="model-output-cost-help"
                   onChange={(event) => setOutputCost(event.target.value)}

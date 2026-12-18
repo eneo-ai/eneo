@@ -104,6 +104,7 @@ function renderWizard({
   imageModels = liveImageModels,
   completionModels = liveModels,
   providerList = [existing],
+  security = false,
   capsLoaded = true
 }: {
   initialProviderId?: string;
@@ -116,8 +117,9 @@ function renderWizard({
   fixedKind?: ModelKind;
   onCreated?: (ids: string[]) => void;
   imageModels?: typeof liveImageModels;
-  completionModels?: typeof liveModels;
+  completionModels?: typeof liveModels | { error: string; code: string }[];
   providerList?: ModelProvider[];
+  security?: boolean;
   capsLoaded?: boolean;
 } = {}) {
   api.GET.mockImplementation(
@@ -159,8 +161,8 @@ function renderWizard({
     image_models: []
   });
   queryClient.setQueryData(SECURITY_CLASSIFICATIONS_KEY, {
-    security_enabled: false,
-    security_classifications: []
+    security_enabled: security,
+    security_classifications: security ? [{ id: "internal", name: "Intern" }] : []
   });
   const onOpenChange = vi.fn();
   renderInApp(
@@ -413,6 +415,28 @@ describe("the add-model wizard's catalog", () => {
     fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
     await waitFor(() => expect(submissions()).toEqual(["gpt-5", "kommun-llama", "kommun-llama"]));
     expect(api.POST.mock.calls[1]?.[0]).toMatch(/validate-model/);
+  });
+
+  it("clears the previous validation error if creation fails after a successful retry", async () => {
+    const { dialog, onOpenChange } = await toModels();
+    const ui = within(dialog);
+    api.POST.mockResolvedValueOnce({
+      response: new Response("{}", { status: 503 }),
+      error: { message: "Validation backend down", eneo_error_code: 9999 }
+    })
+      .mockImplementationOnce(() => ok({ success: true }))
+      .mockResolvedValueOnce({
+        response: new Response("{}", { status: 409 }),
+        error: { message: "Name taken", eneo_error_code: 9017 }
+      });
+    fireEvent.click(ui.getByRole("checkbox", { name: /^gpt-5(?!-)/ }));
+    const submit = () => fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+    submit();
+    expect((await ui.findByRole("alert")).textContent).toContain("Validation backend down");
+    submit();
+    await waitFor(() => expect(toast.error.mock.calls[0]?.[0]).toMatch(/Namnet används redan/));
+    expect(ui.queryByRole("alert")).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("names a refused region even in a mixed batch and never offers to bypass it", async () => {
@@ -830,6 +854,36 @@ describe("the add-model wizard's catalog", () => {
     expect(within(dialog).getByRole("button", { name: "Lägg till 2 modeller" })).toBeTruthy();
   });
 
+  it("explains a denied model list without showing upstream content", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: "p-vllm",
+      completionModels: [{ code: "provider_authentication_failed", error: "private details" }]
+    });
+    await within(dialog).findByText(/Kontrollera API-nyckeln och behörigheterna/);
+    expect(dialog.textContent).not.toContain("private details");
+  });
+
+  it("drops a stale lookup even when the same ID is typed again", async () => {
+    const { dialog } = await toModels();
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    api.GET.mockImplementationOnce(async () => {
+      await pending;
+      return ok({ found: true, max_input_tokens: 4096, max_output_tokens: 512 });
+    });
+    fireEvent.change(id, { target: { value: "manual-model" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    fireEvent.change(id, { target: { value: "" } });
+    fireEvent.change(id, { target: { value: "manual-model" } });
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(within(dialog).queryByRole("checkbox", { name: /manual-model/ })).toBeNull();
+    expect((id as HTMLInputElement).value).toBe("manual-model");
+  });
+
   it("translates a denied model probe with the provider error code", async () => {
     const { dialog } = await toModels();
     api.POST.mockImplementation(() =>
@@ -937,6 +991,47 @@ describe("the add-model wizard's catalog", () => {
     // Typing again clears it.
     fireEvent.change(id, { target: { value: "kommun-mistral-2" } });
     expect(id.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("discards only the old kind's selection and keeps the provider settings", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: "p-vllm",
+      security: true,
+      caps: {
+        ...capabilities,
+        providers: { openai: { ...capabilities.providers.openai, modes: ["completion", "image"] } }
+      }
+    });
+    const ui = within(dialog);
+    const pick = async (name: RegExp, label: string) => {
+      const el = ui.getByRole("combobox", { name });
+      el.focus();
+      fireEvent.keyDown(el, { key: "Enter" });
+      fireEvent.click(await screen.findByRole("option", { name: label }));
+    };
+    await ui.findByRole("checkbox", { name: /^gpt-5/ });
+    await pick(/^Hosting-region/, "Sverige");
+    await pick(/^Säkerhetsklass/, "Intern");
+    await pick(/^Modelltyp/, "Bildgenerering");
+    const image = await ui.findByRole("checkbox", { name: /GPT Image 1/ });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(ui.getByRole("combobox", { name: /^Modelltyp/ }))
+    );
+    expect(ui.getByRole("combobox", { name: /^Hosting-region/ }).textContent).toContain("Sverige");
+    expect(ui.getByRole("combobox", { name: /^Säkerhetsklass/ }).textContent).toContain("Intern");
+    fireEvent.click(image);
+    await pick(/^Modelltyp/, "Chatt");
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Rensa och fortsätt" }));
+    const pickChat = await ui.findByRole("checkbox", { name: /^gpt-5/ });
+    expect(ui.queryByRole("checkbox", { name: /GPT Image 1/ })).toBeNull();
+    fireEvent.click(pickChat);
+    fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+    await waitFor(() => expect(submissions()).toEqual(["gpt-5", "gpt-5"]));
+    expect(api.POST.mock.calls[1]?.[1].body).toMatchObject({
+      hosting: "swe",
+      security_classification: { id: "internal" }
+    });
   });
 
   it("creates an image model with its per-image price and the auto request defaults", async () => {

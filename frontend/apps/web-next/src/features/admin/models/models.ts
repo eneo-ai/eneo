@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { EneoClient } from "@/lib/api/browser";
-import { unwrap } from "@/lib/api/errors";
+import { EneoApiError, getErrorMessage, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 
 export type ModelsPresentation = Schema<"ModelsPresentation">;
@@ -379,6 +379,19 @@ export function deleteTenantModel(api: EneoClient, kind: ModelKind, modelId: str
       params: { path: { model_id: modelId } }
     })
   );
+}
+
+/** All drafts can change ID. Of saved models only completions can. */
+export function modelRegionAdvice(t: Translate, savedKind?: ModelKind) {
+  return !savedKind || savedKind === "completion"
+    ? t("model_region_edit")
+    : t("model_region_replace");
+}
+
+export function modelAdminError(error: unknown, t: Translate, savedKind?: ModelKind): string {
+  return error instanceof EneoApiError && error.reason === "unsupported_bedrock_region"
+    ? modelRegionAdvice(t, savedKind)
+    : getErrorMessage(error, t);
 }
 
 export function validateProviderModel(

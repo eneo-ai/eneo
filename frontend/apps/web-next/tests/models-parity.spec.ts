@@ -331,6 +331,33 @@ test.describe("model parity on a touch screen", () => {
   });
 });
 
+test("switching model type by keyboard retains focus, hosting and classification", async ({
+  page
+}) => {
+  const { writes } = await fixtures(page);
+  await page.goto("/admin/models");
+  await page
+    .getByRole("button", { name: "Lägg till modell i Fixture provider", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Lägg till modell", exact: true });
+  await dialog.getByRole("combobox", { name: /^Hosting-region/ }).click();
+  await page.getByRole("option", { name: "Sverige", exact: true }).click();
+  await dialog.getByRole("combobox", { name: /^Säkerhetsklass/ }).click();
+  await page.getByRole("option", { name: "Intern", exact: true }).click();
+  const type = dialog.getByRole("combobox", { name: /^Modelltyp/ });
+  await type.press("Enter");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(type).toContainText("Inbäddning");
+  await expect(type).toBeFocused();
+  await dialog.getByRole("checkbox", { name: /multilingual-e5-large/ }).check();
+  await dialog.getByRole("button", { name: "Lägg till 1 modell", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(writes).toEqual([
+    expect.objectContaining({ hosting: "swe", security_classification: { id: classification.id } })
+  ]);
+});
+
 test("a rejected model ID gets a focused error and cannot be created anyway", async ({ page }) => {
   const { writes } = await fixtures(page);
   const name = "eusc-de-east-1/example";

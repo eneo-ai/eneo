@@ -23,11 +23,12 @@
   import { cubicOut } from "svelte/easing";
   import { invalidate } from "$app/navigation";
   import type { Writable } from "svelte/store";
-  import { EneoError, type ModelProviderPublic } from "@eneo/eneo-js";
+  import type { ModelProviderPublic } from "@eneo/eneo-js";
   import { getEneo } from "$lib/core/Eneo";
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
-  import { getErrorMessage, getProviderFailureMessage, toastError } from "$lib/core/errors";
+  import { toastError } from "$lib/core/errors";
+  import { modelAdminError, probeModel } from "../modelValidation";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -154,6 +155,12 @@
     } else if (!dialogOpen && didInitialiseForThisOpen) {
       validation?.abort();
       didInitialiseForThisOpen = false;
+      // All close paths, including Escape after a partial write, refresh
+      // the list. A slow reload must never close a newer session.
+      void Promise.all([
+        invalidate("admin:model-providers:load"),
+        invalidate("admin:models:load")
+      ]).catch((cause) => toastError(cause));
     }
   });
 
@@ -264,12 +271,12 @@
 
   // Keep the validated batch together. Confirming a warning must never
   // re-read the destination from a later selection.
-  type Batch = { providerId: string; models: WizardModelDraft[] };
+  type Batch = { providerId: string; models: WizardModelDraft[]; draft: WizardModelDraft | null };
   type Validation = { warnings: string[]; blocked: boolean };
   let review = $state.raw<(Batch & Validation) | null>(null);
 
   async function finishWizard() {
-    if (isSubmitting || review?.blocked) return;
+    if (!dialogOpen || isSubmitting || review?.blocked) return;
     const session = wizardData;
     const controller = new AbortController();
     error = null;
@@ -277,12 +284,22 @@
 
     try {
       const providerId = confirmed?.providerId ?? session.providerId;
-      if (!providerId) throw new Error(m.no_provider_selected());
-      const modelsToCreate = confirmed?.models ?? [
-        ...session.models,
-        ...(pendingDraft ? [pendingDraft] : [])
-      ];
-      if (modelsToCreate.length === 0) throw new Error(m.add_at_least_one_model());
+      if (!providerId) {
+        error = m.no_provider_selected();
+        return;
+      }
+      // Capture the unqueued entry with the batch. A defaults lookup may
+      // replace the form while the submitted entries are being validated.
+      const batch = confirmed ?? {
+        providerId,
+        models: [...session.models, ...(pendingDraft ? [pendingDraft] : [])],
+        draft: pendingDraft
+      };
+      const modelsToCreate = batch.models;
+      if (modelsToCreate.length === 0) {
+        error = m.add_at_least_one_model();
+        return;
+      }
 
       for (const model of modelsToCreate) {
         if (
@@ -291,7 +308,8 @@
           isCostValueOverflow(model.costPerMinute, true) ||
           isCostValueOverflow(model.costPerImage, true)
         ) {
-          throw new Error(m.cost_value_too_large({ max: MAX_COST_INPUT.toLocaleString("en-US") }));
+          error = m.cost_value_too_large({ max: MAX_COST_INPUT.toLocaleString("en-US") });
+          return;
         }
       }
 
@@ -302,17 +320,16 @@
         if (controller.signal.aborted || !dialogOpen || session !== wizardData) return;
         validation = null;
         if (outcome.warnings.length > 0) {
-          review = { providerId, models: modelsToCreate, ...outcome };
+          review = { ...batch, ...outcome };
           return;
         }
       }
       review = null;
       phase = "creating";
-      await createModels(modelsToCreate, providerId);
+      await createModels(batch);
     } catch (e: unknown) {
       if (controller.signal.aborted || session !== wizardData) return;
-      error = getErrorMessage(e);
-      toastError(e, m.failed_to_create_model());
+      error = modelAdminError(e, m.failed_to_create_model());
     } finally {
       if (!controller.signal.aborted && session === wizardData) {
         validation = null;
@@ -330,33 +347,15 @@
     let blocked = false;
     for (const model of models) {
       if (signal.aborted) break;
-      try {
-        const result = await eneo.modelProviders.validateModel(
-          { id: providerId },
-          { model_name: model.name, model_type: modelType },
-          signal
-        );
-        if (!result.success) {
-          if (result.code === "unsupported_bedrock_region") blocked = true;
-          warnings.push(
-            `${model.name}: ${getProviderFailureMessage(result.code) ?? result.error ?? m.model_test_failed()}`
-          );
-        }
-      } catch (error: unknown) {
-        // Only a completed probe can be overridden. A rejected route or an
-        // interrupted validation request needs a new, successful submission.
-        blocked = true;
-        const message =
-          error instanceof EneoError && error.response?.code === "unsupported_bedrock_region"
-            ? m.model_region_edit()
-            : getErrorMessage(error);
-        warnings.push(`${model.name}: ${message}`);
-      }
+      const result = await probeModel(eneo, providerId, modelType, model.name, signal);
+      if (result.status === "success") continue;
+      if (result.status === "blocked") blocked = true;
+      warnings.push(`${model.name}: ${result.message}`);
     }
     return { warnings, blocked };
   }
 
-  async function createModels(models: WizardModelDraft[], providerId: string) {
+  async function createModels({ models, providerId, draft }: Batch) {
     // Track per-model outcomes: a single throw mid-loop would leave the
     // already-created rows queued in wizardData.models, so the user could
     // not retry without hitting duplicate-name errors on the backend.
@@ -379,17 +378,10 @@
       }
     }
 
-    // Drop the succeeded entries from the wizard list so a retry only
-    // resubmits what actually failed. wizardData.models keeps reference
-    // identity with the source array, so filter on identity.
-    // pendingDraft is pushed into modelsToCreate by reference in finishWizard,
-    // so if it succeeded it must be cleared too — otherwise the next finish
-    // resubmits it and the backend rejects on duplicate name.
-    if (succeeded.length > 0) {
-      wizardData.models = wizardData.models.filter((m) => !succeeded.includes(m));
-      if (pendingDraft && succeeded.includes(pendingDraft)) {
-        wizardData.draft = createEmptyDraft(modelType, wizardData.providerType);
-      }
+    // Clear only the entries that succeeded, using the submitted identities.
+    wizardData.models = wizardData.models.filter((model) => !succeeded.includes(model));
+    if (draft && succeeded.includes(draft)) {
+      wizardData.draft = createEmptyDraft(modelType, wizardData.providerType);
     }
 
     if (failures.length === 0) {
@@ -398,26 +390,18 @@
           ? m.model_created_success()
           : m.models_created_success({ count: models.length })
       );
-      await reloadAndClose();
+      closeWizard();
       return;
     }
 
-    if (succeeded.length === 0) {
-      // All failed — propagate the first error so the dialog's catch
-      // sets the error banner and the dialog stays open.
-      throw failures[0].error;
-    }
-
-    // Partial: surface a warning that names the failing models and
-    // leave the dialog open with only the failed rows still queued.
-    const failedNames = failures.map((f) => f.model.name).join(", ");
-    toast.warning(
-      m.models_partially_created({
-        succeeded: succeeded.length,
-        total: models.length,
-        failed: failedNames
-      })
-    );
+    const failed = failures
+      .map(
+        ({ model, error }) => `${model.name}: ${modelAdminError(error, m.failed_to_create_model())}`
+      )
+      .join(", ");
+    error = succeeded.length
+      ? m.models_partially_created({ succeeded: succeeded.length, total: models.length, failed })
+      : failed;
   }
 
   async function createOneModel(
@@ -516,11 +500,7 @@
 
   let notifyOnClose = false;
 
-  async function reloadAndClose() {
-    const session = wizardData;
-    await Promise.all([invalidate("admin:model-providers:load"), invalidate("admin:models:load")]);
-    if (session !== wizardData) return;
-    notifyOnClose = true;
+  function closeWizard() {
     dialogOpen = false;
   }
 
@@ -630,7 +610,7 @@
                   bind:models={wizardData.models}
                   bind:draft={wizardData.draft}
                   onBack={previousStep}
-                  onSkip={reloadAndClose}
+                  onSkip={closeWizard}
                 />
               {/if}
             </div>
@@ -648,7 +628,7 @@
       {:else}
         <Button
           variant="outline"
-          onclick={phase === "validating" ? cancelValidation : reloadAndClose}
+          onclick={phase === "validating" ? cancelValidation : closeWizard}
           disabled={phase === "creating"}>{m.cancel()}</Button
         >
         {#if currentStep === "models"}

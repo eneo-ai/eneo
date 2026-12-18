@@ -325,6 +325,33 @@ describe("completion prices belong to a model ID", () => {
     };
   }
 
+  it("requires an ID for price edits and restores prices when the ID is re-entered", () => {
+    const { id, input, output } = editPrices();
+    fireEvent.change(id, { target: { value: " " } });
+    expect(input.disabled).toBe(true);
+    expect(output.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+    expect(api.PUT).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(id);
+    fireEvent.change(id, { target: { value: "gpt-4o" } });
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe("2.5");
+    expect(output.value).toBe("10");
+  });
+
+  it("gives the administrator a remedy for an invalid region when saving", async () => {
+    api.PUT.mockResolvedValueOnce({
+      error: { message: "refused", code: "unsupported_bedrock_region", eneo_error_code: 9007 },
+      response: new Response("{}", { status: 400 })
+    });
+    const { id } = editPrices();
+    fireEvent.change(id, { target: { value: "llama/eu-north-1/model" } });
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+    await waitFor(() =>
+      expect(toast.error.mock.calls[0]?.[0]).toMatch(/Kontrollera regionen i modell-id/)
+    );
+  });
+
   it("does not submit the old prices for a new ID", async () => {
     const { id, input, output } = editPrices();
     expect(input.value).toBe("2.5");

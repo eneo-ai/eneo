@@ -13,10 +13,13 @@ type ToastAction = NonNullable<Parameters<typeof toast.error>[1]>["action"];
 export function toastApiError(
   error: unknown,
   t: (key: string) => string,
-  { action, fileName }: { action?: ToastAction; fileName?: string } = {}
+  {
+    action,
+    fileName,
+    message = getErrorMessage(error, t)
+  }: { action?: ToastAction; fileName?: string; message?: string } = {}
 ): void {
   const references = errorReferenceLines(error, t);
-  const message = getErrorMessage(error, t);
   toast.error(fileName ? `${fileName}: ${message}` : message, {
     description: references.length > 0 ? references.join(" · ") : undefined,
     action

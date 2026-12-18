@@ -1,4 +1,4 @@
-import type { CompletionModel } from "@eneo/eneo-js";
+import { EneoError, type CompletionModel } from "@eneo/eneo-js";
 import { writable } from "svelte/store";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -119,4 +119,14 @@ it("keeps the existing vector size and input limit when looking up an embedding 
     { id: "em" },
     expect.objectContaining({ dimensions: 768, max_input: 2048, input_cost_per_token: 0.000002 })
   );
+});
+
+it("explains how to fix the region when saving an edited model", async () => {
+  updateCompletion.mockRejectedValueOnce(
+    new EneoError("blocked", "RESPONSE", 400, 9007, { code: "unsupported_bedrock_region" })
+  );
+  const field = await changeId();
+  await field.fill("eusc-de-east-1/model");
+  await page.getByRole("button", { name: m.save(), exact: true }).click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent(m.model_region_edit());
 });

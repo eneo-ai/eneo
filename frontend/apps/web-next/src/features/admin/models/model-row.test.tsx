@@ -34,30 +34,39 @@ it("locks a historical migrated model even when rendered directly", () => {
   expect(api.POST).not.toHaveBeenCalled();
 });
 
-it("identifies a blocked Bedrock region on the saved model without hiding it", async () => {
-  const model = {
-    id: "bedrock",
-    name: "ap-southeast-99/example",
-    nickname: "Saved model",
-    provider_type: "bedrock",
-    is_org_enabled: true,
-    is_deprecated: false,
-    route_issue: "unsupported_bedrock_region"
-  } satisfies AdminModel;
-  const { container } = renderInApp(
-    <ul>
-      <ModelRow
-        model={model}
-        kind="transcription"
-        layout="list"
-        classifications={[]}
-        securityEnabled={false}
-        onAction={vi.fn()}
-      />
-    </ul>
-  );
-  expect(screen.getByText("Bedrock-regionen stöds inte")).toBeTruthy();
-  expect(screen.getByText(/Lägg till en ersättningsmodell/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Saved model" })).toBeTruthy();
-  await expectNoAxeViolations(container);
-});
+it.each(["transcription", "completion"] as const)(
+  "gives a remedy for a blocked region on a saved %s model",
+  async (kind) => {
+    const model = {
+      id: "bedrock",
+      name: "ap-southeast-99/example",
+      nickname: "Saved model",
+      provider_type: "bedrock",
+      is_org_enabled: true,
+      is_deprecated: false,
+      route_issue: "unsupported_bedrock_region"
+    } satisfies AdminModel;
+    const { container } = renderInApp(
+      <ul>
+        <ModelRow
+          model={model}
+          kind={kind}
+          layout="list"
+          classifications={[]}
+          securityEnabled={false}
+          onAction={vi.fn()}
+        />
+      </ul>
+    );
+    expect(screen.getByText("Bedrock-regionen stöds inte")).toBeTruthy();
+    expect(
+      screen.getByText(
+        kind === "completion"
+          ? /Kontrollera regionen i modell-id/
+          : /Lägg till en ersättningsmodell/
+      )
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Saved model" })).toBeTruthy();
+    await expectNoAxeViolations(container);
+  }
+);

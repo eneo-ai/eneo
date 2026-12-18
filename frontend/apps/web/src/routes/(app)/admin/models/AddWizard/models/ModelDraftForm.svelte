@@ -348,6 +348,7 @@
       step="0.000001"
       min="0"
       max={MAX_COST_INPUT}
+      disabled={!draft.name.trim()}
       bind:value={draft.costPerMinuteStr}
       placeholder={m.cost_input_placeholder()}
     />
@@ -365,6 +366,7 @@
       step="0.0001"
       min="0"
       max={MAX_COST_INPUT}
+      disabled={!draft.name.trim()}
       bind:value={draft.costPerImageStr}
       placeholder={m.cost_input_placeholder()}
     />
@@ -422,6 +424,7 @@
         step="0.01"
         min="0"
         max={MAX_COST_INPUT}
+        disabled={!draft.name.trim()}
         bind:value={draft.inputCostPerTokenStr}
         placeholder={m.cost_input_placeholder()}
       />
@@ -438,6 +441,7 @@
         step="0.01"
         min="0"
         max={MAX_COST_INPUT}
+        disabled={!draft.name.trim()}
         bind:value={draft.outputCostPerTokenStr}
         placeholder={m.cost_input_placeholder()}
       />

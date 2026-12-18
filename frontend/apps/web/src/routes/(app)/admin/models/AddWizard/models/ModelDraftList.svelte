@@ -8,7 +8,6 @@
 
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
-  import { EneoError } from "@eneo/eneo-js";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import CircleX from "@lucide/svelte/icons/circle-x";
@@ -17,7 +16,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { m } from "$lib/paraglide/messages";
   import { getEneo } from "$lib/core/Eneo";
-  import { getErrorMessage, getProviderFailureMessage } from "$lib/core/errors";
+  import { probeModel } from "../../modelValidation";
   import type { WizardModelDraft } from "../wizardState";
   import type { ModelType } from "./draft";
 
@@ -42,25 +41,11 @@
   async function testModel(model: WizardModelDraft) {
     if (!providerId) return;
     validationStates.set(model, { status: "testing" });
-    let outcome: ValidationState;
-    try {
-      const result = await eneo.modelProviders.validateModel(
-        { id: providerId },
-        { model_name: model.name, model_type: modelType }
-      );
-      outcome = result.success
+    const result = await probeModel(eneo, providerId, modelType, model.name);
+    const outcome: ValidationState =
+      result.status === "success"
         ? { status: "success", message: m.model_test_success() }
-        : {
-            status: "error",
-            message: getProviderFailureMessage(result.code) ?? result.error ?? m.model_test_failed()
-          };
-    } catch (error: unknown) {
-      outcome = {
-        status: "error",
-        message:
-          error instanceof EneoError ? getErrorMessage(error) : m.model_test_connection_error()
-      };
-    }
+        : { status: "error", message: result.message };
     if (validationStates.has(model)) validationStates.set(model, outcome);
   }
 

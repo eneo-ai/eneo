@@ -271,6 +271,9 @@ const ERROR_REASON_MESSAGE_KEYS = new Map<string, string>([
   // The shared limiter's 429 also carries 9008 (the envelope's 429 default),
   // whose quota sentence would tell the user to contact an administrator.
   ["rate_limit_exceeded", "request_rate_limited"],
+  ["provider_authentication_failed", "provider_authentication_failed"],
+  ["provider_model_list_not_found", "provider_model_list_not_found"],
+  ["provider_model_list_failed", "provider_model_list_failed"],
   ["provider_unavailable", "provider_failure_unavailable"],
   ["provider_timeout", "provider_failure_timeout"],
   ["provider_unreachable", "provider_failure_unreachable"],

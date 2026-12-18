@@ -23,7 +23,7 @@ import {
 import { securityClassificationsQueryOptions } from "@/features/admin/security-classifications/security-classifications";
 import { browserApi } from "@/lib/api/browser";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
-import { EneoApiError, getErrorMessage, getErrorMessageForReason } from "@/lib/api/errors";
+import { getErrorMessageForReason } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { matchesSearch } from "@/lib/search";
 import { toast } from "@/lib/toast";
@@ -44,6 +44,8 @@ import { useModelTypeLabel } from "./model-type-label";
 import {
   type AdminModel,
   adminModelsQueryOptions,
+  modelAdminError,
+  modelRegionAdvice,
   MODELS_KEY,
   type ModelKind,
   type ModelsPresentation,
@@ -188,7 +190,10 @@ export function ModelCatalogStep({
 
   const liveModels = liveQuery.data?.models ?? [];
   const catalog = liveModels.length > 0 ? liveModels : staticModels;
-  const usedFallback = liveModels.length === 0 && Boolean(liveQuery.data?.error);
+  const listError = liveQuery.data?.error;
+  const listProblem = listError
+    ? (getErrorMessageForReason(listError, t) ?? t("provider_model_list_failed"))
+    : null;
   const loading = liveQuery.isLoading || capsQuery.isLoading || modelsQuery.isLoading;
 
   const [selected, setSelected] = useState<Map<string, CatalogModel>>(new Map());
@@ -198,12 +203,14 @@ export function ModelCatalogStep({
   const [ownLevels, setOwnLevels] = useState<Map<string, ReasoningLevel[]>>(new Map());
   const [search, setSearch] = useState("");
   const [manualName, setManualName] = useState("");
-  const [manualBusy, setManualBusy] = useState(false);
-  // A manual lookup may finish after a catalog pick, a mode change or a new ID.
-  const currentSelection = useRef({ selected, providerId, mode, manualName });
+  const [lookup, setLookup] = useState<AbortController | null>(null);
+  const manualBusy = lookup !== null;
+  useLayoutEffect(() => () => lookup?.abort(), [lookup]);
+  // A catalog pick can be made while defaults for a manual ID are in flight.
+  const currentSelection = useRef(selected);
   useLayoutEffect(() => {
-    currentSelection.current = { selected, providerId, mode, manualName };
-  }, [selected, providerId, mode, manualName]);
+    currentSelection.current = selected;
+  }, [selected]);
   /** An id typed in that the provider has already. */
   const [manualTaken, setManualTaken] = useState<string | null>(null);
   const [hosting, setHosting] = useState(() => defaultModelHosting(providerType));
@@ -216,9 +223,13 @@ export function ModelCatalogStep({
   const canOverride = review !== null && !review.failures.some((failure) => failure.blocked);
   const [discardFor, setDiscardFor] = useState<"back" | ModelKind | null>(null);
 
-  const countText = `${t("models_found_count", { count: catalog.length })}${
-    usedFallback ? ` · ${t("provider_models_fallback_notice")}` : ""
-  }`;
+  const countText = [
+    t("models_found_count", { count: catalog.length }),
+    listProblem,
+    listProblem && staticModels.length > 0 ? t("provider_models_fallback_notice") : null
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // How many models the list offers, once it has loaded (WCAG 4.1.3).
   const wasLoading = useRef(loading);
   useEffect(() => {
@@ -240,6 +251,23 @@ export function ModelCatalogStep({
   function resetOutcome() {
     setReview(null);
     setCreateAnyway(false);
+  }
+
+  // Keep the selector, hosting and classification mounted. Reset the old
+  // selection even when refreshed capabilities change the effective kind.
+  const [selectionKind, setSelectionKind] = useState(mode);
+  if (selectionKind !== mode) {
+    setSelectionKind(mode);
+    setLookup(null);
+    setSelected(new Map());
+    setOwnLevels(new Map());
+    setManualSources(new Map());
+    setManualName("");
+    setManualTaken(null);
+    setSearch("");
+    setSubmitted(false);
+    setDiscardFor(null);
+    resetOutcome();
   }
 
   /** The list reports the ticked models it shows; picks it hides are kept. */
@@ -310,21 +338,16 @@ export function ModelCatalogStep({
       return;
     }
     if (!model) {
-      setManualBusy(true);
-      const defaults = await getModelDefaults(browserApi, name, providerType, mode);
-      setManualBusy(false);
-      const current = currentSelection.current;
-      if (
-        current.mode !== mode ||
-        current.providerId !== providerId ||
-        current.manualName !== manualName
-      )
-        return;
+      const request = new AbortController();
+      setLookup(request);
+      const defaults = await getModelDefaults(browserApi, name, providerType, mode, request.signal);
+      if (request.signal.aborted) return;
+      setLookup(null);
       const source = { ...(defaults ?? NO_CAPABILITIES), name };
       model = source;
       setManualSources((previous) => new Map(previous).set(name, source));
     }
-    const next = new Map(currentSelection.current.selected).set(name, model);
+    const next = new Map(currentSelection.current).set(name, model);
     setSelected(next);
     setManualName("");
     // Focus stays in the field; the list shows the pick at the top.
@@ -354,6 +377,9 @@ export function ModelCatalogStep({
             model_type: batch.mode
           });
           if (result.success) return null;
+          if (result.code === "unsupported_bedrock_region") {
+            return { model: model.name, message: modelRegionAdvice(t), blocked: true };
+          }
           return {
             model: model.name,
             message:
@@ -361,15 +387,11 @@ export function ModelCatalogStep({
               result.error ??
               result.message ??
               t("model_validation_failed"),
-            blocked: result.code === "unsupported_bedrock_region"
+            blocked: false
           };
         } catch (error) {
           // A refused route or failed HTTP request is not an overridable probe.
-          const message =
-            error instanceof EneoApiError && error.reason === "unsupported_bedrock_region"
-              ? t("model_region_edit")
-              : getErrorMessage(error, t);
-          return { model: model.name, message, blocked: true };
+          return { model: model.name, message: modelAdminError(error, t), blocked: true };
         }
       })
     );
@@ -385,7 +407,7 @@ export function ModelCatalogStep({
       else toast.warning(t("models_added_partial", { added: total - failed, total }));
       onCreated(ids);
     },
-    onError: (error) => toastApiError(error, t)
+    onError: (error) => toastApiError(error, t, { message: modelAdminError(error, t) })
   });
 
   const busy = create.isPending || validating;
@@ -425,6 +447,7 @@ export function ModelCatalogStep({
         acknowledgeRef.current?.focus();
         return;
       }
+      resetOutcome();
       create.mutate(review.batch);
       return;
     }
@@ -441,6 +464,7 @@ export function ModelCatalogStep({
       selectedClassification:
         classificationId === NO_CLASSIFICATION ? null : { id: classificationId }
     };
+    resetOutcome();
     setValidating(true);
     const failures = await validateBatch(batch);
     if (failures.length > 0) {
@@ -456,8 +480,11 @@ export function ModelCatalogStep({
   }
 
   function leaveSelection(target: "back" | ModelKind) {
-    if (target === "back") onBack();
-    else onModeChange?.(target);
+    if (target === "back") {
+      onBack();
+      return;
+    }
+    onModeChange?.(target);
   }
 
   function confirmDiscard(target: "back" | ModelKind) {
@@ -648,6 +675,7 @@ export function ModelCatalogStep({
             placeholder={t("model_identifier")}
             value={manualName}
             onChange={(value) => {
+              setLookup(null);
               setManualName(value);
               setManualTaken(null);
             }}

@@ -133,6 +133,9 @@ function getQuotaReasonMessage(error: EneoError): string | undefined {
  * fault in Eneo and know whether trying again can help.
  */
 const ANSWER_FAILURE_MESSAGES: Record<string, () => string> = {
+  provider_authentication_failed: () => m.provider_authentication_failed(),
+  provider_model_list_not_found: () => m.provider_model_list_not_found(),
+  provider_model_list_failed: () => m.provider_model_list_failed(),
   provider_unavailable: () => m.provider_failure_unavailable(),
   provider_timeout: () => m.provider_failure_timeout(),
   provider_unreachable: () => m.provider_failure_unreachable(),

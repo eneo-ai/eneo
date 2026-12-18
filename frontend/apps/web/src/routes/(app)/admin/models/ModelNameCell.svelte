@@ -12,6 +12,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { writable } from "svelte/store";
   import ModelNameAndVendor from "$lib/features/ai-models/components/ModelNameAndVendor.svelte";
+  import { modelRegionAdvice } from "./modelValidation";
   import ModelDetailDialog from "./ModelDetailDialog.svelte";
   import { m } from "$lib/paraglide/messages";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -122,7 +123,7 @@
       {m.model_region_unsupported()}
     </span>
     <span class="text-muted-foreground text-xs">
-      {type === "completionModel" ? m.model_region_edit() : m.model_region_replace()}
+      {modelRegionAdvice(type)}
     </span>
   {/if}
 

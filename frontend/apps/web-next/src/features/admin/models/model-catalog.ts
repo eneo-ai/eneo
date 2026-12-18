@@ -39,7 +39,7 @@ export interface CatalogResult {
 
 /**
  * Live model list from a custom provider's API (enriched with LiteLLM
- * capability + cost metadata by the backend). Returns an error string instead
+ * capability + cost metadata by the backend). Returns a reason code instead
  * of throwing so the wizard can fall back to the static catalog gracefully.
  */
 export async function listProviderModels(
@@ -55,12 +55,12 @@ export async function listProviderModels(
     );
     const models: CatalogModel[] = [];
     for (const row of result) {
-      if ("error" in row) return { models: [], error: row.error };
+      if ("error" in row) return { models: [], error: row.code ?? "provider_model_list_failed" };
       models.push(mapCatalogModel(row));
     }
     return { models, error: null };
   } catch {
-    return { models: [], error: "provider_models_fetch_failed" };
+    return { models: [], error: "provider_model_list_failed" };
   }
 }
 
@@ -85,11 +85,13 @@ export async function getModelDefaults(
   api: EneoClient,
   modelName: string,
   providerType: string,
-  mode: ModelKind
+  mode: ModelKind,
+  signal?: AbortSignal
 ): Promise<CatalogModel | null> {
   try {
     const result = await unwrap(
       api.GET("/api/v1/admin/model-providers/model-defaults/", {
+        signal,
         params: { query: { model_name: modelName, provider_type: providerType } }
       })
     );

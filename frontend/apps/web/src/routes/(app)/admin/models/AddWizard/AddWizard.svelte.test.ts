@@ -2,12 +2,15 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import { invalidate } from "$app/navigation";
 import { EneoError } from "@eneo/eneo-js";
 import { writable } from "svelte/store";
 import { m } from "$lib/paraglide/messages";
 import AddWizard from "./AddWizard.svelte";
 import "../../../../../app.css";
 
+const listModels = vi.hoisted(() => vi.fn());
+const lookup = vi.hoisted(() => vi.fn());
 const createProvider = vi.hoisted(() => vi.fn(async () => ({ id: "created-provider" })));
 const createCompletion = vi.hoisted(() =>
   vi.fn(async (_body: { name: string }) => ({ id: "created" }))
@@ -26,8 +29,15 @@ vi.mock("$lib/core/Eneo", () => ({
   getEneo: () => ({
     modelProviders: {
       create: createProvider,
+      getModelDefaults: lookup,
       getCapabilities: async () => ({
-        providers: { openai: { modes: ["completion"], models: {}, fields: [] } },
+        providers: {
+          openai: {
+            modes: ["completion"],
+            models: { completion: [{ name: "shared" }] },
+            fields: []
+          }
+        },
         default_fields: []
       }),
       getOutboundHeaderOptions: async () => ({
@@ -35,16 +45,17 @@ vi.mock("$lib/core/Eneo", () => ({
         supported_provider_types: [],
         max_headers: 10
       }),
-      listModels: async ({ id }: { id: string }) => [
-        {
-          name: "shared",
-          display_name: id + "-example",
-          mode: "completion",
-          max_input_tokens: 10000,
-          max_output_tokens: 2000,
-          input_cost_per_token: id === "first" ? 0.0000025 : 0.00000015
-        }
-      ],
+      listModels: async ({ id }: { id: string }) =>
+        listModels() ?? [
+          {
+            name: "shared",
+            display_name: id + "-example",
+            mode: "completion",
+            max_input_tokens: 10000,
+            max_output_tokens: 2000,
+            input_cost_per_token: id === "first" ? 0.0000025 : 0.00000015
+          }
+        ],
       validateModel
     },
     tenantModels: { createCompletion }
@@ -54,7 +65,7 @@ vi.mock("$lib/features/security-classifications/SecurityContext", () => ({
   getSecurityContext: () => ({ security_classifications: [] })
 }));
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => vi.resetAllMocks());
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 
@@ -277,26 +288,40 @@ it("keeps only a failed middle model for retry", async () => {
   expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C", "B"]);
 });
 
-it("cancels validation with the queue intact and ignores a late answer during the retry", async () => {
-  let first!: (result: { success: boolean }) => void;
-  let second!: (result: { success: boolean }) => void;
-  validateModel
-    .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
-    .mockImplementationOnce(() => new Promise((resolve) => (second = resolve)));
-  await queueModels();
-  await button(m.finish()).click();
-  await button(m.cancel()).click();
-  expect(validateModel.mock.calls[0]?.[2].aborted).toBe(true);
-  await button(m.finish()).click();
-  first({ success: true });
-  await tick();
-  await expect.element(button(m.validating_models())).toBeDisabled();
-  expect(createCompletion).not.toHaveBeenCalled();
-  second({ success: true });
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  expect(validateModel.mock.calls.map(([, body]) => body.model_name)).toEqual(["A", "A", "B", "C"]);
-  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C"]);
-});
+it.each(["Cancel", "Escape", "outside"])(
+  "cancels validation with %s and keeps the queue despite a late answer",
+  async (action) => {
+    let first!: (result: { success: boolean }) => void;
+    let second!: (result: { success: boolean }) => void;
+    validateModel
+      .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
+      .mockImplementationOnce(() => new Promise((resolve) => (second = resolve)));
+    await queueModels();
+    await button(m.finish()).click();
+    if (action === "Cancel") await button(m.cancel()).click();
+    else if (action === "Escape") await userEvent.keyboard("{Escape}");
+    else {
+      const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
+      if (!overlay) throw new Error("Missing dialog overlay");
+      await userEvent.click(overlay, { position: { x: 2, y: 2 } });
+    }
+    await expect.poll(() => validateModel.mock.calls[0]?.[2].aborted).toBe(true);
+    await button(m.finish()).click();
+    first({ success: true });
+    await tick();
+    await expect.element(button(m.validating_models())).toBeDisabled();
+    expect(createCompletion).not.toHaveBeenCalled();
+    second({ success: true });
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(validateModel.mock.calls.map(([, body]) => body.model_name)).toEqual([
+      "A",
+      "A",
+      "B",
+      "C"
+    ]);
+    expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C"]);
+  }
+);
 
 it("names the model whose validation request failed and cannot override it", async () => {
   validateModel.mockRejectedValueOnce(
@@ -325,4 +350,90 @@ it("restores unsaved prices only for the matching ID after a typo", async () => 
   expect(createCompletion).toHaveBeenCalledWith(
     expect.objectContaining({ name: "private-type", input_cost_per_token: 0.0000075 })
   );
+});
+
+it("closes immediately on Cancel and a slow reload cannot close the next session", async () => {
+  const open = await queueModels();
+  let resolve!: () => void;
+  const reload = new Promise<void>((done) => (resolve = done));
+  vi.mocked(invalidate).mockReturnValue(reload);
+  await button(m.cancel()).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(invalidate).toHaveBeenCalledWith("admin:models:load");
+  expect(createCompletion).not.toHaveBeenCalled();
+  open.set(true);
+  await button("first-example").click();
+  resolve();
+  await tick();
+  await expect.element(button(m.finish())).toBeEnabled();
+  await button(m.finish()).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["shared"]);
+});
+
+it("does not submit a successful draft twice if defaults arrive during a partial write", async () => {
+  let finishLookup!: (value: object) => void;
+  let rejectFirst!: (error: Error) => void;
+  lookup.mockImplementationOnce(() => new Promise((resolve) => (finishLookup = resolve)));
+  createCompletion.mockImplementationOnce(() => new Promise((_, reject) => (rejectFirst = reject)));
+  await openWizard("first");
+  const field = page.getByPlaceholder(m.model_identifier_placeholder_completion());
+  for (const name of ["A", "P"]) {
+    await button("first-example").click();
+    await field.fill(name);
+    await page.getByLabelText(m.display_name(), { exact: true }).fill(name);
+    if (name === "A") await button(m.add_another_model()).click();
+  }
+  await button(m.lookup_defaults()).click();
+  await button(m.finish()).click();
+  await vi.waitFor(() => expect(createCompletion).toHaveBeenCalledOnce());
+  finishLookup({
+    found: true,
+    mode: "completion",
+    max_input_tokens: 31000,
+    max_output_tokens: 7000
+  });
+  await tick();
+  rejectFirst(new Error("failure"));
+  await expect.element(button(m.finish())).toBeEnabled();
+  await button(m.finish()).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "P", "A"]);
+});
+
+it("shows a partial failure by name and refreshes the created models on Escape", async () => {
+  createCompletion
+    .mockResolvedValueOnce({ id: "A" })
+    .mockRejectedValueOnce(
+      new EneoError("refused", "RESPONSE", 400, 9007, { code: "unsupported_bedrock_region" })
+    );
+  await queueModels();
+  await button(m.finish()).click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("B: " + m.model_region_edit());
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C"]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(invalidate).toHaveBeenCalledWith("admin:models:load");
+});
+
+it("asks for a model ID before accepting prices and preserves zero after clearing and retyping it", async () => {
+  await openWizard("first");
+  const price = page.getByLabelText(m.input_cost_per_token());
+  const id = page.getByPlaceholder(m.model_identifier_placeholder_completion());
+  await expect.element(price).toBeDisabled();
+  await id.fill("private");
+  await price.fill("0");
+  await id.fill("");
+  await expect.element(price).toBeDisabled();
+  await id.fill("private");
+  await expect.element(price).toHaveValue(0);
+});
+
+it("localizes a listing error and keeps the bundled catalog available", async () => {
+  listModels.mockReturnValueOnce([
+    { error: "The endpoint was not found", code: "provider_model_list_not_found" }
+  ]);
+  await openWizard("first");
+  await expect.element(page.getByText(m.provider_model_list_not_found())).toBeVisible();
+  await expect.element(button("shared")).toBeVisible();
 });
