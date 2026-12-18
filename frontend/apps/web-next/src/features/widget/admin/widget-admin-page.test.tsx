@@ -786,6 +786,18 @@ describe("WidgetAdminPage", () => {
     await screen.findByText("Alla ändringar sparade", { selector: "section *" });
   });
 
+  it("describes both ways to choose a colour with the same help and contrast result", async () => {
+    const { container } = showPage([widget()]);
+    fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
+    const help = /Används för chattknappen.*Kontrast/;
+    const picker = screen.getByLabelText("Primärfärg: Välj färg");
+    const code = screen.getByRole("textbox", { name: "Primärfärg", description: help });
+    expect(picker.getAttribute("aria-describedby")).toBe(code.getAttribute("aria-describedby"));
+    await act(async () => {
+      await expectNoAxeViolations(container);
+    });
+  });
+
   it("an incomplete colour counts as unsaved until it is corrected", async () => {
     api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
       ok(widget({ ...init.body, revision: 4 }))

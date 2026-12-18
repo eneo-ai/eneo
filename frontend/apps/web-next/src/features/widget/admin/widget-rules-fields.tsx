@@ -13,6 +13,7 @@ import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
 import { MAX_ALLOWED_ORIGINS, parseOrigins } from "@eneo/eneo-js/widgets/origins";
 import type { WidgetPolicy } from "./queries";
 import { useTextDraft } from "./use-text-draft";
+import { WidgetFieldGrid } from "./widget-field-grid";
 
 type Status = { type: "error"; message: string } | undefined;
 
@@ -245,7 +246,7 @@ export function WidgetRulesFields({
         title={t("widget_admin_limits")}
         description={t("widget_admin_limits_description")}
       >
-        <div className="grid gap-6 sm:grid-cols-2">
+        <WidgetFieldGrid>
           <RuleNumber
             label={t("widget_admin_daily_budget")}
             description={
@@ -302,7 +303,7 @@ export function WidgetRulesFields({
             onCommit={(value) => limits({ max_session_turns: value })}
             onRange={range("turns")}
           />
-        </div>
+        </WidgetFieldGrid>
       </SettingsGroup>
 
       <SettingsGroup

@@ -25,6 +25,7 @@ import {
 import { collapseWhitespace } from "../text";
 import { DraftWrapper, useTextDraft } from "../use-text-draft";
 import { useAutosave } from "../use-widget-autosave";
+import { WidgetFieldGrid } from "../widget-field-grid";
 import { WidgetPersonaFields } from "../widget-persona-fields";
 import { WidgetPublicationDialog } from "../widget-publication-dialog";
 import { WidgetTextsFields } from "../widget-texts-fields";
@@ -294,7 +295,7 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
                   ? t("widget_admin_template_not_published_help")
                   : t("widget_admin_template_publish_description")}
               </p>
-              <div className="grid gap-6 sm:grid-cols-2">
+              <WidgetFieldGrid>
                 <DraftWrapper onFocus={name.onFocus} onBlur={name.onBlur}>
                   <TextInput
                     label={t("name")}
@@ -318,23 +319,21 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
                   }
                   width="100%"
                 />
-                <div className="sm:col-span-2">
-                  <DraftWrapper onFocus={description.onFocus} onBlur={description.onBlur}>
-                    <TextArea
-                      label={t("description")}
-                      description={t("widget_admin_template_description_description")}
-                      value={description.text}
-                      maxLength={500}
-                      rows={2}
-                      width="100%"
-                      onChange={(value) => {
-                        description.setText(value);
-                        autosave.patch({ description: value });
-                      }}
-                    />
-                  </DraftWrapper>
-                </div>
-              </div>
+              </WidgetFieldGrid>
+              <DraftWrapper onFocus={description.onFocus} onBlur={description.onBlur}>
+                <TextArea
+                  label={t("description")}
+                  description={t("widget_admin_template_description_description")}
+                  value={description.text}
+                  maxLength={500}
+                  rows={2}
+                  width="100%"
+                  onChange={(value) => {
+                    description.setText(value);
+                    autosave.patch({ description: value });
+                  }}
+                />
+              </DraftWrapper>
               <Switch
                 label={t("widget_admin_template_default")}
                 description={t("widget_admin_template_default_description")}

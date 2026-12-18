@@ -13,6 +13,7 @@ import { toastWidgetError } from "../errors";
 import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
 import { widgetPolicyQueryOptions, type WidgetPolicy } from "../queries";
 import { useAutosave } from "../use-widget-autosave";
+import { WidgetFieldGrid } from "../widget-field-grid";
 import { WIDGET_OVERVIEW_KEY, widgetPolicyApi, type WidgetPolicyUpdate } from "./queries";
 
 const MAX_RETENTION_DAYS = 3650;
@@ -128,7 +129,7 @@ export function WidgetPolicyForm({
       title={t("widget_admin_policy")}
       description={t("widget_admin_policy_description")}
     >
-      <div className="grid gap-6 md:grid-cols-3">
+      <WidgetFieldGrid layout="policy">
         <NumberInput
           label={t("widget_admin_policy_max_budget")}
           description={t("widget_admin_policy_max_budget_description")}
@@ -162,7 +163,7 @@ export function WidgetPolicyForm({
           status={status(retentionErrors.max ?? state.refusals["max_retention_days"])}
           onChange={(next) => commitRetention("max", next)}
         />
-      </div>
+      </WidgetFieldGrid>
       <Switch
         label={t("widget_admin_policy_allow_none")}
         description={t("widget_admin_policy_allow_none_description")}

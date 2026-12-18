@@ -38,6 +38,15 @@ const ACCEPTED = [
       "only remote functions parse the affected form data, and neither web nor ui turns on kit.experimental.remoteFunctions. Fixed only in SvelteKit 3.1.1",
     check: "scripts/remote-functions-off.test.mjs",
   },
+  {
+    name: "@sveltejs/kit",
+    url: "https://github.com/advisories/GHSA-6cf5-gc4q-fm3x",
+    vulnerable_versions: ">=2.60.1 <=3.1.0",
+    expires: "2027-02-01",
+    reason:
+      "only remote functions that use query.batch can mix up arguments, and neither web nor ui turns on kit.experimental.remoteFunctions. Fixed only in SvelteKit 3.1.1",
+    check: "scripts/remote-functions-off.test.mjs",
+  },
 ];
 export function evaluate(report, now = new Date(), failedChecks = []) {
   assert.ok(
