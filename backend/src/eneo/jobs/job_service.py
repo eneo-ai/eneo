@@ -46,6 +46,7 @@ class JobOwner(TypedDict):
     user_id: UUID | None
     service_principal_id: UUID | None
     api_key_id: UUID | None
+    acting_space_id: UUID | None
 
 
 class JobService:
@@ -132,7 +133,11 @@ class JobService:
         if task not in (Task.UPLOAD_FILE, Task.TRANSCRIPTION):
             raise ValueError(f"Task {task.value} does not support durable dispatch")
         owner = self._owner()
-        if not task_params.same_actor(owner["user_id"], owner["service_principal_id"]):
+        if task_params.acting_space_id != owner[
+            "acting_space_id"
+        ] or not task_params.same_actor(
+            owner["user_id"], owner["service_principal_id"]
+        ):
             raise ValueError("Durable knowledge job user does not match service user")
 
         envelope = build_dispatch_envelope(task, task_params)
@@ -221,4 +226,5 @@ class JobService:
             "user_id": actor["user_id"],
             "service_principal_id": actor["service_principal_id"],
             "api_key_id": actor["api_key_id"],
+            "acting_space_id": actor["acting_space_id"],
         }

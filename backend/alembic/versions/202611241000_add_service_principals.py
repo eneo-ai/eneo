@@ -279,8 +279,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Nothing is lost: the principal carries only what its first key carries,
-    # and the upgrade derives it again.
+    # The previous schema cannot enforce a principal's disabled state.
+    # Even suspended keys can be resumed later. Require permanent revocation.
+    if op.get_bind().scalar(
+        sa.text(
+            "SELECT EXISTS (SELECT 1 FROM api_keys_v2 k "
+            "JOIN service_principals p ON p.id = k.service_principal_id "
+            "WHERE p.state = 'disabled' AND k.revoked_at IS NULL)"
+        )
+    ):
+        raise RuntimeError(
+            "Revoke or remove all keys of disabled service principals before downgrade."
+        )
     op.drop_index("idx_api_keys_v2_service_principal_id", table_name="api_keys_v2")
     op.drop_constraint(
         "fk_api_keys_v2_service_principal", "api_keys_v2", type_="foreignkey"

@@ -8,8 +8,8 @@ key's id, which is no user.
 job a service key queued, and ``api_key_id`` is that key: a trace, and what
 lets the worker sign the caller in again. A job has at most one owner.
 
-No row is rewritten and every existing job keeps its person. The two checks
-and the two keys are validated, which reads ``jobs`` while it is locked.
+No row is rewritten and every existing job keeps its person. A scheduled job follows
+its space through ``acting_space_id``. Validation reads jobs under lock.
 
 Revision ID: 202611251100
 Revises: 202611251050
@@ -66,6 +66,17 @@ def upgrade() -> None:
         "jobs",
         sa.Column("api_key_id", postgresql.UUID(as_uuid=True), nullable=True),
     )
+    op.add_column(
+        "jobs",
+        sa.Column("acting_space_id", postgresql.UUID(as_uuid=True), nullable=True),
+    )
+    _add_validated_key("fk_jobs_acting_space", "spaces", "acting_space_id", "CASCADE")
+    op.create_index(
+        "ix_jobs_acting_space",
+        "jobs",
+        ["acting_space_id"],
+        postgresql_where=sa.text("acting_space_id IS NOT NULL"),
+    )
     _add_validated_key(
         "fk_jobs_service_principal",
         "service_principals",
@@ -74,7 +85,8 @@ def upgrade() -> None:
     )
     _add_validated_key("fk_jobs_api_key", "api_keys_v2", "api_key_id", "SET NULL")
     _add_validated_check(
-        _SINGLE_OWNER, "user_id IS NULL OR service_principal_id IS NULL"
+        _SINGLE_OWNER,
+        "num_nonnulls(user_id, service_principal_id, acting_space_id) <= 1",
     )
     _add_validated_check(
         _KEY_REQUIRES_PRINCIPAL,
@@ -107,6 +119,9 @@ def downgrade() -> None:
     op.drop_constraint(_SINGLE_OWNER, "jobs", type_="check")
     op.drop_constraint("fk_jobs_api_key", "jobs", type_="foreignkey")
     op.drop_constraint("fk_jobs_service_principal", "jobs", type_="foreignkey")
+    op.drop_index("ix_jobs_acting_space", table_name="jobs")
+    op.drop_constraint("fk_jobs_acting_space", "jobs", type_="foreignkey")
+    op.drop_column("jobs", "acting_space_id")
     op.drop_column("jobs", "api_key_id")
     op.drop_column("jobs", "service_principal_id")
     op.alter_column(

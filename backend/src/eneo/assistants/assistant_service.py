@@ -2927,8 +2927,8 @@ class AssistantService:
         if for_tenant:
             return await self.get_tenant_assistants(name)
 
-        return await self.repo.get_for_user(
-            self.user.id,
+        return await self.repo.get_for_creator(
+            Principal.from_user(self.user),
             search_query=name,
             space_id=space_id_filter,
             assistant_id=assistant_id_filter,

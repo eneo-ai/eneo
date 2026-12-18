@@ -1,9 +1,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
-from eneo.authentication.auth_dependencies import require_user_for_creation
+from eneo.authentication.auth_dependencies import (
+    get_scope_filter,
+    require_user_for_creation,
+)
 from eneo.authentication.endpoint_access import (
     Authentication,
     Authorization,
@@ -77,11 +80,14 @@ async def create_service(
     reason="ServiceService enforces service permissions and space membership.",
 )
 async def get_services(
+    request: Request,
     container: Annotated[Container, Depends(get_container(with_user=True))],
     name: str | None = None,
 ):
     service_service = container.service_service()
-    services = await service_service.get_services(name)
+    services = await service_service.get_services(
+        name, space_id=get_scope_filter(request).space_id
+    )
 
     return {
         "count": len(services),

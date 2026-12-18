@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@b30004a4d53f
+translationSource: guides/upgrade-notes.mdx@cc07eb0802d3
 ---
 
 import { Callout } from "nextra/components";
@@ -143,7 +143,7 @@ flowchart TB
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
 | Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
-| [Tjänstenycklar äger sina filer och konversationer](#service-key-files) | Integrationer med tjänstenycklar; driftansvariga; alla som skriver direkt till `api_keys_v2`, `files` eller `sessions` | Planera driftstopp; räkna med `200` där uppladdning och borttagning av filer svarade `403` |
+| [Tjänstenycklar äger sina filer och konversationer](#service-key-files) | Integrationer med tjänstenycklar; driftansvariga; alla som skriver direkt till `api_keys_v2`, `files` eller `sessions` | Planera driftstopp; räkna med `200` vid uppladdning och `204` vid borttagning där båda svarade `403` |
 | [Resurser och schemalagt arbete behöver inte längre en person](#creator-optional) | API-klienter som läser vem som skapat en resurs; integrationer med tjänstenycklar; driftansvariga; alla som läser `user_id` direkt i de ändrade tabellerna | Godta att skaparen kan saknas; planera driftstopp; driftsätt backend och båda frontendapparna tillsammans |
 
 ### Gallring, loggar och lagring [#retention-logs-storage]
@@ -391,7 +391,7 @@ Migreringen `202611241000` skapar `service_principals` och ger varje befintlig t
 
 **Gör:** stoppa varje backend och worker före `db-init`, och planera driftstopp i proportion till storleken på `files` och `sessions`. Egen SQL som läser `files.user_id` ska läsa `files.owner_user_id`; SQL som lägger in en tjänstenyckel i `api_keys_v2` ska sätta `service_principal_id`; SQL som letar upp en tjänstenyckels konversationer ska använda `sessions.service_principal_id`.
 
-**Återställning:** `alembic downgrade 202612081200`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först.
+**Återställning:** `alembic downgrade 202612181000`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först. Återkalla eller ta bort alla nycklar som tillhör avstängda tjänsteprincipaler före nedgradering. Äldre versioner kan inte upprätthålla avstängningen.
 
 ### Resurser och schemalagt arbete behöver inte längre en person [#creator-optional]
 
@@ -414,7 +414,7 @@ Det här ändras i beteendet:
 - Att ändra en info-blobs metadata ändrar inte längre vem som skapade den.
 - Ett jobb som en tjänstenyckel eller ett space köar visas inte för någon person.
 
-Migreringen `202611251050` ändrar `assistants`, `services`, `apps`, `input_fields` och `prompts`, och migreringen `202611251300` ändrar `groups`, `websites` och `info_blobs`: `user_id` får vara tom och blir tom när personen tas bort, och `created_by_service_id` läggs till. Migreringen `202611251100` låter `jobs.user_id` vara tom och lägger till `jobs.service_principal_id` och `jobs.api_key_id`. Migreringen `202611251200` gör samma sak för `app_runs` med `app_runs.service_principal_id`. Ingen rad skrivs om och varje befintlig rad behåller sin person, men varje migrering kontrollerar varje rad i sina tabeller medan de är låsta. `info_blobs` är oftast den största.
+Migreringen `202611251050` ändrar `assistants`, `services`, `apps`, `input_fields` och `prompts`, och migreringen `202611251300` ändrar `groups`, `websites` och `info_blobs`: `user_id` får vara tom och blir tom när personen tas bort, och `created_by_service_id` läggs till. Migreringen `202611251100` låter `jobs.user_id` vara tom och lägger till `jobs.service_principal_id`, `jobs.api_key_id` och `jobs.acting_space_id`. När ett space eller dess organisation tas bort försvinner även de jobb som körs enligt spacets schema. Migreringen `202611251200` gör samma sak för `app_runs` med `app_runs.service_principal_id`. Ingen rad skrivs om och varje befintlig rad behåller sin person, men varje migrering kontrollerar varje rad i sina tabeller medan de är låsta. `info_blobs` är oftast den största.
 
 **Gör:** stoppa varje backend och worker före `db-init`, och planera driftstopp i proportion till storleken på `info_blobs` och `jobs`. Driftsätt backend och båda frontendapparna tillsammans: webbapparna i den här versionen visar en resurs utan skapare, de äldre förväntar sig en. Egen SQL som läser `user_id` i de här tabellerna måste godta `NULL`; en rad som en tjänstenyckel har gjort har sin skapare i `created_by_service_id`, eller för `jobs` och `app_runs` sin ägare i `service_principal_id`.
 
