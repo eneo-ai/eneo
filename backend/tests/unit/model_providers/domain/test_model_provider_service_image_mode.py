@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from eneo.model_providers.domain import model_provider_service
+from eneo.model_providers.domain.model_defaults_lookup import LITELLM_MODE_TO_OUR_MODE
 from eneo.model_providers.domain.model_provider_service import (
-    LITELLM_MODE_TO_OUR_MODE,
     ModelProviderService,
     per_image_cost,
 )

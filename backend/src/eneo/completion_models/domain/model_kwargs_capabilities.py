@@ -1,8 +1,10 @@
 """Completion-model parameter controls.
 
-Resolution order is explicit metadata constrained by core model flags, reasoning
-fallback, tenant/LiteLLM sampling controls, then legacy temperature-only
-behavior.
+Choose a stored snapshot first. Without one, use the reasoning, tenant or
+legacy fallback for the model. Apply the administrator's model flags and
+intersect automatic controls with explicit declarations from the installed
+registry. A manual reasoning level selection (including none) wins while
+reasoning is enabled. Resolution never writes the result back to storage.
 """
 
 from __future__ import annotations
@@ -15,7 +17,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError
 
-from eneo.model_providers.domain.model_defaults_lookup import lookup_model_defaults
+from eneo.model_providers.domain.model_defaults_lookup import (
+    LITELLM_MODE_TO_OUR_MODE,
+    lookup_model_defaults,
+)
 from eneo.model_providers.infrastructure.litellm_transport import (
     get_supported_openai_params,
 )
@@ -351,7 +356,7 @@ def _apply_registry_constraints(
         return capabilities
     provider_type = get_canonical_provider_type(provider_type)
     info = lookup_model_defaults(model_name, provider_type)
-    if not info or info.get("mode") not in ("chat", "completion"):
+    if not info or LITELLM_MODE_TO_OUR_MODE.get(info.get("mode", "")) != "completion":
         return capabilities
 
     # A previous SDK may have advertised controls the installed transport

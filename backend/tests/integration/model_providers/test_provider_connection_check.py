@@ -246,3 +246,50 @@ async def test_the_database_refuses_a_status_without_its_time(
                 .where(ModelProviders.id == UUID(created["id"]))
                 .values(connection_status="failed")
             )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_type", "model_name"),
+    [
+        ("bedrock", "invoke/EU-NORTH-1/amazon.titan-embed-text-v2:0"),
+        ("bedrock_mantle", "eusc-de-east-1/deepseek.v3.2"),
+    ],
+)
+async def test_validation_reports_an_unroutable_region_as_a_hard_http_error(
+    client, admin_token, provider_type, model_name
+):
+    provider = await _create_provider(client, admin_token, provider_type=provider_type)
+    response = await client.post(
+        f"{PROVIDERS}{provider['id']}/validate-model/",
+        headers=_auth(admin_token),
+        # This kind needs no paid probe, but the region is still mandatory.
+        json={"model_name": model_name, "model_type": "image"},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "unsupported_bedrock_region"
+    assert KEY not in response.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_catalog_and_manual_defaults_share_the_responses_contract(
+    client, admin_token
+):
+    auth = _auth(admin_token)
+    catalog = await client.get(f"{PROVIDERS}capabilities/", headers=auth)
+    assert catalog.status_code == 200
+    models = catalog.json()["providers"]["azure"]["models"]["completion"]
+    suggestion = next(model for model in models if model["name"] == "gpt-5-pro")
+    lookup = await client.get(
+        f"{PROVIDERS}model-defaults/",
+        headers=auth,
+        params={"model_name": suggestion["name"], "provider_type": "azure"},
+    )
+    assert lookup.status_code == 200
+    defaults = lookup.json()
+    assert defaults.pop("found") and defaults.pop("mode") == "completion"
+    assert defaults["reasoning_effort_options"] == ["high"]
+    assert {**defaults, "name": "gpt-5-pro"} == suggestion

@@ -337,6 +337,15 @@ def _status_code(exc: BaseException) -> int | None:
     return status if isinstance(status, int) else None
 
 
+def provider_status_code(exc: BaseException) -> int | None:
+    """Prefer the underlying HTTP response over a wrapper's synthetic status."""
+    for cause in reversed(_exception_chain(exc)):
+        status = _status_code(cause)
+        if status is not None:
+            return status
+    return None
+
+
 def classify_provider_failure(exc: BaseException) -> ProviderFailure:
     """Classify a failed provider call from its whole exception chain.
 

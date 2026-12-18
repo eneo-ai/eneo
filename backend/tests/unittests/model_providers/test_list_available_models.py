@@ -160,7 +160,9 @@ async def test_unknown_provider_without_endpoint_returns_empty() -> None:
 async def test_http_error_returns_error_entry_for_frontend() -> None:
     async def fake_get(self, url, headers=None, **kwargs):  # noqa: ARG001
         return httpx.Response(
-            401, json={"error": "Unauthorized"}, request=httpx.Request("GET", url)
+            401,
+            json={"error": "Unauthorized"},
+            request=httpx.Request("GET", url + "?key=private-value"),
         )
 
     service, _ = _build_service_with_provider("anthropic")
@@ -168,6 +170,7 @@ async def test_http_error_returns_error_entry_for_frontend() -> None:
         result = await service.list_available_models(uuid4())
 
     assert len(result) == 1 and "error" in result[0]
+    assert "private-value" not in str(result)
 
 
 @pytest.mark.asyncio
@@ -365,3 +368,20 @@ async def test_delete_rejects_provider_with_attached_models_as_bad_request() -> 
         await service.delete(uuid4())
 
     repository.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_malformed_provider_metadata_does_not_hide_other_models():
+    payload = {
+        "data": [
+            None,
+            {},
+            {"id": 123},
+            {"id": " "},
+            {"id": "private-asr", "display_name": 5, "model_type": "audio"},
+        ]
+    }
+    service, _ = _build_service_with_provider("openai")
+    with _mock_httpx_get(payload):
+        result = await service.list_available_models(uuid4())
+    assert result == [{"name": "private-asr", "mode": "transcription"}]

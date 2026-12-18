@@ -96,8 +96,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 # Reuse the locked wheel's cache files even when tiktoken runs first. Leave
 # out __init__.py so /tiktoken cannot shadow the installed Python package.
 RUN --network=none mkdir -p "$TIKTOKEN_CACHE_DIR" && \
-    ln -s /app/.venv/lib/python*/site-packages/litellm/litellm_core_utils/tokenizers/[0-9a-f]* "$TIKTOKEN_CACHE_DIR/" && \
-    python -IB -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base')"
+    ln -s /app/.venv/lib/python*/site-packages/litellm/litellm_core_utils/tokenizers/[0-9a-f]* "$TIKTOKEN_CACHE_DIR/"
 
 # OTel service version — pass --build-arg OTEL_SERVICE_VERSION=<version> at
 # build time so it surfaces as resource.service.version in every log line and
@@ -110,6 +109,10 @@ WORKDIR /app
 
 # Run as unprivileged user
 USER 1000
+
+# Check both first-use paths in fresh processes, with runtime permissions.
+RUN --network=none python -IB -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base')" && \
+    python -IB -c "import litellm; assert litellm.token_counter(model='gpt-4o', text='test') == 1"
 
 CMD ["sh", "-c", "./run.sh"]
 ARG APP_VERSION

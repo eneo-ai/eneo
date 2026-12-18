@@ -238,6 +238,16 @@ def test_filters_tts_modes_and_surfaces_image_generation() -> None:
         )
 
 
+def test_audio_hint_cannot_reclassify_known_speech_synthesis() -> None:
+    hint = model_provider_service._extract_mode_hint({"model_type": "audio"})
+    enrich = model_provider_service._enrich_with_litellm_metadata
+    assert enrich("tts-1", "openai", hint) is None
+    assert enrich("private-asr", "openai", hint) == {
+        "name": "private-asr",
+        "mode": "transcription",
+    }
+
+
 def test_unknown_name_defaults_to_completion() -> None:
     """Live-listed names that aren't in the cost map default to completion —
     if the provider served it on /v1/models we trust it's a real text model."""

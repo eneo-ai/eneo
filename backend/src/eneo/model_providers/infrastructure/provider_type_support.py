@@ -63,7 +63,11 @@ def has_unsupported_bedrock_region(provider: str, model_name: str) -> bool:
     requested, separator, _ = strip_bedrock_routing_prefix(
         model_name.removeprefix("bedrock_mantle/")
     ).partition("/")
-    if not separator or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d+", requested):
+    # Detect intent independently of the SDK's case-sensitive allow-list.
+    # Sovereign regions can start with more than two letters (eusc-de-east-1).
+    if not separator or not re.fullmatch(
+        r"[a-z]{2,}(?:-[a-z]+)+-\d+", requested.strip(), re.ASCII | re.IGNORECASE
+    ):
         return False
 
     parsed, _ = (

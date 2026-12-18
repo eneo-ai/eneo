@@ -37,6 +37,7 @@ def test_normalizes_shape_with_iso_created_and_display_name() -> None:
         "created_at": "2025-11-01T00:00:00Z",
     }
     out = _normalize_live_model(raw)
+    assert out is not None
     assert out["id"] == "model-2"
     assert out["display_name"] == "Model Two"
     assert out["created_at"] > 0
@@ -54,6 +55,7 @@ def test_normalizes_shape_with_extra_fields() -> None:
         "release_date": "2025-09-15",
     }
     out = _normalize_live_model(raw)
+    assert out is not None
     assert out["id"] == "model-3"
     assert out["display_name"] == "Model Three"  # falls back from `name`
     assert out["created_at"] == 1730000000.0  # `created` wins over release_date
@@ -61,7 +63,8 @@ def test_normalizes_shape_with_extra_fields() -> None:
 
 def test_falls_back_to_release_date_when_no_created() -> None:
     raw = {"id": "x", "release_date": "2025-09-15"}
-    assert _normalize_live_model(raw)["created_at"] > 0
+    out = _normalize_live_model(raw)
+    assert out and out["created_at"] > 0
 
 
 def test_unknown_shape_still_works_with_just_id() -> None:

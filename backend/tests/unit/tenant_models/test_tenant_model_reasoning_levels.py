@@ -279,3 +279,22 @@ async def test_an_explicit_snapshot_cannot_bypass_region_checks_on_create_or_ren
             )
     assert model.name == "eu-west-1/model"
     session.flush.assert_not_awaited()
+
+
+def test_responses_reconciles_old_automatic_levels_but_preserves_manual_choices():
+    stored = _discovered()
+    assert stored.reasoning_effort.options == ["low", "medium", "high"]
+
+    def resolve(snapshot: SupportedModelKwargs) -> SupportedModelKwargs:
+        return resolve_supported_model_kwargs(
+            model_name="gpt-5-pro",
+            provider_type="azure",
+            model_kwargs_capabilities=snapshot.model_dump(),
+            reasoning=True,
+        )
+
+    assert resolve(stored).reasoning_effort.options == ["high"]
+    assert stored.reasoning_effort.options == ["low", "medium", "high"]
+    for manual in (["medium"], []):
+        override = with_manual_reasoning_effort_options(stored, manual)
+        assert manual_reasoning_effort_options(resolve(override)) == manual

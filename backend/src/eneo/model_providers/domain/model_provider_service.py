@@ -1,11 +1,12 @@
+import logging
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from typing_extensions import Required, TypedDict
+from typing_extensions import NotRequired, Required, TypedDict
 
 from eneo.completion_models.domain.model_kwargs_capabilities import (
     reasoning_effort_options_from_model_info,
@@ -26,6 +27,7 @@ from eneo.model_providers.domain.connection_check import (
     ConnectionCheckError,
 )
 from eneo.model_providers.domain.model_defaults_lookup import (
+    LITELLM_MODE_TO_OUR_MODE,
     ModelCostInfo,
     is_model_candidate,
     lookup_model_defaults,
@@ -88,6 +90,8 @@ from eneo.tenants.provider_field_config import (
 
 if TYPE_CHECKING:
     from eneo.users.user import UserInDB
+
+logger = logging.getLogger(__name__)
 
 _PROVIDER_TYPE_MESSAGES: dict[ProviderTypeProblem, str] = {
     ProviderTypeProblem.UNKNOWN_ROUTE: (
@@ -173,7 +177,7 @@ def _has_stored_api_key(credentials: dict[str, Any]) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _coerce_to_epoch(value: Any) -> float:
+def _coerce_to_epoch(value: object) -> float:
     """Best-effort parse of a created/release timestamp into epoch seconds.
     Accepts an int/float (already epoch), an ISO 8601 string, or returns 0.0
     for anything else so models without a timestamp sort last."""
@@ -187,7 +191,7 @@ def _coerce_to_epoch(value: Any) -> float:
         return 0.0
 
 
-def _extract_mode_hint(m: dict[str, Any]) -> str | None:
+def _extract_mode_hint(m: Mapping[str, object]) -> str | None:
     """Read mode classification from provider-supplied response metadata.
 
     Some providers expose richer fields than just ``id`` — read them
@@ -204,11 +208,11 @@ def _extract_mode_hint(m: dict[str, Any]) -> str | None:
     ``"image"``, ``"rerank"``, or ``None`` when the response carries neither
     field and the caller should fall back to name-based inference.
     """
-    raw_capabilities: Any = m.get("capabilities")
-    embeddings_flag: bool = (
-        isinstance(raw_capabilities, dict)
-        and raw_capabilities.get("embeddings") is True  # type: ignore[reportUnknownMemberType]
-    )
+    match m.get("capabilities"):
+        case {"embeddings": True}:
+            embeddings_flag = True
+        case _:
+            embeddings_flag = False
 
     model_type = m.get("model_type")
     if model_type == "embedding":
@@ -229,7 +233,14 @@ def _extract_mode_hint(m: dict[str, Any]) -> str | None:
     return None
 
 
-def _normalize_live_model(m: dict[str, Any]) -> dict[str, Any]:
+class DiscoveredModel(TypedDict):
+    id: str
+    display_name: str
+    created_at: float
+    mode_hint: str | None
+
+
+def _normalize_live_model(item: object) -> DiscoveredModel | None:
     """Normalize a single ``/v1/models`` entry across providers.
 
     Pull each field with a fallback chain so any provider that follows the
@@ -239,26 +250,23 @@ def _normalize_live_model(m: dict[str, Any]) -> dict[str, Any]:
     the timestamp; richer providers also include ``capabilities`` and
     ``model_type`` which we read via ``_extract_mode_hint``.
     """
+    if not isinstance(item, dict):
+        return None
+    # JSON object keys are strings. Check the values before exposing them.
+    m = cast(Mapping[str, object], item)
+    name = m.get("id")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    display = m.get("display_name") or m.get("name")
     return {
-        "id": m["id"],
-        "display_name": m.get("display_name") or m.get("name", ""),
+        "id": name,
+        "display_name": display if isinstance(display, str) else "",
         "created_at": _coerce_to_epoch(
             m.get("created_at") or m.get("created") or m.get("release_date")
         ),
         "mode_hint": _extract_mode_hint(m),
     }
 
-
-# LiteLLM mode → our model_type. Anything else (tts, moderation, ...) is
-# filtered out. Shared with the capabilities endpoint so the two cannot drift.
-LITELLM_MODE_TO_OUR_MODE: dict[str, str] = {
-    "chat": "completion",
-    "completion": "completion",
-    "embedding": "embedding",
-    "audio_transcription": "transcription",
-    "image_generation": "image",
-    "rerank": "rerank",
-}
 
 # Name fragments that mark an image generation model when the name is not in
 # litellm.model_cost (self-hosted or brand-new models). Heuristic only: the
@@ -303,6 +311,15 @@ class ModelCapabilityFields(TypedDict, total=False):
 
 class ModelCapability(ModelCapabilityFields):
     name: str
+
+
+class ModelListError(TypedDict):
+    error: str
+
+
+class LiveModel(ModelCapability):
+    mode: str
+    display_name: NotRequired[str]
 
 
 class ModelDefaultsResponse(ModelCapabilityFields, total=False):
@@ -412,7 +429,7 @@ def model_capability_fields(mode: str, info: ModelCostInfo) -> ModelCapabilityFi
 
 def _enrich_with_litellm_metadata(
     name: str, provider_type: str, mode_hint: str | None = None
-) -> dict[str, Any] | None:
+) -> LiveModel | None:
     """Look up `name` in litellm.model_cost and return an enriched capability
     dict, or None if the model should be hidden.
 
@@ -441,13 +458,14 @@ def _enrich_with_litellm_metadata(
 
     litellm_mode = info.get("mode", "")
     mode = LITELLM_MODE_TO_OUR_MODE.get(litellm_mode)
+    # A coarse hint such as "audio" cannot turn known speech synthesis
+    # or another unsupported operation into a supported model.
+    if mode is None:
+        return None
     if mode_hint and mode_hint != mode:
         # A deployment may repurpose an ID. Its live type wins, but prices
         # and limits for another kind of request do not apply.
         return {"name": name, "mode": mode_hint}
-    if mode is None:
-        return None
-
     return {"mode": mode, **model_capability(name, mode, info)}
 
 
@@ -913,26 +931,36 @@ class ModelProviderService:
                     drop_params=True,
                     **kwargs,
                 )
-        except (APIKeyNotConfiguredException, litellm_transport.AuthenticationError):
-            return {
-                "success": False,
-                "error": "Invalid API key or provider configuration",
-            }
-        except ProviderRejectedRequestException as exc:
-            # Header policy errors have already been sanitized by the runtime.
-            return {
-                "success": False,
-                "error": str(exc),
-                "code": exc.code or "provider_rejected_request",
-            }
         except Exception as exc:
-            failure = litellm_transport.classify_provider_failure(exc)
-            return {"success": False, "error": failure.message, "code": failure.code}
+            if isinstance(
+                exc,
+                (APIKeyNotConfiguredException, litellm_transport.AuthenticationError),
+            ):
+                code = "provider_authentication_failed"
+                message = "Invalid API key or provider configuration"
+            elif isinstance(exc, ProviderRejectedRequestException):
+                # Header policy errors have already been sanitized by the runtime.
+                code = exc.code or "provider_rejected_request"
+                message = str(exc)
+            else:
+                failure = litellm_transport.classify_provider_failure(exc)
+                code, message = failure.code, failure.message
+            # Provider text, request paths and tracebacks can contain credentials.
+            logger.warning(
+                "model_provider.validation_failed",
+                extra={
+                    "provider_id": str(provider_id),
+                    "error_code": code,
+                    "provider_status": litellm_transport.provider_status_code(exc),
+                    "error_type": type(exc).__name__,
+                },
+            )
+            return {"success": False, "error": message, "code": code}
         return {"success": True, "message": "Model validated successfully"}
 
     async def _fetch_live_models(
         self, provider_type: str, api_key: str, endpoint: str
-    ) -> list[dict[str, Any]]:
+    ) -> list[DiscoveredModel]:
         """Fetch the live model list from a provider.
 
         Most providers expose ``GET /v1/models`` returning
@@ -956,16 +984,20 @@ class ModelProviderService:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(request.url, headers=request.headers)
             resp.raise_for_status()
-            return [_normalize_live_model(m) for m in resp.json().get("data", [])]
+            return [
+                model
+                for item in resp.json().get("data", [])
+                if (model := _normalize_live_model(item)) is not None
+            ]
 
     async def list_available_models(
         self, provider_id: UUID, mode: str | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> list[LiveModel] | list[ModelListError]:
         """List models available on a provider using its credentials, enriched
         with capability metadata from litellm.model_cost.
 
-        Each entry has at least ``name`` and ``mode`` (one of "completion",
-        "embedding", "transcription"). Completion entries include
+        Successful rows carry ``name`` and ``mode``. A failed lookup returns
+        a single error row for catalog fallback. Completion entries include
         ``max_input_tokens``, ``max_output_tokens``, and ``supports_*``
         flags; embedding entries include ``max_input_tokens`` and
         ``output_vector_size``.
@@ -982,16 +1014,16 @@ class ModelProviderService:
 
         try:
             items = await self._fetch_live_models(provider_type, api_key, endpoint)
-        except Exception as e:
-            return [{"error": f"Failed to list models: {str(e)}"}]
+        except Exception as exc:
+            # Keep the error entry older clients use for catalog fallback.
+            # An HTTP exception can include a private endpoint or credentials.
+            return [{"error": litellm_transport.classify_provider_failure(exc).message}]
 
         # Sort newest-first by provider-supplied created_at, with id as a
         # stable tiebreaker so models without a timestamp keep alphabetical order.
-        sorted_items = sorted(
-            items, key=lambda x: (-float(x.get("created_at", 0) or 0), x["id"])
-        )
+        sorted_items = sorted(items, key=lambda x: (-x["created_at"], x["id"]))
 
-        enriched: list[dict[str, Any]] = []
+        enriched: list[LiveModel] = []
         seen: set[str] = set()
         for item in sorted_items:
             name = item["id"]

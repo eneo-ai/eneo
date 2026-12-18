@@ -51,6 +51,7 @@ from eneo.main.exceptions import (
     OpenAIException,
     ProviderRejectedRequestException,
 )
+from eneo.model_providers.domain import model_provider_service
 from eneo.model_providers.domain.model_provider_service import ModelProviderService
 from eneo.model_providers.domain.outbound_headers import OutboundHeader
 from eneo.model_providers.infrastructure import outbound_headers_runtime
@@ -929,6 +930,7 @@ def eneo_logs() -> Iterator[_Capture]:
         litellm_embeddings.logger,
         litellm_transcription.logger,
         outbound_headers_runtime.logger,
+        model_provider_service.logger,
         image_generation.logger,
         datastore.logger,
     ]
@@ -1178,11 +1180,12 @@ def _validation_service(
 
 @pytest.mark.parametrize("kind", ["embedding", "rerank", "completion"])
 async def test_validation_uses_runtime_headers_without_exposing_provider_errors(
-    loopback: LoopbackProvider, kind: str
+    loopback: LoopbackProvider, kind: str, eneo_logs: _Capture
 ):
     loopback.fail_with = 403
+    provider_id = uuid4()
     result = await _validation_service(loopback).validate_model(
-        uuid4(), "spike-model", kind, user=_user()
+        provider_id, "spike-model", kind, user=_user()
     )
     [request] = loopback.captured
     _assert_headers_on_wire(request)
@@ -1192,6 +1195,18 @@ async def test_validation_uses_runtime_headers_without_exposing_provider_errors(
     assert result["code"] == "provider_permission_denied"
     assert CREDENTIAL not in str(result)
     assert "upstream failure" not in str(result)
+    [diagnostic] = [
+        r
+        for r in eneo_logs.records
+        if r.getMessage() == "model_provider.validation_failed"
+    ]
+    assert diagnostic.provider_id == str(provider_id)
+    assert diagnostic.error_code == result["code"]
+    assert diagnostic.provider_status == 403
+    assert diagnostic.error_type
+    assert diagnostic.exc_info is None
+    for secret in (CREDENTIAL, "upstream failure", "spike-model", "X-Credential"):
+        assert secret not in str(vars(diagnostic))
 
 
 async def test_validation_obeys_destination_policy(
@@ -1218,6 +1233,8 @@ async def test_validation_obeys_destination_policy(
         ("bedrock", "ap-southeast-99/qwen.qwen3-coder-next"),
         ("bedrock", "mantle/ap-southeast-99/qwen.qwen3-coder-next"),
         ("bedrock_mantle", "ap-southeast-99/deepseek.v3.1"),
+        ("bedrock_mantle", "eusc-de-east-1/deepseek.v3.1"),
+        ("bedrock", "invoke/EU-NORTH-1/amazon.titan-embed-text-v2:0"),
     ],
 )
 async def test_validation_rejects_bad_region_even_for_skipped_probes(

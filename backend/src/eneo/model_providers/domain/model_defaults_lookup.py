@@ -35,6 +35,18 @@ from eneo.tenants.provider_field_config import (
     get_canonical_provider_type,
 )
 
+# LiteLLM mode → our model_type. Anything else (tts, moderation, ...) is
+# filtered out. Shared with the capabilities endpoint so the two cannot drift.
+LITELLM_MODE_TO_OUR_MODE: dict[str, str] = {
+    "responses": "completion",
+    "chat": "completion",
+    "completion": "completion",
+    "embedding": "embedding",
+    "audio_transcription": "transcription",
+    "image_generation": "image",
+    "rerank": "rerank",
+}
+
 
 class ModelCostInfo(TypedDict, total=False):
     litellm_provider: str

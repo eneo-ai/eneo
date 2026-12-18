@@ -40,7 +40,7 @@ async def _catalog(
     else:
         with patch("litellm.model_cost", model_cost):
             response = await get_provider_capabilities(_user=MagicMock())
-    return cast(dict[str, ProviderCapabilities], response["providers"])
+    return response["providers"]
 
 
 def _names(
@@ -227,6 +227,14 @@ async def test_bedrock_suggestions_only_include_regions_the_sdk_can_route() -> N
     # default region. Use a fictitious region so future SDK additions still work.
     providers = await _catalog(
         {
+            "bedrock/EU-NORTH-1/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "bedrock/mantle/eusc-de-east-1/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
             "bedrock/ap-southeast-99/deepseek.v3.2": {
                 "litellm_provider": "bedrock",
                 "mode": "chat",
@@ -591,3 +599,31 @@ async def test_installed_session_prices_are_never_completion_suggestions() -> No
         assert name not in _names(providers, provider, "completion")
         assert _enrich_with_litellm_metadata(name, provider) is None
         assert await get_model_defaults(name, MagicMock(), provider) == {"found": False}
+
+
+async def test_responses_defaults_agree_across_lookup_discovery_and_suggestions():
+    provider, name = "azure", "gpt-5-pro"
+    defaults = await get_model_defaults(name, MagicMock(), provider)
+    assert defaults["found"] and defaults["mode"] == "completion"
+    assert defaults["reasoning_effort_options"] == ["high"]
+    assert defaults["max_input_tokens"] and defaults["max_output_tokens"]
+    live = _enrich_with_litellm_metadata(name, provider)
+    assert live and live == {
+        "name": name,
+        **{k: v for k, v in defaults.items() if k != "found"},
+    }
+    catalog = await _catalog()
+    suggestion = next(
+        m for m in catalog[provider]["models"]["completion"] if m["name"] == name
+    )
+    assert {"mode": "completion", **suggestion} == live
+
+
+@pytest.mark.parametrize("limit", ["max_input_tokens", "max_output_tokens"])
+async def test_incomplete_responses_rows_are_manual_only(limit):
+    row = {"litellm_provider": "azure", "mode": "responses", limit: 32768}
+    with patch("litellm.model_cost", {"azure/example": row}):
+        catalog = await _catalog()
+        assert _names(catalog, "azure", "completion") == []
+        defaults = await get_model_defaults("example", MagicMock(), "azure")
+        assert defaults["found"] and defaults[limit] == 32768

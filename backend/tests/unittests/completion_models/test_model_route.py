@@ -95,10 +95,21 @@ def test_model_route_rejects_an_oversized_route():
         "nova-2/",
     ],
 )
+@pytest.mark.parametrize(
+    "region",
+    [
+        "ap-southeast-99",
+        "eusc-de-east-1",
+        "EU-NORTH-1",
+        "Eu-North-1",
+        "eu-north-1 ",
+        " eu-north-1",
+    ],
+)
 def test_unroutable_bedrock_region_never_falls_back_to_default(
-    provider: str, prefix: str
+    provider: str, prefix: str, region: str
 ):
-    name = f"{prefix}ap-southeast-99/qwen.qwen3-coder-next"
+    name = f"{prefix}{region}/qwen.qwen3-coder-next"
     with pytest.raises(BadRequestException, match="Bedrock region"):
         resolve_model_route(provider_type=provider, model_name=name)
     with pytest.raises(BadRequestException, match="Bedrock region"):
@@ -111,7 +122,14 @@ def test_unroutable_bedrock_region_never_falls_back_to_default(
 
 
 @pytest.mark.parametrize(
-    "name", ["eu-west-1/deepseek.v3.2", "mantle/example", "us.example"]
+    "name",
+    [
+        "eu-west-1/deepseek.v3.2",
+        "mantle/example",
+        "us.example",
+        "us.anthropic.claude-v2",
+        "arn:aws:bedrock:eu-west-1:123:inference-profile/model",
+    ],
 )
 def test_bedrock_supported_routes_are_preserved(name: str):
     assert (

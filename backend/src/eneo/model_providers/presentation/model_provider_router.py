@@ -26,17 +26,19 @@ from eneo.model_providers.domain.connection_check import (
     ConnectionCheckStatus,
 )
 from eneo.model_providers.domain.model_defaults_lookup import (
+    LITELLM_MODE_TO_OUR_MODE,
     ModelCostInfo,
     is_model_candidate,
     lookup_model_defaults,
 )
 from eneo.model_providers.domain.model_provider import ModelProvider
 from eneo.model_providers.domain.model_provider_service import (
-    LITELLM_MODE_TO_OUR_MODE,
     UNCHANGED,
     ConnectionCheckNotSupportedException,
+    LiveModel,
     ModelCapability,
     ModelDefaultsResponse,
+    ModelListError,
     ModelProviderService,
     ModelValidationResult,
     is_hidden_model_name,
@@ -85,6 +87,7 @@ from eneo.tenants.provider_field_config import (
     PROVIDER_ALIASES,
     PROVIDER_FIELD_DEFINITIONS,
     FieldDefinition,
+    FieldLocation,
     get_canonical_provider_type,
     get_field_definitions,
 )
@@ -98,7 +101,7 @@ CurrentUser = Annotated[UserInDB, Depends(get_current_active_user)]
 SessionDep = Annotated[AsyncSession, Depends(get_session_with_transaction)]
 SerializedField = TypedDict(
     "SerializedField",
-    {"name": str, "required": bool, "secret": bool, "in": str},
+    {"name": str, "required": bool, "secret": bool, "in": FieldLocation},
 )
 
 
@@ -106,6 +109,11 @@ class ProviderCapabilities(TypedDict):
     modes: list[str]
     models: dict[str, list[ModelCapability]]
     fields: list[SerializedField]
+
+
+class ProviderCatalog(TypedDict):
+    providers: dict[str, ProviderCapabilities]
+    default_fields: list[SerializedField]
 
 
 def serialize_fields(fields: list[FieldDefinition]) -> list[SerializedField]:
@@ -245,7 +253,7 @@ async def list_providers(
 
 @router.get(
     "/capabilities/",
-    response_model=dict[str, object],
+    response_model=ProviderCatalog,
     description=(
         "Get supported model types and top models per provider type from LiteLLM."
     ),
@@ -258,7 +266,7 @@ async def list_providers(
 )
 async def get_provider_capabilities(
     _user: CurrentUser,
-) -> dict[str, object]:
+) -> ProviderCatalog:
     """Get supported model types and top models per provider type from LiteLLM.
 
     Returns a structured response with:
@@ -342,8 +350,15 @@ async def get_provider_capabilities(
         # A provider may only have rolling aliases left (e.g. Codestral).
         # Keep its mode available for manual entry, without recommending aliases.
         models = raw[provider][mode]
-        if not name.endswith("-latest") and (is_qualified or name not in models):
-            models[name] = model_capability(name, mode, info)
+        if name.endswith("-latest") or (not is_qualified and name in models):
+            continue
+        # Responses also has pricing-only rows and presets without usable
+        # limits. Keep manual lookup available, but don't suggest these.
+        if litellm_mode == "responses" and not (
+            info.get("max_input_tokens") and info.get("max_output_tokens")
+        ):
+            continue
+        models[name] = model_capability(name, mode, info)
 
     # Build response sorted by release date (newest first)
     providers: dict[str, ProviderCapabilities] = {}
@@ -671,7 +686,7 @@ async def preview_outbound_headers(
 
 @router.get(
     "/{provider_id}/models/",
-    response_model=list[dict[str, Any]],
+    response_model=list[LiveModel] | list[ModelListError],
     description=(
         "List available models from the provider's API using its credentials."
     ),
@@ -690,7 +705,7 @@ async def list_provider_models(
         Literal["completion", "embedding", "transcription", "image", "rerank"] | None,
         Query(description="Filter response to a single mode."),
     ] = None,
-) -> list[dict[str, Any]]:
+) -> list[LiveModel] | list[ModelListError]:
     """List available models from the provider's API using its credentials.
 
     Each entry has at least ``name`` and ``mode``. Completion entries also
