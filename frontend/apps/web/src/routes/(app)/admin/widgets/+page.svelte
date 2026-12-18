@@ -665,13 +665,7 @@
 <WidgetPublicationDialog
   open={confirmAccessApproval}
   title={m.widget_admin_policy_require_access_approval_confirm_title()}
-  description={`${m.widget_admin_policy_require_access_approval_confirm_description()} ${
-    activeAtReview === null
-      ? m.widget_admin_policy_require_access_approval_confirm_unavailable()
-      : m.widget_admin_policy_require_access_approval_confirm_active({
-          count: number.format(activeAtReview)
-        })
-  }`}
+  description={m.widget_admin_policy_require_access_approval_confirm_description()}
   confirmLabel={m.widget_admin_policy_require_access_approval_confirm_action()}
   loading={false}
   focusAfterClose={() => accessApprovalSwitch}
@@ -681,7 +675,22 @@
     patch({ require_access_approval: true });
   }}
   destructive
-/>
+>
+  <ul class="list-disc space-y-2 pl-5 text-sm">
+    <li>{m.widget_admin_policy_require_access_approval_confirm_retained()}</li>
+    <li>{m.widget_admin_policy_require_access_approval_confirm_how()}</li>
+  </ul>
+  {#if activeAtReview === null}
+    <p class="text-secondary text-sm">
+      {m.widget_admin_policy_require_access_approval_confirm_unavailable()}
+    </p>
+  {:else}
+    <dl class="border-default flex items-baseline justify-between gap-3 border-t pt-3 text-sm">
+      <dt>{m.widget_admin_policy_require_access_approval_confirm_active()}</dt>
+      <dd class="font-semibold tabular-nums">{number.format(activeAtReview)}</dd>
+    </dl>
+  {/if}
+</WidgetPublicationDialog>
 
 <AlertDialog.Root bind:open={deleteOpen}>
   <AlertDialog.Content>

@@ -230,20 +230,29 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
           if (!open) setReview({ status: "closed" });
         }}
         title={t("widget_admin_policy_require_access_approval_confirm_title")}
-        description={[
-          t("widget_admin_policy_require_access_approval_confirm_description"),
-          review.status === "ready" && review.active !== null
-            ? t("widget_admin_policy_require_access_approval_confirm_active", {
-                count: number.format(review.active)
-              })
-            : t("widget_admin_policy_require_access_approval_confirm_unavailable")
-        ].join(" ")}
+        description={t("widget_admin_policy_require_access_approval_confirm_description")}
         confirmLabel={t("widget_admin_policy_require_access_approval_confirm_action")}
         onConfirm={() => {
           setReview({ status: "closed" });
           autosave.patch({ require_access_approval: true });
         }}
-      />
+      >
+        <ul className="list-disc space-y-2 pl-5 text-sm">
+          <li>{t("widget_admin_policy_require_access_approval_confirm_retained")}</li>
+          <li>{t("widget_admin_policy_require_access_approval_confirm_how")}</li>
+        </ul>
+        {review.status === "ready" &&
+          (review.active === null ? (
+            <p className="text-ax-text-secondary text-sm">
+              {t("widget_admin_policy_require_access_approval_confirm_unavailable")}
+            </p>
+          ) : (
+            <dl className="border-ax-border flex items-baseline justify-between gap-3 border-t pt-3 text-sm">
+              <dt>{t("widget_admin_policy_require_access_approval_confirm_active")}</dt>
+              <dd className="font-semibold tabular-nums">{number.format(review.active)}</dd>
+            </dl>
+          ))}
+      </ConfirmDialogControlled>
     </SettingsGroup>
   );
 }

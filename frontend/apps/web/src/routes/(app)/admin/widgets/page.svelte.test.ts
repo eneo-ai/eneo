@@ -142,8 +142,15 @@ describe("widget policy page", () => {
     await expect
       .element(dialog)
       .toHaveAccessibleDescription(
-        "widget_admin_policy_require_access_approval_confirm_description widget_admin_policy_require_access_approval_confirm_active(3)"
+        "widget_admin_policy_require_access_approval_confirm_description"
       );
+    await expect
+      .element(dialog.getByRole("list"))
+      .toHaveTextContent("widget_admin_policy_require_access_approval_confirm_retained");
+    await expect
+      .element(dialog.getByRole("list"))
+      .toHaveTextContent("widget_admin_policy_require_access_approval_confirm_how");
+    await expect.element(dialog.getByRole("definition")).toHaveTextContent("3");
     await expect.element(toggle).not.toBeChecked();
 
     await dialog.getByRole("button", { name: "cancel" }).click();
@@ -165,10 +172,7 @@ describe("widget policy page", () => {
     await expect.element(toggle).toBeChecked();
   });
 
-  test.each([
-    [0, "widget_admin_policy_require_access_approval_confirm_active(0)"],
-    [null, "widget_admin_policy_require_access_approval_confirm_unavailable"]
-  ] as const)("still asks when the refreshed count is %s", async (active, notice) => {
+  test.each([0, null])("still asks when the refreshed count is %s", async (active) => {
     const update = vi.fn();
     renderPage(update, {
       totals: live,
@@ -183,11 +187,14 @@ describe("widget policy page", () => {
     (toggle.element() as HTMLElement).focus();
     await userEvent.keyboard(" ");
     const dialog = page.getByRole("alertdialog");
-    await expect
-      .element(dialog)
-      .toHaveAccessibleDescription(
-        "widget_admin_policy_require_access_approval_confirm_description " + notice
-      );
+    if (active === null) {
+      await expect
+        .element(dialog)
+        .toHaveTextContent("widget_admin_policy_require_access_approval_confirm_unavailable");
+      await expect.element(dialog.getByRole("definition")).not.toBeInTheDocument();
+    } else {
+      await expect.element(dialog.getByRole("definition")).toHaveTextContent("0");
+    }
     await userEvent.keyboard("{Escape}");
     await expect.element(toggle).toHaveFocus();
     await expect.element(toggle).not.toBeChecked();

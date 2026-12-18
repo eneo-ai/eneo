@@ -344,11 +344,16 @@ describe("WidgetsAdminPage policy", () => {
 
     fireEvent.click(toggle);
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Slå på kravet på godkännande?"
+      name: "Kräv godkännande av resurser?"
     });
-    expect(dialog.textContent).toContain("utan sina källor, bilagor, verktyg och specialister");
-    expect(dialog.textContent).toContain("Tidigare godkända resurser förblir tillgängliga");
-    expect(dialog.textContent).toContain("antalet aktiva widgetar i organisationen är 2.");
+    expect(dialog.textContent).toContain(
+      "källor, bilagor, verktyg och specialister som inte är godkända"
+    );
+    const list = within(dialog).getByRole("list");
+    expect(list.textContent).toContain("Tidigare godkännanden gäller fortfarande");
+    expect(list.textContent).toContain("Pausa, granska och återaktivera");
+    expect(within(dialog).getByRole("term").textContent).toBe("Aktiva widgetar totalt");
+    expect(within(dialog).getByRole("definition").textContent).toBe("2");
     await act(async () => {
       await expectNoAxeViolations(document.body);
     });
@@ -374,9 +379,7 @@ describe("WidgetsAdminPage policy", () => {
       api.GET.mockImplementationOnce(() => ok(overview(active ? [overviewItem()] : [])));
       fireEvent.click(await screen.findByRole("switch", accessApproval));
       const dialog = await screen.findByRole("alertdialog");
-      expect(dialog.textContent).toContain(
-        `antalet aktiva widgetar i organisationen är ${active}.`
-      );
+      expect(within(dialog).getByRole("definition").textContent).toBe(String(active));
       expect(api.PATCH).not.toHaveBeenCalled();
     }
   );
@@ -407,7 +410,7 @@ describe("WidgetsAdminPage policy", () => {
     renderInApp(<WidgetsAdminPage />, { route: "/admin/widgets?tab=policy" });
     fireEvent.click(await screen.findByRole("switch", accessApproval));
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Slå på kravet på godkännande?"
+      name: "Kräv godkännande av resurser?"
     });
     expect(dialog.textContent).toContain("Det gick inte att hämta antalet aktiva widgetar");
     expect(api.PATCH).not.toHaveBeenCalled();
