@@ -29,8 +29,8 @@
             "sv": "Publicera en assistent som webbwidget"
           },
           "body": {
-            "en": "Editors create a chat widget for a published assistant under Publishing, preview it, test it inside Eneo and copy the install snippet for the organisation's website. Administrators set the policy, activate widgets and keep house-style templates. Visitors chat anonymously without cookies, with citations, bot protection, limits and a daily budget built in. Activation lets widgets consult linked specialists, including those published later. You can show visitors their completed answers. Collections show whether a widget can use them now and warn when publishing a linked draft could make them available.",
-            "sv": "Redaktörer skapar en chattwidget för en publicerad assistent under Publicering, förhandsgranskar den, testar den i Eneo och kopierar installationskoden till organisationens webbplats. Administratörer sätter policyn, aktiverar widgetar och underhåller mallar för husstilen. Besökare chattar anonymt utan kakor och ser källorna i svaren; botskydd, begränsningar och en daglig budget ingår. Efter aktivering kan widgeten rådfråga kopplade specialister, även dem som publiceras senare. Du kan välja att visa deras färdiga svar för besökarna. Kunskapssamlingar visar om en widget kan använda dem nu och varnar när publicering av ett kopplat utkast kan göra dem tillgängliga."
+            "en": "With the widgets permission and edit rights in a shared space, you can set up a chat for a published assistant, test it in Eneo and copy the install snippet. By default you can publish it yourself. If an administrator pauses the widget or locks an existing pause, only an administrator can resume it.",
+            "sv": "Med widgetbehörighet och rätt att redigera i en delad yta kan du skapa en chatt för en publicerad assistent, testa den i Eneo och kopiera installationskoden. Som standard kan du publicera själv. Om en administratör pausar widgeten eller låser en befintlig paus får bara en administratör återuppta den."
           }
         },
         {
@@ -41,12 +41,12 @@
           "type": "improved",
           "area": "assistants",
           "title": {
-            "en": "Widgets follow the assistant’s tool selection",
-            "sv": "Widgeten följer assistentens verktygsval"
+            "en": "Review visitor access before activating a widget",
+            "sv": "Granska besökarnas åtkomst innan du aktiverar en widget"
           },
           "body": {
-            "en": "An active widget follows the assistant’s saved MCP tool selection. Pilots upgrading from per-widget tool approval should review active assistants before upgrading. Previously unconfirmed tools that are enabled on the assistant become available to visitors at upgrade if the organisation’s policy permits them. Eneo logs every approved attempt to call one of those tools, including attempts the MCP proxy stops locally. Web search tools are reviewed separately by the organisation. The widget policy can refuse such tools altogether, and while a widget is active only an administrator can change its allowed websites, privacy, bot protection or template.",
-            "sv": "En aktiv widget följer assistentens sparade val av MCP-verktyg. Piloter som har använt separat verktygsgodkännande per widget bör granska aktiva assistenter före uppgradering. Tidigare obekräftade verktyg som är påslagna i assistenten blir tillgängliga för besökare vid uppgraderingen om organisationens policy tillåter dem. Eneo loggar varje godkänt försök att anropa ett sådant verktyg, även när MCP-proxyn stoppar det lokalt. Organisationen granskar webbsökningens verktyg separat. Widgetpolicyn kan avböja sådana verktyg helt, och medan en widget är aktiv kan bara en administratör ändra dess tillåtna webbplatser, integritet, botskydd eller mall."
+            "en": "Before activating a widget, check what visitors can use, what they see and how many questions they can ask. Your organisation can restrict publication to administrators and require approval for new resources, with both settings off by default. Eneo asks you to confirm before limiting widgets to approved resources. Previously approved resources remain available.",
+            "sv": "Granska vad besökarna får använda och se och hur många frågor de får ställa innan du aktiverar widgeten. Organisationen kan begränsa publicering till administratörer och kräva godkännande av nya resurser, två krav som är avstängda från början. Eneo ber dig bekräfta innan åtkomsten begränsas till godkända resurser. Tidigare godkända resurser förblir tillgängliga."
           }
         },
         {

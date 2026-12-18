@@ -29,7 +29,7 @@ export function WidgetToolActivity({
     steps.length > 1
       ? `${labels} · ${t("internal_tool_steps_count", { count: steps.length })}`
       : labels;
-  const expandable = steps.length > 1 || steps.some((step) => step.detail);
+  const expandable = steps.length > 1;
   const [open, setOpen] = useState(false);
 
   const outcome = failed ? (
@@ -52,10 +52,7 @@ export function WidgetToolActivity({
           <div className="shrink-0 pt-[5px]">
             <TypingIndicator />
           </div>
-          <span className="min-w-0 break-words">
-            {latest.label}
-            {latest.detail ? `: ${latest.detail}` : ""}…
-          </span>
+          <span className="min-w-0 break-words">{latest.label}…</span>
         </div>
       ) : expandable ? (
         <>
@@ -77,20 +74,12 @@ export function WidgetToolActivity({
               {groups.map((group, groupIndex) => (
                 <li key={groupIndex} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <span className="text-ax-text">{group.label}</span>
-                  {group.steps.map((step, stepIndex) =>
-                    step.detail ? (
-                      <span
-                        key={step.toolCallId ?? stepIndex}
-                        className={cn(
-                          "border-ax-border rounded-md border px-1.5 text-[11px] leading-5",
-                          (step.status === "failed" || step.status === "denied") &&
-                            "text-ax-red line-through"
-                        )}
-                      >
-                        {step.detail}
-                      </span>
-                    ) : null
+                  {group.steps.length > 1 && (
+                    <span>{t("internal_tool_steps_count", { count: group.steps.length })}</span>
                   )}
+                  {group.steps.some(
+                    (step) => step.status === "failed" || step.status === "denied"
+                  ) && <span className="text-ax-red">{t("widget_activity_failed")}</span>}
                 </li>
               ))}
               {servers.length > 0 && (

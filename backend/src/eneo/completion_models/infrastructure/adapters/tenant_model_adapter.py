@@ -549,8 +549,7 @@ async def _acompletion_call(**kwargs: Any) -> Any:
         input_bytes = len(payload.encode("utf-8"))
     kwargs.setdefault("timeout", get_settings().completion_request_timeout_seconds)
     question = current_widget_question_tokens()
-    # A standalone assistant and a widget activated before packages keep their
-    # existing provider settings. Only an orchestrated widget turn has both scopes.
+    # Only an orchestrated widget turn has both scopes.
     if question is None or budget is None:
         if budget is not None:
             budget.reserve_model_request(input_bytes)

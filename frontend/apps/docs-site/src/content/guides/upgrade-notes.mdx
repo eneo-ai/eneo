@@ -172,7 +172,7 @@ flowchart TB
 | `MCP_APP_CONTENT_BASE_URL` is validated at startup | Installations that set it | Nothing; typical values pass |
 | The date and year Eneo fills into a Word template are those of the new setting `DEFAULT_TIMEZONE` (an IANA name, default `Europe/Stockholm`) instead of UTC, so a document created just after midnight is no longer dated the day before. The backend refuses to start with a name it cannot resolve | Installations outside Swedish time | Set `DEFAULT_TIMEZONE`; others nothing |
 | [SharePoint](#sharepoint) | SharePoint installations | Let syncs finish; review Problems; re-import personal sources of deactivated owners |
-| [Web widgets](#widgets) | Operators | Run the sessions check before upgrading |
+| [Web widgets](#widgets) | Operators | Check session ownership before upgrading |
 | New permission Own Skills (`personal_skills`) for Owner roles | Administrators | Nothing; grant it to other roles if wanted |
 | [Every model request states today's date](#date-and-time-stated), and a chat message also the time | Everyone; installations with an MCP server for date and time | Set `DEFAULT_TIMEZONE` outside Swedish time; remove a time server used only for date and time |
 
@@ -499,9 +499,27 @@ The first nightly run empties the name and feedback text of every conversation o
 
 ### Web widgets [#widgets]
 
-**Do:** set `TRUSTED_PROXY_COUNT`. Before the upgrade, run `SELECT count(*) FROM sessions WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1` against the 2.3 database; it must return 0. A session it counts stops `db-init`: the new schema allows exactly one of a user, an API key or a widget per session. After the upgrade the query also counts widget conversations, so it no longer applies.
+Check [the trusted proxy count](#trusted-proxy-count). Run this query on the
+2.3 database before upgrading.
 
-**Rollback:** downgrades delete widget sessions and tables.
+```sql
+SELECT count(*) FROM sessions
+WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1
+```
+
+The result must be zero. A session with both owners or neither stops `db-init`.
+The new schema allows exactly one owner per session, a user, an API key or a
+widget. After the upgrade this query would also count valid widget sessions.
+
+If you tested widgets on `develop` before release, back up the database before
+upgrading. The upgrade removes wildcard origins that cover a whole top-level
+domain, such as `https://*.se`. It pauses active widgets that lose their last
+origin or would gain access to linked specialists for the first time.
+Review the paused widgets, add valid origins where needed and reactivate them.
+A downgrade cannot restore the removed origins.
+
+Downgrading to 2.3 removes widget tables and widget conversations. Back up
+the database first. See [Web widgets](/guides/embed-widget) for setup.
 
 ### Every model request states today's date [#date-and-time-stated]
 
