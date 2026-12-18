@@ -188,7 +188,7 @@ async def test_zero_retention_placeholders_stay_in_the_request_transaction(
     widget = _widget().model_copy(update={"privacy": WidgetPrivacy(retention_days=0)})
     user = build_visitor_user(widget, uuid4(), _tenant(widget.tenant_id))  # type: ignore[arg-type]
     assert user.active_widget is not None
-    assert user.active_widget.never_persist is True
+    assert user.active_widget.retention_days == 0
     service = _session_service(user)
     seen, manager, _ = _placeholder_harness(monkeypatch)
     request_session = service.session_repo.session
@@ -218,7 +218,7 @@ async def test_retained_widget_placeholders_commit_on_their_own(monkeypatch):
     widget = _widget()
     user = build_visitor_user(widget, uuid4(), _tenant(widget.tenant_id))  # type: ignore[arg-type]
     assert user.active_widget is not None
-    assert user.active_widget.never_persist is False
+    assert user.active_widget.retention_days == 30
     service = _session_service(user)
     seen, manager, manager_session = _placeholder_harness(monkeypatch)
 

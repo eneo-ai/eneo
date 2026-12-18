@@ -1,7 +1,7 @@
-/* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
+import { reviewedWidget } from "./widgetReviewFixture";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import type { Eneo, Widget } from "@eneo/eneo-js";
+import type { Eneo } from "@eneo/eneo-js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import "../../../../app.css";
 
@@ -26,18 +26,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const widget = {
-  id: "11111111-1111-4111-8111-111111111111",
-  public_id: "wgt_test",
-  status: "draft",
-  token_generation: 1,
-  show_sources: true,
-  show_tool_activity: true,
-  revision: 3,
-  language: "sv",
-  theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
-  updated_at: "2026-09-21T10:00:00Z"
-} as unknown as Widget;
+const widget = reviewedWidget({ status: "draft", revision: 3 });
 
 // Every mint stays pending until the test answers it, so answers can arrive
 // in any order relative to the widget's saves.
@@ -59,7 +48,7 @@ describe("WidgetPreview of a paused widget", () => {
   test("asks for no token and says why there is nothing to show", async () => {
     const previewToken = vi.fn();
     const eneo = { widgets: { previewToken } } as unknown as Eneo;
-    render(WidgetPreview, { widget: { ...widget, status: "paused" } as Widget, eneo });
+    render(WidgetPreview, { widget: { ...widget, status: "paused" }, eneo });
     await expect.element(page.getByText("widget_admin_preview_paused")).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "widget_admin_preview_reload" }))
@@ -97,7 +86,7 @@ describe("WidgetPreview tokens", () => {
 
     // Each keystroke hands the preview a new widget of the same generation.
     for (const name of ["K", "Ko", "Kon"]) {
-      await screen.rerender({ widget: { ...widget, name } as Widget });
+      await screen.rerender({ widget: { ...widget, name } });
     }
     await settle();
     expect(previewToken).toHaveBeenCalledTimes(1);
@@ -198,13 +187,7 @@ describe("WidgetPreview external tools", () => {
   ])("says when the preview runs without $case", async ({ overrides, note }) => {
     const eneo = { widgets: { previewToken: vi.fn(() => new Promise(() => {})) } };
     render(WidgetPreview, {
-      widget: {
-        ...widget,
-        external_tools: [{ id: "m1", name: "Ärenden", tools: [{ id: "t1", name: "Sök" }] }],
-
-        activation_blockers: [],
-        ...overrides
-      } as unknown as Widget,
+      widget: { ...widget, ...overrides },
       eneo: eneo as unknown as Eneo
     });
     await expect.element(page.getByText("widget_admin_preview_description")).toBeVisible();
