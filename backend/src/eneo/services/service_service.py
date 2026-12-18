@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from eneo.authentication.principal import Principal
 from eneo.groups_legacy.group_service import GroupService
 from eneo.main.exceptions import BadRequestException, UnauthorizedException
 from eneo.main.models import ResourcePermission
@@ -90,7 +91,10 @@ class ServiceService:
 
     @validate_permissions(Permission.SERVICES)
     async def create_service(self, service: ServiceCreatePublic):
-        service_create = ServiceCreate(**service.model_dump(), user_id=self.user.id)
+        service_create = ServiceCreate(
+            **service.model_dump(),
+            **Principal.from_user(self.user).creator_columns(),
+        )
 
         await self._validate(service_create)
         await self._validate_same_embedding_model(service_create)
@@ -116,7 +120,7 @@ class ServiceService:
         service_create = CreateSpaceService(
             name=name,
             prompt="",
-            user_id=self.user.id,
+            **Principal.from_user(self.user).creator_columns(),
             space_id=space_id,
             completion_model_id=completion_model.id,
         )
@@ -189,8 +193,12 @@ class ServiceService:
 
         return service
 
-    async def get_services(self, name: str | None = None) -> list[Service | None]:
-        return await self.repo.get_for_user(self.user.id, search_query=name)
+    async def get_services(
+        self, name: str | None = None, *, space_id: UUID | None = None
+    ) -> list[Service | None]:
+        return await self.repo.get_for_creator(
+            Principal.from_user(self.user), search_query=name, space_id=space_id
+        )
 
     async def delete_service(self, service_id: UUID):
         space = await self.space_repo.get_space_by_service(service_id=service_id)

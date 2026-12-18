@@ -70,7 +70,7 @@ async def test_delete_info_blob_does_not_exist(setup: Setup):
 
 
 async def test_get_by_user_empty_list_when_no_info_blobs(setup: Setup):
-    setup.repo.get_by_user.return_value = []
+    setup.repo.get_by_creator.return_value = []
     setup.repo.hydrate_original_availability.return_value = []
 
     info_blobs_by_user = await setup.service.get_by_user()
@@ -85,7 +85,7 @@ async def test_get_by_user_projects_original_availability_after_filtering(setup:
     excluded.model_dump.return_value = {"title": "excluded"}
     metadata_filter = MagicMock()
     metadata_filter.model_dump.return_value = {"title": "included"}
-    setup.repo.get_by_user.return_value = [included, excluded]
+    setup.repo.get_by_creator.return_value = [included, excluded]
     setup.repo.hydrate_original_availability.return_value = [included]
 
     result = await setup.service.get_by_user(metadata_filter=metadata_filter)
