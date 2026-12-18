@@ -11,6 +11,7 @@ from eneo.ai_models.completion_models.completion_model import (
     McpToolReference,
     ToolCallMetadata,
 )
+from eneo.assistants.api.assistant_router import get_specialist_instructions
 from eneo.assistants.delegation import (
     CONSULT_ASSISTANT_TOOL,
     READ_SPECIALIST_SOURCE_TOOL,
@@ -18,6 +19,7 @@ from eneo.assistants.delegation import (
     AssistantDelegation,
     ConsultationRequest,
 )
+from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
     ExecutionLimits,
@@ -108,6 +110,26 @@ class Scenario:
         result = await self.call(READ_SPECIALIST_SOURCE_TOOL, **fields)
         assert not self.runtime.references_for("same")
         return result
+
+
+async def test_editor_shows_only_the_fixed_instructions_used_during_consultation():
+    scene = Scenario()
+    instructions = await get_specialist_instructions()
+    consult, read = scene.runtime.tool_definitions
+
+    fixed, candidates = consult.description.split(" Candidates: ", 1)
+    assert json.loads(candidates)[0]["id"] == str(scene.child)
+    assert instructions.model_dump() == {
+        "consultation": fixed,
+        "source_reading": read.description,
+        "specialist": SPECIALIST_INSTRUCTION,
+    }
+
+    scene.runtime.unavailable_candidates = 1
+    assert scene.runtime.tool_definition.description.startswith(
+        instructions.consultation + " 1 configured specialist(s)"
+    )
+    assert "Reviewer" not in instructions.model_dump_json()
 
 
 async def test_two_specialists_trigger_original_checks_without_a_model_read():
