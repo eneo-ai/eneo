@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "use-intl";
@@ -49,11 +50,13 @@ export function WidgetUsage({ widget, visible = true }: { widget: Widget; visibl
   const totals = days.reduce(
     (sum, row) => ({
       questions: sum.questions + row.questions,
+      previewQuestions: sum.previewQuestions + row.preview_questions,
+      previewTokens: sum.previewTokens + row.preview_tokens,
       blocked: sum.blocked + row.blocked_budget + row.blocked_rate,
       helpful: sum.helpful + row.helpful,
       unhelpful: sum.unhelpful + row.unhelpful
     }),
-    { questions: 0, blocked: 0, helpful: 0, unhelpful: 0 }
+    { questions: 0, previewQuestions: 0, previewTokens: 0, blocked: 0, helpful: 0, unhelpful: 0 }
   );
 
   type Row = {
@@ -62,7 +65,8 @@ export function WidgetUsage({ widget, visible = true }: { widget: Widget; visibl
     questions: string;
     in: string;
     out: string;
-    blocked: string;
+    blockedBudget: string;
+    blockedRate: string;
     helpful: string;
     unhelpful: string;
   } & Record<string, unknown>;
@@ -72,7 +76,8 @@ export function WidgetUsage({ widget, visible = true }: { widget: Widget; visibl
     questions: number.format(row.questions),
     in: number.format(row.input_tokens),
     out: number.format(row.output_tokens),
-    blocked: number.format(row.blocked_budget + row.blocked_rate),
+    blockedBudget: number.format(row.blocked_budget),
+    blockedRate: number.format(row.blocked_rate),
     helpful: number.format(row.helpful),
     unhelpful: number.format(row.unhelpful)
   }));
@@ -81,7 +86,8 @@ export function WidgetUsage({ widget, visible = true }: { widget: Widget; visibl
     { key: "questions", header: t("widget_admin_usage_questions"), align: "end" as const },
     { key: "in", header: t("widget_admin_usage_tokens_in"), align: "end" as const },
     { key: "out", header: t("widget_admin_usage_tokens_out"), align: "end" as const },
-    { key: "blocked", header: t("widget_admin_usage_blocked"), align: "end" as const },
+    { key: "blockedBudget", header: t("widget_admin_usage_budget"), align: "end" as const },
+    { key: "blockedRate", header: t("widget_admin_usage_rate"), align: "end" as const },
     { key: "helpful", header: t("widget_admin_usage_helpful"), align: "end" as const },
     { key: "unhelpful", header: t("widget_admin_usage_unhelpful"), align: "end" as const }
   ];
@@ -95,6 +101,26 @@ export function WidgetUsage({ widget, visible = true }: { widget: Widget; visibl
         {t("widget_admin_usage")}
       </h2>
 
+      <div className="flex flex-wrap items-center gap-2">
+        {usage.dataUpdatedAt > 0 && (
+          <span className="text-ax-text-secondary text-sm">
+            {t("widget_admin_usage_checked", {
+              time: new Intl.DateTimeFormat(intlLocale, { timeStyle: "short" }).format(
+                usage.dataUpdatedAt
+              )
+            })}
+          </span>
+        )}
+        <Button
+          label={t("widget_admin_usage_refresh")}
+          variant="secondary"
+          isLoading={usage.isFetching}
+          isInterruptible
+          onClick={() => {
+            if (!usage.isFetching) void usage.refetch();
+          }}
+        />
+      </div>
       {usage.isError ? (
         <p role="alert" className="text-ax-red text-sm">
           {t("widget_admin_usage_failed")}
@@ -107,7 +133,7 @@ export function WidgetUsage({ widget, visible = true }: { widget: Widget; visibl
             label={t("widget_admin_budget_today")}
             value={budgetPercent}
             max={100}
-            variant={budgetPercent >= 90 ? "error" : "accent"}
+            variant={!data.budget_allows_question || budgetPercent >= 90 ? "error" : "accent"}
             hasValueLabel
             formatValueLabel={() =>
               t("widget_admin_budget_used", {
@@ -117,6 +143,34 @@ export function WidgetUsage({ widget, visible = true }: { widget: Widget; visibl
             }
           />
 
+          <div className="flex flex-col gap-1 text-sm">
+            <p>
+              {t("widget_admin_usage_spent", {
+                spent: number.format(data.budget_used_today - data.reserved_today),
+                reserved: number.format(data.reserved_today)
+              })}
+            </p>
+            {data.budget_allows_question ? (
+              <p>{t("widget_admin_usage_can_answer")}</p>
+            ) : (
+              <p className="font-medium">
+                {t("widget_admin_usage_cannot_answer", {
+                  remaining: number.format(
+                    Math.max(0, data.daily_token_budget - data.budget_used_today)
+                  ),
+                  required: number.format(data.next_reservation)
+                })}
+              </p>
+            )}
+            {totals.previewQuestions > 0 && (
+              <p>
+                {t("widget_admin_usage_preview_totals", {
+                  questions: number.format(totals.previewQuestions),
+                  tokens: number.format(totals.previewTokens)
+                })}
+              </p>
+            )}
+          </div>
           {days.length === 0 ? (
             <p className="text-ax-text-secondary text-sm">{t("widget_admin_usage_empty")}</p>
           ) : (

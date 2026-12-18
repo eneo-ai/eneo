@@ -1,4 +1,3 @@
-/* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { EneoError, type Widget, type WidgetPolicy, type WidgetUpdate } from "@eneo/eneo-js";
@@ -15,30 +14,12 @@ vi.mock("$lib/paraglide/messages", () => ({
   )
 }));
 
+import { accessReview, reviewedWidget } from "./widgetReviewFixture";
 import WidgetRulesFields from "./WidgetRulesFields.svelte";
 import { WidgetAutosave } from "./widgetAutosave.svelte";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Chatt",
-    status: "draft",
-    revision: 0,
-    texts: { title: "", welcome: "" },
-    theme: { primary_color: "#1F4E79", radius: 12 },
-    limits: {
-      messages_per_visitor_10min: 10,
-      messages_per_ip_hour: 60,
-      daily_token_budget: 4000,
-      max_question_chars: 2000,
-      max_session_turns: 30
-    },
-    privacy: { retention_days: 30, store_feedback_text: false },
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    activation_blockers: [],
-    ...overrides
-  } as unknown as Widget;
+  return reviewedWidget({ id: "w1", name: "Chatt", status: "draft", ...overrides });
 }
 
 const policy: WidgetPolicy = {
@@ -46,7 +27,10 @@ const policy: WidgetPolicy = {
   min_retention_days: 7,
   max_retention_days: 90,
   allow_bot_protection_none: false,
-  allow_external_tools: true
+  allow_external_tools: true,
+  allow_web_search: true,
+  require_admin_approval: false,
+  require_access_approval: false
 };
 
 type Save = (update: WidgetUpdate) => Promise<Widget>;
@@ -55,15 +39,60 @@ function setup(
   start: Widget,
   save: Save = vi.fn(async (update: WidgetUpdate) => widget(update as Partial<Widget>)),
   rules: WidgetPolicy | null = policy,
-  isAdmin = true
+  canPublish = true
 ) {
   const autosave = new WidgetAutosave(start, save, { delay: 10 });
-  render(WidgetRulesFields, { autosave, policy: rules, isAdmin });
+  render(WidgetRulesFields, { autosave, policy: rules, canPublish });
   return { autosave, save };
 }
 
 describe("WidgetRulesFields governed settings", () => {
-  test("an editor cannot change what the admin reviewed while the widget is active", async () => {
+  test("per-visitor and shared IP limits are saved independently", async () => {
+    const { save } = setup(widget());
+    const limit = page.getByLabelText("widget_admin_messages_per_visitor", { exact: true });
+    await userEvent.fill(limit, "101");
+    await userEvent.tab();
+    await expect.element(limit).toHaveAttribute("aria-invalid", "true");
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.fill(limit, "1");
+    await userEvent.tab();
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limits: expect.objectContaining({
+            messages_per_visitor_10min: 1,
+            messages_per_ip_hour: 60
+          })
+        })
+      )
+    );
+  });
+
+  test("the server's zero-day cap applies even if the policy cannot be loaded", async () => {
+    setup(widget({ access_review: { ...accessReview(), retention_days: 0 } }), undefined, null);
+    await expect
+      .element(page.getByLabelText("widget_admin_max_turns", { exact: true }))
+      .toBeDisabled();
+    await expect.element(page.getByRole("switch")).toBeDisabled();
+  });
+
+  test("zero retention disables turns and feedback without overwriting them", async () => {
+    setup(widget({ privacy: { retention_days: 30, store_feedback_text: true } }), undefined, null);
+    const turns = page.getByLabelText("widget_admin_max_turns", { exact: true });
+    const feedback = page.getByRole("switch");
+    await userEvent.fill(retention(), "0");
+    await userEvent.tab();
+    await expect.element(turns).toBeDisabled();
+    await expect.element(feedback).toBeDisabled();
+    await userEvent.fill(retention(), "14");
+    await userEvent.tab();
+    await expect.element(turns).toBeEnabled();
+    await expect.element(turns).toHaveValue(30);
+    await expect.element(feedback).toBeEnabled();
+    await expect.element(feedback).toBeChecked();
+  });
+
+  test("an editor without publication rights cannot change protected live settings", async () => {
     setup(widget({ status: "active" }), undefined, policy, false);
     await expect
       .element(page.getByRole("note"))
@@ -135,21 +164,14 @@ describe("WidgetRulesFields origins", () => {
     expect(autosave.stranded).toBe(false);
   });
 
-  test("a saved wildcard the API no longer accepts is explained, and is no edit until changed", async () => {
+  test("rejects a top-level wildcard until a valid website is entered", async () => {
     const save = vi.fn(async (update: WidgetUpdate) => widget(update as Partial<Widget>));
-    const { autosave } = setup(
-      widget({
-        allowed_origins: ["https://*.se"],
-        activation_blockers: ["allowed_origin_too_broad"]
-      }),
-      save
-    );
-    await expect.element(origins()).toHaveAttribute("aria-invalid", "true");
-    await expect
-      .element(origins())
-      .toHaveAccessibleDescription(/widget_admin_blocker_origin_too_broad/);
-    // Leaving the page asks nothing: nothing was typed.
-    expect(autosave.stranded).toBe(false);
+    const { autosave } = setup(widget({ allowed_origins: ["https://www.kommun.se"] }), save);
+    await userEvent.fill(origins(), "https://*.se");
+    await userEvent.tab();
+    await expect.element(origins()).toHaveAccessibleDescription(/widget_admin_origins_invalid/);
+    expect(autosave.stranded).toBe(true);
+    expect(save).not.toHaveBeenCalled();
 
     await userEvent.fill(origins(), "https://*.kommun.se");
     await userEvent.tab();
@@ -157,24 +179,6 @@ describe("WidgetRulesFields origins", () => {
       expect(save).toHaveBeenCalledWith({ allowed_origins: ["https://*.kommun.se"], revision: 0 })
     );
     await expect.element(origins()).toHaveAttribute("aria-invalid", "false");
-  });
-
-  test("a list typed back to the saved one is explained as the saved one", async () => {
-    setup(
-      widget({
-        allowed_origins: ["https://*.se"],
-        activation_blockers: ["allowed_origin_too_broad"]
-      })
-    );
-    await userEvent.fill(origins(), "https://*.se\nkontakt");
-    await userEvent.tab();
-    await expect.element(origins()).toHaveAccessibleDescription(/widget_admin_origins_invalid/);
-
-    await userEvent.fill(origins(), "https://*.se");
-    await userEvent.tab();
-    await expect
-      .element(origins())
-      .toHaveAccessibleDescription(/widget_admin_blocker_origin_too_broad/);
   });
 
   test("follows the saved list after a reload instead of keeping a stale copy", async () => {

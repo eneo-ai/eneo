@@ -1,6 +1,6 @@
+import { reviewedWidget } from "./widgetReviewFixture";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import type { Widget } from "@eneo/eneo-js";
 import { describe, expect, test, vi } from "vitest";
 
 const locale = vi.hoisted(() => ({ current: "sv" as "sv" | "en" }));
@@ -25,7 +25,7 @@ vi.mock("$lib/paraglide/runtime", () => ({ getLocale: () => locale.current }));
 
 import WidgetSnippet from "./WidgetSnippet.svelte";
 
-const widget = { public_id: "wgt_test", status: "active", language: "sv" } as unknown as Widget;
+const widget = reviewedWidget();
 const origin = "https://eneo.kommun.se";
 
 const copyButtons = () => page.getByRole("button", { name: "widget_admin_copy" });

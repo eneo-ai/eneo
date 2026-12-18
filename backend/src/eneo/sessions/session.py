@@ -38,6 +38,8 @@ class SessionAdd(SessionBase):
     # is set per session. The session_service write paths enforce this invariant.
     user_id: Optional[UUID] = None
     api_key_id: Optional[UUID] = None
+    # Capture the original retention limit when creating a widget conversation.
+    widget_retention_days: Optional[int] = None
     # Widget visitors own sessions by widget + pseudonymous visitor id.
     widget_id: Optional[UUID] = None
     visitor_id: Optional[UUID] = None

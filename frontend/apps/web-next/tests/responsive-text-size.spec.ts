@@ -1,7 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
 import { expect, test } from "./csp";
 import { createFixtures, walkRoutes } from "./responsive-fixtures";
-import { measure } from "./responsive-measure";
+import { applyTextSpacing, measure } from "./responsive-measure";
 
 /*
  * What the reader changes about the text, on a 390 px phone, must not cost
@@ -17,11 +17,6 @@ import { measure } from "./responsive-measure";
  *   letter spacing 0.12, word spacing 0.16, all in em): no text may be cut off
  *   that was not cut off without it, and the page must not scroll sideways.
  */
-
-const SPACING = `
-  * { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }
-  p { margin-block-end: 2em !important; }
-`;
 
 /** Opens every screen of the route list on a phone and collects what `check` objects to. */
 async function walkScreens(
@@ -74,12 +69,7 @@ test(
             .map((v) => v.key)
         );
       const before = await measure(page, { vertical: true });
-      // A constructed stylesheet, which the page's CSP allows (an inline <style> it forbids).
-      await page.evaluate((css) => {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(css);
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-      }, SPACING);
+      await applyTextSpacing(page);
       await page.waitForTimeout(400);
       const after = await measure(page, { vertical: true });
       const was = clipped(before);

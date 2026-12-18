@@ -1602,6 +1602,7 @@
   "templates": "Templates",
   "widget_admin_snippet_description": "Paste this once on the website, preferably at the end of the page's body. The floating version updates automatically with Eneo.",
   "widget_admin_overview_failed": "The overview could not be loaded.",
+  "widget_admin_permission_required": "You need the widgets permission to manage web widgets in this space.",
   "widget_admin_policy_failed": "The policy could not be loaded.",
   "widget_admin_template_failed": "The template could not be loaded.",
   "account": "Account",
