@@ -137,3 +137,32 @@ async def test_the_fill_lists_once_a_file_that_no_space_leads_to(
         assert await FileHomes(container.session()).homes_of(
             [nowhere, derived, draft]
         ) == {nowhere: None, derived: None, draft: None}
+
+
+async def test_last_use_disappears_before_backfill_locks_family(
+    db_container, admin_user, assistant_factory, completion_model_factory, monkeypatch
+) -> None:
+    async with db_container() as container:
+        session = container.session()
+        space = await container.space_init_service().create_space(str(uuid4()))
+        assert space.id is not None
+        model = await completion_model_factory(session, str(uuid4()))
+        assistant = await assistant_factory(session, "A", model.id, space_id=space.id)
+        draft = await _file(session, admin_user)
+        await _used_before_homes_existed(
+            session, admin_user, draft, assistant_id=assistant.id
+        )
+        homes = FileHomes(session)
+        lock = homes._usage.lock_families
+
+        async def detach_then_lock(roots):
+            await session.execute(
+                sa.delete(QuestionsFiles).where(QuestionsFiles.file_id == draft)
+            )
+            return await lock(roots)
+
+        monkeypatch.setattr(homes._usage, "lock_families", detach_then_lock)
+        batch = await homes.fill_in_space(space.id)
+        assert batch.placed == 0
+        assert not batch.unresolved
+        assert (await homes.homes_of([draft]))[draft] is None

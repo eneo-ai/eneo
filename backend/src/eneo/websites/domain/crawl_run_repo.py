@@ -1000,8 +1000,10 @@ class CrawlRunRepository:
             raise ValueError("Crawl task does not match the admitted attempt")
         if task.run_id != run_id or task.website_id != run.website_id:
             raise ValueError("Crawl task does not match the crawl run")
-        if task.origin.value != run.origin or not task.same_actor(
-            job.user_id, job.service_principal_id
+        if (
+            task.origin.value != run.origin
+            or task.acting_space_id != job.acting_space_id
+            or not task.same_actor(job.user_id, job.service_principal_id)
         ):
             raise ValueError("Crawl task identity does not match persisted ownership")
 

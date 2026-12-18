@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from eneo.assistants.assistant import Assistant
 from eneo.assistants.assistant_factory import AssistantFactory
 from eneo.assistants.assistant_update import AssistantUpdate
-from eneo.authentication.principal import CreatorColumns
+from eneo.authentication.principal import CreatorColumns, Principal
 from eneo.database.association_writes import (
     replace_association_ids,
     replace_association_values,
@@ -673,16 +673,22 @@ class AssistantRepository:
             ),
         )
 
-    async def get_for_user(
+    async def get_for_creator(
         self,
-        user_id: UUID,
+        creator: Principal,
         search_query: str | None = None,
         space_id: UUID | None = None,
         assistant_id: UUID | None = None,
-    ):
+    ) -> list[Assistant]:
+        if not creator.is_service_key and creator.principal_user_id is None:
+            return []
         query = (
             sa.select(Assistants)
-            .where(Assistants.user_id == user_id)
+            .where(
+                Assistants.created_by_service_id == creator.principal_service_id
+                if creator.is_service_key
+                else Assistants.user_id == creator.principal_user_id
+            )
             .order_by(Assistants.created_at)
         )
 

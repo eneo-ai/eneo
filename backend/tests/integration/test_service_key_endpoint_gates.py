@@ -724,3 +724,40 @@ async def test_an_assistant_a_service_key_made_counts_for_its_organisation(
 
     assert listed.status_code == 200, listed.text
     assert created.json()["id"] in {item["id"] for item in listed.json()["items"]}
+
+
+@pytest.mark.parametrize("resource", ["assistants", "services"])
+async def test_creator_list_survives_rotation_and_excludes_other_keys(
+    client, admin_token, tenant_admin_service_secret, test_space_id, resource
+):
+    key = await _create_service_key(
+        client,
+        token=admin_token,
+        scope_type="tenant",
+        permission="admin",
+        expires_at=(datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
+    )
+    created = await client.post(
+        f"/api/v1/spaces/{test_space_id}/applications/{resource}/",
+        json={"name": "Invoices"},
+        headers={"X-API-Key": key["secret"]},
+    )
+    assert created.status_code in (200, 201), created.text
+    resource_id = created.json()["id"]
+
+    async def listed(secret):
+        response = await client.get(
+            f"/api/v1/{resource}/", headers={"X-API-Key": secret}
+        )
+        assert response.status_code == 200, response.text
+        return {item["id"] for item in response.json()["items"]}
+
+    assert resource_id in await listed(key["secret"])
+    assert resource_id not in await listed(tenant_admin_service_secret)
+    rotated = await client.post(
+        f"/api/v1/api-keys/{key['api_key']['id']}/rotate",
+        json={},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert rotated.status_code == 200, rotated.text
+    assert resource_id in await listed(rotated.json()["secret"])

@@ -6,9 +6,7 @@ type Named = { id: string; name: string };
 type OwnConversation = { id: string; name: string | null; with: string | null };
 
 /**
- * What else uses the files of an assistant that could not be moved. Made for
- * the `problem` slot of `MoveResourceDialog`: nothing shows it while an
- * assistant's menu offers no move.
+ * What else uses the files of an assistant that could not be moved.
  */
 export type MoveBlockers = {
   files: number;

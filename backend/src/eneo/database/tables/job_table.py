@@ -29,6 +29,11 @@ class Jobs(BasePublic):
         ForeignKey("api_keys_v2.id", ondelete="SET NULL", name="fk_jobs_api_key"),
         nullable=True,
     )
+    # Scheduled work follows the space even when its crawl history is gone.
+    acting_space_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("spaces.id", ondelete="CASCADE", name="fk_jobs_acting_space"),
+        nullable=True,
+    )
     task: Mapped[str] = mapped_column()
     status: Mapped[str] = mapped_column()
     result_location: Mapped[Optional[str]] = mapped_column()
@@ -47,12 +52,17 @@ class Jobs(BasePublic):
 
     __table_args__ = (
         CheckConstraint(
-            "user_id IS NULL OR service_principal_id IS NULL",
+            "num_nonnulls(user_id, service_principal_id, acting_space_id) <= 1",
             name="ck_jobs_single_owner",
         ),
         CheckConstraint(
             "api_key_id IS NULL OR service_principal_id IS NOT NULL",
             name="ck_jobs_api_key_requires_service_principal",
+        ),
+        Index(
+            "ix_jobs_acting_space",
+            "acting_space_id",
+            postgresql_where=text("acting_space_id IS NOT NULL"),
         ),
         Index(
             "ix_jobs_service_principal_created",

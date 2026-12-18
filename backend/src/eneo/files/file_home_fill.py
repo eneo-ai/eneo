@@ -64,9 +64,24 @@ class FillProgress:
     placed: int = 0
     # Root file id -> why its family could not be placed.
     unresolved: dict[UUID, str] = field(default_factory=dict[UUID, str])
-    unresolved_total: int = 0
+    # Keep only ids beyond the reporting limit. A family can recur in
+    # several spaces and batches, including after the sample fills up.
+    _unlisted: set[UUID] = field(default_factory=set[UUID], repr=False)
     last_space_id: UUID | None = None
     pass_complete: bool = False
+
+    @property
+    def unresolved_total(self) -> int:
+        return len(self.unresolved) + len(self._unlisted)
+
+    def note_unresolved(self, batch: "FileHomeFill") -> None:
+        for root_id, reason in batch.unresolved.items():
+            if root_id in self.unresolved:
+                continue
+            if len(self.unresolved) < UNRESOLVED_LISTED:
+                self.unresolved[root_id] = reason.value
+            else:
+                self._unlisted.add(root_id)
 
 
 @dataclass(slots=True)
@@ -129,7 +144,7 @@ async def fill_all(
                         space_id, after=after, limit=limit
                     )
                 progress.placed += batch.placed
-                _note_unresolved(progress, batch)
+                progress.note_unresolved(batch)
                 after = batch.next_after
                 if batch.placed:
                     await asyncio.sleep(pause_seconds)
@@ -143,15 +158,6 @@ async def fill_all(
             f"{progress.unresolved_total} unresolved, "
             f"through space {progress.last_space_id}"
         )
-
-
-def _note_unresolved(progress: FillProgress, batch: "FileHomeFill") -> None:
-    for root_id, reason in batch.unresolved.items():
-        if root_id in progress.unresolved:
-            continue
-        progress.unresolved_total += 1
-        if len(progress.unresolved) < UNRESOLVED_LISTED:
-            progress.unresolved[root_id] = reason.value
 
 
 async def _list_used_in_no_space(
@@ -168,7 +174,7 @@ async def _list_used_in_no_space(
             batch = await FileHomes(session).list_used_in_no_space(
                 after=after, limit=limit
             )
-        _note_unresolved(progress, batch)
+        progress.note_unresolved(batch)
         after = batch.next_after
         if after is None:
             break

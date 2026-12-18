@@ -202,6 +202,32 @@
           }
         },
         {
+          "id": "scheduled-work-in-spaces",
+          "type": "improved",
+          "area": "knowledge",
+          "title": {
+            "en": "Keep scheduled crawls running when a colleague leaves",
+            "sv": "Fortsätt hämta webbsidor när en kollega slutar"
+          },
+          "body": {
+            "en": "Your scheduled website crawls and organization-wide SharePoint syncs keep running when the person who set them up leaves.",
+            "sv": "Schemalagda hämtningar av webbsidor och synkningar via organisationens SharePoint-anslutning fortsätter när den som ställde in dem slutar."
+          }
+        },
+        {
+          "id": "file-space",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Use a separate upload for each space",
+            "sv": "Ladda upp filen separat i varje yta"
+          },
+          "body": {
+            "en": "A file belongs to the space where you first attach it. To use the same document in another space, upload it there too. Deleting a space removes the files that belong to it.",
+            "sv": "En fil tillhör den yta där du först bifogar den. Vill du använda dokumentet i en annan yta laddar du upp det där också. När du tar bort en yta tas även filerna som tillhör den bort."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",
@@ -218,6 +244,20 @@
             "href": "/admin/integrations",
             "anchor": "admin-integrations"
           }
+        },
+        {
+          "id": "service-key-files",
+          "type": "improved",
+          "area": "admin",
+          "title": {
+            "en": "Keep files when you rotate a service key",
+            "sv": "Behåll filer när du roterar en tjänstenyckel"
+          },
+          "body": {
+            "en": "You can let a service key upload and delete its own files. When you rotate the key, the new key keeps access to its files and conversations.",
+            "sv": "Du kan låta en tjänstenyckel ladda upp och ta bort egna filer. När du roterar nyckeln har den nya nyckeln kvar åtkomsten till filerna och konversationerna."
+          },
+          "audience": "admin"
         },
         {
           "id": "sharepoint-webhook-recovery",

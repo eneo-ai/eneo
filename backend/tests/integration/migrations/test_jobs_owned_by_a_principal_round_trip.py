@@ -158,6 +158,20 @@ def test_a_job_has_at_most_one_owner_and_a_key_only_with_its_principal(
     with pytest.raises(psycopg2.errors.CheckViolation):
         _job(connection, user_id=user_id, api_key_id=key_id)
 
+    space_id = str(uuid4())
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO spaces (id, name, tenant_id) VALUES (%s, 'Scheduled', %s)",
+            (space_id, tenant_id),
+        )
+    with pytest.raises(psycopg2.errors.CheckViolation):
+        _job(connection, user_id=user_id, acting_space_id=space_id)
+    scheduled = _job(connection, acting_space_id=space_id)
+    with connection.cursor() as cursor:
+        cursor.execute("DELETE FROM spaces WHERE id = %s", (space_id,))
+        cursor.execute("SELECT id FROM jobs WHERE id = %s", (scheduled,))
+        assert cursor.fetchone() is None
+
     without_an_owner = _job(connection)
     assert _owner(connection, without_an_owner) == (None, None, None)
 
@@ -207,7 +221,7 @@ def test_downgrade_requires_a_person_again_and_upgrade_frees_it(migration_db) ->
         cursor.execute(
             "SELECT column_name, is_nullable FROM information_schema.columns"
             " WHERE table_name = 'jobs' AND column_name IN"
-            " ('user_id', 'service_principal_id', 'api_key_id')"
+            " ('user_id', 'service_principal_id', 'api_key_id', 'acting_space_id')"
         )
         assert dict(cursor.fetchall()) == {"user_id": "NO"}
         cursor.execute("SELECT user_id FROM jobs WHERE id = %s", (job_id,))

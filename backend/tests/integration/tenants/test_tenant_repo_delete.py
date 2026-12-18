@@ -19,6 +19,9 @@ from eneo.database.tables.service_table import Services
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.spaces_table import Spaces
 from eneo.database.tables.tenant_table import Tenants
+from eneo.jobs.job_models import Task
+from eneo.jobs.job_service import JobService
+from eneo.jobs.task_models import TaskParams, task_actor
 from init_db import add_tenant_user
 
 
@@ -328,3 +331,27 @@ async def test_deleting_an_organisation_removes_what_its_service_keys_left(
         assert await _existing(session, Sessions, [kept_conversation]) == {
             kept_conversation
         }
+
+
+async def test_space_jobs_follow_their_organisation(
+    db_container, admin_user, doomed_tenant_user
+):
+    async with db_container() as container:
+        session = container.session()
+        jobs = []
+        for tenant_id in (doomed_tenant_user.tenant_id, admin_user.tenant_id):
+            space_id = await _space(session, tenant_id=tenant_id)
+            actor = await container.user_service().get_space_actor_user(
+                space_id=space_id, tenant_id=tenant_id
+            )
+            assert actor is not None
+            job = await JobService(actor, container.job_repo()).queue_job(
+                Task.CRAWL,
+                name="Scheduled crawl",
+                task_params=TaskParams(**task_actor(actor)),
+                enqueue=False,
+            )
+            assert job.acting_space_id == space_id
+            jobs.append(job.id)
+        await container.tenant_repo().delete_tenant_by_id(doomed_tenant_user.tenant_id)
+        assert await _existing(session, Jobs, jobs) == {jobs[1]}

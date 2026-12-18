@@ -128,6 +128,7 @@ class Job(JobBase):
     user_id: UUID | None = None
     service_principal_id: UUID | None = None
     api_key_id: UUID | None = None
+    acting_space_id: UUID | None = None
 
     def owned_by(self, user_id: UUID | None, service_principal_id: UUID | None) -> bool:
         """Whether the job belongs to exactly this owner; a job with no owner

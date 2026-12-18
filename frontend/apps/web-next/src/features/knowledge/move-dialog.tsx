@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   FieldProblem,
   fieldProblemProps,
@@ -22,6 +22,12 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/ui/select";
+import {
+  MoveBlockersBanner,
+  moveBlockersOf,
+  type MoveBlockers
+} from "@/features/assistants/move-blockers";
+import { toastApiError } from "@/lib/api/toast";
 import { browserApi } from "@/lib/api/browser";
 import { spacesListQueryOptions } from "@/features/spaces/space";
 import { useSpace } from "@/features/spaces/use-space";
@@ -39,7 +45,6 @@ export function MoveResourceDialog({
   hint,
   confirmLabel,
   pending,
-  problem,
   onMove
 }: {
   open: boolean;
@@ -48,14 +53,14 @@ export function MoveResourceDialog({
   hint?: string;
   confirmLabel: string;
   pending: boolean;
-  /** Why the last move was refused, shown above the buttons. */
-  problem?: ReactNode;
-  onMove: (targetSpaceId: string) => void;
+  /** Return the transfer promise so a refusal stays visible in the dialog. */
+  onMove: (targetSpaceId: string) => Promise<unknown>;
 }) {
   const t = useTranslations();
   const { space } = useSpace();
   const destinationId = useId();
-  const [targetId, setTargetId] = useState<string | undefined>();
+  const [targetId, setTargetId] = useState("");
+  const [blockers, setBlockers] = useState<MoveBlockers | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const destinationRef = useRef<HTMLButtonElement>(null);
   const destinationProblem = submitted && !targetId ? t("select_a_space") : null;
@@ -65,20 +70,30 @@ export function MoveResourceDialog({
     (candidate) => candidate.id !== space.id && !candidate.organization
   );
 
-  function move() {
+  async function move() {
     if (pending) return;
     if (!targetId) {
       revealProblems(() => setSubmitted(true), destinationRef.current);
       return;
     }
-    onMove(targetId);
+    setBlockers(null);
+    try {
+      await onMove(targetId);
+    } catch (error) {
+      const refusal = moveBlockersOf(error);
+      if (refusal) setBlockers(refusal);
+      else toastApiError(error, t);
+    }
   }
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) setSubmitted(false);
+        if (!next) {
+          setSubmitted(false);
+          setBlockers(null);
+        }
         onOpenChange(next);
       }}
     >
@@ -88,7 +103,13 @@ export function MoveResourceDialog({
         </DialogHeader>
         <div className="flex flex-col gap-2">
           <Label htmlFor={destinationId}>{t("destination")}</Label>
-          <Select value={targetId} onValueChange={setTargetId}>
+          <Select
+            value={targetId}
+            onValueChange={(id) => {
+              setBlockers(null);
+              setTargetId(id);
+            }}
+          >
             <SelectTrigger
               ref={destinationRef}
               id={destinationId}
@@ -112,7 +133,7 @@ export function MoveResourceDialog({
               {hint}
             </p>
           )}
-          {problem}
+          {blockers && <MoveBlockersBanner blockers={blockers} />}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

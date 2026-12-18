@@ -194,8 +194,12 @@ class ServiceService:
 
         return service
 
-    async def get_services(self, name: str | None = None) -> list[Service | None]:
-        return await self.repo.get_for_user(self.user.id, search_query=name)
+    async def get_services(
+        self, name: str | None = None, *, space_id: UUID | None = None
+    ) -> list[Service | None]:
+        return await self.repo.get_for_creator(
+            Principal.from_user(self.user), search_query=name, space_id=space_id
+        )
 
     async def delete_service(self, service_id: UUID):
         space = await self.space_repo.get_space_by_service(service_id=service_id)

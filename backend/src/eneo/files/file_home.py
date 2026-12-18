@@ -684,7 +684,9 @@ class FileHomes:
         placing: dict[UUID, UUID] = {}
         unresolved: dict[UUID, FileHomeUnresolved] = {}
         for root_id, family_use in use.items():
-            if family_use.only_in(space_id):
+            # The last attachment may have disappeared while we waited for
+            # the family lock. Only an explicit attach may claim a draft.
+            if not family_use.in_use or family_use.only_in(space_id):
                 continue
             unresolved[root_id] = (
                 FileHomeUnresolved.NO_SPACE
@@ -692,7 +694,7 @@ class FileHomes:
                 else FileHomeUnresolved.SEVERAL_SPACES
             )
         for member, root_id in candidates_of.items():
-            if root_id not in unresolved:
+            if use[root_id].in_use and root_id not in unresolved:
                 placing[member] = root_id
         if placing:
             await self._session.execute(
