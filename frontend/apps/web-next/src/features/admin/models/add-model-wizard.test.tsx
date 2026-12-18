@@ -684,6 +684,19 @@ describe("the add-model wizard's catalog", () => {
     }
   );
 
+  it("offers a way back if the loaded provider does not support the required model type", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: existing.id,
+      fixedKind: "image",
+      caps: embeddingOnly
+    });
+    const ui = within(dialog);
+    expect(await ui.findByText("Välj en leverantör.")).toBeTruthy();
+    expect(api.GET.mock.calls.some(([path]) => path.endsWith("/models/"))).toBe(false);
+    fireEvent.click(ui.getByRole("button", { name: "Tillbaka" }));
+    expect(ui.queryByText("Välj en leverantör.")).toBeNull();
+  });
+
   it("waits for capabilities without starting a completion catalog in an image flow", async () => {
     const { dialog, queryClient } = renderWizard({
       initialProviderId: "p-vllm",

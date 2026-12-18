@@ -11,6 +11,7 @@ import {
   createEmptyDraft,
   draftToWizardModel,
   findDraftCostOverflow,
+  hasDraftChanges,
   isDraftComplete,
   lookedUpReasoningLevels,
   modelToDraft,
@@ -341,6 +342,15 @@ describe("reasoning levels", () => {
   });
 });
 
+it.each(["completion", "embedding", "transcription", "image", "rerank"] as const)(
+  "distinguishes an empty %s row from a partial draft",
+  (kind) => {
+    const empty = createEmptyDraft(kind, "hosted_vllm");
+    expect(hasDraftChanges(empty, kind, "hosted_vllm")).toBe(false);
+    expect(hasDraftChanges({ ...empty, description: "Notes" }, kind, "hosted_vllm")).toBe(true);
+  }
+);
+
 describe("leaving a catalog model for a manually entered ID", () => {
   const suggested = applyCatalogModelToDraft(
     createEmptyDraft("completion", "openai"),
@@ -414,6 +424,18 @@ describe("leaving a catalog model for a manually entered ID", () => {
     });
   });
 
+  it("does not copy missing limits or capabilities between two catalog selections", () => {
+    const next = applyCatalogModelToDraft(suggested, { name: "B" }, "completion");
+    expect(draftToWizardModel(next)).toMatchObject({
+      displayName: "B",
+      maxInputTokens: undefined,
+      maxOutputTokens: undefined,
+      vision: false,
+      reasoning: false,
+      supportsToolCalling: false
+    });
+  });
+
   it("drops suggested embedding dimensions and input limit", () => {
     const model = applyCatalogModelToDraft(
       createEmptyDraft("embedding", "openai"),
@@ -453,6 +475,62 @@ describe("prices follow the selected deployment", () => {
       }
     }
   );
+
+  it("can select a catalog entry after a partial lookup on a manually typed ID", () => {
+    const typed = changeDraftName(createEmptyDraft("completion", "openai"), "A");
+    const lookup = applyCatalogModelToDraft(
+      typed,
+      { name: "A", input_cost_per_token: 0.000003 },
+      "completion",
+      "lookup"
+    );
+    const selected = applyCatalogModelToDraft(
+      { ...lookup, inputCostPerTokenStr: "" },
+      {
+        name: "A",
+        display_name: "Model A",
+        max_input_tokens: 3000,
+        max_output_tokens: 500,
+        input_cost_per_token: 0.000003
+      },
+      "completion"
+    );
+    expect(isDraftComplete(selected, "completion")).toBe(true);
+    expect(draftToWizardModel(selected)).toMatchObject({
+      displayName: "Model A",
+      inputCostPerToken: null
+    });
+  });
+
+  it("fills only missing settings when selecting the typed ID after a partial lookup", () => {
+    const typed = changeDraftName(createEmptyDraft("completion", "openai"), "A");
+    const lookup = applyCatalogModelToDraft(
+      typed,
+      { name: "A", display_name: "Lookup label", input_cost_per_token: 0.000003 },
+      "completion",
+      "lookup"
+    );
+    const selected = applyCatalogModelToDraft(
+      { ...lookup, displayName: "Custom label", maxInputTokensStr: "8000" },
+      {
+        name: "A",
+        display_name: "Catalog label",
+        max_input_tokens: 32000,
+        max_output_tokens: 500
+      },
+      "completion"
+    );
+    expect(draftToWizardModel(selected)).toMatchObject({
+      displayName: "Custom label",
+      maxInputTokens: 8000,
+      maxOutputTokens: 500
+    });
+    expect(draftToWizardModel(changeDraftName(selected, "B"))).toMatchObject({
+      displayName: "Custom label",
+      maxInputTokens: 8000,
+      maxOutputTokens: undefined
+    });
+  });
 
   it("only refreshes a cleared catalog price after an explicit lookup", () => {
     const info = { name: "audio", cost_per_minute: 0.03 };

@@ -64,7 +64,7 @@ export interface ModelDraftState {
   hosting: string;
   description: string;
   /** Values supplied for this ID. Manual edits are distinguished on a name change. */
-  catalogDefaults?: ModelInfo;
+  catalogDefaults?: CatalogDefaults;
   /** Prices are scoped to one exact deployment id and one open form. */
   pricesById?: ReadonlyMap<string, DraftPrices>;
   /** USD per million tokens. Converted to USD per token on submit. */
@@ -421,20 +421,36 @@ function hasPrice(prices: DraftPrices): boolean {
   ].some((value) => value != null && value !== "");
 }
 
+const limitFields = [
+  "maxInputTokensStr",
+  "maxOutputTokensStr",
+  "maxInputStr",
+  "dimensionsStr"
+] as const;
+type LimitField = (typeof limitFields)[number];
+
+/** Record only suggestions actually applied to the form. A lookup can
+ * precede a selection for the same ID and supply only some of its values. */
+type CatalogDefaults = Partial<
+  Pick<ModelDraftState, LimitField | "displayName" | "vision" | "reasoning" | "supportsToolCalling">
+> & {
+  selected: boolean;
+};
+
 /** A typed ID can be a correction. Only drop values still supplied by the
  * previous catalog entry, leaving explicit settings and stored models alone. */
 function removeCatalogDefaults(draft: ModelDraftState) {
   const source = draft.catalogDefaults;
   if (!source) return;
   draft.catalogDefaults = undefined;
-  if (draft.displayName === source.display_name) draft.displayName = "";
-  if (Number(draft.maxInputTokensStr) === source.max_input_tokens) draft.maxInputTokensStr = "";
-  if (Number(draft.maxOutputTokensStr) === source.max_output_tokens) draft.maxOutputTokensStr = "";
-  if (Number(draft.maxInputStr) === source.max_input_tokens) draft.maxInputStr = "";
-  if (Number(draft.dimensionsStr) === source.output_vector_size) draft.dimensionsStr = "";
-  if (source.supports_vision) draft.vision = false;
-  if (source.supports_function_calling) draft.supportsToolCalling = false;
-  if (source.supports_reasoning && !draft.ownReasoningLevels) draft.reasoning = false;
+  if (draft.displayName === source.displayName) draft.displayName = "";
+  for (const field of limitFields) {
+    // Number inputs can bind a number even when the initial value was text.
+    if (String(draft[field]) === source[field]) draft[field] = "";
+  }
+  if (source.vision) draft.vision = false;
+  if (source.supportsToolCalling) draft.supportsToolCalling = false;
+  if (source.reasoning && !draft.ownReasoningLevels) draft.reasoning = false;
   draft.knownReasoningLevels = [];
   if (!draft.ownReasoningLevels) draft.reasoningLevels = [];
 }
@@ -466,6 +482,54 @@ export function changeDraftName(draft: ModelDraftState, name: string): ModelDraf
   return next;
 }
 
+function applyModelSettings(
+  draft: ModelDraftState,
+  info: ModelInfo,
+  modelType: ModelType,
+  action: "replace" | "fill" | "lookup"
+) {
+  const previous = draft.catalogDefaults;
+  const applied: CatalogDefaults = {
+    ...previous,
+    selected: action !== "lookup" || !!previous?.selected
+  };
+  if (action === "replace" || (action === "fill" && !draft.displayName.trim())) {
+    draft.displayName = info.display_name ?? info.name;
+    applied.displayName = draft.displayName;
+  }
+
+  function applyLimit(field: LimitField, value: number | null | undefined) {
+    if (action === "fill" && draft[field]) return;
+    if (action !== "replace" && value == null) return;
+    draft[field] = String(value ?? "");
+    applied[field] = draft[field];
+  }
+
+  function applyCapability(
+    field: "vision" | "supportsToolCalling" | "reasoning",
+    value: boolean | undefined
+  ) {
+    // A prior lookup or manual choice can already have set the switch.
+    if (action === "fill" && (previous || draft[field])) return;
+    draft[field] = value ?? false;
+    applied[field] = draft[field];
+    if (field === "reasoning")
+      Object.assign(draft, lookedUpReasoningLevels(info.reasoning_effort_options));
+  }
+
+  if (modelType === "completion") {
+    applyLimit("maxInputTokensStr", info.max_input_tokens);
+    applyLimit("maxOutputTokensStr", info.max_output_tokens);
+    applyCapability("vision", info.supports_vision);
+    applyCapability("supportsToolCalling", info.supports_function_calling);
+    applyCapability("reasoning", info.supports_reasoning);
+  } else if (modelType === "embedding") {
+    applyLimit("dimensionsStr", info.output_vector_size);
+    applyLimit("maxInputStr", info.max_input_tokens);
+  }
+  draft.catalogDefaults = applied;
+}
+
 export function applyCatalogModelToDraft(
   draft: ModelDraftState,
   info: ModelInfo,
@@ -473,41 +537,16 @@ export function applyCatalogModelToDraft(
   operation: "select" | "lookup" | "prices-only" = "select"
 ): ModelDraftState {
   const id = info.name.trim();
-  const selecting = operation === "select";
-  if (selecting && draft.catalogDefaults && draft.name.trim() === id) return draft;
   const next = changeDraftName(draft, info.name);
-
-  // Selection replaces the suggested settings. A lookup fills only available
-  // limits and keeps the label, including the origin of any retained values.
   const source = next.catalogDefaults;
-  if (selecting) {
-    next.displayName = info.display_name ?? info.name;
-    next.catalogDefaults = { ...info, display_name: next.displayName };
+  if (operation === "select") {
+    if (source?.selected) return draft;
+    applyModelSettings(next, info, modelType, draft.name.trim() === id ? "fill" : "replace");
+    if (source || next.pricesById?.has(id) || hasPrice(next)) return next;
   } else if (operation === "lookup") {
-    next.catalogDefaults = {
-      ...info,
-      display_name: source?.display_name,
-      max_input_tokens: info.max_input_tokens ?? source?.max_input_tokens,
-      max_output_tokens: info.max_output_tokens ?? source?.max_output_tokens,
-      output_vector_size: info.output_vector_size ?? source?.output_vector_size
-    };
+    applyModelSettings(next, info, modelType, "lookup");
   }
-  if (modelType === "completion") {
-    if (selecting || info.max_input_tokens != null)
-      next.maxInputTokensStr = String(info.max_input_tokens ?? "");
-    if (selecting || info.max_output_tokens != null)
-      next.maxOutputTokensStr = String(info.max_output_tokens ?? "");
-    next.vision = info.supports_vision ?? false;
-    next.reasoning = info.supports_reasoning ?? false;
-    Object.assign(next, lookedUpReasoningLevels(info.reasoning_effort_options));
-    next.supportsToolCalling = info.supports_function_calling ?? false;
-  } else if (modelType === "embedding" && operation !== "prices-only") {
-    if (selecting || info.output_vector_size != null)
-      next.dimensionsStr = String(info.output_vector_size ?? "");
-    if (selecting || info.max_input_tokens != null)
-      next.maxInputStr = String(info.max_input_tokens ?? "");
-  }
-  if (selecting && (next.pricesById?.has(id) || hasPrice(next))) return next;
+
   if (modelType === "transcription") {
     if (info.cost_per_minute != null) next.costPerMinuteStr = String(info.cost_per_minute);
   } else if (modelType === "image") {
