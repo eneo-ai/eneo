@@ -61,6 +61,10 @@ from eneo.model_providers.infrastructure.litellm_provider import (
     build_litellm_provider_kwargs,
     load_active_litellm_provider,
 )
+from eneo.model_providers.infrastructure.outbound_headers_runtime import (
+    apply_outbound_headers,
+)
+from eneo.observability.error_log import error_facts
 
 logger = logging.getLogger(__name__)
 
@@ -248,6 +252,7 @@ async def generate_with_litellm(
         **params,
         **provider_kwargs,
     }
+    sdk_client = None
     if reference_images:
         # Raw bytes, not (name, bytes) tuples: LiteLLM wraps each image into
         # the multipart field itself and sniffs the content type. gpt-image-1
@@ -258,6 +263,13 @@ async def generate_with_litellm(
     else:
         call_kwargs["response_format"] = "b64_json"
         call = litellm_transport.aimage_generation
+        if "extra_headers" in call_kwargs:
+            # Generation goes through the OpenAI SDK, which needs its own
+            # kind of client to follow no redirect.
+            sdk_client = litellm_transport.openai_client_without_redirects(
+                route, call_kwargs
+            )
+            call_kwargs["client"] = sdk_client
     try:
         response = await _call_dropping_unsupported_params(call, call_kwargs)
         image, revised = await image_bytes_from_response(response, timeout=timeout)
@@ -270,7 +282,15 @@ async def generate_with_litellm(
             raise ValueError(EDIT_UNSUPPORTED_MESSAGE) from exc
         raise
     except Exception as exc:
-        logger.exception("[ImageGeneration] %s: provider call failed", route)
+        # A provider's error can quote a header it rejected.
+        facts = error_facts(exc)
+        logger.error(
+            "[ImageGeneration] %s: provider call failed: %s (status %s)",
+            route,
+            facts["error_type"],
+            facts["error_status"],
+            extra=facts,
+        )
         if reference_images and isinstance(exc, BadRequestError):
             # The request itself is what the model refused (edits not offered
             # for this model, image format or size): tell the model so it can
@@ -282,6 +302,9 @@ async def generate_with_litellm(
             is_unavailable=litellm_transport.is_provider_unavailable_error,
             raise_unavailable=litellm_transport.raise_provider_unavailable,
         )
+    finally:
+        if sdk_client is not None:
+            await sdk_client.close()
     if reference_images:
         count = len(reference_images)
         plural = "s" if count != 1 else ""
@@ -392,16 +415,14 @@ async def generate_image(
             provider_id=model.provider_id,
             tenant_id=tool_ctx.user.tenant_id,
         )
-        # LiteLLM's image routes are not verified to forward `extra_headers`,
-        # so a provider with configured headers is refused rather than sent a
-        # request without them.
         outbound_headers = provider.create_outbound_headers(
             container.encryption_service(), tool_ctx.user
         )
-        if outbound_headers is not None and outbound_headers.headers:
-            outbound_headers.reject(None, "image_generation_unsupported")
         resolver = provider.create_credential_resolver(container.encryption_service())
         provider_kwargs = build_litellm_provider_kwargs(resolver)
+        # LiteLLM forwards `extra_headers` on the image generation and image
+        # edit routes; the transport-capture tests pin this.
+        apply_outbound_headers(provider_kwargs, outbound_headers)
         route = resolve_model_route(
             model_name=model.name, provider_type=provider.provider_type
         )

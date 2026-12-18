@@ -19,6 +19,7 @@ import { Callout, Steps, Tabs } from "nextra/components";
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Install a new production instance   | [Quick start](#quick-start)                                                                                                         |
 | Upgrade an existing instance        | [Updating Eneo](#updating-eneo)                                                                                                     |
+| Choose the web app on upgrade      | [Svelte, both apps or React](#choose-web-app)                                                                                       |
 | Switch or roll back the web app     | [Main host and UI rollback](#main-host-and-ui-rollback)                                                                              |
 | Choose PostgreSQL or object storage | [Choose Content Storage](/guides/object-content-storage)                                                                            |
 | Configure OIDC or SSO               | [Single-Tenant OIDC](/guides/oidc-federation/single-tenant) or [Multi-Tenant OIDC Federation](/guides/oidc-federation/multi-tenant) |
@@ -737,7 +738,9 @@ prerequisites.
 
 ## Reverse Proxy Requirements
 
-Any reverse proxy (Traefik, nginx, HAProxy, Caddy) must meet these requirements:
+The table shows the default routing for a React host. For a Svelte host,
+use the [Svelte routing instructions](#prepare-web-app). The header and
+streaming requirements apply to both.
 
 **Routing:**
 
@@ -1000,27 +1003,27 @@ key or a tenant ID. The container side is covered in
 
 ### Common Issues
 
-| Symptom                               | Likely Cause                                            | Fix                                                                                            |
-| ------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Can't login with default credentials  | `DEFAULT_*` vars commented or db-init didn't run        | Uncomment vars in env_backend.env, check `docker logs eneo_db_init`                            |
-| Can't see Users page in Admin         | `USING_ACCESS_MANAGEMENT=false` (default is `true`)     | Set to `true`, restart backend                                                                 |
-| Frontend shows wrong API URL          | `PUBLIC_ENEO_BACKEND_URL` incorrect                     | Set to the external origin (not localhost in prod)                                             |
-| Browser requests hit `/api/api/v1/…`  | `PUBLIC_ENEO_BACKEND_URL` ends with `/api`              | Use the bare origin, e.g. `https://eneo.example.com`                                           |
-| Large file uploads fail               | Admin policy or selected storage capacity is lower    | Review configured, effective, and source values in Admin > File storage                        |
-| "Failed to decrypt credential"        | `ENCRYPTION_KEY` missing or changed                     | Set correct key or re-enter credentials                                                        |
-| Credentials API returns 404           | `TENANT_CREDENTIALS_ENABLED=false`                      | Set to `true`, requires `ENCRYPTION_KEY`                                                       |
-| OIDC redirect fails                   | `PUBLIC_ORIGIN` mismatch                                | Must match in backend, frontend, AND the IdP redirect URI (`{PUBLIC_ORIGIN}/login/callback`)   |
+| Symptom                               | Likely Cause                                            | Fix                                                                                                                                   |
+| ------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Can't login with default credentials  | `DEFAULT_*` vars commented or db-init didn't run        | Uncomment vars in env_backend.env, check `docker logs eneo_db_init`                                                                   |
+| Can't see Users page in Admin         | `USING_ACCESS_MANAGEMENT=false` (default is `true`)     | Set to `true`, restart backend                                                                                                        |
+| Frontend shows wrong API URL          | `PUBLIC_ENEO_BACKEND_URL` incorrect                     | Set to the external origin (not localhost in prod)                                                                                    |
+| Browser requests hit `/api/api/v1/…`  | `PUBLIC_ENEO_BACKEND_URL` ends with `/api`              | Use the bare origin, e.g. `https://eneo.example.com`                                                                                  |
+| Large file uploads fail               | Admin policy or selected storage capacity is lower      | Review configured, effective, and source values in Admin > File storage                                                               |
+| "Failed to decrypt credential"        | `ENCRYPTION_KEY` missing or changed                     | Set correct key or re-enter credentials                                                                                               |
+| Credentials API returns 404           | `TENANT_CREDENTIALS_ENABLED=false`                      | Set to `true`, requires `ENCRYPTION_KEY`                                                                                              |
+| OIDC redirect fails                   | `PUBLIC_ORIGIN` mismatch                                | Must match in backend, frontend, AND the IdP redirect URI (`{PUBLIC_ORIGIN}/login/callback`)                                          |
 | Crawls not processing                 | Crawler worker unavailable or execution leases expired  | Check `/api/healthz/crawler`; an increasing `oldest_active_age_seconds` or nonzero `expired_leases` identifies stalled lifecycle work |
-| Crawls/uploads not working            | Worker not running or no embedding model                | Check both workers are running, enable embedding model in Admin → Models                       |
-| Flow remains queued                   | Execution worker not running                            | Check `task-execution-worker`; its queue is separate from the general worker                   |
-| Flow recovery or outboxes are delayed | Maintenance worker not running                          | Check `task-maintenance-worker` and `/api/healthz/flows`                                       |
-| Can't create Apps                     | No transcription model enabled                          | Admin → Models → Transcription models tab, enable Whisper                                      |
-| JWT token invalid                     | Backend `JWT_SECRET` changed since the token was issued | Tokens signed with the old key are rejected; sign in again                                     |
-| Worker jobs stuck or slow             | Worker overloaded                                       | Reduce `WORKER_MAX_JOBS` or increase resources                                                 |
-| `ECONNREFUSED 127.0.0.1:8000`         | Frontend using localhost instead of Docker service      | Set `ENEO_BACKEND_SERVER_URL=http://backend:8000` (use service name, not localhost)            |
-| HTTP to HTTPS redirect broken         | Missing Traefik label                                   | Ensure `traefik.enable=true` label on traefik service                                          |
-| 502 Bad Gateway                       | Domain not replaced in docker-compose.yml               | Replace `your-domain.com` in all 4 locations                                                   |
-| SCIM provisioning returns 404         | Reverse proxy does not forward `/scim`                  | Route `/scim/*` to the backend (see [Reverse Proxy Requirements](#reverse-proxy-requirements)) |
+| Crawls/uploads not working            | Worker not running or no embedding model                | Check both workers are running, enable embedding model in Admin → Models                                                              |
+| Flow remains queued                   | Execution worker not running                            | Check `task-execution-worker`; its queue is separate from the general worker                                                          |
+| Flow recovery or outboxes are delayed | Maintenance worker not running                          | Check `task-maintenance-worker` and `/api/healthz/flows`                                                                              |
+| Can't create Apps                     | No transcription model enabled                          | Admin → Models → Transcription models tab, enable Whisper                                                                             |
+| JWT token invalid                     | Backend `JWT_SECRET` changed since the token was issued | Tokens signed with the old key are rejected; sign in again                                                                            |
+| Worker jobs stuck or slow             | Worker overloaded                                       | Reduce `WORKER_MAX_JOBS` or increase resources                                                                                        |
+| `ECONNREFUSED 127.0.0.1:8000`         | Frontend using localhost instead of Docker service      | Set `ENEO_BACKEND_SERVER_URL=http://backend:8000` (use service name, not localhost)                                                   |
+| HTTP to HTTPS redirect broken         | Missing Traefik label                                   | Ensure `traefik.enable=true` label on traefik service                                                                                 |
+| 502 Bad Gateway                       | Domain not replaced in docker-compose.yml               | Replace `your-domain.com` in every router                                                                                             |
+| SCIM provisioning returns 404         | Reverse proxy does not forward `/scim`                  | Route `/scim/*` to the backend (see [Reverse Proxy Requirements](#reverse-proxy-requirements))                                        |
 
 ### Database Shared Memory Errors
 
@@ -1222,6 +1225,11 @@ procedure](/guides/object-content-storage#back-up-and-restore), including
 checksum and skew-recovery checks.
 
 ### Updating Eneo
+
+When upgrading from 2.3, [choose the web app](#choose-web-app) before
+switching files. Include the selected profiles and overlays in every command
+below. For a parallel beta, use both `-f docker-compose.yml` and
+`-f docker-compose.web-next.yml`.
 
 <Steps>
 ### Select a complete release bundle
@@ -1501,28 +1509,264 @@ job has finished, or after an hour when no job holds it.
 - [Object Content Storage](/guides/object-content-storage) - Configure SeaweedFS, MinIO, backups, and readiness
 - [Release SBOMs and Attestations](/docs/release-sboms) - Verify shipped image digests and provenance
 
+## Choose the web app when upgrading from 2.3 [#choose-web-app]
+
+These instructions use the reference Docker Compose and Traefik files.
+Replace the example hostnames with your own.
+
+| Choose one | Main host (`eneo.example.com`) | Second host (`beta.example.com`) |
+| --- | --- | --- |
+| [1. Keep Svelte only](#svelte-only) | Svelte | None |
+| [2. Offer React alongside Svelte](#run-the-react-beta-alongside-the-existing-app) | Svelte with an optional invitation | React |
+| [3. Switch to React](#react-main) | React | None |
+
+**Changing images alone leaves the 2.3 routing in place.** The 2.3 base
+file sends pages to Svelte and ignores `FRONTEND_ROUTER_PRIORITY`. The **new**
+`docker-compose.yml` sends pages to React by default. The steps below assume
+you update your Compose files to match the new release.
+
+### Prepare the upgrade [#prepare-web-app]
+
+1. Follow the [upgrade checklist](/guides/upgrade-notes#before-you-upgrade).
+   Rehearse on staging. Save your existing Compose files, environment files,
+   release bundle and exact command. Plan one [backup and migration](#updating-eneo)
+   for the shared installation, even with both apps.
+2. Use `release.env` and `release.json` from the same release. In a separate
+   directory, [get the deployment files](#get-deployment-files) at the
+   revision in `release.json`. Compare the files and carry over your local
+   settings, volumes and networks. Update your existing `.env` and `env_*.env`
+   in place. Never overwrite them with templates or regenerate existing secrets.
+3. In the new `docker-compose.yml`, replace **every** `your-domain.com` with
+   the main hostname, including the new `eneo-web-app-main-secure` rule.
+   Retain your certificate email in place of `your-email@domain.com`.
+   Keep the main HTTPS URL in `PUBLIC_ORIGIN` in `env_backend.env`. Keep
+   `env_frontend.env` configured for Svelte so you can switch back.
+4. Apply **one** option below. Set the routing and browser flags in the
+   deployment `.env`. Compose overrides those flags in `env_backend.env`.
+   Retain your storage, module and other profiles and overlays on every
+   command. The examples below assume no other options.
+
+For a custom proxy, keep API routes on `backend:8000`. Route pages and
+sign-in callbacks to `frontend:3000` on a Svelte host and `backend:8000`
+on a React host. Preserve the public `Host` header and exclude `/internal-mcp`
+and its subpaths from public routing. If you manage the backend directly, set
+`WEB_APP_ENABLED=true` and `BROWSER_SESSION_ENABLED=true` there to serve React.
+
+**Already running the 2.3 Next.js beta?** Replace the old beta file with the
+new overlay for option 2, or omit it for options 1 and 3. Remove
+`--profile web-next` and the `web-next` entry in `COMPOSE_PROFILES`. Move any
+public links you still need from `env_web_next.env` to `env_backend.env`.
+The new app uses backend authentication and needs no `SESSION_SECRET`. Retire
+the old `web-next` container when you switch. Use `up -d --remove-orphans`
+only after checking that no other service in the same project would be
+removed. The backend image now includes React.
+
+### 1. Keep Svelte only [#svelte-only]
+
+Set these values in `.env` and omit `docker-compose.web-next.yml`.
+
+```dotenv
+FRONTEND_ROUTER_PRIORITY=7
+WEB_APP_ENABLED=false
+BROWSER_SESSION_ENABLED=false
+```
+
+Set `SHOW_NEW_APP_BANNER=false` in `env_frontend.env`. No second hostname
+or extra sign-in callback is needed. Priority `7` is essential even with
+React disabled. Otherwise the web router still sends pages to a backend
+that cannot serve them.
+
+[Check the configuration and deploy](#check-web-app). Sign in at the main
+address and confirm that Svelte opens without a beta invitation.
+
+<span id="run-the-next-beta-alongside-the-existing-app" />
+
+### 2. Offer React alongside Svelte [#run-the-react-beta-alongside-the-existing-app]
+
+People keep using Svelte at `https://eneo.example.com` and can try React at
+`https://beta.example.com`. **Both apps change the same data.** They share
+accounts, permissions, conversations, assistants, files and one backend.
+Each host has its own session. Users sign in separately. Signing out
+locally in one app leaves the other session active.
+
+1. Point a separate DNS name at the same proxy and enable HTTPS. Keep the
+   original `Host` header. Use a hostname, not a path such as `/beta`.
+   Keep `PUBLIC_ORIGIN` on the main host. For a link back to Svelte, set
+   `LEGACY_APP_URL=https://eneo.example.com` in `env_backend.env`.
+
+2. Set these values in `.env`. Use the hostname without `https://` for
+   `WEB_NEXT_HOST`.
+
+   ```dotenv
+   FRONTEND_ROUTER_PRIORITY=7
+   WEB_APP_ENABLED=true
+   BROWSER_SESSION_ENABLED=true
+   WEB_NEXT_HOST=beta.example.com
+   ```
+
+   Add `-f docker-compose.web-next.yml` after `-f docker-compose.yml` on
+   every Compose command. The overlay routes the beta host to the same
+   backend and forces both flags on. **Without priority `7`, both hosts
+   show React.** Leave `SHOW_NEW_APP_BANNER=false` in `env_frontend.env`
+   until you have tested both hosts.
+
+3. **If you use SSO**, keep the original callback. With settings stored
+   in Eneo (`FEDERATION_ENABLED=true`), add
+   `https://beta.example.com/login/callback` to `additional_redirect_uris`
+   for each participating organisation and register the same URL with the
+   identity provider. With `OIDC_*` environment settings alone, Eneo only
+   accepts the callback at `PUBLIC_ORIGIN`. For SSO on both hosts,
+   [configure the provider in Eneo](/guides/oidc-federation/single-tenant#move-the-settings-into-eneo)
+   first. If you use the Svelte-specific Zitadel login,
+   [migrate to OIDC](/guides/oidc-federation#migrate-from-the-zitadel-settings)
+   before trying React. React uses the backend federation flow, including
+   for MobilityGuard. It has no separate OIDC client.
+
+4. For SharePoint and Confluence, retain `OAUTH_CALLBACK_URL` for the existing UI
+   and append the beta callback to `OAUTH_CALLBACK_URLS` in `env_backend.env`.
+   Keep any existing entries. This example adds one extra URL.
+
+   ```dotenv
+   OAUTH_CALLBACK_URLS=["https://beta.example.com/integrations/callback/token/"]
+   ```
+
+   Register both full callback URLs with the provider, including the trailing
+   slash. The backend accepts only exact registered values and binds the chosen
+   callback to the initiating user's single-use OAuth state. Existing clients
+   that omit a callback keep using the default. Finish or restart any
+   pending integration sign-ins during the upgrade.
+
+5. If MCP Apps are enabled, add the beta origin to `MCP_APP_HOST_ORIGINS` in
+   `env_backend.env`, retaining any existing entries.
+
+   ```dotenv
+   MCP_APP_HOST_ORIGINS=["https://beta.example.com"]
+   ```
+
+   Keep `MCP_APP_CONTENT_BASE_URL` on a separate origin from both frontends.
+   This permits the beta to frame tool views without weakening their isolation.
+
+6. [Check the configuration and deploy](#check-web-app). Open both hosts
+   directly. Confirm Svelte on the main host and React on the beta host.
+   Test each sign-in method, logout, streaming chat, files, organisation
+   permissions, tool views and any integrations in both apps. Only then
+   [enable the invitation in Svelte](#enable-the-invitation-banner) if desired.
+
+### 3. Switch the main host to React [#react-main]
+
+<Callout type="warning">
+  **Using a custom proxy?** Changing the destination of `/` from
+  `frontend:3000` to `backend:8000` can expose internal MCP endpoints. First exclude
+  `/internal-mcp` and all its subpaths from public backend routing for every
+  HTTP method. The reference Traefik rules already do this.
+  [Verify the routing](#check-internal-mcp) before opening access to users.
+</Callout>
+
+Set these values in `.env`. Omit `docker-compose.web-next.yml` and remove
+`WEB_NEXT_HOST` to retire the beta address.
+
+```dotenv
+FRONTEND_ROUTER_PRIORITY=1
+WEB_APP_ENABLED=true
+BROWSER_SESSION_ENABLED=true
+```
+
+- In `env_backend.env`, remove `LEGACY_APP_URL` so the return link cannot
+  lead back to React. In `env_frontend.env`, set `SHOW_NEW_APP_BANNER=false`.
+- Forward the public `Host` header to the backend. For SSO, register
+  `https://eneo.example.com/login/callback` with the identity provider.
+  Keep the main host's integration callbacks. If you use the Svelte-specific
+  Zitadel login, [migrate to OIDC](/guides/oidc-federation#migrate-from-the-zitadel-settings)
+  before switching. Tell users they will need to sign in again.
+- [Check the configuration and deploy](#check-web-app). Open the usual
+  address, confirm React loads and test sign-in and chat. If sign-in fails,
+  [route the main host back to Svelte](#main-host-and-ui-rollback).
+
+### Check the configuration and deploy [#check-web-app]
+
+Validate the selected files before the maintenance window. Run only the
+command for your option. `config --quiet` checks Compose without starting
+containers. It cannot verify DNS, TLS or sign-in.
+
+**Options 1 and 3**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml config --quiet
+```
+
+**Option 2**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml -f docker-compose.web-next.yml config --quiet
+```
+
+Follow [Updating Eneo](#updating-eneo) with those same files and profiles
+throughout. After stopping old writers and taking the backup, use the same
+command with `pull` and then `run --rm db-init` in place of `config --quiet`.
+Stop if the migration fails. If you check the migration history with
+`alembic heads` in the new backend image, expect a single head.
+
+**After a successful migration**, or when changing the UI on the same
+release, run the matching command below. A plain `restart` does not reload
+environment files or labels. Check the services with `ps` in place of `up -d`.
+
+**Options 1 and 3**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml up -d
+```
+
+**Option 2**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml -f docker-compose.web-next.yml up -d
+```
+
+Check each active host over HTTPS. Replace the example hostname and confirm
+that `/version` reports the selected release and `/api/healthz` succeeds.
+On a React host, `HEAD /healthz` should also return `200`. Check the
+actual app and sign-in for your option. API health alone cannot tell you
+which app is serving pages.
+
+```bash
+curl -fsS https://eneo.example.com/version
+curl -fsS https://eneo.example.com/api/healthz
+```
+
+#### Verify that the public proxy excludes internal MCP routes [#check-internal-mcp]
+
+Before switching traffic, check that no public rule forwards `/internal-mcp`
+or any path under `/internal-mcp/` to the backend. Apply the exclusion to
+all HTTP methods on the main host and any beta host. See the two
+[nginx rules](#using-nginx-instead-of-traefik).
+
+Test the new configuration from outside the deployment network. Run this
+once per public host, replacing the example URL. Enable proxy access logs
+that show the selected upstream service for the test.
+
+```bash
+origin=https://eneo.example.com
+for path in /api/healthz /internal-mcp /internal-mcp/ /internal-mcp/route-check; do
+  curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{url_effective}\n' "$origin$path"
+done
+```
+
+Confirm that `/api/healthz` reaches the backend and returns `200`. In the same
+logs, check that **none of the three internal paths reaches the backend**.
+The nginx example returns `404` at the proxy. With the reference Traefik
+rules, Svelte can receive these requests on the main host and redirect to
+sign-in. A `404` alone is inconclusive because the backend can also return it
+for an unknown path.
+
 ## Main host and UI rollback
 
-The reference `docker-compose.yml` serves React pages and assets from the backend
-on the main HTTPS host. It sets `WEB_APP_ENABLED=true` and
-`BROWSER_SESSION_ENABLED=true` on that service. These Compose values override
-`env_backend.env`; the backend defaults remain `false` in other deployments.
-The web app signs in only through the browser session, so the backend refuses
-to start with `WEB_APP_ENABLED=true` and `BROWSER_SESSION_ENABLED=false`. To
-stop serving React pages, use the `FRONTEND_ROUTER_PRIORITY=7` rollback below;
-`WEB_APP_ENABLED=false` also needs it, since the backend then serves no pages.
-The Svelte service stays in the release bundle for UI rollback.
-
-Before switching an existing installation, rehearse the upgrade on staging.
-Keep `PUBLIC_ORIGIN` and the existing main-host OIDC and integration callbacks
-registered. Retain a separate `MCP_APP_CONTENT_BASE_URL` origin for tool views.
-Unset `LEGACY_APP_URL` in `env_backend.env` when switching the main host to React:
-an old link to that host would no longer lead to Svelte. Restart the backend after
-changing its environment.
-
-Tell users they must sign in again when the new app takes over. React uses the
-backend's host-only `__Host-eneo_web` session; it does not import Svelte sessions.
-Returning to Svelte uses its own session and may require signing in again.
+When React is enabled, Traefik priority controls which app appears on the
+main host. A separate beta host is unaffected. Each app has its own session,
+so users may need to sign in again.
 
 The HTTPS routing order is:
 
@@ -1550,14 +1794,16 @@ docker compose --env-file .env --env-file release.env \
 
 The API stays on the backend. A retained beta overlay also has priority 5, so
 it cannot override rollback when `WEB_NEXT_HOST` equals the main host. A beta
-on a separate hostname continues to serve React. To restore React on the main
-host, remove the variable or set it to `1`, then run the same command.
+on a separate hostname continues to serve React. If both browser flags remain
+enabled, set priority `1` and run the same command to restore React. If you
+disabled React, follow [option 3](#react-main) instead.
 
 UI rollback changes routing only. It does not restore or downgrade the database,
 undo writes made in React, or roll back backend migrations. Both apps use the
 same accounts and data.
 
-Before rollout, verify the following on the installation's real HTTPS endpoint:
+For each host serving **React**, verify the public HTTPS endpoint before rollout.
+Use the beta hostname for option 2 and the main hostname for option 3.
 
 ```bash
 curl -sS -D - -o /dev/null https://your-domain.com/spaces/list
@@ -1573,76 +1819,6 @@ With rollback enabled, verify that main-host pages reach Svelte while API calls
 still reach the backend. Outside development, `/docs` and `/redoc` return 404;
 use `/openapi.json`. Local Compose checks do not establish these TLS or provider
 results.
-
-<span id="run-the-next-beta-alongside-the-existing-app" />
-
-## Run the React beta alongside the existing app
-
-The React/Vite app is built into `ghcr.io/eneo-ai/eneo-backend`.
-FastAPI serves its pages, assets, API and authentication callbacks. There is no
-separate `eneo-web-next` image, Node server or frontend session secret. The
-Svelte frontend remains `ghcr.io/eneo-ai/eneo-frontend` as the main host's rollback
-service. The optional overlay adds another hostname for the same React app.
-
-Deploy both against **one backend** from one release bundle. They share accounts,
-permissions, conversations, assistants, files, workers and database changes.
-Beta writes change the same data; this is not a separate sandbox.
-
-Choose a separate HTTPS hostname for a parallel beta. The names below are
-examples: each installation supplies its own hostname. Keep the main host's
-backend `PUBLIC_ORIGIN` unchanged. No additional database, Redis, worker or
-backend instance is needed.
-
-1. Back up the existing database and storage, and rehearse the upgrade on staging.
-   Apply backend migrations once with the backend release; confirm
-   `alembic heads` reports a single head.
-2. Set `WEB_NEXT_HOST=beta.example.com` in the deployment `.env`. Leave
-   `LEGACY_APP_URL` unset when the main host serves React. Add the optional
-   overlay to your existing Compose invocation, preserving any storage or module
-   overlays:
-
-   ```bash
-   docker compose --env-file .env --env-file release.env \
-     -f docker-compose.yml -f docker-compose.web-next.yml up -d
-   ```
-
-   The overlay routes the beta host to the backend with HTTPS. It excludes
-   `/internal-mcp` and its subpaths from this public router. Both browser flags
-   are already enabled by the base Compose file. The Svelte service and its
-   rollback control stay in place.
-3. For generic OIDC federation, add
-   `https://beta.example.com/login/callback` to each applicable federation
-   configuration's `additional_redirect_uris`, and register the same URI with the
-   identity provider. Keep the existing canonical callback registered. Identity
-   providers, including MobilityGuard, use the backend's federation flow; the
-   React app has no separate OIDC client.
-   Single-tenant OIDC continues to use its configured `PUBLIC_ORIGIN` callback;
-   adding a beta hostname does not register an additional accepted callback.
-4. For SharePoint and Confluence, retain `OAUTH_CALLBACK_URL` for the existing UI
-   and add this backend runtime variable (a JSON array):
-
-   ```dotenv
-   OAUTH_CALLBACK_URLS=["https://beta.example.com/integrations/callback/token/"]
-   ```
-
-   Register both full callback URLs with the provider, including the trailing
-   slash. The backend accepts only exact registered values and binds the chosen
-   callback to the initiating user's single-use OAuth state. Existing clients
-   that omit a callback keep using the default. Restart the backend after changing
-   its environment; finish or restart in-flight integration logins during upgrade.
-5. If MCP Apps are enabled, add the beta origin to `MCP_APP_HOST_ORIGINS` in
-   `env_backend.env`, retaining any existing entries:
-
-   ```dotenv
-   MCP_APP_HOST_ORIGINS=["https://beta.example.com"]
-   ```
-
-   Keep `MCP_APP_CONTENT_BASE_URL` on a separate origin from both frontends.
-   This permits the beta to frame tool views without weakening their isolation.
-6. Verify password/federated login, logout, streaming chat, files, tenant
-   permissions, tool views and both integration providers in each UI before
-   inviting users. Separate hosts have separate host-only sessions. SSO can reuse
-   the provider session, but a local logout in one UI does not log out the other.
 
 ## Backend image and runtime settings
 
@@ -1664,8 +1840,10 @@ shows the frontend's build version and, when supplied, commit alongside the
 backend's runtime version. Changing runtime environment variables does not
 change the identity embedded in the frontend assets.
 
-Configure the following in `env_backend.env`. The defaults below are backend
-defaults; the reference Compose file sets both enable flags to `true` itself.
+The table shows backend defaults. In the reference Compose deployment,
+set `WEB_APP_ENABLED` and `BROWSER_SESSION_ENABLED` in `.env`. They both
+default to `true` there. The backend refuses to start with the app enabled
+and browser sessions disabled. Set the other values in `env_backend.env`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -1689,12 +1867,6 @@ Outside development, enabling either browser flag makes `/docs` and `/redoc`
 must not run on the session's origin. `/openapi.json` remains available for API
 tools and documentation clients.
 
-For a local test installation that previously ran the Next beta, remove the
-`web-next` entry from `COMPOSE_PROFILES` and remove the unused `env_web_next.env`
-after moving its public links into `env_backend.env`. Recreate the stack with
-the overlay above and `up -d --remove-orphans` to remove the old standalone
-container. Keep other active profiles and overlays.
-
 With `ENVIRONMENT=development`, the backend refuses to start with
 `BROWSER_SESSION_ENABLED=true` unless `PUBLIC_ORIGIN` is a `localhost` or
 `127.0.0.1` URL, so the development cookie, which is not marked Secure, never
@@ -1709,28 +1881,35 @@ every day, set `BROWSER_SESSION_MAX_AGE` to `1440`.
 
 ### Enable the invitation banner
 
-Set these **Svelte frontend runtime** variables and restart that frontend:
+After testing both hosts, set these values in `env_frontend.env`.
 
 ```dotenv
 SHOW_NEW_APP_BANNER=true
 NEW_APP_URL=https://beta.example.com
 ```
 
-The flag defaults to `false`. Both an enabled flag and a valid HTTP(S) destination
-are required. The invitation appears in the signed-in shell and opens a new tab,
-leaving the current app available. Setting the flag back to `false` hides it; the
-beta remains reachable by its URL. The banner is discoverability, not access control.
+Recreate the Svelte service with the same files and profiles used for deployment.
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml -f docker-compose.web-next.yml up -d --no-deps frontend
+```
+
+Sign in to Svelte and select **Try the new app (opens in a new tab)**.
+Confirm that React opens on the beta host. The banner is off by default
+and needs both the flag and a valid HTTP(S) URL.
+`SHOW_NEW_APP_BANNER=false` hides the invitation after you recreate the
+service. Anyone with the address can still reach the beta.
 
 Flows are built, run and administered only in the new app. `NEW_APP_URL` alone,
 without the banner flag, makes the Svelte space menu's **Flows** entry open that
 space's flows page in the new app; without it the Svelte app shows no Flows entry.
 
-To withdraw the beta, disable the invitation, remove the beta overlay from the
-Compose invocation and recreate the backend so its beta ingress labels are
-removed. The base configuration keeps the main React host and both browser flags
-enabled. Keep the shared backend and database running. Do not downgrade
-the shared database simply to turn off the beta; a backend rollback is a separate
-operation that requires a tested migration/restore plan and preserved user data.
+To withdraw the beta and keep Svelte, follow [option 1](#svelte-only).
+Run `up -d` without the beta file so Compose updates both the backend and
+frontend. Check that the beta host no longer serves the app and remove the
+beta callbacks and MCP host entry when no longer used. Keep the shared
+database and its migrations in place.
 
 Before release, require the normal CI/E2E checks, source/dependency/secret scans
 and the deployment's application-image security checks. Review the temporary dependency

@@ -23,6 +23,8 @@ Quick deployment reference for Eneo using Docker Compose.
 
 ## Quick Start
 
+Upgrading from 2.3? [Choose Svelte, both apps or React](https://docs.eneo.ai/dev/guides/deployment#choose-web-app) before replacing the Compose file.
+
 ```bash
 # 1. Copy templates
 cp env_backend.template env_backend.env
@@ -34,9 +36,9 @@ chmod 600 .env env_backend.env env_frontend.env env_db.env
 # 2. Set the three third-party image digest suffixes (Traefik, pgvector, Redis) in .env.
 #    Eneo images come from the selected release's release.env (step 7).
 
-# 3. Edit docker-compose.yml:
-#    - Replace your-email@domain.com with your Let's Encrypt email
-#    - Replace your-domain.com in all 4 locations with your actual domain
+# 3. Edit docker-compose.yml (every line to edit is marked "# CHANGE THIS"):
+#    - your-email@domain.com (Let's Encrypt email, 1 location)
+#    - your-domain.com (your main domain, every occurrence)
 
 # 4. Configure env_db.env:
 #    - POSTGRES_PASSWORD=your-secure-password
@@ -54,8 +56,7 @@ chmod 600 .env env_backend.env env_frontend.env env_db.env
 #    - The default deployment uses bounded PostgreSQL-inline content
 #    - Follow https://docs.eneo.ai/guides/object-content-storage before enabling it
 
-# 6. Configure env_frontend.env:
-#    - JWT_SECRET=<same as backend>
+# 6. Configure env_frontend.env for Svelte and UI rollback:
 #    - ENEO_BACKEND_URL=https://your-domain.com
 #    - ENEO_BACKEND_SERVER_URL=http://backend:8000
 #    - PUBLIC_ENEO_BACKEND_URL=https://your-domain.com

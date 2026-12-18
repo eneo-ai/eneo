@@ -102,6 +102,8 @@ class TestValidateHeaders:
             "TraceState",
             "baggage",
             "x-eneo-tenant-id",
+            "X-Stainless-Retry-Count",
+            "x-stainless-read-timeout",
         ],
     )
     def test_reserved_names_are_rejected_case_insensitively(self, name: str):
@@ -341,6 +343,17 @@ class TestRequestHeaders:
         )
         with pytest.raises(OutboundHeadersBlocked, match="missing_required_value"):
             request_headers(outcomes)
+
+    def test_a_reserved_name_saved_earlier_blocks_the_request(self):
+        outcomes = evaluate_headers(
+            [_header("5", name="X-Stainless-Retry-Count")], None
+        )
+        with pytest.raises(OutboundHeadersBlocked) as exc_info:
+            request_headers(outcomes)
+        assert (exc_info.value.header_name, exc_info.value.reason) == (
+            "X-Stainless-Retry-Count",
+            "reserved_name",
+        )
 
     def test_total_bound(self):
         headers = [_header("v" * 1000, name=f"X-{i}") for i in range(5)]

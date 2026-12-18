@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@astryxdesign/core/Button";
+import { FieldLabel } from "@astryxdesign/core/Field";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useTranslations } from "use-intl";
 import { useEffect, useId, useRef, useState } from "react";
@@ -142,33 +143,46 @@ export function ColorField({
     if (verdicts) announce(verdicts);
   }
 
-  const noteIds = [textOnWarning && `${id}-text-on`, contrastLabel && `${id}-contrast`]
+  const descriptionId = `${id}-description`;
+  const noteIds = [
+    descriptionId,
+    textOnWarning && `${id}-text-on`,
+    contrastLabel && `${id}-contrast`
+  ]
     .filter(Boolean)
     .join(" ");
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-end gap-2">
-        <span className="relative mb-1 h-8 w-12 shrink-0">
-          {clearable && !draft && (
-            // No colour chosen: an empty, dashed swatch instead of a misleading default.
-            <span
-              className="border-ax-border absolute inset-0 rounded-lg border border-dashed"
-              aria-hidden="true"
-            />
-          )}
+      <FieldLabel
+        inputID={id}
+        label={label}
+        description={description}
+        descriptionID={descriptionId}
+      />
+      <div className="flex flex-wrap items-start gap-2">
+        <span className="relative h-(--size-element-md) w-12 shrink-0">
           <input
+            id={id}
             type="color"
-            className={`border-ax-border-control h-8 w-12 cursor-pointer rounded-lg border bg-transparent p-0.5 ${clearable && !draft ? "opacity-0" : ""}`}
+            className={`border-ax-border-control peer size-full cursor-pointer rounded-lg border bg-transparent p-0.5 ${clearable && !draft ? "opacity-0" : ""}`}
             aria-label={`${label}: ${t("widget_admin_primary_color_picker")}`}
+            aria-describedby={noteIds}
             value={pickerValue}
             disabled={disabled}
             onChange={(event) => typed(event.target.value)}
           />
+          {clearable && !draft && (
+            // Show focus on the empty swatch without revealing the picker's fallback colour.
+            <span
+              className="border-ax-border-control outline-ring pointer-events-none absolute inset-0 rounded-lg border border-dashed peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2"
+              aria-hidden="true"
+            />
+          )}
         </span>
         <TextInput
           label={label}
-          description={description}
+          isLabelHidden
           value={draft}
           onChange={typed}
           placeholder={clearable ? t("widget_admin_header_color_none") : DEFAULT_PRIMARY_COLOR}
@@ -177,13 +191,12 @@ export function ColorField({
           status={
             invalid ? { type: "error", message: t("widget_admin_contrast_invalid") } : undefined
           }
-          aria-describedby={noteIds || undefined}
-          width={180}
+          aria-describedby={noteIds}
+          width="min(11.25rem, 100% - 3.5rem)"
         />
         {clearable && draft && !disabled && (
           <Button
             variant="ghost"
-            size="sm"
             label={t("widget_admin_color_reset")}
             onClick={() => {
               setDraft("");
