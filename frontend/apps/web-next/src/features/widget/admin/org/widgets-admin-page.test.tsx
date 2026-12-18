@@ -347,7 +347,8 @@ describe("WidgetsAdminPage policy", () => {
       name: "Slå på kravet på godkännande?"
     });
     expect(dialog.textContent).toContain("utan sina källor, bilagor, verktyg och specialister");
-    expect(dialog.textContent).toContain("Aktiva widgetar just nu: 2.");
+    expect(dialog.textContent).toContain("Tidigare godkända resurser förblir tillgängliga");
+    expect(dialog.textContent).toContain("antalet aktiva widgetar i organisationen är 2.");
     await act(async () => {
       await expectNoAxeViolations(document.body);
     });
@@ -365,19 +366,20 @@ describe("WidgetsAdminPage policy", () => {
     await waitFor(() => expect(toggle.checked).toBe(true));
   });
 
-  it("resource approval is saved at once when no widget is live", async () => {
-    api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
-      ok({ ...policy, ...init.body })
-    );
-    showPage({
-      items: [overviewItem({ status: "paused" })],
-      route: "/admin/widgets?tab=policy"
-    });
-    await screen.findByText("0 aktiva");
-    fireEvent.click(await screen.findByRole("switch", accessApproval));
-    await savesAccessApproval(true);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-  });
+  it.each([0, 1])(
+    "asks with a fresh count of %i even if the cached count was zero",
+    async (active) => {
+      showPage({ items: [], route: "/admin/widgets?tab=policy" });
+      await screen.findByText("0 aktiva");
+      api.GET.mockImplementationOnce(() => ok(overview(active ? [overviewItem()] : [])));
+      fireEvent.click(await screen.findByRole("switch", accessApproval));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain(
+        `antalet aktiva widgetar i organisationen är ${active}.`
+      );
+      expect(api.PATCH).not.toHaveBeenCalled();
+    }
+  );
 
   it("turning resource approval off gives access back, so it never asks", async () => {
     api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
@@ -407,7 +409,7 @@ describe("WidgetsAdminPage policy", () => {
     const dialog = await screen.findByRole("alertdialog", {
       name: "Slå på kravet på godkännande?"
     });
-    expect(dialog.textContent).not.toContain("Aktiva widgetar just nu");
+    expect(dialog.textContent).toContain("Det gick inte att hämta antalet aktiva widgetar");
     expect(api.PATCH).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@b625880f7bf1
+translationSource: guides/upgrade-notes.mdx@6fd50c4d0f88
 ---
 
 import { Callout } from "nextra/components";
@@ -471,6 +471,14 @@ Resultatet måste vara noll. En session med båda ägarna eller utan ägare
 stoppar `db-init`. Det nya schemat kräver att varje session hör till exakt
 en användare, en API-nyckel eller en widget. Efter uppgraderingen skulle
 frågan även räkna giltiga widgetsessioner.
+
+Om ni har testat widgetar på `develop` före lanseringen, säkerhetskopiera
+databasen före uppgraderingen. Uppgraderingen tar bort ursprung som tillåter
+en hel toppdomän, till exempel `https://*.se`. Den pausar aktiva widgetar som
+förlorar sitt sista ursprung eller skulle få tillgång till kopplade specialister
+för första gången. Granska pausade widgetar, lägg till giltiga ursprung där
+det behövs och aktivera dem igen. En nedgradering återställer inte borttagna
+ursprung.
 
 Vid nedgradering till 2.3 försvinner widgettabeller och widgetsamtal.
 Säkerhetskopiera databasen först. Se [Webbwidgetar](/guides/embed-widget)

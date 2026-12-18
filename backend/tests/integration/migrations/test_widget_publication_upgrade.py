@@ -177,6 +177,22 @@ def test_upgrade_removes_wildcards_over_a_whole_top_level_domain(database):
         only_broad = _widget(
             cursor, tenant_id, space_id, target, origins=("https://*.se:*",)
         )
+        draft = _widget(
+            cursor,
+            tenant_id,
+            space_id,
+            target,
+            status="draft",
+            origins=("https://*.se",),
+        )
+        paused = _widget(
+            cursor,
+            tenant_id,
+            space_id,
+            target,
+            status="paused",
+            origins=("https://*.se",),
+        )
         untouched = _widget(
             cursor, tenant_id, space_id, target, origins=("https://*.kommun.se",)
         )
@@ -185,14 +201,23 @@ def test_upgrade_removes_wildcards_over_a_whole_top_level_domain(database):
 
     with closing(_autocommit(database)) as connection, connection.cursor() as cursor:
         cursor.execute(
-            "SELECT id, allowed_origins, revision FROM widgets WHERE tenant_id = %s",
+            "SELECT id, allowed_origins, revision, status, paused_at IS NOT NULL, "
+            "token_generation FROM widgets WHERE tenant_id = %s",
             (tenant_id,),
         )
         after = {row[0]: row[1:] for row in cursor.fetchall()}
     assert after == {
-        mixed: (["https://www.kommun.se", "https://*.kommun.se:*"], 1),
-        only_broad: ([], 1),
-        untouched: (["https://*.kommun.se"], 0),
+        mixed: (
+            ["https://www.kommun.se", "https://*.kommun.se:*"],
+            1,
+            "active",
+            False,
+            0,
+        ),
+        only_broad: ([], 1, "paused", True, 1),
+        draft: ([], 1, "draft", False, 0),
+        paused: ([], 1, "paused", False, 0),
+        untouched: (["https://*.kommun.se"], 0, "active", False, 0),
     }
-    for origins, _revision in after.values():
+    for origins, *_ in after.values():
         assert normalize_allowed_origins(origins) == origins

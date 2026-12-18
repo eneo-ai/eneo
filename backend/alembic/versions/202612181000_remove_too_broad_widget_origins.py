@@ -19,27 +19,35 @@ def upgrade() -> None:
     op.execute(
         sa.text(
             """
-            UPDATE widgets
-            SET allowed_origins = COALESCE(
-                    (
-                        SELECT jsonb_agg(kept.origin ORDER BY kept.position)
-                        FROM jsonb_array_elements_text(widgets.allowed_origins)
-                            WITH ORDINALITY AS kept(origin, position)
-                        WHERE kept.origin !~ :too_broad
-                    ),
-                    '[]'::jsonb
-                ),
-                revision = revision + 1
-            WHERE EXISTS (
-                SELECT 1
-                FROM jsonb_array_elements_text(widgets.allowed_origins) AS origin
-                WHERE origin ~ :too_broad
+            WITH cleaned AS (
+                SELECT w.id,
+                       coalesce(
+                           jsonb_agg(entry.origin ORDER BY entry.position)
+                               FILTER (WHERE entry.origin !~ :too_broad),
+                           '[]'::jsonb
+                       ) AS origins,
+                       w.status = 'active' AND bool_and(entry.origin ~ :too_broad)
+                           AS must_pause
+                FROM widgets AS w
+                CROSS JOIN LATERAL jsonb_array_elements_text(w.allowed_origins)
+                    WITH ORDINALITY AS entry(origin, position)
+                GROUP BY w.id
+                HAVING bool_or(entry.origin ~ :too_broad)
             )
+            UPDATE widgets AS w
+            SET allowed_origins = cleaned.origins,
+                revision = w.revision + 1,
+                status = CASE WHEN cleaned.must_pause THEN 'paused' ELSE w.status END,
+                paused_at = CASE WHEN cleaned.must_pause THEN now() ELSE w.paused_at END,
+                token_generation = w.token_generation +
+                    CASE WHEN cleaned.must_pause THEN 1 ELSE 0 END
+            FROM cleaned
+            WHERE w.id = cleaned.id
             """
         ).bindparams(too_broad=_TOO_BROAD)
     )
 
 
 def downgrade() -> None:
-    # The removed patterns were never served, so there is nothing to restore.
+    # Never reinstate unsafe origins or reactivate a widget without review.
     pass

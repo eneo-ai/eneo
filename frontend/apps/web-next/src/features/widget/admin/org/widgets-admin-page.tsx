@@ -152,7 +152,7 @@ export function WidgetsAdminPage() {
         {panel(
           "policy",
           policy.data ? (
-            <WidgetPolicyForm policy={policy.data} activeWidgets={totals?.active} />
+            <WidgetPolicyForm policy={policy.data} />
           ) : policy.data === null ? (
             <p role="alert" className="text-ax-red text-sm">
               {t("widget_admin_policy_failed")}

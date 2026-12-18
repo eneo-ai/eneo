@@ -14,7 +14,12 @@ import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
 import { widgetPolicyQueryOptions, type WidgetPolicy } from "../queries";
 import { useAutosave } from "../use-widget-autosave";
 import { WidgetFieldGrid } from "../widget-field-grid";
-import { WIDGET_OVERVIEW_KEY, widgetPolicyApi, type WidgetPolicyUpdate } from "./queries";
+import {
+  WIDGET_OVERVIEW_KEY,
+  widgetOverviewQueryOptions,
+  widgetPolicyApi,
+  type WidgetPolicyUpdate
+} from "./queries";
 
 const MAX_RETENTION_DAYS = 3650;
 
@@ -27,20 +32,8 @@ type Status = { type: "error"; message: string } | undefined;
  * because the API refuses a minimum above the maximum, so a bound that
  * crosses the other stays in its field with an error until the pair is
  * valid, and fixing either bound settles both.
- *
- * An approval is saved when a widget is activated under the approval
- * requirement, so a widget that is already live has none: turning the
- * requirement on takes its resources away until it is reviewed. That is asked
- * about first, also while the number of live widgets is not known.
  */
-export function WidgetPolicyForm({
-  policy: initial,
-  activeWidgets
-}: {
-  policy: WidgetPolicy;
-  /** The organisation's live widgets; undefined until the overview has loaded. */
-  activeWidgets: number | undefined;
-}) {
+export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) {
   const t = useTranslations();
   const queryClient = useQueryClient();
   const locale = useLocale();
@@ -68,7 +61,25 @@ export function WidgetPolicyForm({
     "widget-policy"
   );
   const policy = state.widget;
-  const [confirmAccessApproval, setConfirmAccessApproval] = useState(false);
+  const [review, setReview] = useState<
+    { status: "closed" | "loading" } | { status: "ready"; active: number | null }
+  >({ status: "closed" });
+
+  async function reviewAccessApproval() {
+    if (review.status !== "closed") return;
+    setReview({ status: "loading" });
+    // Refresh even a cached zero. A publication in another session can change it.
+    try {
+      const overview = await queryClient.fetchQuery({
+        ...widgetOverviewQueryOptions(browserApi),
+        staleTime: 0,
+        retry: false
+      });
+      setReview({ status: "ready", active: overview.totals.active });
+    } catch {
+      setReview({ status: "ready", active: null });
+    }
+  }
 
   const outOfRange = (min: number, max: number) =>
     t("widget_admin_value_out_of_range", { min: number.format(min), max: number.format(max) });
@@ -207,27 +218,29 @@ export function WidgetPolicyForm({
         labelPosition="start"
         labelSpacing="spread"
         width="100%"
+        isLoading={review.status === "loading"}
         onChange={(checked) => {
-          if (checked && activeWidgets !== 0) setConfirmAccessApproval(true);
-          else autosave.patch({ require_access_approval: checked });
+          if (checked) void reviewAccessApproval();
+          else autosave.patch({ require_access_approval: false });
         }}
       />
       <ConfirmDialogControlled
-        open={confirmAccessApproval}
-        onOpenChange={setConfirmAccessApproval}
+        open={review.status === "ready"}
+        onOpenChange={(open) => {
+          if (!open) setReview({ status: "closed" });
+        }}
         title={t("widget_admin_policy_require_access_approval_confirm_title")}
         description={[
           t("widget_admin_policy_require_access_approval_confirm_description"),
-          activeWidgets !== undefined &&
-            t("widget_admin_policy_require_access_approval_confirm_active", {
-              count: number.format(activeWidgets)
-            })
-        ]
-          .filter(Boolean)
-          .join(" ")}
+          review.status === "ready" && review.active !== null
+            ? t("widget_admin_policy_require_access_approval_confirm_active", {
+                count: number.format(review.active)
+              })
+            : t("widget_admin_policy_require_access_approval_confirm_unavailable")
+        ].join(" ")}
         confirmLabel={t("widget_admin_policy_require_access_approval_confirm_action")}
         onConfirm={() => {
-          setConfirmAccessApproval(false);
+          setReview({ status: "closed" });
           autosave.patch({ require_access_approval: true });
         }}
       />

@@ -253,14 +253,23 @@
   const totals = $derived(data.overview.totals);
   const tab = urlTab(["widgets", "policy", "templates"] as const, "widgets");
 
-  // An approval is saved when a widget is activated under the requirement, so
-  // a widget that is already live has none: turning the requirement on takes
-  // its resources away until it is reviewed. That is asked about first.
   let confirmAccessApproval = $state(false);
+  let activeAtReview = $state<number | null>(null);
   let accessApprovalSwitch = $state<HTMLElement | null>(null);
+
+  // The page can predate a publication. The count is informational, even at zero.
+  const reviewAccessApproval = createAsyncState(async () => {
+    try {
+      activeAtReview = (await data.eneo.widgets.overview()).totals.active;
+    } catch {
+      activeAtReview = null;
+    }
+    if (tab.value === "policy") confirmAccessApproval = true;
+  });
+
   function setAccessApproval(required: boolean) {
-    if (required && totals.active > 0) confirmAccessApproval = true;
-    else patch({ require_access_approval: required });
+    if (!required) patch({ require_access_approval: false });
+    else if (!reviewAccessApproval.isLoading) void reviewAccessApproval();
   }
 </script>
 
@@ -525,6 +534,7 @@
                   <Switch
                     id="policy-require-access-approval"
                     aria-describedby="policy-require-access-approval-help"
+                    aria-busy={reviewAccessApproval.isLoading}
                     bind:ref={accessApprovalSwitch}
                     bind:checked={() => policy.require_access_approval, setAccessApproval}
                   />
@@ -655,9 +665,13 @@
 <WidgetPublicationDialog
   open={confirmAccessApproval}
   title={m.widget_admin_policy_require_access_approval_confirm_title()}
-  description={`${m.widget_admin_policy_require_access_approval_confirm_description()} ${m.widget_admin_policy_require_access_approval_confirm_active(
-    { count: number.format(totals.active) }
-  )}`}
+  description={`${m.widget_admin_policy_require_access_approval_confirm_description()} ${
+    activeAtReview === null
+      ? m.widget_admin_policy_require_access_approval_confirm_unavailable()
+      : m.widget_admin_policy_require_access_approval_confirm_active({
+          count: number.format(activeAtReview)
+        })
+  }`}
   confirmLabel={m.widget_admin_policy_require_access_approval_confirm_action()}
   loading={false}
   focusAfterClose={() => accessApprovalSwitch}

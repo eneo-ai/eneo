@@ -464,6 +464,13 @@ The result must be zero. A session with both owners or neither stops `db-init`.
 The new schema allows exactly one owner per session, a user, an API key or a
 widget. After the upgrade this query would also count valid widget sessions.
 
+If you tested widgets on `develop` before release, back up the database before
+upgrading. The upgrade removes wildcard origins that cover a whole top-level
+domain, such as `https://*.se`. It pauses active widgets that lose their last
+origin or would gain access to linked specialists for the first time.
+Review the paused widgets, add valid origins where needed and reactivate them.
+A downgrade cannot restore the removed origins.
+
 Downgrading to 2.3 removes widget tables and widget conversations. Back up
 the database first. See [Web widgets](/guides/embed-widget) for setup.
 

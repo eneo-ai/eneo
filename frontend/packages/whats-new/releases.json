@@ -45,8 +45,8 @@
             "sv": "Granska besökarnas åtkomst innan du aktiverar en widget"
           },
           "body": {
-            "en": "Before activating a widget, check what visitors can use, what they see and how many questions they can ask. Your organisation can restrict publication to administrators and require approval for new resources, with both settings off by default. Requiring resource approval immediately limits access to approved resources, so pause and reactivate widgets that lack approval.",
-            "sv": "Granska vad besökarna får använda och se och hur många frågor de får ställa innan du aktiverar widgeten. Organisationen kan begränsa publicering till administratörer och kräva godkännande av nya resurser, två krav som är avstängda från början. Kravet på resursgodkännande begränsar åtkomsten direkt till godkända resurser, så pausa och aktivera widgetar som saknar godkännande."
+            "en": "Before activating a widget, check what visitors can use, what they see and how many questions they can ask. Your organisation can restrict publication to administrators and require approval for new resources, with both settings off by default. Eneo asks you to confirm before limiting widgets to approved resources. Previously approved resources remain available.",
+            "sv": "Granska vad besökarna får använda och se och hur många frågor de får ställa innan du aktiverar widgeten. Organisationen kan begränsa publicering till administratörer och kräva godkännande av nya resurser, två krav som är avstängda från början. Eneo ber dig bekräfta innan åtkomsten begränsas till godkända resurser. Tidigare godkända resurser förblir tillgängliga."
           }
         },
         {
