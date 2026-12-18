@@ -215,6 +215,19 @@
           }
         },
         {
+          "id": "file-space",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Use a separate upload for each space",
+            "sv": "Ladda upp filen separat i varje yta"
+          },
+          "body": {
+            "en": "A file belongs to the space where you first attach it. To use the same document in another space, upload it there too. Deleting a space removes the files that belong to it.",
+            "sv": "En fil tillhör den yta där du först bifogar den. Vill du använda dokumentet i en annan yta laddar du upp det där också. När du tar bort en yta tas även filerna som tillhör den bort."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",

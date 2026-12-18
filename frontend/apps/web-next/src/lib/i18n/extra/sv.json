@@ -2003,5 +2003,14 @@
   "skills_apply_revision_to_draft": "Byt version i utkastet",
   "skills_back_to_chat": "Tillbaka till chatten",
   "skills_create_and_return": "Skapa och återgå till chatten",
+  "move_blocked_title": "Assistenten kan inte flyttas än",
+  "move_blocked_description": "{count, plural, one {En fil som assistenten använder används också av annat.} other {# filer som assistenten använder används också av annat.}} En fil hör hemma i en yta och kan inte följa med så länge något annat använder den. Ta bort användningarna nedan, eller filerna från assistenten, och försök igen.",
+  "move_blocked_assistant": "Assistenten {name} har filen bifogad",
+  "move_blocked_app": "Appen {name} använder filen",
+  "move_blocked_service": "Tjänsten {name} har fått filen i en fråga",
+  "move_blocked_own_conversation": "Din konversation {name}",
+  "move_blocked_own_conversation_with": "Din konversation {name} med {with}",
+  "move_blocked_other_conversations": "{count, plural, one {# konversation som tillhör någon annan} other {# konversationer som tillhör andra}}",
+  "move_blocked_elsewhere": "{count, plural, one {# användning i en annan yta} other {# användningar i andra ytor}}",
   "widget_admin_mcp_autosave": "Ändringar av MCP-servrar och verktyg sparas automatiskt och gäller från besökarens nästa fråga, inom organisationens widgetpolicy. Kontrollera vad ett verktyg kan läsa eller ändra innan du slår på det."
 }

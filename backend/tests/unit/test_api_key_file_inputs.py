@@ -673,6 +673,7 @@ async def test_service_run_cannot_read_denied_input_before_execution():
         service=Mock(groups=[]),
         completion_service=completion,
         file_service=_files(user, file),
+        file_homes=AsyncMock(),
         output_parser=Mock(),
         references_service=AsyncMock(),
         question_repo=questions,
