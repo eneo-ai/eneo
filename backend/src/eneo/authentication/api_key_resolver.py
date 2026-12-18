@@ -161,7 +161,7 @@ _ADMITTED_WITH = (
 
 
 async def api_key_still_admits(
-    api_key_repo: ApiKeysV2Repository, admitted: ApiKeyV2InDB
+    api_key_repo: ApiKeysV2Repository, admitted: ApiKeyV2InDB, *, security_enabled: bool
 ) -> bool:
     """Whether a key that admitted a request would admit it now.
 
@@ -185,6 +185,10 @@ async def api_key_still_admits(
         return False
     if any(
         getattr(current, field) != getattr(admitted, field) for field in _ADMITTED_WITH
+    ):
+        return False
+    if not await api_key_repo.tenant_still_admits(
+        tenant_id=current.tenant_id, security_enabled=security_enabled
     ):
         return False
     if current.ownership != ApiKeyOwnership.SERVICE:

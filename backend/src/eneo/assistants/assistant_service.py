@@ -4380,7 +4380,9 @@ class AssistantService:
             return
         key = self.user.active_api_key
         if key is not None and not await api_key_still_admits(
-            ApiKeysV2Repository(self.repo.session), key
+            ApiKeysV2Repository(self.repo.session),
+            key,
+            security_enabled=self.user.tenant.security_enabled,
         ):
             raise UnauthorizedException("The API key is no longer eligible.")
         if is_service_api_key(self.user):

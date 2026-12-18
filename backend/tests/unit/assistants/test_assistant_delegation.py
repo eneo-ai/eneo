@@ -1168,6 +1168,8 @@ def _ask_with_a_key(
     turn.user.active_api_key = admitted
     stored = SimpleNamespace(
         key=admitted.model_copy(),
+        active=True,
+        security_enabled=turn.user.tenant.security_enabled,
         principal=SimpleNamespace(state=ServicePrincipalState.ACTIVE),
     )
     monkeypatch.setattr(
@@ -1177,6 +1179,16 @@ def _ask_with_a_key(
     monkeypatch.setattr(
         "eneo.assistants.assistant_service.ApiKeysV2Repository.get_service_principal",
         AsyncMock(side_effect=lambda **_: stored.principal),
+    )
+    monkeypatch.setattr(
+        "eneo.assistants.assistant_service.ApiKeysV2Repository.tenant_still_admits",
+        AsyncMock(
+            side_effect=lambda tenant_id, security_enabled: (
+                tenant_id == turn.user.tenant_id
+                and stored.active
+                and stored.security_enabled == security_enabled
+            )
+        ),
     )
     return stored
 
@@ -1228,6 +1240,9 @@ async def test_an_api_key_asks_an_assistant_with_its_specialists(
         ("service", "expired"),
         ("service", "principal_disabled"),
         ("service", "key_gone"),
+        ("service", "tenant_suspended"),
+        ("service", "classification_changed"),
+        ("user", "tenant_suspended"),
     ],
 )
 async def test_a_key_that_no_longer_admits_prevents_the_next_handoff(
@@ -1280,6 +1295,10 @@ async def test_a_key_that_no_longer_admits_prevents_the_next_handoff(
         stored.key = stored.key.model_copy(
             update={"scope_type": ApiKeyScopeType.SPACE, "scope_id": uuid4()}
         )
+    elif change == "tenant_suspended":
+        stored.active = False
+    elif change == "classification_changed":
+        stored.security_enabled = not stored.security_enabled
     elif change == "principal_disabled":
         stored.principal = SimpleNamespace(state=ServicePrincipalState.DISABLED)
     else:
