@@ -13,6 +13,7 @@ test("the template gives no exemption until the author answers", () => {
   assert.ok(screenshotAdvice(template));
   assert.ok(screenshotAdvice("## User-facing\nNo"));
   assert.ok(screenshotAdvice("## Screenshots\n<!-- Skip: typo -->"));
+  assert.ok(screenshotAdvice("<!--\n## Accessibility\nNo UI change\n-->"));
   assert.ok(screenshotAdvice("## Testing\nNo UI change"));
 });
 
@@ -25,8 +26,8 @@ test("one existing accessibility answer suffices, even with the commented table"
 test("small changes have a one-line exception, an empty reason still gets advice", () => {
   assert.equal(screenshotAdvice("## Screenshots\nSkip: Corrected spelling."), null);
   assert.equal(screenshotAdvice("## Screenshots\nSkip: Ändrat ett stavfel."), null);
-  for (const reason of ["", " ...", " <reason>", " TODO", "\n## Testing\nPassed"]) {
-    assert.ok(screenshotAdvice("## Screenshots\nSkip:" + reason));
+  for (const reason of ["", " ...", " <reason>", " TODO", "\nFixed a typo.", "\n## Testing\nPassed"]) {
+    assert.match(screenshotAdvice("## Screenshots\nSkip:" + reason), /single line/);
   }
 });
 
@@ -51,8 +52,23 @@ test("missing, duplicate, hidden and placeholder references still get advice", (
   ]) assert.ok(screenshotAdvice(body), body);
 });
 
-test("the shared section reader keeps screenshot notes out of release notes", () => {
+test("screenshot notes stay out of release notes", () => {
   const body = "## User-facing\r\n<!-- hint -->\r\nMenu now opens.\r\n" + comparison;
   assert.equal(userFacingSection(body), "Menu now opens.");
+  assert.equal(screenshotAdvice(body), null);
+});
+
+test("an inline comment marker cannot hide release notes or the non-UI answer", () => {
+  const body = [
+    "## Changes",
+    "Document the `<!--` marker.",
+    "## User-facing",
+    "No",
+    "## Accessibility",
+    "No UI change",
+    "## Screenshots",
+    "<!-- comparison table -->",
+  ].join("\n");
+  assert.equal(userFacingSection(body), "No");
   assert.equal(screenshotAdvice(body), null);
 });

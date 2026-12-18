@@ -1,6 +1,20 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
-import { prSection } from "./pr-section.mjs";
+
+function section(lines, heading) {
+  const content = [];
+  let found = false;
+  for (const line of lines) {
+    const title = /^##[ \t]+(.+)$/.exec(line);
+    if (title) {
+      if (found) break;
+      found = title[1].trim().toLowerCase() === heading;
+    } else if (found && line.trim()) {
+      content.push(line.trim());
+    }
+  }
+  return content.join("\n");
+}
 
 // GitHub inserts either Markdown or a sized HTML image when pasting.
 // Check references only. Never fetch a URL supplied in a PR description.
@@ -12,16 +26,23 @@ function imageUrl(cell) {
 }
 
 export function screenshotAdvice(body) {
-  const screenshots = prSection(body, "Screenshots") ?? "";
+  // Keep inline code intact so a quoted `<!--` cannot swallow later headings.
+  const lines = (body ?? "")
+    .replace(/`[^`\r\n]*`|<!--[\s\S]*?-->/g, (match) => match.startsWith("`") ? match : "")
+    .split(/\r?\n/);
+  const screenshots = section(lines, "screenshots");
   const noUI = /^No UI change\.?$/im;
-  if (noUI.test(screenshots) || (!screenshots && noUI.test(prSection(body, "Accessibility")))) {
+  if (noUI.test(screenshots) || (!screenshots && noUI.test(section(lines, "accessibility")))) {
     return null;
   }
-  const skip = /^skip:(.*)$/i.exec(screenshots);
-  if (skip) {
-    const reason = skip[1].trim();
-    if (!/\p{L}/u.test(reason) || /^(?:n\/a|todo|reason|<.*>)$/i.test(reason)) {
-      return "Add a short reason after Skip: under Screenshots.";
+  if (/^skip:/i.test(screenshots)) {
+    const reason = screenshots.slice("Skip:".length).trim();
+    if (
+      screenshots.includes("\n") ||
+      !/\p{L}/u.test(reason) ||
+      /^(?:n\/a|todo|reason|<.*>)$/i.test(reason)
+    ) {
+      return "Under Screenshots, put Skip: and a short reason on a single line.";
     }
     return null;
   }

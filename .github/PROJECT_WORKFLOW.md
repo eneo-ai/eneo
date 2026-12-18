@@ -179,6 +179,10 @@ synthetic account, content, theme, scroll position and open controls. Use the
 [isolated test setup](../frontend/TESTING.md) or local fixtures. Never capture
 production data, real conversations, credentials or personal details.
 
+The capture command filters direct requests to non-local hosts. Redirects
+and WebSocket connections can still reach other hosts. Use an isolated test
+environment even when the page itself runs on localhost.
+
 With frontend dependencies and Playwright Chromium installed, run from
 `frontend/` against each local revision in turn (either app). For example:
 

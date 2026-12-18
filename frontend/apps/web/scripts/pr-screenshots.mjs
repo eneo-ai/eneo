@@ -47,6 +47,7 @@ try {
       reducedMotion: "reduce",
       serviceWorkers: "block"
     });
+    // This filter can miss redirects and WebSockets. Use an isolated test environment.
     await context.route("**/*", (route) =>
       isLocal(new URL(route.request().url())) ? route.continue() : route.abort()
     );
