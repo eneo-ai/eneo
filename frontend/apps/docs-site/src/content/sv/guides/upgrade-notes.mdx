@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@2107c57c85f3
+translationSource: guides/upgrade-notes.mdx@9ec723060e3a
 ---
 
 import { Callout } from "nextra/components";
@@ -340,7 +340,7 @@ Lösenord som en administratör satt måste bytas vid första inloggningen (`403
 
 #### Kontrollera Bedrock-regioner före uppgraderingen
 
-1. Gå till **Administration › Modeller** och gå igenom sparade modell-id:n för varje leverantör av typen Bedrock eller Bedrock Mantle. Kontrollera regionen även efter transportprefix som `mantle/` och `invoke/`. LiteLLM 1.114.0 kan ignorera prefix som `ap-southeast-3/`, `eusc-de-east-1/` och `EU-NORTH-1/`. Eneo stoppar sådana anrop. Utan regionprefix används den konfigurerade regionen eller transportens standardregion. Ta inte bort prefixet för att kringgå kontrollen.
+1. Gå till **Administration › Modeller** och gå igenom sparade modell-id:n för varje leverantör av typen Bedrock eller Bedrock Mantle. Kontrollera regionen även efter transportprefix som `mantle/` och `invoke/`. LiteLLM 1.114.0 kan ignorera prefix som `ap-southeast-3/`, `eusc-de-east-1/` och `EU-NORTH-1/`. Eneo stoppar sådana anrop och tvetydiga sökvägar som `llama/eu-north-1/<modell-id>`. Kontrollera stavningen och prefixens ordning även för importerade modeller. Kontrollera att regionen i ett Bedrock-ARN är angiven med små bokstäver. Lägg inte till ett extra regionprefix. Utan regionprefix används den konfigurerade regionen eller transportens standardregion. Ta inte bort prefixet för att kringgå kontrollen.
 2. Öppna modellistan i en uppgraderad testkopia. Leta efter **Bedrock-regionen stöds inte** eller kontrollera API-fältet `route_issue` för varje sparad modell. Att visa listan skickar ingen testfråga. Kontrollera att organisationen godkänner regionen och att modellen finns där innan ni testar den.
 3. Rätta id och priser för en textgenereringsmodell eller lägg till en ersättare om modellens id inte kan ändras. Om en inbäddningsmodell används behöver ni indexera om berört innehåll med den nya modellen, kontrollera sökresultaten och flytta beroenden innan ni tar den gamla modellen ur bruk. Behåll de befintliga vektorerna tills kontrollen är klar.
 
@@ -348,11 +348,11 @@ Om ni behöver återställa installationen, använd en testad avbild med tillhö
 
 #### Kontrollera modelltester och API-klienter
 
-Uppgraderingen behåller sparade inställningar och priser. Eneo uppdaterar automatiska resonemangsnivåer för Responses-modeller och döljer inställningar som integrationen inte längre stöder. Egna resonemangsnivåer behålls.
+Uppgraderingen behåller sparade inställningar och priser. Jämför sparade gränser för indata i Responses-modeller med den nya katalogen och leverantörens aktuella gränser inför uppgraderingen. Vissa gränser i katalogen har sänkts och andra har höjts. Eneo fortsätter att använda era sparade gränser. Eneo uppdaterar automatiska resonemangsnivåer för Responses-modeller och döljer inställningar som integrationen inte längre stöder. Egna resonemangsnivåer behålls.
 
 När en administratör testar eller lägger till en modell för textgenerering, embeddings eller omrangordning skickar Eneo de utgående HTTP-huvuden som har konfigurerats för leverantören. Kontrollera [inställningarna för HTTP-huvuden](/guides/ai-providers) före testet. Dynamiska värden hämtas från den administratör som utför testet.
 
-API-klienter kan läsa `route_issue` för en sparad modell och `code` vid ett misslyckat modelltest. Svaret från `model-defaults/` innehåller nu bara fält som är relevanta för modelltypen. Kontrollera `found` och `mode` innan ni använder standardvärdena. Ett saknat pris betyder att priset är okänt. Behåll ett angivet nollpris.
+API-klienter kan läsa `route_issue` för en sparad modell och `code` när ett modelltest misslyckas eller när modellistan inte kan hämtas. Svaret från `model-defaults/` innehåller nu bara fält som är relevanta för modelltypen. Kontrollera `found` och `mode` innan ni använder standardvärdena. Ett saknat pris betyder att priset är okänt. Behåll ett angivet nollpris.
 
 När ni byter modell-id genom att ändra `name` för en textgenereringsmodell via organisationens modell-API ska ni skicka `input_cost_per_token` och `output_cost_per_token` för den nya modellen. Varje pris som utelämnas rensas, även om det tidigare var ett avtalat pris. Om modellens id är oförändrat behålls utelämnade priser. Skicka `null` för att rensa ett pris eller `0` för ett känt nollpris.
 

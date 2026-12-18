@@ -335,7 +335,7 @@ Passwords set by an administrator must be changed at first sign-in (`403` code 9
 
 #### Check Bedrock regions before rollout
 
-1. In **Administration › Models**, list saved model IDs for each Bedrock and Bedrock Mantle provider. Check the region after any transport prefix, such as `mantle/` or `invoke/`. LiteLLM 1.114.0 can ignore prefixes such as `ap-southeast-3/`, `eusc-de-east-1/` and `EU-NORTH-1/`. Eneo blocks these requests. IDs without a region use the configured region or the transport default. Do not remove a prefix to bypass the check.
+1. In **Administration › Models**, list saved model IDs for each Bedrock and Bedrock Mantle provider. Check the region after any transport prefix, such as `mantle/` or `invoke/`. LiteLLM 1.114.0 can ignore prefixes such as `ap-southeast-3/`, `eusc-de-east-1/` and `EU-NORTH-1/`. Eneo blocks these requests and ambiguous paths such as `llama/eu-north-1/<model-id>`. Check spelling and prefix order, including for imported models. For a Bedrock ARN, include the lowercase region inside the ARN and omit any extra region prefix. IDs without a region use the configured region or the transport default. Do not remove a prefix to bypass the check.
 2. Open the model list in a staging copy running the upgrade. Check **Unsupported Bedrock region** or the API field `route_issue` for each saved ID. Listing models does not send a test prompt. Confirm your organisation permits the destination and the model is available there before testing.
 3. Correct the ID and prices for a completion model or register a replacement for a model whose ID cannot be edited. For an embedding model in use, reindex the affected content with the replacement, verify search results and move dependencies before retiring the old model. Keep the existing vectors until verification is complete.
 
@@ -343,11 +343,11 @@ If you need to roll back, restore a tested application image with its matching d
 
 #### Check model tests and API clients
 
-The upgrade preserves saved settings and prices. Eneo updates automatic reasoning levels for Responses models and hides controls the installed integration no longer supports. Manually selected levels are preserved.
+The upgrade preserves saved settings and prices. Compare saved input limits for Responses models with the new catalog and your provider’s current limits before rollout. Some catalog limits decreased and others increased. Eneo continues to use your saved limits. Eneo updates automatic reasoning levels for Responses models and hides controls the installed integration no longer supports. Manually selected levels are preserved.
 
 Testing or adding a completion, embedding or rerank model sends the provider’s configured outbound headers. Review the [header configuration](/guides/ai-providers) before testing. Dynamic values come from the administrator running the test.
 
-API clients can read `route_issue` on a saved model and `code` on failed model tests. The `model-defaults/` response now includes only fields relevant to the model type. Check `found` and `mode` before applying defaults. Treat an absent price as unknown and preserve a price of zero.
+API clients can read `route_issue` on a saved model and `code` on failed model tests and model list errors. The `model-defaults/` response now includes only fields relevant to the model type. Check `found` and `mode` before applying defaults. Treat an absent price as unknown and preserve a price of zero.
 
 When changing a completion model's `name` through the tenant model API, send `input_cost_per_token` and `output_cost_per_token` for the new model. Each omitted price is cleared, including a previous custom rate. If the ID stays the same, omitted prices are preserved. Send `null` to clear a price or `0` for a known zero price.
 

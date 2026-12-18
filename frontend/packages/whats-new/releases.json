@@ -413,8 +413,8 @@
             "sv": "Kontrollera modeller innan du lägger till dem"
           },
           "body": {
-            "en": "In Administration › Models, you can look up limits and reasoning levels for Responses models. The catalog leaves out separate prices for Zoom options and image sizes. Model tests use your user attributes in the provider’s configured headers and show which model failed.",
-            "sv": "I Administration › Modeller kan du hämta gränser och resonemangsnivåer för Responses-modeller. Tillval för Zoom och priser för bildstorlekar visas inte längre som egna modeller. Modelltestet använder dina användaruppgifter i leverantörens konfigurerade HTTP-huvuden och visar vilken modell som inte klarade testet."
+            "en": "Administration › Models now suggests Responses models with known limits. Enter a model ID before setting prices. Model tests use your user attributes in the provider’s configured headers. If only some models are saved, you can see which ones failed and retry just those.",
+            "sv": "I Administration › Modeller får du nu förslag på Responses-modeller med kända gränser. Ange modellens id innan du sätter priser. Modelltestet använder dina användaruppgifter i leverantörens konfigurerade HTTP-huvuden. Om bara vissa modeller sparas ser du vilka som misslyckades och kan försöka igen med just dem."
           }
         },
         {
