@@ -26,7 +26,6 @@ from eneo.main.exceptions import BadRequestException
 from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
-from eneo.model_providers.domain.model_route import resolve_model_route
 from eneo.sessions.session import SessionUpdate
 
 if TYPE_CHECKING:
@@ -47,14 +46,6 @@ if TYPE_CHECKING:
     from eneo.sessions.session import SessionInDB
     from eneo.sessions.session_service import SessionService
     from eneo.spaces.space_service import SpaceService
-
-
-def _litellm_token_counter_name(model: "CompletionModel") -> str:
-    """Use the request's route to choose the same tokenizer during preflight."""
-    return resolve_model_route(
-        model_name=model.name,
-        provider_type=model.provider_type if model.provider_id else None,
-    )
 
 
 class ConversationService:
@@ -232,7 +223,7 @@ class ConversationService:
             tool_assistant_id=tool_assistant_id,
             assistant_target=baseline_target,
         )
-        model_name = _litellm_token_counter_name(model)
+        model_name = model.get_model_route()
 
         # count_tokens already returns 0 for empty input — no need to short-circuit.
         input_tokens = count_tokens(question, model_name) + selector_tokens
@@ -503,7 +494,7 @@ class ConversationService:
             question, group_chat.assistants
         )
         selector_tokens = count_tokens(
-            selection_prompt, _litellm_token_counter_name(selector_model)
+            selection_prompt, selector_model.get_model_route()
         )
         return min(models, key=lambda model: model.token_limit), selector_tokens
 

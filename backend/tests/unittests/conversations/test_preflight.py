@@ -6,6 +6,7 @@ import pytest
 
 import eneo.conversations.application.conversation_service as conversation_service_mod
 import eneo.files.file_reference as file_reference_mod
+from eneo.ai_models.completion_models.completion_model import CompletionModel
 from eneo.completion_models.infrastructure.context_builder import (
     build_files_string,
     count_tokens,
@@ -87,14 +88,16 @@ def test_preflight_schema_documents_skill_tokens_as_a_subset():
 def _make_completion_model(
     name: str = "gpt-4o", token_limit: int = 128000, vision: bool = False
 ):
-    model = MagicMock()
-    model.name = name
-    model.token_limit = token_limit
-    model.vision = vision
-    # No tenant provider → preflight tokenizes with the bare model name.
-    model.provider_id = None
-    model.provider_type = None
-    return model
+    return CompletionModel(
+        id=uuid4(),
+        name=name,
+        max_input_tokens=token_limit,
+        max_output_tokens=2048,
+        vision=vision,
+        supports_tool_calling=True,
+        reasoning=False,
+        is_deprecated=False,
+    )
 
 
 def _make_assistant(
@@ -105,6 +108,31 @@ def _make_assistant(
         model_name, token_limit, vision=vision
     )
     return assistant
+
+
+@pytest.mark.asyncio
+async def test_preflight_uses_the_stored_deployment_route_for_tokenization(monkeypatch):
+    assistant = _make_assistant("display-id")
+    assistant.completion_model.litellm_model_name = "azure/gpt-5-pro"
+    counter = MagicMock(return_value=6)
+    monkeypatch.setattr(conversation_service_mod, "count_tokens", counter)
+    result = await _make_service(assistant=assistant).preflight_tokens(
+        question="Question", file_ids=[], assistant_id=uuid4()
+    )
+    counter.assert_called_once_with("Question", "azure/gpt-5-pro")
+    assert result.input_tokens == 6
+    assert result.model_name == "display-id"
+
+
+@pytest.mark.asyncio
+async def test_preflight_blocks_a_saved_region_even_without_provider_metadata():
+    assistant = _make_assistant("display-id")
+    assistant.completion_model.litellm_model_name = "bedrock/EU-NORTH-1/example"
+    with pytest.raises(BadRequestException) as error:
+        await _make_service(assistant=assistant).preflight_tokens(
+            question="Question", file_ids=[], assistant_id=uuid4()
+        )
+    assert error.value.code == "unsupported_bedrock_region"
 
 
 @pytest.mark.asyncio
