@@ -1563,6 +1563,14 @@ locally in one app leaves the other session active.
 
 ### 3. Switch the main host to React [#react-main]
 
+<Callout type="warning">
+  **Using a custom proxy?** Changing the destination of `/` from
+  `frontend:3000` to `backend:8000` can expose internal MCP endpoints. First exclude
+  `/internal-mcp` and all its subpaths from public backend routing for every
+  HTTP method. The reference Traefik rules already do this.
+  [Verify the routing](#check-internal-mcp) before opening access to users.
+</Callout>
+
 Set these values in `.env`. Omit `docker-compose.web-next.yml` and remove
 `WEB_NEXT_HOST` to retire the beta address.
 
@@ -1637,6 +1645,31 @@ which app is serving pages.
 curl -fsS https://eneo.example.com/version
 curl -fsS https://eneo.example.com/api/healthz
 ```
+
+#### Verify that the public proxy excludes internal MCP routes [#check-internal-mcp]
+
+Before switching traffic, check that no public rule forwards `/internal-mcp`
+or any path under `/internal-mcp/` to the backend. Apply the exclusion to
+all HTTP methods on the main host and any beta host. See the two
+[nginx rules](#using-nginx-instead-of-traefik).
+
+Test the new configuration from outside the deployment network. Run this
+once per public host, replacing the example URL. Enable proxy access logs
+that show the selected upstream service for the test.
+
+```bash
+origin=https://eneo.example.com
+for path in /api/healthz /internal-mcp /internal-mcp/ /internal-mcp/route-check; do
+  curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{url_effective}\n' "$origin$path"
+done
+```
+
+Confirm that `/api/healthz` reaches the backend and returns `200`. In the same
+logs, check that **none of the three internal paths reaches the backend**.
+The nginx example returns `404` at the proxy. With the reference Traefik
+rules, Svelte can receive these requests on the main host and redirect to
+sign-in. A `404` alone is inconclusive because the backend can also return it
+for an unknown path.
 
 ## Main host and UI rollback
 

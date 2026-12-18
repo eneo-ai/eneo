@@ -23,7 +23,7 @@ Each item can stop the backend from starting, stop sign-in or lose data:
 5. `DEFAULT_USER_PASSWORD`, if set, has at least 12 characters and at most 72 bytes, or db-init fails when it creates the default user. See [Password lifecycle](#password-lifecycle).
 6. Go through the [OIDC checklist](#oidc-checklist).
 7. `TRUSTED_PROXY_COUNT` matches the number of proxies. See [`TRUSTED_PROXY_COUNT`](#trusted-proxy-count).
-8. [Choose Svelte, both apps or React](#react-web-app-main-host) before replacing the Compose file.
+8. [Choose Svelte, both apps or React](#react-web-app-main-host) before replacing the Compose file. Before routing React traffic to the backend, [check that your public proxy excludes `/internal-mcp` and all its subpaths](/guides/deployment#check-internal-mcp) on the main and beta hosts.
 9. Tell users that names and feedback comments of conversations older than their retention period are removed on the first night. See [Names and feedback text](#names-and-feedback-follow-retention).
 10. Plan downtime for `db-init`: migration `202611091200` locks `sessions` while it rewrites every row, and several migrations build indexes concurrently. If `db-init` is interrupted, run it again. See [Migration `202611091200`](#sessions-migration).
 11. Export the audit log first if you need file names: the upgrade removes them for good. See [Exporting audit logs](/guides/audit-logging#exporting-audit-logs).

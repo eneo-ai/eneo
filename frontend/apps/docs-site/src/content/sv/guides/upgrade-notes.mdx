@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@60823392909c
+translationSource: guides/upgrade-notes.mdx@1043208327f8
 ---
 
 import { Callout } from "nextra/components";
@@ -28,7 +28,7 @@ Varje punkt kan hindra backend från att starta, stoppa inloggningen eller förl
 5. `DEFAULT_USER_PASSWORD`, om den är satt, har minst 12 tecken och högst 72 byte, annars misslyckas db-init när den skapar standardanvändaren. Se [Lösenordens livscykel](#password-lifecycle).
 6. Gå igenom [OIDC-checklistan](#oidc-checklist).
 7. `TRUSTED_PROXY_COUNT` stämmer med antalet proxyer. Se [`TRUSTED_PROXY_COUNT`](#trusted-proxy-count).
-8. [Välj Svelte, båda apparna eller React](#react-web-app-main-host) innan du byter Compose-fil.
+8. [Välj Svelte, båda apparna eller React](#react-web-app-main-host) innan du byter Compose-fil. Innan du skickar React-trafik till backend, [kontrollera att den publika proxyn undantar `/internal-mcp` och alla undersökvägar](/guides/deployment#check-internal-mcp) på huvuddomänen och eventuell betadomän.
 9. Berätta för användarna att namn och feedbackkommentarer på konversationer som är äldre än sin gallringstid tas bort den första natten. Se [Namn och feedbacktext](#names-and-feedback-follow-retention).
 10. Planera driftstopp för `db-init`: migreringen `202611091200` låser `sessions` medan den skriver om varje rad, och flera migreringar bygger index samtidigt med drift. Om `db-init` avbryts, kör den igen. Se [Migreringen `202611091200`](#sessions-migration).
 11. Exportera granskningsloggen först om du behöver filnamnen: uppgraderingen tar bort dem för gott. Se [Exportera granskningsloggar](/guides/audit-logging#exporting-audit-logs).

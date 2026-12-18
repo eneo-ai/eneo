@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@dd857774ed41
+translationSource: guides/deployment.mdx@0b19bcc5f4fa
 ---
 
 import { Callout } from "nextra/components";
@@ -457,6 +457,14 @@ utloggning i den ena appen avslutar inte sessionen i den andra.
 
 ### 3. Byt till React på huvuddomänen [#react-main]
 
+<Callout type="warning">
+  **Använder ni en egen proxy?** När du ändrar målet för `/` från
+  `frontend:3000` till `backend:8000` kan interna MCP-sökvägar bli publikt åtkomliga.
+  Undanta först `/internal-mcp` och alla undersökvägar från publik routning
+  till backend för alla HTTP-metoder. Traefiks referensregler gör redan detta.
+  [Kontrollera routningen](#check-internal-mcp) innan du släpper in användarna.
+</Callout>
+
 Sätt följande i `.env`. Utelämna `docker-compose.web-next.yml` och ta bort
 `WEB_NEXT_HOST` för att avveckla betadomänen.
 
@@ -535,6 +543,32 @@ svarar säger inget om vilken app som visar sidorna.
 curl -fsS https://eneo.example.com/version
 curl -fsS https://eneo.example.com/api/healthz
 ```
+
+#### Kontrollera att proxyn skyddar interna MCP-sökvägar [#check-internal-mcp]
+
+Innan du lägger om trafiken, kontrollera att ingen publik regel skickar
+`/internal-mcp` eller någon sökväg under `/internal-mcp/` till backend.
+Undantaget ska gälla alla HTTP-metoder på huvuddomänen och på eventuell
+betadomän.
+
+Prova den nya konfigurationen från ett nätverk utanför installationen.
+Kör följande en gång per publik domän och byt ut exempeladressen.
+Aktivera åtkomstloggning i proxyn så att du ser vilken tjänst som tar
+emot varje anrop.
+
+```bash
+origin=https://eneo.example.com
+for path in /api/healthz /internal-mcp /internal-mcp/ /internal-mcp/route-check; do
+  curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{url_effective}\n' "$origin$path"
+done
+```
+
+Kontrollera att `/api/healthz` når backend och ger `200`. Kontrollera i samma
+logg att **inget av de tre anropen till interna sökvägar når backend**.
+I den engelska guidens nginx-exempel svarar proxyn med `404`. Med Traefiks
+referensregler kan Svelte ta emot anropen på huvuddomänen och omdirigera
+till inloggningen. Enbart `404` räcker inte som bevis eftersom även backend
+kan ge det svaret för en okänd sökväg.
 
 ## Huvuddomän och återställning av webbgränssnittet [#main-host-and-ui-rollback]
 
