@@ -10,7 +10,6 @@
   "sharepoint_demo_sync": "Simulera fullständig synk",
   "sharepoint_demo_reset": "Börja om övningen",
   "sharepoint_demo_back": "Tillbaka till integrationer",
-  "widget_admin_assistant_notice_body": "Den här assistenten används i en publik widget. Ändringar av MCP-servrar och verktyg sparas automatiskt och gäller från besökarens nästa fråga, inom organisationens widgetpolicy. Kontrollera vad ett verktyg kan läsa eller ändra innan du slår på det. I widgeten svarar assistenten själv även om den har specialister.",
   "access_disabled": "Din åtkomst till Eneo har tillfälligt inaktiverats. Kontakta din administratör för att återfå åtkomsten för din organisation.",
   "activation_failed": "Aktiveringen misslyckades – ditt konto kunde inte skapas ännu. Be din administratör skapa en inbjudan för din e-postadress och försök sedan igen.",
   "mcp_tools_count": "{count, plural, one {# verktyg} other {# verktyg}}",
@@ -2002,5 +2001,6 @@
   "skills_review_update_description": "Kontrollera instruktionerna innan du byter version i utkastet.",
   "skills_apply_revision_to_draft": "Byt version i utkastet",
   "skills_back_to_chat": "Tillbaka till chatten",
-  "skills_create_and_return": "Skapa och återgå till chatten"
+  "skills_create_and_return": "Skapa och återgå till chatten",
+  "widget_admin_mcp_autosave": "Ändringar av MCP-servrar och verktyg sparas automatiskt och gäller från besökarens nästa fråga, inom organisationens widgetpolicy. Kontrollera vad ett verktyg kan läsa eller ändra innan du slår på det."
 }

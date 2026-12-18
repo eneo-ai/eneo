@@ -134,7 +134,7 @@ export function McpSection({ assistant }: { assistant: Assistant }) {
         <Banner
           status="warning"
           title={t("widget_admin_assistant_notice_title")}
-          description={t("widget_admin_assistant_notice_body")}
+          description={`${t("widget_admin_assistant_notice_body")} ${t("widget_admin_mcp_autosave")}`}
         />
       ) : widgetStatus.data?.widget_exposure === "unavailable" ? (
         <p className="text-ax-text-secondary text-sm">{t("widget_link_unavailable")}</p>

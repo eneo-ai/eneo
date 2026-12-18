@@ -54,12 +54,16 @@ it("warns before publishing a linked draft and checks again when reopened", asyn
       onOpenChange={() => {}}
       name="Biblioteket"
       assistantId="specialist"
+      notices={["Biblioteket kan inte svara i vanliga chattar."]}
       published={false}
       pending={false}
       onConfirm={() => {}}
     />
   );
   const first = renderInApp(dialog);
+  expect(
+    screen.getByRole("alertdialog", { description: /Biblioteket kan inte svara/ })
+  ).toBeTruthy();
   expect(await screen.findByText(/När du publicerar assistenten/)).toBeTruthy();
   first.unmount();
   request.mockRejectedValue(new Error("offline"));

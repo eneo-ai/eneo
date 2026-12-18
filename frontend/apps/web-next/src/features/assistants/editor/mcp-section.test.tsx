@@ -90,6 +90,7 @@ it.each([true, false])(
     expect(
       Boolean(screen.queryByText(/sparas automatiskt och gäller från besökarens nästa fråga/))
     ).toBe(active);
+    expect(Boolean(screen.queryByText(/även när assistenten används som specialist/))).toBe(active);
     expect(Boolean(screen.queryByText(/Om assistenten används i en aktiv widget/))).toBe(!active);
   }
 );

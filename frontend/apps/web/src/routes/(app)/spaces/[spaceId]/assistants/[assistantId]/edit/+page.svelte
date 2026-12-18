@@ -75,8 +75,11 @@
         activation_mode: binding.activation_mode
       })),
       eneo: data.eneo,
-      onUpdateDone(_assistant, changes) {
-        void refreshCurrentSpace("applications");
+      onUpdateDone(assistant, changes) {
+        // The default assistant is returned separately from the space application list.
+        void refreshCurrentSpace(
+          assistant.id === $currentSpace.default_assistant?.id ? undefined : "applications"
+        );
         if (changes.skill_bindings !== undefined || changes.completion_model !== undefined) {
           void invalidate("space:skills").catch((error) => {
             console.error("Failed to refresh Assistant Skill runtime", error);
@@ -556,6 +559,9 @@
             supportsTools={toolModel?.supports_tool_calling === true}
             excludeIds={[$resource.id]}
             publishing={data.eneo.assistants}
+            assistantName={$resource.name}
+            preview={$currentChanges.diff.specialists !== undefined ||
+              $currentChanges.diff.completion_model !== undefined}
           />
           {#if !$currentSpace.personal && toolModel?.supports_tool_calling && $resource.specialists?.length && !$currentChanges.hasUnsavedChanges}
             <Button

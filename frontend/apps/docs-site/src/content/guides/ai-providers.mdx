@@ -219,8 +219,9 @@ Outbound headers are available for the self-hosted OpenAI-compatible provider ty
 |---|---|
 | Every completion (chat, assistants, apps and other text generation), streamed and not, including tool-call follow-ups | Yes |
 | Embeddings, for search queries, uploads and website crawls | Yes |
-| Transcription | **No: the request is blocked** while headers are configured, because LiteLLM does not forward headers on this route. Use a separate provider for transcription models |
-| Image generation | **No: the request is blocked** while headers are configured, because it is not verified that LiteLLM forwards headers on this route. Use a separate provider for image models |
+| Transcription | Yes |
+| Image generation, including edits of an existing image | Yes |
+| Reranking of search results | Yes |
 | Connectivity tests, model validation and model listing in the admin UI | No; these are not user traffic |
 
 A provider with no headers configured sends exactly what it sent before.
@@ -278,11 +279,12 @@ A request is also blocked, whatever the missing-value setting, when:
 
 - a resolved value contains a line break, a tab, or another control or invisible character, such as a no-break space or a zero-width space. Percent-encoding does not make these acceptable, so a directory value containing one blocks that user's requests until it is corrected;
 - a resolved value is non-ASCII with **Send exactly as written**;
-- a value is too long once encoded: 1,024 bytes per header value, and 4,096 bytes for all header names and values together.
+- a value is too long once encoded: 1,024 bytes per header value, and 4,096 bytes for all header names and values together;
+- a header has a reserved name. This can only happen to a header saved before its name was reserved; rename or remove it.
 
 Eneo never repairs or shortens such a value.
 
-The user sees a message asking them to contact an administrator. The backend logs `outbound_headers.request_blocked` at WARNING with the provider id, header name, reason and user id. A missing dynamic value is logged as `outbound_headers.unresolved` at DEBUG. Neither log line contains a header value.
+The user sees a message asking them to contact an administrator. Reranking is the exception: when its request is blocked, search returns the results in vector order without reranking them, and the user sees no message. The backend logs `outbound_headers.request_blocked` at WARNING with the provider id, header name, reason and user id. A missing dynamic value is logged as `outbound_headers.unresolved` at DEBUG. Neither log line contains a header value.
 
 ### Secret headers
 
@@ -302,7 +304,7 @@ If a stored secret can no longer be read, for example because `ENCRYPTION_KEY` c
 
 If a provider's endpoint stops being an allowed destination, for example after the allow-list changes, every user's requests to that provider are blocked. Changing its headers or moving it to another endpoint that is not allowed is refused, but you can still rename or deactivate it, change it to an allowed endpoint, or remove its headers.
 
-Some header names are reserved and cannot be configured: `Authorization`, `Proxy-Authorization`, `Proxy-Authenticate`, `Cookie`, `Set-Cookie`, `Host`, `Content-Length`, `Content-Type`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Upgrade`, `Expect`, `TE`, `Trailer`, `api-key`, `Accept`, `Accept-Encoding`, `User-Agent`, `traceparent`, `tracestate`, `baggage` and `X-Eneo-Tenant-Id`. Names are case-insensitive, so `X-Org` and `x-org` count as the same header. Names starting with `X-` are recommended.
+Some header names are reserved and cannot be configured: `Authorization`, `Proxy-Authorization`, `Proxy-Authenticate`, `Cookie`, `Set-Cookie`, `Host`, `Content-Length`, `Content-Type`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Upgrade`, `Expect`, `TE`, `Trailer`, `api-key`, `Accept`, `Accept-Encoding`, `User-Agent`, `traceparent`, `tracestate`, `baggage` and `X-Eneo-Tenant-Id`, and every name that starts with `X-Stainless-`, which the client library sets itself. Names are case-insensitive, so `X-Org` and `x-org` count as the same header. Names starting with `X-` are recommended.
 
 `X-Eneo-Tenant-Id` is reserved for a possible future tenant label set by Eneo itself. Eneo does not send it to model providers today, unlike [MCP servers](/guides/mcp-servers), which receive it with the other identity headers.
 
