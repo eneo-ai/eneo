@@ -141,9 +141,11 @@ export function WidgetAdminPage({
                   {choice.name} ·{" "}
                   {choice.status === "active"
                     ? t("widget_admin_status_active")
-                    : choice.status === "paused"
-                      ? t("widget_admin_status_paused")
-                      : t("widget_admin_status_draft")}{" "}
+                    : choice.status === "paused_by_admin"
+                      ? t("widget_admin_status_paused_by_admin")
+                      : choice.status === "paused"
+                        ? t("widget_admin_status_paused")
+                        : t("widget_admin_status_draft")}{" "}
                   · {choice.public_id}
                 </Link>
               ))}

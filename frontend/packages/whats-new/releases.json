@@ -29,8 +29,8 @@
             "sv": "Publicera en assistent som webbwidget"
           },
           "body": {
-            "en": "Editors can create a chat widget for a published assistant, try it inside Eneo and copy the install snippet. An administrator activates the widget. Visitors chat anonymously without cookies and can retry opening a conversation after a network error. If several widgets use one assistant, choose which to edit. Set separate message limits per visitor and IP address. Usage shows test questions, tokens in use and whether the daily budget can cover the next question. You can show visitors sources and completed specialist answers.",
-            "sv": "Redaktörer kan skapa en chattwidget för en publicerad assistent, testa den i Eneo och kopiera installationskoden. En administratör aktiverar widgeten. Besökarna chattar anonymt utan kakor och kan försöka öppna samtalet igen efter ett nätfel. Om flera widgetar använder samma assistent väljer du vilken du vill redigera. Ange separata gränser per besökare och IP-adress. Statistiken visar testfrågor, tokenanvändning och om dagsbudgeten räcker för nästa fråga. Du kan visa besökarna källor och färdiga specialistsvar."
+            "en": "With the widgets permission and edit rights in a shared space, you can set up a chat for a published assistant, test it in Eneo and copy the install snippet. By default you can publish it yourself. If an administrator pauses the widget, only an administrator can resume it.",
+            "sv": "Med widgetbehörighet och rätt att redigera i en delad yta kan du skapa en chatt för en publicerad assistent, testa den i Eneo och kopiera installationskoden. Som standard kan du publicera själv. Om en administratör pausar widgeten får bara en administratör återuppta den."
           }
         },
         {
@@ -45,8 +45,8 @@
             "sv": "Granska besökarnas åtkomst innan du aktiverar en widget"
           },
           "body": {
-            "en": "Before activating a widget, check which resources visitors can use, what they can see and how many questions they can ask. Administrators can control web search separately and require approval for new resources. If you enable approval, access is limited immediately to approved resources. Pause and reactivate widgets that lack approval and review what changed since the last approval.",
-            "sv": "Inför aktivering kan du granska vilka resurser besökarna får använda, vad de får se och hur många frågor de får ställa. Administratörer kan styra webbsökning separat och kräva godkännande av nya resurser. När du slår på kravet begränsas åtkomsten direkt till godkända resurser. Pausa och aktivera widgetar som saknar godkännande och granska vad som ändrats sedan förra godkännandet."
+            "en": "Before activating a widget, check what visitors can use, what they see and how many questions they can ask. Your organisation can restrict publication to administrators and require approval for new resources, with both settings off by default. Requiring resource approval immediately limits access to approved resources, so pause and reactivate widgets that lack approval.",
+            "sv": "Granska vad besökarna får använda och se och hur många frågor de får ställa innan du aktiverar widgeten. Organisationen kan begränsa publicering till administratörer och kräva godkännande av nya resurser, två krav som är avstängda från början. Kravet på resursgodkännande begränsar åtkomsten direkt till godkända resurser, så pausa och aktivera widgetar som saknar godkännande."
           }
         },
         {

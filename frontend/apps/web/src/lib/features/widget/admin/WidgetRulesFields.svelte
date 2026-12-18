@@ -19,10 +19,10 @@
   type Props = {
     autosave: WidgetAutosave;
     policy: WidgetPolicy | null;
-    isAdmin?: boolean;
+    canPublish: boolean;
   };
 
-  let { autosave, policy, isAdmin = true }: Props = $props();
+  let { autosave, policy, canPublish }: Props = $props();
 
   const widget = $derived(autosave.widget);
   const singleTurn = $derived(
@@ -30,10 +30,7 @@
       policy?.max_retention_days === 0 ||
       widget.access_review?.retention_days === 0
   );
-  // Allowed websites, privacy and bot protection are what a tenant admin
-  // reviewed at activation. The API refuses an editor's change to them on an
-  // active widget; the fields say so instead of failing a save.
-  const governedLocked = $derived(widget.status === "active" && !isAdmin);
+  const governedLocked = $derived(widget.status === "active" && !canPublish);
   // A locked field is described by why it is locked too.
   const governed = (ids: string | undefined) =>
     [governedLocked && "widget-rules-governed", ids].filter(Boolean).join(" ") || undefined;

@@ -29,6 +29,7 @@ const policy: WidgetPolicy = {
   allow_bot_protection_none: false,
   allow_external_tools: true,
   allow_web_search: true,
+  require_admin_approval: false,
   require_access_approval: false
 };
 
@@ -38,10 +39,10 @@ function setup(
   start: Widget,
   save: Save = vi.fn(async (update: WidgetUpdate) => widget(update as Partial<Widget>)),
   rules: WidgetPolicy | null = policy,
-  isAdmin = true
+  canPublish = true
 ) {
   const autosave = new WidgetAutosave(start, save, { delay: 10 });
-  render(WidgetRulesFields, { autosave, policy: rules, isAdmin });
+  render(WidgetRulesFields, { autosave, policy: rules, canPublish });
   return { autosave, save };
 }
 
@@ -91,7 +92,7 @@ describe("WidgetRulesFields governed settings", () => {
     await expect.element(feedback).toBeChecked();
   });
 
-  test("an editor cannot change what the admin reviewed while the widget is active", async () => {
+  test("an editor without publication rights cannot change protected live settings", async () => {
     setup(widget({ status: "active" }), undefined, policy, false);
     await expect
       .element(page.getByRole("note"))

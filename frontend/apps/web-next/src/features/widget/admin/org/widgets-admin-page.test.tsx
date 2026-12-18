@@ -301,6 +301,7 @@ describe("WidgetsAdminPage", () => {
 describe("WidgetsAdminPage policy", () => {
   it.each([
     ["Tillåt webbsökning i widgetar", "allow_web_search", false],
+    ["Kräv administratörsgodkännande för publicering", "require_admin_approval", true],
     ["Kräv godkännande av nya resurser", "require_access_approval", true]
   ] as const)("saves %s independently", async (name, key, value) => {
     api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>

@@ -1,11 +1,10 @@
 <!--
   Lifecycle of one widget: status, save state, why it cannot be activated
   yet (or, once active, what keeps it from serving properly), and the
-  activate / pause / archive actions. Activation and archiving
-  are for tenant admins; pausing is the kill switch every
-  editor has.
+  publication actions. Any editor can pause, only admins can archive.
 -->
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import { restoreWidgetFocus } from "./restoreWidgetFocus";
   import { tick } from "svelte";
   import WidgetPublicationDialog from "./WidgetPublicationDialog.svelte";
@@ -24,6 +23,7 @@
   type Props = {
     autosave: WidgetAutosave;
     isAdmin: boolean;
+    canPublish: boolean;
     onActivate: (reviewed: Widget) => Promise<void>;
     latest: () => Promise<Widget>;
     onPause: () => Promise<void>;
@@ -31,12 +31,13 @@
     onReload: () => Promise<void>;
   };
 
-  let { autosave, isAdmin, latest, onActivate, onPause, onArchive, onReload }: Props = $props();
+  let { autosave, isAdmin, canPublish, latest, onActivate, onPause, onArchive, onReload }: Props =
+    $props();
 
   const widget = $derived(autosave.widget);
   const blockers = $derived(widget.activation_blockers);
   const refusals = $derived([...new Set(Object.values(autosave.refusals))]);
-  const canActivate = $derived(isAdmin && !autosave.unsaved && blockers.length === 0);
+  const canActivate = $derived(canPublish && !autosave.unsaved && blockers.length === 0);
   let archiveOpen = $state(false);
   let heading = $state<HTMLElement>();
   const pressed = () => {
@@ -94,7 +95,7 @@
   });
 
   const activateTooltip = $derived(
-    !isAdmin
+    !canPublish
       ? m.widget_admin_activate_admin_only()
       : blockers.length > 0
         ? m.widget_admin_activate_blocked()
@@ -102,16 +103,18 @@
   );
   // The tooltip never opens on touch, so the reason is also written out below.
   const adminOnlyNote = $derived(
-    autosave.unsaved || isAdmin || blockers.length > 0
+    autosave.unsaved || canPublish || blockers.length > 0
       ? null
       : widget.status === "draft"
         ? m.widget_admin_ready_for_admin()
-        : widget.status === "paused"
+        : isWidgetPaused(widget.status)
           ? m.widget_admin_resume_admin_only()
           : null
   );
   const externalToolsNote = $derived(
-    isAdmin && blockers.length === 0 && (widget.status === "draft" || widget.status === "paused")
+    canPublish &&
+      blockers.length === 0 &&
+      (widget.status === "draft" || isWidgetPaused(widget.status))
       ? widget.access_review?.approval_required
         ? m.widget_admin_external_tools_note()
         : `${m.widget_admin_visitor_access_specialists()} ${m.widget_admin_external_tools_note()}`
@@ -174,8 +177,11 @@
 
     <div class="flex flex-wrap items-center gap-2">
       {#if widget.status === "active"}
-        <Button variant="outline" onclick={startPause} disabled={pause.isLoading}
-          >{m.widget_admin_pause()}</Button
+        <Button
+          variant="outline"
+          aria-describedby={isAdmin ? "widget-admin-pause-note" : undefined}
+          onclick={startPause}
+          disabled={pause.isLoading}>{m.widget_admin_pause()}</Button
         >
       {:else if widget.status !== "archived"}
         {#if activateTooltip}
@@ -191,7 +197,9 @@
                     .join(" ") || undefined}
                   class="opacity-50"
                 >
-                  {widget.status === "paused" ? m.widget_admin_resume() : m.widget_admin_activate()}
+                  {isWidgetPaused(widget.status)
+                    ? m.widget_admin_resume()
+                    : m.widget_admin_activate()}
                 </Button>
               {/snippet}
             </Tooltip.Trigger>
@@ -208,7 +216,7 @@
             disabled={!canActivate}
             aria-describedby={activateReasonId ?? undefined}
           >
-            {widget.status === "paused" ? m.widget_admin_resume() : m.widget_admin_activate()}
+            {isWidgetPaused(widget.status) ? m.widget_admin_resume() : m.widget_admin_activate()}
           </Button>
         {/if}
       {/if}
@@ -235,6 +243,11 @@
       </ul>
     </div>
   {/if}
+  {#if isAdmin && widget.status === "active"}
+    <p id="widget-admin-pause-note" class="text-secondary text-sm">
+      {m.widget_admin_pause_restriction()}
+    </p>
+  {/if}
   {#if blockers.length > 0}
     <div
       id="widget-status-blockers"
@@ -251,7 +264,7 @@
         {/each}
       </ul>
     </div>
-  {:else if autosave.unsaved && (widget.status === "draft" || widget.status === "paused")}
+  {:else if autosave.unsaved && (widget.status === "draft" || isWidgetPaused(widget.status))}
     <p id="widget-status-edits" class="text-secondary text-sm">{m.widget_admin_finish_edits()}</p>
   {:else if adminOnlyNote}
     <p id="widget-status-admin-only" class="text-secondary text-sm">{adminOnlyNote}</p>

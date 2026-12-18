@@ -4,6 +4,7 @@
   be tried exactly as on a host site before the snippet goes anywhere.
 -->
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import type { Eneo, Widget } from "@eneo/eneo-js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { onDestroy, untrack } from "svelte";
@@ -32,7 +33,7 @@
 
   const active = $derived(element !== null);
   // No preview token is minted for a paused widget (the pause is the kill switch).
-  const paused = $derived(widget.status === "paused");
+  const paused = $derived(isWidgetPaused(widget.status));
   // The loader build the widget page loaded; null when this installation has none.
   const release = $derived((page.data?.release ?? null) as LoaderRelease | null);
 

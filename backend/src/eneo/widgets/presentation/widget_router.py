@@ -159,8 +159,8 @@ async def list_space_widgets(space_id: UUID, container: _ContainerWithUser):
     status_code=201,
     description=(
         "Create a widget draft for an assistant in the space. Requires the"
-        " `widgets` permission and edit rights in the space; activation is a"
-        " separate tenant-admin step."
+        " `widgets` permission and edit rights in the space. Activation"
+        " is a separate step subject to the organisation's policy."
     ),
     responses=responses.get_responses([400, 403, 404]),
 )
@@ -200,8 +200,8 @@ async def create_space_widget(
         " written onto the widget with every publication and cannot be edited"
         " on the widget. Refused with `widget_serving_blocked` when the"
         " release would leave an active widget unable to serve. Switching an"
-        " active widget to another template is for tenant admins"
-        " (`admin_required_while_active`); editors pause the widget first."
+        " active widget to another template requires publication rights"
+        " (`admin_required_while_active`)."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )
@@ -235,8 +235,8 @@ async def link_widget_template(
     description=(
         "Stop following the template. The widget keeps its current texts,"
         " appearance and language and every part becomes editable again. On"
-        " an active widget this is for tenant admins"
-        " (`admin_required_while_active`); editors pause the widget first."
+        " an active widget this requires publication rights"
+        " (`admin_required_while_active`)."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )
@@ -288,9 +288,8 @@ async def get_widget(id: UUID, container: _ContainerWithUser):
         " `widget_policy_violation` (listing `violations`); an edit that would"
         " leave an active widget unable to serve is refused with"
         " `widget_serving_blocked` (listing `blockers`). On an active widget,"
-        " a change to allowed origins, privacy or bot protection is for tenant"
-        " admins (`admin_required_while_active`, listing `fields`); editors"
-        " pause the widget first."
+        " changes to allowed origins, privacy or bot protection require publication"
+        " rights (`admin_required_while_active`, listing `fields`)."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )
@@ -408,7 +407,9 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
     "/{id}/activate/",
     response_model=WidgetPublic,
     description=(
-        "Activate or resume the reviewed revision. Tenant admins only."
+        "Activate or resume the reviewed revision. Space editors with the"
+        " widgets permission may publish unless the organisation requires"
+        " admin approval or an administrator paused this widget."
         " Send the access fingerprint from the review. A stale revision or"
         " fingerprint returns 409. Fails"
         " with `widget_policy_violation` (listing `violations`) when settings"
@@ -420,7 +421,7 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
 )
 @endpoint_access(
     authentication=Authentication.SESSION,
-    authorization=Permission.ADMIN,
+    authorization=Authorization.AUTHENTICATED,
     reason=_EDITOR_REASON,
 )
 async def activate_widget(
@@ -438,7 +439,7 @@ async def activate_widget(
         view=view,
         description=f"Activated widget '{view.widget.name}'",
         changes={"new": _widget_snapshot(view)},
-        # What the admin took online: the tools outside Eneo a visitor can
+        # What the publisher took online: the tools outside Eneo a visitor can
         # make the assistant call.
         extra={
             "external_tools": audit_external_tools(view.access_review),
@@ -454,7 +455,8 @@ async def activate_widget(
     response_model=WidgetPublic,
     description=(
         "Pause a widget immediately. Visitors get a paused notice and existing"
-        " visitor tokens stop validating."
+        " visitor tokens stop validating. Only administrators can resume a widget"
+        " paused by an administrator."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )

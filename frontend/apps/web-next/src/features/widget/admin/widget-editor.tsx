@@ -1,5 +1,7 @@
 "use client";
 
+import { canPublishWidget } from "@eneo/eneo-js/widgets/publication";
+
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -221,7 +223,8 @@ export function WidgetEditor({
   const blockers = current.activation_blockers;
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
-  const detachLocked = current.status === "active" && !isAdmin;
+  const canPublish = canPublishWidget(current.status, policy, isAdmin);
+  const detachLocked = current.status === "active" && !canPublish;
   const showPreview = tab === "content" || tab === "appearance";
 
   const tabId = (value: TabId) => `${ids}-tab-${value}`;
@@ -269,6 +272,7 @@ export function WidgetEditor({
         autosave={autosave}
         state={state}
         isAdmin={isAdmin}
+        canPublish={canPublish}
         onReload={async () => {
           const saved = await widgetApi.get(widget.id);
           if (!mounted.current) return;
@@ -562,7 +566,7 @@ export function WidgetEditor({
               autosave={autosave}
               state={state}
               policy={policy}
-              isAdmin={isAdmin}
+              canPublish={canPublish}
             />
           )}
 

@@ -138,7 +138,7 @@ def test_pause_preserves_bindings_and_archive_releases_them_without_changing_app
     widget.approved_access = [grant]
     widget.activate(by=uuid4())
     appearance = widget.theme.model_copy()
-    widget.pause()
+    widget.pause(by_admin=False)
     assert widget.template_id == template_id
     assert widget.approved_access == [grant]
 
@@ -154,7 +154,7 @@ def test_status_transitions_and_token_generation():
     assert widget.status == WidgetStatus.DRAFT
 
     with pytest.raises(BadRequestException):
-        widget.pause()
+        widget.pause(by_admin=False)
 
     widget.activate(by=by)
     assert widget.status == WidgetStatus.ACTIVE
@@ -165,7 +165,7 @@ def test_status_transitions_and_token_generation():
     with pytest.raises(BadRequestException):
         widget.activate(by=by)
 
-    widget.pause()
+    widget.pause(by_admin=False)
     assert widget.status == WidgetStatus.PAUSED
     assert widget.paused_at is not None
     assert widget.token_generation == 1

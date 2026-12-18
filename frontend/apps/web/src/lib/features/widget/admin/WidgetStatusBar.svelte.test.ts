@@ -27,6 +27,7 @@ function renderBar(autosave: WidgetAutosave, isAdmin = true) {
   render(WidgetStatusBar, {
     autosave,
     isAdmin,
+    canPublish: isAdmin,
     onActivate: noop,
     onPause: noop,
     onArchive: noop,
@@ -118,8 +119,9 @@ describe("WidgetStatusBar", () => {
     render(WidgetStatusBar, {
       autosave,
       isAdmin: true,
+      canPublish: true,
       onActivate: noop,
-      onPause: vi.fn(async () => autosave.replace(widget({ status: "paused" }))),
+      onPause: vi.fn(async () => autosave.replace(widget({ status: "paused_by_admin" }))),
       onArchive: noop,
       latest: vi.fn(),
       onReload: noop
@@ -159,6 +161,7 @@ describe("WidgetStatusBar", () => {
       render(WidgetStatusBar, {
         autosave: new WidgetAutosave(current, vi.fn()),
         isAdmin: true,
+        canPublish: true,
         onArchive: noop,
         latest: vi.fn(),
         onReload: noop,

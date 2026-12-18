@@ -399,6 +399,7 @@ describe("policy autosave", () => {
     allow_bot_protection_none: false,
     allow_external_tools: true,
     allow_web_search: true,
+    require_admin_approval: false,
     require_access_approval: false
   } as WidgetPolicy;
 

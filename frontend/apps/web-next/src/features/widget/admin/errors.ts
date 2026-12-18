@@ -55,8 +55,8 @@ const CODE_FIELDS: Record<string, string> = {
   subtitle_required_for_legal_texts_lock: "texts.subtitle"
 };
 
-// Where each setting a tenant admin reviewed at activation sits in the form;
-// the API names them in `admin_required_while_active`.
+// Where the settings protected by the publication policy sit in the form.
+// The API names them in `admin_required_while_active`.
 const GOVERNED_FIELDS: Record<string, string> = {
   allowed_origins: "allowed_origins",
   privacy: "privacy.retention_days",

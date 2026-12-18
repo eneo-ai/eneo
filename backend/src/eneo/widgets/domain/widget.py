@@ -67,9 +67,8 @@ ARCHIVE_FIELDS = frozenset(
 )
 
 
-# The settings a tenant admin reviewed at activation: where the widget may be
-# framed, what it keeps and how visitors are admitted. On an active widget
-# only an admin changes them; an editor pauses first (WidgetService). The
+# Changes to these settings on a live widget require the same publication
+# authority as activation. An editor can always prepare them while paused. The
 # limits stay with the editor: each has a hard maximum, and the policy caps
 # the token budget on every visitor request (WidgetPolicy.serving).
 GOVERNED_FIELDS = frozenset({"allowed_origins", "privacy", "bot_protection"})
@@ -90,6 +89,7 @@ class WidgetStatus(str, Enum):
     DRAFT = "draft"
     ACTIVE = "active"
     PAUSED = "paused"
+    PAUSED_BY_ADMIN = "paused_by_admin"
     ARCHIVED = "archived"
 
 
@@ -511,8 +511,12 @@ class Widget(BaseModel):
             blockers.append("subtitle_empty")
         return blockers
 
+    @property
+    def is_paused(self) -> bool:
+        return self.status in (WidgetStatus.PAUSED, WidgetStatus.PAUSED_BY_ADMIN)
+
     def activate(self, *, by: UUID, now: Optional[datetime] = None) -> None:
-        if self.status not in (WidgetStatus.DRAFT, WidgetStatus.PAUSED):
+        if self.status != WidgetStatus.DRAFT and not self.is_paused:
             raise BadRequestException(
                 f"Cannot activate a widget in status '{self.status.value}'."
             )
@@ -521,12 +525,12 @@ class Widget(BaseModel):
         self.paused_at = None
         self.status = WidgetStatus.ACTIVE
 
-    def pause(self, *, now: Optional[datetime] = None) -> None:
+    def pause(self, *, by_admin: bool, now: Optional[datetime] = None) -> None:
         if self.status != WidgetStatus.ACTIVE:
             raise BadRequestException(
                 f"Cannot pause a widget in status '{self.status.value}'."
             )
-        self.status = WidgetStatus.PAUSED
+        self.status = WidgetStatus.PAUSED_BY_ADMIN if by_admin else WidgetStatus.PAUSED
         self.paused_at = now or datetime.now(timezone.utc)
         self.token_generation += 1
 

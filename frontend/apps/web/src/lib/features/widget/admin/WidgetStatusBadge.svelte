@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import type { Widget } from "@eneo/eneo-js";
   import { Badge } from "$lib/components/ui/badge/index.js";
   import { m } from "$lib/paraglide/messages";
@@ -8,9 +9,11 @@
 
 {#if status === "active"}
   <Badge>{m.widget_admin_status_active()}</Badge>
-{:else if status === "paused"}
+{:else if isWidgetPaused(status)}
   <Badge variant="outline" class="bg-warning-dimmer text-warning-stronger"
-    >{m.widget_admin_status_paused()}</Badge
+    >{status === "paused_by_admin"
+      ? m.widget_admin_status_paused_by_admin()
+      : m.widget_admin_status_paused()}</Badge
   >
 {:else}
   <Badge variant="outline"

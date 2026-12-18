@@ -64,7 +64,8 @@ import WidgetEditor from "./WidgetEditor.svelte";
 function renderEditor(
   current: Widget,
   assistant: Partial<Assistant> = {},
-  widgets: Record<string, unknown> = {}
+  widgets: Record<string, unknown> = {},
+  editor?: { requireAdmin: boolean }
 ) {
   const update = vi.fn(async ({ update: patch }: { update: Partial<Widget> }) => ({
     ...current,
@@ -89,8 +90,19 @@ function renderEditor(
       ...assistant
     } as unknown as Assistant,
     eneo,
-    isAdmin: true,
-    policy: null,
+    isAdmin: !editor,
+    policy: editor
+      ? {
+          require_admin_approval: editor.requireAdmin,
+          require_access_approval: false,
+          allow_external_tools: true,
+          allow_web_search: true,
+          max_daily_token_budget: 500000,
+          allow_bot_protection_none: false,
+          min_retention_days: 0,
+          max_retention_days: 365
+        }
+      : null,
     release: null
   });
   return { update, usage };
@@ -110,6 +122,44 @@ function leavingAsks(): boolean {
 }
 
 describe("WidgetEditor", () => {
+  test.each([
+    ["draft", false, true],
+    ["draft", true, false],
+    ["paused", false, true],
+    ["paused", true, false],
+    ["paused_by_admin", false, false]
+  ] as const)(
+    "editor publishing %s with admin requirement %s",
+    async (status, requireAdmin, enabled) => {
+      const previewToken = vi.fn(() => new Promise(() => {}));
+      renderEditor(widget({ status }), {}, { previewToken }, { requireAdmin });
+      const button = page.getByRole("button", {
+        name: status === "draft" ? "widget_admin_activate" : "widget_admin_resume"
+      });
+      expect(page.getByRole("button", { name: "widget_admin_archive" }).query()).toBeNull();
+      if (enabled) {
+        await userEvent.click(button);
+        await expect
+          .element(page.getByRole("button", { name: "widget_admin_review_confirm" }))
+          .toBeVisible();
+      } else {
+        await expect.element(button).toHaveAttribute("aria-disabled", "true");
+        if (status === "paused_by_admin") {
+          await expect.element(page.getByText("widget_admin_status_paused_by_admin")).toBeVisible();
+          expect(previewToken).not.toHaveBeenCalled();
+        }
+      }
+    }
+  );
+
+  test.each([false, true])("live rules follow the admin requirement %s", async (requireAdmin) => {
+    renderEditor(widget({ status: "active" }), {}, {}, { requireAdmin });
+    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_rules/ }));
+    const origins = page.getByLabelText("widget_admin_allowed_origins", { exact: true });
+    if (requireAdmin) await expect.element(origins).toBeDisabled();
+    else await expect.element(origins).toBeEnabled();
+  });
+
   test("a valid edit blocks resuming until the new version is saved and reviewed", async () => {
     const current = widget({ status: "paused", revision: 5 });
     const origin = "https://ny.kommun.se";

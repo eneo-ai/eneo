@@ -5,6 +5,7 @@
   unit on any screen.
 -->
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import type { Eneo, WidgetOverview, WidgetOverviewItem } from "@eneo/eneo-js";
   import { externalToolServers } from "@eneo/eneo-js/widgets/access-review";
   import WidgetAccessReview from "./WidgetAccessReview.svelte";
@@ -109,7 +110,7 @@
     </div>
   {/if}
 
-  {#if items.some((item) => item.status === "draft" || item.status === "paused")}
+  {#if items.some((item) => item.status === "draft" || isWidgetPaused(item.status))}
     <p id="widget-overview-activation" class="text-secondary text-sm">
       {items.some((item) => item.access_review?.approval_required)
         ? m.widget_admin_external_tools_note()
@@ -317,7 +318,7 @@
                         onclick={(event) => openAction(event.currentTarget, item)}
                       >
                         <Play aria-hidden="true" data-icon="inline-start" />
-                        {item.status === "paused"
+                        {isWidgetPaused(item.status)
                           ? m.widget_admin_resume()
                           : m.widget_admin_activate()}
                       </Button>

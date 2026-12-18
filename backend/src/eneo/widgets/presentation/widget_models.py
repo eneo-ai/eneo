@@ -57,7 +57,7 @@ class WidgetCreate(BaseModel):
 
 
 class WidgetActivation(BaseModel):
-    """The saved settings the administrator reviewed, including when resuming."""
+    """The saved settings the publisher reviewed, including when resuming."""
 
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=0, strict=True)
@@ -339,7 +339,15 @@ class WidgetPolicyPublic(BaseModel):
     min_retention_days: int
     max_retention_days: int
     allow_web_search: bool
-    require_access_approval: bool
+    require_admin_approval: bool = Field(
+        description=(
+            "Reserve activation, resumption and protected live changes for administrators."
+            " Only administrators can resume an administrative pause under either setting."
+        )
+    )
+    require_access_approval: bool = Field(
+        description="Limit visitor access to resources approved by the publisher at activation."
+    )
     allow_external_tools: bool = Field(
         description=(
             "Whether widgets may publish assistants with tools switched on at MCP"
@@ -361,4 +369,5 @@ class WidgetPolicyUpdate(BaseModel):
     max_retention_days: Optional[int] = Field(default=None, ge=0, le=3650)
     allow_external_tools: Optional[bool] = None
     allow_web_search: Optional[bool] = None
+    require_admin_approval: Optional[bool] = None
     require_access_approval: Optional[bool] = None

@@ -94,12 +94,12 @@ export function WidgetRulesFields({
   autosave,
   state,
   policy,
-  isAdmin = true
+  canPublish
 }: {
   autosave: WidgetAutosave;
   state: AutosaveSnapshot<Widget>;
   policy: WidgetPolicy | null;
-  isAdmin?: boolean;
+  canPublish: boolean;
 }) {
   const t = useTranslations();
   const widget = state.widget;
@@ -110,10 +110,7 @@ export function WidgetRulesFields({
     policy?.max_retention_days === 0 ||
     review?.retention_days === 0;
   const blockers = widget.activation_blockers;
-  // Allowed websites, privacy and bot protection are what a tenant admin
-  // reviewed at activation. The API refuses an editor's change to them on an
-  // active widget; the fields say so instead of failing a save.
-  const governedLocked = widget.status === "active" && !isAdmin;
+  const governedLocked = widget.status === "active" && !canPublish;
   const governedMessage = governedLocked ? t("widget_admin_governed_while_active") : undefined;
   const limits = (change: Partial<Widget["limits"]>) =>
     autosave.patch({ limits: { ...widget.limits, ...change } });

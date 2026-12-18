@@ -8,7 +8,12 @@ from typing import Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from eneo.widgets.domain.widget import MAX_DAILY_TOKEN_BUDGET, BotProtection, Widget
+from eneo.widgets.domain.widget import (
+    MAX_DAILY_TOKEN_BUDGET,
+    BotProtection,
+    Widget,
+    WidgetStatus,
+)
 from eneo.widgets.domain.widget_access import WidgetAccessScope, WidgetGrant
 
 # The widget setting each violation is about.
@@ -42,6 +47,8 @@ class WidgetPolicy(BaseModel):
     # Applies to activation and to each visitor turn, including previews.
     allow_external_tools: bool = True
     allow_web_search: bool = True
+    # Who may publish and which resources need approval are independent.
+    require_admin_approval: bool = False
     require_access_approval: bool = False
 
     @model_validator(mode="after")
@@ -53,6 +60,11 @@ class WidgetPolicy(BaseModel):
     @classmethod
     def from_tenant(cls, raw: Optional[Mapping[str, object]]) -> "WidgetPolicy":
         return cls.model_validate(dict(raw or {}))
+
+    def requires_admin_to_publish(self, widget: Widget) -> bool:
+        return (
+            self.require_admin_approval or widget.status == WidgetStatus.PAUSED_BY_ADMIN
+        )
 
     def access_scope(self, grants: Iterable[WidgetGrant] | None) -> WidgetAccessScope:
         return WidgetAccessScope(

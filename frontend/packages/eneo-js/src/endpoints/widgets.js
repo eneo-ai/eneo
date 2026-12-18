@@ -75,7 +75,7 @@ export function initWidgets(client) {
     },
 
     /**
-     * Tenant admins only; fails with the blockers when configuration is incomplete.
+     * Publish the reviewed revision. Organisation policy can reserve publication for admins.
      * @param {{id: string, revision: number, access_fingerprint: string}} widget
      * @returns {Promise<Widget>}
      * @throws {EneoError}
@@ -90,7 +90,7 @@ export function initWidgets(client) {
     },
 
     /**
-     * The kill switch: takes effect immediately for every visitor.
+     * Pause immediately for every visitor. Only admins can lift an admin pause.
      * @param {{id: string}} widget
      * @returns {Promise<Widget>}
      * @throws {EneoError}
@@ -131,7 +131,7 @@ export function initWidgets(client) {
     },
 
     /**
-     * Token that lets the admin page frame the real embed page of a draft or paused widget.
+     * Preview token for a draft or active widget. Both kinds of pause block preview.
      * @param {{id: string}} widget
      * @returns {Promise<WidgetPreviewToken>}
      * @throws {EneoError}
@@ -270,7 +270,7 @@ export function initWidgets(client) {
 
     policy: {
       /**
-       * Tenant-wide limits for widgets (admins only).
+       * Organisation policy, readable by widget editors and administrators.
        * @returns {Promise<WidgetPolicy>}
        * @throws {EneoError}
        */

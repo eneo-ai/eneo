@@ -171,7 +171,7 @@ def _service(user, space, can_edit=True, repo=None, template_repo=None, icon_rep
     # it, independently of the policy loaded with the user.
     stored = {"widget_policy": dict(user.tenant.widget_policy or {})}
 
-    async def lock_widget_policy(tenant_id):
+    async def lock_widget_policy(tenant_id, *, shared=False):
         return dict(stored["widget_policy"])
 
     async def update_widget_policy(tenant_id, policy):
@@ -339,10 +339,14 @@ async def test_widgets_are_tenant_isolated(assistant):
         await other.get_widget(view.widget.id)
 
 
-async def test_activation_requires_admin_and_reports_blockers(assistant):
+async def test_restricted_activation_requires_admin_and_reports_blockers(assistant):
     space, _ = _space(uuid4(), assistant)
     repo = _InMemoryRepo()
-    editor = _service(_user(Permission.WIDGETS), space, repo=repo)
+    editor = _service(
+        _user(Permission.WIDGETS, widget_policy={"require_admin_approval": True}),
+        space,
+        repo=repo,
+    )
     view = await editor.create_widget(
         space_id=space.id, target_id=assistant.id, name="w"
     )
@@ -350,7 +354,11 @@ async def test_activation_requires_admin_and_reports_blockers(assistant):
     with pytest.raises(UnauthorizedException):
         await _activate_reviewed(editor, view.widget.id)
 
-    admin_user = _user(Permission.WIDGETS, Permission.ADMIN)
+    admin_user = _user(
+        Permission.WIDGETS,
+        Permission.ADMIN,
+        widget_policy={"require_admin_approval": True},
+    )
     admin_user.tenant_id = editor.user.tenant_id
     admin = _service(admin_user, space, repo=repo)
     with pytest.raises(WidgetServingBlockedError) as exc:
@@ -370,6 +378,128 @@ async def test_activation_requires_admin_and_reports_blockers(assistant):
     activated = await _activate_reviewed(admin, view.widget.id)
     assert activated.widget.status == WidgetStatus.ACTIVE
     assert activated.activation_blockers == []
+
+
+@pytest.mark.parametrize("admin_required", [False, True])
+@pytest.mark.parametrize("resource_approval", [False, True])
+async def test_publication_and_resource_approval_are_independent(
+    assistant, admin_required, resource_approval
+):
+    space, _ = _space(uuid4(), assistant)
+    assistant.collections = [SimpleNamespace(id=uuid4(), name="Public information")]
+    # In this test the publisher approves all configured collections.
+    assistant.for_widget_visitor = lambda scope: assistant
+    policy = {
+        "require_admin_approval": admin_required,
+        "require_access_approval": resource_approval,
+    }
+    editor = _service(_user(Permission.WIDGETS, widget_policy=policy), space)
+    draft = await _activatable(editor, space, assistant)
+    widget_id = draft.widget.id
+    publisher = editor
+    if admin_required:
+        with pytest.raises(UnauthorizedException):
+            await _activate_reviewed(editor, widget_id)
+        admin = _user(Permission.ADMIN, widget_policy=policy)
+        admin.tenant_id = editor.user.tenant_id
+        publisher = _service(admin, space, repo=editor.repo)
+
+    active = await _activate_reviewed(publisher, widget_id)
+    assert active.widget.activated_by_user_id == publisher.user.id
+    assert active.widget.approved_access == (
+        draft.access_review.grants() if resource_approval else None
+    )
+    assistant.collections.append(SimpleNamespace(id=uuid4(), name="Added later"))
+    paused = await editor.pause_widget(widget_id)
+    assert paused.widget.status == WidgetStatus.PAUSED
+    if admin_required:
+        with pytest.raises(UnauthorizedException):
+            await _activate_reviewed(editor, widget_id)
+    resumed = await _activate_reviewed(publisher, widget_id)
+    assert resumed.widget.status == WidgetStatus.ACTIVE
+    if resource_approval:
+        assert len(resumed.widget.approved_access) == 2
+
+
+async def test_admin_pause_survives_edits_and_policy_changes_until_admin_resumes(
+    assistant,
+):
+    space, _ = _space(uuid4(), assistant)
+    editor = _service(_user(Permission.WIDGETS), space)
+    assert not editor.read_policy().require_admin_approval
+    assert not editor.read_policy().require_access_approval
+    draft = await _activatable(editor, space, assistant)
+    widget_id = draft.widget.id
+    active = await _activate_reviewed(editor, widget_id)
+    changed = await editor.update_widget(
+        widget_id,
+        WidgetUpdate(revision=active.widget.revision, allowed_origins=["https://a.se"]),
+    )
+    assert changed.widget.allowed_origins == ["https://a.se"]
+
+    admin_user = _user(Permission.ADMIN, widget_policy={"require_admin_approval": True})
+    admin_user.tenant_id = editor.user.tenant_id
+    admin = _service(admin_user, space, repo=editor.repo)
+    stopped = await admin.pause_widget(widget_id)
+    assert stopped.widget.status == WidgetStatus.PAUSED_BY_ADMIN
+    with pytest.raises(WidgetPreviewUnavailableError):
+        await editor.preview_token(widget_id)
+    with pytest.raises(BadRequestException):
+        await editor.pause_widget(widget_id)
+    edited = await editor.update_widget(
+        widget_id, WidgetUpdate(revision=stopped.widget.revision, name="Edited")
+    )
+    assert edited.widget.is_paused
+    with pytest.raises(UnauthorizedException):
+        await _activate_reviewed(editor, widget_id)
+    await _activate_reviewed(admin, widget_id)
+    await editor.pause_widget(widget_id)
+    resumed = await _activate_reviewed(editor, widget_id)
+    assert resumed.widget.activated_by_user_id == editor.user.id
+
+
+async def test_delegation_needs_both_widgets_permission_and_edit_rights(assistant):
+    space, _ = _space(uuid4(), assistant)
+    editor = _service(_user(Permission.WIDGETS), space)
+    draft = await _activatable(editor, space, assistant)
+    for user, can_edit in [(_user(), True), (_user(Permission.WIDGETS), False)]:
+        user.tenant_id = editor.user.tenant_id
+        other = _service(user, space, repo=editor.repo, can_edit=can_edit)
+        with pytest.raises(UnauthorizedException):
+            await other.activate_widget(
+                draft.widget.id,
+                revision=draft.widget.revision,
+                access_fingerprint=draft.access_review.fingerprint,
+            )
+    assert draft.widget.status == WidgetStatus.DRAFT
+
+
+async def test_new_admin_requirement_invalidates_an_in_flight_editor_publication(
+    assistant,
+):
+    space, _ = _space(uuid4(), assistant)
+    editor = _service(_user(Permission.WIDGETS), space)
+    draft = await _activatable(editor, space, assistant)
+    editor.tenant_service.stored["widget_policy"] = {"require_admin_approval": True}
+    with pytest.raises(WidgetRevisionConflictError):
+        await _activate_reviewed(editor, draft.widget.id)
+    assert draft.widget.status == WidgetStatus.DRAFT
+
+
+async def test_new_admin_requirement_stops_in_flight_changes_to_live_rules(assistant):
+    space, _ = _space(uuid4(), assistant)
+    editor = _service(_user(Permission.WIDGETS), space)
+    draft = await _activatable(editor, space, assistant)
+    active = await _activate_reviewed(editor, draft.widget.id)
+    editor.tenant_service.stored["widget_policy"] = {"require_admin_approval": True}
+    with pytest.raises(WidgetRevisionConflictError):
+        await editor.update_widget(
+            active.widget.id,
+            WidgetUpdate(
+                revision=active.widget.revision, allowed_origins=["https://a.se"]
+            ),
+        )
+    assert active.widget.allowed_origins == ["https://www.kommun.se"]
 
 
 async def test_reactivating_an_active_widget_is_rejected(assistant):
@@ -505,7 +635,7 @@ async def test_admin_runs_the_lifecycle_outside_their_own_spaces(assistant):
     # plainly and relies on the revision.
     assert repo.locked_reads == [view.widget.id]
     paused = await outsider.pause_widget(view.widget.id)
-    assert paused.widget.status == WidgetStatus.PAUSED
+    assert paused.widget.status == WidgetStatus.PAUSED_BY_ADMIN
     archived = await outsider.archive_widget(view.widget.id)
     assert archived.widget.status == WidgetStatus.ARCHIVED
     # Both write past the revision check, so both decide on a locked row.
@@ -1465,12 +1595,18 @@ async def test_only_tools_switched_on_at_general_servers_outside_eneo_count(
 # --- governed settings on an active widget (L2, L3) --------------------------
 
 
-async def test_governed_settings_of_an_active_widget_are_the_admins(assistant):
+async def test_restricted_live_settings_require_admin(assistant):
     space, _ = _space(uuid4(), assistant)
     repo = _InMemoryRepo()
-    editor_user = _user(Permission.WIDGETS)
+    editor_user = _user(
+        Permission.WIDGETS, widget_policy={"require_admin_approval": True}
+    )
     editor = _service(editor_user, space, repo=repo)
-    admin_user = _user(Permission.WIDGETS, Permission.ADMIN)
+    admin_user = _user(
+        Permission.WIDGETS,
+        Permission.ADMIN,
+        widget_policy={"require_admin_approval": True},
+    )
     admin_user.tenant_id = editor_user.tenant_id
     admin = _service(admin_user, space, repo=repo)
 
@@ -1527,12 +1663,18 @@ async def test_governed_settings_of_an_active_widget_are_the_admins(assistant):
     assert repo.rows[widget_id].allowed_origins == ["https://b.se"]
 
 
-async def test_detaching_a_template_from_an_active_widget_is_the_admins(assistant):
+async def test_restricted_live_detach_requires_admin(assistant):
     space, _ = _space(uuid4(), assistant)
     repo = _InMemoryRepo()
-    editor_user = _user(Permission.WIDGETS)
+    editor_user = _user(
+        Permission.WIDGETS, widget_policy={"require_admin_approval": True}
+    )
     editor = _service(editor_user, space, repo=repo)
-    admin_user = _user(Permission.WIDGETS, Permission.ADMIN)
+    admin_user = _user(
+        Permission.WIDGETS,
+        Permission.ADMIN,
+        widget_policy={"require_admin_approval": True},
+    )
     admin_user.tenant_id = editor_user.tenant_id
     admin = _service(admin_user, space, repo=repo)
     view = await _activatable(editor, space, assistant)
@@ -1564,15 +1706,21 @@ async def test_detaching_a_template_from_an_active_widget_is_the_admins(assistan
     assert repo.rows[widget_id].template_id is None
 
 
-async def test_switching_an_active_widgets_template_is_the_admins(assistant):
+async def test_restricted_live_template_switch_requires_admin(assistant):
     from eneo.widgets.domain.widget_template import WidgetTemplate
 
     space, _ = _space(uuid4(), assistant)
     repo = _InMemoryRepo()
     template_repo = _InMemoryTemplateRepo()
-    editor_user = _user(Permission.WIDGETS)
+    editor_user = _user(
+        Permission.WIDGETS, widget_policy={"require_admin_approval": True}
+    )
     editor = _service(editor_user, space, repo=repo, template_repo=template_repo)
-    admin_user = _user(Permission.WIDGETS, Permission.ADMIN)
+    admin_user = _user(
+        Permission.WIDGETS,
+        Permission.ADMIN,
+        widget_policy={"require_admin_approval": True},
+    )
     admin_user.tenant_id = editor_user.tenant_id
     admin = _service(admin_user, space, repo=repo, template_repo=template_repo)
     templates = []

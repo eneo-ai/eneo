@@ -180,6 +180,28 @@ class WidgetService:
         if Permission.ADMIN not in self.user.permissions:
             validate_permission(self.user, Permission.WIDGETS)
 
+    async def _check_delegation_policy(self) -> None:
+        """Take the tenant lock before any widget lock, as policy updates do.
+        A delegated write must not outlive a policy change that revokes it.
+        """
+        if Permission.ADMIN in self.user.permissions:
+            return
+        current = await self.tenant_service.lock_widget_policy(
+            self.user.tenant_id, shared=True
+        )
+        if WidgetPolicy.from_tenant(current) != self.get_policy():
+            raise WidgetRevisionConflictError()
+
+    async def _widget_for_lifecycle(
+        self, widget_id: UUID, *, for_update: bool
+    ) -> Widget:
+        """Admins operate from the overview. Other publishers must be space editors."""
+        self._require_reader()
+        widget = await self._owned_widget(widget_id, for_update=for_update)
+        if Permission.ADMIN not in self.user.permissions:
+            await self._require_space_access(widget.space_id, require_edit=True)
+        return widget
+
     async def _space_for_edit(self, space_id: UUID) -> "Space":
         space = await self.space_service.get_space(space_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
@@ -849,6 +871,7 @@ class WidgetService:
         self, widget_id: UUID, template_id: UUID, *, revision: int
     ) -> WidgetView:
         validate_permission(self.user, Permission.WIDGETS)
+        await self._check_delegation_policy()
         # Template before widget, the order a publication takes them in: an
         # existing follower reapplying its release while that release is
         # being published then queues on the template instead of deadlocking
@@ -873,25 +896,24 @@ class WidgetService:
     def _require_admin_while_active(
         self, widget: Widget, changed: Iterable[str]
     ) -> None:
-        """An active widget's governed settings are what the tenant admin
-        reviewed at activation (GOVERNED_FIELDS, and the template whose locks
-        an admin set). An editor changes them by pausing first, which also
-        makes the next activation a new review; an admin changes them live.
-        """
+        """Changing governed fields live requires publication rights."""
         fields = sorted(changed)
         if not fields or not widget.is_serving:
             return
-        if Permission.ADMIN in self.user.permissions:
-            return
-        raise WidgetAdminRequiredError(fields)
+        if (
+            self.get_policy().requires_admin_to_publish(widget)
+            and Permission.ADMIN not in self.user.permissions
+        ):
+            raise WidgetAdminRequiredError(fields)
 
     async def detach_template(self, widget_id: UUID, *, revision: int) -> WidgetView:
         """Stop following the template; the widget keeps its current values.
 
         The template's locks only hold while the widget follows it, so on an
-        active widget detaching is an admin's decision (_require_admin_while_active).
+        active widget detaching requires publication rights.
         """
         validate_permission(self.user, Permission.WIDGETS)
+        await self._check_delegation_policy()
         widget, space = await self._widget_for_change(widget_id, revision)
         self._require_admin_while_active(widget, ["template"])
         before = widget.model_copy(deep=True)
@@ -902,6 +924,8 @@ class WidgetService:
     async def update_widget(self, widget_id: UUID, update: WidgetUpdate) -> WidgetView:
         validate_permission(self.user, Permission.WIDGETS)
         changes = update.changes()
+        if GOVERNED_FIELDS.intersection(changes):
+            await self._check_delegation_policy()
         widget, space = await self._widget_for_change(widget_id, update.revision)
         template = await self._template_of(widget)
         if template is not None and template.published is not None:
@@ -935,9 +959,11 @@ class WidgetService:
     async def activate_widget(
         self, widget_id: UUID, *, revision: int, access_fingerprint: str
     ) -> WidgetView:
-        """Publish the configured assistant for anonymous visitors. Tenant admins only."""
-        validate_permission(self.user, Permission.ADMIN)
-        widget = await self._owned_widget(widget_id)
+        """Publish the reviewed revision for anonymous visitors."""
+        widget = await self._widget_for_lifecycle(widget_id, for_update=False)
+        if self.get_policy().requires_admin_to_publish(widget):
+            validate_permission(self.user, Permission.ADMIN)
+        await self._check_delegation_policy()
         if widget.revision != revision:
             raise WidgetRevisionConflictError()
         if widget.status == WidgetStatus.ARCHIVED:
@@ -969,8 +995,7 @@ class WidgetService:
     async def preview_token(self, widget_id: UUID) -> tuple[str, int]:
         """A visitor token for the editor's live preview.
 
-        Works for draft widgets, so editors can see the embed page before an
-        admin activates it, and for active ones. A paused widget is not
+        Works for drafts and active widgets. A paused widget is not
         previewed: the pause is the kill switch and nothing admits the embed
         page behind it. Each call is a fresh pseudonymous visitor; nothing
         about the editor is put in the token.
@@ -980,20 +1005,15 @@ class WidgetService:
         await self._space_for_edit(widget.space_id)
         if widget.status == WidgetStatus.ARCHIVED:
             raise BadRequestException("Archived widgets cannot be previewed.")
-        if widget.status == WidgetStatus.PAUSED:
+        if widget.is_paused:
             raise WidgetPreviewUnavailableError()
         return self.token_service.mint(widget, uuid4(), preview=True)
 
     async def pause_widget(self, widget_id: UUID) -> WidgetView:
         # Read locked: the write below skips the revision check, so the
         # status and generation it writes must be the row's current ones.
-        widget = await self._owned_widget(widget_id, for_update=True)
-        # Pausing is the kill switch: any space editor with the widgets
-        # permission may stop a widget, not only tenant admins.
-        if Permission.ADMIN not in self.user.permissions:
-            validate_permission(self.user, Permission.WIDGETS)
-            await self._require_space_access(widget.space_id, require_edit=True)
-        widget.pause()
+        widget = await self._widget_for_lifecycle(widget_id, for_update=True)
+        widget.pause(by_admin=Permission.ADMIN in self.user.permissions)
         widget = await self.repo.update(widget, check_revision=False, only=PAUSE_FIELDS)
         return WidgetView(
             widget,

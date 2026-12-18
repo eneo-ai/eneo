@@ -3688,7 +3688,7 @@ export interface paths {
     put?: never;
     /**
      * Create Space Widget
-     * @description Create a widget draft for an assistant in the space. Requires the `widgets` permission and edit rights in the space; activation is a separate tenant-admin step.
+     * @description Create a widget draft for an assistant in the space. Requires the `widgets` permission and edit rights in the space. Activation is a separate step subject to the organisation's policy.
      */
     post: operations["create_space_widget_api_v1_spaces__space_id__widgets__post"];
     delete?: never;
@@ -3708,7 +3708,7 @@ export interface paths {
     put?: never;
     /**
      * Link Widget Template
-     * @description Make the widget follow a published template. Its texts, appearance and language are copied now; the release's locked groups are then written onto the widget with every publication and cannot be edited on the widget. Refused with `widget_serving_blocked` when the release would leave an active widget unable to serve. Switching an active widget to another template is for tenant admins (`admin_required_while_active`); editors pause the widget first.
+     * @description Make the widget follow a published template. Its texts, appearance and language are copied now; the release's locked groups are then written onto the widget with every publication and cannot be edited on the widget. Refused with `widget_serving_blocked` when the release would leave an active widget unable to serve. Switching an active widget to another template requires publication rights (`admin_required_while_active`).
      */
     post: operations["link_widget_template_api_v1_widgets__id__link_template__post"];
     delete?: never;
@@ -3728,7 +3728,7 @@ export interface paths {
     put?: never;
     /**
      * Detach Widget Template
-     * @description Stop following the template. The widget keeps its current texts, appearance and language and every part becomes editable again. On an active widget this is for tenant admins (`admin_required_while_active`); editors pause the widget first.
+     * @description Stop following the template. The widget keeps its current texts, appearance and language and every part becomes editable again. On an active widget this requires publication rights (`admin_required_while_active`).
      */
     post: operations["detach_widget_template_api_v1_widgets__id__detach_template__post"];
     delete?: never;
@@ -3756,7 +3756,7 @@ export interface paths {
     head?: never;
     /**
      * Update Widget
-     * @description Update a widget's configuration. Changes to allowed origins, limits, privacy or bot protection invalidate outstanding visitor tokens. A value outside the tenant's widget policy is refused with `widget_policy_violation` (listing `violations`); an edit that would leave an active widget unable to serve is refused with `widget_serving_blocked` (listing `blockers`). On an active widget, a change to allowed origins, privacy or bot protection is for tenant admins (`admin_required_while_active`, listing `fields`); editors pause the widget first.
+     * @description Update a widget's configuration. Changes to allowed origins, limits, privacy or bot protection invalidate outstanding visitor tokens. A value outside the tenant's widget policy is refused with `widget_policy_violation` (listing `violations`); an edit that would leave an active widget unable to serve is refused with `widget_serving_blocked` (listing `blockers`). On an active widget, changes to allowed origins, privacy or bot protection require publication rights (`admin_required_while_active`, listing `fields`).
      */
     patch: operations["update_widget_api_v1_widgets__id___patch"];
     trace?: never;
@@ -3812,7 +3812,7 @@ export interface paths {
     put?: never;
     /**
      * Activate Widget
-     * @description Activate or resume the reviewed revision. Tenant admins only. Send the access fingerprint from the review. A stale revision or fingerprint returns 409. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy, with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
+     * @description Activate or resume the reviewed revision. Space editors with the widgets permission may publish unless the organisation requires admin approval or an administrator paused this widget. Send the access fingerprint from the review. A stale revision or fingerprint returns 409. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy, with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
      */
     post: operations["activate_widget_api_v1_widgets__id__activate__post"];
     delete?: never;
@@ -3832,7 +3832,7 @@ export interface paths {
     put?: never;
     /**
      * Pause Widget
-     * @description Pause a widget immediately. Visitors get a paused notice and existing visitor tokens stop validating.
+     * @description Pause a widget immediately. Visitors get a paused notice and existing visitor tokens stop validating. Only administrators can resume a widget paused by an administrator.
      */
     post: operations["pause_widget_api_v1_widgets__id__pause__post"];
     delete?: never;
@@ -26787,7 +26787,7 @@ export interface components {
     };
     /**
      * WidgetActivation
-     * @description The saved settings the administrator reviewed, including when resuming.
+     * @description The saved settings the publisher reviewed, including when resuming.
      */
     WidgetActivation: {
       /** Revision */
@@ -27132,7 +27132,15 @@ export interface components {
       max_retention_days: number;
       /** Allow Web Search */
       allow_web_search: boolean;
-      /** Require Access Approval */
+      /**
+       * Require Admin Approval
+       * @description Reserve activation, resumption and protected live changes for administrators. Only administrators can resume an administrative pause under either setting.
+       */
+      require_admin_approval: boolean;
+      /**
+       * Require Access Approval
+       * @description Limit visitor access to resources approved by the publisher at activation.
+       */
       require_access_approval: boolean;
       /**
        * Allow External Tools
@@ -27154,6 +27162,8 @@ export interface components {
       allow_external_tools?: boolean | null;
       /** Allow Web Search */
       allow_web_search?: boolean | null;
+      /** Require Admin Approval */
+      require_admin_approval?: boolean | null;
       /** Require Access Approval */
       require_access_approval?: boolean | null;
     };
@@ -27360,7 +27370,7 @@ export interface components {
      * WidgetStatus
      * @enum {string}
      */
-    WidgetStatus: "draft" | "active" | "paused" | "archived";
+    WidgetStatus: "draft" | "active" | "paused" | "paused_by_admin" | "archived";
     /**
      * WidgetTargetType
      * @enum {string}

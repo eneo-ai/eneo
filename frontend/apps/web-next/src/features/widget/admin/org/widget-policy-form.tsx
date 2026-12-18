@@ -177,6 +177,15 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
         onChange={(checked) => autosave.patch({ allow_web_search: checked })}
       />
       <Switch
+        label={t("widget_admin_policy_require_admin_approval")}
+        description={t("widget_admin_policy_require_admin_approval_description")}
+        value={policy.require_admin_approval}
+        labelPosition="start"
+        labelSpacing="spread"
+        width="100%"
+        onChange={(checked) => autosave.patch({ require_admin_approval: checked })}
+      />
+      <Switch
         label={t("widget_admin_policy_require_access_approval")}
         description={t("widget_admin_policy_require_access_approval_description")}
         value={policy.require_access_approval}

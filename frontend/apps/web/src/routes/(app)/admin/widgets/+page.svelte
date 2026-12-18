@@ -488,6 +488,22 @@
                 </Field.Field>
                 <Field.Field orientation="horizontal" class="md:col-span-3">
                   <Field.Content>
+                    <Field.Label for="policy-require-admin-approval"
+                      >{m.widget_admin_policy_require_admin_approval()}</Field.Label
+                    >
+                    <Field.Description id="policy-require-admin-approval-help"
+                      >{m.widget_admin_policy_require_admin_approval_description()}</Field.Description
+                    >
+                  </Field.Content>
+                  <Switch
+                    id="policy-require-admin-approval"
+                    aria-describedby="policy-require-admin-approval-help"
+                    checked={policy.require_admin_approval}
+                    onCheckedChange={(checked) => patch({ require_admin_approval: checked })}
+                  />
+                </Field.Field>
+                <Field.Field orientation="horizontal" class="md:col-span-3">
+                  <Field.Content>
                     <Field.Label for="policy-require-access-approval"
                       >{m.widget_admin_policy_require_access_approval()}</Field.Label
                     >

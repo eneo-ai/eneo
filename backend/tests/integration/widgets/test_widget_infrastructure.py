@@ -305,7 +305,7 @@ async def test_stale_writer_cannot_undo_pause_or_revive_tokens(active_widget):
             async with second.begin():
                 paused = await WidgetRepoImpl(second).get(widget_id)
                 assert paused is not None
-                paused.pause()
+                paused.pause(by_admin=False)
                 await WidgetRepoImpl(second).update(paused)
             stale.apply_update({"name": "Stale edit"})
             with pytest.raises(WidgetRevisionConflictError):
@@ -346,7 +346,7 @@ async def test_pause_revokes_tokens_minted_after_a_concurrent_rules_change(
         await wait_until_blocked(editor.session(), pause)
         assert not pause.done()
     paused = await pause
-    assert paused.status == WidgetStatus.PAUSED
+    assert paused.status == WidgetStatus.PAUSED_BY_ADMIN
     assert paused.token_generation == edited.token_generation + 1
 
     async with db_container() as admin:
@@ -398,7 +398,7 @@ async def test_pause_and_archive_do_not_wait_for_a_zero_retention_stream(
             paused = await asyncio.wait_for(
                 _pause_via_service(db_container, widget_id), timeout=5
             )
-            assert paused.status == WidgetStatus.PAUSED
+            assert paused.status == WidgetStatus.PAUSED_BY_ADMIN
             async with db_container() as admin:
                 archived = await asyncio.wait_for(
                     admin.widget_service().archive_widget(widget_id), timeout=5

@@ -53,7 +53,7 @@ The switches do not filter the model's answer text. The assistant can repeat inf
 
 ## For editors: publish a widget
 
-You need the **widgets** permission and edit rights on the assistant.
+You need the **widgets** permission and edit rights on the assistant. By default you can publish the widget yourself. Your organisation can reserve publication for administrators.
 
 1. Publish the assistant in its space (Assistant → **Publishing**).
 2. Open **Web widget**. If the assistant has several widgets, choose the one to edit. Opening a widget from the organisation's overview takes you straight to it. You can create a first widget from a template. Use an assistant in a shared space. Organisation spaces cannot host widgets because anonymous visitors cannot read their assistants, and personal spaces are not supported yet: a widget belongs to the organisation, not to one account, and a widget through which a signed-in person reaches their own personal assistant is a separate, planned feature.
@@ -62,10 +62,10 @@ You need the **widgets** permission and edit rights on the assistant.
      The widget name is public, even with a separate title. Without a title, the chat uses the widget name as its heading.
    - **Persona** (also under Content): who answers. Give the chat a name (at most 30 characters, starting with a letter) and, if you like, an avatar: a square illustration or symbol, uploaded like an assistant icon, or copied from the assistant's icon. The header keeps your title; the welcome message becomes the persona's first message, under the same small byline (avatar, name and an **AI** marker) that every answer carries, and it stays at the top of the conversation. The marker is not a setting: a persona may be friendly, but visitors are always told they talk to an AI. Without an avatar the first letter of the name stands in. Leave the name empty and the chat answers without a sender, as before. **Show the avatar as the chat button** is off by default, because the button is the first thing visitors see, before the AI disclosure; switched on, the avatar replaces the chat bubble on your site, ringed in your colour with a small chat badge, and the button's accessible name becomes "Open chat with `<name>`, AI assistant". Do not use photos of real people.
    - **Appearance**: link the widget to one of the organisation's templates if you like (the parts the template locks are then read-only here until you detach it), then the primary colour (a contrast check tells you when it is too light), an optional header colour (the header shows your title; Eneo's own mark never appears there), colour scheme, position and corner radius. Text on your colours is chosen automatically for contrast. Colours chosen for a light page rarely work on a dark one, so **Dark mode** can have its own primary and header colour (checked against the dark panel); leave them empty and dark mode keeps the light-mode colours. The chat button on your site takes the widget's colour too, and its dark-mode colour on a dark page, from the moment it appears. The live preview follows the theme you are using in Eneo unless the widget pins light or dark.
-   - **Rules**: the websites that may show the widget (one origin per line, for example `https://www.kommun.se` or `https://*.kommun.se`; at least one is required, at most 20; a wildcard needs at least two labels after the asterisk, so `https://*.se` is refused), limits, privacy (retention in days; `0` keeps no conversation after the answer, so the chat answers one question at a time without follow-ups or feedback; whether free-text feedback is stored) and protection. The organisation's policy bounds are shown at the fields they limit. While the widget is active, the websites, privacy and protection can only be changed by a tenant admin, because they are what the admin reviewed at activation; pause the widget to change them yourself.
+   - **Rules**: the websites that may show the widget (one origin per line, for example `https://www.kommun.se` or `https://*.kommun.se`; at least one is required, at most 20; a wildcard needs at least two labels after the asterisk, so `https://*.se` is refused), limits, privacy (retention in days; `0` keeps no conversation after the answer, so the chat answers one question at a time without follow-ups or feedback; whether free-text feedback is stored) and protection. The organisation's policy bounds are shown at the fields they limit.
    - **Publish**: the activation checklist, what visitors get access to, the install snippet, "Test in Eneo" and usage.
 4. Try **Preview** or **Test in Eneo** while the widget is a draft or active. You can try the launcher and keyboard navigation before installation. Sending a test question can call real tools and uses the same daily budget as a visitor question. Pausing closes the preview too.
-5. Save all edits. A tenant admin selects **Activate** or **Resume**, checks the websites, effective settings and resource list, then selects **Approve and activate**. If settings or access change during review, reload and review the current version. The website list controls embedding. Anyone with the direct link can open the active chat without signing in.
+5. Save all edits. Choose **Activate** or **Resume**, check the websites, effective settings and resources, then choose **Approve and activate**. If your organisation requires administrator approval, an administrator performs this step. If settings or access change during review, reload and review the current version. The website list controls embedding. Anyone with the direct link can open the active chat without signing in.
 6. Copy the **install snippet** and place it once on the website, preferably just before `</body>`:
 
 ```html
@@ -84,11 +84,11 @@ On an active widget, the description under the title and the list of allowed web
 
 If another editor changes the widget while you edit, autosave stops and keeps your unsaved values visible. Copy anything you want to keep, then choose **Reload and discard unsaved changes** before editing the latest version. A stale save cannot undo a pause or archive.
 
-Any editor can **pause** the widget immediately for every visitor. Pausing keeps the template link and resource approvals. Only an administrator can **archive** a widget. Archiving is permanent. It removes the template link and approvals while keeping the saved appearance and usage history.
+Any widget editor can **pause** the widget immediately for every visitor. Pausing keeps the template link and resource approvals. If an administrator pauses the widget, only an administrator can resume it, even if the organisation later turns off administrator approval. After an administrator resumes it, the usual rules apply to the next pause. Only an administrator can **archive** a widget. Archiving is permanent. It removes the template link and approvals while keeping the saved appearance and usage history.
 
 An editor can open the widget from the shared space and pause it even when a specialist attachment is unreadable. An admin can also archive it in that state. The overview identifies packages it could not check, and activation checks the package again.
 
-While a widget is active, its allowed websites, privacy, bot protection and template link are a tenant admin's call: an editor's change to them is refused with a note at the field. Pause the widget to change them yourself; an admin then reviews the widget again when activating it. Detaching the template of an active widget, or switching it to another template, is refused for the same reason, since a template's locks hold only while the widget follows it. Reapplying the same template, or linking a first one, only adds locks and stays open to editors. The limits stay with editors too: each has a hard maximum, and the policy caps the daily budget on every visitor request.
+On an active widget, changing allowed websites, privacy or bot protection and detaching or switching a template require publication rights. If your organisation reserves publication for administrators, pause the widget to prepare these changes and ask an administrator to resume it. You can still link a first template, reapply the same one and edit limits within the organisation's policy.
 
 ### Sources, tool activity and feedback
 
@@ -165,7 +165,7 @@ The editor in Eneo hands you the install snippet; this is what you need to know 
 
 ### Tenant policy
 
-Under **Admin → Web widgets** a tenant admin sees every widget in the organisation (where it lives, whether it is active, questions and tokens over the last 7 and 30 days, blocked requests, today's budget) and, on the **Policy** tab, sets the ceilings every widget must stay within: the highest daily token budget (default 2 000 000, at most 2 000 000 000), the allowed retention range (default 0–365 days), whether widgets may run without bot protection (off by default) and whether widgets may publish assistants with tools on MCP servers outside Eneo (on by default; see [MCP servers outside Eneo](#external-mcp-servers)). Only admins change the policy. Everyone with the widgets permission can read it, so the widget editor shows its bounds on the **Rules** tab and flags values outside them before saving; editors see remaining violations as activation blockers. There is no cap on the number of widgets; each activation is still an admin decision and the overview keeps the public surface visible.
+Under **Admin → Web widgets** a tenant admin sees every widget in the organisation (where it lives, whether it is active, questions and tokens over the last 7 and 30 days, blocked requests, today's budget) and, on the **Policy** tab, sets the ceilings every widget must stay within: the highest daily token budget (default 2 000 000, at most 2 000 000 000), the allowed retention range (default 0–365 days), whether widgets may run without bot protection (off by default) and whether widgets may publish assistants with tools on MCP servers outside Eneo (on by default; see [MCP servers outside Eneo](#external-mcp-servers)). Only admins change the policy. Everyone with the widgets permission can read it, so the widget editor shows its bounds on the **Rules** tab and flags values outside them before saving; editors see remaining violations as activation blockers. There is no cap on the number of widgets. The overview includes widgets published by editors.
 
 The policy applies to existing widgets as it stands, not only to later edits:
 
@@ -177,7 +177,9 @@ New drafts start within the current policy. Existing widgets keep their saved va
 
 **Allow web search in widgets** is on by default. Switching it off also stops web search in previews. This setting is independent of the assistant's external MCP tools.
 
-**Require approval of new resources** is off by default. Enabling it immediately limits every widget and preview to resources approved at activation. A widget with no recorded approval loses access to its connected resources until an admin pauses, reviews and reactivates it. Plan that review before switching the policy on. Removing a resource takes effect on the next request. Approved resources can continue to work while additions wait. Approval applies to resource identities, including the specialist, provider and tool. Review changes to the contents of an approved collection separately. Turning the setting off restores live access within the other policy limits.
+**Require administrator approval for publication** is off by default. Turn it on to reserve activation, resumption and changes to protected settings on active widgets for administrators. This leaves active widgets online. An administrator can pause individual widgets immediately.
+
+**Require approval of new resources** is independent and also off by default. Whoever activates the widget approves the resources. With only this setting enabled, widget editors can review and approve new resources themselves. Enabling it immediately limits every widget and preview to resources approved at activation. A widget with no recorded approval loses access to its connected resources until someone with publication rights pauses, reviews and reactivates it. Plan that review before switching the policy on. Removing a resource takes effect on the next request. Approved resources can continue to work while additions wait. Approval applies to resource identities, including the specialist, provider and tool. Review changes to the contents of an approved collection separately. Turning the setting off restores live access within the other policy limits.
 
 ### Templates
 
@@ -193,14 +195,17 @@ To activate or resume a widget, send its `revision` and the value of
 `access_review.fingerprint` as `access_fingerprint` in the JSON body of
 `POST /api/v1/widgets/{id}/activate/`. Both values are required even when
 the organisation allows new resources without separate approval. An assistant
-can gain a tool without changing the widget's revision.
+can gain a tool without changing the widget's revision. The organisation's
+`require_admin_approval` controls publication rights and `require_access_approval`
+controls resource approval. A widget with status `paused_by_admin` always
+requires an administrator to resume it.
 
 To publish a template, send its `publication_fingerprint` in the JSON body of
 `POST /api/v1/admin/widget-templates/{id}/publish/`. It covers the draft,
 the published version and the linked widgets.
 
 For either operation, HTTP 409 means the review is out of date. Fetch the
-current details and ask the administrator to confirm them before trying again.
+current details and review them again before retrying.
 
 ### When the assistant changes
 
@@ -242,7 +247,7 @@ The following rules apply to tools on the assistant's own external MCP servers. 
   third-party service. The complete attempt has a 30-second deadline; errors
   let the visitor retry, and leaving the chat stops its worker.
 - **The widget admin API is session-only.** Widgets, the tenant policy, templates (a publication writes onto every live widget) and the overview can be read and changed only from a signed-in browser session. No API key, however scoped, reaches any of it.
-- **An active widget's governed settings are an admin's call.** Allowed websites, privacy, bot protection and the template link are what the tenant admin reviewed at activation; an editor changes them by pausing the widget first, which makes the next activation a new review. The limits are left to editors because each has a hard maximum and the policy caps the daily budget on every request.
+- **Publication requires a review.** Every publisher checks the current settings and resources. The organisation can reserve publication for administrators and require separate approval of new resources.
 - **The organisation’s widget policy applies on every turn.** The two switches for external tools and web search also apply in previews.
 
 - **Limits fail closed by default.** Redis protects request rates and challenge replays. The daily token budget and in-flight reservations are stored in PostgreSQL, so losing Redis data does not reset that budget.

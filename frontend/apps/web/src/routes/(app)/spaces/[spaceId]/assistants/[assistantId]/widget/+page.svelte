@@ -156,9 +156,11 @@
                   >
                     {choice.name} · {choice.status === "active"
                       ? m.widget_admin_status_active()
-                      : choice.status === "paused"
-                        ? m.widget_admin_status_paused()
-                        : m.widget_admin_status_draft()} · {choice.public_id}
+                      : choice.status === "paused_by_admin"
+                        ? m.widget_admin_status_paused_by_admin()
+                        : choice.status === "paused"
+                          ? m.widget_admin_status_paused()
+                          : m.widget_admin_status_draft()} · {choice.public_id}
                   </a>
                 </li>
               {/each}

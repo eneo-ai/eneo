@@ -45,9 +45,15 @@ function showPage(
   permissions: ("widgets" | "admin")[] = ["widgets"],
   {
     templates = [],
+    requireAdmin = false,
     queryClient,
     route
-  }: { templates?: WidgetTemplate[]; queryClient?: QueryClient; route?: string } = {}
+  }: {
+    templates?: WidgetTemplate[];
+    requireAdmin?: boolean;
+    queryClient?: QueryClient;
+    route?: string;
+  } = {}
 ) {
   state.space = makeSpace({ overrides: { id: SPACE_ID, name: "Test" } });
   api.GET.mockImplementation((path: string, init?: { params?: { path?: { id?: string } } }) => {
@@ -66,6 +72,7 @@ function showPage(
           allow_bot_protection_none: false,
           allow_external_tools: true,
           allow_web_search: true,
+          require_admin_approval: requireAdmin,
           require_access_approval: false
         });
       case "/api/v1/widget-templates/":
@@ -328,8 +335,8 @@ describe("WidgetAdminPage", () => {
     expect(api.POST.mock.calls.filter(([path]) => path.endsWith("/activate/"))).toHaveLength(1);
   });
 
-  it("offers activation to tenant admins only and says why to the others", async () => {
-    showPage([widget()]);
+  it("reserves activation for admins when required by the organisation", async () => {
+    showPage([widget()], ["widgets"], { requireAdmin: true });
     const activate = await screen.findByRole("button", { name: "Aktivera" });
     expect(
       activate.getAttribute("aria-disabled") ?? String(activate.hasAttribute("disabled"))
@@ -338,27 +345,43 @@ describe("WidgetAdminPage", () => {
     expect(screen.queryByRole("button", { name: "Arkivera" })).toBeNull();
   });
 
-  it("lets an admin activate and shows the widget as live", async () => {
-    showPage([widget()], ["widgets", "admin"]);
-    // After showPage, whose default POST answers every call with the draft.
-    api.POST.mockImplementation((path: string) =>
-      path === "/api/v1/widgets/{id}/activate/"
-        ? ok(widget({ status: "active", revision: 4 }))
-        : ok({ token: "preview-token", expires_in: 900 })
-    );
-    const activate = await screen.findByRole("button", { name: "Aktivera" });
-    fireEvent.click(activate);
-    const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
-    expect(api.POST.mock.calls.some(([path]) => path.includes("/activate/"))).toBe(false);
-    fireEvent.click(confirm);
-    await waitFor(() =>
-      expect(api.POST).toHaveBeenCalledWith(
-        "/api/v1/widgets/{id}/activate/",
-        expect.objectContaining({ body: { revision: 3, access_fingerprint: "abc" } })
-      )
-    );
-    await screen.findByText("Aktiv");
+  it("explains an administrative pause and never opens a preview or a review for editors", async () => {
+    showPage([widget({ status: "paused_by_admin" })]);
+    expect(await screen.findByText("Pausad av administratör")).toBeTruthy();
+    const resume = screen.getByRole("button", { name: "Återuppta" });
+    expect(resume.getAttribute("aria-disabled")).toBe("true");
+    expect(descriptionOf(resume)).toMatch(/organisationsadministratör/);
+    fireEvent.click(resume);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.POST).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    "reviews and activates with admin requirement %s",
+    async (requireAdmin) => {
+      showPage([widget()], requireAdmin ? ["widgets", "admin"] : ["widgets"], { requireAdmin });
+      // After showPage, whose default POST answers every call with the draft.
+      api.POST.mockImplementation((path: string) =>
+        path === "/api/v1/widgets/{id}/activate/"
+          ? ok(widget({ status: "active", revision: 4 }))
+          : ok({ token: "preview-token", expires_in: 900 })
+      );
+      const activate = await screen.findByRole("button", { name: "Aktivera" });
+      // Until policy arrives, only an administrator may open the review.
+      await waitFor(() => expect(activate.getAttribute("aria-disabled")).toBeNull());
+      fireEvent.click(activate);
+      const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
+      expect(api.POST.mock.calls.some(([path]) => path.includes("/activate/"))).toBe(false);
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(api.POST).toHaveBeenCalledWith(
+          "/api/v1/widgets/{id}/activate/",
+          expect.objectContaining({ body: { revision: 3, access_fingerprint: "abc" } })
+        )
+      );
+      await screen.findByText("Aktiv");
+    }
+  );
 
   it("saves the specialist-answer switch independently from source and activity settings", async () => {
     api.PATCH.mockImplementation((_path: string, { body }: { body: Partial<Widget> }) =>
@@ -435,27 +458,32 @@ describe("WidgetAdminPage", () => {
   });
 
   it.each([
-    { case: "only an admin", permissions: ["widgets"], locked: true },
-    { case: "an admin", permissions: ["widgets", "admin"], locked: false }
-  ] as const)("$case detaches a live widget from its template", async ({ permissions, locked }) => {
-    showPage(
-      [linked({ status: "active", activated_at: "2026-09-01T00:00:00Z" })],
-      [...permissions]
-    );
-    fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
-    const detach = await screen.findByRole("button", { name: "Koppla loss från mallen" });
-    expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null);
-    expect(descriptionOf(detach)).toBe(
-      locked
-        ? "Bara en organisationsadministratör kan koppla loss mallen från en aktiv widget, eftersom mallens låsningar bara gäller medan widgeten följer den. Pausa widgeten för att koppla loss den själv."
-        : ""
-    );
+    { case: "restricted editor", permissions: ["widgets"], requireAdmin: true, locked: true },
+    { case: "delegated editor", permissions: ["widgets"], requireAdmin: false, locked: false },
+    { case: "admin", permissions: ["widgets", "admin"], requireAdmin: true, locked: false }
+  ] as const)(
+    "$case sees the right live template controls",
+    async ({ permissions, requireAdmin, locked }) => {
+      showPage(
+        [linked({ status: "active", activated_at: "2026-09-01T00:00:00Z" })],
+        [...permissions],
+        { requireAdmin }
+      );
+      fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
+      const detach = await screen.findByRole("button", { name: "Koppla loss från mallen" });
+      expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null);
+      expect(descriptionOf(detach)).toBe(
+        locked
+          ? "Bara en organisationsadministratör kan koppla loss mallen från en aktiv widget, eftersom mallens låsningar bara gäller medan widgeten följer den. Pausa widgeten för att koppla loss den själv."
+          : ""
+      );
 
-    // Only an unlocked press gets as far as the confirmation.
-    fireEvent.click(detach);
-    if (locked) expect(screen.queryByRole("alertdialog")).toBeNull();
-    else expect(await screen.findByRole("alertdialog")).toBeTruthy();
-  });
+      // Only an unlocked press gets as far as the confirmation.
+      fireEvent.click(detach);
+      if (locked) expect(screen.queryByRole("alertdialog")).toBeNull();
+      else expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    }
+  );
 
   it("creates the widget from the assistant's name when there is none", async () => {
     api.POST.mockImplementation((path: string, init: { body: Record<string, unknown> }) =>

@@ -221,8 +221,7 @@ class WidgetPolicyViolationError(WidgetPublicError):
 
 
 class WidgetAdminRequiredError(WidgetPublicError):
-    """An editor changed a setting a tenant admin reviewed at activation while
-    the widget is active. Pausing the widget first reopens the setting."""
+    """The organisation reserves live changes to governed fields for admins."""
 
     status_code = 403
     code = "admin_required_while_active"

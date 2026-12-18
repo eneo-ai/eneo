@@ -40,6 +40,7 @@ function Bar({
       autosave={autosave}
       state={state}
       isAdmin={isAdmin}
+      canPublish={isAdmin}
       {...handlers}
       onArchive={noop}
       onReload={noop}

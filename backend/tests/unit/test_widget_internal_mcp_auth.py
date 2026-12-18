@@ -381,7 +381,13 @@ async def test_normal_account_still_uses_existing_authentication(
 
 
 @pytest.mark.parametrize(
-    "status", [WidgetStatus.DRAFT, WidgetStatus.PAUSED, WidgetStatus.ARCHIVED]
+    "status",
+    [
+        WidgetStatus.DRAFT,
+        WidgetStatus.PAUSED,
+        WidgetStatus.PAUSED_BY_ADMIN,
+        WidgetStatus.ARCHIVED,
+    ],
 )
 async def test_public_and_internal_calls_share_widget_lifecycle(
     case: WidgetAuthCase, status: WidgetStatus
@@ -509,7 +515,7 @@ async def test_widget_specialist_tools_require_the_current_published_link(
     with pytest.raises(VisitorTokenInvalidError):
         await case.service.revalidate_execution_scope(scope, assistant_id=child)
     case.widget_repo.is_published_specialist.return_value = True
-    case.widget.pause()
+    case.widget.pause(by_admin=True)
     with pytest.raises(
         (VisitorTokenInvalidError, VisitorTokenStaleError, WidgetNotActiveError)
     ):

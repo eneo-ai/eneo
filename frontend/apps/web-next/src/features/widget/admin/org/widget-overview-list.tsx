@@ -1,5 +1,7 @@
 "use client";
 
+import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
+
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
@@ -78,11 +80,13 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
   const statusLabel = (item: WidgetOverviewItem) =>
     item.status === "active"
       ? t("widget_admin_status_active")
-      : item.status === "paused"
-        ? t("widget_admin_status_paused")
-        : item.status === "archived"
-          ? t("widget_admin_status_archived")
-          : t("widget_admin_status_draft");
+      : item.status === "paused_by_admin"
+        ? t("widget_admin_status_paused_by_admin")
+        : isWidgetPaused(item.status)
+          ? t("widget_admin_status_paused")
+          : item.status === "archived"
+            ? t("widget_admin_status_archived")
+            : t("widget_admin_status_draft");
   const widgetHref = (item: WidgetOverviewItem) =>
     `/spaces/${item.space_id}/assistants/${item.target_id}/widget?widget=${item.id}`;
   const blockedReason = (item: WidgetOverviewItem) => {
@@ -110,7 +114,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
         />
       </div>
 
-      {items.some((item) => item.status === "draft" || item.status === "paused") && (
+      {items.some((item) => item.status === "draft" || isWidgetPaused(item.status)) && (
         <p id={activationNoticeId} className="text-ax-text-secondary text-sm">
           {items.some((item) => item.access_review?.approval_required)
             ? t("widget_admin_external_tools_note")
@@ -142,7 +146,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                         variant={
                           item.status === "active"
                             ? "success"
-                            : item.status === "paused"
+                            : isWidgetPaused(item.status)
                               ? "warning"
                               : "neutral"
                         }
@@ -293,7 +297,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                           <Button
                             size="sm"
                             label={
-                              item.status === "paused"
+                              isWidgetPaused(item.status)
                                 ? t("widget_admin_resume")
                                 : t("widget_admin_activate")
                             }

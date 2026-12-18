@@ -42,13 +42,20 @@ vi.mock("@astryxdesign/core/NumberInput", () => ({
 }));
 
 /** The rules fields as the editor mounts them: state read from the store. */
-function Rules({ autosave, isAdmin }: { autosave: WidgetAutosave; isAdmin?: boolean }) {
+function Rules({ autosave, canPublish }: { autosave: WidgetAutosave; canPublish?: boolean }) {
   const state = useSyncExternalStore(
     autosave.subscribe,
     autosave.getSnapshot,
     autosave.getSnapshot
   );
-  return <WidgetRulesFields autosave={autosave} state={state} policy={null} isAdmin={isAdmin} />;
+  return (
+    <WidgetRulesFields
+      autosave={autosave}
+      state={state}
+      policy={null}
+      canPublish={canPublish ?? true}
+    />
+  );
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -130,9 +137,9 @@ describe("WidgetRulesFields", () => {
 });
 
 const GOVERNED =
-  "Tillåtna webbplatser, integritet och botskydd granskades av en organisationsadministratör vid aktiveringen. Medan widgeten är aktiv ändrar bara en administratör dem; pausa widgeten för att ändra dem själv.";
+  "Din organisation kräver att en administratör ändrar tillåtna webbplatser, integritet och botskydd när widgeten är aktiv. Pausa widgeten för att ändra dem själv.";
 
-/** The fields an admin reviewed at activation, then a limit outside that review. */
+/** The protected fields, then a limit that any editor can change. */
 function governedFields() {
   return {
     origins: screen.getByRole("textbox", { name: "Webbplatser som får bädda in chatten" }),
@@ -144,10 +151,10 @@ function governedFields() {
 }
 
 describe("WidgetRulesFields governed settings", () => {
-  it("an editor cannot change what an admin reviewed while the widget is active", async () => {
+  it("an editor without publication rights cannot change protected live settings", async () => {
     const save = vi.fn(async (update: Record<string, unknown>) => ({ ...widget(), ...update }));
     const autosave = new WidgetAutosave(widget({ status: "active" }), save, { delay: 10 });
-    renderInApp(<Rules autosave={autosave} isAdmin={false} />);
+    renderInApp(<Rules autosave={autosave} canPublish={false} />);
 
     expect(screen.getByRole("note").textContent).toBe(GOVERNED);
     const { origins, retention, feedback, protection, budget } = governedFields();
@@ -163,11 +170,11 @@ describe("WidgetRulesFields governed settings", () => {
   });
 
   it.each([
-    { case: "an admin on an active widget", status: "active", isAdmin: true },
-    { case: "an editor on a draft", status: "draft", isAdmin: false }
-  ] as const)("$case edits every rule", ({ status, isAdmin }) => {
+    { case: "an admin on an active widget", status: "active", canPublish: true },
+    { case: "an editor on a draft", status: "draft", canPublish: false }
+  ] as const)("$case edits every rule", ({ status, canPublish }) => {
     const autosave = new WidgetAutosave(widget({ status }), vi.fn(), { delay: 10 });
-    renderInApp(<Rules autosave={autosave} isAdmin={isAdmin} />);
+    renderInApp(<Rules autosave={autosave} canPublish={canPublish} />);
     expect(screen.queryByRole("note")).toBeNull();
     for (const field of Object.values(governedFields())) {
       expect(field.getAttribute("aria-disabled")).toBeNull();

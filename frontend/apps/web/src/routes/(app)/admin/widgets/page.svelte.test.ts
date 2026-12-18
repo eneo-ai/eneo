@@ -72,6 +72,7 @@ const policy: WidgetPolicy = {
   allow_bot_protection_none: false,
   allow_external_tools: true,
   allow_web_search: true,
+  require_admin_approval: false,
   require_access_approval: false
 };
 
@@ -101,6 +102,7 @@ function renderPage(
 describe("widget policy page", () => {
   test.each([
     ["allow_web_search", false],
+    ["require_admin_approval", true],
     ["require_access_approval", true]
   ] as const)("saves %s independently", async (key, value) => {
     const update = vi.fn(async (patch: Partial<WidgetPolicy>) => ({ ...policy, ...patch }));

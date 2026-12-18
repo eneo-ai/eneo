@@ -5,6 +5,7 @@
   site (Publicera). The live preview sits beside the first two tabs.
 -->
 <script lang="ts">
+  import { canPublishWidget } from "@eneo/eneo-js/widgets/publication";
   import type { Assistant, Eneo, Widget, WidgetPolicy, WidgetTemplate } from "@eneo/eneo-js";
   import { page } from "$app/state";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
@@ -226,7 +227,8 @@
   const blockers = $derived(current.activation_blockers);
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
-  const detachLocked = $derived(current.status === "active" && !isAdmin);
+  const canPublish = $derived(canPublishWidget(current.status, policy, isAdmin));
+  const detachLocked = $derived(current.status === "active" && !canPublish);
   const showPreview = $derived(tab.value === "content" || tab.value === "appearance");
 </script>
 
@@ -240,6 +242,7 @@
   <WidgetStatusBar
     {autosave}
     {isAdmin}
+    {canPublish}
     onReload={async () => {
       const completed = onReloaded;
       const saved = await eneo.widgets.get({ id: widget.id });
@@ -565,7 +568,7 @@
         </Tabs.Content>
 
         <Tabs.Content value="rules">
-          <WidgetRulesFields {autosave} {policy} {isAdmin} />
+          <WidgetRulesFields {autosave} {policy} {canPublish} />
         </Tabs.Content>
 
         <Tabs.Content value="publish" class="flex flex-col gap-6">

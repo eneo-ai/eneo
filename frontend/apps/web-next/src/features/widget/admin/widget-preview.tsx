@@ -1,5 +1,7 @@
 "use client";
 
+import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
+
 import { Button } from "@astryxdesign/core/Button";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
 import { Check } from "lucide-react";
@@ -36,7 +38,7 @@ export function WidgetPreview({ widget }: { widget: Widget }) {
   const lang = widget.language === "en" ? "en" : "sv";
   // A pause is the kill switch: the API mints no preview token for a paused
   // widget, so nothing is asked for and the frame says why it is empty.
-  const paused = widget.status === "paused";
+  const paused = isWidgetPaused(widget.status);
   const externalToolsWithheld = widget.activation_blockers.includes("external_tools_not_allowed");
   // A widget pinned to light or dark previews that way whatever the toggle says.
   const pinnedScheme =
@@ -61,7 +63,7 @@ export function WidgetPreview({ widget }: { widget: Widget }) {
   const mint = useRef(async (): Promise<void> => {});
   const renew = useRef(() => {
     const status = live.current.status;
-    if (status === "archived" || status === "paused") return;
+    if (status === "archived" || isWidgetPaused(status)) return;
     if (document.visibilityState === "hidden") {
       renewalDue.current = true;
       return;
@@ -108,7 +110,7 @@ export function WidgetPreview({ widget }: { widget: Widget }) {
   // keystroke.
   const attempted = useRef<number | null>(null);
   useEffect(() => {
-    if (widget.status === "archived" || widget.status === "paused") return;
+    if (widget.status === "archived" || isWidgetPaused(widget.status)) return;
     const generation = widget.token_generation;
     if (tokenGeneration === generation || attempted.current === generation) return;
     attempted.current = generation;

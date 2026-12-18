@@ -162,7 +162,7 @@ async def test_widget_lifecycle(client, admin_token, space_with_assistant):
         f"/api/v1/widgets/{widget_id}/pause/", headers=_auth(admin_token)
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["status"] == "paused"
+    assert resp.json()["status"] == "paused_by_admin"
     assert resp.json()["token_generation"] == 2
 
     resp = await client.post(
@@ -273,10 +273,56 @@ async def test_widget_permissions(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_only_admins_resume_an_admin_pause_even_after_policy_relaxation(
+    client, admin_token, widget_editor, active_widget
+):
+    admin = _auth(admin_token)
+    editor = _auth(widget_editor.token)
+    widget_id = active_widget["id"]
+    path = f"/api/v1/widgets/{widget_id}/"
+    member = await client.post(
+        f"/api/v1/spaces/{active_widget['space_id']}/members/",
+        json={"id": str(widget_editor.id), "role": "editor"},
+        headers=admin,
+    )
+    assert member.status_code in (200, 201), member.text
+
+    async def activate(token):
+        return await client.post(
+            path + "activate/",
+            headers=_auth(token),
+            json=await _reviewed_activation(client, token, widget_id),
+        )
+
+    paused = await client.post(path + "pause/", headers=editor)
+    assert paused.json()["status"] == "paused"
+    assert (await activate(widget_editor.token)).status_code == 200
+    policy_path = "/api/v1/admin/widget-policy/"
+    for required in (True, False):
+        policy = await client.patch(
+            policy_path, headers=admin, json={"require_admin_approval": required}
+        )
+        assert policy.json()["require_admin_approval"] is required
+        if required:
+            paused = await client.post(path + "pause/", headers=admin)
+            assert paused.json()["status"] == "paused_by_admin"
+        assert (await activate(widget_editor.token)).status_code == 403
+    assert (await client.get(path, headers=editor)).json()[
+        "status"
+    ] == "paused_by_admin"
+    assert (await activate(admin_token)).status_code == 200
+    assert (await client.post(path + "pause/", headers=editor)).status_code == 200
+    assert (await activate(widget_editor.token)).status_code == 200
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_widget_policy_endpoints(client, admin_token, regular_user_token):
     resp = await client.get("/api/v1/admin/widget-policy/", headers=_auth(admin_token))
     assert resp.status_code == 200, resp.text
     assert resp.json()["max_daily_token_budget"] == 2_000_000
+    assert resp.json()["require_admin_approval"] is False
+    assert resp.json()["require_access_approval"] is False
 
     resp = await client.patch(
         "/api/v1/admin/widget-policy/",
@@ -887,7 +933,9 @@ async def test_activation_rejects_an_unreviewed_revision(
     ):
         rejected = await client.post(path + "activate/", headers=headers, json=stale)
         assert rejected.status_code == 409, rejected.text
-        assert (await client.get(path, headers=headers)).json()["status"] == "paused"
+        assert (await client.get(path, headers=headers)).json()[
+            "status"
+        ] == "paused_by_admin"
     reviewed = await client.post(path + "activate/", headers=headers, json=review)
     assert reviewed.status_code == 200
     assert reviewed.json()["allowed_origins"] == ["https://new.example.org"]
@@ -1290,6 +1338,12 @@ async def test_a_wildcard_over_a_top_level_domain_is_refused(
 async def test_an_editor_changes_governed_settings_only_while_the_widget_is_paused(
     client, admin_token, widget_editor, space_with_assistant
 ):
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        json={"require_admin_approval": True},
+        headers=_auth(admin_token),
+    )
+    assert policy.status_code == 200, policy.text
     space_id, assistant_id = space_with_assistant
     resp = await client.post(
         f"/api/v1/spaces/{space_id}/members/",
@@ -1361,6 +1415,12 @@ async def test_an_editor_changes_governed_settings_only_while_the_widget_is_paus
 async def test_an_editor_switches_a_live_widgets_template_only_while_it_is_paused(
     client, admin_token, widget_editor, space_with_assistant
 ):
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        json={"require_admin_approval": True},
+        headers=_auth(admin_token),
+    )
+    assert policy.status_code == 200, policy.text
     space_id, assistant_id = space_with_assistant
     resp = await client.post(
         f"/api/v1/spaces/{space_id}/members/",
