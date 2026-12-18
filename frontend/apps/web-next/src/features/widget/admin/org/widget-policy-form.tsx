@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { browserApi } from "@/lib/api/browser";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { useLocale, useTranslations } from "use-intl";
+import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useEffect, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
@@ -33,7 +33,13 @@ type Status = { type: "error"; message: string } | undefined;
  * crosses the other stays in its field with an error until the pair is
  * valid, and fixing either bound settles both.
  */
-export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) {
+export function WidgetPolicyForm({
+  policy: initial,
+  active
+}: {
+  policy: WidgetPolicy;
+  active: boolean;
+}) {
   const t = useTranslations();
   const queryClient = useQueryClient();
   const locale = useLocale();
@@ -61,26 +67,6 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
     "widget-policy"
   );
   const policy = state.widget;
-  const [review, setReview] = useState<
-    { status: "closed" | "loading" } | { status: "ready"; active: number | null }
-  >({ status: "closed" });
-
-  async function reviewAccessApproval() {
-    if (review.status !== "closed") return;
-    setReview({ status: "loading" });
-    // Refresh even a cached zero. A publication in another session can change it.
-    try {
-      const overview = await queryClient.query({
-        ...widgetOverviewQueryOptions(browserApi),
-        staleTime: 0,
-        retry: false
-      });
-      setReview({ status: "ready", active: overview.totals.active });
-    } catch {
-      setReview({ status: "ready", active: null });
-    }
-  }
-
   const outOfRange = (min: number, max: number) =>
     t("widget_admin_value_out_of_range", { min: number.format(min), max: number.format(max) });
 
@@ -211,17 +197,60 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
         width="100%"
         onChange={(checked) => autosave.patch({ require_admin_approval: checked })}
       />
+      {/* Leave drafts mounted, but discard a pending review when leaving Policy. */}
+      {active && (
+        <AccessApprovalSwitch
+          required={policy.require_access_approval}
+          onChange={(required) => autosave.patch({ require_access_approval: required })}
+        />
+      )}
+    </SettingsGroup>
+  );
+}
+
+function AccessApprovalSwitch({
+  required,
+  onChange
+}: {
+  required: boolean;
+  onChange: (required: boolean) => void;
+}) {
+  const t = useTranslations();
+  const format = useFormatter();
+  const queryClient = useQueryClient();
+  const [review, setReview] = useState<
+    { status: "closed" | "loading" } | { status: "ready"; active: number | null }
+  >({ status: "closed" });
+
+  async function reviewAccessApproval() {
+    if (review.status !== "closed") return;
+    setReview({ status: "loading" });
+    // Refresh even a cached zero. A publication in another session can change it.
+    try {
+      const overview = await queryClient.query({
+        ...widgetOverviewQueryOptions(browserApi),
+        staleTime: 0,
+        retry: false
+      });
+      setReview({ status: "ready", active: overview.totals.active });
+    } catch {
+      setReview({ status: "ready", active: null });
+    }
+  }
+
+  return (
+    <>
       <Switch
         label={t("widget_admin_policy_require_access_approval")}
         description={t("widget_admin_policy_require_access_approval_description")}
-        value={policy.require_access_approval}
+        value={required}
         labelPosition="start"
         labelSpacing="spread"
         width="100%"
         isLoading={review.status === "loading"}
         onChange={(checked) => {
           if (checked) void reviewAccessApproval();
-          else autosave.patch({ require_access_approval: false });
+          else onChange(false);
         }}
       />
       <ConfirmDialogControlled
@@ -234,7 +263,7 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
         confirmLabel={t("widget_admin_policy_require_access_approval_confirm_action")}
         onConfirm={() => {
           setReview({ status: "closed" });
-          autosave.patch({ require_access_approval: true });
+          onChange(true);
         }}
       >
         <ul className="list-disc space-y-2 pl-5 text-sm">
@@ -249,10 +278,10 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
           ) : (
             <dl className="border-ax-border flex items-baseline justify-between gap-3 border-t pt-3 text-sm">
               <dt>{t("widget_admin_policy_require_access_approval_confirm_active")}</dt>
-              <dd className="font-semibold tabular-nums">{number.format(review.active)}</dd>
+              <dd className="font-semibold tabular-nums">{format.number(review.active)}</dd>
             </dl>
           ))}
       </ConfirmDialogControlled>
-    </SettingsGroup>
+    </>
   );
 }

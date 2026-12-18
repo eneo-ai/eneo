@@ -384,6 +384,35 @@ describe("WidgetsAdminPage policy", () => {
     }
   );
 
+  it.each(["success", "failure"])(
+    "discards a late overview %s when leaving Policy during confirmation",
+    async (result) => {
+      const { queryClient } = showPage({ route: "/admin/widgets?tab=policy" });
+      await screen.findByText("1 aktiv");
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => (finish = resolve));
+      api.GET.mockImplementationOnce(async () => {
+        await pending;
+        if (result === "failure") throw new Error("Unavailable");
+        return ok(overview([]));
+      });
+      fireEvent.click(await screen.findByRole("switch", accessApproval));
+      expect(queryClient.isFetching()).toBe(1);
+      fireEvent.click(screen.getByRole("tab", { name: /Widgetar/ }));
+      await screen.findByRole("switch", { name: "Visa bara aktiva" });
+      finish();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      fireEvent.click(screen.getByRole("tab", { name: /Policy/ }));
+      const toggle = await screen.findByRole("switch", accessApproval);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(api.PATCH).not.toHaveBeenCalled();
+      fireEvent.click(toggle);
+      const dialog = await screen.findByRole("alertdialog");
+      expect(within(dialog).getByRole("definition").textContent).toBe("1");
+    }
+  );
+
   it("turning resource approval off gives access back, so it never asks", async () => {
     api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
       ok({ ...policy, ...init.body })
