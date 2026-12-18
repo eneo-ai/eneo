@@ -27,6 +27,7 @@
   import { toastWidgetError } from "$lib/features/widget/admin/errors";
   import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
   import WidgetOverviewList from "$lib/features/widget/admin/WidgetOverviewList.svelte";
+  import WidgetPublicationDialog from "$lib/features/widget/admin/WidgetPublicationDialog.svelte";
   import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
   import { urlTab } from "$lib/features/widget/admin/tabState.svelte";
   import { Autosave } from "$lib/features/widget/admin/widgetAutosave.svelte";
@@ -251,6 +252,16 @@
 
   const totals = $derived(data.overview.totals);
   const tab = urlTab(["widgets", "policy", "templates"] as const, "widgets");
+
+  // An approval is saved when a widget is activated under the requirement, so
+  // a widget that is already live has none: turning the requirement on takes
+  // its resources away until it is reviewed. That is asked about first.
+  let confirmAccessApproval = $state(false);
+  let accessApprovalSwitch = $state<HTMLElement | null>(null);
+  function setAccessApproval(required: boolean) {
+    if (required && totals.active > 0) confirmAccessApproval = true;
+    else patch({ require_access_approval: required });
+  }
 </script>
 
 <svelte:window
@@ -514,8 +525,8 @@
                   <Switch
                     id="policy-require-access-approval"
                     aria-describedby="policy-require-access-approval-help"
-                    checked={policy.require_access_approval}
-                    onCheckedChange={(checked) => patch({ require_access_approval: checked })}
+                    bind:ref={accessApprovalSwitch}
+                    bind:checked={() => policy.require_access_approval, setAccessApproval}
                   />
                 </Field.Field>
               </Field.Group>
@@ -640,6 +651,23 @@
     </div>
   </Page.Main>
 </Page.Root>
+
+<WidgetPublicationDialog
+  open={confirmAccessApproval}
+  title={m.widget_admin_policy_require_access_approval_confirm_title()}
+  description={`${m.widget_admin_policy_require_access_approval_confirm_description()} ${m.widget_admin_policy_require_access_approval_confirm_active(
+    { count: number.format(totals.active) }
+  )}`}
+  confirmLabel={m.widget_admin_policy_require_access_approval_confirm_action()}
+  loading={false}
+  focusAfterClose={() => accessApprovalSwitch}
+  close={() => (confirmAccessApproval = false)}
+  confirm={() => {
+    confirmAccessApproval = false;
+    patch({ require_access_approval: true });
+  }}
+  destructive
+/>
 
 <AlertDialog.Root bind:open={deleteOpen}>
   <AlertDialog.Content>

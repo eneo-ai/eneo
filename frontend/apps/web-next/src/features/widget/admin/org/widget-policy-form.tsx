@@ -6,6 +6,7 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { Autosave } from "../autosave";
 import { toastWidgetError } from "../errors";
@@ -25,8 +26,20 @@ type Status = { type: "error"; message: string } | undefined;
  * because the API refuses a minimum above the maximum, so a bound that
  * crosses the other stays in its field with an error until the pair is
  * valid, and fixing either bound settles both.
+ *
+ * An approval is saved when a widget is activated under the approval
+ * requirement, so a widget that is already live has none: turning the
+ * requirement on takes its resources away until it is reviewed. That is asked
+ * about first, also while the number of live widgets is not known.
  */
-export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) {
+export function WidgetPolicyForm({
+  policy: initial,
+  activeWidgets
+}: {
+  policy: WidgetPolicy;
+  /** The organisation's live widgets; undefined until the overview has loaded. */
+  activeWidgets: number | undefined;
+}) {
   const t = useTranslations();
   const queryClient = useQueryClient();
   const locale = useLocale();
@@ -54,6 +67,7 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
     "widget-policy"
   );
   const policy = state.widget;
+  const [confirmAccessApproval, setConfirmAccessApproval] = useState(false);
 
   const outOfRange = (min: number, max: number) =>
     t("widget_admin_value_out_of_range", { min: number.format(min), max: number.format(max) });
@@ -192,7 +206,29 @@ export function WidgetPolicyForm({ policy: initial }: { policy: WidgetPolicy }) 
         labelPosition="start"
         labelSpacing="spread"
         width="100%"
-        onChange={(checked) => autosave.patch({ require_access_approval: checked })}
+        onChange={(checked) => {
+          if (checked && activeWidgets !== 0) setConfirmAccessApproval(true);
+          else autosave.patch({ require_access_approval: checked });
+        }}
+      />
+      <ConfirmDialogControlled
+        open={confirmAccessApproval}
+        onOpenChange={setConfirmAccessApproval}
+        title={t("widget_admin_policy_require_access_approval_confirm_title")}
+        description={[
+          t("widget_admin_policy_require_access_approval_confirm_description"),
+          activeWidgets !== undefined &&
+            t("widget_admin_policy_require_access_approval_confirm_active", {
+              count: number.format(activeWidgets)
+            })
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        confirmLabel={t("widget_admin_policy_require_access_approval_confirm_action")}
+        onConfirm={() => {
+          setConfirmAccessApproval(false);
+          autosave.patch({ require_access_approval: true });
+        }}
       />
     </SettingsGroup>
   );

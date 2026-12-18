@@ -31,11 +31,13 @@ function reviewWithServers(...names: string[]) {
 function showPage({
   items = [overviewItem()],
   templates = [template()],
+  saved = policy,
   route = "/admin/widgets",
   queryClient = testQueryClient()
 }: {
   items?: ReturnType<typeof overviewItem>[];
   templates?: ReturnType<typeof template>[];
+  saved?: typeof policy;
   route?: string;
   queryClient?: ReturnType<typeof testQueryClient>;
 } = {}) {
@@ -44,7 +46,7 @@ function showPage({
       case "/api/v1/admin/widgets/":
         return ok(overview(items));
       case "/api/v1/admin/widget-policy/":
-        return ok(policy);
+        return ok(saved);
       case "/api/v1/widget-templates/":
         return ok({ items: templates, count: templates.length, total_count: templates.length });
       default:
@@ -301,8 +303,7 @@ describe("WidgetsAdminPage", () => {
 describe("WidgetsAdminPage policy", () => {
   it.each([
     ["Tillåt webbsökning i widgetar", "allow_web_search", false],
-    ["Kräv administratörsgodkännande för publicering", "require_admin_approval", true],
-    ["Kräv godkännande av nya resurser", "require_access_approval", true]
+    ["Kräv administratörsgodkännande för publicering", "require_admin_approval", true]
   ] as const)("saves %s independently", async (name, key, value) => {
     api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
       ok({ ...policy, ...init.body })
@@ -317,6 +318,97 @@ describe("WidgetsAdminPage policy", () => {
         ),
       { timeout: 3000 }
     );
+  });
+
+  const accessApproval = { name: /^Kräv godkännande av nya resurser/ };
+  const savesAccessApproval = (required: boolean) =>
+    waitFor(
+      () =>
+        expect(api.PATCH).toHaveBeenCalledWith(
+          "/api/v1/admin/widget-policy/",
+          expect.objectContaining({ body: { require_access_approval: required } })
+        ),
+      { timeout: 3000 }
+    );
+
+  it("resource approval asks before it takes resources from live widgets", async () => {
+    api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
+      ok({ ...policy, ...init.body })
+    );
+    showPage({
+      items: [overviewItem(), overviewItem({ id: "w2", name: "HR-chatt" })],
+      route: "/admin/widgets?tab=policy"
+    });
+    await screen.findByText("2 aktiva");
+    const toggle = await screen.findByRole<HTMLInputElement>("switch", accessApproval);
+
+    fireEvent.click(toggle);
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Slå på kravet på godkännande?"
+    });
+    expect(dialog.textContent).toContain("utan sina källor, bilagor, verktyg och specialister");
+    expect(dialog.textContent).toContain("Aktiva widgetar just nu: 2.");
+    await act(async () => {
+      await expectNoAxeViolations(document.body);
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(toggle.checked).toBe(false);
+    expect(api.PATCH).not.toHaveBeenCalled();
+
+    fireEvent.click(toggle);
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Slå på kravet" })
+    );
+    await savesAccessApproval(true);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(toggle.checked).toBe(true));
+  });
+
+  it("resource approval is saved at once when no widget is live", async () => {
+    api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
+      ok({ ...policy, ...init.body })
+    );
+    showPage({
+      items: [overviewItem({ status: "paused" })],
+      route: "/admin/widgets?tab=policy"
+    });
+    await screen.findByText("0 aktiva");
+    fireEvent.click(await screen.findByRole("switch", accessApproval));
+    await savesAccessApproval(true);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("turning resource approval off gives access back, so it never asks", async () => {
+    api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
+      ok({ ...policy, ...init.body })
+    );
+    showPage({
+      saved: { ...policy, require_access_approval: true },
+      route: "/admin/widgets?tab=policy"
+    });
+    await screen.findByText("1 aktiv");
+    fireEvent.click(await screen.findByRole("switch", accessApproval));
+    await savesAccessApproval(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("resource approval asks while the number of live widgets is unknown", async () => {
+    api.GET.mockImplementation((path: string) =>
+      path === "/api/v1/admin/widget-policy/"
+        ? ok(policy)
+        : Promise.resolve({
+            error: { message: "Unavailable" },
+            response: new Response("{}", { status: 503 })
+          })
+    );
+    renderInApp(<WidgetsAdminPage />, { route: "/admin/widgets?tab=policy" });
+    fireEvent.click(await screen.findByRole("switch", accessApproval));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Slå på kravet på godkännande?"
+    });
+    expect(dialog.textContent).not.toContain("Aktiva widgetar just nu");
+    expect(api.PATCH).not.toHaveBeenCalled();
   });
 
   it("an organisation can refuse widgets whose assistant uses tools outside Eneo", async () => {

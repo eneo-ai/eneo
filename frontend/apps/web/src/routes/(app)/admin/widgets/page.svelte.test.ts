@@ -80,11 +80,12 @@ function renderPage(
   update: (patch: Partial<WidgetPolicy>) => Promise<WidgetPolicy>,
   totals = { widgets: 0, active: 0, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 },
   create: () => Promise<unknown> = vi.fn(),
-  templates: { items?: unknown[]; update?: (args: unknown) => Promise<unknown> } = {}
+  templates: { items?: unknown[]; update?: (args: unknown) => Promise<unknown> } = {},
+  saved: WidgetPolicy = policy
 ) {
   return render(WidgetsAdminPage, {
     data: {
-      policy,
+      policy: saved,
       templates: templates.items ?? [],
       overview: { totals, items: [] },
       eneo: {
@@ -113,6 +114,60 @@ describe("widget policy page", () => {
     await vi.waitFor(() => expect(update).toHaveBeenCalledWith({ [key]: value }), {
       timeout: 3000
     });
+  });
+
+  const live = { widgets: 4, active: 3, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 };
+
+  test("resource approval asks before it takes resources from live widgets", async () => {
+    const update = vi.fn(async (patch: Partial<WidgetPolicy>) => ({ ...policy, ...patch }));
+    renderPage(update, live);
+    const toggle = page.getByRole("switch", {
+      name: "widget_admin_policy_require_access_approval"
+    });
+    const dialog = page.getByRole("alertdialog");
+
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await expect
+      .element(dialog)
+      .toHaveAccessibleDescription(
+        "widget_admin_policy_require_access_approval_confirm_description widget_admin_policy_require_access_approval_confirm_active(3)"
+      );
+    await expect.element(toggle).not.toBeChecked();
+
+    await dialog.getByRole("button", { name: "cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveFocus();
+    await expect.element(toggle).not.toBeChecked();
+    expect(update).not.toHaveBeenCalled();
+
+    await userEvent.keyboard(" ");
+    await dialog
+      .getByRole("button", { name: "widget_admin_policy_require_access_approval_confirm_action" })
+      .click();
+    await vi.waitFor(
+      () => expect(update).toHaveBeenCalledExactlyOnceWith({ require_access_approval: true }),
+      { timeout: 3000 }
+    );
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveFocus();
+    await expect.element(toggle).toBeChecked();
+  });
+
+  test("turning resource approval off restores access, so it never asks", async () => {
+    const update = vi.fn(async (patch: Partial<WidgetPolicy>) => ({ ...policy, ...patch }));
+    renderPage(update, live, vi.fn(), {}, { ...policy, require_access_approval: true });
+    const toggle = page.getByRole("switch", {
+      name: "widget_admin_policy_require_access_approval"
+    });
+
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await vi.waitFor(
+      () => expect(update).toHaveBeenCalledExactlyOnceWith({ require_access_approval: false }),
+      { timeout: 3000 }
+    );
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   test("keeps an edit made during a slow save and saves it afterwards", async () => {
