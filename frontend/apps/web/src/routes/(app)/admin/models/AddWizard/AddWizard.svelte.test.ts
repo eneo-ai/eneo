@@ -248,12 +248,17 @@ it("ignores a previous provider response while a new credentials form is open", 
   );
 });
 
+async function addManualDetails(id: string) {
+  await page.getByPlaceholder(m.model_identifier_placeholder_completion()).fill(id);
+  await page.getByLabelText(m.display_name(), { exact: true }).fill("Private " + id.trim());
+  await page.getByPlaceholder(m.max_input_tokens()).fill("10000");
+  await page.getByPlaceholder(m.max_output_tokens()).fill("2000");
+}
+
 async function queueModels() {
   const open = await openWizard("first");
   for (const id of ["A", "B", "C"]) {
-    await button("first-example").click();
-    await page.getByPlaceholder(m.model_identifier_placeholder_completion()).fill(id);
-    await page.getByLabelText(m.display_name(), { exact: true }).fill("Private " + id);
+    await addManualDetails(id);
     await button(m.add_another_model()).click();
   }
   return open;
@@ -339,7 +344,7 @@ it("restores unsaved prices only for the matching ID after a typo", async () => 
   await startWizard();
   const id = page.getByPlaceholder(m.model_identifier_placeholder_completion());
   const price = page.getByLabelText(m.input_cost_per_token());
-  await id.fill("private-type");
+  await addManualDetails("private-type");
   await price.fill("7.5");
   await id.fill("private-typo");
   await expect.element(price).toHaveValue(null);
@@ -377,11 +382,8 @@ it("does not submit a successful draft twice if defaults arrive during a partial
   lookup.mockImplementationOnce(() => new Promise((resolve) => (finishLookup = resolve)));
   createCompletion.mockImplementationOnce(() => new Promise((_, reject) => (rejectFirst = reject)));
   await openWizard("first");
-  const field = page.getByPlaceholder(m.model_identifier_placeholder_completion());
   for (const name of ["A", "P"]) {
-    await button("first-example").click();
-    await field.fill(name);
-    await page.getByLabelText(m.display_name(), { exact: true }).fill(name);
+    await addManualDetails(name);
     if (name === "A") await button(m.add_another_model()).click();
   }
   await button(m.lookup_defaults()).click();
@@ -427,6 +429,125 @@ it("asks for a model ID before accepting prices and preserves zero after clearin
   await expect.element(price).toBeDisabled();
   await id.fill("private");
   await expect.element(price).toHaveValue(0);
+});
+
+it.each(["", "0", "8"])(
+  "keeps an edited catalog price of %j after reselecting and switching back",
+  async (price) => {
+    listModels.mockReturnValueOnce([
+      {
+        name: "shared",
+        display_name: "first-example",
+        mode: "completion",
+        max_input_tokens: 10000,
+        max_output_tokens: 2000,
+        input_cost_per_token: 0.0000025
+      },
+      {
+        name: "other",
+        display_name: "second-example",
+        mode: "completion",
+        max_input_tokens: 6000,
+        max_output_tokens: 3000,
+        input_cost_per_token: 0.000004
+      }
+    ]);
+    await startWizard();
+    const field = page.getByLabelText(m.input_cost_per_token());
+    const expected = price === "" ? null : Number(price);
+    await field.fill(price);
+    await button("first-example").click();
+    await expect.element(field).toHaveValue(expected);
+    await button("second-example").click();
+    await expect.element(field).toHaveValue(4);
+    await button("first-example").click();
+    await button(m.finish()).click();
+    await vi.waitFor(() =>
+      expect(createCompletion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "shared",
+          input_cost_per_token: expected == null ? null : expected / 1_000_000
+        })
+      )
+    );
+  }
+);
+
+it.each(["", "0", "7.5"])(
+  "keeps edits made after requesting defaults (price %j)",
+  async (price) => {
+    let finish!: (value: object) => void;
+    lookup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    await startWizard();
+    const refresh = button(m.lookup_defaults());
+    await refresh.click();
+    await page.getByLabelText(m.input_cost_per_token()).fill(price);
+    await page.getByPlaceholder(m.max_input_tokens()).fill("16000");
+    finish({
+      found: true,
+      mode: "completion",
+      input_cost_per_token: 0.000003,
+      max_input_tokens: 15000,
+      max_output_tokens: 5000
+    });
+    await expect.element(refresh).toBeEnabled();
+    await button(m.finish()).click();
+    await vi.waitFor(() =>
+      expect(createCompletion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input_cost_per_token: price === "" ? null : Number(price) / 1_000_000,
+          max_input_tokens: 16000
+        })
+      )
+    );
+  }
+);
+
+it("validates and saves the same trimmed ID for queued and unqueued models", async () => {
+  await startWizard();
+  const field = page.getByPlaceholder(m.model_identifier_placeholder_completion());
+  await field.fill("  shared  ");
+  await button(m.add_another_model()).click();
+  await addManualDetails("  other  ");
+  await button(m.finish()).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(validateModel.mock.calls.map(([, body]) => body.model_name)).toEqual(["shared", "other"]);
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["shared", "other"]);
+});
+
+it("lets the administrator finish an incomplete draft before saving the queue", async () => {
+  await startWizard();
+  await button(m.add_another_model()).click();
+  const id = page.getByPlaceholder(m.model_identifier_placeholder_completion());
+  await id.fill("unfinished");
+  await button(m.finish()).click();
+  const warning = page.getByRole("alertdialog");
+  await expect.element(warning).toHaveTextContent(m.discard_unfinished_model_description());
+  expect(validateModel).not.toHaveBeenCalled();
+  await warning.getByRole("button", { name: m.cancel() }).click();
+  await expect.element(id).toHaveValue("unfinished");
+  await addManualDetails("unfinished");
+  await button(m.finish()).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["shared", "unfinished"]);
+});
+
+it("only saves the queue once the administrator discards a partial draft without an ID", async () => {
+  await startWizard();
+  await button(m.add_another_model()).click();
+  await page.getByPlaceholder(m.max_input_tokens()).fill("16000");
+  await button(m.finish()).click();
+  const warning = page.getByRole("alertdialog");
+  await expect.element(warning).toBeVisible();
+  expect(validateModel).not.toHaveBeenCalled();
+  await warning.getByRole("button", { name: m.discard_changes() }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["shared"]);
 });
 
 it("localizes a listing error and keeps the bundled catalog available", async () => {

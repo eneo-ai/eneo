@@ -90,17 +90,18 @@
     document.getElementById("model-name")?.focus();
   });
 
+  // Bindings update the same draft object. A derived copy invalidates the
+  // request on field edits too, including a cleared price or a new token limit.
+  const lookupTarget = $derived({ ...draft });
+
   async function lookupDefaults() {
     const name = draft.name.trim();
     if (!name || isLookingUpDefaults) return;
-    const target = draft;
+    const target = lookupTarget;
     const provider = providerType;
     const kind = modelType;
     const stillCurrent = () =>
-      draft === target &&
-      draft.name.trim() === name &&
-      providerType === provider &&
-      modelType === kind;
+      lookupTarget === target && providerType === provider && modelType === kind;
 
     isLookingUpDefaults = true;
     try {
@@ -111,20 +112,9 @@
         return;
       }
 
-      // Manual lookup keeps the administrator's label and any limits the
-      // registry cannot supply. Catalog selection starts a different model.
-      const next = applyCatalogModelToDraft(draft, { ...result, name }, kind, {
-        refreshPrices: true
-      });
-      next.displayName = draft.displayName;
-      if (!next.maxInputTokensStr) next.maxInputTokensStr = draft.maxInputTokensStr;
-      if (!next.maxOutputTokensStr) next.maxOutputTokensStr = draft.maxOutputTokensStr;
-      // Existing vectors depend on both settings. A price lookup must not
-      // turn into a change to an existing embedding model's index.
-      const existingEmbedding = nameReadOnly && kind === "embedding";
-      if (existingEmbedding || !next.maxInputStr) next.maxInputStr = draft.maxInputStr;
-      if (existingEmbedding || !next.dimensionsStr) next.dimensionsStr = draft.dimensionsStr;
-      draft = next;
+      // Existing vectors depend on the embedding model's dimensions and input limit.
+      const operation = nameReadOnly && kind === "embedding" ? "prices-only" : "lookup";
+      draft = applyCatalogModelToDraft(draft, { ...result, name }, kind, operation);
       toast.success(m.reset_to_defaults_success());
     } catch {
       if (stillCurrent()) toast.info(m.reset_to_defaults_not_found({ model: name }));

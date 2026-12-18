@@ -3283,6 +3283,8 @@
   "model_delete_blocked_used_by": "Cannot be deleted: used by {names}",
   "validating_models": "Validating...",
   "change_model_provider": "Switch provider?",
+  "discard_unfinished_model": "Discard the unfinished model?",
+  "discard_unfinished_model_description": "You have an unfinished model. Cancel to complete it or discard the draft to continue with the queued models.",
   "discard_provider_models": "Switching providers clears the current draft and all queued models. Saved models stay unchanged.",
   "model_validation_warning_title": "Some models could not be verified",
   "test_model": "Test model",

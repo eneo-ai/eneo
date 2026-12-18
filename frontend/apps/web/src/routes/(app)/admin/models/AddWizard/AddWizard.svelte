@@ -52,6 +52,7 @@
   import {
     createEmptyDraft,
     draftToWizardModel,
+    hasDraftChanges,
     isDraftComplete,
     isCostValueOverflow,
     MAX_COST_INPUT,
@@ -137,6 +138,10 @@
     isDraftComplete(wizardData.draft, modelType) ? draftToWizardModel(wizardData.draft) : null
   );
   const canFinish = $derived(wizardData.models.length > 0 || pendingDraft !== null);
+  const draftStarted = $derived(
+    hasDraftChanges(wizardData.draft, modelType, wizardData.providerType)
+  );
+  let discardUnfinished = $state(false);
   let createdIds: string[] = [];
 
   // --- Open transitions --------------------------------------------------
@@ -166,6 +171,7 @@
 
   function resetWizardForOpen() {
     createdIds = [];
+    discardUnfinished = false;
     requestedProvider = null;
     error = null;
     review = null;
@@ -222,9 +228,7 @@
   function handleProviderSelected(provider: ProviderSelection) {
     if (
       provider.providerId !== wizardData.providerId &&
-      (wizardData.models.length ||
-        wizardData.draft.name.trim() ||
-        wizardData.draft.displayName.trim())
+      (wizardData.models.length || draftStarted)
     ) {
       requestedProvider = provider;
       return;
@@ -277,6 +281,10 @@
 
   async function finishWizard() {
     if (!dialogOpen || isSubmitting || review?.blocked) return;
+    if (!review && wizardData.models.length && !pendingDraft && draftStarted) {
+      discardUnfinished = true;
+      return;
+    }
     const session = wizardData;
     const controller = new AbortController();
     error = null;
@@ -647,6 +655,17 @@
     </div>
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog
+  bind:open={discardUnfinished}
+  title={m.discard_unfinished_model()}
+  description={m.discard_unfinished_model_description()}
+  confirmLabel={m.discard_changes()}
+  onConfirm={() => {
+    wizardData.draft = createEmptyDraft(modelType, wizardData.providerType);
+    void finishWizard();
+  }}
+/>
 
 <ConfirmDialog
   bind:open={

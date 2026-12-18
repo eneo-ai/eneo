@@ -251,8 +251,8 @@
             "sv": "Behåll priser och inställningar för rätt modell"
           },
           "body": {
-            "en": "In Administration › Models, you can edit descriptions without resetting model settings. If you switch back to a model ID before saving, you recover your price edits. In the standard web app you can cancel validation and keep the queue.",
-            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att återställa modellens inställningar. Byter du tillbaka till ett modell-id innan du sparar får du tillbaka dina prisändringar. I den vanliga webbappen kan du avbryta valideringen och behålla modellkön."
+            "en": "In Administration › Models, you can edit descriptions without resetting model settings. If you switch back to a model ID before saving, you recover your price edits. In the standard web app you can cancel validation and keep the queue, or finish an incomplete draft before saving the other models.",
+            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att återställa modellens inställningar. Byter du tillbaka till ett modell-id innan du sparar får du tillbaka dina prisändringar. I den vanliga webbappen kan du avbryta valideringen och behålla kön eller fylla i ett påbörjat utkast innan du sparar de andra modellerna."
           }
         },
         {

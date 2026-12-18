@@ -341,6 +341,92 @@ describe("reasoning levels", () => {
   });
 });
 
+describe("leaving a catalog model for a manually entered ID", () => {
+  const suggested = applyCatalogModelToDraft(
+    createEmptyDraft("completion", "openai"),
+    {
+      name: "A",
+      display_name: "Model A",
+      max_input_tokens: 128000,
+      max_output_tokens: 8192,
+      supports_vision: true,
+      supports_function_calling: true,
+      supports_reasoning: true,
+      reasoning_effort_options: ["high"]
+    },
+    "completion"
+  );
+
+  it("requires the new model's own limits and drops the catalog label and capabilities", () => {
+    const draft = changeDraftName(suggested, "B");
+    expect(isDraftComplete(draft, "completion")).toBe(false);
+    expect(draftToWizardModel(draft)).toMatchObject({
+      name: "B",
+      displayName: "",
+      maxInputTokens: undefined,
+      maxOutputTokens: undefined,
+      vision: false,
+      reasoning: false,
+      supportsToolCalling: false,
+      reasoningEffortOptions: undefined
+    });
+    expect(draft.knownReasoningLevels).toEqual([]);
+  });
+
+  it("keeps a custom label, manual limits and form settings when correcting an ID", () => {
+    const draft = changeDraftName(
+      {
+        ...suggested,
+        displayName: "Custom",
+        maxInputTokensStr: "8192",
+        description: "Internal",
+        hosting: "eu"
+      },
+      "B"
+    );
+    expect(draftToWizardModel(draft)).toMatchObject({
+      displayName: "Custom",
+      maxInputTokens: 8192,
+      maxOutputTokens: undefined,
+      description: "Internal",
+      hosting: "eu"
+    });
+  });
+
+  it("retains the origin of catalog values when a price lookup omits limits", () => {
+    const refreshed = applyCatalogModelToDraft(
+      suggested,
+      { name: "A", input_cost_per_token: 0.000003 },
+      "completion",
+      "lookup"
+    );
+    expect(draftToWizardModel(refreshed)).toMatchObject({
+      displayName: "Model A",
+      maxInputTokens: 128000,
+      maxOutputTokens: 8192,
+      inputCostPerToken: 0.000003
+    });
+    expect(draftToWizardModel(changeDraftName(refreshed, "B"))).toMatchObject({
+      displayName: "",
+      maxInputTokens: undefined,
+      maxOutputTokens: undefined,
+      inputCostPerToken: null
+    });
+  });
+
+  it("drops suggested embedding dimensions and input limit", () => {
+    const model = applyCatalogModelToDraft(
+      createEmptyDraft("embedding", "openai"),
+      { name: "A", output_vector_size: 1536, max_input_tokens: 8191 },
+      "embedding"
+    );
+    expect(draftToWizardModel(changeDraftName(model, "B"))).toMatchObject({
+      dimensions: undefined,
+      maxInput: undefined
+    });
+  });
+});
+
 describe("prices follow the selected deployment", () => {
   it.each(["completion", "embedding", "transcription", "image"] as const)(
     "drops the old %s price when the next model has no price",
@@ -367,6 +453,23 @@ describe("prices follow the selected deployment", () => {
       }
     }
   );
+
+  it("only refreshes a cleared catalog price after an explicit lookup", () => {
+    const info = { name: "audio", cost_per_minute: 0.03 };
+    const selected = applyCatalogModelToDraft(
+      createEmptyDraft("transcription", "openai"),
+      info,
+      "transcription"
+    );
+    const cleared = { ...selected, costPerMinuteStr: "" };
+    const other = applyCatalogModelToDraft(cleared, { name: "other" }, "transcription");
+    const restored = applyCatalogModelToDraft(other, info, "transcription");
+    expect(draftToWizardModel(restored).costPerMinute).toBeNull();
+    expect(
+      draftToWizardModel(applyCatalogModelToDraft(restored, info, "transcription", "lookup"))
+        .costPerMinute
+    ).toBe(0.03);
+  });
 
   it("keeps zero prices and does not erase manual prices on a whitespace edit", () => {
     const draft = applyCatalogModelToDraft(
