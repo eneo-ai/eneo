@@ -144,6 +144,7 @@ jobs:
             frontend/scripts/audit-dependencies.test.mjs
           node --test --test-concurrency=1 .github/scripts/ci-contract.test.mjs
           node .github/scripts/check-user-facing.mjs --self-test
+          node --test --test-concurrency=1 .github/scripts/check-ui-screenshots.test.mjs
           node scripts/collect_user_facing.mjs --self-test
           node scripts/export_github_roadmap.mjs --self-test
 
@@ -391,6 +392,9 @@ jobs:
 
       - name: Run frontend dev lifecycle tests
         run: FORCE_COLOR=1 bun run test:dev-lifecycle
+
+      - name: Check PR screenshot capture on a local fixture
+        run: node --test --test-concurrency=1 apps/web/scripts/pr-screenshots.test.mjs
 
       - name: Run web unit & component tests
         # Usually ~2 min. Vitest browser mode has no per-file timeout: a test

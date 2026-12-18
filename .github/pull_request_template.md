@@ -33,4 +33,13 @@
 - [ ] No new lint suppressions or axe exclusions (fixed ones pruned from `eslint-suppressions.json`)
 
 ## Screenshots
-<!-- If UI changes, add before/after -->
+<!-- Already wrote "No UI change" under Accessibility? Omit this section.
+     For a trivial edit, replace this comment with "Skip: " and a short reason.
+     Otherwise copy the table outside this comment and name the scenario.
+     Use synthetic data only. See .github/PROJECT_WORKFLOW.md#ui-screenshots.
+
+| Viewport | Before | After |
+| --- | --- | --- |
+| Desktop (1280 × 800) | | |
+| Mobile (390 × 844) | | |
+-->

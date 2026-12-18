@@ -8,6 +8,10 @@ work there must be explicitly intended for the beta.
 The web-next UI and component rules apply within that app. Follow the existing
 Svelte components and patterns when working in `frontend/apps/web`.
 
+When preparing, updating or reviewing a PR with visible UI changes, use
+[eneo-ui-pr-screenshots](.agents/skills/eneo-ui-pr-screenshots/SKILL.md).
+For non-UI work, "No UI change" under Accessibility is enough.
+
 # Documentation and release changes
 
 Before changing documented behaviour or documentation, read
