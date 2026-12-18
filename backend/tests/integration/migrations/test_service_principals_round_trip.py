@@ -396,3 +396,42 @@ def test_downgrade_removes_the_principals_and_upgrade_derives_them_again(
     assert principal_id is not None
     assert _principal_of(connection, second) == principal_id
     assert _principal_count(connection) == 1
+
+
+def test_downgrade_preserves_disabled_access_and_widget_schema(migration_db) -> None:
+    connection, config = migration_db
+    tenant_id, user_id = _tenant_with_user(connection)
+    key = _key(
+        connection,
+        tenant_id=tenant_id,
+        creator_id=user_id,
+        ownership="service",
+        name="Disabled principal",
+    )
+    command.upgrade(config, REVISION)
+    principal = _principal_of(connection, key)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE service_principals SET state='disabled', disabled_at=now() WHERE id=%s",
+            (principal,),
+        )
+    with pytest.raises(RuntimeError, match="disabled service principals"):
+        command.downgrade(config, PRE_REVISION)
+    assert _principal_of(connection, key) == principal
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE api_keys_v2 SET revoked_at=now(), state='revoked' WHERE id=%s",
+            (key,),
+        )
+    command.downgrade(config, PRE_REVISION)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT approved_access FROM widgets LIMIT 0")
+        cursor.execute(
+            "SELECT preview_tokens, preview_questions FROM widget_daily_usage LIMIT 0"
+        )
+    command.upgrade(config, REVISION)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT revoked_at IS NOT NULL FROM api_keys_v2 WHERE id=%s", (key,)
+        )
+        assert cursor.fetchone() == (True,)
