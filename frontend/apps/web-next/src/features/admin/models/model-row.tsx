@@ -306,7 +306,12 @@ export function ModelRow({
     <>
       {isDefault && <Badge variant="blue" label={t("admin_models_default_badge")} />}
       {model.route_issue === "unsupported_bedrock_region" && (
-        <Badge variant="error" label={t("model_region_unsupported")} />
+        <>
+          <Badge variant="error" label={t("model_region_unsupported")} />
+          <span className="text-ax-text-secondary text-sm">
+            {kind === "completion" ? t("model_region_edit") : t("model_region_replace")}
+          </span>
+        </>
       )}
       {lifecycle.kind === "deprecated" && (
         <Badge variant="error" label={t("model_label_deprecated")} />

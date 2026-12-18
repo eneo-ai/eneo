@@ -24,7 +24,7 @@ const capabilities = {
     }
   },
   default_fields: []
-} as unknown as ModelProviderCapabilities;
+} satisfies ModelProviderCapabilities;
 
 describe("image mode discovery", () => {
   it("reads image support from the provider's modes", () => {

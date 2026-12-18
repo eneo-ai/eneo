@@ -18,5 +18,6 @@ it("marks saved models with an unsupported route without treating them as deprec
   };
   render(ModelNameCell, { model, type: "transcriptionModel" });
   await expect.element(page.getByText(m.model_region_unsupported())).toBeVisible();
+  await expect.element(page.getByText(m.model_region_replace())).toBeVisible();
   await expect.element(page.getByText(m.model_label_deprecated())).not.toBeInTheDocument();
 });

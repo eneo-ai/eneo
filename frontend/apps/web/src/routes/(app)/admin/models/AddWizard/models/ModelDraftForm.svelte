@@ -113,12 +113,17 @@
 
       // Manual lookup keeps the administrator's label and any limits the
       // registry cannot supply. Catalog selection starts a different model.
-      const next = applyCatalogModelToDraft(draft, { ...result, name }, kind);
+      const next = applyCatalogModelToDraft(draft, { ...result, name }, kind, {
+        refreshPrices: true
+      });
       next.displayName = draft.displayName;
       if (!next.maxInputTokensStr) next.maxInputTokensStr = draft.maxInputTokensStr;
       if (!next.maxOutputTokensStr) next.maxOutputTokensStr = draft.maxOutputTokensStr;
-      if (!next.maxInputStr) next.maxInputStr = draft.maxInputStr;
-      if (!next.dimensionsStr) next.dimensionsStr = draft.dimensionsStr;
+      // Existing vectors depend on both settings. A price lookup must not
+      // turn into a change to an existing embedding model's index.
+      const existingEmbedding = nameReadOnly && kind === "embedding";
+      if (existingEmbedding || !next.maxInputStr) next.maxInputStr = draft.maxInputStr;
+      if (existingEmbedding || !next.dimensionsStr) next.dimensionsStr = draft.dimensionsStr;
       draft = next;
       toast.success(m.reset_to_defaults_success());
     } catch {
@@ -141,6 +146,7 @@
     </Field.Label>
     <Input
       id="model-name"
+      aria-describedby={!nameReadOnly && modelType !== "rerank" ? "model-price-hint" : undefined}
       bind:value={() => draft.name, (name) => (draft = changeDraftName(draft, name))}
       readonly={nameReadOnly}
       placeholder={modelType === "completion"
@@ -153,6 +159,11 @@
               ? m.model_identifier_placeholder_rerank()
               : m.model_identifier_placeholder_transcription()}
     />
+    {#if !nameReadOnly && modelType !== "rerank"}
+      <p id="model-price-hint" class="text-muted-foreground text-xs">
+        {m.model_identifier_price_hint()}
+      </p>
+    {/if}
     {#if draft.name.trim() && !isSelfHosted}
       <button
         type="button"

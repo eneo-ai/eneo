@@ -330,3 +330,36 @@ test.describe("model parity on a touch screen", () => {
     ]);
   });
 });
+
+test("a rejected model ID gets a focused error and cannot be created anyway", async ({ page }) => {
+  const { writes } = await fixtures(page);
+  const name = "eusc-de-east-1/example";
+  await page.route("**/api/v1/admin/model-providers/provider-fixture/models/**", (route) =>
+    route.fulfill({
+      headers: sessionResponseHeaders(route),
+      json: [{ name, mode: "completion", max_input_tokens: 8192, max_output_tokens: 2048 }]
+    })
+  );
+  await page.route("**/api/v1/admin/model-providers/provider-fixture/validate-model/", (route) =>
+    route.fulfill({
+      status: 400,
+      headers: sessionResponseHeaders(route),
+      json: { message: "Unsupported region", code: "unsupported_bedrock_region" }
+    })
+  );
+  await page.goto("/admin/models");
+  await page
+    .getByRole("button", { name: "Lägg till modell i Fixture provider", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Lägg till modell", exact: true });
+  const checkbox = dialog.getByRole("checkbox", { name: /eusc-de-east-1/ });
+  await checkbox.check();
+  await dialog.getByRole("button", { name: "Lägg till 1 modell", exact: true }).press("Enter");
+  const error = dialog.getByRole("alert").filter({ hasText: name });
+  await expect(error).toBeFocused();
+  await expect(error).toContainText("Kontrollera regionen i modell-id");
+  await expect(dialog.getByRole("button", { name: "Skapa ändå" })).toHaveCount(0);
+  await checkbox.uncheck();
+  await expect(error).toHaveCount(0);
+  expect(writes).toEqual([]);
+});

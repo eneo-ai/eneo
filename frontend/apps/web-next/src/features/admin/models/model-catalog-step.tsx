@@ -22,11 +22,15 @@ import {
 } from "@/features/ai-models/format-model-stats";
 import { securityClassificationsQueryOptions } from "@/features/admin/security-classifications/security-classifications";
 import { browserApi } from "@/lib/api/browser";
-import { getErrorMessageForReason } from "@/lib/api/errors";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
+import { EneoApiError, getErrorMessage, getErrorMessageForReason } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { matchesSearch } from "@/lib/search";
 import { toast } from "@/lib/toast";
 import {
+  type CatalogBatch,
+  createCatalogBatch,
+  createdName,
   type CatalogModel,
   getModelDefaults,
   listProviderModels,
@@ -34,19 +38,12 @@ import {
   staticCatalogModels
 } from "./model-catalog";
 import { reasoningEffortLabel } from "@/features/chat/reasoning-effort";
-import {
-  namedReasoningLevels,
-  NO_STORED_REASONING_LEVELS,
-  ReasoningLevelList,
-  reasoningLevelsPatch,
-  type ReasoningLevel
-} from "./reasoning-levels";
+import { namedReasoningLevels, ReasoningLevelList, type ReasoningLevel } from "./reasoning-levels";
 import { providerCapabilitiesQueryOptions } from "./model-providers";
 import { useModelTypeLabel } from "./model-type-label";
 import {
   type AdminModel,
   adminModelsQueryOptions,
-  createTenantModel,
   MODELS_KEY,
   type ModelKind,
   type ModelsPresentation,
@@ -63,6 +60,9 @@ import {
   isHostingRegion,
   type EmbeddingFamily
 } from "./model-metadata-options";
+
+type ProbeFailure = { model: string; message: string; blocked: boolean };
+type Review = { batch: CatalogBatch; failures: ProbeFailure[] };
 
 const NO_CLASSIFICATION = "__none__";
 
@@ -111,11 +111,6 @@ function catalogPrice(
   return price ? t("price_per_million", { price }) : null;
 }
 
-/** The display name a pick is created with. */
-function createdName(model: CatalogModel): string {
-  return model.display_name?.trim() || model.name;
-}
-
 /** A completion model needs both token limits before it can be created. */
 function missingTokenLimits(model: CatalogModel, mode: ModelKind): boolean {
   return (
@@ -159,6 +154,7 @@ export function ModelCatalogStep({
   const announce = useAnnounce();
   const focus = useFieldFocus();
   const acknowledgeRef = useRef<HTMLInputElement>(null);
+  const blockedRef = useRef<HTMLDivElement>(null);
 
   const capsQuery = useQuery(providerCapabilitiesQueryOptions(browserApi));
   const securityQuery = useQuery(securityClassificationsQueryOptions(browserApi));
@@ -216,9 +212,9 @@ export function ModelCatalogStep({
   const [validating, setValidating] = useState(false);
   const [createAnyway, setCreateAnyway] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [validationFailures, setValidationFailures] = useState<
-    { model: string; message: string }[]
-  >([]);
+  const [review, setReview] = useState<Review | null>(null);
+  const canOverride = review !== null && !review.failures.some((failure) => failure.blocked);
+  const [discardFor, setDiscardFor] = useState<"back" | ModelKind | null>(null);
 
   const countText = `${t("models_found_count", { count: catalog.length })}${
     usedFallback ? ` · ${t("provider_models_fallback_notice")}` : ""
@@ -242,12 +238,13 @@ export function ModelCatalogStep({
   }, [catalog, search, selected]);
 
   function resetOutcome() {
-    setValidationFailures([]);
+    setReview(null);
     setCreateAnyway(false);
   }
 
   /** The list reports the ticked models it shows; picks it hides are kept. */
   function selectListed(names: string[]) {
+    if (busy) return;
     setSelected((previous) => {
       const shown = new Set(listed.map((model) => model.name));
       const next = new Map([...previous].filter(([name]) => !shown.has(name)));
@@ -274,6 +271,7 @@ export function ModelCatalogStep({
   }
 
   function setReasoning(name: string, on: boolean) {
+    resetOutcome();
     setSelected((previous) => {
       const model = previous.get(name);
       if (!model) return previous;
@@ -293,6 +291,7 @@ export function ModelCatalogStep({
 
   /** `null` leaves the model's levels to Eneo. */
   function setOwnLevelsFor(name: string, levels: ReasoningLevel[] | null) {
+    resetOutcome();
     setOwnLevels((previous) => {
       const next = new Map(previous);
       if (levels) next.set(name, levels);
@@ -303,7 +302,7 @@ export function ModelCatalogStep({
 
   async function addManual() {
     const name = manualName.trim();
-    if (!name || manualBusy) return;
+    if (!name || manualBusy || busy) return;
     let model = selected.get(name) ?? catalog.find((item) => item.name === name);
     // Said at the field, which keeps focus.
     if (isAdded(model ?? { ...NO_CAPABILITIES, name })) {
@@ -346,123 +345,39 @@ export function ModelCatalogStep({
   const ownDetailModels = selectedModels.filter(
     (model) => lackedLimits(model) || (mode === "completion" && model.supports_reasoning)
   );
-  const selectedClassification =
-    classificationId === NO_CLASSIFICATION ? null : { id: classificationId };
-
-  async function validateSelectedModels(models: CatalogModel[]) {
+  async function validateBatch(batch: CatalogBatch): Promise<ProbeFailure[]> {
     const results = await Promise.all(
-      models.map(async (model) => {
-        const result = await validateProviderModel(browserApi, providerId, {
-          model_name: model.name,
-          model_type: mode
-        });
-        if (result.success) return null;
-        return {
-          model: model.display_name ?? model.name,
-          message:
-            getErrorMessageForReason(result.code, t) ??
-            result.error ??
-            result.message ??
-            t("model_validation_failed")
-        };
+      batch.models.map(async (model) => {
+        try {
+          const result = await validateProviderModel(browserApi, batch.providerId, {
+            model_name: model.name,
+            model_type: batch.mode
+          });
+          if (result.success) return null;
+          return {
+            model: model.name,
+            message:
+              getErrorMessageForReason(result.code, t) ??
+              result.error ??
+              result.message ??
+              t("model_validation_failed"),
+            blocked: result.code === "unsupported_bedrock_region"
+          };
+        } catch (error) {
+          // A refused route or failed HTTP request is not an overridable probe.
+          const message =
+            error instanceof EneoApiError && error.reason === "unsupported_bedrock_region"
+              ? t("model_region_edit")
+              : getErrorMessage(error, t);
+          return { model: model.name, message, blocked: true };
+        }
       })
     );
-    return results.filter((result): result is { model: string; message: string } =>
-      Boolean(result)
-    );
+    return results.filter((result) => result !== null);
   }
 
   const create = useMutation({
-    mutationFn: async () => {
-      const models = selectedModels;
-      const results = await Promise.allSettled(
-        models.map((model) => {
-          const displayName = createdName(model);
-          if (mode === "embedding") {
-            return createTenantModel(browserApi, "embedding", {
-              provider_id: providerId,
-              name: model.name,
-              display_name: displayName,
-              family: embeddingFamily,
-              dimensions: model.output_vector_size ?? null,
-              max_input: model.max_input_tokens ?? null,
-              hosting,
-              input_cost_per_token: model.input_cost_per_token ?? null,
-              output_cost_per_token: model.output_cost_per_token ?? null,
-              security_classification: selectedClassification
-            });
-          }
-          if (mode === "image") {
-            return createTenantModel(browserApi, "image", {
-              provider_id: providerId,
-              name: model.name,
-              display_name: displayName,
-              family: providerType,
-              hosting,
-              cost_per_image: model.cost_per_image ?? null,
-              // The request defaults are edited afterwards; "auto" lets the model decide.
-              default_size: "auto",
-              default_quality: "auto",
-              security_classification: selectedClassification
-            });
-          }
-          if (mode === "rerank") {
-            // Candidate factor and cap keep the backend's defaults until edited.
-            return createTenantModel(browserApi, "rerank", {
-              provider_id: providerId,
-              name: model.name,
-              display_name: displayName,
-              family: providerType,
-              hosting,
-              security_classification: selectedClassification
-            });
-          }
-          if (mode === "transcription") {
-            return createTenantModel(browserApi, "transcription", {
-              provider_id: providerId,
-              name: model.name,
-              display_name: displayName,
-              family: providerType,
-              hosting,
-              cost_per_minute: model.cost_per_minute ?? null,
-              security_classification: selectedClassification
-            });
-          }
-          return createTenantModel(browserApi, "completion", {
-            provider_id: providerId,
-            name: model.name,
-            display_name: displayName,
-            max_input_tokens: model.max_input_tokens ?? 0,
-            max_output_tokens: model.max_output_tokens ?? 0,
-            vision: model.supports_vision,
-            reasoning: model.supports_reasoning,
-            ...reasoningLevelsPatch({
-              reasoning: model.supports_reasoning,
-              own: ownLevels.has(model.name),
-              levels: ownLevels.get(model.name) ?? [],
-              stored: NO_STORED_REASONING_LEVELS
-            }),
-            supports_tool_calling: model.supports_function_calling,
-            hosting,
-            family: providerType,
-            input_cost_per_token: model.input_cost_per_token ?? null,
-            output_cost_per_token: model.output_cost_per_token ?? null,
-            security_classification: selectedClassification
-          });
-        })
-      );
-      const failures = results.filter((result) => result.status === "rejected");
-      // All failed: surface the real error (e.g. "model already exists") and
-      // keep the dialog open by throwing so onError runs.
-      if (models.length > 0 && failures.length === models.length) {
-        throw (failures[0] as PromiseRejectedResult).reason;
-      }
-      return {
-        total: models.length,
-        failed: failures.length,
-        ids: results.flatMap((result) => (result.status === "fulfilled" ? [result.value.id] : []))
-      };
-    },
+    mutationFn: (batch: CatalogBatch) => createCatalogBatch(browserApi, batch),
     onSuccess: ({ total, failed, ids }) => {
       void queryClient.invalidateQueries({ queryKey: MODELS_KEY });
       resetOutcome();
@@ -499,53 +414,85 @@ export function ModelCatalogStep({
   }
 
   async function handleCreate() {
-    if (busy) return;
+    if (busy || manualBusy) return;
     if (selected.size === 0 || needsLimits.length > 0) {
       flushSync(() => setSubmitted(true));
       focusFirstProblem();
       return;
     }
-    if (validationFailures.length > 0 && !createAnyway) {
-      acknowledgeRef.current?.focus();
-      return;
-    }
-    if (!createAnyway) {
-      setValidating(true);
-      try {
-        const failures = await validateSelectedModels(selectedModels);
-        if (failures.length > 0) {
-          flushSync(() => {
-            setValidationFailures(failures);
-            setValidating(false);
-          });
-          // The next decision: create anyway, or change the picks.
-          acknowledgeRef.current?.focus();
-          return;
-        }
-      } catch (error) {
-        setValidating(false);
-        toastApiError(error, t);
+    if (review && canOverride) {
+      if (!createAnyway) {
+        acknowledgeRef.current?.focus();
         return;
       }
-      setValidating(false);
+      create.mutate(review.batch);
+      return;
     }
-    create.mutate();
+    // All state updates replace entries. Both paths submit this exact snapshot,
+    // even if React renders again before the last probe returns.
+    const batch: CatalogBatch = {
+      providerId,
+      providerType,
+      mode,
+      models: selectedModels,
+      hosting,
+      embeddingFamily,
+      ownLevels,
+      selectedClassification:
+        classificationId === NO_CLASSIFICATION ? null : { id: classificationId }
+    };
+    setValidating(true);
+    const failures = await validateBatch(batch);
+    if (failures.length > 0) {
+      flushSync(() => {
+        setReview({ batch, failures });
+        setValidating(false);
+      });
+      (acknowledgeRef.current ?? blockedRef.current)?.focus();
+      return;
+    }
+    setValidating(false);
+    create.mutate(batch);
+  }
+
+  function leaveSelection(target: "back" | ModelKind) {
+    if (target === "back") onBack();
+    else onModeChange?.(target);
+  }
+
+  function confirmDiscard(target: "back" | ModelKind) {
+    if (busy || target === mode) return;
+    if (selected.size || manualName.trim()) setDiscardFor(target);
+    else leaveSelection(target);
   }
 
   const noSelection = submitted && selected.size === 0;
 
   const content = (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5" inert={busy}>
+      {discardFor && (
+        <ConfirmDialogControlled
+          open
+          onOpenChange={(open) => {
+            if (!open) setDiscardFor(null);
+          }}
+          title={t("model_discard_title")}
+          description={t("model_discard_description")}
+          confirmLabel={t("model_discard_confirm")}
+          onConfirm={() => {
+            setDiscardFor(null);
+            leaveSelection(discardFor);
+          }}
+        />
+      )}
       {modes.length > 1 && onModeChange && (
         <Selector
           label={t("model_type")}
           options={modes.map((value) => ({ value, label: typeLabel(value) }))}
           value={mode}
           onChange={(value) => {
-            onModeChange(value as ModelKind);
-            setSelected(new Map());
-            setSubmitted(false);
-            resetOutcome();
+            const target = modes.find((option) => option === value);
+            if (target) confirmDiscard(target);
           }}
         />
       )}
@@ -555,7 +502,10 @@ export function ModelCatalogStep({
         options={HOSTING_REGIONS.map((value) => ({ value, label: t(`hosting_${value}`) }))}
         value={hosting}
         onChange={(value) => {
-          if (isHostingRegion(value)) setHosting(value);
+          if (isHostingRegion(value)) {
+            setHosting(value);
+            resetOutcome();
+          }
         }}
       />
       {mode === "embedding" && (
@@ -568,7 +518,10 @@ export function ModelCatalogStep({
           }))}
           value={embeddingFamily}
           onChange={(value) => {
-            if (isEmbeddingFamily(value)) setEmbeddingFamily(value);
+            if (isEmbeddingFamily(value)) {
+              setEmbeddingFamily(value);
+              resetOutcome();
+            }
           }}
         />
       )}
@@ -584,7 +537,10 @@ export function ModelCatalogStep({
             }))
           ]}
           value={classificationId}
-          onChange={setClassificationId}
+          onChange={(value) => {
+            setClassificationId(value);
+            resetOutcome();
+          }}
         />
       )}
 
@@ -657,7 +613,7 @@ export function ModelCatalogStep({
                         key={model.name}
                         value={model.name}
                         label={model.display_name ?? model.name}
-                        isDisabled={added}
+                        isDisabled={added || busy}
                         // Below the name, not beside it: on a phone the name
                         // would be cut off.
                         description={
@@ -784,20 +740,25 @@ export function ModelCatalogStep({
         <Text type="supporting">{t("models_selected_count", { count: selected.size })}</Text>
       )}
 
-      {validationFailures.length > 0 && (
+      {review && (
         <div className="flex flex-col gap-3">
           {/* Mounted by the press on the create button: announced as an alert. A Banner's
               own role="alert" covers its title and description only, so the alert is around
               the banner: which models failed, and why, is its content. */}
-          <div role="alert">
+          <div ref={blockedRef} role="alert" tabIndex={-1}>
             <Banner
-              status="warning"
-              title={t("model_validation_warning_title")}
+              status={canOverride ? "warning" : "error"}
+              title={
+                canOverride ? t("model_validation_warning_title") : t("model_validation_blocked")
+              }
               collapsible={false}
             >
               <ul className="flex flex-col gap-1.5">
-                {validationFailures.map((failure) => (
-                  <li key={failure.model} className="flex flex-wrap items-center gap-2 text-sm">
+                {review.failures.map((failure) => (
+                  <li
+                    key={failure.model}
+                    className="flex flex-wrap items-center gap-2 text-sm [overflow-wrap:anywhere]"
+                  >
                     <Token label={failure.model} size="sm" />
                     <span className="text-ax-text-secondary">{failure.message}</span>
                   </li>
@@ -805,12 +766,14 @@ export function ModelCatalogStep({
               </ul>
             </Banner>
           </div>
-          <CheckboxInput
-            ref={acknowledgeRef}
-            label={t("model_validation_create_anyway_ack")}
-            value={createAnyway}
-            onChange={setCreateAnyway}
-          />
+          {canOverride && (
+            <CheckboxInput
+              ref={acknowledgeRef}
+              label={t("model_validation_create_anyway_ack")}
+              value={createAnyway}
+              onChange={setCreateAnyway}
+            />
+          )}
         </div>
       )}
     </div>
@@ -818,16 +781,12 @@ export function ModelCatalogStep({
 
   const footer = (
     <div className="flex flex-wrap justify-end gap-2">
-      <Button label={t("back")} isDisabled={busy} onClick={onBack} />
+      <Button label={t("back")} isDisabled={busy} onClick={() => confirmDiscard("back")} />
       <Button
         variant="primary"
-        label={
-          validationFailures.length > 0
-            ? t("create_anyway")
-            : t("add_n_models", { count: selected.size })
-        }
+        label={canOverride ? t("create_anyway") : t("add_n_models", { count: selected.size })}
         // Keeps focus while models are validated and created.
-        isLoading={busy}
+        isLoading={busy || manualBusy}
         isInterruptible
         onClick={() => void handleCreate()}
       />

@@ -17350,6 +17350,37 @@ export interface components {
       info_blobs: components["schemas"]["InfoBlobLimits"];
       attachments: components["schemas"]["AttachmentLimits"];
     };
+    /** LiveModel */
+    LiveModel: {
+      /** Max Input Tokens */
+      max_input_tokens?: number | null;
+      /** Max Output Tokens */
+      max_output_tokens?: number | null;
+      /** Output Vector Size */
+      output_vector_size?: number | null;
+      /** Supports Vision */
+      supports_vision?: boolean;
+      /** Supports Function Calling */
+      supports_function_calling?: boolean;
+      /** Supports Reasoning */
+      supports_reasoning?: boolean;
+      /** Reasoning Effort Options */
+      reasoning_effort_options?: string[];
+      /** Input Cost Per Token */
+      input_cost_per_token?: number | null;
+      /** Output Cost Per Token */
+      output_cost_per_token?: number | null;
+      /** Cost Per Minute */
+      cost_per_minute?: number | null;
+      /** Cost Per Image */
+      cost_per_image?: number | null;
+      /** Name */
+      name: string;
+      /** Mode */
+      mode: string;
+      /** Display Name */
+      display_name?: string;
+    };
     /** LocalPasswordPolicy */
     LocalPasswordPolicy: {
       /**
@@ -18345,6 +18376,33 @@ export interface components {
        */
       requires_manual_recalculation?: boolean;
     };
+    /** ModelCapability */
+    ModelCapability: {
+      /** Max Input Tokens */
+      max_input_tokens?: number | null;
+      /** Max Output Tokens */
+      max_output_tokens?: number | null;
+      /** Output Vector Size */
+      output_vector_size?: number | null;
+      /** Supports Vision */
+      supports_vision?: boolean;
+      /** Supports Function Calling */
+      supports_function_calling?: boolean;
+      /** Supports Reasoning */
+      supports_reasoning?: boolean;
+      /** Reasoning Effort Options */
+      reasoning_effort_options?: string[];
+      /** Input Cost Per Token */
+      input_cost_per_token?: number | null;
+      /** Output Cost Per Token */
+      output_cost_per_token?: number | null;
+      /** Cost Per Minute */
+      cost_per_minute?: number | null;
+      /** Cost Per Image */
+      cost_per_image?: number | null;
+      /** Name */
+      name: string;
+    };
     /** ModelDefaultsResponse */
     ModelDefaultsResponse: {
       /** Max Input Tokens */
@@ -18444,6 +18502,11 @@ export interface components {
       frequency_penalty?: number | null;
       /** Top K */
       top_k?: number | null;
+    };
+    /** ModelListError */
+    ModelListError: {
+      /** Error */
+      error: string;
     };
     /**
      * ModelMigrationHistory
@@ -21224,6 +21287,26 @@ export interface components {
        */
       email: string;
     };
+    /** ProviderCapabilities */
+    ProviderCapabilities: {
+      /** Modes */
+      modes: string[];
+      /** Models */
+      models: {
+        [key: string]: components["schemas"]["ModelCapability"][];
+      };
+      /** Fields */
+      fields: components["schemas"]["SerializedField"][];
+    };
+    /** ProviderCatalog */
+    ProviderCatalog: {
+      /** Providers */
+      providers: {
+        [key: string]: components["schemas"]["ProviderCapabilities"];
+      };
+      /** Default Fields */
+      default_fields: components["schemas"]["SerializedField"][];
+    };
     /** PublishedSkillPublic */
     PublishedSkillPublic: {
       /**
@@ -22009,6 +22092,20 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /** SerializedField */
+    SerializedField: {
+      /** Name */
+      name: string;
+      /** Required */
+      required: boolean;
+      /** Secret */
+      secret: boolean;
+      /**
+       * In
+       * @enum {string}
+       */
+      in: "credentials" | "config";
     };
     /**
      * ServiceAccountAuthCallback
@@ -46057,9 +46154,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ProviderCatalog"];
         };
       };
     };
@@ -46481,9 +46576,8 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          }[];
+          "application/json":
+            components["schemas"]["LiveModel"][] | components["schemas"]["ModelListError"][];
         };
       };
       /** @description Forbidden */

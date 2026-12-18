@@ -100,6 +100,9 @@ export type JobStatus = components["schemas"]["Status"];
 // Backend's TenantPublic schema omits `id`, but the actual API response includes it.
 // Until the schema is fixed upstream we extend the type so consumers can use `tenant.id`.
 export type Tenant = components["schemas"]["TenantPublic"] & { id: string };
+export type ProviderCatalog = components["schemas"]["ProviderCatalog"];
+export type ModelCapability = components["schemas"]["ModelCapability"];
+export type LiveModel = components["schemas"]["LiveModel"];
 export type ModelProviderPublic = components["schemas"]["ModelProviderPublic"];
 export type OutboundHeaderInput = components["schemas"]["OutboundHeaderInput"];
 export type OutboundHeaderPublic = components["schemas"]["OutboundHeaderPublic"];

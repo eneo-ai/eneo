@@ -1,16 +1,25 @@
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import { EneoError } from "@eneo/eneo-js";
 import { writable } from "svelte/store";
 import { m } from "$lib/paraglide/messages";
 import AddWizard from "./AddWizard.svelte";
 import "../../../../../app.css";
 
 const createProvider = vi.hoisted(() => vi.fn(async () => ({ id: "created-provider" })));
-const createCompletion = vi.hoisted(() => vi.fn(async () => ({ id: "created" })));
+const createCompletion = vi.hoisted(() =>
+  vi.fn(async (_body: { name: string }) => ({ id: "created" }))
+);
 const validateModel = vi.hoisted(() =>
-  vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true }))
+  vi.fn(
+    async (
+      _provider: { id: string },
+      _body: { model_name: string },
+      _signal: AbortSignal
+    ): Promise<{ success: boolean; error?: string; code?: string }> => ({ success: true })
+  )
 );
 vi.mock("$app/navigation", () => ({ invalidate: vi.fn(), goto: vi.fn() }));
 vi.mock("$lib/core/Eneo", () => ({
@@ -95,7 +104,8 @@ it("only submits the new provider's rates after discarding a queue with the same
   await vi.waitFor(() => expect(createCompletion).toHaveBeenCalledOnce());
   expect(validateModel).toHaveBeenCalledExactlyOnceWith(
     { id: "second" },
-    { model_name: "shared", model_type: "completion" }
+    { model_name: "shared", model_type: "completion" },
+    expect.any(AbortSignal)
   );
   expect(createCompletion).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -224,5 +234,95 @@ it("ignores a previous provider response while a new credentials form is open", 
   await vi.waitFor(() => expect(createCompletion).toHaveBeenCalledOnce());
   expect(createCompletion).toHaveBeenCalledWith(
     expect.objectContaining({ provider_id: "created-provider" })
+  );
+});
+
+async function queueModels() {
+  const open = await openWizard("first");
+  for (const id of ["A", "B", "C"]) {
+    await button("first-example").click();
+    await page.getByPlaceholder(m.model_identifier_placeholder_completion()).fill(id);
+    await page.getByLabelText(m.display_name(), { exact: true }).fill("Private " + id);
+    await button(m.add_another_model()).click();
+  }
+  return open;
+}
+
+it("finishes a confirmed batch even if Escape or the host requests dismissal during the first write", async () => {
+  let complete!: (result: { id: string }) => void;
+  createCompletion.mockImplementationOnce(() => new Promise((resolve) => (complete = resolve)));
+  const open = await queueModels();
+  await button(m.finish()).click();
+  await vi.waitFor(() => expect(createCompletion).toHaveBeenCalledOnce());
+  expect(validateModel).toHaveBeenCalledTimes(3);
+  await userEvent.keyboard("{Escape}");
+  const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
+  if (!overlay) throw new Error("Missing dialog overlay");
+  await userEvent.click(overlay, { position: { x: 2, y: 2 } });
+  open.set(false);
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  complete({ id: "A" });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C"]);
+});
+
+it("keeps only a failed middle model for retry", async () => {
+  createCompletion.mockResolvedValueOnce({ id: "A" }).mockRejectedValueOnce(new Error("B failed"));
+  await queueModels();
+  await button(m.finish()).click();
+  await expect.element(button(m.finish())).toBeEnabled();
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C"]);
+  await button(m.finish()).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C", "B"]);
+});
+
+it("cancels validation with the queue intact and ignores a late answer during the retry", async () => {
+  let first!: (result: { success: boolean }) => void;
+  let second!: (result: { success: boolean }) => void;
+  validateModel
+    .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
+    .mockImplementationOnce(() => new Promise((resolve) => (second = resolve)));
+  await queueModels();
+  await button(m.finish()).click();
+  await button(m.cancel()).click();
+  expect(validateModel.mock.calls[0]?.[2].aborted).toBe(true);
+  await button(m.finish()).click();
+  first({ success: true });
+  await tick();
+  await expect.element(button(m.validating_models())).toBeDisabled();
+  expect(createCompletion).not.toHaveBeenCalled();
+  second({ success: true });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(validateModel.mock.calls.map(([, body]) => body.model_name)).toEqual(["A", "A", "B", "C"]);
+  expect(createCompletion.mock.calls.map(([body]) => body.name)).toEqual(["A", "B", "C"]);
+});
+
+it("names the model whose validation request failed and cannot override it", async () => {
+  validateModel.mockRejectedValueOnce(
+    new EneoError("Invalid region", "RESPONSE", 400, 9007, { code: "unsupported_bedrock_region" })
+  );
+  await queueModels();
+  await button(m.finish()).click();
+  await expect.element(page.getByText(m.model_validation_blocked())).toBeVisible();
+  await expect.element(page.getByText("A: " + m.model_region_edit())).toBeVisible();
+  await expect.element(button(m.create_anyway())).not.toBeInTheDocument();
+  expect(createCompletion).not.toHaveBeenCalled();
+});
+
+it("restores unsaved prices only for the matching ID after a typo", async () => {
+  await startWizard();
+  const id = page.getByPlaceholder(m.model_identifier_placeholder_completion());
+  const price = page.getByLabelText(m.input_cost_per_token());
+  await id.fill("private-type");
+  await price.fill("7.5");
+  await id.fill("private-typo");
+  await expect.element(price).toHaveValue(null);
+  await price.fill("0");
+  await id.fill("private-type");
+  await button(m.finish()).click();
+  await vi.waitFor(() => expect(createCompletion).toHaveBeenCalledOnce());
+  expect(createCompletion).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "private-type", input_cost_per_token: 0.0000075 })
   );
 });

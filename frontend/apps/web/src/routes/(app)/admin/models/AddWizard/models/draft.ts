@@ -8,6 +8,8 @@
  */
 import type {
   CompletionModel,
+  ModelCapability,
+  LiveModel,
   EmbeddingModel,
   ImageModel,
   RerankModel,
@@ -61,8 +63,8 @@ export interface ModelDraftState {
   maxInputStr: string;
   hosting: string;
   description: string;
-  /** Saved rates in form units, only for an existing model whose ID can be edited. */
-  storedTokenPrices?: Readonly<{ name: string; input: string; output: string }>;
+  /** Prices are scoped to one exact deployment id and one open form. */
+  pricesById?: ReadonlyMap<string, DraftPrices>;
   /** USD per million tokens. Converted to USD per token on submit. */
   inputCostPerTokenStr: string;
   outputCostPerTokenStr: string;
@@ -317,23 +319,7 @@ export function draftToWizardModel(draft: ModelDraftState): WizardModelDraft {
  * and the static LiteLLM fallback. Kept in this module so all consumers
  * agree on the field names.
  */
-export interface ModelInfo {
-  name: string;
-  display_name?: string;
-  mode?: string;
-  max_input_tokens?: number | null;
-  max_output_tokens?: number | null;
-  supports_vision?: boolean;
-  supports_function_calling?: boolean;
-  supports_reasoning?: boolean;
-  /** The levels the registry lists for the model; empty or absent when it lists none. */
-  reasoning_effort_options?: string[];
-  output_vector_size?: number | null;
-  input_cost_per_token?: number | null;
-  output_cost_per_token?: number | null;
-  cost_per_minute?: number | null;
-  cost_per_image?: number | null;
-}
+export type ModelInfo = ModelCapability & Partial<Pick<LiveModel, "mode" | "display_name">>;
 
 /** Stringify a USD cost coming from the backend (which may be string or number). */
 function costToString(value: number | string | null | undefined): string {
@@ -387,11 +373,6 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     base.supportsToolCalling = model.supports_tool_calling ?? false;
     base.inputCostPerTokenStr = perMillionFromTokenCost(model.input_cost_per_token);
     base.outputCostPerTokenStr = perMillionFromTokenCost(model.output_cost_per_token);
-    base.storedTokenPrices = {
-      name: model.name.trim(),
-      input: base.inputCostPerTokenStr,
-      output: base.outputCostPerTokenStr
-    };
   } else if (modelType === "embedding" && "dimensions" in model) {
     base.dimensionsStr = model.dimensions != null ? String(model.dimensions) : "";
     base.maxInputStr = model.max_input != null ? String(model.max_input) : "";
@@ -411,25 +392,45 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
   return base;
 }
 
-/** A deployment's prices must never follow its name into another deployment. */
+type DraftPrices = Pick<
+  ModelDraftState,
+  "inputCostPerTokenStr" | "outputCostPerTokenStr" | "costPerMinuteStr" | "costPerImageStr"
+>;
+
+/** Remember even zero and intentionally cleared fields, but never copy
+ * one deployment's prices to another as an ID is typed or corrected. */
 export function changeDraftName(draft: ModelDraftState, name: string): ModelDraftState {
   const id = name.trim();
-  if (id === draft.name.trim()) return { ...draft, name };
-  const saved = draft.storedTokenPrices?.name === id ? draft.storedTokenPrices : undefined;
+  const previous = draft.name.trim();
+  if (id === previous) return { ...draft, name };
+
+  const pricesById = new Map(draft.pricesById);
+  const { inputCostPerTokenStr, outputCostPerTokenStr, costPerMinuteStr, costPerImageStr } = draft;
+  const prices = { inputCostPerTokenStr, outputCostPerTokenStr, costPerMinuteStr, costPerImageStr };
+  if (
+    previous &&
+    (Object.values(prices).some((value) => value != null && value !== "") ||
+      pricesById.has(previous))
+  ) {
+    pricesById.set(previous, prices);
+  }
   return {
     ...draft,
     name,
-    inputCostPerTokenStr: saved?.input ?? "",
-    outputCostPerTokenStr: saved?.output ?? "",
+    pricesById,
+    inputCostPerTokenStr: "",
+    outputCostPerTokenStr: "",
     costPerMinuteStr: "",
-    costPerImageStr: ""
+    costPerImageStr: "",
+    ...pricesById.get(id)
   };
 }
 
 export function applyCatalogModelToDraft(
   draft: ModelDraftState,
   info: ModelInfo,
-  modelType: ModelType
+  modelType: ModelType,
+  { refreshPrices = false } = {}
 ): ModelDraftState {
   const next = changeDraftName(draft, info.name);
   next.displayName = info.display_name ?? info.name;
@@ -444,6 +445,7 @@ export function applyCatalogModelToDraft(
     next.dimensionsStr = info.output_vector_size != null ? String(info.output_vector_size) : "";
     next.maxInputStr = info.max_input_tokens != null ? String(info.max_input_tokens) : "";
   }
+  if (!refreshPrices && next.pricesById?.has(info.name.trim())) return next;
   if (modelType === "transcription") {
     if (info.cost_per_minute != null) next.costPerMinuteStr = String(info.cost_per_minute);
   } else if (modelType === "image") {

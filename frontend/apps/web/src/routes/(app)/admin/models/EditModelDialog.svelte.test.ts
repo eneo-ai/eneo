@@ -10,7 +10,18 @@ import "../../../../app.css";
 const updateCompletion = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("$app/navigation", () => ({ invalidate: vi.fn(), goto: vi.fn() }));
 vi.mock("$lib/core/Eneo", () => ({
-  getEneo: () => ({ tenantModels: { updateCompletion } })
+  getEneo: () => ({
+    tenantModels: { updateCompletion, updateEmbedding: updateCompletion },
+    modelProviders: {
+      getModelDefaults: async () => ({
+        found: true,
+        mode: "embedding",
+        output_vector_size: 1536,
+        max_input_tokens: 8191,
+        input_cost_per_token: 0.000002
+      })
+    }
+  })
 }));
 vi.mock("$lib/features/security-classifications/SecurityContext", () => ({
   getSecurityContext: () => ({ security_classifications: [] })
@@ -82,5 +93,30 @@ it("lets an administrator explicitly clear a restored price", async () => {
       input_cost_per_token: 0,
       output_cost_per_token: null
     })
+  );
+});
+
+it("keeps the existing vector size and input limit when looking up an embedding price", async () => {
+  render(EditModelDialog, {
+    model: {
+      id: "em",
+      name: "text-embedding-3-small",
+      nickname: "Private",
+      family: "openai",
+      dimensions: 768,
+      max_input: 2048,
+      provider_type: "openai",
+      is_deprecated: false,
+      open_source: false
+    },
+    type: "embeddingModel",
+    openController: writable(true)
+  });
+  await page.getByRole("button", { name: m.lookup_defaults() }).click();
+  await expect.element(page.getByLabelText(m.input_cost_per_token())).toHaveValue(2);
+  await page.getByRole("button", { name: m.save(), exact: true }).click();
+  expect(updateCompletion).toHaveBeenCalledWith(
+    { id: "em" },
+    expect.objectContaining({ dimensions: 768, max_input: 2048, input_cost_per_token: 0.000002 })
   );
 });

@@ -23,7 +23,7 @@
   import { cubicOut } from "svelte/easing";
   import { invalidate } from "$app/navigation";
   import type { Writable } from "svelte/store";
-  import type { ModelProviderPublic } from "@eneo/eneo-js";
+  import { EneoError, type ModelProviderPublic } from "@eneo/eneo-js";
   import { getEneo } from "$lib/core/Eneo";
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
@@ -88,9 +88,16 @@
 
   onMount(() => {
     const unsubscribe = openController.subscribe((value) => {
+      if (!value && dialogOpen && phase === "creating") {
+        openController.set(true);
+        return;
+      }
       dialogOpen = value;
     });
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      validation?.abort();
+    };
   });
 
   $effect(() => {
@@ -145,6 +152,7 @@
       void ensureCapabilities();
       resetWizardForOpen();
     } else if (!dialogOpen && didInitialiseForThisOpen) {
+      validation?.abort();
       didInitialiseForThisOpen = false;
     }
   });
@@ -236,17 +244,34 @@
   // --- Model creation ---------------------------------------------------
 
   let phase = $state<"idle" | "validating" | "creating">("idle");
+  let validation: AbortController | null = null;
+
+  function cancelValidation() {
+    validation?.abort();
+    validation = null;
+    phase = "idle";
+  }
+
+  function handleDismiss(event: Event) {
+    // A confirmed batch is not transactional. Only validation is cancellable.
+    if (phase === "idle") return;
+    event.preventDefault();
+    if (phase === "validating") cancelValidation();
+  }
+
   const isSubmitting = $derived(phase !== "idle");
   let error = $state<string | null>(null);
 
   // Keep the validated batch together. Confirming a warning must never
   // re-read the destination from a later selection.
   type Batch = { providerId: string; models: WizardModelDraft[] };
-  let review = $state.raw<(Batch & { warnings: string[] }) | null>(null);
+  type Validation = { warnings: string[]; blocked: boolean };
+  let review = $state.raw<(Batch & Validation) | null>(null);
 
   async function finishWizard() {
-    if (isSubmitting) return;
+    if (isSubmitting || review?.blocked) return;
     const session = wizardData;
+    const controller = new AbortController();
     error = null;
     const confirmed = review;
 
@@ -272,10 +297,12 @@
 
       if (!confirmed) {
         phase = "validating";
-        const warnings = await collectValidationWarnings(modelsToCreate, providerId);
-        if (!dialogOpen || session !== wizardData) return;
-        if (warnings.length > 0) {
-          review = { providerId, models: modelsToCreate, warnings };
+        validation = controller;
+        const outcome = await validateBatch(modelsToCreate, providerId, controller.signal);
+        if (controller.signal.aborted || !dialogOpen || session !== wizardData) return;
+        validation = null;
+        if (outcome.warnings.length > 0) {
+          review = { providerId, models: modelsToCreate, ...outcome };
           return;
         }
       }
@@ -283,35 +310,50 @@
       phase = "creating";
       await createModels(modelsToCreate, providerId);
     } catch (e: unknown) {
-      if (session !== wizardData) return;
+      if (controller.signal.aborted || session !== wizardData) return;
       error = getErrorMessage(e);
       toastError(e, m.failed_to_create_model());
     } finally {
-      if (session === wizardData) phase = "idle";
+      if (!controller.signal.aborted && session === wizardData) {
+        validation = null;
+        phase = "idle";
+      }
     }
   }
 
-  async function collectValidationWarnings(
+  async function validateBatch(
     models: WizardModelDraft[],
-    providerId: string
-  ): Promise<string[]> {
+    providerId: string,
+    signal: AbortSignal
+  ): Promise<Validation> {
     const warnings: string[] = [];
-    const session = wizardData;
+    let blocked = false;
     for (const model of models) {
-      if (!dialogOpen || session !== wizardData) break;
+      if (signal.aborted) break;
       try {
         const result = await eneo.modelProviders.validateModel(
           { id: providerId },
-          { model_name: model.name, model_type: modelType }
+          { model_name: model.name, model_type: modelType },
+          signal
         );
-        if (!result.success && result.error) {
-          warnings.push(`${model.name}: ${getProviderFailureMessage(result.code) ?? result.error}`);
+        if (!result.success) {
+          if (result.code === "unsupported_bedrock_region") blocked = true;
+          warnings.push(
+            `${model.name}: ${getProviderFailureMessage(result.code) ?? result.error ?? m.model_test_failed()}`
+          );
         }
       } catch (error: unknown) {
-        warnings.push(`${model.name}: ${getErrorMessage(error)}`);
+        // Only a completed probe can be overridden. A rejected route or an
+        // interrupted validation request needs a new, successful submission.
+        blocked = true;
+        const message =
+          error instanceof EneoError && error.response?.code === "unsupported_bedrock_region"
+            ? m.model_region_edit()
+            : getErrorMessage(error);
+        warnings.push(`${model.name}: ${message}`);
       }
     }
-    return warnings;
+    return { warnings, blocked };
   }
 
   async function createModels(models: WizardModelDraft[], providerId: string) {
@@ -500,6 +542,8 @@
     class="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-3xl"
     showCloseButton={false}
     restoreScrollDelay={0}
+    onEscapeKeydown={handleDismiss}
+    onInteractOutside={handleDismiss}
   >
     <Dialog.Header class="from-secondary/50 gap-6 bg-gradient-to-b to-transparent px-6 pt-6 pb-4">
       <Dialog.Title>{m.add_provider_and_models()}</Dialog.Title>
@@ -534,11 +578,11 @@
           />
           <div class="flex-1">
             <p class="text-warning-stronger text-sm font-medium">
-              {m.model_validation_warning_title()}
+              {review.blocked ? m.model_validation_blocked() : m.model_validation_warning_title()}
             </p>
             <ul class="mt-2 space-y-1">
               {#each review.warnings as warning, i (i)}
-                <li class="text-warning-default text-sm">{warning}</li>
+                <li class="text-warning-default text-sm [overflow-wrap:anywhere]">{warning}</li>
               {/each}
             </ul>
           </div>
@@ -598,10 +642,14 @@
     <div class="border-border flex justify-end gap-2 border-t px-6 py-4">
       {#if review}
         <Button variant="outline" onclick={() => (review = null)}>{m.back()}</Button>
-        <Button onclick={finishWizard}>{m.create_anyway()}</Button>
+        {#if !review.blocked}
+          <Button onclick={finishWizard}>{m.create_anyway()}</Button>
+        {/if}
       {:else}
-        <Button variant="outline" onclick={reloadAndClose} disabled={isSubmitting}
-          >{m.cancel()}</Button
+        <Button
+          variant="outline"
+          onclick={phase === "validating" ? cancelValidation : reloadAndClose}
+          disabled={phase === "creating"}>{m.cancel()}</Button
         >
         {#if currentStep === "models"}
           <Button onclick={finishWizard} disabled={isSubmitting || !canFinish}>

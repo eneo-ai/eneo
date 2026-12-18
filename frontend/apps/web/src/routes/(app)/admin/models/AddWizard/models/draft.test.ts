@@ -380,3 +380,12 @@ describe("prices follow the selected deployment", () => {
     });
   });
 });
+
+it("fills both embedding limits on a new model", () => {
+  const next = applyCatalogModelToDraft(
+    createEmptyDraft("embedding", "openai"),
+    { name: "text-embedding-3-small", output_vector_size: 1536, max_input_tokens: 8191 },
+    "embedding"
+  );
+  expect(draftToWizardModel(next)).toMatchObject({ dimensions: 1536, maxInput: 8191 });
+});

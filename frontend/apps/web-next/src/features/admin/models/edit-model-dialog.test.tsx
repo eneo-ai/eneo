@@ -357,6 +357,25 @@ describe("completion prices belong to a model ID", () => {
     });
   });
 
+  it("restores each ID's unsaved rates, including a cleared field, when undoing a typo", async () => {
+    const { id, input, output } = editPrices();
+    fireEvent.change(input, { target: { value: "7.5" } });
+    fireEvent.change(output, { target: { value: "" } });
+    fireEvent.change(id, { target: { value: "gpt-4x" } });
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.change(id, { target: { value: "gpt-4o" } });
+    expect(input.value).toBe("7.5");
+    expect(output.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+    await waitFor(() => expect(api.PUT).toHaveBeenCalledOnce());
+    expect(api.PUT.mock.calls[0]?.[1].body).toMatchObject({
+      name: "gpt-4o",
+      input_cost_per_token: 0.0000075,
+      output_cost_per_token: null
+    });
+  });
+
   it("restores the original prices if the ID change is undone", () => {
     const { id, input, output } = editPrices();
     fireEvent.change(id, { target: { value: "new" } });

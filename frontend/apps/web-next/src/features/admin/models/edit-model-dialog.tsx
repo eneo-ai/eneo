@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   FieldProblem,
   fieldProblemProps,
@@ -148,15 +148,20 @@ function EditModelForm({
   const [inputCost, setInputCost] = useState(savedInputCost);
   const [outputCost, setOutputCost] = useState(savedOutputCost);
 
+  // The form is remounted for each model and each opening. Never transfer
+  // a negotiated price to another ID, even temporarily while typing.
+  const pricesById = useRef(new Map<string, { input: string; output: string }>());
   function changeModelId(value: string) {
     setLitellmName(value);
     const id = value.trim();
-    if (id === litellmName.trim()) return;
-    // Only the original deployment owns the stored rates. A new ID may
-    // have a negotiated price, including zero, or no known price at all.
-    const original = id === model.name.trim();
-    setInputCost(original ? savedInputCost : "");
-    setOutputCost(original ? savedOutputCost : "");
+    const previous = litellmName.trim();
+    if (id === previous) return;
+    if (previous && (inputCost || outputCost || pricesById.current.has(previous))) {
+      pricesById.current.set(previous, { input: inputCost, output: outputCost });
+    }
+    const restored = pricesById.current.get(id);
+    setInputCost(restored?.input ?? "");
+    setOutputCost(restored?.output ?? "");
   }
 
   const [costPerMinute, setCostPerMinute] = useState(

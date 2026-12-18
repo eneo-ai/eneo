@@ -57,6 +57,7 @@ it("identifies a blocked Bedrock region on the saved model without hiding it", a
     </ul>
   );
   expect(screen.getByText("Bedrock-regionen stöds inte")).toBeTruthy();
+  expect(screen.getByText(/Lägg till en ersättningsmodell/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Saved model" })).toBeTruthy();
   await expectNoAxeViolations(container);
 });

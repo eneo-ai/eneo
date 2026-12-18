@@ -121,6 +121,9 @@
     >
       {m.model_region_unsupported()}
     </span>
+    <span class="text-muted-foreground text-xs">
+      {type === "completionModel" ? m.model_region_edit() : m.model_region_replace()}
+    </span>
   {/if}
 
   {#if usedBy.length > 0}
