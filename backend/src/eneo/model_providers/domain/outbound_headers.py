@@ -87,6 +87,14 @@ _RESERVED_NAMES = (
     "X-Eneo-Tenant-Id",
 )
 RESERVED_NAMES: frozenset[str] = frozenset(name.casefold() for name in _RESERVED_NAMES)
+# The OpenAI SDK sets these itself, some after the send-time collision check.
+RESERVED_PREFIXES: tuple[str, ...] = ("x-stainless-",)
+
+
+def is_reserved_name(name: str) -> bool:
+    folded = name.casefold()
+    return folded in RESERVED_NAMES or folded.startswith(RESERVED_PREFIXES)
+
 
 # SECURITY — single-pass substitution is load-bearing. re.sub with a
 # replacement function never re-scans inserted text, so a provisioned value
@@ -256,7 +264,7 @@ def _validate_name(name: str) -> None:
         raise OutboundHeaderConfigError(
             f"Header name '{name}' is longer than {MAX_NAME_BYTES} bytes"
         )
-    if name.casefold() in RESERVED_NAMES:
+    if is_reserved_name(name):
         raise OutboundHeaderConfigError(f"'{name}' is a reserved header name")
 
 
@@ -422,6 +430,9 @@ def request_headers(outcomes: Sequence[HeaderOutcome]) -> dict[str, str]:
     "send it without the headers" path.
     """
     for outcome in outcomes:
+        # A name reserved after the configuration was saved.
+        if is_reserved_name(outcome.name):
+            raise OutboundHeadersBlocked(outcome.name, "reserved_name")
         if outcome.state == "invalid":
             raise OutboundHeadersBlocked(outcome.name, outcome.reason or "invalid")
         if outcome.blocks:

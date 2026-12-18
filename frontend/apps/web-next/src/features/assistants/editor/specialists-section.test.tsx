@@ -15,8 +15,12 @@ vi.mock("@/features/spaces/use-space", () => ({
     space: makeSpace({
       assistants: [
         { id: "parent", name: "Samordnaren" },
-        { id: "legal", name: "Juridik", published: false }
-      ]
+        { id: "legal", name: "Juridik", published: false },
+        { id: "finance", name: "Ekonomi", published: true, completion_model_id: "tools" }
+      ],
+      overrides: {
+        completion_models: [{ id: "tools", can_access: true, supports_tool_calling: true }]
+      }
     })
   })
 }));
@@ -46,12 +50,12 @@ async function choose(name: string) {
 it("warns before adding a draft as the only specialist", async () => {
   renderInApp(
     <SpecialistsSection
-      assistant={{ id: "parent", permissions: ["edit"], specialists: [] }}
+      assistant={{ id: "parent", name: "Samordnaren", permissions: ["edit"], specialists: [] }}
       supportsTools
     />
   );
   expect(screen.queryByText(/Om alla kopplade specialister/)).toBeNull();
-  await choose("Juridik");
+  await choose("Juridik (utkast)");
   expect(screen.getByText(/Om alla kopplade specialister/)).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
 });
@@ -59,12 +63,17 @@ it("warns before adding a draft as the only specialist", async () => {
 it("keeps existing assignments when adding a specialist and editing its routing description", async () => {
   const { container } = renderInApp(
     <SpecialistsSection
-      assistant={{ id: "parent", permissions: ["edit"], specialists: existing }}
+      assistant={{
+        id: "parent",
+        name: "Samordnaren",
+        permissions: ["edit"],
+        specialists: existing
+      }}
       supportsTools
     />
   );
   expect(screen.getByText("Gamla rollen")).toBeTruthy();
-  await choose("Juridik");
+  await choose("Juridik (utkast)");
   fireEvent.click(screen.getByRole("button", { name: "Lägg till specialist" }));
   expect(save).not.toHaveBeenCalled();
   const field = screen.getByRole("textbox", { name: /Vad den ska rådfrågas om/ });
@@ -104,7 +113,12 @@ it.each([
     save.mockReturnValueOnce(request.promise);
     renderInApp(
       <SpecialistsSection
-        assistant={{ id: "parent", permissions: ["edit"], specialists: existing }}
+        assistant={{
+          id: "parent",
+          name: "Samordnaren",
+          permissions: ["edit"],
+          specialists: existing
+        }}
         supportsTools
       />
     );
@@ -132,10 +146,33 @@ it.each([
 it("shows a reader the configured specialists without editing controls", () => {
   renderInApp(
     <SpecialistsSection
-      assistant={{ id: "parent", permissions: ["read"], specialists: existing }}
+      assistant={{
+        id: "parent",
+        name: "Samordnaren",
+        permissions: ["read"],
+        specialists: existing
+      }}
       supportsTools
     />
   );
   expect(screen.getByText("Gamla rollen")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Specialister/ })).toBeNull();
+});
+
+it("marks drafts and distinguishes mixed links from an assistant with no usable specialist", async () => {
+  const lead = { id: "parent", name: "Samordnaren", permissions: ["edit" as const] };
+  const draft = { id: "legal", handle: "Juridik", default_description: "Avtal" };
+  const published = { id: "finance", handle: "Ekonomi", default_description: "Budget" };
+  const { container, rerender } = renderInApp(
+    <SpecialistsSection assistant={{ ...lead, specialists: [draft, published] }} supportsTools />
+  );
+  expect(screen.getByText("Utkast")).toBeTruthy();
+  expect(screen.getByText(/Juridik är utkast och används inte i vanliga chattar/)).toBeTruthy();
+  await expectNoAxeViolations(container);
+  rerender(<SpecialistsSection assistant={{ ...lead, specialists: [draft] }} supportsTools />);
+  expect(screen.getByText(/Samordnaren kan inte svara i vanliga chattar/)).toBeTruthy();
+  rerender(
+    <SpecialistsSection assistant={{ ...lead, specialists: [draft] }} supportsTools={false} />
+  );
+  expect(screen.queryByText(/kan inte svara/)).toBeNull();
 });

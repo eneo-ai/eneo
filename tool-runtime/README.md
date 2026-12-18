@@ -171,11 +171,12 @@ retains and the runtime does not use; nothing here calls `Extract`.
 `tests/resolutions.test.ts` fails once every range in `bun.lock` admits a
 resolution's version; remove the resolution then.
 
-`bun audit` still reports GHSA-vfj7-8cjw-p6xm for `braces` 3.0.3, which has no
-published fixed release. Here it is a development-only dependency of
-`vite-plugin-singlefile` through `micromatch`. Our `build-views.ts` leaves
-`inlinePattern` empty, so the plugin never calls the affected matcher. Reassess
-this boundary before configuring inline patterns; no audit exception is added.
+`braces` 3.0.3 has no release that fixes GHSA-vfj7-8cjw-p6xm, which GitHub has
+withdrawn and `bun audit` no longer reports. Here it is a development-only
+dependency of `vite-plugin-singlefile` through `micromatch`. Our
+`build-views.ts` leaves `inlinePattern` empty, so the plugin never calls the
+affected matcher. Reassess this boundary before configuring inline patterns; no
+audit exception is added.
 
 The runtime reads the built pages when it starts. Eneo stores its own copy of
 each view and replaces it by itself when the runtime's catalog changes; the

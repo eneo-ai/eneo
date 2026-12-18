@@ -3,6 +3,8 @@
 -->
 
 <script lang="ts">
+  import { specialistAvailability } from "@eneo/eneo-js/assistants/specialist-publication";
+  import { availabilityNotice } from "$lib/features/assistants/specialists/specialistNotices";
   import { tick } from "svelte";
   import { IconAssistant } from "@eneo/icons/assistant";
   import { IconTrash } from "@eneo/icons/trash";
@@ -22,6 +24,8 @@
     /** Assistants that can never be specialists here, such as the assistant itself. */
     excludeIds?: string[];
     supportsTools?: boolean;
+    assistantName?: string;
+    preview?: boolean;
     publishing?: PublishableResourceEndpoints;
   };
 
@@ -29,6 +33,8 @@
     specialists = $bindable([]),
     excludeIds = [],
     supportsTools = false,
+    assistantName,
+    preview = false,
     publishing
   }: Props = $props();
 
@@ -37,10 +43,9 @@
   } = getSpacesManager();
 
   const availableSpecialists: Specialist[] = $derived.by(() => {
+    const excluded = new Set([...excludeIds, ...specialists.map(({ id }) => id)]);
     return $currentSpace.applications.assistants
-      .filter(
-        ({ id }) => !excludeIds.includes(id) && !specialists.some(({ id: _id }) => id === _id)
-      )
+      .filter(({ id }) => !excluded.has(id))
       .map(({ name, id, description }) => {
         return {
           id,
@@ -51,14 +56,29 @@
       });
   });
 
-  const draftSpecialists = $derived(
-    $currentSpace.personal
-      ? []
-      : $currentSpace.applications.assistants.filter(
-          (assistant) =>
-            assistant.published === false && specialists.some(({ id }) => id === assistant.id)
-        )
+  const draftsById = $derived(
+    new Map(
+      $currentSpace.applications.assistants
+        .filter((item) => !$currentSpace.personal && item.published === false)
+        .map((item) => [item.id, item])
+    )
   );
+
+  const notice = $derived.by(() => {
+    const ids = specialists.map(({ id }) => id);
+    const count = ids.filter((id) => draftsById.has(id)).length;
+    if (supportsTools && count > 0 && count === ids.length && !preview) {
+      return m.specialists_all_drafts_warning();
+    }
+    if (assistantName && supportsTools) {
+      return availabilityNotice(
+        specialistAvailability(ids, $currentSpace, supportsTools),
+        assistantName,
+        preview
+      );
+    }
+    return count ? m.specialists_drafts_notice({ count, total: ids.length }) : undefined;
+  });
 
   function updateSpecialist(updated: Specialist) {
     specialists = specialists.map((current) => (current.id === updated.id ? updated : current));
@@ -83,19 +103,13 @@
   }
 </script>
 
-{#if draftSpecialists.length}
-  <p role="status" class="text-warning-stronger mb-2 text-sm">
-    {#if supportsTools && draftSpecialists.length === specialists.length}
-      {m.specialists_all_drafts_warning()}
-    {:else}
-      {m.specialists_drafts_notice({ count: draftSpecialists.length, total: specialists.length })}
-    {/if}
-  </p>
+{#if notice}
+  <p role="status" class="text-warning-stronger mb-2 text-sm wrap-anywhere">{notice}</p>
 {/if}
 
 <ul bind:this={list} class="flex flex-col" aria-label={m.specialists()}>
   {#each specialists as specialist, index (specialist.id)}
-    {@const draft = draftSpecialists.find(({ id }) => id === specialist.id)}
+    {@const draft = draftsById.get(specialist.id)}
     <li class="item">
       <IconAssistant></IconAssistant>
       <span class="truncate px-2">
@@ -128,7 +142,8 @@
 
 <div class="h-2"></div>
 
-<SpecialistAddDialog {addSpecialist} {availableSpecialists}></SpecialistAddDialog>
+<SpecialistAddDialog {addSpecialist} {availableSpecialists} isDraft={(id) => draftsById.has(id)}
+></SpecialistAddDialog>
 
 <style lang="postcss">
   @reference "@eneo/ui/styles";
