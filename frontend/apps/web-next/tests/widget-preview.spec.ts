@@ -3,6 +3,32 @@ import { apiPost, uniqueName } from "./helpers";
 import { selectedProbe } from "./selected-probe";
 import { controlName } from "./responsive-measure";
 
+test("widget policy inputs line up across different amounts of help text and stack on phones", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/admin/widgets?tab=policy");
+  const limits = page.getByRole("tabpanel").getByRole("spinbutton");
+  await expect(limits).toHaveCount(3);
+  await page.evaluate(() => document.fonts.ready);
+  const positions = () =>
+    limits.evaluateAll((inputs) =>
+      inputs.map((input) => {
+        const { x, y } = input.getBoundingClientRect();
+        return { x: Math.round(x), y: Math.round(y) };
+      })
+    );
+
+  const desktop = await positions();
+  expect(new Set(desktop.map(({ y }) => y)).size).toBe(1);
+  expect(new Set(desktop.map(({ x }) => x)).size).toBe(3);
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  const phone = await positions();
+  expect(new Set(phone.map(({ x }) => x)).size).toBe(1);
+  expect(new Set(phone.map(({ y }) => y)).size).toBe(3);
+});
+
 test("the widget preview marks its scheme and stays inside narrow editors", async ({ page }) => {
   await page.goto("/spaces/list");
   const space = await apiPost(page, "/spaces/", { name: uniqueName("Widget preview") });

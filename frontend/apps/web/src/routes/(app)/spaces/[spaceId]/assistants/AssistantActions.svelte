@@ -5,6 +5,8 @@
   import { IconEllipsis } from "@eneo/icons/ellipsis";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { specialistNotices } from "$lib/features/assistants/specialists/specialistNotices";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import { getEneo } from "$lib/core/Eneo";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
@@ -30,6 +32,7 @@
   }
 
   let showDeleteDialog = false;
+  $: deleteNotices = showDeleteDialog ? specialistNotices(assistant, "delete", $currentSpace) : [];
   const showPublishDialog = writable(false);
 
   let showActions = (["edit", "publish", "delete"] as const).some((permission) =>
@@ -104,12 +107,20 @@
 <ConfirmDialog
   bind:open={showDeleteDialog}
   title={m.delete_assistant()}
-  description={m.confirm_delete_assistant({ name: assistant.name })}
   confirmLabel={m.delete()}
   pendingLabel={m.deleting()}
   errorContext={m.could_not_delete_assistant()}
   onConfirm={deleteAssistant}
-/>
+>
+  <AlertDialog.Description class="wrap-anywhere">
+    {m.confirm_delete_assistant({ name: assistant.name })}
+    {#each deleteNotices as notice (notice)}
+      <span class="bg-warning-dimmer text-warning-stronger mt-3 block rounded-lg px-3 py-2"
+        >{notice}</span
+      >
+    {/each}
+  </AlertDialog.Description>
+</ConfirmDialog>
 
 <PublishingDialog
   resource={assistant}
