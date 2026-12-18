@@ -63,14 +63,17 @@ function reviewWithServers(...names: string[]) {
   );
 }
 
-function renderList(items: WidgetOverviewItem[], activate = vi.fn(), latest = vi.fn()) {
+function renderList(
+  items: WidgetOverviewItem[],
+  { activate = vi.fn(), latest = vi.fn(), pause = vi.fn() } = {}
+) {
   const overview = {
     totals: { widgets: items.length, active: 0, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 },
     items
   } as unknown as WidgetOverview;
   const screen = render(WidgetOverviewList, {
     overview,
-    eneo: { widgets: { activate, overview: latest, pause: vi.fn() } } as never
+    eneo: { widgets: { activate, overview: latest, pause } } as never
   });
   return (updated: WidgetOverviewItem[]) =>
     screen.rerender({ overview: { ...overview, items: updated } });
@@ -125,7 +128,7 @@ describe("WidgetOverviewList", () => {
       })
     );
     const latest = vi.fn().mockResolvedValue({ items: [item({ id: "unrelated" }), updated] });
-    renderList([paused], activate, latest);
+    renderList([paused], { activate, latest });
     await expect
       .element(page.getByRole("button", { name: "widget_admin_resume" }))
       .toHaveAccessibleDescription("widget_admin_external_tools_note");
@@ -187,6 +190,31 @@ describe("WidgetOverviewList", () => {
       .toHaveFocus();
   });
 
+  test("an admin can lock an editor pause even when activation is blocked", async () => {
+    const paused = item({ status: "paused", activation_blockers: ["target_not_published"] });
+    const activate = vi.fn();
+    const pause = vi.fn();
+    const refresh = renderList([paused], { activate, pause });
+    vi.mocked(invalidateAll).mockImplementationOnce(async () => {
+      await refresh([{ ...paused, status: "paused_by_admin" }]);
+    });
+    const lock = page.getByRole("button", { name: "widget_admin_lock_pause" });
+    await expect.element(page.getByRole("button", { name: "widget_admin_resume" })).toBeDisabled();
+    await userEvent.click(lock);
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog).toHaveTextContent("widget_admin_overview_lock_pause_description");
+    expect(pause).not.toHaveBeenCalled();
+    await userEvent.click(dialog.getByRole("button", { name: "widget_admin_lock_pause" }));
+    await expect.element(lock).not.toBeInTheDocument();
+    expect(pause).toHaveBeenCalledExactlyOnceWith({ id: paused.id });
+    expect(activate).not.toHaveBeenCalled();
+    await expect
+      .element(
+        page.getByRole("heading", { name: /Kontaktchatt.*widget_admin_status_paused_by_admin/ })
+      )
+      .toHaveFocus();
+  });
+
   test("a paused widget leaves focus on the active filter when its card disappears", async () => {
     const refresh = renderList([item({ status: "active" })]);
     vi.mocked(invalidateAll).mockImplementationOnce(async () => {
@@ -208,7 +236,7 @@ describe("WidgetOverviewList", () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => (finish = resolve));
     const activate = vi.fn(() => pending);
-    renderList([item({ status: "paused", revision: 12 })], activate);
+    renderList([item({ status: "paused", revision: 12 })], { activate });
     await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
     expect(activate).not.toHaveBeenCalled();
     const confirm = page.getByRole("button", { name: "widget_admin_review_confirm" });

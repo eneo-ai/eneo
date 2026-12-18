@@ -249,6 +249,36 @@ describe("WidgetsAdminPage", () => {
     expect(queryClient.getQueryState(editorKey)?.isInvalidated).toBe(true);
   });
 
+  it("locks an editor pause without activating the widget, even if resume is blocked", async () => {
+    const paused = overviewItem({
+      status: "paused",
+      activation_blockers: ["target_not_published"]
+    });
+    const locked = { ...paused, status: "paused_by_admin" as const };
+    showPage({ items: [paused] });
+    const lock = await screen.findByRole("button", { name: "Lås pausen" });
+    const resume = screen.getByRole("button", { name: "Återuppta" });
+    expect(resume.getAttribute("aria-disabled") ?? String(resume.hasAttribute("disabled"))).toBe(
+      "true"
+    );
+    lock.focus();
+    fireEvent.click(lock);
+    const dialog = await screen.findByRole("alertdialog", { name: "Lås pausen för Kontaktchatt?" });
+    expect(dialog.textContent).toContain("Bara en administratör kan återuppta den");
+    expect(api.POST).not.toHaveBeenCalled();
+    api.POST.mockImplementation(() => ok(locked));
+    api.GET.mockImplementation(() => ok(overview([locked])));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lås pausen" }));
+    await screen.findByText("Pausad av administratör");
+    expect(api.POST).toHaveBeenCalledExactlyOnceWith("/api/v1/widgets/{id}/pause/", {
+      params: { path: { id: paused.id } }
+    });
+    expect(screen.queryByRole("button", { name: "Lås pausen" })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Kontaktchatt/ }))
+    );
+  });
+
   it("returns focus to the active filter when pausing removes the card", async () => {
     showPage();
     const filter = await screen.findByRole("switch", { name: "Visa bara aktiva" });

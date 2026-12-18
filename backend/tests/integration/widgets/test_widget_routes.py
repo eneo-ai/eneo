@@ -271,21 +271,65 @@ async def test_widget_permissions(
     assert resp.status_code in (403, 404), resp.text
 
 
+async def _add_widget_editor(client, admin_token, widget_editor, active_widget):
+    member = await client.post(
+        f"/api/v1/spaces/{active_widget['space_id']}/members/",
+        json={"id": str(widget_editor.id), "role": "editor"},
+        headers=_auth(admin_token),
+    )
+    assert member.status_code in (200, 201), member.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_admin_can_lock_an_editor_pause_without_republishing(
+    client, admin_token, widget_editor, active_widget
+):
+    await _add_widget_editor(client, admin_token, widget_editor, active_widget)
+    admin = _auth(admin_token)
+    editor = _auth(widget_editor.token)
+    widget_id = active_widget["id"]
+    path = f"/api/v1/widgets/{widget_id}/"
+    paused = (await client.post(path + "pause/", headers=editor)).json()
+    assert paused["status"] == "paused"
+    assert (await client.post(path + "pause/", headers=editor)).status_code == 400
+    review = await _reviewed_activation(client, widget_editor.token, widget_id)
+
+    response = await client.post(path + "pause/", headers=admin)
+    assert response.status_code == 200, response.text
+    locked = response.json()
+    assert locked["status"] == "paused_by_admin"
+    assert locked["paused_at"] == paused["paused_at"]
+    assert locked["token_generation"] == paused["token_generation"]
+    assert locked["revision"] > paused["revision"]
+    assert (await client.post(path + "pause/", headers=editor)).status_code == 400
+    assert (await client.post(path + "pause/", headers=admin)).status_code == 400
+
+    # Even a pending activation cannot override the administrator's decision.
+    assert (
+        await client.post(path + "activate/", headers=editor, json=review)
+    ).status_code == 403
+    assert (
+        await client.post(path + "activate/", headers=admin, json=review)
+    ).status_code == 409
+    current = await _reviewed_activation(client, admin_token, widget_id)
+    assert (
+        await client.post(path + "activate/", headers=editor, json=current)
+    ).status_code == 403
+    resumed = await client.post(path + "activate/", headers=admin, json=current)
+    assert resumed.json()["status"] == "active"
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_only_admins_resume_an_admin_pause_even_after_policy_relaxation(
     client, admin_token, widget_editor, active_widget
 ):
+    await _add_widget_editor(client, admin_token, widget_editor, active_widget)
     admin = _auth(admin_token)
     editor = _auth(widget_editor.token)
     widget_id = active_widget["id"]
     path = f"/api/v1/widgets/{widget_id}/"
-    member = await client.post(
-        f"/api/v1/spaces/{active_widget['space_id']}/members/",
-        json={"id": str(widget_editor.id), "role": "editor"},
-        headers=admin,
-    )
-    assert member.status_code in (200, 201), member.text
 
     async def activate(token):
         return await client.post(

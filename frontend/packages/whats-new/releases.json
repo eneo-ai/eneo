@@ -29,8 +29,8 @@
             "sv": "Publicera en assistent som webbwidget"
           },
           "body": {
-            "en": "With the widgets permission and edit rights in a shared space, you can set up a chat for a published assistant, test it in Eneo and copy the install snippet. By default you can publish it yourself. If an administrator pauses the widget, only an administrator can resume it.",
-            "sv": "Med widgetbehörighet och rätt att redigera i en delad yta kan du skapa en chatt för en publicerad assistent, testa den i Eneo och kopiera installationskoden. Som standard kan du publicera själv. Om en administratör pausar widgeten får bara en administratör återuppta den."
+            "en": "With the widgets permission and edit rights in a shared space, you can set up a chat for a published assistant, test it in Eneo and copy the install snippet. By default you can publish it yourself. If an administrator pauses the widget or locks an existing pause, only an administrator can resume it.",
+            "sv": "Med widgetbehörighet och rätt att redigera i en delad yta kan du skapa en chatt för en publicerad assistent, testa den i Eneo och kopiera installationskoden. Som standard kan du publicera själv. Om en administratör pausar widgeten eller låser en befintlig paus får bara en administratör återuppta den."
           }
         },
         {

@@ -526,6 +526,10 @@ class Widget(BaseModel):
         self.status = WidgetStatus.ACTIVE
 
     def pause(self, *, by_admin: bool, now: Optional[datetime] = None) -> None:
+        if by_admin and self.status == WidgetStatus.PAUSED:
+            # The original pause already revoked visitor tokens. Keep its timestamp.
+            self.status = WidgetStatus.PAUSED_BY_ADMIN
+            return
         if self.status != WidgetStatus.ACTIVE:
             raise BadRequestException(
                 f"Cannot pause a widget in status '{self.status.value}'."

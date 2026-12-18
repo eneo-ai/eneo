@@ -3832,7 +3832,7 @@ export interface paths {
     put?: never;
     /**
      * Pause Widget
-     * @description Pause a widget immediately. Visitors get a paused notice and existing visitor tokens stop validating. Only administrators can resume a widget paused by an administrator.
+     * @description Pause a widget immediately. Visitors get a paused notice and existing visitor tokens stop validating. An administrator can also lock an existing editor pause without reactivating the widget. Only administrators can resume a widget paused or locked by an administrator.
      */
     post: operations["pause_widget_api_v1_widgets__id__pause__post"];
     delete?: never;

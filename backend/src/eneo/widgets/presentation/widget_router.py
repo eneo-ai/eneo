@@ -455,8 +455,9 @@ async def activate_widget(
     response_model=WidgetPublic,
     description=(
         "Pause a widget immediately. Visitors get a paused notice and existing"
-        " visitor tokens stop validating. Only administrators can resume a widget"
-        " paused by an administrator."
+        " visitor tokens stop validating. An administrator can also lock an"
+        " existing editor pause without reactivating the widget. Only administrators"
+        " can resume a widget paused or locked by an administrator."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )

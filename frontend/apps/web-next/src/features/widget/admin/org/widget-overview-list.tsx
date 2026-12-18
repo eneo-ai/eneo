@@ -6,7 +6,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Pause, Play } from "lucide-react";
+import { ArrowRight, LockKeyhole, Pause, Play } from "lucide-react";
 import { externalToolServers } from "@eneo/eneo-js/widgets/access-review";
 import { WidgetAccessReview } from "../widget-access-review";
 import { WidgetActivation } from "../widget-activation";
@@ -47,6 +47,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
   // Keep the reviewed item stable even when the overview refreshes.
   const [review, setReview] = useState<WidgetOverviewItem | null>(null);
   const [toPause, setToPause] = useState<WidgetOverviewItem | null>(null);
+  const lockingPause = toPause?.status === "paused";
   const [busyId, setBusyId] = useState<string | null>(null);
   const [onlyActive, setOnlyActive] = useState(false);
 
@@ -65,7 +66,9 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
       await widgetApi.pause(item.id);
       setToPause(null);
       await refresh(item);
-      if (onlyActive) rescueFocus(activeFilter.current);
+      rescueFocus(() =>
+        onlyActive ? activeFilter.current : document.getElementById(`widget-title-${item.id}`)
+      );
     } catch (error) {
       toastWidgetError(error, t);
     } finally {
@@ -131,7 +134,11 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
               <article className="bg-ax-card border-ax-border flex h-full flex-col gap-4 rounded-xl border p-4">
                 <div className="border-ax-border flex flex-wrap items-start justify-between gap-2 border-b pb-3">
                   <div className="min-w-0">
-                    <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+                    <h2
+                      id={`widget-title-${item.id}`}
+                      tabIndex={-1}
+                      className="flex flex-wrap items-center gap-2 text-base font-semibold"
+                    >
                       {item.status === "archived" ? (
                         item.name
                       ) : (
@@ -283,8 +290,16 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                     <div
                       role="group"
                       aria-label={t("widget_admin_overview_actions", { name: item.name })}
-                      className="flex flex-col items-end gap-1"
+                      className="flex flex-wrap items-center justify-end gap-2"
                     >
+                      {item.status === "paused" && (
+                        <Button
+                          size="sm"
+                          label={t("widget_admin_lock_pause")}
+                          icon={<LockKeyhole aria-hidden="true" className="size-4" />}
+                          onClick={() => setToPause(item)}
+                        />
+                      )}
                       {item.status === "active" ? (
                         <Button
                           size="sm"
@@ -310,7 +325,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                             onClick={() => setReview(item)}
                           />
                           {reason && (
-                            <p className="text-ax-orange text-xs">
+                            <p className="text-ax-orange w-full text-xs">
                               {t("widget_admin_overview_blocked", { reasons: reason })}
                             </p>
                           )}
@@ -350,9 +365,17 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
         onOpenChange={(open) => {
           if (!open && !busyId) setToPause(null);
         }}
-        title={t("widget_admin_overview_pause_title", { name: toPause?.name ?? "" })}
-        description={t("widget_admin_overview_pause_description")}
-        confirmLabel={t("widget_admin_pause")}
+        title={
+          lockingPause
+            ? t("widget_admin_overview_lock_pause_title", { name: toPause.name })
+            : t("widget_admin_overview_pause_title", { name: toPause?.name ?? "" })
+        }
+        description={
+          lockingPause
+            ? t("widget_admin_overview_lock_pause_description")
+            : t("widget_admin_overview_pause_description")
+        }
+        confirmLabel={lockingPause ? t("widget_admin_lock_pause") : t("widget_admin_pause")}
         pending={busyId !== null}
         onConfirm={() => {
           if (toPause) void pause(toPause);

@@ -90,7 +90,8 @@ export function initWidgets(client) {
     },
 
     /**
-     * Pause immediately for every visitor. Only admins can lift an admin pause.
+     * Pause immediately or, as an admin, lock an existing pause.
+     * Only admins can lift an admin pause.
      * @param {{id: string}} widget
      * @returns {Promise<Widget>}
      * @throws {EneoError}

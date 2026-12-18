@@ -12,6 +12,7 @@
   import WidgetActivation from "./WidgetActivation.svelte";
   import { invalidateAll } from "$app/navigation";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
+  import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import WidgetPublicationDialog from "./WidgetPublicationDialog.svelte";
@@ -36,17 +37,18 @@
 
   let review = $state.raw<WidgetOverviewItem | null>(null);
   let toPause = $state<WidgetOverviewItem | null>(null);
+  const lockingPause = $derived(toPause?.status === "paused");
   let busyId = $state<string | null>(null);
 
   let opener: HTMLElement | null = null;
   let actionId: string;
 
-  function openAction(button: HTMLElement, item: WidgetOverviewItem) {
+  function openAction(button: HTMLElement, item: WidgetOverviewItem, action: "pause" | "activate") {
     // Safari can dispatch a click without moving focus to its button.
     opener = button;
     actionId = item.id;
     button.focus({ preventScroll: true });
-    if (item.status === "active") toPause = item;
+    if (action === "pause") toPause = item;
     else review = item;
   }
 
@@ -295,13 +297,25 @@
                   <div
                     role="group"
                     aria-label={m.widget_admin_overview_actions({ name: item.name })}
+                    class="flex flex-wrap items-center gap-2"
                   >
+                    {#if item.status === "paused"}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busyId === item.id}
+                        onclick={(event) => openAction(event.currentTarget, item, "pause")}
+                      >
+                        <LockKeyhole aria-hidden="true" data-icon="inline-start" />
+                        {m.widget_admin_lock_pause()}
+                      </Button>
+                    {/if}
                     {#if item.status === "active"}
                       <Button
                         variant="outline"
                         size="sm"
                         disabled={busyId === item.id}
-                        onclick={(event) => openAction(event.currentTarget, item)}
+                        onclick={(event) => openAction(event.currentTarget, item, "pause")}
                       >
                         <Pause aria-hidden="true" data-icon="inline-start" />
                         {m.widget_admin_pause()}
@@ -315,7 +329,7 @@
                         aria-describedby={reason
                           ? `widget-overview-blocked-${item.id}`
                           : "widget-overview-activation"}
-                        onclick={(event) => openAction(event.currentTarget, item)}
+                        onclick={(event) => openAction(event.currentTarget, item, "activate")}
                       >
                         <Play aria-hidden="true" data-icon="inline-start" />
                         {isWidgetPaused(item.status)
@@ -325,7 +339,7 @@
                       {#if reason}
                         <p
                           id={`widget-overview-blocked-${item.id}`}
-                          class="text-warning-stronger mt-1 text-xs"
+                          class="text-warning-stronger w-full text-xs"
                         >
                           {m.widget_admin_overview_blocked({ reasons: reason })}
                         </p>
@@ -370,9 +384,13 @@
 
 <WidgetPublicationDialog
   open={toPause !== null}
-  title={m.widget_admin_overview_pause_title({ name: toPause?.name ?? "" })}
-  description={m.widget_admin_overview_pause_description()}
-  confirmLabel={m.widget_admin_pause()}
+  title={lockingPause
+    ? m.widget_admin_overview_lock_pause_title({ name: toPause?.name ?? "" })
+    : m.widget_admin_overview_pause_title({ name: toPause?.name ?? "" })}
+  description={lockingPause
+    ? m.widget_admin_overview_lock_pause_description()
+    : m.widget_admin_overview_pause_description()}
+  confirmLabel={lockingPause ? m.widget_admin_lock_pause() : m.widget_admin_pause()}
   loading={busyId !== null}
   focusAfterClose={() => (opener?.isConnected ? opener : updatedItem())}
   close={() => (toPause = null)}
