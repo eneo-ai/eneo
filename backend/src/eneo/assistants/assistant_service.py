@@ -42,8 +42,14 @@ from eneo.assistants.reference_tags import (
     INLINE_REFERENCE_PATTERN,
     InlineReferenceScanner,
 )
+from eneo.authentication.api_key_resolver import api_key_still_admits
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
-from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
+from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
+from eneo.authentication.auth_models import (
+    ApiKeyScopeType,
+    ApiKeyStateReasonCode,
+    is_service_api_key,
+)
 from eneo.authentication.auth_service import AuthService
 from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.execution_budget import (
@@ -4344,6 +4350,14 @@ class AssistantService:
         )
 
     async def _authorize_delegation_principal(self, assistant_id: UUID) -> None:
+        """What let the caller start the turn must still hold before each
+        handoff: a widget's policy, a person's account, and for an API key the
+        key itself.
+
+        A service key has no account. It is the key and its service principal
+        that are asked again, so a key revoked or a principal disabled in the
+        middle of a turn ends the turn there.
+        """
         if self.user.active_widget is not None:
             if self.widget_authentication is None:
                 raise UnauthorizedException("Widget authentication is unavailable.")
@@ -4363,6 +4377,15 @@ class AssistantService:
                 or visitor.tenant.security_enabled != self.user.tenant.security_enabled
             ):
                 raise UnauthorizedException("The widget policy has changed.")
+            return
+        key = self.user.active_api_key
+        if key is not None and not await api_key_still_admits(
+            ApiKeysV2Repository(self.repo.session),
+            key,
+            security_enabled=self.user.tenant.security_enabled,
+        ):
+            raise UnauthorizedException("The API key is no longer eligible.")
+        if is_service_api_key(self.user):
             return
         current_user = await UsersRepository(
             self.repo.session
@@ -4631,6 +4654,12 @@ class AssistantService:
                     code="draft_test_requires_orchestration",
                 )
 
+        # An assistant with specialists orchestrates its own answer when its
+        # effective model can call tools; a mention (tool_assistant_id) asks
+        # one assistant directly, as before. That holds for a person and for
+        # an API key alike: a key asks the assistant as it is set up, its
+        # specialists included, and each consultation is authorized against
+        # the key.
         if (
             delegation_plan is None
             and group_chat_id is None
@@ -4649,11 +4678,6 @@ class AssistantService:
                     )
                     for specialist in assistant_to_ask.specialists
                 ),
-            )
-        if delegation_plan is not None and self.user.active_api_key is not None:
-            raise BadRequestException(
-                "Consulting specialists currently requires an interactive user session.",
-                code="orchestration_requires_session",
             )
 
         # Resolve the specialists before any conversation row exists, so an
