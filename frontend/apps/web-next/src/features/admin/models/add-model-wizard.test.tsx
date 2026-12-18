@@ -43,6 +43,11 @@ const capabilities = {
   default_fields: [{ name: "api_key", required: true, secret: true, in: "credentials" }]
 };
 
+const embeddingOnly = {
+  ...capabilities,
+  providers: { openai: { ...capabilities.providers.openai, modes: ["embedding", "rerank"] } }
+};
+
 const existing: ModelProvider = {
   id: "p-vllm",
   tenant_id: "t",
@@ -623,6 +628,62 @@ describe("the add-model wizard's catalog", () => {
     expect(screen.queryByRole("option", { name: "Endast chatt" })).toBeNull();
   });
 
+  it("waits for the existing provider's model types before accepting an ID", async () => {
+    const { dialog, queryClient } = renderWizard({ capsLoaded: false });
+    const ui = within(dialog);
+    fireEvent.click(await ui.findByRole("button", { name: "Välj en befintlig leverantör" }));
+    fireEvent.click(ui.getByRole("button", { name: "Nästa" }));
+    expect(ui.queryByRole("textbox", { name: /Saknas modellen/ })).toBeNull();
+    expect(api.GET.mock.calls.some(([path]) => path.endsWith("/models/"))).toBe(false);
+
+    await act(async () => queryClient.setQueryData(CAPABILITIES_KEY, embeddingOnly));
+    expect(await ui.findByRole("checkbox", { name: /multilingual-e5-large/ })).toBeTruthy();
+    expect(ui.getByRole("textbox", { name: /Saknas modellen/ })).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(ui.getByRole("combobox", { name: /^Modelltyp/ }))
+    );
+    expect(
+      api.GET.mock.calls
+        .filter(([path]) => path.endsWith("/models/"))
+        .map(([, options]) => options.params.query.mode)
+    ).toEqual(["embedding"]);
+  });
+
+  it.each([true, false])(
+    "ignores an obsolete validation when capabilities change (success %s)",
+    async (success) => {
+      const { dialog, queryClient, onOpenChange } = await toModels();
+      const ui = within(dialog);
+      let resolve!: () => void;
+      const pending = new Promise<void>((done) => {
+        resolve = done;
+      });
+      api.POST.mockImplementationOnce(async () => {
+        await pending;
+        return ok({ success, error: "obsolete validation" });
+      });
+      fireEvent.click(ui.getByRole("checkbox", { name: /gpt-5/ }));
+      fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+      await waitFor(() => expect(api.POST).toHaveBeenCalledOnce());
+      await act(async () => queryClient.setQueryData(CAPABILITIES_KEY, embeddingOnly));
+      const pick = await ui.findByRole("checkbox", { name: /multilingual-e5-large/ });
+      await act(async () => {
+        resolve();
+        await pending;
+      });
+      expect(ui.queryByText("obsolete validation")).toBeNull();
+      expect(api.POST).toHaveBeenCalledOnce();
+      expect(onOpenChange).not.toHaveBeenCalled();
+      fireEvent.click(pick);
+      fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(api.POST.mock.calls.slice(1).map(([path]) => path)).toEqual([
+        "/api/v1/admin/model-providers/{provider_id}/validate-model/",
+        "/api/v1/admin/tenant-models/embedding/"
+      ]);
+    }
+  );
+
   it("waits for capabilities without starting a completion catalog in an image flow", async () => {
     const { dialog, queryClient } = renderWizard({
       initialProviderId: "p-vllm",
@@ -1060,6 +1121,7 @@ describe("the add-model wizard's catalog", () => {
       "/api/v1/admin/model-providers/{provider_id}/validate-model/",
       {
         params: { path: { provider_id: "p-vllm" } },
+        signal: expect.any(AbortSignal),
         body: { model_name: "gpt-image-1", model_type: "image" }
       }
     );
@@ -1131,6 +1193,7 @@ describe("the add-model wizard's catalog", () => {
       "/api/v1/admin/model-providers/{provider_id}/validate-model/",
       {
         params: { path: { provider_id: "p-vllm" } },
+        signal: expect.any(AbortSignal),
         body: { model_name: "Qwen/Qwen3-Reranker-4B", model_type: "rerank" }
       }
     );

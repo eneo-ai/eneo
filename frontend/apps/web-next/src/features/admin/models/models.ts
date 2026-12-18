@@ -397,10 +397,12 @@ export function modelAdminError(error: unknown, t: Translate, savedKind?: ModelK
 export function validateProviderModel(
   api: EneoClient,
   providerId: string,
-  body: { model_name: string; model_type: ModelKind }
+  body: { model_name: string; model_type: ModelKind },
+  signal: AbortSignal
 ) {
   return unwrap(
     api.POST("/api/v1/admin/model-providers/{provider_id}/validate-model/", {
+      signal,
       params: { path: { provider_id: providerId } },
       body
     })

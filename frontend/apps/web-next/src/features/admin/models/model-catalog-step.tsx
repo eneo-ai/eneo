@@ -216,7 +216,8 @@ export function ModelCatalogStep({
   const [hosting, setHosting] = useState(() => defaultModelHosting(providerType));
   const [embeddingFamily, setEmbeddingFamily] = useState<EmbeddingFamily>("openai");
   const [classificationId, setClassificationId] = useState(NO_CLASSIFICATION);
-  const [validating, setValidating] = useState(false);
+  const [validation, setValidation] = useState<AbortController | null>(null);
+  useLayoutEffect(() => () => validation?.abort(), [validation]);
   const [createAnyway, setCreateAnyway] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
@@ -258,6 +259,7 @@ export function ModelCatalogStep({
   const [selectionKind, setSelectionKind] = useState(mode);
   if (selectionKind !== mode) {
     setSelectionKind(mode);
+    setValidation(null);
     setLookup(null);
     setSelected(new Map());
     setOwnLevels(new Map());
@@ -368,14 +370,19 @@ export function ModelCatalogStep({
   const ownDetailModels = selectedModels.filter(
     (model) => lackedLimits(model) || (mode === "completion" && model.supports_reasoning)
   );
-  async function validateBatch(batch: CatalogBatch): Promise<ProbeFailure[]> {
+  async function validateBatch(batch: CatalogBatch, signal: AbortSignal): Promise<ProbeFailure[]> {
     const results = await Promise.all(
       batch.models.map(async (model) => {
         try {
-          const result = await validateProviderModel(browserApi, batch.providerId, {
-            model_name: model.name,
-            model_type: batch.mode
-          });
+          const result = await validateProviderModel(
+            browserApi,
+            batch.providerId,
+            {
+              model_name: model.name,
+              model_type: batch.mode
+            },
+            signal
+          );
           if (result.success) return null;
           if (result.code === "unsupported_bedrock_region") {
             return { model: model.name, message: modelRegionAdvice(t), blocked: true };
@@ -410,7 +417,7 @@ export function ModelCatalogStep({
     onError: (error) => toastApiError(error, t, { message: modelAdminError(error, t) })
   });
 
-  const busy = create.isPending || validating;
+  const busy = create.isPending || validation !== null;
   // Closing during validation can still lead to a write; release the parent's
   // close guard when this step leaves, including after a failed operation.
   useLayoutEffect(() => {
@@ -465,17 +472,21 @@ export function ModelCatalogStep({
         classificationId === NO_CLASSIFICATION ? null : { id: classificationId }
     };
     resetOutcome();
-    setValidating(true);
-    const failures = await validateBatch(batch);
+    const request = new AbortController();
+    setValidation(request);
+    const failures = await validateBatch(batch, request.signal);
+    // A provider or type change invalidates both warnings and successful probes,
+    // even if the transport delivered the response after cancellation.
+    if (request.signal.aborted) return;
     if (failures.length > 0) {
       flushSync(() => {
         setReview({ batch, failures });
-        setValidating(false);
+        setValidation(null);
       });
       (acknowledgeRef.current ?? blockedRef.current)?.focus();
       return;
     }
-    setValidating(false);
+    setValidation(null);
     create.mutate(batch);
   }
 
