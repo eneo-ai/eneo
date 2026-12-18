@@ -18,7 +18,7 @@ from eneo.assistants.assistant_update import AssistantUpdate
 from eneo.assistants.delegation import current_assistant_delegation
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
-from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.database.tables.spaces_table import SpacesCompletionModels, SpacesUsers
 
 
 async def _links(session, assistant_id):
@@ -83,6 +83,70 @@ async def test_specialists_are_stored_replaced_and_loaded_with_the_space(
         )
     async with db_container() as container:
         assert await _links(container.session(), lead_id) == {}
+
+
+async def test_space_applications_hide_configured_drafts_after_editor_becomes_viewer(
+    db_container, admin_user, space_factory, assistant_factory, completion_model_factory
+):
+    async with db_container() as container:
+        session = container.session()
+        model = await completion_model_factory(session, "gpt-4")
+        space = await space_factory(session, "Source", [model.id])
+        session.add(
+            SpacesUsers(space_id=space.id, user_id=admin_user.id, role="editor")
+        )
+        lead = await assistant_factory(
+            session, "Lead", model.id, space_id=space.id, published=True
+        )
+        hr = await assistant_factory(
+            session, "HR", model.id, space_id=space.id, published=True
+        )
+        draft = await assistant_factory(session, "Draft", model.id, space_id=space.id)
+        space_id, lead_id, hr_id, draft_id = space.id, lead.id, hr.id, draft.id
+        await container.assistant_repo().apply_update(
+            lead_id,
+            space_id,
+            AssistantUpdate(specialists={hr_id: None, draft_id: None}),
+        )
+
+    async with db_container() as container:
+        service = container.space_service()
+        assembler = container.space_assembler()
+        projection = await service.get_applications_projection(space_id)
+        applications = assembler.from_applications_projection(projection)
+        lead = next(
+            item for item in applications.assistants.items if item.id == lead_id
+        )
+        assert lead.specialist_ids == [hr_id]
+        assert set(lead.configured_specialist_ids) == {hr_id, draft_id}
+
+        # Published-only listings never expose the editor configuration.
+        sparse = assembler.from_space_to_sparse_model(
+            await service.get_space(space_id), include_applications=True
+        )
+        assert all(
+            item.configured_specialist_ids is None
+            for item in sparse.applications.assistants.items
+        )
+        await container.session().execute(
+            sa.update(SpacesUsers)
+            .where(
+                SpacesUsers.space_id == space_id, SpacesUsers.user_id == admin_user.id
+            )
+            .values(role="viewer")
+        )
+
+    async with db_container() as container:
+        projection = await container.space_service().get_applications_projection(
+            space_id
+        )
+        applications = container.space_assembler().from_applications_projection(
+            projection
+        )
+        by_id = {item.id: item for item in applications.assistants.items}
+        assert set(by_id) == {lead_id, hr_id}
+        assert by_id[lead_id].specialist_ids == [hr_id]
+        assert all(item.configured_specialist_ids is None for item in by_id.values())
 
 
 async def test_self_reference_is_rejected_by_the_database(

@@ -470,6 +470,14 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
             "Consulting needs a model that supports tool calling."
         ),
     )
+    configured_specialist_ids: list[UUID] | None = Field(
+        default=None,
+        description=(
+            "Saved links, including readable drafts, for interactive editors in "
+            "the space applications list. Null when configuration is not exposed. "
+            "Use specialist_ids for ordinary chat."
+        ),
+    )
 
 
 class AssistantWidgetStatus(WidgetExposureStatus):

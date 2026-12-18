@@ -9,6 +9,7 @@ import { isHttpUrl } from "../urls";
 import { SuggestedQuestionsEditor } from "./suggested-questions-editor";
 import type { LockedTextField } from "@eneo/eneo-js/widgets/template-locks";
 import { DraftWrapper, useTextDraft } from "./use-text-draft";
+import { WidgetFieldGrid } from "./widget-field-grid";
 
 type WidgetTexts = Schema<"WidgetTexts">;
 
@@ -348,7 +349,7 @@ export function WidgetTextsFields({
         error={errors.footer_text}
         onTyped={typed("footer_text")}
       />
-      <div className="grid gap-6 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <WidgetFieldGrid layout="footerLink">
         <LinkField
           value={texts.footer_link_url ?? ""}
           label={t("widget_admin_text_footer_link_url")}
@@ -370,7 +371,7 @@ export function WidgetTextsFields({
           error={errors.footer_link_label}
           onTyped={typed("footer_link_label")}
         />
-      </div>
+      </WidgetFieldGrid>
     </div>
   );
 }

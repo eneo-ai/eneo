@@ -114,6 +114,13 @@ Space, saving only draft specialists on an assistant that supports tools
 therefore stops ordinary chats. Publish at least one available specialist
 or remove all specialist links to let the assistant answer on its own.
 
+In either editor, the specialist picker marks drafts. When you change the
+list in the Svelte editor, the warning describes what will happen after you
+save. Before publishing, check which specialists ordinary chats will skip.
+Unpublishing or deleting a specialist lists the affected assistants and warns
+when a published assistant would be unable to answer. Unpublishing keeps the
+link. Deleting the last link lets the assistant answer on its own.
+
 One question shares a bounded execution budget across the orchestrating
 assistant and its specialists. The limits cover work Eneo dispatches, including
 the loopback request; they do not separately count provider work inside MCP

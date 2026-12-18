@@ -9,6 +9,8 @@ vi.mock("$lib/features/spaces/SpacesManager", () => ({
     refreshCurrentSpace: vi.fn(),
     state: {
       currentSpace: readable({
+        personal: false,
+        completion_models: [{ id: "tools", can_access: true, supports_tool_calling: true }],
         applications: {
           assistants: [
             {
@@ -18,7 +20,13 @@ vi.mock("$lib/features/spaces/SpacesManager", () => ({
               published: false,
               permissions: ["publish"]
             },
-            { id: "gardener", name: "Gardener", description: null, published: true },
+            {
+              id: "gardener",
+              name: "Gardener",
+              description: null,
+              published: true,
+              completion_model_id: "tools"
+            },
             { id: "cook", name: "Cook", description: "Weeknight dinners" }
           ]
         }
@@ -55,6 +63,31 @@ const removeButton = (name: string) =>
   page.getByRole("button", { name: `${m.remove_specialist()} ${name}` });
 
 describe("SpecialistList", () => {
+  it("previews the effect on ordinary chats before saving", async () => {
+    render(SpecialistList, {
+      specialists: specialists(),
+      assistantName: "Lead",
+      preview: true,
+      supportsTools: true
+    });
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_drafts_after_save({ names: "Barista" }));
+    await removeButton("Gardener").click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(m.specialists_none_available_after_save({ name: "Lead" }));
+  });
+
+  it("labels a draft before it is added", async () => {
+    render(SpecialistList, { specialists: [], supportsTools: true });
+    await page.getByRole("button", { name: m.add_specialist() }).click();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByRole("option", { name: m.specialist_option_draft({ name: "Barista" }) }))
+      .toBeVisible();
+  });
+
   it("warns before saving only drafts with a tool model", async () => {
     render(SpecialistList, { specialists: specialists(), supportsTools: true });
     await removeButton("Gardener").click();
