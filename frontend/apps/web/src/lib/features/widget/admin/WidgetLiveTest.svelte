@@ -4,6 +4,7 @@
   be tried exactly as on a host site before the snippet goes anywhere.
 -->
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import type { Eneo, Widget } from "@eneo/eneo-js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { onDestroy, untrack } from "svelte";
@@ -32,7 +33,7 @@
 
   const active = $derived(element !== null);
   // No preview token is minted for a paused widget (the pause is the kill switch).
-  const paused = $derived(widget.status === "paused");
+  const paused = $derived(isWidgetPaused(widget.status));
   // The loader build the widget page loaded; null when this installation has none.
   const release = $derived((page.data?.release ?? null) as LoaderRelease | null);
 
@@ -108,7 +109,10 @@
   class="border-default bg-primary flex flex-col gap-3 rounded-xl border p-4"
 >
   <h2 id="widget-live-test-title" class="text-base font-semibold">{m.widget_admin_live_test()}</h2>
-  <p class="text-secondary text-sm">{m.widget_admin_live_test_description()}</p>
+  <p class="text-secondary text-sm">
+    {m.widget_admin_live_test_description()}
+    {m.widget_admin_preview_cost()}
+  </p>
   {#if !release}
     <p class="bg-warning-dimmer text-warning-stronger rounded-lg px-3 py-2 text-sm">
       {m.widget_admin_snippet_not_built()}

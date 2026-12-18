@@ -220,7 +220,7 @@ def test_tool_event_keeps_the_call_and_the_argument_the_widget_shows():
             "server_name": "casefiles",
             "tool_name": "search_casefiles",
             "title": "Search case files",
-            "arguments": {"query": "bibliotek"},
+            "arguments": {},
             "tool_call_id": "call_1",
             "approved": None,
             "result_status": "success",
@@ -293,24 +293,21 @@ def test_tool_argument_deltas_never_reach_visitor_sse(
     assert payloads[-1]["answer"] == "Hej"
     if show_tool_activity:
         assert payloads[0]["tools"][0]["result_status"] == "pending"
-        assert payloads[1]["tools"][0]["arguments"] == {"query": "bibliotek"}
+        assert payloads[1]["tools"][0]["arguments"] == {}
 
 
 @pytest.mark.parametrize(
     ("arguments", "shown"),
     [
-        ({"q": "öppettider", "id": "7"}, {"q": "öppettider"}),
-        (
-            {"query": " ", "timezone": "Europe/Stockholm"},
-            {"timezone": "Europe/Stockholm"},
-        ),
-        ({"limit": 5, "filter": "open"}, {"filter": "open"}),
-        ({"limit": 5}, {}),
+        ({"note": "private" * 30}, {}),
+        ({"q": "secret"}, {}),
+        ({"query": "subject"}, {}),
+        ({"timezone": "UTC"}, {}),
         ({}, {}),
         (None, None),
     ],
 )
-def test_only_one_argument_leaves_the_server(arguments, shown):
+def test_general_tools_never_share_arguments(arguments, shown):
     call = replace(_tool_call(), arguments=arguments)
     chunk = Completion(
         text="", response_type=ResponseType.TOOL_CALL, tool_calls_metadata=[call]
@@ -570,7 +567,7 @@ def test_restored_session_with_everything_shown():
     assert ref["meta"] == {"title": "Ärende 2026-123"}
     assert ref["tool_call_id"] == "call_1"
     [call] = message["tool_calls"]
-    assert call["arguments"] == {"query": "bibliotek"}
+    assert call["arguments"] == {}
     assert call["result"] is None and call["meta"] is None
     assert call["app_view"] is None
     assert call["generated_file_ids"] is None
@@ -655,14 +652,14 @@ def _knowledge_call(**overrides) -> ToolCallMetadata:
             ),
             {},
         ),
-        # A row stored before the flag existed counts as Eneo's own.
-        (_knowledge_call(is_internal=None), {"query": "bygglov"}),
+        # Without evidence of the tool type, show its name only.
+        (_knowledge_call(is_internal=None), {}),
         # An external server may be named "knowledge" too.
         (
             _knowledge_call(
                 is_internal=False, arguments={"document_id": "Offentlig sida"}
             ),
-            {"document_id": "Offentlig sida"},
+            {},
         ),
     ],
 )
@@ -687,7 +684,18 @@ def test_hidden_sources_show_a_knowledge_call_only_its_search_terms(call, shown)
     assert message["tool_calls"][0]["arguments"] == shown
 
 
-def test_shown_sources_keep_the_argument_a_knowledge_call_displays():
+def test_web_search_only_shares_a_bounded_query():
+    call = replace(
+        _tool_call(),
+        purpose="web_search",
+        arguments={"q": "x" * 150, "note": SECRET_CONTENT},
+    )
+    chunk = replace(_tool_chunk(), tool_calls_metadata=[call])
+    [visible] = VisitorView(_widget()).events(chunk)
+    assert _sse(visible)["tools"][0]["arguments"] == {"q": "x" * 47 + "…"}
+
+
+def test_shown_sources_do_not_publish_internal_document_ids():
     call = _knowledge_call(
         tool_name="read_source", arguments={"document_id": "Rutin", "offset": 0}
     )
@@ -695,7 +703,7 @@ def test_shown_sources_keep_the_argument_a_knowledge_call_displays():
 
     [visible] = VisitorView(_widget()).events(chunk)
 
-    assert _sse(visible)["tools"][0]["arguments"] == {"document_id": "Rutin"}
+    assert _sse(visible)["tools"][0]["arguments"] == {}
 
 
 CITED_ANSWER = (

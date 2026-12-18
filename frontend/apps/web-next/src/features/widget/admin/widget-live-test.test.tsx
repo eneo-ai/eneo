@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { reviewedWidget } from "./org/fixtures";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
@@ -11,13 +12,7 @@ import { WidgetLiveTest } from "./widget-live-test";
 
 const PAUSED = "Testa i Eneo är inte tillgängligt medan widgeten är pausad.";
 
-const widget = {
-  id: "w1",
-  public_id: "wgt_aaaaaaaaaaaaaaaaaaaaaa",
-  status: "paused",
-  language: "sv",
-  theme: { position: "bottom-right", radius: 12, color_scheme: "auto" }
-} as unknown as Widget;
+const widget = reviewedWidget({ status: "paused", language: "sv" });
 
 /** The text of the elements an element's aria-describedby points at. */
 function descriptionOf(element: Element) {
@@ -59,7 +54,7 @@ describe("WidgetLiveTest of a live widget", () => {
       response: new Response(null, { status: 200 })
     });
     const release = { version: "1.0.11", channel: "v1", integrity: "sha384-x" };
-    const live = { ...widget, status: "active" } as Widget;
+    const live: Widget = { ...widget, status: "active" };
     const { rerender } = renderInApp(<WidgetLiveTest widget={live} release={release} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Visa widgeten på den här sidan" }));
@@ -67,7 +62,7 @@ describe("WidgetLiveTest of a live widget", () => {
     expect(document.querySelectorAll("eneo-widget")).toHaveLength(1);
 
     // The pause invalidated the token the mounted widget was given.
-    rerender(<WidgetLiveTest widget={{ ...live, status: "paused" } as Widget} release={release} />);
+    rerender(<WidgetLiveTest widget={{ ...live, status: "paused" }} release={release} />);
 
     await waitFor(() => expect(document.querySelectorAll("eneo-widget")).toHaveLength(0));
     const start = screen.getByRole("button", { name: "Visa widgeten på den här sidan" });

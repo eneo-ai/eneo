@@ -559,7 +559,7 @@ class WidgetAskService:
         assert widget.id is not None
         try:
             reservation = await self.budget.reserve(
-                widget, self.settings.widget_budget_reservation_tokens
+                widget, preview=principal.claims.preview
             )
         except WidgetBudgetExhaustedError:
             await self._record_blocked(widget, blocked_budget=1)

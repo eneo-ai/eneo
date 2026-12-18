@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { browserApi, type EneoClient } from "@/lib/api/browser";
-import { unwrap } from "@/lib/api/errors";
+import { EneoApiError, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 
 export type Widget = Schema<"WidgetPublic">;
@@ -11,13 +11,32 @@ export type WidgetUsage = Schema<"WidgetUsagePublic">;
 export type WidgetPreviewToken = Schema<"WidgetPreviewToken">;
 
 /** The widgets configured in a space (the widgets permission). */
-export function spaceWidgetsQueryOptions(api: EneoClient, spaceId: string) {
+export function spaceWidgetsQueryOptions(
+  api: EneoClient,
+  spaceId: string,
+  selected: string | null = null
+) {
   return queryOptions({
-    queryKey: ["spaces", spaceId, "widgets"],
-    queryFn: (): Promise<Widget[]> =>
-      unwrap(
-        api.GET("/api/v1/spaces/{space_id}/widgets/", { params: { path: { space_id: spaceId } } })
-      ).then((page) => page.items)
+    queryKey:
+      selected === null ? ["spaces", spaceId, "widgets"] : ["spaces", spaceId, "widgets", selected],
+    queryFn: async (): Promise<Widget[]> => {
+      if (selected === null) {
+        const page = await unwrap(
+          api.GET("/api/v1/spaces/{space_id}/widgets/", { params: { path: { space_id: spaceId } } })
+        );
+        return page.items;
+      }
+      if (!/^[a-z0-9-]+$/i.test(selected)) return [];
+      try {
+        return [
+          await unwrap(api.GET("/api/v1/widgets/{id}/", { params: { path: { id: selected } } }))
+        ];
+      } catch (error) {
+        if (error instanceof EneoApiError && (error.status === 404 || error.status === 422))
+          return [];
+        throw error;
+      }
+    }
   });
 }
 
@@ -84,8 +103,13 @@ export const widgetApi = {
   /** Partial update; visitor-facing changes bump the token generation. */
   update: (id: string, body: WidgetUpdate): Promise<Widget> =>
     unwrap(browserApi.PATCH("/api/v1/widgets/{id}/", { params: { path: { id } }, body })),
-  activate: (id: string): Promise<Widget> =>
-    unwrap(browserApi.POST("/api/v1/widgets/{id}/activate/", { params: { path: { id } } })),
+  activate: (id: string, revision: number, access_fingerprint: string): Promise<Widget> =>
+    unwrap(
+      browserApi.POST("/api/v1/widgets/{id}/activate/", {
+        params: { path: { id } },
+        body: { revision, access_fingerprint }
+      })
+    ),
   /** The kill switch: takes effect immediately for every visitor. */
   pause: (id: string): Promise<Widget> =>
     unwrap(browserApi.POST("/api/v1/widgets/{id}/pause/", { params: { path: { id } } })),

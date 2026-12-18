@@ -173,7 +173,9 @@ def _mover(widgets: list) -> tuple[ResourceMoverService, MagicMock, MagicMock]:
     return service, target_space, assistant
 
 
-@pytest.mark.parametrize("status", [WidgetStatus.ACTIVE, WidgetStatus.PAUSED])
+@pytest.mark.parametrize(
+    "status", [WidgetStatus.ACTIVE, WidgetStatus.PAUSED, WidgetStatus.PAUSED_BY_ADMIN]
+)
 async def test_assistant_with_a_live_widget_cannot_move_between_spaces(
     status, monkeypatch
 ) -> None:

@@ -180,7 +180,11 @@ def _service(*, ask_result=None, session_questions=0, tokens=(120, 80)):
     budget = MagicMock()
     budget.reserve = AsyncMock(
         return_value=BudgetReservation(
-            id=uuid4(), widget_id=uuid4(), day=date.today(), reserved_tokens=8_000
+            id=uuid4(),
+            widget_id=uuid4(),
+            day=date.today(),
+            reserved_tokens=8_000,
+            preview=False,
         )
     )
     budget.settle = AsyncMock()
@@ -303,7 +307,7 @@ async def test_ask_streams_then_settles_budget_and_records_usage():
     }
     assert response.completion_model is None
 
-    deps.budget.reserve.assert_awaited_once_with(widget, 8_000)
+    deps.budget.reserve.assert_awaited_once_with(widget, preview=False)
     deps.budget.settle.assert_awaited_once()
     assert deps.budget.settle.await_args.args[1:] == (120, 80)
     # Read through the request session to see the uncommitted answer tokens;

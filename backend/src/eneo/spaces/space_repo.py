@@ -875,7 +875,6 @@ class SpaceRepository:
         space_ids: Sequence[UUID],
         *,
         widget_targets: Collection[UUID] | None = None,
-        include_specialists: bool = False,
     ) -> Sequence[Assistants]:
         """The assistants of the spaces, oldest first. Assistants created at the
         same instant come in no defined order, as when one space is read."""
@@ -898,13 +897,12 @@ class SpaceRepository:
             .order_by(Assistants.created_at)
         )
         if widget_targets is not None:
-            candidates = Assistants.id.in_(widget_targets)
-            if include_specialists:
-                linked = sa.select(AssistantSpecialists.specialist_id).where(
-                    AssistantSpecialists.assistant_id.in_(widget_targets)
-                )
-                candidates = sa.or_(candidates, Assistants.id.in_(linked))
-            stmt = stmt.where(candidates)
+            linked = sa.select(AssistantSpecialists.specialist_id).where(
+                AssistantSpecialists.assistant_id.in_(widget_targets)
+            )
+            stmt = stmt.where(
+                sa.or_(Assistants.id.in_(widget_targets), Assistants.id.in_(linked))
+            )
         assistant_records = await self.session.execute(stmt)
         assistants = assistant_records.scalars().all()
         if not assistants:
@@ -1215,7 +1213,6 @@ class SpaceRepository:
         with_document_counts: bool = False,
         content_owners: Collection[tuple[str, UUID]] = (),
         widget_targets: Collection[UUID] | None = None,
-        include_specialists: bool = False,
     ) -> Space | None:
         entry_in_db = await self._get_record_with_options(query)
         if not entry_in_db:
@@ -1303,7 +1300,6 @@ class SpaceRepository:
         assistants = await self._get_assistants(
             [entry_in_db.id],
             widget_targets=widget_targets,
-            include_specialists=include_specialists,
         )
         apps: Sequence[Apps] = (
             await self._get_apps([entry_in_db.id]) if widget_targets is None else []
@@ -1484,8 +1480,6 @@ class SpaceRepository:
         self,
         space_id: UUID,
         target_id: UUID | Collection[UUID],
-        *,
-        include_specialists: bool,
     ) -> Space:
         """Read the widget's root and linked assistants in their space.
 
@@ -1496,7 +1490,6 @@ class SpaceRepository:
         space = await self._get_from_query(
             query,
             widget_targets=(target_id,) if isinstance(target_id, UUID) else target_id,
-            include_specialists=include_specialists,
         )
         if space is None:
             raise NotFoundException()
