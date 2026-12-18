@@ -230,7 +230,12 @@ async def shared_package(client, db_container, admin_token, active_widget):
     )
     assert configured.status_code == 200, configured.text
     activated = await client.post(
-        f"/api/v1/widgets/{second['id']}/activate/", headers=headers
+        f"/api/v1/widgets/{second['id']}/activate/",
+        headers=headers,
+        json={
+            "revision": configured.json()["revision"],
+            "access_fingerprint": configured.json()["access_review"]["fingerprint"],
+        },
     )
     assert activated.status_code == 200, activated.text
 

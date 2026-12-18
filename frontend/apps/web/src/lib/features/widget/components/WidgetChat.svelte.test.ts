@@ -228,8 +228,10 @@ function config(overrides: Partial<WidgetPublicConfig> = {}): WidgetPublicConfig
     bot_protection: "none",
     max_question_chars: 2000,
     token_generation: 0,
+    token_grace_seconds: 900,
     show_sources: true,
     show_tool_activity: true,
+    show_specialist_answers: false,
     collects_feedback_text: true,
     single_turn: false,
     frame_ancestors: [],
@@ -288,15 +290,15 @@ function widgetError(status: number, code: string, headers?: Record<string, stri
   );
 }
 
-/** A visitor who was here before, with a live token and a remembered conversation. */
-function rememberVisitor() {
+/** A returning visitor with a remembered conversation. */
+function rememberVisitor(expiresAt = Date.now() + 600_000) {
   localStorage.setItem(
     "eneo-widget:wgt_test",
     JSON.stringify({
       visitor_id: "11111111-1111-4111-8111-111111111111",
       visitor_key: "key",
       token: "visitor-token",
-      expires_at: Date.now() + 600_000,
+      expires_at: expiresAt,
       session_id: "session-9"
     })
   );
@@ -799,6 +801,32 @@ describe("WidgetChat", () => {
     // The turn exists on the server: it is remembered and can be rated.
     expect(JSON.parse(localStorage.getItem("eneo-widget:wgt_test")!).session_id).toBe("session-1");
     await expect.element(page.getByText("widget_feedback_prompt")).toBeVisible();
+  });
+
+  test("forgets the old chat immediately after the configured renewal window", async () => {
+    rememberVisitor(Date.now() - 120_000);
+    renderApp({ token_grace_seconds: 60 });
+    await vi.waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("eneo-widget:wgt_test")!).session_id).toBeNull()
+    );
+    expect(fake.mints).toBe(0);
+    await expect.element(composer()).toBeEnabled();
+  });
+
+  test("retries the remembered conversation after a temporary outage", async () => {
+    rememberVisitor();
+    fake.getErrors.push(widgetError(503, "answer_unavailable"));
+    renderApp();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("widget_restore_failed");
+    await expect.element(composer()).toBeDisabled();
+    expect(JSON.parse(localStorage.getItem("eneo-widget:wgt_test")!).session_id).toBe("session-9");
+    await userEvent.click(page.getByRole("button", { name: "retry" }));
+    await expect.element(page.getByText("Hej där.")).toBeVisible();
+    await expect.element(composer()).toBeEnabled();
+    await userEvent.fill(composer(), "Följdfråga?");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(fake.asks[0]?.conversationId).toBe("session-9"));
+    await releaseAnswer();
   });
 
   test("a remembered conversation is restored with a fresh token when the old one went stale", async () => {

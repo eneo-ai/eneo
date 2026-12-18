@@ -12,6 +12,7 @@ from eneo.redis.rate_limit import (
 from eneo.widgets.application import widget_limits
 from eneo.widgets.application.widget_limits import (
     VisitorTokenRevocations,
+    WidgetBudget,
     WidgetLimiter,
     network_key,
 )
@@ -39,6 +40,16 @@ def _widget(**limits) -> Widget:
         tenant_id=uuid4(), space_id=uuid4(), target_id=uuid4(), name="w"
     )
     return widget.model_copy(update={"id": uuid4(), "limits": WidgetLimits(**limits)})
+
+
+@pytest.mark.parametrize(("limit", "reservation"), [(5_000, 5_000), (10_000, 6_000)])
+def test_budget_meter_uses_the_configured_reservation_up_to_the_limit(
+    limit, reservation
+):
+    budget = WidgetBudget(_settings(widget_budget_reservation_tokens=6_000))
+    assert budget.reservation_size(limit) == reservation
+    assert budget.allows_question(limit, used=limit - reservation)
+    assert not budget.allows_question(limit, used=limit - reservation + 1)
 
 
 class CountingRateLimit:

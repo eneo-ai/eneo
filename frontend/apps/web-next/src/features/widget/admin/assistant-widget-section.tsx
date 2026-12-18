@@ -25,7 +25,7 @@ export function AssistantWidgetSection({ assistantId }: { assistantId: string })
               ? t("widget_admin_blocker_personal_space_unsupported")
               : manages
                 ? t("widget_admin_link_description")
-                : t("widget_admin_activate_admin_only")
+                : t("widget_admin_permission_required")
         }
       >
         {manages && (

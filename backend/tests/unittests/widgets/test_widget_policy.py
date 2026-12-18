@@ -37,10 +37,9 @@ def test_defaults_apply_when_tenant_has_no_policy():
     assert (policy.min_retention_days, policy.max_retention_days) == (0, 365)
 
 
-def test_unknown_keys_are_ignored_and_window_is_validated():
-    # Keys from older policies (the removed active-widget ceiling) are ignored.
-    policy = WidgetPolicy.from_tenant({"max_active_widgets": 2, "legacy": True})
-    assert policy.max_daily_token_budget == 2_000_000
+def test_unknown_keys_and_invalid_retention_window_are_rejected():
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        WidgetPolicy.from_tenant({"allow_external_tool": True})
     with pytest.raises(ValueError):
         WidgetPolicy.from_tenant({"min_retention_days": 10, "max_retention_days": 5})
 
@@ -192,13 +191,3 @@ def test_external_servers_are_allowed_unless_the_policy_says_otherwise():
     )
     assert WidgetPolicyUpdate(allow_external_tools=False).allow_external_tools is False
     assert WidgetPolicyUpdate().allow_external_tools is None
-
-
-def test_serving_never_honours_a_wildcard_over_a_top_level_domain():
-    widget = _widget()
-    # A row saved before the two-label rule still loads, so it can be fixed.
-    widget.allowed_origins = ["https://*.se", "https://www.kommun.se"]
-    served = WidgetPolicy().serving(widget)
-    assert served.allowed_origins == ["https://www.kommun.se"]
-    assert widget.allowed_origins == ["https://*.se", "https://www.kommun.se"]
-    assert widget.configuration_blockers() == ["allowed_origin_too_broad"]

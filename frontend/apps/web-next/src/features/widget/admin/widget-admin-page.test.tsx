@@ -7,7 +7,7 @@ import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 import type { Space } from "@/features/spaces/space";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import type { Widget, WidgetTemplate } from "./autosave";
-import { template } from "./org/fixtures";
+import { template, accessReview, reviewedWidget as widget } from "./org/fixtures";
 
 const state = vi.hoisted(() => ({ space: null as unknown as Space, routeId: "space-1" }));
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() }));
@@ -28,49 +28,6 @@ function ok(data: unknown) {
   return Promise.resolve({ data, response: new Response("{}") });
 }
 
-function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    public_id: "wgt_aaaaaaaaaaaaaaaaaaaaaa",
-    space_id: SPACE_ID,
-    target_type: "assistant",
-    target_id: ASSISTANT,
-    status: "draft",
-    token_generation: 0,
-    revision: 3,
-    name: "Kaffe",
-    texts: {
-      title: "Kaffehjälpen",
-      subtitle: "Du chattar med en AI-assistent.",
-      welcome: "Hej!",
-      placeholder: "",
-      suggested_questions: [],
-      footer_text: "",
-      footer_link_url: null,
-      footer_link_label: null
-    },
-    theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto", position: "bottom-right" },
-    persona: { name: "", avatar_icon_id: null, avatar_in_launcher: false },
-    limits: {
-      daily_token_budget: 500000,
-      messages_per_ip_hour: 60,
-      max_question_chars: 1000,
-      max_session_turns: 20
-    },
-    privacy: { retention_days: 30, store_feedback_text: false },
-    language: "auto",
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    show_sources: true,
-    show_tool_activity: true,
-    activation_blockers: [],
-    template: null,
-    updated_at: "2026-10-28T08:00:00Z",
-    created_at: "2026-10-28T08:00:00Z",
-    ...overrides
-  } as unknown as Widget;
-}
-
 function assistant() {
   return {
     id: ASSISTANT,
@@ -88,15 +45,23 @@ function showPage(
   permissions: ("widgets" | "admin")[] = ["widgets"],
   {
     templates = [],
+    requireAdmin = false,
     queryClient,
     route
-  }: { templates?: WidgetTemplate[]; queryClient?: QueryClient; route?: string } = {}
+  }: {
+    templates?: WidgetTemplate[];
+    requireAdmin?: boolean;
+    queryClient?: QueryClient;
+    route?: string;
+  } = {}
 ) {
   state.space = makeSpace({ overrides: { id: SPACE_ID, name: "Test" } });
-  api.GET.mockImplementation((path: string) => {
+  api.GET.mockImplementation((path: string, init?: { params?: { path?: { id?: string } } }) => {
     switch (path) {
       case "/api/v1/assistants/{id}/":
         return ok(assistant());
+      case "/api/v1/widgets/{id}/":
+        return ok(widgets.find((item) => item.id === init?.params?.path?.id));
       case "/api/v1/spaces/{space_id}/widgets/":
         return ok({ items: widgets, count: widgets.length, total_count: widgets.length });
       case "/api/v1/admin/widget-policy/":
@@ -105,7 +70,10 @@ function showPage(
           min_retention_days: 0,
           max_retention_days: 365,
           allow_bot_protection_none: false,
-          allow_external_tools: true
+          allow_external_tools: true,
+          allow_web_search: true,
+          require_admin_approval: requireAdmin,
+          require_access_approval: false
         });
       case "/api/v1/widget-templates/":
         return ok({ items: templates, count: templates.length, total_count: templates.length });
@@ -176,6 +144,7 @@ async function applyTemplate() {
 }
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   api.GET.mockReset();
   api.POST.mockReset();
   api.PATCH.mockReset();
@@ -251,8 +220,123 @@ describe("WidgetAdminPage", () => {
     expect(queryClient.getQueryState(overviewKey)?.isInvalidated).toBe(true);
   });
 
-  it("offers activation to tenant admins only and says why to the others", async () => {
-    showPage([widget()]);
+  it("offers a choice for two widgets instead of opening the newest", async () => {
+    showPage([
+      widget({ id: "new", name: "Draft 2" }),
+      widget({ id: "first", name: "Live 1", status: "active" })
+    ]);
+    expect((await screen.findByRole("link", { name: /Live 1/ })).getAttribute("href")).toContain(
+      "?widget=first"
+    );
+    expect(screen.getByRole("link", { name: /Draft 2/ }).getAttribute("href")).toContain(
+      "?widget=new"
+    );
+    expect(screen.queryByRole("button", { name: "Aktivera" })).toBeNull();
+  });
+
+  it("opens the selected widget directly and keeps editing it across tabs", async () => {
+    const route = "/spaces/s1/assistants/a1/widget?widget=w2";
+    // The test router and the address bar are separate. A tab writes to the latter.
+    window.history.replaceState(null, "", route);
+    showPage([widget(), widget({ id: "w2", name: "Kontakt" })], ["widgets"], { route });
+    expect(await screen.findByDisplayValue("Kontakt")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /Regler/ }));
+    await screen.findByRole("textbox", { name: /Webbplatser som får bädda in chatten/ });
+    fireEvent.click(screen.getByRole("tab", { name: /Innehåll/ }));
+    expect(await screen.findByDisplayValue("Kontakt")).toBeTruthy();
+    expect(window.location.search).toBe("?widget=w2");
+    expect(api.GET.mock.calls.some(([path]) => path === "/api/v1/spaces/{space_id}/widgets/")).toBe(
+      false
+    );
+  });
+
+  it("holds activation while an origin is invalid", async () => {
+    showPage([widget()], ["admin", "widgets"]);
+    fireEvent.click(await screen.findByRole("tab", { name: /Regler/ }));
+    const origins = await screen.findByRole("textbox", {
+      name: /Webbplatser som får bädda in chatten/
+    });
+    fireEvent.change(origins, { target: { value: "invalid" } });
+    fireEvent.blur(origins);
+    const activate = screen.getByRole("button", { name: "Aktivera" });
+    await waitFor(() =>
+      expect(
+        activate.getAttribute("aria-disabled") ?? String(activate.hasAttribute("disabled"))
+      ).toBe("true")
+    );
+    fireEvent.click(activate);
+    expect(screen.queryByRole("button", { name: "Godkänn och aktivera" })).toBeNull();
+  });
+
+  it.each([
+    ["widget_policy_violation", /Organisationens regler/],
+    ["widget_serving_blocked", /Widgeten skulle inte kunna svara/]
+  ] as const)("requests a fresh review after %s", async (code, reason) => {
+    showPage([widget()], ["admin", "widgets"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Aktivera" }));
+    const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
+    api.POST.mockImplementation((path: string) =>
+      path.endsWith("/activate/")
+        ? Promise.resolve({
+            error: {
+              detail: {
+                code,
+                blockers: ["target_not_published"],
+                violations: ["daily_token_budget_exceeds_policy"]
+              }
+            },
+            response: new Response("{}", { status: 400 })
+          })
+        : ok({ token: "preview-token", expires_in: 900 })
+    );
+    api.GET.mockImplementation(() => ok(widget({ activation_blockers: ["target_not_published"] })));
+    fireEvent.click(confirm);
+    await within(screen.getByRole("dialog")).findByText(reason);
+    fireEvent.click(screen.getByRole("button", { name: "Hämta aktuella uppgifter" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Aktivera" }).getAttribute("aria-disabled")).toBe(
+      "true"
+    );
+    expect(api.POST.mock.calls.filter(([path]) => path.endsWith("/activate/"))).toHaveLength(1);
+  });
+
+  it("shows both reviews on conflict and never retries activation on reload", async () => {
+    showPage([widget()], ["admin", "widgets"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Aktivera" }));
+    const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
+    await act(async () => {
+      await expectNoAxeViolations(document.body);
+    });
+    api.POST.mockImplementation((path: string) =>
+      path.endsWith("/activate/")
+        ? Promise.resolve({
+            error: { detail: { code: "widget_revision_conflict" } },
+            response: new Response("{}", { status: 409 })
+          })
+        : ok({ token: "preview-token", expires_in: 900 })
+    );
+    api.GET.mockImplementation(() =>
+      ok(
+        widget({
+          revision: 4,
+          access_review: { ...accessReview(), allowed_origins: ["https://new.example.org"] },
+          allowed_origins: ["https://new.example.org"]
+        })
+      )
+    );
+    fireEvent.click(confirm);
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText("https://new.example.org")).toBeTruthy();
+    fireEvent.click(dialog.getByText("Visa tidigare uppgifter"));
+    expect(dialog.getByText("https://www.kommun.se")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Godkänn och aktivera" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hämta aktuella uppgifter" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.POST.mock.calls.filter(([path]) => path.endsWith("/activate/"))).toHaveLength(1);
+  });
+
+  it("reserves activation for admins when required by the organisation", async () => {
+    showPage([widget()], ["widgets"], { requireAdmin: true });
     const activate = await screen.findByRole("button", { name: "Aktivera" });
     expect(
       activate.getAttribute("aria-disabled") ?? String(activate.hasAttribute("disabled"))
@@ -261,21 +345,43 @@ describe("WidgetAdminPage", () => {
     expect(screen.queryByRole("button", { name: "Arkivera" })).toBeNull();
   });
 
-  it("lets an admin activate and shows the widget as live", async () => {
-    showPage([widget()], ["widgets", "admin"]);
-    // After showPage, whose default POST answers every call with the draft.
-    api.POST.mockImplementation((path: string) =>
-      path === "/api/v1/widgets/{id}/activate/"
-        ? ok(widget({ status: "active", revision: 4 }))
-        : ok({ token: "preview-token", expires_in: 900 })
-    );
-    const activate = await screen.findByRole("button", { name: "Aktivera" });
-    fireEvent.click(activate);
-    await waitFor(() =>
-      expect(api.POST).toHaveBeenCalledWith("/api/v1/widgets/{id}/activate/", expect.anything())
-    );
-    await screen.findByText("Aktiv");
+  it("explains an administrative pause and never opens a preview or a review for editors", async () => {
+    showPage([widget({ status: "paused_by_admin" })]);
+    expect(await screen.findByText("Pausad av administratör")).toBeTruthy();
+    const resume = screen.getByRole("button", { name: "Återuppta" });
+    expect(resume.getAttribute("aria-disabled")).toBe("true");
+    expect(descriptionOf(resume)).toMatch(/organisationsadministratör/);
+    fireEvent.click(resume);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.POST).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    "reviews and activates with admin requirement %s",
+    async (requireAdmin) => {
+      showPage([widget()], requireAdmin ? ["widgets", "admin"] : ["widgets"], { requireAdmin });
+      // After showPage, whose default POST answers every call with the draft.
+      api.POST.mockImplementation((path: string) =>
+        path === "/api/v1/widgets/{id}/activate/"
+          ? ok(widget({ status: "active", revision: 4 }))
+          : ok({ token: "preview-token", expires_in: 900 })
+      );
+      const activate = await screen.findByRole("button", { name: "Aktivera" });
+      // Until policy arrives, only an administrator may open the review.
+      await waitFor(() => expect(activate.getAttribute("aria-disabled")).toBeNull());
+      fireEvent.click(activate);
+      const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
+      expect(api.POST.mock.calls.some(([path]) => path.includes("/activate/"))).toBe(false);
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(api.POST).toHaveBeenCalledWith(
+          "/api/v1/widgets/{id}/activate/",
+          expect.objectContaining({ body: { revision: 3, access_fingerprint: "abc" } })
+        )
+      );
+      await screen.findByText("Aktiv");
+    }
+  );
 
   it("saves the specialist-answer switch independently from source and activity settings", async () => {
     api.PATCH.mockImplementation((_path: string, { body }: { body: Partial<Widget> }) =>
@@ -294,105 +400,90 @@ describe("WidgetAdminPage", () => {
     );
   });
 
-  it("lists web search supplied by the specialist package", async () => {
-    showPage([widget({ visitor_capabilities: ["web_search"] })]);
-    fireEvent.click(await screen.findByRole("tab", { name: /Publicera/ }));
-    const access = await screen.findByRole("region", { name: "Besökare får tillgång till" });
-    expect(within(access).getByText(/webbsök/i)).toBeTruthy();
-  });
-
-  it("visitor access lists each server outside Eneo with the tools switched on there", async () => {
+  it.each([
+    ["allowed", "Tillåtna"],
+    ["blocked", "Blockerade av organisationen"],
+    ["pending", "Väntar på godkännande"]
+  ] as const)("shows each visitor resource and its %s decision", async (state, label) => {
     showPage([
       widget({
-        external_tools: [
-          {
-            id: "m1",
-            name: "Kommunens ärenden",
-            tools: [
-              { id: "t1", name: "Sök ärende" },
-              { id: "t2", name: "Skapa ärende" }
-            ]
-          }
-        ]
+        show_tool_activity: false,
+        access_review: accessReview(
+          [
+            { kind: "collection", name: "Taxor", state: "allowed", grant: null },
+            {
+              kind: "tool",
+              name: "Sök ärende",
+              server_name: "Kommunens ärenden",
+              state,
+              grant: null
+            },
+            { kind: "web_search", name: "Sök", state: "unavailable", grant: null }
+          ],
+          true
+        )
       })
     ]);
     fireEvent.click(await screen.findByRole("tab", { name: /Publicera/ }));
-    const access = await screen.findByRole("region", { name: "Besökare får tillgång till" });
-    expect(
-      within(access)
-        .getAllByRole("listitem")
-        .map((item) => item.textContent)
-    ).toEqual([
-      "Kunskap: assistentens samlingar och webbplatser",
-      "Kommunens ärenden: Sök ärende, Skapa ärende"
+    const access = within(
+      await screen.findByRole("region", { name: "Besökare får tillgång till" })
+    );
+    expect(access.getByRole("heading", { name: "Resurser för Kontakt" })).toBeTruthy();
+    const decision = (name: string) => within(access.getByRole("list", { name }));
+    expect(decision("Tillåtna").getByText("Taxor")).toBeTruthy();
+    expect(decision(label).getByText("Sök ärende")).toBeTruthy();
+    expect(decision(label).getByText(/Verktyg · Kommunens ärenden/)).toBeTruthy();
+    expect(decision("Ingen tillgänglig leverantör").getByText("Sök")).toBeTruthy();
+    const resources = access.getAllByRole("list").filter((list) => list.hasAttribute("aria-label"));
+    expect(resources.flatMap((list) => within(list).getAllByRole("listitem"))).toHaveLength(3);
+    expect(access.queryByText(/verktygsaktivitet är av/) !== null).toBe(state === "allowed");
+  });
+
+  it("explains hidden web search provided by a specialist", async () => {
+    showPage([
+      widget({
+        show_tool_activity: false,
+        access_review: accessReview([
+          { kind: "web_search", name: "Extern sökning", state: "allowed", grant: null }
+        ])
+      })
     ]);
+    fireEvent.click(await screen.findByRole("tab", { name: /Publicera/ }));
+    expect(await screen.findByText(/verktygsaktivitet är av/)).toBeTruthy();
+    const limitations = screen.getByText("Alltid avstängt för besökare");
+    expect(limitations.closest("details")?.open).toBe(false);
+    fireEvent.click(limitations);
+    expect(limitations.closest("details")?.open).toBe(true);
+    expect(screen.getByText("Bilder och filer från verktyg")).toBeTruthy();
   });
 
   it.each([
-    {
-      case: "the organisation does not allow them",
-      blockers: ["external_tools_not_allowed"],
-      items: [
-        "Kunskap: assistentens samlingar och webbplatser",
-        "Inga verktyg på MCP-servrar utanför Eneo: organisationen tillåter dem inte i widgetar."
-      ]
-    },
-    {
-      case: "the assistant enables them",
-      blockers: [],
-      items: [
-        "Kunskap: assistentens samlingar och webbplatser",
-        "Kommunens ärenden: Sök ärende",
-        "Används, men visas inte för besökaren (verktygsaktivitet är av)."
-      ]
-    }
-  ])(
-    "visitor access lists only the tools visitors reach when $case",
-    async ({ blockers, items }) => {
-      showPage([
-        widget({
-          status: "active",
-          activated_at: "2026-09-01T00:00:00Z",
-          external_tools: [
-            { id: "m1", name: "Kommunens ärenden", tools: [{ id: "t1", name: "Sök ärende" }] }
-          ],
+    { case: "restricted editor", permissions: ["widgets"], requireAdmin: true, locked: true },
+    { case: "delegated editor", permissions: ["widgets"], requireAdmin: false, locked: false },
+    { case: "admin", permissions: ["widgets", "admin"], requireAdmin: true, locked: false }
+  ] as const)(
+    "$case sees the right live template controls",
+    async ({ permissions, requireAdmin, locked }) => {
+      showPage(
+        [linked({ status: "active", activated_at: "2026-09-01T00:00:00Z" })],
+        [...permissions],
+        { requireAdmin }
+      );
+      fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
+      const detach = await screen.findByRole("button", { name: "Koppla loss från mallen" });
+      expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null);
+      expect(descriptionOf(detach)).toBe(
+        locked
+          ? "Bara en organisationsadministratör kan koppla loss mallen från en aktiv widget, eftersom mallens låsningar bara gäller medan widgeten följer den. Pausa widgeten för att koppla loss den själv."
+          : ""
+      );
 
-          activation_blockers: blockers,
-          show_tool_activity: false
-        })
-      ]);
-      fireEvent.click(await screen.findByRole("tab", { name: /Publicera/ }));
-      const access = await screen.findByRole("region", { name: "Besökare får tillgång till" });
-      expect(
-        within(access)
-          .getAllByRole("listitem")
-          .map((item) => item.textContent)
-      ).toEqual(items);
+      // Only an unlocked press gets as far as the confirmation.
+      fireEvent.click(detach);
+      if (locked) expect(screen.queryByRole("alertdialog")).toBeNull();
+      else expect(await screen.findByRole("alertdialog")).toBeTruthy();
     }
   );
-
-  it.each([
-    { case: "only an admin", permissions: ["widgets"], locked: true },
-    { case: "an admin", permissions: ["widgets", "admin"], locked: false }
-  ] as const)("$case detaches a live widget from its template", async ({ permissions, locked }) => {
-    showPage(
-      [linked({ status: "active", activated_at: "2026-09-01T00:00:00Z" })],
-      [...permissions]
-    );
-    fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
-    const detach = await screen.findByRole("button", { name: "Koppla loss från mallen" });
-    expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null);
-    expect(descriptionOf(detach)).toBe(
-      locked
-        ? "Bara en organisationsadministratör kan koppla loss mallen från en aktiv widget, eftersom mallens låsningar bara gäller medan widgeten följer den. Pausa widgeten för att koppla loss den själv."
-        : ""
-    );
-
-    // Only an unlocked press gets as far as the confirmation.
-    fireEvent.click(detach);
-    if (locked) expect(screen.queryByRole("alertdialog")).toBeNull();
-    else expect(await screen.findByRole("alertdialog")).toBeTruthy();
-  });
 
   it("creates the widget from the assistant's name when there is none", async () => {
     api.POST.mockImplementation((path: string, init: { body: Record<string, unknown> }) =>
@@ -481,7 +572,9 @@ describe("WidgetAdminPage", () => {
     const [name] = await screen.findAllByRole("textbox", { name: /^Namn/ });
     fireEvent.change(name!, { target: { value: "Andra namnet" } });
     fireEvent.click(screen.getByRole("tab", { name: /Regler/ }));
-    const origin = await screen.findByRole("textbox", { name: /Tillåtna webbplatser/ });
+    const origin = await screen.findByRole("textbox", {
+      name: /Webbplatser som får bädda in chatten/
+    });
     fireEvent.change(origin, { target: { value: "invalid" } });
     const reload = await screen.findByRole(
       "button",
@@ -492,9 +585,41 @@ describe("WidgetAdminPage", () => {
     fireEvent.click(reload);
     await waitFor(() =>
       expect(
-        (screen.getByRole("textbox", { name: /Tillåtna webbplatser/ }) as HTMLTextAreaElement).value
+        (
+          screen.getByRole("textbox", {
+            name: /Webbplatser som får bädda in chatten/
+          }) as HTMLTextAreaElement
+        ).value
       ).toBe("https://www.kommun.se")
     );
+  });
+
+  it("keeps the refreshed review when reopening a paused widget", async () => {
+    const queryClient = testQueryClient();
+    const active = widget({ status: "active", activated_at: "2026-09-01T00:00:00Z" });
+    const paused = widget({ status: "paused", revision: 7 });
+    const view = showPage([active], ["widgets", "admin"], { queryClient });
+    const pause = await screen.findByRole("button", { name: "Pausa" });
+    api.POST.mockImplementation((path: string) =>
+      path.endsWith("/pause/")
+        ? ok({ ...paused, activation_blockers: ["package_not_checked"], access_review: null })
+        : ok({ token: "preview-token", expires_in: 900 })
+    );
+    api.GET.mockImplementation((path: string) =>
+      path === WIDGET_PATH ? ok(paused) : ok({ days: [] })
+    );
+    fireEvent.click(pause);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Återuppta" }).getAttribute("aria-disabled")
+      ).not.toBe("true")
+    );
+    view.unmount();
+    showPage([paused], ["widgets", "admin"], { queryClient });
+    const resume = await screen.findByRole("button", { name: "Återuppta" });
+    expect(resume.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(resume);
+    expect(await screen.findByRole("button", { name: "Godkänn och aktivera" })).toBeTruthy();
   });
 
   it("an edit made while the widget pauses is saved with the revision the pause returned", async () => {
@@ -551,9 +676,9 @@ describe("WidgetAdminPage", () => {
     await act(async () => finishSave(widget({ name: "Kaffe och te", revision: 4 })));
     await waitFor(() =>
       expect(
-        (queryClient.getQueryData(["spaces", "s1", "widgets"]) as Widget[]).find(
-          (item) => item.id === "w1"
-        )
+        queryClient
+          .getQueryData<Widget[]>(["spaces", "s1", "widgets"])
+          ?.find((item) => item.id === "w1")
       ).toMatchObject({ name: "Kaffe och te", revision: 4 })
     );
   });
@@ -581,9 +706,9 @@ describe("WidgetAdminPage", () => {
     await act(async () => finishPause(widget({ status: "paused", revision: 7 })));
     await waitFor(() =>
       expect(
-        (queryClient.getQueryData(["spaces", "s1", "widgets"]) as Widget[]).find(
-          (item) => item.id === "w1"
-        )
+        queryClient
+          .getQueryData<Widget[]>(["spaces", "s1", "widgets"])
+          ?.find((item) => item.id === "w1")
       ).toMatchObject({ status: "paused", revision: 7 })
     );
   });
@@ -853,7 +978,9 @@ describe("WidgetAdminPage", () => {
     );
     showPage([widget()]);
     fireEvent.click(await screen.findByRole("tab", { name: /Regler/ }));
-    const origins = await screen.findByRole("textbox", { name: /Tillåtna webbplatser/ });
+    const origins = await screen.findByRole("textbox", {
+      name: /Webbplatser som får bädda in chatten/
+    });
     fireEvent.change(origins, {
       target: { value: "https://www.kommun.se\nhttps://ny.kommun.se" }
     });

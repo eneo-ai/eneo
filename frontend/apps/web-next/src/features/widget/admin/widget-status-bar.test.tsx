@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { accessReview, reviewedWidget } from "./org/fixtures";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -7,17 +8,7 @@ import { WidgetAutosave, type Widget } from "./autosave";
 import { WidgetStatusBar } from "./widget-status-bar";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Chatt",
-    status: "draft",
-    revision: 0,
-    activated_at: null,
-    allowed_origins: ["https://www.kommun.se"],
-    activation_blockers: [],
-    external_tools: [],
-    ...overrides
-  } as unknown as Widget;
+  return reviewedWidget({ name: "Chatt", revision: 0, activated_at: null, ...overrides });
 }
 
 const live = (overrides: Partial<Widget> = {}) =>
@@ -49,6 +40,7 @@ function Bar({
       autosave={autosave}
       state={state}
       isAdmin={isAdmin}
+      canPublish={isAdmin}
       {...handlers}
       onArchive={noop}
       onReload={noop}
@@ -78,13 +70,21 @@ function press(button: HTMLElement) {
 }
 
 describe("WidgetStatusBar activation notice", () => {
+  it("does not describe automatic access when the organisation requires approval", () => {
+    renderBar(widget({ status: "paused", access_review: accessReview([], true) }));
+    const note = screen.getByText(/Kontrollera vilka källor/);
+    expect(note.textContent).not.toMatch(/utan ny aktivering/);
+    expect(
+      screen.getByRole("button", { name: "Återuppta" }).getAttribute("aria-describedby")
+    ).toContain(note.id);
+  });
   it.each(["draft", "paused"] as const)("describes %s activation to an admin", (status) => {
     renderBar(widget({ status }));
-    const note = screen.getByText(/Widgeten följer assistentens verktygsval/);
+    const note = screen.getByText(/Kontrollera vilka källor/);
     const action = screen.getByRole("button", {
       name: status === "draft" ? "Aktivera" : "Återuppta"
     });
-    expect(note.textContent).toMatch(/utan ny aktivering/);
+    expect(note.textContent).toMatch(/anonyma besökare/);
     expect(note.id).toBeTruthy();
     expect(action.getAttribute("aria-describedby")?.split(" ")).toContain(note.id);
   });
@@ -95,7 +95,7 @@ describe("WidgetStatusBar activation notice", () => {
     ["paused", false]
   ] as const)("omits the activation notice for %s with admin=%s", (status, isAdmin) => {
     renderBar(widget({ status }), { isAdmin });
-    expect(screen.queryByText(/Widgeten följer assistentens verktygsval/)).toBeNull();
+    expect(screen.queryByText(/Kontrollera vilka källor/)).toBeNull();
   });
 });
 
@@ -103,7 +103,7 @@ describe("WidgetStatusBar focus", () => {
   it.each([
     {
       action: "activating",
-      from: widget({ external_tools: [] }),
+      from: widget(),
       button: "Aktivera",
       to: { status: "active", activated_at: "2026-09-01T00:00:00Z" },
       next: "Pausa"
@@ -121,11 +121,13 @@ describe("WidgetStatusBar focus", () => {
       const onActivate = vi.fn<Handlers["onActivate"]>();
       const onPause = vi.fn<Handlers["onPause"]>();
       const { autosave } = renderBar(from, { onActivate, onPause });
-      const done = async () => autosave.replace({ ...from, ...to } as Widget);
+      const done = async () => autosave.replace({ ...from, ...to });
       onActivate.mockImplementation(done);
       onPause.mockImplementation(done);
 
       press(screen.getByRole("button", { name: button }));
+      if (button === "Aktivera")
+        press(await screen.findByRole("button", { name: "Godkänn och aktivera" }));
       await screen.findByRole("button", { name: next });
       await waitFor(() =>
         expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Status" }))
