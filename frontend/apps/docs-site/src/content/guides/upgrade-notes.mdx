@@ -333,7 +333,17 @@ Passwords set by an administrator must be changed at first sign-in (`403` code 9
 
 ### Model routes, validation and defaults [#model-provider-upgrade]
 
-Check regional Bedrock and Bedrock Mantle model IDs against the regions supported by LiteLLM 1.114.0 before rollout. For example, the SDK can fall back to another region for IDs starting with `ap-southeast-3/`. Eneo now blocks these requests. After the upgrade, look for **Unsupported Bedrock region** under **Administration › Models**. Configure a replacement ID in an approved region before using the model again. The upgrade preserves stored settings and prices. Eneo hides automatic controls that the installed provider integration no longer supports.
+#### Check Bedrock regions before rollout
+
+1. In **Administration › Models**, list saved model IDs for each Bedrock and Bedrock Mantle provider. Check the region after any transport prefix, such as `mantle/` or `invoke/`. LiteLLM 1.114.0 can ignore prefixes such as `ap-southeast-3/`, `eusc-de-east-1/` and `EU-NORTH-1/`. Eneo blocks these requests. IDs without a region use the configured region or the transport default. Do not remove a prefix to bypass the check.
+2. Open the model list in a staging copy running the upgrade. Check **Unsupported Bedrock region** or the API field `route_issue` for each saved ID. Listing models does not send a test prompt. Confirm your organisation permits the destination and the model is available there before testing.
+3. Correct the ID and prices for a completion model or register a replacement for a model whose ID cannot be edited. For an embedding model in use, reindex the affected content with the replacement, verify search results and move dependencies before retiring the old model. Keep the existing vectors until verification is complete.
+
+If you need to roll back, restore a tested application image with its matching dependencies. Keep affected models out of use until you verify the destination again. Older versions can silently use another region.
+
+#### Check model tests and API clients
+
+The upgrade preserves saved settings and prices. Eneo updates automatic reasoning levels for Responses models and hides controls the installed integration no longer supports. Manually selected levels are preserved.
 
 Testing or adding a completion, embedding or rerank model sends the provider’s configured outbound headers. Review the [header configuration](/guides/ai-providers) before testing. Dynamic values come from the administrator running the test.
 

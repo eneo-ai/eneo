@@ -119,6 +119,8 @@ Eneo uses LiteLLM's built-in model registry to determine which providers and mod
   The Admin UI fetches capabilities from LiteLLM's model registry on load, including supported models, context windows, and feature flags (vision, tool use, reasoning). The backend Docker image uses the model catalog and Anthropic beta header rules bundled with the installed LiteLLM version. This avoids a GitHub download at startup and on the first Claude request, including through Bedrock Mantle. If you run the backend outside the image, set both `LITELLM_LOCAL_MODEL_COST_MAP=True` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True` for the same behaviour.
 </Callout>
 
+For an isolated installation, those two flags alone still allow some token counters to fetch files, for example from Hugging Face for Llama 3. Set `LITELLM_OFFLINE_MODE=true` before starting the API and workers to disable those downloads. Compare token counts for representative prompts with the model's own tokenizer before relying on context limits or cost estimates. A fallback tokenizer can produce different counts. Inference still needs access to the configured model endpoint.
+
 ---
 
 ## Adding a Provider (Admin UI)
@@ -139,11 +141,19 @@ Navigate to **Admin** → **Models** and click **Add Model**. The wizard guides 
 
 3. **Select models** — The wizard queries the provider's API (or LiteLLM's registry) to list available models with metadata (context window, vision support, etc.). Select the models you want to enable.
 
-   Prices and limits are specific to the provider. When you change a completion model ID, enter the new prices or leave them blank. Changing the display name keeps the prices. A blank price means Eneo has no price for the model. Zero means the price is known to be zero. The catalog skips separate price entries for Zoom transcription options and image sizes. If the provider only lists a rolling alias, you can still select the provider and enter the model ID yourself.
+   Prices and limits belong to a provider and model ID. Enter prices for a new ID, or switch back before saving to recover your edits. Changing the display name keeps the prices. A blank price is unknown. A zero price means the model is free.
 
-   In the standard web app, going back and selecting the same provider keeps your draft and queued models. To switch providers, confirm that you want to discard them. Previously saved models stay with their original provider.
+   In the standard web app, going back and selecting the same provider keeps your draft and queued models. Confirm before discarding them when switching providers. You can cancel validation without losing the queue. Once saving starts, wait for the results. If only some models were saved, retry the ones still in the queue. The beta asks before clearing a selection when going back or changing model type.
 
-   For Amazon Bedrock and Bedrock Mantle, use a region prefix that the installed LiteLLM version recognises. Eneo blocks an unsupported explicit region before sending a request. Previously saved models with this problem are marked **Unsupported Bedrock region** under **Administration › Models**. Check the region in the model ID. Use a supported region only if it meets your organisation’s requirements.
+   If a provider rejects a test, check the model ID shown beside the error. **Create anyway** applies only to the selection you tested. You cannot override a blocked region. A failed HTTP request to Eneo requires a new validation.
+
+   Eneo treats Responses models as completion models. Some provider entries lack token limits, so you may need to enter an ID and supply limits yourself. Reasoning levels you set manually take precedence over automatic suggestions. Looking up prices on an existing embedding model in the standard web app preserves its dimensions and input limit.
+
+#### Amazon Bedrock regions
+
+For Bedrock and Bedrock Mantle, use the exact lowercase region in the model ID, for example `eu-north-1/<model-id>`, if the region and model are available and approved for your organisation. Eneo blocks explicit regions the installed SDK cannot route. Without a region prefix the SDK uses the configured region or a transport default. Removing a prefix can therefore change where your request goes.
+
+Look for **Unsupported Bedrock region** under **Administration › Models**. Check the ID of an affected completion model and its prices. For other model types, add a replacement in an approved region. [Review the upgrade checklist](/guides/upgrade-notes#model-provider-upgrade) before moving dependencies or reindexing collections.
 
 ### Step 2: Test Connectivity
 

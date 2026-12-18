@@ -215,17 +215,44 @@
           }
         },
         {
+          "id": "streamed-tool-arguments",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "Use tools when the assistant streams its reply",
+            "sv": "Använd verktyg medan svaret skrivs"
+          },
+          "body": {
+            "en": "When an assistant sends instructions to a tool at the end of a streamed reply, the tool now receives the details it needs to complete your request.",
+            "sv": "När assistenten skickar instruktioner till ett verktyg först i slutet av ett strömmat svar får verktyget nu med alla uppgifter som behövs för din fråga."
+          }
+        },
+        {
+          "id": "bedrock-region-check",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Find models with an unsupported Bedrock region",
+            "sv": "Hitta modeller med en Bedrock-region som saknar stöd"
+          },
+          "body": {
+            "en": "Administration › Models flags saved models whose requested region cannot be used. Eneo stops the request before it can reach a different region. Check the model ID or add a replacement in an approved region.",
+            "sv": "I Administration › Modeller ser du när en sparad modell inte kan nås i den angivna regionen. Eneo stoppar anropet innan det kan gå till en annan region. Kontrollera modell-id:t eller lägg till en ersättare i en godkänd region."
+          }
+        },
+        {
           "id": "model-settings-and-prices",
           "type": "fixed",
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "Keep model settings when editing a description",
-            "sv": "Behåll modellens inställningar när du ändrar texten"
+            "en": "Keep prices and settings with the right model",
+            "sv": "Behåll priser och inställningar för rätt modell"
           },
           "body": {
-            "en": "In Administration › Models, you can edit a description without resetting the model’s settings. Changing the model ID clears the old prices. The wizard asks before discarding queued models when you switch providers. Model tests now use the provider’s configured headers and your user attributes.",
-            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att modellens inställningar återställs. När du byter modell-id rensas de tidigare priserna. Guiden frågar innan den tar bort köade modeller vid ett leverantörsbyte. Modelltestet använder nu leverantörens konfigurerade HTTP-huvuden och dina användarattribut."
+            "en": "In Administration › Models, you can edit descriptions without resetting model settings. If you switch back to a model ID before saving, you recover your price edits. In the standard web app you can cancel validation and keep the queue.",
+            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att återställa modellens inställningar. Byter du tillbaka till ett modell-id innan du sparar får du tillbaka dina prisändringar. I den vanliga webbappen kan du avbryta valideringen och behålla modellkön."
           }
         },
         {
@@ -382,12 +409,12 @@
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "Choose models from a more accurate catalog",
-            "sv": "Få träffsäkrare förslag när du väljer modell"
+            "en": "Check models and their settings before adding them",
+            "sv": "Kontrollera modeller innan du lägger till dem"
           },
           "body": {
-            "en": "Administration › Models flags saved models with an unsupported Amazon Bedrock region. Eneo blocks requests to those models and omits them from the catalog. Zoom transcription options and image size prices no longer appear as separate models.",
-            "sv": "Under Administration › Modeller ser du vilka sparade modeller som har en Amazon Bedrock-region utan stöd. Eneo stoppar anrop till dessa modeller och döljer dem i katalogen. Tillval för Zooms transkribering och priser för olika bildstorlekar visas inte längre som egna modeller."
+            "en": "In Administration › Models, you can look up limits and reasoning levels for Responses models. The catalog leaves out separate prices for Zoom options and image sizes. Model tests use your user attributes in the provider’s configured headers and show which model failed.",
+            "sv": "I Administration › Modeller kan du hämta gränser och resonemangsnivåer för Responses-modeller. Tillval för Zoom och priser för bildstorlekar visas inte längre som egna modeller. Modelltestet använder dina användaruppgifter i leverantörens konfigurerade HTTP-huvuden och visar vilken modell som inte klarade testet."
           }
         },
         {

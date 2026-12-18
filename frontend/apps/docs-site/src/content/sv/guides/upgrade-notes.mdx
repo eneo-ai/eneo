@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@8211c970fbf3
+translationSource: guides/upgrade-notes.mdx@2107c57c85f3
 ---
 
 import { Callout } from "nextra/components";
@@ -338,7 +338,17 @@ Lösenord som en administratör satt måste bytas vid första inloggningen (`403
 
 ### Modellanrop, validering och standardvärden [#model-provider-upgrade]
 
-Kontrollera före uppgraderingen att LiteLLM 1.114.0 stöder de regioner som anges i modell-id för Bedrock och Bedrock Mantle. Om ett id exempelvis börjar med `ap-southeast-3/` kan LiteLLM välja en annan region. Eneo stoppar nu sådana anrop. Efter uppgraderingen ser ni de berörda modellerna under **Administration › Modeller** med markeringen **Bedrock-regionen stöds inte**. Ange ett modell-id i en godkänd region som stöds innan ni använder modellen igen. Uppgraderingen behåller sparade inställningar och priser. Eneo döljer automatiskt upptäckta inställningar som leverantörens integration inte längre stöder.
+#### Kontrollera Bedrock-regioner före uppgraderingen
+
+1. Gå till **Administration › Modeller** och gå igenom sparade modell-id:n för varje leverantör av typen Bedrock eller Bedrock Mantle. Kontrollera regionen även efter transportprefix som `mantle/` och `invoke/`. LiteLLM 1.114.0 kan ignorera prefix som `ap-southeast-3/`, `eusc-de-east-1/` och `EU-NORTH-1/`. Eneo stoppar sådana anrop. Utan regionprefix används den konfigurerade regionen eller transportens standardregion. Ta inte bort prefixet för att kringgå kontrollen.
+2. Öppna modellistan i en uppgraderad testkopia. Leta efter **Bedrock-regionen stöds inte** eller kontrollera API-fältet `route_issue` för varje sparad modell. Att visa listan skickar ingen testfråga. Kontrollera att organisationen godkänner regionen och att modellen finns där innan ni testar den.
+3. Rätta id och priser för en textgenereringsmodell eller lägg till en ersättare om modellens id inte kan ändras. Om en inbäddningsmodell används behöver ni indexera om berört innehåll med den nya modellen, kontrollera sökresultaten och flytta beroenden innan ni tar den gamla modellen ur bruk. Behåll de befintliga vektorerna tills kontrollen är klar.
+
+Om ni behöver återställa installationen, använd en testad avbild med tillhörande beroenden. Använd inte berörda modeller förrän ni har kontrollerat regionen på nytt. Äldre versioner kan välja en annan region utan förvarning.
+
+#### Kontrollera modelltester och API-klienter
+
+Uppgraderingen behåller sparade inställningar och priser. Eneo uppdaterar automatiska resonemangsnivåer för Responses-modeller och döljer inställningar som integrationen inte längre stöder. Egna resonemangsnivåer behålls.
 
 När en administratör testar eller lägger till en modell för textgenerering, embeddings eller omrangordning skickar Eneo de utgående HTTP-huvuden som har konfigurerats för leverantören. Kontrollera [inställningarna för HTTP-huvuden](/guides/ai-providers) före testet. Dynamiska värden hämtas från den administratör som utför testet.
 
