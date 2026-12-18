@@ -372,17 +372,19 @@ async def test_widget_editors_read_the_policy_but_cannot_change_it(
         "max_retention_days": 120,
         "allow_external_tools": True,
         "allow_web_search": True,
+        "require_admin_approval": False,
         "require_access_approval": False,
     }
 
     resp = await client.patch(
         "/api/v1/admin/widget-policy/",
-        json={"max_daily_token_budget": 5_000_000},
+        json={"max_daily_token_budget": 5_000_000, "require_admin_approval": True},
         headers=_auth(widget_editor_token),
     )
     assert resp.status_code == 403, resp.text
     resp = await client.get("/api/v1/admin/widget-policy/", headers=_auth(admin_token))
     assert resp.json()["max_daily_token_budget"] == 300_000
+    assert resp.json()["require_admin_approval"] is False
 
 
 async def _reviewed_activation(client, token, widget_id):
