@@ -17,7 +17,11 @@ from eneo.completion_models.domain.model_kwargs_capabilities import (
 from eneo.files.file_models import File
 from eneo.logging.logging import LoggingDetails
 from eneo.main.models import NOT_PROVIDED, InDB, ModelId, NotProvided, partial_model
-from eneo.model_providers.domain.model_route import resolve_model_route
+from eneo.model_providers.domain.model_route import (
+    model_route_issue,
+    resolve_model_route,
+)
+from eneo.model_providers.presentation.model_provider_models import OptionalRouteIssue
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
@@ -392,6 +396,7 @@ class CompletionModelBase(BaseModel):
     def supported_model_kwargs(self) -> SupportedModelKwargs:
         return resolve_supported_model_kwargs(
             model_kwargs_capabilities=self.model_kwargs_capabilities,
+            model_name=self.name,
             reasoning=self.reasoning,
             provider_type=self._provider_type(),
             litellm_model_name=self.litellm_model_name,
@@ -448,6 +453,7 @@ class CompletionModelPublic(CompletionModel):
     credential_provider: Optional[str] = None
     security_classification: Optional[SecurityClassificationPublic] = None
     provider_name: Optional[str] = None
+    route_issue: OptionalRouteIssue = None
     deprecation_date: Optional[str] = None
     migrated_to_model_id: Optional[UUID] = None
 
@@ -460,7 +466,7 @@ class CompletionModelPublic(CompletionModel):
             created_at=completion_model.created_at,
             updated_at=completion_model.updated_at,
             name=completion_model.name,
-            nickname=completion_model.nickname,
+            nickname=completion_model.nickname or completion_model.name,
             family=completion_model.family,
             max_input_tokens=completion_model.max_input_tokens,
             max_output_tokens=completion_model.max_output_tokens,
@@ -503,6 +509,11 @@ class CompletionModelPublic(CompletionModel):
             provider_id=completion_model.provider_id,
             provider_name=completion_model.provider_name,
             provider_type=completion_model.provider_type,
+            route_issue=model_route_issue(
+                model_name=completion_model.name,
+                provider_type=completion_model.provider_type,
+                litellm_model_name=completion_model.litellm_model_name,
+            ),
             deprecation_date=completion_model.litellm_deprecation_date,
             migrated_to_model_id=getattr(
                 completion_model, "migrated_to_model_id", None
@@ -577,15 +588,7 @@ class ModelKwargs(BaseModel):
         # provider. response_format is intentionally unmanaged here — it is not
         # a SupportedModelKwargs field.
         updates: dict[str, None] = {}
-        for field_name in (
-            "temperature",
-            "top_p",
-            "reasoning_effort",
-            "verbosity",
-            "presence_penalty",
-            "frequency_penalty",
-            "top_k",
-        ):
+        for field_name in SupportedModelKwargs.model_fields:
             capability = getattr(supported, field_name)
             value = getattr(self, field_name)
             if not capability.accepts(value):

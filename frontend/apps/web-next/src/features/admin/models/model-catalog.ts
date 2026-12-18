@@ -1,63 +1,34 @@
 import type { EneoClient } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
-import type { ModelKind } from "./models";
+import { createTenantModel, type ModelKind } from "./models";
+import {
+  NO_STORED_REASONING_LEVELS,
+  reasoningLevelsPatch,
+  type ReasoningLevel
+} from "./reasoning-levels";
+import type { EmbeddingFamily, HostingRegion } from "./model-metadata-options";
 import type { ProviderCapabilities } from "./model-providers";
+import type { Schema } from "@/lib/api/models";
 
-/**
- * Normalized model suggestion used by the add-model wizard. Mirrors the Svelte
- * `ModelInfo` shape so the live `/models` fetch, the static capability catalog
- * and the LiteLLM `model-defaults` lookup all feed the same UI.
- */
-export interface CatalogModel {
-  name: string;
-  display_name?: string;
-  mode?: string;
-  max_input_tokens?: number;
-  max_output_tokens?: number;
-  supports_vision: boolean;
-  supports_function_calling: boolean;
-  supports_reasoning: boolean;
-  /** The levels the registry lists for the model; empty or absent when it lists none. */
-  reasoning_effort_options?: string[];
-  output_vector_size?: number;
-  // USD per token. Backend returns numbers (or null); null = not tracked.
-  input_cost_per_token?: number | null;
-  output_cost_per_token?: number | null;
-  cost_per_minute?: number | null;
-  cost_per_image?: number | null;
-}
+/** Live and static rows share the API contract. Only the form requires flags. */
+export type CatalogModel = Schema<"ModelCapability"> &
+  Partial<Pick<Schema<"LiveModel">, "display_name" | "mode">> &
+  Required<
+    Pick<
+      Schema<"ModelCapability">,
+      "supports_vision" | "supports_function_calling" | "supports_reasoning"
+    >
+  >;
 
 /** Providers whose API can't enumerate models (Azure lists deployments, not models). */
 export const NO_SUGGESTIONS_PROVIDERS = new Set(["azure"]);
 
-function num(value: unknown): number | undefined {
-  return typeof value === "number" ? value : undefined;
-}
-function cost(value: unknown): number | null | undefined {
-  if (value === null) return null;
-  if (typeof value === "number") return value;
-  if (typeof value === "string" && value.trim() !== "") return Number(value);
-  return undefined;
-}
-
-function mapCatalogModel(item: Record<string, unknown>): CatalogModel {
+function mapCatalogModel(item: Schema<"ModelCapability"> | Schema<"LiveModel">): CatalogModel {
   return {
-    name: String(item.name),
-    display_name: item.display_name != null ? String(item.display_name) : undefined,
-    mode: item.mode != null ? String(item.mode) : undefined,
-    max_input_tokens: num(item.max_input_tokens),
-    max_output_tokens: num(item.max_output_tokens),
-    supports_vision: (item.supports_vision as boolean | undefined) ?? false,
-    supports_function_calling: (item.supports_function_calling as boolean | undefined) ?? false,
-    supports_reasoning: (item.supports_reasoning as boolean | undefined) ?? false,
-    reasoning_effort_options: Array.isArray(item.reasoning_effort_options)
-      ? item.reasoning_effort_options.map(String)
-      : undefined,
-    output_vector_size: num(item.output_vector_size),
-    input_cost_per_token: cost(item.input_cost_per_token),
-    output_cost_per_token: cost(item.output_cost_per_token),
-    cost_per_minute: cost(item.cost_per_minute),
-    cost_per_image: cost(item.cost_per_image)
+    ...item,
+    supports_vision: item.supports_vision ?? false,
+    supports_function_calling: item.supports_function_calling ?? false,
+    supports_reasoning: item.supports_reasoning ?? false
   };
 }
 
@@ -68,7 +39,7 @@ export interface CatalogResult {
 
 /**
  * Live model list from a custom provider's API (enriched with LiteLLM
- * capability + cost metadata by the backend). Returns an error string instead
+ * capability + cost metadata by the backend). Returns a reason code instead
  * of throwing so the wizard can fall back to the static catalog gracefully.
  */
 export async function listProviderModels(
@@ -77,19 +48,19 @@ export async function listProviderModels(
   mode: ModelKind
 ): Promise<CatalogResult> {
   try {
-    const result = (await unwrap(
+    const result = await unwrap(
       api.GET("/api/v1/admin/model-providers/{provider_id}/models/", {
         params: { path: { provider_id: providerId }, query: { mode } }
       })
-    )) as Record<string, unknown>[];
-
-    if (!Array.isArray(result)) return { models: [], error: null };
-    const first = result[0];
-    if (first?.error) return { models: [], error: String(first.error) };
-
-    return { models: result.map(mapCatalogModel), error: null };
+    );
+    const models: CatalogModel[] = [];
+    for (const row of result) {
+      if ("error" in row) return { models: [], error: row.code ?? "provider_model_list_failed" };
+      models.push(mapCatalogModel(row));
+    }
+    return { models, error: null };
   } catch {
-    return { models: [], error: "provider_models_fetch_failed" };
+    return { models: [], error: "provider_model_list_failed" };
   }
 }
 
@@ -102,7 +73,7 @@ export function staticCatalogModels(
   if (NO_SUGGESTIONS_PROVIDERS.has(providerType)) return [];
   const capability = caps?.providers[providerType];
   if (!capability) return [];
-  const models = (capability.models[mode] ?? []) as Record<string, unknown>[];
+  const models = capability.models[mode] ?? [];
   return models.map(mapCatalogModel);
 }
 
@@ -113,17 +84,116 @@ export function staticCatalogModels(
 export async function getModelDefaults(
   api: EneoClient,
   modelName: string,
-  providerType?: string
+  providerType: string,
+  mode: ModelKind,
+  signal?: AbortSignal
 ): Promise<CatalogModel | null> {
   try {
-    const result = (await unwrap(
+    const result = await unwrap(
       api.GET("/api/v1/admin/model-providers/model-defaults/", {
-        params: { query: { model_name: modelName, provider_type: providerType ?? null } }
+        signal,
+        params: { query: { model_name: modelName, provider_type: providerType } }
       })
-    )) as Record<string, unknown>;
-    if (!result || typeof result !== "object" || result.error) return null;
+    );
+    if (!result.found || (result.mode && result.mode !== mode)) return null;
     return mapCatalogModel({ name: modelName, ...result });
   } catch {
     return null;
   }
+}
+
+/** The display name a pick is created with. */
+export function createdName(model: CatalogModel): string {
+  return model.display_name?.trim() || model.name;
+}
+
+/** The immutable selection and settings reviewed in one validation attempt. */
+export type CatalogBatch = Readonly<{
+  providerId: string;
+  providerType: string;
+  mode: ModelKind;
+  models: readonly CatalogModel[];
+  hosting: HostingRegion;
+  embeddingFamily: EmbeddingFamily;
+  selectedClassification: { id: string } | null;
+  ownLevels: ReadonlyMap<string, ReasoningLevel[]>;
+}>;
+
+export async function createCatalogBatch(api: EneoClient, batch: CatalogBatch) {
+  const {
+    providerId,
+    providerType,
+    mode,
+    models,
+    hosting,
+    embeddingFamily,
+    selectedClassification,
+    ownLevels
+  } = batch;
+  const results = await Promise.allSettled(
+    models.map((model) => {
+      const fields = {
+        provider_id: providerId,
+        name: model.name,
+        display_name: createdName(model),
+        family: providerType,
+        hosting,
+        security_classification: selectedClassification
+      };
+      if (mode === "image") {
+        return createTenantModel(api, mode, {
+          ...fields,
+          cost_per_image: model.cost_per_image ?? null,
+          default_size: "auto",
+          default_quality: "auto"
+        });
+      }
+      if (mode === "rerank") return createTenantModel(api, mode, fields);
+      if (mode === "transcription") {
+        return createTenantModel(api, mode, {
+          ...fields,
+          cost_per_minute: model.cost_per_minute ?? null
+        });
+      }
+      const prices = {
+        input_cost_per_token: model.input_cost_per_token ?? null,
+        output_cost_per_token: model.output_cost_per_token ?? null
+      };
+      if (mode === "embedding") {
+        return createTenantModel(api, mode, {
+          ...fields,
+          ...prices,
+          family: embeddingFamily,
+          dimensions: model.output_vector_size ?? null,
+          max_input: model.max_input_tokens ?? null
+        });
+      }
+      return createTenantModel(api, mode, {
+        ...fields,
+        ...prices,
+        max_input_tokens: model.max_input_tokens ?? 0,
+        max_output_tokens: model.max_output_tokens ?? 0,
+        vision: model.supports_vision,
+        reasoning: model.supports_reasoning,
+        ...reasoningLevelsPatch({
+          reasoning: model.supports_reasoning,
+          own: ownLevels.has(model.name),
+          levels: ownLevels.get(model.name) ?? [],
+          stored: NO_STORED_REASONING_LEVELS
+        }),
+        supports_tool_calling: model.supports_function_calling
+      });
+    })
+  );
+  const failures = results.filter((result) => result.status === "rejected");
+  // All failed: surface the real error (e.g. "model already exists") and
+  // keep the dialog open by throwing so onError runs.
+  if (models.length > 0 && failures.length === models.length) {
+    throw failures[0]?.reason;
+  }
+  return {
+    total: models.length,
+    failed: failures.length,
+    ids: results.flatMap((result) => (result.status === "fulfilled" ? [result.value.id] : []))
+  };
 }

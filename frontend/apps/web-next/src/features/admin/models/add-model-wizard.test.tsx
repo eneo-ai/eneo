@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Schema } from "@/lib/api/models";
 import { SECURITY_CLASSIFICATIONS_KEY } from "@/features/admin/security-classifications/security-classifications";
 import { expectNoAxeViolations } from "@/test/axe";
 import { flushAnnouncements, renderInApp, testQueryClient } from "@/test/render";
@@ -42,6 +43,11 @@ const capabilities = {
   default_fields: [{ name: "api_key", required: true, secret: true, in: "credentials" }]
 };
 
+const embeddingOnly = {
+  ...capabilities,
+  providers: { openai: { ...capabilities.providers.openai, modes: ["embedding", "rerank"] } }
+};
+
 const existing: ModelProvider = {
   id: "p-vllm",
   tenant_id: "t",
@@ -58,7 +64,7 @@ const existing: ModelProvider = {
 };
 
 /** The provider's live model list: one the catalog knows, one it does not. */
-const liveModels = [
+const liveModels: Schema<"LiveModel">[] = [
   {
     name: "gpt-5",
     mode: "completion",
@@ -101,7 +107,9 @@ function renderWizard({
   fixedKind,
   onCreated,
   imageModels = liveImageModels,
+  completionModels = liveModels,
   providerList = [existing],
+  security = false,
   capsLoaded = true
 }: {
   initialProviderId?: string;
@@ -114,7 +122,9 @@ function renderWizard({
   fixedKind?: ModelKind;
   onCreated?: (ids: string[]) => void;
   imageModels?: typeof liveImageModels;
+  completionModels?: typeof liveModels | { error: string; code: string }[];
   providerList?: ModelProvider[];
+  security?: boolean;
   capsLoaded?: boolean;
 } = {}) {
   api.GET.mockImplementation(
@@ -127,9 +137,9 @@ function renderWizard({
           return ok([
             { name: "multilingual-e5-large", mode: "embedding", output_vector_size: 1024 }
           ]);
-        return ok(liveModels);
+        return ok(completionModels);
       }
-      if (path.endsWith("/model-defaults/")) return ok({ error: "not found" });
+      if (path.endsWith("/model-defaults/")) return ok({ found: false });
       if (path === "/api/v1/admin/model-providers/") return ok(providerList);
       if (path === "/api/v1/admin/model-providers/capabilities/") return new Promise(() => {});
       return ok([]);
@@ -156,8 +166,8 @@ function renderWizard({
     image_models: []
   });
   queryClient.setQueryData(SECURITY_CLASSIFICATIONS_KEY, {
-    security_enabled: false,
-    security_classifications: []
+    security_enabled: security,
+    security_classifications: security ? [{ id: "internal", name: "Intern" }] : []
   });
   const onOpenChange = vi.fn();
   renderInApp(
@@ -186,8 +196,8 @@ async function toCredentials() {
   return dialog;
 }
 
-async function toModels(models: AdminModel[] = []) {
-  const result = renderWizard({ initialProviderId: "p-vllm", models });
+async function toModels(models: AdminModel[] = [], completionModels = liveModels) {
+  const result = renderWizard({ initialProviderId: "p-vllm", models, completionModels });
   await waitFor(() =>
     expect(within(result.dialog).getByRole("checkbox", { name: /gpt-5/ })).toBeTruthy()
   );
@@ -353,6 +363,125 @@ describe("the add-provider wizard's credentials", () => {
 });
 
 describe("the add-model wizard's catalog", () => {
+  const withLimits = liveModels.map((model) => ({
+    ...model,
+    max_input_tokens: 20000,
+    max_output_tokens: 2000
+  }));
+  const submissions = () =>
+    api.POST.mock.calls.map(([, options]) => options.body.model_name ?? options.body.name);
+
+  it.each([true, false])(
+    "locks the reviewed selection until creation (probe succeeds: %s)",
+    async (success) => {
+      const { dialog, onOpenChange } = await toModels([], withLimits);
+      const ui = within(dialog);
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => (finish = resolve));
+      api.POST.mockImplementation(async (path: string) => {
+        if (path.endsWith("/validate-model/")) {
+          await pending;
+          return ok({ success, error: "fixture refusal" });
+        }
+        return ok({ id: "created" });
+      });
+      const first = ui.getByRole("checkbox", { name: /gpt-5/ });
+      const other = ui.getByRole("checkbox", { name: /kommun-llama/ });
+      fireEvent.click(first);
+      fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+      await waitFor(() => expect(submissions()).toEqual(["gpt-5"]));
+      fireEvent.click(first);
+      fireEvent.click(other);
+      await act(async () => finish());
+      if (!success) {
+        expect((await ui.findByRole("alert")).textContent).toContain("gpt-5");
+        fireEvent.click(ui.getByRole("checkbox", { name: /Jag förstår/ }));
+        fireEvent.click(ui.getByRole("button", { name: "Skapa ändå" }));
+      }
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(submissions()).toEqual(["gpt-5", "gpt-5"]);
+      expect(api.POST.mock.calls[1]?.[1].body).toMatchObject({
+        provider_id: "p-vllm",
+        max_input_tokens: 20000
+      });
+    }
+  );
+
+  it("requires another probe after changing a selection with an acknowledged warning", async () => {
+    const { dialog } = await toModels([], withLimits);
+    const ui = within(dialog);
+    api.POST.mockImplementationOnce(() => ok({ success: false, error: "fixture refusal" }));
+    fireEvent.click(ui.getByRole("checkbox", { name: /gpt-5/ }));
+    fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+    fireEvent.click(await ui.findByRole("checkbox", { name: /Jag förstår/ }));
+    fireEvent.click(ui.getByRole("checkbox", { name: /gpt-5/ }));
+    fireEvent.click(ui.getByRole("checkbox", { name: /kommun-llama/ }));
+    expect(ui.queryByRole("button", { name: "Skapa ändå" })).toBeNull();
+    fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+    await waitFor(() => expect(submissions()).toEqual(["gpt-5", "kommun-llama", "kommun-llama"]));
+    expect(api.POST.mock.calls[1]?.[0]).toMatch(/validate-model/);
+  });
+
+  it("clears the previous validation error if creation fails after a successful retry", async () => {
+    const { dialog, onOpenChange } = await toModels();
+    const ui = within(dialog);
+    api.POST.mockResolvedValueOnce({
+      response: new Response("{}", { status: 503 }),
+      error: { message: "Validation backend down", eneo_error_code: 9999 }
+    })
+      .mockImplementationOnce(() => ok({ success: true }))
+      .mockResolvedValueOnce({
+        response: new Response("{}", { status: 409 }),
+        error: { message: "Name taken", eneo_error_code: 9017 }
+      });
+    fireEvent.click(ui.getByRole("checkbox", { name: /^gpt-5(?!-)/ }));
+    const submit = () => fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+    submit();
+    expect((await ui.findByRole("alert")).textContent).toContain("Validation backend down");
+    submit();
+    await waitFor(() => expect(toast.error.mock.calls[0]?.[0]).toMatch(/Namnet används redan/));
+    expect(ui.queryByRole("alert")).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("names a refused region even in a mixed batch and never offers to bypass it", async () => {
+    const { dialog } = await toModels([], withLimits);
+    const ui = within(dialog);
+    api.POST.mockImplementation((_path: string, { body }: { body: { model_name: string } }) =>
+      body.model_name === "gpt-5"
+        ? Promise.resolve({
+            response: new Response("{}", { status: 400 }),
+            error: { message: "refused", code: "unsupported_bedrock_region" }
+          })
+        : ok({ success: false, error: "other warning" })
+    );
+    fireEvent.click(ui.getByRole("checkbox", { name: /gpt-5/ }));
+    fireEvent.click(ui.getByRole("checkbox", { name: /kommun-llama/ }));
+    fireEvent.click(ui.getByRole("button", { name: /Lägg till 2 modell/ }));
+    const alert = await ui.findByRole("alert");
+    expect(alert.textContent).toContain("gpt-5");
+    expect(alert.textContent).toContain("Kontrollera regionen i modell-id");
+    expect(alert.textContent).toContain("kommun-llama");
+    expect(alert.textContent).toContain("other warning");
+    expect(ui.queryByRole("button", { name: "Skapa ändå" })).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(api.POST).toHaveBeenCalledTimes(2);
+    await expectNoAxeViolations(document.body);
+  });
+
+  it("preserves picks when cancelling a move back to the provider", async () => {
+    const { dialog } = await toModels();
+    const ui = within(dialog);
+    fireEvent.click(ui.getByRole("checkbox", { name: /gpt-5/ }));
+    fireEvent.click(ui.getByRole("button", { name: "Tillbaka" }));
+    const confirmation = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Avbryt" }));
+    expect(ui.getByRole<HTMLInputElement>("checkbox", { name: /gpt-5/ }).checked).toBe(true);
+    fireEvent.click(ui.getByRole("button", { name: "Tillbaka" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rensa och fortsätt" }));
+    await waitFor(() => expect(ui.queryByRole("checkbox", { name: /gpt-5/ })).toBeNull());
+  });
+
   it.each(["validation", "creation"])(
     "allows closing again after model %s fails",
     async (phase) => {
@@ -497,6 +626,75 @@ describe("the add-model wizard's catalog", () => {
     });
     expect(await screen.findByRole("option", { name: existing.name })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Endast chatt" })).toBeNull();
+  });
+
+  it("waits for the existing provider's model types before accepting an ID", async () => {
+    const { dialog, queryClient } = renderWizard({ capsLoaded: false });
+    const ui = within(dialog);
+    fireEvent.click(await ui.findByRole("button", { name: "Välj en befintlig leverantör" }));
+    fireEvent.click(ui.getByRole("button", { name: "Nästa" }));
+    expect(ui.queryByRole("textbox", { name: /Saknas modellen/ })).toBeNull();
+    expect(api.GET.mock.calls.some(([path]) => path.endsWith("/models/"))).toBe(false);
+
+    await act(async () => queryClient.setQueryData(CAPABILITIES_KEY, embeddingOnly));
+    expect(await ui.findByRole("checkbox", { name: /multilingual-e5-large/ })).toBeTruthy();
+    expect(ui.getByRole("textbox", { name: /Saknas modellen/ })).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(ui.getByRole("combobox", { name: /^Modelltyp/ }))
+    );
+    expect(
+      api.GET.mock.calls
+        .filter(([path]) => path.endsWith("/models/"))
+        .map(([, options]) => options.params.query.mode)
+    ).toEqual(["embedding"]);
+  });
+
+  it.each([true, false])(
+    "ignores an obsolete validation when capabilities change (success %s)",
+    async (success) => {
+      const { dialog, queryClient, onOpenChange } = await toModels();
+      const ui = within(dialog);
+      let resolve!: () => void;
+      const pending = new Promise<void>((done) => {
+        resolve = done;
+      });
+      api.POST.mockImplementationOnce(async () => {
+        await pending;
+        return ok({ success, error: "obsolete validation" });
+      });
+      fireEvent.click(ui.getByRole("checkbox", { name: /gpt-5/ }));
+      fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+      await waitFor(() => expect(api.POST).toHaveBeenCalledOnce());
+      await act(async () => queryClient.setQueryData(CAPABILITIES_KEY, embeddingOnly));
+      const pick = await ui.findByRole("checkbox", { name: /multilingual-e5-large/ });
+      await act(async () => {
+        resolve();
+        await pending;
+      });
+      expect(ui.queryByText("obsolete validation")).toBeNull();
+      expect(api.POST).toHaveBeenCalledOnce();
+      expect(onOpenChange).not.toHaveBeenCalled();
+      fireEvent.click(pick);
+      fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(api.POST.mock.calls.slice(1).map(([path]) => path)).toEqual([
+        "/api/v1/admin/model-providers/{provider_id}/validate-model/",
+        "/api/v1/admin/tenant-models/embedding/"
+      ]);
+    }
+  );
+
+  it("offers a way back if the loaded provider does not support the required model type", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: existing.id,
+      fixedKind: "image",
+      caps: embeddingOnly
+    });
+    const ui = within(dialog);
+    expect(await ui.findByText("Välj en leverantör.")).toBeTruthy();
+    expect(api.GET.mock.calls.some(([path]) => path.endsWith("/models/"))).toBe(false);
+    fireEvent.click(ui.getByRole("button", { name: "Tillbaka" }));
+    expect(ui.queryByText("Välj en leverantör.")).toBeNull();
   });
 
   it("waits for capabilities without starting a completion catalog in an image flow", async () => {
@@ -711,6 +909,67 @@ describe("the add-model wizard's catalog", () => {
     );
   });
 
+  it("keeps a catalog pick made during a manual model lookup", async () => {
+    const { dialog } = await toModels();
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.GET.mockImplementationOnce(async () => {
+      await pending;
+      return ok({ found: true, max_input_tokens: 4096, max_output_tokens: 512 });
+    });
+    fireEvent.change(id, { target: { value: "manual-model" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+    finish();
+    await within(dialog).findByRole("checkbox", { name: /manual-model/ });
+    expect(within(dialog).getByRole("button", { name: "Lägg till 2 modeller" })).toBeTruthy();
+  });
+
+  it("explains a denied model list without showing upstream content", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: "p-vllm",
+      completionModels: [{ code: "provider_authentication_failed", error: "private details" }]
+    });
+    await within(dialog).findByText(/Kontrollera API-nyckeln och behörigheterna/);
+    expect(dialog.textContent).not.toContain("private details");
+  });
+
+  it("drops a stale lookup even when the same ID is typed again", async () => {
+    const { dialog } = await toModels();
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    api.GET.mockImplementationOnce(async () => {
+      await pending;
+      return ok({ found: true, max_input_tokens: 4096, max_output_tokens: 512 });
+    });
+    fireEvent.change(id, { target: { value: "manual-model" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    fireEvent.change(id, { target: { value: "" } });
+    fireEvent.change(id, { target: { value: "manual-model" } });
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(within(dialog).queryByRole("checkbox", { name: /manual-model/ })).toBeNull();
+    expect((id as HTMLInputElement).value).toBe("manual-model");
+  });
+
+  it("translates a denied model probe with the provider error code", async () => {
+    const { dialog } = await toModels();
+    api.POST.mockImplementation(() =>
+      ok({ success: false, code: "provider_permission_denied", error: "Access denied" })
+    );
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("AI-leverantören nekade åtkomst till modellen");
+    expect(alert.textContent).not.toContain("Access denied");
+  });
+
   it("asks before creating models the provider did not accept", async () => {
     const { dialog, onOpenChange } = await toModels();
     api.POST.mockImplementation((path: string) =>
@@ -808,6 +1067,47 @@ describe("the add-model wizard's catalog", () => {
     expect(id.getAttribute("aria-invalid")).toBeNull();
   });
 
+  it("discards only the old kind's selection and keeps the provider settings", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: "p-vllm",
+      security: true,
+      caps: {
+        ...capabilities,
+        providers: { openai: { ...capabilities.providers.openai, modes: ["completion", "image"] } }
+      }
+    });
+    const ui = within(dialog);
+    const pick = async (name: RegExp, label: string) => {
+      const el = ui.getByRole("combobox", { name });
+      el.focus();
+      fireEvent.keyDown(el, { key: "Enter" });
+      fireEvent.click(await screen.findByRole("option", { name: label }));
+    };
+    await ui.findByRole("checkbox", { name: /^gpt-5/ });
+    await pick(/^Hosting-region/, "Sverige");
+    await pick(/^Säkerhetsklass/, "Intern");
+    await pick(/^Modelltyp/, "Bildgenerering");
+    const image = await ui.findByRole("checkbox", { name: /GPT Image 1/ });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(ui.getByRole("combobox", { name: /^Modelltyp/ }))
+    );
+    expect(ui.getByRole("combobox", { name: /^Hosting-region/ }).textContent).toContain("Sverige");
+    expect(ui.getByRole("combobox", { name: /^Säkerhetsklass/ }).textContent).toContain("Intern");
+    fireEvent.click(image);
+    await pick(/^Modelltyp/, "Chatt");
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Rensa och fortsätt" }));
+    const pickChat = await ui.findByRole("checkbox", { name: /^gpt-5/ });
+    expect(ui.queryByRole("checkbox", { name: /GPT Image 1/ })).toBeNull();
+    fireEvent.click(pickChat);
+    fireEvent.click(ui.getByRole("button", { name: "Lägg till 1 modell" }));
+    await waitFor(() => expect(submissions()).toEqual(["gpt-5", "gpt-5"]));
+    expect(api.POST.mock.calls[1]?.[1].body).toMatchObject({
+      hosting: "swe",
+      security_classification: { id: "internal" }
+    });
+  });
+
   it("creates an image model with its per-image price and the auto request defaults", async () => {
     const imageCapable = {
       ...capabilities,
@@ -834,6 +1134,7 @@ describe("the add-model wizard's catalog", () => {
       "/api/v1/admin/model-providers/{provider_id}/validate-model/",
       {
         params: { path: { provider_id: "p-vllm" } },
+        signal: expect.any(AbortSignal),
         body: { model_name: "gpt-image-1", model_type: "image" }
       }
     );
@@ -905,6 +1206,7 @@ describe("the add-model wizard's catalog", () => {
       "/api/v1/admin/model-providers/{provider_id}/validate-model/",
       {
         params: { path: { provider_id: "p-vllm" } },
+        signal: expect.any(AbortSignal),
         body: { model_name: "Qwen/Qwen3-Reranker-4B", model_type: "rerank" }
       }
     );

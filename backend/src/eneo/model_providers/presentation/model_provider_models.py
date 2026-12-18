@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -8,6 +8,14 @@ from eneo.model_providers.domain.connection_check import (
     ConnectionCheckError,
     ConnectionCheckStatus,
 )
+from eneo.model_providers.domain.model_route import ModelRouteIssue
+
+# Model responses also appear in the versioned chat stream. A healthy route
+# must leave its existing representation unchanged.
+OptionalRouteIssue = Annotated[
+    ModelRouteIssue | None, Field(exclude_if=lambda issue: issue is None)
+]
+
 
 _KEY_EXPIRES_ON_DESCRIPTION = (
     "Date the API key stops working, entered by an admin so the key can be "

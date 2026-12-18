@@ -48,15 +48,6 @@ if TYPE_CHECKING:
     from eneo.spaces.space_service import SpaceService
 
 
-def _litellm_token_counter_name(model: "CompletionModel") -> str:
-    # TenantModelAdapter sends requests as "<provider_type>/<name>" — counting
-    # with the same identifier resolves the same litellm tokenizer instead of
-    # silently falling back to the default one.
-    if model.provider_id and model.provider_type:
-        return f"{model.provider_type}/{model.name}"
-    return model.name
-
-
 class ConversationService:
     """
     Service for handling conversations with assistants and group chats.
@@ -232,7 +223,7 @@ class ConversationService:
             tool_assistant_id=tool_assistant_id,
             assistant_target=baseline_target,
         )
-        model_name = _litellm_token_counter_name(model)
+        model_name = model.get_model_route()
 
         # count_tokens already returns 0 for empty input — no need to short-circuit.
         input_tokens = count_tokens(question, model_name) + selector_tokens
@@ -503,7 +494,7 @@ class ConversationService:
             question, group_chat.assistants
         )
         selector_tokens = count_tokens(
-            selection_prompt, _litellm_token_counter_name(selector_model)
+            selection_prompt, selector_model.get_model_route()
         )
         return min(models, key=lambda model: model.token_limit), selector_tokens
 

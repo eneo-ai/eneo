@@ -7,27 +7,8 @@ export type ModelProvider = Schema<"ModelProviderPublic">;
 export type ModelProviderUpdate = Schema<"ModelProviderUpdate">;
 export type ConnectionCheckError = Schema<"ConnectionCheckError">;
 
-/**
- * The `/capabilities/` endpoint is free-form (`{[key]: unknown}`) in the
- * OpenAPI schema; these interfaces mirror what the backend actually returns
- * (see the Svelte `modelProviderCapabilities`) so we can render the
- * provider-specific credential/config fields with types.
- */
-export interface ProviderFieldDef {
-  name: string;
-  required: boolean;
-  secret: boolean;
-  in: "credentials" | "config";
-}
-export interface ProviderCapability {
-  modes: string[];
-  models: Record<string, unknown[]>;
-  fields: ProviderFieldDef[];
-}
-export interface ProviderCapabilities {
-  providers: Record<string, ProviderCapability>;
-  default_fields: ProviderFieldDef[];
-}
+export type ProviderFieldDef = Schema<"SerializedField">;
+export type ProviderCapabilities = Schema<"ProviderCatalog">;
 
 export const PROVIDERS_KEY = ["admin-model-providers"];
 
@@ -44,11 +25,8 @@ export function providerCapabilitiesQueryOptions(api: EneoClient) {
   return queryOptions({
     queryKey: CAPABILITIES_KEY,
     staleTime: Infinity, // capability metadata is static for a deployment
-    queryFn: async (): Promise<ProviderCapabilities> =>
-      // The endpoint is typed as a free-form object; shape verified above.
-      (await unwrap(
-        api.GET("/api/v1/admin/model-providers/capabilities/")
-      )) as unknown as ProviderCapabilities
+    queryFn: (): Promise<ProviderCapabilities> =>
+      unwrap(api.GET("/api/v1/admin/model-providers/capabilities/"))
   });
 }
 

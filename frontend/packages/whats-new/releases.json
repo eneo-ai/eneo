@@ -202,6 +202,60 @@
           }
         },
         {
+          "id": "model-provider-permission-denied",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "See when a model provider denies access",
+            "sv": "Se när en modellleverantör nekar åtkomst"
+          },
+          "body": {
+            "en": "If the AI provider denies access to the model, the error message tells you to contact your administrator.",
+            "sv": "Om AI-leverantören nekar åtkomst till modellen får du ett meddelande om att kontakta din administratör."
+          }
+        },
+        {
+          "id": "streamed-tool-arguments",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "Use tools when the assistant streams its reply",
+            "sv": "Använd verktyg medan svaret skrivs"
+          },
+          "body": {
+            "en": "When an assistant sends instructions to a tool at the end of a streamed reply, the tool now receives the details it needs to complete your request.",
+            "sv": "När assistenten skickar instruktioner till ett verktyg först i slutet av ett strömmat svar får verktyget nu med alla uppgifter som behövs för din fråga."
+          }
+        },
+        {
+          "id": "bedrock-region-check",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Find models with an unsupported Bedrock region",
+            "sv": "Hitta modeller med en Bedrock-region som saknar stöd"
+          },
+          "body": {
+            "en": "Administration › Models flags saved models whose requested region cannot be used. Eneo stops the request before it can reach a different region. Check the model ID or add a replacement in an approved region.",
+            "sv": "I Administration › Modeller ser du när en sparad modell inte kan nås i den angivna regionen. Eneo stoppar anropet innan det kan gå till en annan region. Kontrollera modell-id:t eller lägg till en ersättare i en godkänd region."
+          }
+        },
+        {
+          "id": "model-settings-and-prices",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Keep prices and settings with the right model",
+            "sv": "Behåll priser och inställningar för rätt modell"
+          },
+          "body": {
+            "en": "In Administration › Models, you can edit descriptions without resetting model settings. If you switch back to a model ID before saving, you recover your price edits. In the standard web app you can cancel validation and keep the queue, or finish an incomplete draft before saving the other models.",
+            "sv": "I Administration › Modeller kan du ändra en beskrivning utan att återställa modellens inställningar. Byter du tillbaka till ett modell-id innan du sparar får du tillbaka dina prisändringar. I den vanliga webbappen kan du avbryta valideringen och behålla kön eller fylla i ett påbörjat utkast innan du sparar de andra modellerna."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",
@@ -347,6 +401,20 @@
           "body": {
             "en": "An assistant with the Ask a file function can take the pictures out of an attached PDF, Word or PowerPoint file and place them in a new document, for example when moving content into your organisation's template. Charts and diagrams drawn as vector graphics cannot be taken out.",
             "sv": "En assistent med funktionen Fråga fil kan ta ut bilderna ur en bifogad PDF-, Word- eller PowerPoint-fil och placera dem i ett nytt dokument, till exempel när innehåll flyttas till organisationens mall. Diagram och figurer som är ritade som vektorgrafik kan inte tas ut."
+          }
+        },
+        {
+          "id": "model-catalog-pricing-entries",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Check models and their settings before adding them",
+            "sv": "Kontrollera modeller innan du lägger till dem"
+          },
+          "body": {
+            "en": "Administration › Models now suggests Responses models with known limits. Enter a model ID before setting prices. Model tests use your user attributes in the provider’s configured headers. If only some models are saved, you can see which ones failed and retry just those.",
+            "sv": "I Administration › Modeller får du nu förslag på Responses-modeller med kända gränser. Ange modellens id innan du sätter priser. Modelltestet använder dina användaruppgifter i leverantörens konfigurerade HTTP-huvuden. Om bara vissa modeller sparas ser du vilka som misslyckades och kan försöka igen med just dem."
           }
         },
         {

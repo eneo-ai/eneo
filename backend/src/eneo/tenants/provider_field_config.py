@@ -11,7 +11,7 @@ Each field definition has:
   - in: "credentials" or "config" — where the value is stored in the API payload
 """
 
-from typing import Protocol
+from typing import Literal, Protocol
 
 from typing_extensions import TypedDict
 
@@ -23,11 +23,14 @@ class CredentialRequest(Protocol):
     def api_key(self) -> str | None: ...
 
 
+FieldLocation = Literal["credentials", "config"]
+
+
 class FieldDefinition(TypedDict):
     name: str
     required: bool
     secret: bool
-    in_: str  # "credentials" or "config"
+    in_: FieldLocation
 
 
 # Canonical alias mapping — maps variant names to their canonical provider type

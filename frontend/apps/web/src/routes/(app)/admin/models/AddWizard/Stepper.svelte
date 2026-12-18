@@ -3,7 +3,7 @@
 <!--
   Linear stepper used by the AddWizard. Three states per step:
     - active     — currently shown
-    - completed  — passed (and clickable to revisit)
+    - completed  — passed (clickable unless the step was skipped)
     - upcoming   — not yet reached (not clickable)
 
   Implemented as a labelled <nav> with <button>s so screenreaders can move
@@ -47,7 +47,7 @@
 <nav class="flex items-center" aria-label={ariaLabel}>
   {#each steps as step, i (step.id)}
     {@const status = statusOf(i)}
-    {@const clickable = status === "completed" || (status !== "active" && step.canJumpTo)}
+    {@const clickable = status !== "active" && (step.canJumpTo ?? status === "completed")}
     <button
       type="button"
       data-status={status}

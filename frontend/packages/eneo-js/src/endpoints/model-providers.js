@@ -111,7 +111,6 @@ export function initModelProviders(client) {
      * clients) get only what they need.
      *
      * @param {{id: string, mode?: "completion" | "embedding" | "transcription" | "image" | "rerank"}} args
-     * @returns {Promise<any>}
      * @throws {EneoError}
      * */
     listModels: async ({ id, mode }) => {
@@ -158,7 +157,6 @@ export function initModelProviders(client) {
 
     /**
      * Get supported model types and top models per provider type from LiteLLM.
-     * @returns {Promise<any>}
      * @throws {EneoError}
      * */
     getCapabilities: async () => {
@@ -173,14 +171,15 @@ export function initModelProviders(client) {
      * Validate that a model works with a provider by making a minimal API call.
      * @param {{id: string}} provider
      * @param {{model_name: string, model_type?: string}} body
-     * @returns {Promise<any>}
+     * @param {AbortSignal} [signal]
      * @throws {EneoError}
      * */
-    validateModel: async ({ id }, { model_name, model_type = "completion" }) => {
+    validateModel: async ({ id }, { model_name, model_type = "completion" }, signal) => {
       const res = await client.fetch(
         "/api/v1/admin/model-providers/{provider_id}/validate-model/",
         {
           method: "post",
+          signal,
           params: { path: { provider_id: id } },
           requestBody: {
             "application/json": { model_name, model_type }
@@ -200,7 +199,6 @@ export function initModelProviders(client) {
      * Azure-served gpt-4o would otherwise resolve to openai/gpt-4o prices.
      * @param {string} modelName The model identifier to look up
      * @param {string} [providerType] Canonical provider type (e.g. "openai", "azure")
-     * @returns {Promise<any>}
      * @throws {EneoError}
      * */
     getModelDefaults: async (modelName, providerType) => {

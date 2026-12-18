@@ -215,11 +215,20 @@ test("model parity: sorts rows, edits token budgets and default, and names provi
   expect(writes).toEqual([]);
   await edit.getByLabel("Max indatatokens", { exact: true }).fill("128000");
   await edit.getByRole("switch", { name: "Ange som standardmodell" }).uncheck();
+  const identifier = edit.getByRole("textbox", { name: "Modellidentifierare", exact: true });
+  await expect(edit.getByLabel(/^Indata-pris/)).toHaveValue("5");
+  await identifier.fill("provider/new-model");
+  await expect(edit.getByLabel(/^Indata-pris/)).toHaveValue("");
+  await expect(edit.getByLabel(/^Utdata-pris/)).toHaveValue("");
+  await edit.getByLabel(/^Indata-pris/).fill("0");
   await edit.getByRole("button", { name: "Spara", exact: true }).click();
   await expect(edit).not.toBeVisible();
   expect(writes).toEqual([
     expect.objectContaining({
       is_default: false,
+      name: "provider/new-model",
+      input_cost_per_token: 0,
+      output_cost_per_token: null,
       max_input_tokens: 128000,
       max_output_tokens: 4096
     })
@@ -320,4 +329,64 @@ test.describe("model parity on a touch screen", () => {
       expect.objectContaining({ family: "e5", hosting: "swe", name: "multilingual-e5-large" })
     ]);
   });
+});
+
+test("switching model type by keyboard retains focus, hosting and classification", async ({
+  page
+}) => {
+  const { writes } = await fixtures(page);
+  await page.goto("/admin/models");
+  await page
+    .getByRole("button", { name: "Lägg till modell i Fixture provider", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Lägg till modell", exact: true });
+  await dialog.getByRole("combobox", { name: /^Hosting-region/ }).click();
+  await page.getByRole("option", { name: "Sverige", exact: true }).click();
+  await dialog.getByRole("combobox", { name: /^Säkerhetsklass/ }).click();
+  await page.getByRole("option", { name: "Intern", exact: true }).click();
+  const type = dialog.getByRole("combobox", { name: /^Modelltyp/ });
+  await type.press("Enter");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(type).toContainText("Inbäddning");
+  await expect(type).toBeFocused();
+  await dialog.getByRole("checkbox", { name: /multilingual-e5-large/ }).check();
+  await dialog.getByRole("button", { name: "Lägg till 1 modell", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(writes).toEqual([
+    expect.objectContaining({ hosting: "swe", security_classification: { id: classification.id } })
+  ]);
+});
+
+test("a rejected model ID gets a focused error and cannot be created anyway", async ({ page }) => {
+  const { writes } = await fixtures(page);
+  const name = "eusc-de-east-1/example";
+  await page.route("**/api/v1/admin/model-providers/provider-fixture/models/**", (route) =>
+    route.fulfill({
+      headers: sessionResponseHeaders(route),
+      json: [{ name, mode: "completion", max_input_tokens: 8192, max_output_tokens: 2048 }]
+    })
+  );
+  await page.route("**/api/v1/admin/model-providers/provider-fixture/validate-model/", (route) =>
+    route.fulfill({
+      status: 400,
+      headers: sessionResponseHeaders(route),
+      json: { message: "Unsupported region", code: "unsupported_bedrock_region" }
+    })
+  );
+  await page.goto("/admin/models");
+  await page
+    .getByRole("button", { name: "Lägg till modell i Fixture provider", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Lägg till modell", exact: true });
+  const checkbox = dialog.getByRole("checkbox", { name: /eusc-de-east-1/ });
+  await checkbox.check();
+  await dialog.getByRole("button", { name: "Lägg till 1 modell", exact: true }).press("Enter");
+  const error = dialog.getByRole("alert").filter({ hasText: name });
+  await expect(error).toBeFocused();
+  await expect(error).toContainText("Kontrollera regionen i modell-id");
+  await expect(dialog.getByRole("button", { name: "Skapa ändå" })).toHaveCount(0);
+  await checkbox.uncheck();
+  await expect(error).toHaveCount(0);
+  expect(writes).toEqual([]);
 });

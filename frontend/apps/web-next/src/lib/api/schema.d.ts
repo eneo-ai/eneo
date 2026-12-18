@@ -13428,6 +13428,8 @@ export interface components {
       security_classification?: components["schemas"]["SecurityClassificationPublic"] | null;
       /** Provider Name */
       provider_name?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /**
@@ -13545,6 +13547,8 @@ export interface components {
       security_classification?: components["schemas"]["SecurityClassificationPublic"] | null;
       /** Provider Name */
       provider_name?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /** Meets Security Classification */
@@ -15281,6 +15285,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
     };
@@ -15414,6 +15420,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /** Meets Security Classification */
@@ -16528,6 +16536,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /**
@@ -16608,6 +16618,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /**
@@ -17337,6 +17349,37 @@ export interface components {
     Limits: {
       info_blobs: components["schemas"]["InfoBlobLimits"];
       attachments: components["schemas"]["AttachmentLimits"];
+    };
+    /** LiveModel */
+    LiveModel: {
+      /** Max Input Tokens */
+      max_input_tokens?: number | null;
+      /** Max Output Tokens */
+      max_output_tokens?: number | null;
+      /** Output Vector Size */
+      output_vector_size?: number | null;
+      /** Supports Vision */
+      supports_vision?: boolean;
+      /** Supports Function Calling */
+      supports_function_calling?: boolean;
+      /** Supports Reasoning */
+      supports_reasoning?: boolean;
+      /** Reasoning Effort Options */
+      reasoning_effort_options?: string[];
+      /** Input Cost Per Token */
+      input_cost_per_token?: number | null;
+      /** Output Cost Per Token */
+      output_cost_per_token?: number | null;
+      /** Cost Per Minute */
+      cost_per_minute?: number | null;
+      /** Cost Per Image */
+      cost_per_image?: number | null;
+      /** Name */
+      name: string;
+      /** Mode */
+      mode: string;
+      /** Display Name */
+      display_name?: string;
     };
     /** LocalPasswordPolicy */
     LocalPasswordPolicy: {
@@ -18333,6 +18376,62 @@ export interface components {
        */
       requires_manual_recalculation?: boolean;
     };
+    /** ModelCapability */
+    ModelCapability: {
+      /** Max Input Tokens */
+      max_input_tokens?: number | null;
+      /** Max Output Tokens */
+      max_output_tokens?: number | null;
+      /** Output Vector Size */
+      output_vector_size?: number | null;
+      /** Supports Vision */
+      supports_vision?: boolean;
+      /** Supports Function Calling */
+      supports_function_calling?: boolean;
+      /** Supports Reasoning */
+      supports_reasoning?: boolean;
+      /** Reasoning Effort Options */
+      reasoning_effort_options?: string[];
+      /** Input Cost Per Token */
+      input_cost_per_token?: number | null;
+      /** Output Cost Per Token */
+      output_cost_per_token?: number | null;
+      /** Cost Per Minute */
+      cost_per_minute?: number | null;
+      /** Cost Per Image */
+      cost_per_image?: number | null;
+      /** Name */
+      name: string;
+    };
+    /** ModelDefaultsResponse */
+    ModelDefaultsResponse: {
+      /** Max Input Tokens */
+      max_input_tokens?: number | null;
+      /** Max Output Tokens */
+      max_output_tokens?: number | null;
+      /** Output Vector Size */
+      output_vector_size?: number | null;
+      /** Supports Vision */
+      supports_vision?: boolean;
+      /** Supports Function Calling */
+      supports_function_calling?: boolean;
+      /** Supports Reasoning */
+      supports_reasoning?: boolean;
+      /** Reasoning Effort Options */
+      reasoning_effort_options?: string[];
+      /** Input Cost Per Token */
+      input_cost_per_token?: number | null;
+      /** Output Cost Per Token */
+      output_cost_per_token?: number | null;
+      /** Cost Per Minute */
+      cost_per_minute?: number | null;
+      /** Cost Per Image */
+      cost_per_image?: number | null;
+      /** Found */
+      found: boolean;
+      /** Mode */
+      mode?: string;
+    };
     /** ModelId */
     ModelId: {
       /**
@@ -18403,6 +18502,13 @@ export interface components {
       frequency_penalty?: number | null;
       /** Top K */
       top_k?: number | null;
+    };
+    /** ModelListError */
+    ModelListError: {
+      /** Error */
+      error: string;
+      /** Code */
+      code: string;
     };
     /**
      * ModelMigrationHistory
@@ -18770,6 +18876,17 @@ export interface components {
        * Format: date-time
        */
       last_updated: string;
+    };
+    /** ModelValidationResult */
+    ModelValidationResult: {
+      /** Success */
+      success: boolean;
+      /** Message */
+      message?: string;
+      /** Error */
+      error?: string;
+      /** Code */
+      code?: string;
     };
     /**
      * ModelsPresentation
@@ -21172,6 +21289,26 @@ export interface components {
        */
       email: string;
     };
+    /** ProviderCapabilities */
+    ProviderCapabilities: {
+      /** Modes */
+      modes: string[];
+      /** Models */
+      models: {
+        [key: string]: components["schemas"]["ModelCapability"][];
+      };
+      /** Fields */
+      fields: components["schemas"]["SerializedField"][];
+    };
+    /** ProviderCatalog */
+    ProviderCatalog: {
+      /** Providers */
+      providers: {
+        [key: string]: components["schemas"]["ProviderCapabilities"];
+      };
+      /** Default Fields */
+      default_fields: components["schemas"]["SerializedField"][];
+    };
     /** PublishedSkillPublic */
     PublishedSkillPublic: {
       /**
@@ -21440,6 +21577,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /** Candidate Factor */
@@ -21507,6 +21646,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /** Candidate Factor */
@@ -21953,6 +22094,20 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /** SerializedField */
+    SerializedField: {
+      /** Name */
+      name: string;
+      /** Required */
+      required: boolean;
+      /** Secret */
+      secret: boolean;
+      /**
+       * In
+       * @enum {string}
+       */
+      in: "credentials" | "config";
     };
     /**
      * ServiceAccountAuthCallback
@@ -25471,6 +25626,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /** Migrated To Model Id */
@@ -25538,6 +25695,8 @@ export interface components {
       provider_name?: string | null;
       /** Provider Type */
       provider_type?: string | null;
+      /** Route Issue */
+      route_issue?: "unsupported_bedrock_region" | null;
       /** Deprecation Date */
       deprecation_date?: string | null;
       /** Migrated To Model Id */
@@ -32709,6 +32868,8 @@ export interface operations {
                   components["schemas"]["SecurityClassificationPublic"] | null;
                 /** Provider Name */
                 provider_name?: string | null;
+                /** Route Issue */
+                route_issue?: "unsupported_bedrock_region" | null;
                 /** Deprecation Date */
                 deprecation_date?: string | null;
               };
@@ -33324,6 +33485,8 @@ export interface operations {
                   components["schemas"]["SecurityClassificationPublic"] | null;
                 /** Provider Name */
                 provider_name?: string | null;
+                /** Route Issue */
+                route_issue?: "unsupported_bedrock_region" | null;
                 /** Deprecation Date */
                 deprecation_date?: string | null;
               };
@@ -35031,6 +35194,8 @@ export interface operations {
                       components["schemas"]["SecurityClassificationPublic"] | null;
                     /** Provider Name */
                     provider_name?: string | null;
+                    /** Route Issue */
+                    route_issue?: "unsupported_bedrock_region" | null;
                     /** Deprecation Date */
                     deprecation_date?: string | null;
                   };
@@ -43734,6 +43899,8 @@ export interface operations {
                   components["schemas"]["SecurityClassificationPublic"] | null;
                 /** Provider Name */
                 provider_name?: string | null;
+                /** Route Issue */
+                route_issue?: "unsupported_bedrock_region" | null;
                 /** Deprecation Date */
                 deprecation_date?: string | null;
               };
@@ -45989,9 +46156,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ProviderCatalog"];
         };
       };
     };
@@ -46081,9 +46246,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ModelDefaultsResponse"];
         };
       };
       /** @description Validation Error */
@@ -46415,9 +46578,8 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          }[];
+          "application/json":
+            components["schemas"]["LiveModel"][] | components["schemas"]["ModelListError"][];
         };
       };
       /** @description Forbidden */
@@ -46606,9 +46768,16 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ModelValidationResult"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
         };
       };
       /** @description Forbidden */

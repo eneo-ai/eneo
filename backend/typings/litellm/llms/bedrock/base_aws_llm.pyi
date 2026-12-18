@@ -1,0 +1,3 @@
+class BaseAWSLLM:
+    @classmethod
+    def validate_aws_region_name(cls, aws_region_name: str | None) -> None: ...

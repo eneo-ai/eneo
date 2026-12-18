@@ -65,6 +65,12 @@ function tools, including Eneo's MCP tools. Tool calls with reasoning enabled
 require the Responses API; selecting `none` is not a replacement for configuring
 that API when reasoning is needed. See [Azure's reasoning model documentation](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning).
 
+### Model settings after an upgrade
+
+Eneo keeps your model settings when you change a description, label or price. Changing the model ID or switching reasoning on or off updates the available settings. Manually chosen reasoning levels stay in effect while reasoning is enabled.
+
+An upgrade can change which settings a provider accepts. Eneo hides sampling controls when the registry explicitly rules them out and uses the registry’s current list of reasoning levels for automatically configured models. Your saved settings stay in place. Check your assistants after an upgrade if they depend on a particular level or sampling value.
+
 ### Reasoning levels for models Eneo cannot look up
 
 Eneo reads a model's reasoning levels from LiteLLM's model registry. A model the
@@ -107,11 +113,13 @@ Eneo uses LiteLLM's built-in model registry to determine which providers and mod
 
 2. **If a provider is missing from LiteLLM** — you can still connect it using any provider type that speaks the OpenAI protocol. For example, use **`hosted_vllm`**, **`openai`**, or **`ollama`** and point it at your endpoint. The only requirement is that the server exposes an OpenAI-compatible API (`/v1/chat/completions`, `/v1/embeddings`).
 
-3. **Want a provider to appear with its own name and model list?** Send a PR to the [LiteLLM project](https://github.com/BerriAI/litellm) to add it to their model registry. Once merged, it will automatically appear in Eneo with its models listed.
+3. **Want a provider to appear with its own name and model list?** Send a PR to the [LiteLLM project](https://github.com/BerriAI/litellm) to add it to their model registry. The provider appears when Eneo ships a LiteLLM version that includes it.
 
 <Callout type="info">
-  The Admin UI fetches capabilities from LiteLLM's model registry on load, including supported models, context windows, and feature flags (vision, tool use, reasoning). The backend Docker image sets `LITELLM_LOCAL_MODEL_COST_MAP=True`, so this is the catalog bundled with the installed LiteLLM version: it changes when Eneo upgrades LiteLLM, and the backend does not download it from GitHub at startup. Set the same variable if you run the backend outside the image.
+  The Admin UI fetches capabilities from LiteLLM's model registry on load, including supported models, context windows, and feature flags (vision, tool use, reasoning). The backend Docker image uses the model catalog and Anthropic beta header rules bundled with the installed LiteLLM version. This avoids a GitHub download at startup and on the first Claude request, including through Bedrock Mantle. If you run the backend outside the image, set both `LITELLM_LOCAL_MODEL_COST_MAP=True` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True` for the same behaviour.
 </Callout>
+
+For an isolated installation, those two flags alone still allow some token counters to fetch files, for example from Hugging Face for Llama 3. Set `LITELLM_OFFLINE_MODE=true` before starting the API and workers to disable those token counter downloads. This setting does not guarantee offline operation. For example, LiteLLM can still request a prompt template from Hugging Face for an imported Llama model on Bedrock. In isolated deployments, restrict outbound traffic and test the actual model IDs you plan to use. Compare token counts for representative prompts with the model's own tokenizer before relying on context limits or cost estimates. A fallback tokenizer can produce different counts. Inference still needs access to the configured model endpoint.
 
 ---
 
@@ -133,9 +141,29 @@ Navigate to **Admin** → **Models** and click **Add Model**. The wizard guides 
 
 3. **Select models** — The wizard queries the provider's API (or LiteLLM's registry) to list available models with metadata (context window, vision support, etc.). Select the models you want to enable.
 
+   Prices and limits belong to a provider and model ID. Enter a model ID to enable price fields. If you change the ID, enter prices for the new model or switch back before saving to recover your edits. Changing the display name keeps the prices. A blank price is unknown. A zero price means the model is free.
+
+   In the standard web app, changing a suggested ID removes the label, limits and capabilities supplied by the catalog. Check the settings you entered yourself and fill in the missing fields for the new model. If you edit the form while a lookup is running, Eneo keeps your edits. When you select **Finish** with models in the queue and another model partly filled in, you can return to the draft or discard it and continue with the queue.
+
+   In the standard web app, going back and selecting the same provider keeps your draft and queued models. Confirm before discarding them when switching providers. You can cancel validation without losing the queue. Once saving starts, wait for the results. If only some models were saved, review the error for each remaining model and retry the ones still in the queue. The beta asks before clearing a selection when going back or changing model type. Changing type keeps your hosting and security classification settings.
+
+   If a provider rejects a test, check the model ID shown beside the error. **Create anyway** applies only to the selection you tested. You cannot override a blocked region. A failed HTTP request to Eneo requires a new validation.
+
+   Eneo treats Responses models as completion models. Some provider entries lack token limits, so you may need to enter an ID and supply limits yourself. Reasoning levels you set manually take precedence over automatic suggestions. Looking up prices on an existing embedding model in the standard web app preserves its dimensions and input limit.
+
+#### Amazon Bedrock regions
+
+For Bedrock and Bedrock Mantle, use the exact lowercase region in the model ID, for example `eu-north-1/<model-id>`, if the region and model are available and approved for your organisation. Eneo blocks IDs with an unrecognised path or a region the installed SDK cannot route. A family prefix such as `llama/` before the region can make the SDK ignore the region. For a Bedrock ARN, include the lowercase region inside the ARN and omit any extra region prefix. Without a region prefix the SDK uses the configured region or a transport default. Removing a prefix can therefore change where your request goes.
+
+For a Bedrock agent, use `agent/<agent-id>/<alias-id>` with the two ten-character AWS identifiers. This format uses the configured region or the SDK default. For AgentCore, use `agentcore/<runtime-arn>` with the lowercase region inside the ARN.
+
+Look for **Unsupported Bedrock region** under **Administration › Models**. Check the ID of an affected completion model and its prices. For other model types, add a replacement in an approved region. [Review the upgrade checklist](/guides/upgrade-notes#model-provider-upgrade) before moving dependencies or reindexing collections.
+
 ### Step 2: Test Connectivity
 
-After adding a provider, use the **Test** button to verify that credentials are valid and the endpoint is reachable. The system makes a minimal API call to confirm connectivity.
+Check the provider connection to verify that the endpoint is reachable and the credentials work. This check lists models where supported.
+
+When you test or add a completion, embedding or rerank model, Eneo also makes a small request using the model’s credentials and outbound headers. Dynamic header values come from the administrator running the test. A different user’s request can therefore have a different result. Image and transcription models are checked for a valid route without generating an image or uploading audio.
 
 A stored API key is only ever sent to the endpoint it was entered for. When you change a provider's endpoint (scheme, host, port or base path), the edit dialog asks for the API key again and the backend rejects the change unless a new key is supplied. Renaming a provider, toggling it, or re-entering the same endpoint in a different spelling does not require the key. Providers configured without a key can change endpoint freely.
 
@@ -222,7 +250,8 @@ Outbound headers are available for the self-hosted OpenAI-compatible provider ty
 | Transcription | Yes |
 | Image generation, including edits of an existing image | Yes |
 | Reranking of search results | Yes |
-| Connectivity tests, model validation and model listing in the admin UI | No; these are not user traffic |
+| Model validation when testing or adding a completion, embedding or rerank model | Yes, using the administrator’s attributes |
+| Provider connectivity checks and model listing in the admin UI | No |
 
 A provider with no headers configured sends exactly what it sent before.
 
@@ -438,6 +467,7 @@ When a call to a model provider fails, chat users see a message that names the c
 | `provider_connection_lost` | The connection broke before the answer was complete | Provider or network path | Yes |
 | `provider_rate_limited` | The provider refused the request with 429 | Provider quota or your usage tier | After a short wait |
 | `provider_model_not_found` | The provider answered 404 for the configured model | Model configuration: the model was removed or renamed, or the deployment name is wrong | No; correct the model under **Admin → Models** |
+| `provider_permission_denied` | The provider denied access to the configured model (403) | The provider account or model deployment permissions | No. Check that the configured credentials have access to the model. |
 | `provider_rejected_request` | The provider refused the request as invalid (400) | The request or the model configuration | No |
 | `stream_error` | Eneo failed while handling the answer | Eneo | Report it with the time it happened |
 

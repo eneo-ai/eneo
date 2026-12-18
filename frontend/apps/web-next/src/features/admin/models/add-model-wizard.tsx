@@ -11,7 +11,6 @@ import { useTranslations } from "use-intl";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ProviderLogo } from "@/components/ai-elements/provider-logo";
-import { LoadingState } from "@/components/composites/loading-state";
 import { browserApi } from "@/lib/api/browser";
 import { toastApiError } from "@/lib/api/toast";
 import { OutboundHeadersEditor } from "./outbound-headers-editor";
@@ -151,7 +150,6 @@ export function AddModelWizard({
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [fieldConfirmations, setFieldConfirmations] = useState<Record<string, string>>({});
   const [keyExpiresOn, setKeyExpiresOn] = useState<string | null>(null);
-  const [providerId, setProviderId] = useState<string | null>(null);
   const [modelKind, setModelKind] = useState<ModelKind>("completion");
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [credentialsSubmitted, setCredentialsSubmitted] = useState(false);
@@ -178,7 +176,6 @@ export function AddModelWizard({
     setCredentialsSubmitted(false);
     setExistingSubmitted(false);
     setTakenName(null);
-    setProviderId(initialProviderId ?? null);
     setCatalogBusy(false);
     const provider = providers.data?.find((item) => item.id === preselect);
     setModelKind(
@@ -226,7 +223,6 @@ export function AddModelWizard({
       setFormRefusal(null);
       setFieldConfirmations({});
       setCredentialsSubmitted(false);
-      setProviderId(provider.id);
       setExistingId(provider.id);
       setMode("existing");
       setModelKind(fixedKind ?? defaultModelKind(caps?.providers[provider.provider_type]?.modes));
@@ -277,15 +273,12 @@ export function AddModelWizard({
     onOpenChange(next);
   }
 
-  // Resolve the provider the model step adds to, plus its type (drives the catalog).
-  const targetProviderId = mode === "existing" ? existingId : (providerId ?? "");
-  const createdProvider = providerId
-    ? providers.data?.find((provider) => provider.id === providerId)
-    : undefined;
-  const existingProvider =
-    providers.data?.find((provider) => provider.id === existingId) ?? createdProvider;
-  const targetProviderType =
-    mode === "existing" ? (existingProvider?.provider_type ?? "") : providerType;
+  // A new provider can reach this step before the list refreshes. Only use
+  // the creation response for that exact ID.
+  const targetProvider =
+    providers.data?.find((item) => item.id === existingId) ??
+    (createProviderMut.data?.id === existingId ? createProviderMut.data : undefined);
+  const targetProviderType = targetProvider?.provider_type ?? "";
   const targetProviderModes = fixedKind
     ? caps?.providers[targetProviderType]?.modes.includes(fixedKind)
       ? [fixedKind]
@@ -297,10 +290,14 @@ export function AddModelWizard({
       ? modelKind
       : (targetProviderModes[0] ?? "completion"));
 
+  const waitingForCatalog =
+    step === "models" &&
+    (!caps || !targetProvider || (fixedKind && targetProviderModes.length === 0));
+
   // A step change removes the control that had focus (the tile, "Nästa"):
   // focus moves into the new step instead of the page.
   const contentRef = useRef<HTMLDivElement>(null);
-  const view = `${step}:${mode}`;
+  const view = waitingForCatalog ? "waiting" : `${step}:${mode}`;
   const shownView = useRef<string | null>(null);
   useEffect(() => {
     if (!open) {
@@ -445,7 +442,9 @@ export function AddModelWizard({
             onToggleFavorite={toggleFavorite}
           />
         ) : (
-          <LoadingState rows={4} />
+          <QueryStateBoundary query={capsQuery} rows={4}>
+            {() => null}
+          </QueryStateBoundary>
         )}
       </div>
     );
@@ -558,8 +557,8 @@ export function AddModelWizard({
           ? providerStep()
           : step === "credentials"
             ? credentialsStep()
-            : targetProviderId &&
-              (fixedKind && targetProviderModes.length === 0 ? (
+            : existingId &&
+              (waitingForCatalog ? (
                 frame(
                   <QueryStateBoundary queries={[providers, capsQuery]} rows={2}>
                     {() => (
@@ -573,7 +572,8 @@ export function AddModelWizard({
                 )
               ) : (
                 <ModelCatalogStep
-                  providerId={targetProviderId}
+                  key={`${existingId}:${targetProviderType}`}
+                  providerId={existingId}
                   providerType={targetProviderType}
                   mode={effectiveModelKind}
                   supportedModes={targetProviderModes}

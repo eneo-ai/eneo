@@ -1369,6 +1369,7 @@ class TenantModelAdapter(CompletionModelAdapter):
         if getattr(self.model, "model_kwargs_capabilities", None) is not None:
             capability = resolve_supported_model_kwargs(
                 model_kwargs_capabilities=self.model.model_kwargs_capabilities,
+                litellm_model_name=self.litellm_model,
                 reasoning=self.model.reasoning,
             ).reasoning_effort
             if not capability.accepts(effort):

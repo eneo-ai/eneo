@@ -6,6 +6,8 @@ from pydantic import BaseModel
 
 from eneo.embedding_models.domain.embedding_model import EmbeddingModel
 from eneo.main.models import NOT_PROVIDED, BaseResponse, ModelId, NotProvided
+from eneo.model_providers.domain.model_route import model_route_issue
+from eneo.model_providers.presentation.model_provider_models import OptionalRouteIssue
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
@@ -40,6 +42,7 @@ class EmbeddingModelPublic(BaseResponse):
     # Provider info for grouped display in UI
     provider_name: Optional[str] = None
     provider_type: Optional[str] = None
+    route_issue: OptionalRouteIssue = None
     deprecation_date: Optional[str] = None
 
     @classmethod
@@ -81,6 +84,11 @@ class EmbeddingModelPublic(BaseResponse):
             provider_id=model.provider_id,
             provider_name=model.provider_name,
             provider_type=model.provider_type,
+            route_issue=model_route_issue(
+                model_name=model.name,
+                provider_type=model.provider_type,
+                litellm_model_name=model.litellm_model_name,
+            ),
             deprecation_date=model.litellm_deprecation_date,
         )
 

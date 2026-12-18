@@ -16,28 +16,11 @@
  * Add a new provider on the backend and it will appear here automatically;
  * only display-name overrides need a code change.
  */
-import type { Eneo } from "@eneo/eneo-js";
+import type { Eneo, ProviderCatalog } from "@eneo/eneo-js";
 import { m } from "$lib/paraglide/messages";
 
-export interface ModelProviderFieldDef {
-  name: string;
-  required: boolean;
-  secret: boolean;
-  in: "credentials" | "config";
-}
-
-export type CapabilityModel = string | { name?: string; [key: string]: unknown };
-
-export interface ModelProviderCapability {
-  modes: string[];
-  models: Record<string, CapabilityModel[]>;
-  fields: ModelProviderFieldDef[];
-}
-
-export interface ModelProviderCapabilities {
-  providers: Record<string, ModelProviderCapability>;
-  default_fields: ModelProviderFieldDef[];
-}
+export type ModelProviderCapabilities = ProviderCatalog;
+export type ModelProviderFieldDef = ProviderCatalog["default_fields"][number];
 
 let capabilitiesCache: ModelProviderCapabilities | null = null;
 let capabilitiesPromise: Promise<ModelProviderCapabilities> | null = null;
@@ -51,7 +34,7 @@ export async function getModelProviderCapabilities(eneo: Eneo): Promise<ModelPro
     capabilitiesPromise = eneo.modelProviders
       .getCapabilities()
       .then((capabilities) => {
-        capabilitiesCache = capabilities as ModelProviderCapabilities;
+        capabilitiesCache = capabilities;
         return capabilitiesCache;
       })
       .catch((error) => {

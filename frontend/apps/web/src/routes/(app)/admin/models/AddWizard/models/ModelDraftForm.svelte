@@ -35,11 +35,11 @@
     imageSizeLabel
   } from "$lib/features/ai-models/imageModelOptions";
   import {
-    lookedUpReasoningLevels,
+    applyCatalogModelToDraft,
+    changeDraftName,
     MAX_COST_INPUT,
     type ModelDraftState,
     type ModelType,
-    perMillionFromTokenCost,
     RERANK_CANDIDATE_FACTOR,
     RERANK_MAX_CANDIDATES
   } from "./draft";
@@ -90,65 +90,34 @@
     document.getElementById("model-name")?.focus();
   });
 
+  // Bindings update the same draft object. A derived copy invalidates the
+  // request on field edits too, including a cleared price or a new token limit.
+  const lookupTarget = $derived({ ...draft });
+
   async function lookupDefaults() {
-    if (!draft.name.trim()) return;
+    const name = draft.name.trim();
+    if (!name || isLookingUpDefaults) return;
+    const target = lookupTarget;
+    const provider = providerType;
+    const kind = modelType;
+    const stillCurrent = () =>
+      lookupTarget === target && providerType === provider && modelType === kind;
+
     isLookingUpDefaults = true;
     try {
-      // The hand-maintained client typings don't include the cost fields yet,
-      // so we read them through an explicit cast.
-      const result = (await eneo.modelProviders.getModelDefaults(
-        draft.name.trim(),
-        providerType
-      )) as unknown as {
-        found: boolean;
-        max_input_tokens?: number | null;
-        max_output_tokens?: number | null;
-        supports_vision?: boolean;
-        supports_reasoning?: boolean;
-        reasoning_effort_options?: string[];
-        supports_function_calling?: boolean;
-        input_cost_per_token?: number | null;
-        output_cost_per_token?: number | null;
-        cost_per_minute?: number | null;
-        cost_per_image?: number | null;
-      };
-      if (!result.found) {
-        toast.info(m.reset_to_defaults_not_found({ model: draft.name.trim() }));
+      const result = await eneo.modelProviders.getModelDefaults(name, provider);
+      if (!stillCurrent()) return;
+      if (!result.found || (result.mode && result.mode !== kind)) {
+        toast.info(m.reset_to_defaults_not_found({ model: name }));
         return;
       }
-      if (modelType === "completion") {
-        if (result.max_input_tokens != null)
-          draft.maxInputTokensStr = String(result.max_input_tokens);
-        if (result.max_output_tokens != null)
-          draft.maxOutputTokensStr = String(result.max_output_tokens);
-        draft.vision = result.supports_vision ?? false;
-        draft.reasoning = result.supports_reasoning ?? false;
-        Object.assign(draft, lookedUpReasoningLevels(result.reasoning_effort_options));
-        draft.supportsToolCalling = result.supports_function_calling ?? false;
-      } else if (modelType === "embedding") {
-        if (result.max_input_tokens != null) draft.maxInputStr = String(result.max_input_tokens);
-      }
-      if (modelType === "transcription") {
-        if (result.cost_per_minute != null) {
-          draft.costPerMinuteStr = String(result.cost_per_minute);
-        }
-      } else if (modelType === "image") {
-        if (result.cost_per_image != null) {
-          draft.costPerImageStr = String(result.cost_per_image);
-        }
-      } else {
-        // Backend returns USD/token (LiteLLM's native unit); we display
-        // and store the form value as USD per 1M tokens for readability.
-        if (result.input_cost_per_token != null) {
-          draft.inputCostPerTokenStr = perMillionFromTokenCost(result.input_cost_per_token);
-        }
-        if (result.output_cost_per_token != null) {
-          draft.outputCostPerTokenStr = perMillionFromTokenCost(result.output_cost_per_token);
-        }
-      }
+
+      // Existing vectors depend on the embedding model's dimensions and input limit.
+      const operation = nameReadOnly && kind === "embedding" ? "prices-only" : "lookup";
+      draft = applyCatalogModelToDraft(draft, { ...result, name }, kind, operation);
       toast.success(m.reset_to_defaults_success());
     } catch {
-      toast.info(m.reset_to_defaults_not_found({ model: draft.name.trim() }));
+      if (stillCurrent()) toast.info(m.reset_to_defaults_not_found({ model: name }));
     } finally {
       isLookingUpDefaults = false;
     }
@@ -167,7 +136,8 @@
     </Field.Label>
     <Input
       id="model-name"
-      bind:value={draft.name}
+      aria-describedby={!nameReadOnly && modelType !== "rerank" ? "model-price-hint" : undefined}
+      bind:value={() => draft.name, (name) => (draft = changeDraftName(draft, name))}
       readonly={nameReadOnly}
       placeholder={modelType === "completion"
         ? m.model_identifier_placeholder_completion()
@@ -179,6 +149,11 @@
               ? m.model_identifier_placeholder_rerank()
               : m.model_identifier_placeholder_transcription()}
     />
+    {#if !nameReadOnly && modelType !== "rerank"}
+      <p id="model-price-hint" class="text-muted-foreground text-xs">
+        {m.model_identifier_price_hint()}
+      </p>
+    {/if}
     {#if draft.name.trim() && !isSelfHosted}
       <button
         type="button"
@@ -363,6 +338,7 @@
       step="0.000001"
       min="0"
       max={MAX_COST_INPUT}
+      disabled={!draft.name.trim()}
       bind:value={draft.costPerMinuteStr}
       placeholder={m.cost_input_placeholder()}
     />
@@ -380,6 +356,7 @@
       step="0.0001"
       min="0"
       max={MAX_COST_INPUT}
+      disabled={!draft.name.trim()}
       bind:value={draft.costPerImageStr}
       placeholder={m.cost_input_placeholder()}
     />
@@ -437,6 +414,7 @@
         step="0.01"
         min="0"
         max={MAX_COST_INPUT}
+        disabled={!draft.name.trim()}
         bind:value={draft.inputCostPerTokenStr}
         placeholder={m.cost_input_placeholder()}
       />
@@ -453,6 +431,7 @@
         step="0.01"
         min="0"
         max={MAX_COST_INPUT}
+        disabled={!draft.name.trim()}
         bind:value={draft.outputCostPerTokenStr}
         placeholder={m.cost_input_placeholder()}
       />

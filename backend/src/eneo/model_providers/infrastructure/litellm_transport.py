@@ -60,9 +60,7 @@ class ProviderFailure:
 
     def to_exception(self) -> OpenAIException:
         exception_type = (
-            ProviderRejectedRequestException
-            if self.code == PROVIDER_REJECTED_REQUEST.code
-            else OpenAIException
+            ProviderRejectedRequestException if self.status == 400 else OpenAIException
         )
         return exception_type(
             self.message,
@@ -113,6 +111,13 @@ PROVIDER_MODEL_NOT_FOUND = ProviderFailure(
     retryable=False,
     unavailable=False,
 )
+PROVIDER_PERMISSION_DENIED = ProviderFailure(
+    code="provider_permission_denied",
+    message="The AI provider denied access to the configured model. Contact your administrator.",
+    retryable=False,
+    unavailable=False,
+    status=400,
+)
 PROVIDER_REJECTED_REQUEST = ProviderFailure(
     code="provider_rejected_request",
     message=INVALID_REQUEST_MESSAGE,
@@ -135,6 +140,7 @@ _FAILURES_BY_CODE = {
         PROVIDER_CONNECTION_LOST,
         PROVIDER_RATE_LIMITED,
         PROVIDER_MODEL_NOT_FOUND,
+        PROVIDER_PERMISSION_DENIED,
         PROVIDER_REJECTED_REQUEST,
         PROVIDER_ERROR,
     )
@@ -190,13 +196,20 @@ _FAILURE_TEXT: tuple[tuple[str, ProviderFailure], ...] = (
     ("timed out", PROVIDER_TIMEOUT),
 )
 
-# Deterministic failures (invalid request/config, bad credentials) that adapter
-# retry policies must not re-attempt — a retry can never change the outcome.
-NON_RETRYABLE_PROVIDER_ERRORS: tuple[type[BaseException], ...] = (
-    BadRequestException,
-    ProviderRejectedRequestException,
-    APIKeyNotConfiguredException,
-)
+
+def should_retry_provider_error(exc: BaseException) -> bool:
+    """Adapters see public errors as well as errors from the SDK itself."""
+    if isinstance(
+        exc,
+        (
+            BadRequestException,
+            ProviderRejectedRequestException,
+            APIKeyNotConfiguredException,
+            AuthenticationError,
+        ),
+    ):
+        return False
+    return isinstance(exc, Exception) and classify_provider_failure(exc).retryable
 
 
 def get_supported_openai_params(model: str) -> list[str] | None:
@@ -215,11 +228,17 @@ async def acompletion(**kwargs: Any) -> Any:
 
 
 async def aembedding(**kwargs: Any) -> Any:
+    # Strict OpenAI-compatible APIs reject LiteLLM's null default.
+    # Probes and inference both consume lists of floats.
+    kwargs.setdefault("encoding_format", "float")
     call = cast(Callable[..., Any], getattr(litellm, "aembedding"))
     return await call(**kwargs)
 
 
 async def arerank(**kwargs: Any) -> Any:
+    # The rerank transport drops extra_headers and reads headers instead.
+    if "extra_headers" in kwargs:
+        kwargs["headers"] = kwargs.pop("extra_headers")
     call = cast(Callable[..., Any], getattr(litellm, "arerank"))
     return await call(**kwargs)
 
@@ -318,6 +337,15 @@ def _status_code(exc: BaseException) -> int | None:
     return status if isinstance(status, int) else None
 
 
+def provider_status_code(exc: BaseException) -> int | None:
+    """Prefer the underlying HTTP response over a wrapper's synthetic status."""
+    for cause in reversed(_exception_chain(exc)):
+        status = _status_code(cause)
+        if status is not None:
+            return status
+    return None
+
+
 def classify_provider_failure(exc: BaseException) -> ProviderFailure:
     """Classify a failed provider call from its whole exception chain.
 
@@ -347,6 +375,8 @@ def classify_provider_failure(exc: BaseException) -> ProviderFailure:
     # wrap it as BadRequestError, so this precedes the rejection check.
     if 404 in statuses or any(isinstance(c, NotFoundError) for c in chain):
         return PROVIDER_MODEL_NOT_FOUND
+    if 403 in statuses:
+        return PROVIDER_PERMISSION_DENIED
     if any(status >= 500 for status in statuses) or any(
         isinstance(c, _UNAVAILABLE_FALLBACKS) for c in chain
     ):

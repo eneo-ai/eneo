@@ -11,7 +11,10 @@ from uuid import uuid4
 
 import pytest
 
-from eneo.ai_models.completion_models.completion_model import Completion
+from eneo.ai_models.completion_models.completion_model import (
+    Completion,
+    CompletionModel,
+)
 from eneo.completion_models.infrastructure.context_builder import count_tokens
 from eneo.completion_models.infrastructure.static_prompts import (
     SET_TITLE_OF_CONVERSATION_PROMPT,
@@ -22,18 +25,19 @@ from eneo.group_chat.domain.entities.group_chat import GroupChat, GroupChatAssis
 from eneo.main.exceptions import BadRequestException
 
 
-def _model(name: str, token_limit: int = 32000) -> SimpleNamespace:
-    # No tenant provider, so preflight tokenizes with the bare model name.
-    return SimpleNamespace(
+def _model(name: str, token_limit: int = 32000) -> CompletionModel:
+    return CompletionModel(
+        id=uuid4(),
         name=name,
-        token_limit=token_limit,
+        max_input_tokens=token_limit,
+        max_output_tokens=2048,
         vision=False,
-        provider_id=None,
-        provider_type=None,
+        reasoning=False,
+        is_deprecated=False,
     )
 
 
-def _member(name: str, completion_model: SimpleNamespace | None) -> GroupChatAssistant:
+def _member(name: str, completion_model: CompletionModel | None) -> GroupChatAssistant:
     assistant = SimpleNamespace(
         id=uuid4(),
         name=name,
@@ -125,6 +129,19 @@ async def test_preflight_counts_the_selector_prompt_with_the_first_member_model_
         selection_prompt, "second-model"
     )
     assert result.model_name == "second-model"
+
+
+async def test_preflight_checks_the_selector_route_even_if_another_model_has_a_smaller_window():
+    selector = _model("selector")
+    selector.litellm_model_name = "bedrock_mantle/eusc-de-east-1/example"
+    members = [_member("Router", selector), _member("Small", _model("other", 4096))]
+    service = _conversation_service(_group_chat_service(_group_chat(members)))
+
+    with pytest.raises(BadRequestException) as error:
+        await service.preflight_tokens(
+            question="hello", file_ids=[], group_chat_id=uuid4()
+        )
+    assert error.value.code == "unsupported_bedrock_region"
 
 
 async def test_preflight_refuses_a_group_chat_where_no_member_has_a_model():

@@ -12,6 +12,7 @@ Route: hosted_vllm, the only one v1 allows headers on.
 from __future__ import annotations
 
 import base64
+import io
 import ipaddress
 import json
 import logging
@@ -24,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import litellm
@@ -46,7 +47,13 @@ from eneo.embedding_models.infrastructure.adapters.litellm_embeddings import (
 )
 from eneo.internal_mcp import image_generation
 from eneo.main.config import get_settings
-from eneo.main.exceptions import ProviderRejectedRequestException
+from eneo.main.exceptions import (
+    BadRequestException,
+    OpenAIException,
+    ProviderRejectedRequestException,
+)
+from eneo.model_providers.domain import model_provider_service
+from eneo.model_providers.domain.model_provider_service import ModelProviderService
 from eneo.model_providers.domain.outbound_headers import OutboundHeader
 from eneo.model_providers.infrastructure import outbound_headers_runtime
 from eneo.model_providers.infrastructure.litellm_provider import (
@@ -924,6 +931,7 @@ def eneo_logs() -> Iterator[_Capture]:
         litellm_embeddings.logger,
         litellm_transcription.logger,
         outbound_headers_runtime.logger,
+        model_provider_service.logger,
         image_generation.logger,
         datastore.logger,
     ]
@@ -1142,3 +1150,160 @@ class TestMasking:
 
         assert safe["extra_headers"] == {"X-Credential": "***", "X-Org-Unit": "***"}
         assert "api_key" not in safe
+
+
+def _validation_service(
+    loopback: LoopbackProvider, provider_type: str = "hosted_vllm"
+) -> ModelProviderService:
+    repository = Mock()
+    repository.get_by_id = AsyncMock(
+        return_value=SimpleNamespace(
+            id=uuid4(),
+            provider_type=provider_type,
+            config={"endpoint": loopback.base_url},
+            credentials={"api_key": "test-key"},
+            outbound_headers=[
+                {"id": "1", "name": "X-Org-Unit", "value": "{{user.department}}"},
+                {
+                    "id": "2",
+                    "name": "X-Credential",
+                    "value": CREDENTIAL,
+                    "encoding": "none",
+                },
+                {"id": "3", "name": "Region", "value": "eu-north"},
+            ],
+        )
+    )
+    return ModelProviderService(
+        repository=repository, encryption=EncryptionService(None)
+    )
+
+
+@pytest.mark.parametrize("kind", ["embedding", "rerank", "completion"])
+async def test_validation_uses_runtime_headers_without_exposing_provider_errors(
+    loopback: LoopbackProvider, kind: str, eneo_logs: _Capture
+):
+    loopback.fail_with = 403
+    provider_id = uuid4()
+    result = await _validation_service(loopback).validate_model(
+        provider_id, "spike-model", kind, user=_user()
+    )
+    [request] = loopback.captured
+    _assert_headers_on_wire(request)
+    if kind == "embedding":
+        assert json.loads(request.body)["encoding_format"] == "float"
+    assert result["success"] is False
+    assert result["code"] == "provider_permission_denied"
+    assert CREDENTIAL not in str(result)
+    assert "upstream failure" not in str(result)
+    [diagnostic] = [
+        r
+        for r in eneo_logs.records
+        if r.getMessage() == "model_provider.validation_failed"
+    ]
+    assert diagnostic.provider_id == str(provider_id)
+    assert diagnostic.error_code == result["code"]
+    assert diagnostic.provider_status == 403
+    assert diagnostic.error_type
+    assert diagnostic.exc_info is None
+    for secret in (CREDENTIAL, "upstream failure", "spike-model", "X-Credential"):
+        assert secret not in str(vars(diagnostic))
+
+
+async def test_validation_obeys_destination_policy(
+    loopback: LoopbackProvider, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        get_settings(),
+        "outbound_headers_allowed_destinations",
+        ["https://other.example"],
+    )
+    result = await _validation_service(loopback).validate_model(
+        uuid4(), "spike-model", "completion", user=_user()
+    )
+    assert result["code"] == "outbound_headers_blocked"
+    assert not loopback.captured
+
+
+@pytest.mark.parametrize(
+    "kind", ["completion", "embedding", "rerank", "image", "transcription"]
+)
+@pytest.mark.parametrize(
+    ("provider", "name"),
+    [
+        ("bedrock", "ap-southeast-99/qwen.qwen3-coder-next"),
+        ("bedrock", "mantle/ap-southeast-99/qwen.qwen3-coder-next"),
+        ("bedrock_mantle", "ap-southeast-99/deepseek.v3.1"),
+        ("bedrock_mantle", "eusc-de-east-1/deepseek.v3.1"),
+        ("bedrock", "invoke/EU-NORTH-1/amazon.titan-embed-text-v2:0"),
+    ],
+)
+async def test_validation_rejects_bad_region_even_for_skipped_probes(
+    loopback: LoopbackProvider, kind: str, provider: str, name: str
+):
+    with pytest.raises(BadRequestException, match="Bedrock region"):
+        await _validation_service(loopback, provider).validate_model(
+            uuid4(), name, kind, user=_user()
+        )
+    assert not loopback.captured
+
+
+@pytest.mark.parametrize("kind", ["embedding", "transcription"])
+@pytest.mark.parametrize(
+    ("status", "code", "error"),
+    [
+        (403, "provider_permission_denied", ProviderRejectedRequestException),
+        (404, "provider_model_not_found", OpenAIException),
+    ],
+)
+async def test_permanent_failure_is_returned_after_one_request(
+    loopback: LoopbackProvider,
+    tmp_path: Path,
+    kind: str,
+    status: int,
+    code: str,
+    error: type[OpenAIException],
+):
+    loopback.fail_with = status
+    with pytest.raises(error) as exc_info:
+        if kind == "embedding":
+            await _embedding_adapter(loopback.base_url, None).get_embedding_for_query(
+                "query"
+            )
+        else:
+            await _transcription_adapter(loopback.base_url, None)._transcribe_chunk(
+                _audio(tmp_path)
+            )
+    assert exc_info.value.code == code
+    assert exc_info.value.details == {"reason": code, "retryable": False}
+    assert "upstream failure" not in str(exc_info.value)
+    path = "/v1/embeddings" if kind == "embedding" else "/v1/audio/transcriptions"
+    assert [request.path for request in loopback.captured] == [path]
+
+
+async def test_validation_emits_a_structured_diagnostic_without_a_test_handler(
+    loopback: LoopbackProvider, monkeypatch: pytest.MonkeyPatch
+):
+    stream = io.StringIO()
+    monkeypatch.setattr(model_provider_service.logger.handlers[0], "stream", stream)
+    loopback.fail_with = 403
+    provider_id = uuid4()
+    await _validation_service(loopback).validate_model(
+        provider_id, "spike-model", "completion", user=_user()
+    )
+    output = stream.getvalue()
+    [event] = [
+        json.loads(line)
+        for line in output.splitlines()
+        if "model_provider.validation_failed" in line
+    ]
+    assert event["severity_text"] == "WARNING"
+    attrs = event["attributes"]
+    assert attrs["provider_id"] == str(provider_id)
+    assert attrs["error_code"] == "provider_permission_denied"
+    assert attrs["provider_status"] == 403
+    assert attrs["error_type"]
+    assert all(
+        value not in str(event)
+        for value in (CREDENTIAL, "upstream failure", "spike-model")
+    )

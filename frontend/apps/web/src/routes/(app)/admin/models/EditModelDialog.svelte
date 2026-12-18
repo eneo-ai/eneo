@@ -30,7 +30,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
-  import { getErrorMessage, toastError } from "$lib/core/errors";
+  import { modelAdminError } from "./modelValidation";
   import { getEneo } from "$lib/core/Eneo";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import * as Field from "$lib/components/ui/field/index.js";
@@ -206,6 +206,10 @@
 
   async function handleSubmit() {
     error = null;
+    if (type === "completionModel" && !draft.name.trim()) {
+      error = m.model_identifier_required();
+      return;
+    }
     if (!draft.displayName.trim()) {
       error = m.display_name_required();
       return;
@@ -243,8 +247,7 @@
       toast.success(m.model_updated_success());
       dialogOpen = false;
     } catch (e: unknown) {
-      error = getErrorMessage(e);
-      toastError(e, m.failed_to_update_model());
+      error = modelAdminError(e, m.failed_to_update_model(), type);
     } finally {
       isSubmitting = false;
     }

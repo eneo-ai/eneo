@@ -31,6 +31,7 @@
  */
 export {
   getAnswerFailureMessage,
+  getProviderFailureMessage,
   getErrorMessage,
   getErrorCodeMessage,
   SKILL_EXECUTION_BLOCK_CONFLICT,

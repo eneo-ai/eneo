@@ -1,40 +1,17 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Dict, Optional
+from typing import Optional
+
+from eneo.model_providers.domain.model_defaults_lookup import lookup_model_defaults
 
 
 def get_litellm_deprecation_date(
     model_name: str, provider_type: Optional[str] = None
 ) -> Optional[str]:
-    """Look up deprecation_date for a model from LiteLLM's model_cost database.
-
-    Args:
-        model_name: The bare model identifier (e.g. "gpt-4o-2024-08-06").
-        provider_type: The provider type (e.g. "openai", "anthropic").
-
-    Returns:
-        ISO date string (YYYY-MM-DD) if a deprecation date exists, else None.
-    """
-    import litellm
-
-    cost_map: Dict[str, Any] = litellm.model_cost  # type: ignore[assignment]
-
-    info: Optional[Dict[str, Any]] = None
-
-    # Try prefixed key first (matches how TenantModelAdapter constructs litellm keys)
-    if provider_type:
-        info = cost_map.get(f"{provider_type}/{model_name}")
-
-    # Fallback: try bare model name
-    if info is None:
-        info = cost_map.get(model_name)
-
-    if info is None:
-        return None
-
-    result: Optional[str] = info.get("deprecation_date")
-    return result
+    """Use the same provider-specific row as pricing and model discovery."""
+    info = lookup_model_defaults(model_name, provider_type)
+    return info.get("deprecation_date") if info else None
 
 
 def is_model_deprecated(model_name: str, provider_type: Optional[str] = None) -> bool:

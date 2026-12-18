@@ -17,9 +17,6 @@ from eneo.authentication.endpoint_access import (
     Authorization,
     endpoint_access,
 )
-from eneo.completion_models.domain.model_kwargs_capabilities import (
-    reasoning_effort_options_from_model_info,
-)
 from eneo.database.database import AsyncSession, get_session_with_transaction
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
@@ -28,15 +25,26 @@ from eneo.model_providers.domain.connection_check import (
     ConnectionCheckError,
     ConnectionCheckStatus,
 )
-from eneo.model_providers.domain.model_defaults_lookup import resolve_model_defaults
+from eneo.model_providers.domain.model_defaults_lookup import (
+    LITELLM_MODE_TO_OUR_MODE,
+    ModelCostInfo,
+    is_model_candidate,
+    lookup_model_defaults,
+)
 from eneo.model_providers.domain.model_provider import ModelProvider
 from eneo.model_providers.domain.model_provider_service import (
-    LITELLM_MODE_TO_OUR_MODE,
     UNCHANGED,
     ConnectionCheckNotSupportedException,
+    LiveModel,
+    ModelCapability,
+    ModelDefaultsResponse,
+    ModelListError,
     ModelProviderService,
+    ModelValidationResult,
+    is_hidden_model_name,
+    model_capability,
+    model_capability_fields,
     normalize_destination,
-    per_image_cost,
 )
 from eneo.model_providers.domain.outbound_header_destinations import (
     without_credentials,
@@ -79,6 +87,7 @@ from eneo.tenants.provider_field_config import (
     PROVIDER_ALIASES,
     PROVIDER_FIELD_DEFINITIONS,
     FieldDefinition,
+    FieldLocation,
     get_canonical_provider_type,
     get_field_definitions,
 )
@@ -92,59 +101,19 @@ CurrentUser = Annotated[UserInDB, Depends(get_current_active_user)]
 SessionDep = Annotated[AsyncSession, Depends(get_session_with_transaction)]
 SerializedField = TypedDict(
     "SerializedField",
-    {"name": str, "required": bool, "secret": bool, "in": str},
+    {"name": str, "required": bool, "secret": bool, "in": FieldLocation},
 )
-
-
-class ModelCostInfo(TypedDict, total=False):
-    litellm_provider: str
-    mode: str
-    deprecation_date: str
-    max_input_tokens: int | None
-    max_output_tokens: int | None
-    output_vector_size: int | None
-    supports_vision: bool
-    supports_function_calling: bool
-    supports_reasoning: bool
-    # Cost fields. Token-based for chat/completion/embedding; per-second for
-    # most audio_transcription entries (Whisper et al.).
-    input_cost_per_token: float | None
-    output_cost_per_token: float | None
-    input_cost_per_second: float | None
-    output_cost_per_second: float | None
-    # Per-image for image_generation entries (Imagen: output_, DALL-E: input_).
-    input_cost_per_image: float | None
-    output_cost_per_image: float | None
-
-
-class ModelCapabilityBase(TypedDict):
-    name: str
-
-
-class ModelCapability(ModelCapabilityBase, total=False):
-    max_input_tokens: int | None
-    max_output_tokens: int | None
-    output_vector_size: int | None
-    supports_vision: bool
-    supports_function_calling: bool
-    supports_reasoning: bool
-    # The levels the registry gives the model, least effort first; empty when
-    # it lists none. Forms offer them to an administrator setting levels by hand.
-    reasoning_effort_options: list[str]
-    # Indicative pricing — surfaced so that picking a suggestion in the wizard
-    # populates the cost fields without a second `/model-defaults/` round-trip.
-    # Token-priced for completion + embedding; per-minute for transcription
-    # (derived from LiteLLM's per-second value × 60); per-image for image.
-    input_cost_per_token: float | None
-    output_cost_per_token: float | None
-    cost_per_minute: float | None
-    cost_per_image: float | None
 
 
 class ProviderCapabilities(TypedDict):
     modes: list[str]
     models: dict[str, list[ModelCapability]]
     fields: list[SerializedField]
+
+
+class ProviderCatalog(TypedDict):
+    providers: dict[str, ProviderCapabilities]
+    default_fields: list[SerializedField]
 
 
 def serialize_fields(fields: list[FieldDefinition]) -> list[SerializedField]:
@@ -284,7 +253,7 @@ async def list_providers(
 
 @router.get(
     "/capabilities/",
-    response_model=dict[str, object],
+    response_model=ProviderCatalog,
     description=(
         "Get supported model types and top models per provider type from LiteLLM."
     ),
@@ -297,7 +266,7 @@ async def list_providers(
 )
 async def get_provider_capabilities(
     _user: CurrentUser,
-) -> dict[str, object]:
+) -> ProviderCatalog:
     """Get supported model types and top models per provider type from LiteLLM.
 
     Returns a structured response with:
@@ -314,9 +283,6 @@ async def get_provider_capabilities(
     # Supports: YYYY-MM-DD (OpenAI), YYYYMMDD (Anthropic), @YYYYMMDD (Vertex)
     _date_dashed = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
     _date_compact = re.compile(r"(?:@|-)(\d{8})(?:\D|$)|(\d{8})$")
-    # LiteLLM prices image generation per "[<quality>/]<W>-x-<H>/<model>" key
-    # (default_image_cost_calculator); the model id is the last segment.
-    _image_size_segment = re.compile(r"(?:^|/)\d+-x-\d+/")
 
     def _extract_model_date(name: str) -> str:
         """Extract date from model name, normalized to YYYYMMDD for sorting."""
@@ -355,34 +321,7 @@ async def get_provider_capabilities(
         if dep and dep <= today:
             continue
 
-        # Skip *-latest aliases (the concrete dated versions are more useful)
-        if model_key.endswith("-latest"):
-            continue
-
-        # Skip LiteLLM's pricing-only keys: a wildcard is never a model id,
-        # "month-commitment" marks Bedrock provisioned-throughput prices
-        # (litellm.is_bedrock_pricing_only_model), and a size-prefixed key
-        # prices one image format, not a model.
-        if "*" in model_key or "month-commitment" in model_key:
-            continue
-        if _image_size_segment.search(model_key):
-            continue
-
-        # Skip non-standard model types that aren't useful for text chat/embedding
-        model_lower = model_key.lower()
-        if model_lower.endswith("/container"):
-            continue
-        if any(
-            kw in model_lower
-            for kw in (
-                "realtime",
-                "-audio-",
-                "gpt-audio",
-                "search-preview",
-                "search-api",
-                "-diarize",
-            )
-        ):
+        if is_hidden_model_name(model_key, hide_latest=False):
             continue
 
         # Map to canonical provider type (e.g. "vllm" -> "hosted_vllm")
@@ -400,42 +339,26 @@ async def get_provider_capabilities(
         name = model_key.removeprefix(f"{provider}/")
         if name == model_key and raw_provider != provider:
             name = model_key.removeprefix(f"{raw_provider}/")
+        if not is_model_candidate(name, provider):
+            continue
         is_qualified = name != model_key
 
         # LiteLLM can list a model both bare and as "<provider>/<name>". Keep
         # the qualified row: /model-defaults/ resolves that one for the provider.
-        if provider and mode and (is_qualified or name not in raw[provider][mode]):
-            model_info: ModelCapability = {"name": name}
-            if mode == "completion":
-                model_info["max_input_tokens"] = info.get("max_input_tokens")
-                model_info["max_output_tokens"] = info.get("max_output_tokens")
-                model_info["supports_vision"] = info.get("supports_vision", False)
-                model_info["supports_function_calling"] = info.get(
-                    "supports_function_calling", False
-                )
-                model_info["supports_reasoning"] = info.get("supports_reasoning", False)
-                model_info["reasoning_effort_options"] = (
-                    reasoning_effort_options_from_model_info(info)
-                )
-                model_info["input_cost_per_token"] = info.get("input_cost_per_token")
-                model_info["output_cost_per_token"] = info.get("output_cost_per_token")
-            elif mode == "embedding":
-                model_info["max_input_tokens"] = info.get("max_input_tokens")
-                model_info["output_vector_size"] = info.get("output_vector_size")
-                model_info["input_cost_per_token"] = info.get("input_cost_per_token")
-                model_info["output_cost_per_token"] = info.get("output_cost_per_token")
-            elif mode == "transcription":
-                # LiteLLM stores transcription rates per-second on most entries
-                # (Whisper, Deepgram). Expose per-minute so the form shows a
-                # human-readable number directly.
-                input_per_second = info.get("input_cost_per_second")
-                if isinstance(input_per_second, (int, float)):
-                    model_info["cost_per_minute"] = input_per_second * 60
-            elif mode == "image":
-                model_info["cost_per_image"] = per_image_cost(
-                    cast(dict[str, Any], info)
-                )
-            raw[provider][mode][name] = model_info
+        if not provider or not mode:
+            continue
+        # A provider may only have rolling aliases left (e.g. Codestral).
+        # Keep its mode available for manual entry, without recommending aliases.
+        models = raw[provider][mode]
+        if name.endswith("-latest") or (not is_qualified and name in models):
+            continue
+        # Responses also has pricing-only rows and presets without usable
+        # limits. Keep manual lookup available, but don't suggest these.
+        if litellm_mode == "responses" and not (
+            info.get("max_input_tokens") and info.get("max_output_tokens")
+        ):
+            continue
+        models[name] = model_capability(name, mode, info)
 
     # Build response sorted by release date (newest first)
     providers: dict[str, ProviderCapabilities] = {}
@@ -516,7 +439,7 @@ async def set_favorite_providers(
 
 @router.get(
     "/model-defaults/",
-    response_model=dict[str, object],
+    response_model=ModelDefaultsResponse,
     description=(
         "Look up recommended default values for a model from LiteLLM's "
         "model_cost database."
@@ -540,42 +463,16 @@ async def get_model_defaults(
             "azure/gpt-4o prices instead of openai/gpt-4o."
         ),
     ),
-) -> dict[str, object]:
+) -> ModelDefaultsResponse:
     """Look up recommended default values for a model from LiteLLM's model_cost database."""
-    import litellm
-
-    model_cost = cast(dict[str, ModelCostInfo], getattr(litellm, "model_cost"))
-    info = resolve_model_defaults(
-        cast(dict[str, dict[str, Any]], model_cost), model_name, provider_type
-    )
+    info = lookup_model_defaults(model_name, provider_type)
 
     if info is None:
         return {"found": False}
-
-    # Cost fields differ by mode. Frontend asks for both shapes; we surface
-    # whichever the model actually has so the wizard/edit dialog can write the
-    # right column. cost_per_minute is derived from per-second when present;
-    # cost_per_image from the flat per-image price image models carry.
-    input_cost_per_token = info.get("input_cost_per_token")
-    output_cost_per_token = info.get("output_cost_per_token")
-    input_per_second = info.get("input_cost_per_second")
-    cost_per_minute = (
-        input_per_second * 60 if isinstance(input_per_second, (int, float)) else None
-    )
-
-    return {
-        "found": True,
-        "max_input_tokens": info.get("max_input_tokens"),
-        "max_output_tokens": info.get("max_output_tokens"),
-        "supports_vision": info.get("supports_vision", False),
-        "supports_function_calling": info.get("supports_function_calling", False),
-        "supports_reasoning": info.get("supports_reasoning", False),
-        "reasoning_effort_options": reasoning_effort_options_from_model_info(info),
-        "input_cost_per_token": input_cost_per_token,
-        "output_cost_per_token": output_cost_per_token,
-        "cost_per_minute": cost_per_minute,
-        "cost_per_image": per_image_cost(info),
-    }
+    mode = LITELLM_MODE_TO_OUR_MODE.get(info.get("mode", ""))
+    if mode is None:
+        return {"found": False}
+    return {"found": True, "mode": mode, **model_capability_fields(mode, info)}
 
 
 @router.get(
@@ -789,7 +686,7 @@ async def preview_outbound_headers(
 
 @router.get(
     "/{provider_id}/models/",
-    response_model=list[dict[str, Any]],
+    response_model=list[LiveModel] | list[ModelListError],
     description=(
         "List available models from the provider's API using its credentials."
     ),
@@ -808,7 +705,7 @@ async def list_provider_models(
         Literal["completion", "embedding", "transcription", "image", "rerank"] | None,
         Query(description="Filter response to a single mode."),
     ] = None,
-) -> list[dict[str, Any]]:
+) -> list[LiveModel] | list[ModelListError]:
     """List available models from the provider's API using its credentials.
 
     Each entry has at least ``name`` and ``mode``. Completion entries also
@@ -894,11 +791,11 @@ async def test_provider(
 
 @router.post(
     "/{provider_id}/validate-model/",
-    response_model=dict[str, Any],
+    response_model=ModelValidationResult,
     description=(
         "Validate that a model works with this provider by making a minimal API call."
     ),
-    responses=responses.get_responses([403, 404, 503]),
+    responses=responses.get_responses([400, 403, 404, 503]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -910,9 +807,11 @@ async def validate_model(
     body: ValidateModelRequest,
     user: CurrentUser,
     service: ServiceDep,
-) -> dict[str, Any]:
+) -> ModelValidationResult:
     """Validate that a model works with this provider by making a minimal API call."""
-    return await service.validate_model(provider_id, body.model_name, body.model_type)
+    return await service.validate_model(
+        provider_id, body.model_name, body.model_type, user=user
+    )
 
 
 @router.delete(

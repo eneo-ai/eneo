@@ -13,13 +13,18 @@ from unittest.mock import MagicMock, patch
 import litellm
 import pytest
 
-from eneo.model_providers.domain.model_defaults_lookup import resolve_model_defaults
+from eneo.model_providers.domain.model_defaults_lookup import (
+    ModelCostInfo,
+    resolve_model_defaults,
+)
+from eneo.model_providers.domain.model_provider_service import (
+    _enrich_with_litellm_metadata,
+)
 from eneo.model_providers.infrastructure.provider_type_support import (
     bucket_placements,
     is_supported_provider_type,
 )
 from eneo.model_providers.presentation.model_provider_router import (
-    ModelCostInfo,
     ProviderCapabilities,
     get_model_defaults,
     get_provider_capabilities,
@@ -35,7 +40,7 @@ async def _catalog(
     else:
         with patch("litellm.model_cost", model_cost):
             response = await get_provider_capabilities(_user=MagicMock())
-    return cast(dict[str, ProviderCapabilities], response["providers"])
+    return response["providers"]
 
 
 def _names(
@@ -143,14 +148,36 @@ async def test_only_a_whole_prefix_segment_is_stripped() -> None:
         ),
         ("1024-x-1024/gpt-image-1.5", "openai", "image_generation"),
         ("azure/hd/1024-x-1024/dall-e-3", "azure", "image_generation"),
+        (
+            "max-x-max/50-steps/stability.stable-diffusion-xl-v0",
+            "bedrock",
+            "image_generation",
+        ),
+        ("openai/container", "openai", "chat"),
+        ("azure/container", "azure", "chat"),
+        ("mistral/private-session", "mistral", "chat"),
+        ("zoom_ai/add-on/diarization", "zoom_ai", "audio_transcription"),
+        ("zoom_ai/add-on/language_detection", "zoom_ai", "audio_transcription"),
+        ("zoom_ai/add-on/text_polishing", "zoom_ai", "audio_transcription"),
     ],
 )
 async def test_litellm_pricing_templates_are_not_offered(
     pricing_key: str, provider: str, litellm_mode: str
 ) -> None:
-    providers = await _catalog(
-        {pricing_key: {"litellm_provider": provider, "mode": litellm_mode}},
-    )
+    name = pricing_key.removeprefix(f"{provider}/")
+    row = {"litellm_provider": provider, "mode": litellm_mode}
+    if name in {"container", "private-session"}:
+        row["code_interpreter_cost_per_session"] = 0.03
+    with patch("litellm.model_cost", {pricing_key: row}):
+        providers = await _catalog()
+        assert (
+            _enrich_with_litellm_metadata(name, provider, mode_hint="transcription")
+            is None
+        )
+        assert await get_model_defaults(name, MagicMock(), provider) == {"found": False}
+        assert await get_model_defaults(pricing_key, MagicMock(), None) == {
+            "found": False
+        }
 
     # Providers with their own field definitions are listed even when empty.
     assert not any(
@@ -166,6 +193,14 @@ async def test_the_ids_that_pricing_templates_refer_to_stay() -> None:
                 "mode": "chat",
             },
             "cohere.command-text-v14": {"litellm_provider": "bedrock", "mode": "chat"},
+            "bedrock/mantle/anthropic.claude-sonnet-5": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "zoom_ai/zoom-scribe-en": {
+                "litellm_provider": "zoom_ai",
+                "mode": "audio_transcription",
+            },
             "1024-x-1024/gpt-image-1.5": {
                 "litellm_provider": "openai",
                 "mode": "image_generation",
@@ -179,11 +214,108 @@ async def test_the_ids_that_pricing_templates_refer_to_stay() -> None:
         }
     )
 
-    assert _names(providers, "bedrock", "completion") == ["cohere.command-text-v14"]
+    assert set(_names(providers, "bedrock", "completion")) == {
+        "cohere.command-text-v14",
+        "mantle/anthropic.claude-sonnet-5",
+    }
+    assert _names(providers, "zoom_ai", "transcription") == ["zoom-scribe-en"]
     assert _names(providers, "openai", "image") == ["gpt-image-1.5"]
     assert _names(providers, "together_ai", "completion") == [
         "mistralai/Mixtral-8x7B-Instruct-v0.1"
     ]
+
+
+async def test_bedrock_suggestions_only_include_regions_the_sdk_can_route() -> None:
+    # A price row can exist even when LiteLLM would send that model to its
+    # default region. Use a fictitious region so future SDK additions still work.
+    providers = await _catalog(
+        {
+            "bedrock/EU-NORTH-1/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "bedrock/mantle/eusc-de-east-1/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "bedrock/ap-southeast-99/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "bedrock/eu-west-1/deepseek.v3.2": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "bedrock/us-gov-west-1/amazon.nova-lite-v1:0": {
+                "litellm_provider": "bedrock",
+                "mode": "chat",
+            },
+            "azure/ap-southeast-99/my-deployment": {
+                "litellm_provider": "azure",
+                "mode": "chat",
+            },
+        }
+    )
+
+    assert set(_names(providers, "bedrock", "completion")) == {
+        "eu-west-1/deepseek.v3.2",
+        "us-gov-west-1/amazon.nova-lite-v1:0",
+    }
+    assert _names(providers, "azure", "completion") == ["ap-southeast-99/my-deployment"]
+
+
+async def test_bundled_live_and_manual_models_have_identical_fields() -> None:
+    user = MagicMock()
+    providers = await _catalog()
+    for provider, data in providers.items():
+        for mode, models in data["models"].items():
+            for model in models:
+                live = _enrich_with_litellm_metadata(model["name"], provider)
+                assert live == {"mode": mode, **model}, (provider, model["name"])
+                defaults = await get_model_defaults(
+                    model["name"], _user=user, provider_type=provider
+                )
+                assert {"name": model["name"], **defaults} == {
+                    "found": True,
+                    "mode": mode,
+                    **model,
+                }, (provider, model["name"])
+
+
+async def test_transcription_suggestions_and_defaults_share_the_per_minute_price() -> (
+    None
+):
+    prices: dict[str, ModelCostInfo] = {
+        "zoom_ai/auto": {
+            "litellm_provider": "zoom_ai",
+            "mode": "audio_transcription",
+            "input_cost_per_second": 0.000055,
+        }
+    }
+    with patch("litellm.model_cost", prices):
+        providers = await _catalog()
+        defaults = await get_model_defaults(
+            "auto", _user=MagicMock(), provider_type="zoom_ai"
+        )
+
+    [suggestion] = providers["zoom_ai"]["models"]["transcription"]
+    assert suggestion["cost_per_minute"] == pytest.approx(0.0033)
+    assert defaults["cost_per_minute"] == suggestion["cost_per_minute"]
+
+
+async def test_bundled_chat_model_is_selectable_with_its_provider_defaults() -> None:
+    providers = await _catalog()
+    name = "gpt-6.2-astra"
+    assert name in _names(providers, "openai", "completion")
+
+    defaults = await get_model_defaults(name, _user=MagicMock(), provider_type="openai")
+
+    assert defaults["found"] is True
+    assert defaults["max_input_tokens"] == 922_000
+    assert defaults["max_output_tokens"] == 128_000
+    assert defaults["supports_function_calling"] is True
+    assert defaults["supports_reasoning"] is True
+    assert defaults["supports_vision"] is True
 
 
 async def test_no_bundled_catalog_name_is_one_of_litellms_prefixed_keys() -> None:
@@ -290,27 +422,22 @@ async def test_a_moved_bucket_row_still_resolves_its_defaults() -> None:
     # The bundled map must have moved rows, or the check below is vacuous.
     assert moved & offered
     for provider, name in moved & offered:
-        assert (
-            resolve_model_defaults(
-                cast(dict[str, dict[str, object]], model_cost), name, provider
-            )
-            is not None
-        ), (provider, name)
+        assert resolve_model_defaults(model_cost, name, provider) is not None, (
+            provider,
+            name,
+        )
 
 
-_REASONING_ROWS = cast(
-    dict[str, ModelCostInfo],
-    {
-        "openai/gpt-5.2": {
-            "litellm_provider": "openai",
-            "mode": "chat",
-            "supports_reasoning": True,
-            "supports_minimal_reasoning_effort": True,
-            "supports_max_reasoning_effort": True,
-        },
-        "openai/gpt-4o": {"litellm_provider": "openai", "mode": "chat"},
+_REASONING_ROWS: dict[str, ModelCostInfo] = {
+    "openai/gpt-5.2": {
+        "litellm_provider": "openai",
+        "mode": "chat",
+        "supports_reasoning": True,
+        "supports_minimal_reasoning_effort": True,
+        "supports_max_reasoning_effort": True,
     },
-)
+    "openai/gpt-4o": {"litellm_provider": "openai", "mode": "chat"},
+}
 
 
 async def test_the_catalog_carries_each_models_reasoning_levels() -> None:
@@ -345,3 +472,162 @@ async def test_model_defaults_carry_the_reasoning_levels() -> None:
     # Nothing is said of a model the registry does not list: the form starts
     # its level boxes empty.
     assert unknown == {"found": False}
+
+
+async def test_rolling_alias_keeps_provider_and_mode_for_manual_entry() -> None:
+    providers = await _catalog(
+        {
+            "codestral/codestral-2405": {
+                "litellm_provider": "codestral",
+                "mode": "chat",
+                "deprecation_date": "2025-06-16",
+            },
+            "codestral/codestral-latest": {
+                "litellm_provider": "codestral",
+                "mode": "chat",
+            },
+            "text-completion-codestral/codestral-latest": {
+                "litellm_provider": "text-completion-codestral",
+                "mode": "completion",
+            },
+        }
+    )
+    for name in ("codestral", "text-completion-codestral"):
+        assert providers[name]["modes"] == ["completion"]
+        assert providers[name]["models"]["completion"] == []
+
+
+async def test_live_deployment_cannot_inherit_a_foreign_models_settings() -> None:
+    name = "shared-id"
+    row = {"litellm_provider": "openai", "mode": "chat", "input_cost_per_token": 0.1}
+    with patch("litellm.model_cost", {name: row}):
+        assert await get_model_defaults(name, MagicMock(), "hosted_vllm") == {
+            "found": False
+        }
+        assert _enrich_with_litellm_metadata(name, "hosted_vllm", "embedding") == {
+            "name": name,
+            "mode": "embedding",
+        }
+        assert _enrich_with_litellm_metadata(name, "openai", "embedding") == {
+            "name": name,
+            "mode": "embedding",
+        }
+
+
+async def test_manual_embedding_defaults_share_alias_and_dimension_with_catalog():
+    costs: dict[str, ModelCostInfo] = {
+        "vllm/vector": {
+            "litellm_provider": "vllm",
+            "mode": "embedding",
+            "output_vector_size": 384,
+        }
+    }
+    providers = await _catalog(costs)
+    [model] = providers["hosted_vllm"]["models"]["embedding"]
+    with patch("litellm.model_cost", costs):
+        defaults = await get_model_defaults(model["name"], MagicMock(), "hosted_vllm")
+    assert defaults["mode"] == "embedding"
+    assert defaults["output_vector_size"] == model["output_vector_size"] == 384
+
+
+@pytest.mark.parametrize(
+    ("provider", "name"),
+    [
+        ("bedrock", "ap-southeast-99/qwen.qwen3-coder-next"),
+        ("bedrock", "llama/eu-north-1/model"),
+        ("bedrock_mantle", "ap-southeast-99/deepseek.v3.1"),
+        ("bedrock", "chat_completions/ap-southeast-99/openai.gpt-oss-20b-1:0"),
+        ("bedrock", "mantle/ap-southeast-99/qwen.qwen3-coder-next"),
+    ],
+)
+async def test_unroutable_ids_are_excluded_from_all_model_sources(
+    provider: str, name: str
+):
+    key = f"{provider}/{name}"
+    with patch(
+        "litellm.model_cost", {key: {"litellm_provider": provider, "mode": "chat"}}
+    ):
+        catalog = await _catalog()
+        assert not catalog.get(provider, {}).get("models", {}).get("completion")
+        assert _enrich_with_litellm_metadata(name, provider) is None
+        for candidate, owner in [(key, None), (name, None), (name, provider)]:
+            assert await get_model_defaults(candidate, MagicMock(), owner) == {
+                "found": False
+            }
+
+
+def test_provider_specific_fees_do_not_hide_models_at_other_providers():
+    assert _enrich_with_litellm_metadata("container", "hosted_vllm") == {
+        "name": "container",
+        "mode": "completion",
+    }
+    assert _enrich_with_litellm_metadata(
+        "add-on/private", "openai", mode_hint="transcription"
+    ) == {"name": "add-on/private", "mode": "transcription"}
+    assert (
+        _enrich_with_litellm_metadata("zoom-scribe-en", "zoom_ai")["mode"]
+        == "transcription"
+    )
+
+
+def test_bare_or_case_insensitive_lookups_still_apply_the_registry_owner_rules():
+    rows: dict[str, ModelCostInfo] = {
+        "add-on/diarization": {
+            "litellm_provider": "zoom_ai",
+            "mode": "audio_transcription",
+        },
+        "ap-southeast-99/example": {
+            "litellm_provider": "bedrock_mantle",
+            "mode": "chat",
+        },
+    }
+    for name in rows:
+        assert resolve_model_defaults(rows, name, None) is None
+        assert (
+            resolve_model_defaults(rows, name, rows[name]["litellm_provider"].upper())
+            is None
+        )
+
+
+async def test_installed_session_prices_are_never_completion_suggestions() -> None:
+    providers = await _catalog()
+    prices = [
+        (key, row["litellm_provider"])
+        for key, row in litellm.model_cost.items()
+        if "code_interpreter_cost_per_session" in row
+        and "input_cost_per_token" not in row
+    ]
+    assert prices
+    for key, provider in prices:
+        name = key.removeprefix(f"{provider}/")
+        assert name not in _names(providers, provider, "completion")
+        assert _enrich_with_litellm_metadata(name, provider) is None
+        assert await get_model_defaults(name, MagicMock(), provider) == {"found": False}
+
+
+async def test_responses_defaults_agree_across_lookup_discovery_and_suggestions():
+    provider, name = "azure", "gpt-5-pro"
+    defaults = await get_model_defaults(name, MagicMock(), provider)
+    assert defaults["found"] and defaults["mode"] == "completion"
+    assert defaults["reasoning_effort_options"] == ["high"]
+    assert defaults["max_input_tokens"] and defaults["max_output_tokens"]
+    live = _enrich_with_litellm_metadata(name, provider)
+    assert live and live == {
+        "name": name,
+        **{k: v for k, v in defaults.items() if k != "found"},
+    }
+    catalog = await _catalog()
+    suggestion = next(
+        m for m in catalog[provider]["models"]["completion"] if m["name"] == name
+    )
+    assert {"mode": "completion", **suggestion} == live
+
+
+@pytest.mark.parametrize("limit", ["max_input_tokens", "max_output_tokens"])
+async def test_incomplete_responses_rows_are_manual_only(limit):
+    row = {"litellm_provider": "azure", "mode": "responses", limit: 32768}
+    with patch("litellm.model_cost", {"azure/example": row}):
+        catalog = await _catalog()
+        assert _names(catalog, "azure", "completion") == []
+        defaults = await get_model_defaults("example", MagicMock(), "azure")
+        assert defaults["found"] and defaults[limit] == 32768

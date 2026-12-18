@@ -29,6 +29,7 @@ Each item can stop the backend from starting, stop sign-in or lose data:
 11. Export the audit log first if you need file names: the upgrade removes them for good. See [Exporting audit logs](/guides/audit-logging#exporting-audit-logs).
 12. Run the sessions check against the 2.3 database: a session with both or neither of a user and an API key stops `db-init`. See [Web widgets](#widgets).
 13. Replace API keys that integrations or modules still use but that are listed as Expired, or that the unused-key policy will expire: they stop signing in at the first nightly run. See [API keys that should have expired](#api-keys-expire).
+14. If you use Amazon Bedrock or outbound headers, [review model IDs and the identity used in model tests](#model-provider-upgrade).
 
 **Rolling back to 2.3:** restore the `pg_dump` backup taken before `db-init`, with a matching object storage snapshot. A schema downgrade stops at migration `202610291900` ("Cannot discard approved Skill reference history") once an approved Skill revision references another Skill. A downgrade never brings back emptied or deleted logs, cleared names or rewritten audit entries.
 
@@ -129,6 +130,7 @@ flowchart TB
 
 | Change | Who | Do |
 |---|---|---|
+| [Model routes, validation and defaults](#model-provider-upgrade) | Model administrators and API clients | Check Bedrock regions, outbound headers and optional response fields |
 | [One error format](#error-envelope) | API consumers, generated clients | Read `code` and `message` |
 | [Icons](#icons) | Icon API consumers, multi-tenant administrators | Deploy backend and both frontends together |
 | The audit action `user_access_token_issued` records each token the operator takes for a user with the super API key, always and before the token is issued | Clients with a fixed list of audit actions | Accept the new value |
@@ -340,6 +342,26 @@ Passwords set by an administrator must be changed at first sign-in (`403` code 9
 **Do:** check `DEFAULT_USER_PASSWORD`; integrations handle 9070 or use API keys.
 
 ## Details: API contract [#details-api-contract]
+
+### Model routes, validation and defaults [#model-provider-upgrade]
+
+#### Check Bedrock regions before rollout
+
+1. In **Administration › Models**, list saved model IDs for each Bedrock and Bedrock Mantle provider. Check the region after any transport prefix, such as `mantle/` or `invoke/`. LiteLLM 1.114.0 can ignore prefixes such as `ap-southeast-3/`, `eusc-de-east-1/` and `EU-NORTH-1/`. Eneo blocks these requests and ambiguous paths such as `llama/eu-north-1/<model-id>`. Check spelling and prefix order, including for imported models. For a Bedrock ARN, include the lowercase region inside the ARN and omit any extra region prefix. IDs without a region use the configured region or the transport default. Do not remove a prefix to bypass the check.
+2. Open the model list in a staging copy running the upgrade. Check **Unsupported Bedrock region** or the API field `route_issue` for each saved ID. Listing models does not send a test prompt. Confirm your organisation permits the destination and the model is available there before testing.
+3. Correct the ID and prices for a completion model or register a replacement for a model whose ID cannot be edited. For an embedding model in use, reindex the affected content with the replacement, verify search results and move dependencies before retiring the old model. Keep the existing vectors until verification is complete.
+
+If you need to roll back, restore a tested application image with its matching dependencies. Keep affected models out of use until you verify the destination again. Older versions can silently use another region.
+
+#### Check model tests and API clients
+
+The upgrade preserves saved settings and prices. Compare saved input limits for Responses models with the new catalog and your provider’s current limits before rollout. Some catalog limits decreased and others increased. Eneo continues to use your saved limits. Eneo updates automatic reasoning levels for Responses models and hides controls the installed integration no longer supports. Manually selected levels are preserved.
+
+Testing or adding a completion, embedding or rerank model sends the provider’s configured outbound headers. Review the [header configuration](/guides/ai-providers) before testing. Dynamic values come from the administrator running the test.
+
+API clients can read `route_issue` on a saved model and `code` on failed model tests and model list errors. The `model-defaults/` response now includes only fields relevant to the model type. Check `found` and `mode` before applying defaults. Treat an absent price as unknown and preserve a price of zero.
+
+When changing a completion model's `name` through the tenant model API, send `input_cost_per_token` and `output_cost_per_token` for the new model. Each omitted price is cleared, including a previous custom rate. If the ID stays the same, omitted prices are preserved. Send `null` to clear a price or `0` for a known zero price.
 
 ### One error format [#error-envelope]
 

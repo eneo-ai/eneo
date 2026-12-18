@@ -6,6 +6,8 @@ from pydantic import BaseModel
 
 from eneo.image_models.domain.image_model import ImageModel
 from eneo.main.models import NOT_PROVIDED, ModelId, NotProvided
+from eneo.model_providers.domain.model_route import model_route_issue
+from eneo.model_providers.presentation.model_provider_models import OptionalRouteIssue
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
@@ -49,6 +51,7 @@ class ImageModelPublic(BaseModel):
     provider_id: Optional[UUID] = None
     provider_name: Optional[str] = None
     provider_type: Optional[str] = None
+    route_issue: OptionalRouteIssue = None
     deprecation_date: Optional[str] = None
     # Capability providers that run on this model; non-empty blocks deletion.
     used_by_mcp_servers: list[ImageModelUsedByPublic] = []
@@ -84,6 +87,9 @@ class ImageModelPublic(BaseModel):
             provider_id=model.provider_id,
             provider_name=model.provider_name,
             provider_type=model.provider_type,
+            route_issue=model_route_issue(
+                model_name=model.name, provider_type=model.provider_type
+            ),
             deprecation_date=model.litellm_deprecation_date,
             used_by_mcp_servers=[
                 ImageModelUsedByPublic(id=u.id, name=u.name, purpose=u.purpose)

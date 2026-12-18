@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   FieldProblem,
   fieldProblemProps,
@@ -46,7 +46,13 @@ import {
   isHostingRegion
 } from "./model-metadata-options";
 import { reasoningEffortLabel } from "@/features/chat/reasoning-effort";
-import { type AdminModel, MODELS_KEY, type ModelKind, updateTenantModel } from "./models";
+import {
+  type AdminModel,
+  MODELS_KEY,
+  modelAdminError,
+  type ModelKind,
+  updateTenantModel
+} from "./models";
 import {
   ReasoningLevelList,
   reasoningLevelsPatch,
@@ -139,12 +145,31 @@ function EditModelForm({
   const [dimensions, setDimensions] = useState(
     "dimensions" in model ? String(model.dimensions ?? "") : ""
   );
-  const [inputCost, setInputCost] = useState(
-    perTokenToPerMillion("input_cost_per_token" in model ? model.input_cost_per_token : undefined)
+  const savedInputCost = perTokenToPerMillion(
+    "input_cost_per_token" in model ? model.input_cost_per_token : undefined
   );
-  const [outputCost, setOutputCost] = useState(
-    perTokenToPerMillion("output_cost_per_token" in model ? model.output_cost_per_token : undefined)
+  const savedOutputCost = perTokenToPerMillion(
+    "output_cost_per_token" in model ? model.output_cost_per_token : undefined
   );
+  const [inputCost, setInputCost] = useState(savedInputCost);
+  const [outputCost, setOutputCost] = useState(savedOutputCost);
+
+  // The form is remounted for each model and each opening. Never transfer
+  // a negotiated price to another ID, even temporarily while typing.
+  const pricesById = useRef(new Map<string, { input: string; output: string }>());
+  function changeModelId(value: string) {
+    setLitellmName(value);
+    const id = value.trim();
+    const previous = litellmName.trim();
+    if (id === previous) return;
+    if (previous && (inputCost || outputCost || pricesById.current.has(previous))) {
+      pricesById.current.set(previous, { input: inputCost, output: outputCost });
+    }
+    const restored = pricesById.current.get(id);
+    setInputCost(restored?.input ?? "");
+    setOutputCost(restored?.output ?? "");
+  }
+
   const [costPerMinute, setCostPerMinute] = useState(
     "cost_per_minute" in model ? String(model.cost_per_minute ?? "") : ""
   );
@@ -167,6 +192,8 @@ function EditModelForm({
   );
   // Out-of-range values are explained at the fields once a save was tried.
   const [saveTried, setSaveTried] = useState(false);
+  const missingId = kind === "completion" && !litellmName.trim();
+  const idProblem = saveTried && missingId ? t("model_identifier_required") : null;
   const candidateProblem = (value: string, bounds: { min: number; max: number }) =>
     kind === "rerank" && saveTried && !isCandidateSetting(value, bounds)
       ? t("form_problem_whole_number_between", bounds)
@@ -285,7 +312,7 @@ function EditModelForm({
       toast.success(t("model_updated_success"));
       onOpenChange(false);
     },
-    onError: (error) => toastApiError(error, t)
+    onError: (error) => toastApiError(error, t, { message: modelAdminError(error, t, kind) })
   });
 
   return (
@@ -299,6 +326,10 @@ function EditModelForm({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
+            if (missingId) {
+              revealProblems(() => setSaveTried(true), "model-litellm-name");
+              return;
+            }
             const invalidToken = inputProblem
               ? "model-max-input"
               : outputProblem
@@ -327,10 +358,21 @@ function EditModelForm({
             <Input
               id="model-litellm-name"
               value={litellmName}
-              onChange={(event) => setLitellmName(event.target.value)}
+              onChange={(event) => changeModelId(event.target.value)}
+              {...fieldProblemProps(
+                "model-litellm-name",
+                idProblem,
+                kind === "completion" ? "model-price-hint" : undefined
+              )}
               readOnly={kind !== "completion"}
               required
             />
+            <FieldProblem id="model-litellm-name" problem={idProblem} />
+            {kind === "completion" && (
+              <p id="model-price-hint" className="text-muted-foreground text-xs">
+                {t("model_identifier_price_hint")}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -626,6 +668,7 @@ function EditModelForm({
                   min={0}
                   step="any"
                   inputMode="decimal"
+                  disabled={missingId}
                   value={inputCost}
                   aria-describedby="model-input-cost-help"
                   onChange={(event) => setInputCost(event.target.value)}
@@ -642,6 +685,7 @@ function EditModelForm({
                   min={0}
                   step="any"
                   inputMode="decimal"
+                  disabled={missingId}
                   value={outputCost}
                   aria-describedby="model-output-cost-help"
                   onChange={(event) => setOutputCost(event.target.value)}

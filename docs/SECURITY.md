@@ -139,6 +139,9 @@ The repository uses GitHub security features and CI to prevent regressions:
   security updates are off, so maintainers triage alerts and patch vulnerable
   dependencies in focused `fix(deps)` pull requests. The tool runtime
   (`tool-runtime/`) has no Dependabot entry.
+- Bun, uv and Dependabot have no minimum release age. A new version can
+  enter a lockfile before a compromised release is withdrawn. Review lockfile
+  changes even when the dependency checks pass.
 - Dependency Review runs on pull requests into `develop` and blocks newly
   introduced vulnerable dependencies at `high` severity or above.
 - The self-hosted [Review Agent](https://github.com/CCimen/review-agent) gives

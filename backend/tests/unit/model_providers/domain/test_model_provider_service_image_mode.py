@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from eneo.model_providers.domain import model_provider_service
+from eneo.model_providers.domain.model_defaults_lookup import LITELLM_MODE_TO_OUR_MODE
 from eneo.model_providers.domain.model_provider_service import (
-    LITELLM_MODE_TO_OUR_MODE,
     ModelProviderService,
     per_image_cost,
 )
@@ -73,8 +73,8 @@ class TestValidateModel:
     async def test_image_validation_is_skipped(self):
         service = ModelProviderService(repository=AsyncMock(), encryption=MagicMock())
 
+        service.repository.get_by_id.return_value.provider_type = "openai"
         result = await service.validate_model(MagicMock(), "gpt-image-1", "image")
 
         assert result["success"] is True
         assert "image" in result["message"]
-        service.repository.get_by_id.assert_not_awaited()

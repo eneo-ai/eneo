@@ -8,6 +8,8 @@
  */
 import type {
   CompletionModel,
+  ModelCapability,
+  LiveModel,
   EmbeddingModel,
   ImageModel,
   RerankModel,
@@ -61,8 +63,11 @@ export interface ModelDraftState {
   maxInputStr: string;
   hosting: string;
   description: string;
-  /** USD per token. Stored as a string while the user types so empty input is
-   *  unambiguous (vs. NaN/0). Converted on submit. */
+  /** Values supplied for this ID. Manual edits are distinguished on a name change. */
+  catalogDefaults?: CatalogDefaults;
+  /** Prices are scoped to one exact deployment id and one open form. */
+  pricesById?: ReadonlyMap<string, DraftPrices>;
+  /** USD per million tokens. Converted to USD per token on submit. */
   inputCostPerTokenStr: string;
   outputCostPerTokenStr: string;
   /** USD per minute of audio (transcription only). */
@@ -283,10 +288,23 @@ export function perMillionFromTokenCost(value: number | string | null | undefine
   return Number((n * TOKENS_PER_MILLION).toPrecision(10)).toString();
 }
 
+/** Only compare editable values that would be submitted, never lookup history. */
+export function hasDraftChanges(
+  draft: ModelDraftState,
+  modelType: ModelType,
+  providerType: string
+): boolean {
+  const values = draftToWizardModel(draft);
+  const empty = draftToWizardModel(createEmptyDraft(modelType, providerType));
+  return (Object.keys(empty) as (keyof WizardModelDraft)[]).some(
+    (key) => values[key] !== empty[key]
+  );
+}
+
 export function draftToWizardModel(draft: ModelDraftState): WizardModelDraft {
   return {
-    name: draft.name,
-    displayName: draft.displayName,
+    name: draft.name.trim(),
+    displayName: draft.displayName.trim(),
     maxInputTokens: draft.maxInputTokensStr ? parseInt(draft.maxInputTokensStr, 10) : undefined,
     maxOutputTokens: draft.maxOutputTokensStr ? parseInt(draft.maxOutputTokensStr, 10) : undefined,
     vision: draft.vision,
@@ -316,23 +334,7 @@ export function draftToWizardModel(draft: ModelDraftState): WizardModelDraft {
  * and the static LiteLLM fallback. Kept in this module so all consumers
  * agree on the field names.
  */
-export interface ModelInfo {
-  name: string;
-  display_name?: string;
-  mode?: string;
-  max_input_tokens?: number;
-  max_output_tokens?: number;
-  supports_vision?: boolean;
-  supports_function_calling?: boolean;
-  supports_reasoning?: boolean;
-  /** The levels the registry lists for the model; empty or absent when it lists none. */
-  reasoning_effort_options?: string[];
-  output_vector_size?: number;
-  input_cost_per_token?: number | null;
-  output_cost_per_token?: number | null;
-  cost_per_minute?: number | null;
-  cost_per_image?: number | null;
-}
+export type ModelInfo = ModelCapability & Partial<Pick<LiveModel, "mode" | "display_name">>;
 
 /** Stringify a USD cost coming from the backend (which may be string or number). */
 function costToString(value: number | string | null | undefined): string {
@@ -405,27 +407,146 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
   return base;
 }
 
+type DraftPrices = Pick<
+  ModelDraftState,
+  "inputCostPerTokenStr" | "outputCostPerTokenStr" | "costPerMinuteStr" | "costPerImageStr"
+>;
+
+function hasPrice(prices: DraftPrices): boolean {
+  return [
+    prices.inputCostPerTokenStr,
+    prices.outputCostPerTokenStr,
+    prices.costPerMinuteStr,
+    prices.costPerImageStr
+  ].some((value) => value != null && value !== "");
+}
+
+const limitFields = [
+  "maxInputTokensStr",
+  "maxOutputTokensStr",
+  "maxInputStr",
+  "dimensionsStr"
+] as const;
+type LimitField = (typeof limitFields)[number];
+
+/** Record only suggestions actually applied to the form. A lookup can
+ * precede a selection for the same ID and supply only some of its values. */
+type CatalogDefaults = Partial<
+  Pick<ModelDraftState, LimitField | "displayName" | "vision" | "reasoning" | "supportsToolCalling">
+> & {
+  selected: boolean;
+};
+
+/** A typed ID can be a correction. Only drop values still supplied by the
+ * previous catalog entry, leaving explicit settings and stored models alone. */
+function removeCatalogDefaults(draft: ModelDraftState) {
+  const source = draft.catalogDefaults;
+  if (!source) return;
+  draft.catalogDefaults = undefined;
+  if (draft.displayName === source.displayName) draft.displayName = "";
+  for (const field of limitFields) {
+    // Number inputs can bind a number even when the initial value was text.
+    if (String(draft[field]) === source[field]) draft[field] = "";
+  }
+  if (source.vision) draft.vision = false;
+  if (source.supportsToolCalling) draft.supportsToolCalling = false;
+  if (source.reasoning && !draft.ownReasoningLevels) draft.reasoning = false;
+  draft.knownReasoningLevels = [];
+  if (!draft.ownReasoningLevels) draft.reasoningLevels = [];
+}
+
+/** Remember even zero and intentionally cleared fields, but never copy
+ * one deployment's prices to another as an ID is typed or corrected. */
+export function changeDraftName(draft: ModelDraftState, name: string): ModelDraftState {
+  const id = name.trim();
+  const previous = draft.name.trim();
+  if (id === previous) return { ...draft, name };
+
+  const pricesById = new Map(draft.pricesById);
+  const { inputCostPerTokenStr, outputCostPerTokenStr, costPerMinuteStr, costPerImageStr } = draft;
+  const prices = { inputCostPerTokenStr, outputCostPerTokenStr, costPerMinuteStr, costPerImageStr };
+  if (previous && (draft.catalogDefaults || hasPrice(prices) || pricesById.has(previous))) {
+    pricesById.set(previous, prices);
+  }
+  const next = {
+    ...draft,
+    name,
+    pricesById,
+    inputCostPerTokenStr: "",
+    outputCostPerTokenStr: "",
+    costPerMinuteStr: "",
+    costPerImageStr: "",
+    ...pricesById.get(id)
+  };
+  removeCatalogDefaults(next);
+  return next;
+}
+
+function applyModelSettings(
+  draft: ModelDraftState,
+  info: ModelInfo,
+  modelType: ModelType,
+  action: "replace" | "fill" | "lookup"
+) {
+  const previous = draft.catalogDefaults;
+  const applied: CatalogDefaults = {
+    ...previous,
+    selected: action !== "lookup" || !!previous?.selected
+  };
+  if (action === "replace" || (action === "fill" && !draft.displayName.trim())) {
+    draft.displayName = info.display_name ?? info.name;
+    applied.displayName = draft.displayName;
+  }
+
+  function applyLimit(field: LimitField, value: number | null | undefined) {
+    if (action === "fill" && draft[field]) return;
+    if (action !== "replace" && value == null) return;
+    draft[field] = String(value ?? "");
+    applied[field] = draft[field];
+  }
+
+  function applyCapability(
+    field: "vision" | "supportsToolCalling" | "reasoning",
+    value: boolean | undefined
+  ) {
+    // A prior lookup or manual choice can already have set the switch.
+    if (action === "fill" && (previous || draft[field])) return;
+    draft[field] = value ?? false;
+    applied[field] = draft[field];
+    if (field === "reasoning")
+      Object.assign(draft, lookedUpReasoningLevels(info.reasoning_effort_options));
+  }
+
+  if (modelType === "completion") {
+    applyLimit("maxInputTokensStr", info.max_input_tokens);
+    applyLimit("maxOutputTokensStr", info.max_output_tokens);
+    applyCapability("vision", info.supports_vision);
+    applyCapability("supportsToolCalling", info.supports_function_calling);
+    applyCapability("reasoning", info.supports_reasoning);
+  } else if (modelType === "embedding") {
+    applyLimit("dimensionsStr", info.output_vector_size);
+    applyLimit("maxInputStr", info.max_input_tokens);
+  }
+  draft.catalogDefaults = applied;
+}
+
 export function applyCatalogModelToDraft(
   draft: ModelDraftState,
   info: ModelInfo,
-  modelType: ModelType
+  modelType: ModelType,
+  operation: "select" | "lookup" | "prices-only" = "select"
 ): ModelDraftState {
-  const next: ModelDraftState = {
-    ...draft,
-    name: info.name,
-    displayName: info.display_name ?? info.name
-  };
-  if (modelType === "completion") {
-    next.maxInputTokensStr = info.max_input_tokens != null ? String(info.max_input_tokens) : "";
-    next.maxOutputTokensStr = info.max_output_tokens != null ? String(info.max_output_tokens) : "";
-    next.vision = info.supports_vision ?? false;
-    next.reasoning = info.supports_reasoning ?? false;
-    Object.assign(next, lookedUpReasoningLevels(info.reasoning_effort_options));
-    next.supportsToolCalling = info.supports_function_calling ?? false;
-  } else if (modelType === "embedding") {
-    next.dimensionsStr = info.output_vector_size != null ? String(info.output_vector_size) : "";
-    next.maxInputStr = info.max_input_tokens != null ? String(info.max_input_tokens) : "";
+  const id = info.name.trim();
+  const next = changeDraftName(draft, info.name);
+  const source = next.catalogDefaults;
+  if (operation === "select") {
+    if (source?.selected) return draft;
+    applyModelSettings(next, info, modelType, draft.name.trim() === id ? "fill" : "replace");
+    if (source || next.pricesById?.has(id) || hasPrice(next)) return next;
+  } else if (operation === "lookup") {
+    applyModelSettings(next, info, modelType, "lookup");
   }
+
   if (modelType === "transcription") {
     if (info.cost_per_minute != null) next.costPerMinuteStr = String(info.cost_per_minute);
   } else if (modelType === "image") {

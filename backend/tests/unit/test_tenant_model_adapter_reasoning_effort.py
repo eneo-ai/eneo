@@ -272,6 +272,7 @@ def test_anthropic_reasoning_keeps_provider_parameter_translation() -> None:
     adapter = object.__new__(TenantModelAdapter)
     adapter.provider_type = "anthropic"
     adapter.model = _completion_model(supported, provider_type="anthropic")
+    adapter.litellm_model = adapter.model.get_model_route()
     kwargs = adapter._prepare_reasoning_effort("high")
     assert "allowed_openai_params" not in kwargs
     mapped = get_optional_params(

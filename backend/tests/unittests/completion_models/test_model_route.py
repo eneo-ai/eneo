@@ -7,6 +7,7 @@ from litellm import get_llm_provider
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     TenantModelAdapter,
 )
+from eneo.main.exceptions import BadRequestException
 from eneo.model_providers.domain.model_route import (
     MAX_MODEL_ROUTE_LENGTH,
     resolve_model_route,
@@ -78,3 +79,74 @@ def test_model_route_accepts_the_maximum_length():
 def test_model_route_rejects_an_oversized_route():
     with pytest.raises(ValueError, match="Model route cannot exceed"):
         resolve_model_route(model_name="m" * (MAX_MODEL_ROUTE_LENGTH + 1))
+
+
+@pytest.mark.parametrize("provider", ["bedrock", "bedrock_mantle"])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "invoke/",
+        "converse/",
+        "chat_completions/",
+        "openai/",
+        "mantle/",
+        "nova/",
+        "nova-2/",
+        "async_invoke/",
+        "converse_like/",
+        "llama/",
+        "deepseek_r1/",
+        "qwen3/",
+        "imported/",
+        "invoke/converse/",
+    ],
+)
+@pytest.mark.parametrize(
+    "region",
+    [
+        "ap-southeast-99",
+        "eusc-de-east-1",
+        "EU-NORTH-1",
+        "Eu-North-1",
+        "eu-north-1 ",
+        " eu-north-1",
+        "eu-north1",
+        "eu_north_1",
+        "eu-north-1a",
+        "stockholm",
+    ],
+)
+def test_unroutable_bedrock_region_never_falls_back_to_default(
+    provider: str, prefix: str, region: str
+):
+    name = f"{prefix}{region}/qwen.qwen3-coder-next"
+    with pytest.raises(BadRequestException, match="Bedrock region"):
+        resolve_model_route(provider_type=provider, model_name=name)
+    with pytest.raises(BadRequestException, match="Bedrock region"):
+        resolve_model_route(
+            model_name="legacy", litellm_model_name=f"{provider}/{name}"
+        )
+    assert (
+        resolve_model_route(provider_type="azure", model_name=name) == f"azure/{name}"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "eu-west-1/deepseek.v3.2",
+        "mantle/example",
+        "claude_platform/claude-opus-4-6",
+        "converse_like/example",
+        "llama/arn:aws:bedrock:eu-west-1:123:imported-model/model",
+        "us.example",
+        "us.anthropic.claude-v2",
+        "arn:aws:bedrock:eu-west-1:123:inference-profile/model",
+    ],
+)
+def test_bedrock_supported_routes_are_preserved(name: str):
+    assert (
+        resolve_model_route(provider_type="bedrock", model_name=name)
+        == f"bedrock/{name}"
+    )

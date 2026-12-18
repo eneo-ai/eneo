@@ -36,11 +36,6 @@ COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
     uv sync --frozen --no-dev --no-editable
 
-# Handle tiktoken cache
-ENV TIKTOKEN_CACHE_DIR=/tiktoken
-RUN mkdir -p /tiktoken
-ADD --chmod=644 https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken /tiktoken/9b5ad71b2ce5302211f9c61530b329a4922fc6a4
-
 # The Vite app served by FastAPI when WEB_APP_ENABLED is enabled.
 # Build from the repository root with the required named frontend context:
 # docker buildx build --build-context web=./frontend backend
@@ -50,7 +45,7 @@ COPY --from=oven/bun:1.4.4 /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /repo
 
 # Frozen workspace installation needs every member manifest and its patches.
-COPY --from=web package.json bun.lock bunfig.toml ./
+COPY --from=web package.json bun.lock ./
 COPY --from=web apps/web-next/package.json apps/web-next/package.json
 COPY --from=web apps/web/package.json apps/web/package.json
 COPY --from=web apps/docs-site/package.json apps/docs-site/package.json
@@ -80,9 +75,8 @@ FROM python:3.11-slim-bookworm
 RUN apt-get update && apt-get install -y ffmpeg libmagic1 && rm -rf /var/lib/apt/lists/* \
     && apt-get purge -y --allow-remove-essential --auto-remove apt
 
-# Copy venv and tiktoken from builder
+# Copy the Python environment and application from the builder
 COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /tiktoken /tiktoken
 COPY --from=builder /app /app
 COPY --from=web-app /repo/apps/web-next/dist /app/web-dist
 COPY --from=web-app /repo/packages/widget-loader/dist /app/widget-loader/dist
@@ -91,14 +85,18 @@ COPY --from=web-app /repo/packages/widget-loader/releases /app/widget-loader/rel
 # web-dist so module metadata is not served by the web app.
 COPY --from=web-app /repo/apps/web-next/node_modules/.cache/vite-bundle-report.json /app/web-bundle-report.json
 
-# Set PATH to use venv and environment variables.
-# LITELLM_LOCAL_MODEL_COST_MAP keeps LiteLLM on the model and price catalog
-# bundled with the pinned version; otherwise every start fetches it from
-# LiteLLM's GitHub main branch.
+# Use the locked SDK's registry at startup and its beta header rules on the
+# first Claude call. Neither should depend on live GitHub access.
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     TIKTOKEN_CACHE_DIR=/tiktoken \
-    LITELLM_LOCAL_MODEL_COST_MAP=True
+    LITELLM_LOCAL_MODEL_COST_MAP=True \
+    LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True
+
+# Reuse the locked wheel's cache files even when tiktoken runs first. Leave
+# out __init__.py so /tiktoken cannot shadow the installed Python package.
+RUN --network=none mkdir -p "$TIKTOKEN_CACHE_DIR" && \
+    ln -s /app/.venv/lib/python*/site-packages/litellm/litellm_core_utils/tokenizers/[0-9a-f]* "$TIKTOKEN_CACHE_DIR/"
 
 # OTel service version — pass --build-arg OTEL_SERVICE_VERSION=<version> at
 # build time so it surfaces as resource.service.version in every log line and
@@ -111,6 +109,10 @@ WORKDIR /app
 
 # Run as unprivileged user
 USER 1000
+
+# Check both first-use paths in fresh processes, with runtime permissions.
+RUN --network=none python -IB -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base')" && \
+    python -IB -c "import litellm; assert litellm.token_counter(model='gpt-4o', text='test') == 1"
 
 CMD ["sh", "-c", "./run.sh"]
 ARG APP_VERSION

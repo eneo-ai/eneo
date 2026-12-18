@@ -12,6 +12,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { writable } from "svelte/store";
   import ModelNameAndVendor from "$lib/features/ai-models/components/ModelNameAndVendor.svelte";
+  import { modelRegionAdvice } from "./modelValidation";
   import ModelDetailDialog from "./ModelDetailDialog.svelte";
   import { m } from "$lib/paraglide/messages";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -113,6 +114,17 @@
       </Tooltip.Trigger>
       <Tooltip.Content>{m.default_model_tooltip()}</Tooltip.Content>
     </Tooltip.Root>
+  {/if}
+
+  {#if model.route_issue === "unsupported_bedrock_region"}
+    <span
+      class="bg-warning-dimmer text-warning-stronger rounded-full px-2 py-0.5 text-xs font-medium"
+    >
+      {m.model_region_unsupported()}
+    </span>
+    <span class="text-muted-foreground text-xs">
+      {modelRegionAdvice(type)}
+    </span>
   {/if}
 
   {#if usedBy.length > 0}

@@ -1,18 +1,30 @@
 """Completion-model parameter controls.
 
-Resolution order is explicit metadata constrained by core model flags, reasoning
-fallback, tenant/LiteLLM sampling controls, then legacy temperature-only
-behavior.
+Choose a stored snapshot first. Without one, use the reasoning, tenant or
+legacy fallback for the model. Apply the administrator's model flags and
+intersect automatic controls with explicit declarations from the installed
+registry. A manual reasoning level selection (including none) wins while
+reasoning is enabled. Resolution never writes the result back to storage.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from typing import Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError
+
+from eneo.model_providers.domain.model_defaults_lookup import (
+    LITELLM_MODE_TO_OUR_MODE,
+    lookup_model_defaults,
+)
+from eneo.model_providers.infrastructure.litellm_transport import (
+    get_supported_openai_params,
+)
+from eneo.tenants.provider_field_config import get_canonical_provider_type
 
 logger = logging.getLogger(__name__)
 
@@ -166,8 +178,8 @@ def snapshot_supported_model_kwargs(
     """Convert LiteLLM discovery data into persisted Eneo capabilities.
 
     This is intended for model creation/update, not request-time lookup. The
-    resulting snapshot keeps UI and execution behavior stable across dependency
-    upgrades.
+    resulting snapshot preserves configured ranges. Explicit SDK restrictions
+    are applied separately when resolving the effective controls.
 
     `reasoning` is the admin-declared model flag. It must be honored here:
     discovery is name-based, so opaque routes (e.g. Azure deployment names)
@@ -319,11 +331,73 @@ def coerce_model_kwargs_capabilities(
         return None
 
 
+@lru_cache(maxsize=1024)
+def _registry_parameters(route: str) -> frozenset[str] | None:
+    """Cache only installed model metadata, never tenant choices or credentials."""
+    params = get_supported_openai_params(route)
+    return frozenset(params) if params is not None else None
+
+
+def _apply_registry_constraints(
+    capabilities: SupportedModelKwargs,
+    *,
+    provider_type: str | None,
+    model_name: str | None,
+    litellm_model_name: str | None,
+) -> SupportedModelKwargs:
+    """Reconcile only explicit SDK declarations, without rewriting stored ranges.
+
+    Unknown deployment names have no registry constraints. A manual selection
+    of reasoning levels (including an empty selection) remains authoritative.
+    """
+    if not (provider_type and model_name) and litellm_model_name:
+        provider_type, _, model_name = litellm_model_name.partition("/")
+    if not provider_type or not model_name:
+        return capabilities
+    provider_type = get_canonical_provider_type(provider_type)
+    info = lookup_model_defaults(model_name, provider_type)
+    if not info or LITELLM_MODE_TO_OUR_MODE.get(info.get("mode", "")) != "completion":
+        return capabilities
+
+    # A previous SDK may have advertised controls the installed transport
+    # now silently drops. Intersect, never widen a stored range or enable
+    # a disabled control. Reasoning has its own level and override rules.
+    route = f"{provider_type}/{model_name}"
+    try:
+        current = _registry_parameters(route)
+    except Exception:
+        logger.warning(
+            "Cannot refresh supported parameters for %s", route, exc_info=True
+        )
+        current = None
+    changes: dict[str, ModelKwargCapability] = {}
+    if current is not None:
+        for name in SupportedModelKwargs.model_fields:
+            if name == "reasoning_effort" or name in current:
+                continue
+            control: ModelKwargCapability = getattr(capabilities, name)
+            if control.supported and not control.manual:
+                changes[name] = ModelKwargCapability()
+    if info.get("supports_sampling_params") is False:
+        for name in ("temperature", "top_p", "top_k"):
+            changes[name] = ModelKwargCapability()
+    effort = capabilities.reasoning_effort
+    declared_levels = info.get("reasoning_effort_levels") or any(
+        flag.endswith("_reasoning_effort") for flag in info
+    )
+    if effort.supported and not effort.manual and declared_levels:
+        levels = reasoning_effort_options_from_model_info(info)
+        if levels and levels != effort.options:
+            changes["reasoning_effort"] = effort.model_copy(update={"options": levels})
+    return capabilities.model_copy(update=changes) if changes else capabilities
+
+
 def resolve_supported_model_kwargs(
     *,
     model_kwargs_capabilities: object | None = None,
     reasoning: bool,
     provider_type: str | None = None,
+    model_name: str | None = None,
     litellm_model_name: str | None = None,
     completion_model_id: UUID | None = None,
     tenant_id: UUID | None = None,
@@ -334,24 +408,16 @@ def resolve_supported_model_kwargs(
         tenant_id=tenant_id,
     )
     if override is not None:
-        return _apply_model_capability_flags(override, reasoning=reasoning)
-
-    if reasoning:
-        return _apply_model_capability_flags(
-            _default_supported_model_kwargs(reasoning=reasoning),
-            reasoning=reasoning,
-        )
-
-    # Tenant models run through LiteLLM with drop_params=True, so this contract
-    # can expose the common sampling controls without duplicating provider
-    # support tables in the frontend.
-    if provider_type or litellm_model_name:
-        return _apply_model_capability_flags(
-            _tenant_supported_model_kwargs(),
-            reasoning=reasoning,
-        )
-
-    return _apply_model_capability_flags(
-        _default_supported_model_kwargs(reasoning=reasoning),
-        reasoning=reasoning,
+        capabilities = _apply_model_capability_flags(override, reasoning=reasoning)
+    elif reasoning:
+        capabilities = _default_supported_model_kwargs(reasoning=True)
+    elif provider_type or litellm_model_name:
+        capabilities = _tenant_supported_model_kwargs()
+    else:
+        capabilities = _default_supported_model_kwargs(reasoning=False)
+    return _apply_registry_constraints(
+        capabilities,
+        provider_type=provider_type,
+        model_name=model_name,
+        litellm_model_name=litellm_model_name,
     )

@@ -9,6 +9,8 @@ import type { ReasoningEffortLevel } from "$lib/features/ai-models/ModelKwargCap
 import type { SecurityClassification } from "@eneo/eneo-js";
 import type { ImageQuality, ImageSize } from "$lib/features/ai-models/imageModelOptions";
 
+import { createEmptyDraft, type ModelDraftState, type ModelType } from "./models/draft";
+
 export type WizardStepId = "provider" | "credentials" | "models";
 
 export interface WizardModelDraft {
@@ -41,18 +43,24 @@ export interface WizardModelDraft {
   securityClassification?: SecurityClassification | null;
 }
 
-export interface WizardData {
-  selectedProviderId: string | null;
-  isCreatingNewProvider: boolean;
-  selectedProviderType: string;
-  models: WizardModelDraft[];
+export interface ProviderSelection {
+  providerId: string | null;
+  isNew: boolean;
+  providerType: string;
 }
 
-export function createEmptyWizardData(): WizardData {
+export interface WizardData extends ProviderSelection {
+  models: WizardModelDraft[];
+  draft: ModelDraftState;
+}
+
+export function createWizardData(
+  modelType: ModelType,
+  provider: ProviderSelection = { providerId: null, isNew: false, providerType: "openai" }
+): WizardData {
   return {
-    selectedProviderId: null,
-    isCreatingNewProvider: false,
-    selectedProviderType: "openai",
-    models: []
+    ...provider,
+    models: [],
+    draft: createEmptyDraft(modelType, provider.providerType)
   };
 }

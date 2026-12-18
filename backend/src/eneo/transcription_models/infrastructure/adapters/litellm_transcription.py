@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, cast
 from openai import AsyncOpenAI
 from tenacity import (
     retry,
-    retry_if_not_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_random_exponential,
 )
@@ -135,9 +135,7 @@ class LiteLLMTranscriptionAdapter:
     @retry(
         wait=wait_random_exponential(min=1, max=20),
         stop=stop_after_attempt(3),
-        retry=retry_if_not_exception_type(
-            litellm_transport.NON_RETRYABLE_PROVIDER_ERRORS
-        ),
+        retry=retry_if_exception(litellm_transport.should_retry_provider_error),
         reraise=True,
     )
     async def _transcribe_chunk(self, file_path: Path) -> str:
