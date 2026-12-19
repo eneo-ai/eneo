@@ -5,6 +5,7 @@ import copy
 import dataclasses
 import json
 from collections.abc import AsyncGenerator
+from datetime import datetime, timezone
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal, cast
@@ -16,6 +17,8 @@ import pytest
 
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
+    Context,
+    McpToolReference,
     ResponseType,
     ToolCallMetadata,
 )
@@ -23,12 +26,14 @@ from eneo.assistants.assistant import AssistantSpecialist
 from eneo.assistants.assistant_service import AssistantCompletionFileInputs
 from eneo.assistants.delegation import (
     CONSULT_ASSISTANT_TOOL,
+    READ_SPECIALIST_SOURCE_TOOL,
     AssistantCandidate,
     AssistantDelegation,
     AssistantDelegationPlan,
     ConsultationRequest,
     current_assistant_delegation,
 )
+from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
     ExecutionLimitReached,
@@ -54,6 +59,7 @@ from eneo.users.user import UserState
 from tests.unit.test_mcp_proxy_session_resilience import _FakeMCPClient
 
 if TYPE_CHECKING:
+    from eneo.assistants.assistant import Assistant
     from tests.unit.assistants.test_assistant_turn_preparation import TurnFixture
 
 pytest_plugins = ["tests.unit.assistants.test_assistant_turn_preparation"]
@@ -224,6 +230,7 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
         child_tool_offers.append(names)
         assert current_assistant_delegation() is None
         assert CONSULT_ASSISTANT_TOOL not in names
+        assert READ_SPECIALIST_SOURCE_TOOL not in names
         # A specialist's question comes from the coordinating assistant, not
         # from a person: it is told the date, and no time of sending.
         assert "[Local time: " not in str(messages)
@@ -268,12 +275,13 @@ async def test_configured_specialists_and_nested_mcp_share_the_parent_loop(
             ):
                 yield chunk
 
-    async def authorize(assistant_id: UUID) -> None:
+    async def authorize(assistant_id: UUID) -> frozenset[UUID]:
         actor = turn.service.actor_manager.get_space_actor_from_space(turn.space)
         assistant = turn.space.get_assistant(assistant_id)
         if not actor.can_read_assistant(assistant):
             raise UnauthorizedException()
         turn.space.can_ask_assistant(assistant)
+        return frozenset({procurement.id, it.id})
 
     budget = ExecutionBudget()
     runtime = AssistantDelegation(
@@ -480,9 +488,10 @@ async def test_revoked_package_member_cannot_release_specialist_evidence(
         if timeout:
             raise TimeoutError()
 
-    async def authorize(assistant_id: UUID) -> None:
+    async def authorize(assistant_id: UUID) -> frozenset[UUID]:
         if assistant_id == (child if revoke_child else parent) and revoked:
             raise UnauthorizedException()
+        return frozenset({child})
 
     runtime = AssistantDelegation(
         parent_assistant_id=parent,
@@ -517,6 +526,108 @@ async def test_revoked_package_member_cannot_release_specialist_evidence(
     assert "Protected evidence" not in runtime.result_for("one")
 
 
+@pytest.mark.parametrize("stream", [False, True])
+async def test_parent_can_verify_a_detail_without_resending_large_sources(
+    turn: TurnFixture, stream: bool
+):
+    """Measure the handoff the provider actually receives in both tool loops."""
+    child_id = uuid4()
+    source_id = uuid4()
+    prefix = source_id.hex[:8]
+    tag = f'<inref id="{prefix}"/>'
+    document = "Background. " * 12_000 + "Control code DX-308." + " Annex." * 10_000
+    source = McpToolReference(
+        id=source_id,
+        tool_call_id=None,
+        mcp_tool_name=None,
+        uri="eneo://synthetic",
+        mime_type="text/plain",
+        content=document,
+        meta={},
+        order=0,
+    )
+    final = f"Approved with control code DX-308. {tag}"
+
+    async def execute(request: ConsultationRequest) -> AsyncGenerator[Completion, None]:
+        assert current_assistant_delegation() is None
+        yield Completion(text=f"Approved. {tag}", mcp_tool_references=[source])
+
+    async def authorize(assistant_id: UUID) -> frozenset[UUID]:
+        assert assistant_id in (child_id, turn.assistant.id)
+        return frozenset({child_id})
+
+    runtime = AssistantDelegation(
+        parent_assistant_id=turn.assistant.id,
+        candidates=(AssistantCandidate(child_id, "Reviewer", "Check proposals"),),
+        attachment_ids=frozenset(),
+        budget=ExecutionBudget(),
+        execute=execute,
+        authorize=authorize,
+    )
+
+    async def provider(**kwargs: object):
+        respond = partial(response, stream=stream)
+        messages = cast(list[dict[str, object]], kwargs["messages"])
+        results = [str(m["content"]) for m in messages if m["role"] == "tool"]
+        if not results:
+            return respond(
+                tool=CONSULT_ASSISTANT_TOOL,
+                arguments=json.dumps(
+                    {"assistant_id": str(child_id), "question": "Approved?"}
+                ),
+            )
+        assert len(results[0]) < 2000
+        assert "DX-308" not in results[0]
+        manifest, _ = json.JSONDecoder().raw_decode(results[0])
+        assert manifest["answer"] == f"Approved. {tag}"
+        assert manifest["sources"][0]["source_id"] == prefix
+        if len(results) == 1:
+            offered = cast(list[dict[str, dict[str, object]]], kwargs["tools"])
+            assert "eneo_read_specialist_source" in {
+                t["function"]["name"] for t in offered
+            }
+            return respond(
+                tool="eneo_read_specialist_source",
+                arguments=json.dumps(
+                    {
+                        "consultation_id": manifest["consultation_id"],
+                        "source_id": prefix,
+                        "query": "control code",
+                        "offset": 0,
+                    }
+                ),
+            )
+        assert len(results) == 2
+        excerpt, _ = json.JSONDecoder().raw_decode(results[1])
+        assert "Control code DX-308." in excerpt["content"]
+        assert excerpt["source_id"] == prefix
+        assert excerpt["consultation_id"] == manifest["consultation_id"]
+        assert len(results[1]) < 6000
+        return respond(final)
+
+    turn.provider.side_effect = provider
+    adapter = await turn.service.completion_service._get_adapter(
+        turn.assistant.completion_model
+    )
+    context = Context(input="Verify the decision and code.")
+    with runtime.bind():
+        if stream:
+            prepared = await adapter.prepare_streaming(context)
+            events = [e async for e in adapter.iterate_stream(prepared, context)]
+            text = "".join(e.text or "" for e in events)
+            refs = [ref for e in events for ref in e.mcp_tool_references or []]
+        else:
+            result = await adapter.get_response(context, None)
+            text = result.text
+            refs = result.mcp_tool_references
+    assert text == final
+    assert refs == [source]
+    assert runtime.consultations[0].references[0].content == document
+    assert runtime.budget.consultations == 1
+    assert runtime.budget.tool_calls == 2
+    assert len(runtime.consultations) == 1
+
+
 async def test_parent_cancellation_cleans_up_active_child():
     parent, child = uuid4(), uuid4()
     started, cleaned = asyncio.Event(), asyncio.Event()
@@ -535,7 +646,7 @@ async def test_parent_cancellation_cleans_up_active_child():
         attachment_ids=frozenset(),
         budget=ExecutionBudget(),
         execute=execute,
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset({child})),
     )
 
     async def consume() -> None:
@@ -578,8 +689,10 @@ def give_specialists(turn: TurnFixture, *specialists, description: str = "Specia
     turn.service.space_repo.get_space_by_assistant = AsyncMock(return_value=turn.space)
 
 
-def specialist_plan(turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, specialist):
-    give_specialists(turn, specialist)
+def specialist_plan(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, *specialists: Assistant
+) -> AssistantDelegationPlan:
+    give_specialists(turn, *specialists)
     turn.history.record_consultations = AsyncMock()
     monkeypatch.setattr(
         "eneo.assistants.assistant_service.UsersRepository.get_user_by_id_and_tenant_id",
@@ -588,8 +701,134 @@ def specialist_plan(turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, speciali
     return AssistantDelegationPlan(
         turn.space.id,
         turn.assistant.id,
-        (AssistantCandidate(specialist.id, specialist.name, "Specialist"),),
+        tuple(AssistantCandidate(s.id, s.name, "Specialist") for s in specialists),
     )
+
+
+async def prepare_delegation(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, *specialists: Assistant
+) -> AssistantDelegation:
+    plan = specialist_plan(turn, monkeypatch, *specialists)
+    async with turn.service.repo.session.begin():
+        prepared = await turn.service._prepare_turn(
+            question="Review", assistant_id=turn.assistant.id
+        )
+        return await turn.service._create_delegation(
+            plan=plan,
+            prepared=prepared,
+            session=turn.session,
+            version=2,
+            require_tool_approval=False,
+            disabled_mcp_server_ids=None,
+            disabled_capabilities=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "disabled_user",
+        "unlink_current",
+        "parent_prompt",
+        "current_prompt",
+        "unpublish_earlier",
+        "revise_earlier",
+        "unpublish_current",
+    ],
+)
+@pytest.mark.parametrize("earlier_replies", [1, 2])
+async def test_comparison_releases_only_evidence_still_available_at_handoff(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    earlier_replies: int,
+):
+    earlier, current = copy.deepcopy(turn.assistant), copy.deepcopy(turn.assistant)
+    earlier.id, current.id = uuid4(), uuid4()
+    runtime = await prepare_delegation(turn, monkeypatch, earlier, current)
+
+    async def execute(request: ConsultationRequest) -> AsyncGenerator[Completion, None]:
+        marker = "Earlier" if request.assistant_id == earlier.id else "Protected"
+        source = McpToolReference(
+            id=uuid4(),
+            tool_call_id=None,
+            mcp_tool_name=None,
+            uri="eneo://synthetic",
+            mime_type="text/plain",
+            content=f"{marker} source",
+            meta={},
+            order=0,
+        )
+        yield Completion(
+            text=f'{marker} reply. <inref id="{source.id.hex[:8]}"/>',
+            mcp_tool_references=[source],
+        )
+
+    runtime.execute = execute
+    for index in range(earlier_replies):
+        async for _ in runtime.call(
+            call_id=str(index),
+            arguments=json.dumps(
+                {"assistant_id": str(earlier.id), "question": "First?"}
+            ),
+        ):
+            pass
+
+    # Mutate the live Space during either the previous source check or the
+    # final parent check. The service makes all authorization decisions.
+    authorize = runtime.authorize
+
+    async def change_during_read(assistant_id: UUID) -> frozenset[UUID]:
+        if assistant_id == turn.assistant.id:
+            if change == "unpublish_earlier":
+                earlier.published = False
+            elif change == "revise_earlier":
+                earlier.updated_at = datetime.now(timezone.utc)
+            elif change == "unpublish_current":
+                current.published = False
+        elif assistant_id == earlier.id:
+            if change == "disabled_user":
+                turn.user.state = UserState.INACTIVE
+            elif change == "unlink_current":
+                turn.assistant.specialists = [
+                    s for s in turn.assistant.specialists if s.id != current.id
+                ]
+            elif change in ("current_prompt", "parent_prompt"):
+                target = current if change == "current_prompt" else turn.assistant
+                assert target.prompt is not None
+                target.prompt.text = "Updated instructions"
+                target.updated_at = datetime.now(timezone.utc)
+        return await authorize(assistant_id)
+
+    runtime.authorize = change_during_read
+    events = [
+        event
+        async for event in runtime.call(
+            call_id="current",
+            arguments=json.dumps(
+                {"assistant_id": str(current.id), "question": "Next?"}
+            ),
+        )
+    ]
+    final = events[-1].consultations[0]
+    if change in ("unpublish_earlier", "revise_earlier"):
+        assert final.status == "complete"
+        result = json.loads(runtime.result_for("current"))
+        assert "Earlier" not in runtime.result_for("current")
+        outcomes = [row["outcome"] for row in result["verification"]]
+        assert outcomes == ["denied"] * earlier_replies + ["excerpt"]
+        assert result["verification"][-1]["content"] == "Protected source"
+        assert runtime.budget.tool_calls == earlier_replies + 2
+        return
+    assert final.status == "denied"
+    assert final.answer == final.question == ""
+    assert not final.references
+    stored = ConsultationInfo.from_execution(runtime.consultations[-1])
+    assert stored.storage_record()["answer"] == ""
+    assert not stored.references
+    assert json.loads(runtime.result_for("current")) == {"outcome": "denied"}
+    assert not runtime.references_for("current")
+    assert runtime.budget.tool_calls == earlier_replies + 1
 
 
 async def test_group_member_answers_in_the_group_session_without_delegating(
@@ -1049,20 +1288,7 @@ async def test_closing_after_injected_sources_releases_the_unread_specialist_str
 ):
     specialist = copy.deepcopy(turn.assistant)
     specialist.id = uuid4()
-    plan = specialist_plan(turn, monkeypatch, specialist)
-    async with turn.service.repo.session.begin():
-        prepared = await turn.service._prepare_turn(
-            question="Test", assistant_id=turn.assistant.id
-        )
-        runtime = await turn.service._create_delegation(
-            plan=plan,
-            prepared=prepared,
-            session=turn.session,
-            version=2,
-            require_tool_approval=False,
-            disabled_mcp_server_ids=None,
-            disabled_capabilities=None,
-        )
+    runtime = await prepare_delegation(turn, monkeypatch, specialist)
 
     source_id = uuid4()
     public_url = "https://example.org/hours"
@@ -1098,20 +1324,7 @@ async def test_changed_authorization_or_policy_prevents_next_handoff(
 ):
     specialist = copy.deepcopy(turn.assistant)
     specialist.id = uuid4()
-    plan = specialist_plan(turn, monkeypatch, specialist)
-    async with turn.service.repo.session.begin():
-        prepared = await turn.service._prepare_turn(
-            question="Question", assistant_id=turn.assistant.id
-        )
-        runtime = await turn.service._create_delegation(
-            plan=plan,
-            prepared=prepared,
-            session=turn.session,
-            version=2,
-            require_tool_approval=False,
-            disabled_mcp_server_ids=None,
-            disabled_capabilities=None,
-        )
+    runtime = await prepare_delegation(turn, monkeypatch, specialist)
     await runtime.authorize(specialist.id)
     if change == "membership":
         turn.assistant.specialists = []
@@ -1198,7 +1411,7 @@ async def test_text_only_consultation_publishes_one_reply_and_marks_empty_incomp
         attachment_ids=frozenset(),
         budget=ExecutionBudget(),
         execute=execute,
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset({child})),
     )
     with runtime.bind():
         events = [
@@ -1252,7 +1465,7 @@ async def test_consultation_history_preserves_repeated_steps_but_hides_raw_resul
         attachment_ids=frozenset(),
         budget=ExecutionBudget(),
         execute=execute,
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset({child})),
     )
     with runtime.bind():
         events = [
@@ -1475,6 +1688,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         system = str(messages[0]["content"])
         offered = {item["function"]["name"] for item in kwargs.get("tools", [])}
         if "Use the IT evidence." not in system:
+            assert SPECIALIST_INSTRUCTION not in system
             if messages[-1]["role"] != "tool":
                 return response(
                     tool=CONSULT_ASSISTANT_TOOL,
@@ -1486,10 +1700,14 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
                     ),
                     stream=True,
                 )
-            handoff = str(messages[-1]["content"])
-            assert evidence in handoff
+            handoff = json.loads(str(messages[-1]["content"]))
+            assert evidence in handoff["answer"]
+            assert "source_notes" not in handoff
             return response("SSO and an exit plan are required.", stream=True)
+        assert SPECIALIST_INSTRUCTION in system
+        assert "<source_notes>" not in system
         assert CONSULT_ASSISTANT_TOOL not in offered
+        assert READ_SPECIALIST_SOURCE_TOOL not in offered
         if "Apply the configured IT checklist." not in system:
             assert SKILL_ACTIVATION_TOOL_NAME in offered
             return response(
@@ -1717,7 +1935,7 @@ async def test_consultation_is_refused_rather_than_started_on_the_reserve():
         attachment_ids=frozenset(),
         budget=budget,
         execute=execute,
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset({child})),
     )
     with runtime.bind():
         events = [
@@ -1824,7 +2042,7 @@ async def test_awaiting_approval_names_only_the_calls_the_approval_decides():
         attachment_ids=frozenset(),
         budget=ExecutionBudget(),
         execute=execute,
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset({child})),
     )
     with runtime.bind():
         events = [
@@ -2063,7 +2281,7 @@ async def test_context_bindings_survive_finalization_in_another_context():
         attachment_ids=frozenset(),
         budget=budget,
         execute=AsyncMock(),
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset()),
     )
 
     async def stream() -> AsyncGenerator[int, None]:
@@ -2090,9 +2308,10 @@ async def test_refused_consultation_costs_no_budget():
         raise AssertionError("a refused specialist never executes")
         yield  # pragma: no cover
 
-    async def authorize(assistant_id: UUID) -> None:
+    async def authorize(assistant_id: UUID) -> frozenset[UUID]:
         if assistant_id == child:
             raise UnauthorizedException()
+        return frozenset()
 
     budget = ExecutionBudget()
     runtime = AssistantDelegation(
@@ -2145,7 +2364,7 @@ async def test_specialist_answering_after_an_approval_timeout_completes():
         attachment_ids=frozenset(),
         budget=ExecutionBudget(),
         execute=execute,
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset({child})),
     )
     with runtime.bind():
         events = [
@@ -2186,7 +2405,7 @@ async def test_child_deadline_expiring_while_the_parent_is_busy_times_out_the_co
         attachment_ids=frozenset(),
         budget=budget,
         execute=execute,
-        authorize=AsyncMock(),
+        authorize=AsyncMock(return_value=frozenset({child})),
     )
     with runtime.bind():
         events = []

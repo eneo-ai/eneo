@@ -78,6 +78,14 @@ export function initAssistants(client) {
     },
 
     /**
+     * Read the fixed instructions Eneo adds when consulting specialists.
+     * @returns {Promise<import("../types/schema").components["schemas"]["SpecialistInstructions"]>}
+     * @throws {EneoError}
+     */
+    getSpecialistInstructions: () =>
+      client.fetch("/api/v1/assistants/specialist-instructions/", { method: "get" }),
+
+    /**
      * Get info of an assistant via its id.
      * @param  {{id: string} | Assistant} assistant assistant
      * @returns {Promise<Assistant>} Full info about the queried assistant
