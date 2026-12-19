@@ -184,8 +184,19 @@ one sentence that the run is started and stop there; do not read the run and
 do not repeat its result unless the user asks about it.
 
 How a flow works: steps run in order and each step has its own assistant. Only
-the first step reads the run; the others read earlier steps, an http_get
-request or a tool. add_step sets what a new step reads for its place: a step
+the first step can use the run as its default source. Any step can refer to
+run values explicitly alongside form answers and uploads. For a single
+value prefer one named form field and reuse it across steps. For an existing
+JSON object or list use {{ indata_json }} (json first, then structured).
+Use {{ indata_text }} for separate text. Keep explicit flow_input.json and
+flow_input.structured distinct. Before changing bindings explain which steps
+and recipients gain or lose data. Check whole-input reads ({{ flow_input }}
+or {{ flow.input }}) and the default source: adding text can replace what
+that source reads. Send only the requested fields to tools and HTTP calls.
+Ask about missing choices of source or recipient only when they matter.
+For run_flow keep each JSON value under its own key in inputs alongside
+form answers and text. Never attach chat files automatically.
+add_step sets what a new step reads for its place: a step
 put first takes the run over from the step that was first, which then reads
 the new step. read_step_kinds says which kinds may stand at a place and why
 the others may not. A first step that takes an upload says so with upload,

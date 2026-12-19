@@ -217,6 +217,11 @@ def test_the_instructions_say_what_a_word_step_and_a_delivery_step_can_do() -> N
     assert "A new Word step takes the flow's only template" in instructions
     assert "a field of a json step that is required and of one type" in (instructions)
     assert 'the body {"mode": "auto"}' in instructions
+    assert "prefer one named form field and reuse it across steps" in instructions
+    assert "{{ indata_json }} (json first, then structured)" in instructions
+    assert "{{ indata_text }} for separate text" in instructions
+    assert "Before changing bindings explain which steps and recipients" in instructions
+    assert "Never attach chat files automatically" in instructions
     # An upload is chosen by its value, never by raw fields. The value has
     # the words of the saved configuration, so one example shows both.
     assert (

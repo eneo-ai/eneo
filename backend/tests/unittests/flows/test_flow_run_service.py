@@ -1473,6 +1473,107 @@ async def test_create_run_rejects_idempotency_key_replay_with_different_payload(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "payload", "error"),
+    [
+        ("{{indata_text}}", {}, "flow_input_required_field_missing"),
+        ("{{flow.input.text}}", {"text": "  "}, "flow_input_required_field_empty"),
+        ("{{flow_input.text}}", {"text": 1}, "flow_input_type_mismatch"),
+        ("{{indata_json}}", {}, "flow_input_required_field_missing"),
+        ("{{indata_json}}", {"json": [], "extra": 1}, "typed_io_validation_failed"),
+        (
+            "{{indata_json}}",
+            {"json": [], "text": "fallback"},
+            "typed_io_validation_failed",
+        ),
+        (
+            "{{indata_json}}",
+            {"json": [], "step_inputs": {}},
+            "flow_run_reserved_input_payload_key",
+        ),
+        ("{{indata_json}}", {"json": {"step_inputs": {}}, "structured": [1]}, None),
+        ("{{indata_json}}", {"json": None, "structured": []}, None),
+        (
+            "{{indata_json}}",
+            {"json": "bad", "structured": []},
+            "flow_input_type_mismatch",
+        ),
+        (
+            "{{flow_input.json}}",
+            {"structured": []},
+            "flow_input_required_field_missing",
+        ),
+        ("{{flow_input.structured}}", {"structured": 0}, "flow_input_type_mismatch"),
+        (
+            "{{indata_json.readings.0}}",
+            {"json": {}, "structured": {"readings": [0]}},
+            "flow_input_required_field_missing",
+        ),
+        (
+            "{{flow.input.json}} {{flow_input.structured}}",
+            {"json": []},
+            "flow_input_required_field_missing",
+        ),
+        (
+            "{{flow.input.json}} {{flow_input.structured}}",
+            {"json": [], "structured": {}},
+            None,
+        ),
+        ("{{indata_json.readings.0}}", {"structured": {"readings": [0]}}, None),
+        ("{{flow_input}}", {}, None),
+        (
+            "{{flow_input.answer}} {{indata_text}} {{indata_json}}",
+            {"text": "Hej", "json": []},
+            None,
+        ),
+    ],
+)
+async def test_create_run_checks_mixed_inputs_before_creating_a_run(
+    user, question, payload, error
+):
+    flow_repo = _flow_repo()
+    runs = flow_run_repo_mock()
+    versions = AsyncMock()
+    flow = _flow(
+        user,
+        metadata_json={
+            "form_schema": {
+                "fields": [{"name": "answer", "type": "text", "required": False}]
+            }
+        },
+    )
+    flow.steps[0] = flow.steps[0].model_copy(
+        update={"input_bindings": {"question": question}}
+    )
+    _seed_flow_repo(flow_repo, flow)
+    versions.get.return_value = _runtime_version(user, flow)
+    runs.count_active_runs.return_value = 0
+    runs.create.return_value = _run(user, flow.id)
+    service = _flow_run_service(
+        user=user,
+        flow_repo=flow_repo,
+        flow_run_repo=runs,
+        flow_run_review_checkpoint_repo=AsyncMock(),
+        flow_version_repo=versions,
+        runtime_upload_repo=_runtime_upload_repo(),
+        max_concurrent_runs=5,
+    )
+    if error:
+        with pytest.raises(BadRequestException) as exc:
+            await service.create_run(flow_id=flow.id, input_payload_json=payload)
+        assert exc.value.code == error
+        assert "readings" not in str(exc.value)
+        runs.create.assert_not_awaited()
+    else:
+        await service.create_run(flow_id=flow.id, input_payload_json=payload)
+        assert runs.create.await_args.kwargs["input_payload_json"] == {
+            **payload,
+            "answer": "",
+            "expected_flow_version": 1,
+        }
+
+
+@pytest.mark.asyncio
 async def test_create_run_rejects_missing_required_form_field(user):
     flow_repo = _flow_repo()
     flow_run_repo = flow_run_repo_mock()

@@ -710,7 +710,7 @@ def test_validate_steps_publish_accepts_declared_and_runtime_input_names(
         "{{ flow.input.structured }}",
     ],
 )
-def test_validate_steps_publish_refuses_the_run_text_a_form_run_never_collects(
+def test_validate_steps_publish_accepts_inline_values_with_form_fields(
     question: str,
 ) -> None:
     step = _step(input_bindings={"question": question})
@@ -719,21 +719,9 @@ def test_validate_steps_publish_refuses_the_run_text_a_form_run_never_collects(
     # A draft save is not refused: the form is still being edited.
     validate_steps([step], metadata_json=metadata_json)
 
-    exc = _assert_validate_steps_rejects(
-        [step],
-        expected_type=FlowStepValidationError,
-        match="form fields",
-        code="flow_input_alias_not_received",
-        step_order=1,
-        metadata_json=metadata_json,
-        require_complete_template_fill_config=True,
+    validate_steps(
+        [step], metadata_json=metadata_json, require_complete_template_fill_config=True
     )
-    assert exc.context == {
-        "field": "input_bindings.question",
-        "reference": question.strip("{} "),
-        "issue_code": "flow_input_alias_not_received",
-        "step_order": 1,
-    }
 
 
 _HTTP_AUTH = {"auth": {"mode": "none"}}
@@ -741,7 +729,7 @@ _UPLOAD_RUN = {"runtime_input": {"enabled": True, "input_format": "document"}}
 
 
 @pytest.mark.parametrize(
-    ("updates", "field", "reference"),
+    "updates",
     [
         pytest.param(
             {
@@ -751,8 +739,6 @@ _UPLOAD_RUN = {"runtime_input": {"enabled": True, "input_format": "document"}}
                     **_HTTP_AUTH,
                 },
             },
-            "input_config",
-            "flow_input.text",
             id="http-get-url",
         ),
         pytest.param(
@@ -764,8 +750,6 @@ _UPLOAD_RUN = {"runtime_input": {"enabled": True, "input_format": "document"}}
                     **_HTTP_AUTH,
                 },
             },
-            "input_config",
-            "indata_text",
             id="http-get-header",
         ),
         pytest.param(
@@ -777,8 +761,6 @@ _UPLOAD_RUN = {"runtime_input": {"enabled": True, "input_format": "document"}}
                     **_HTTP_AUTH,
                 },
             },
-            "output_config",
-            "indata_text",
             id="http-post-url",
         ),
         pytest.param(
@@ -794,27 +776,18 @@ _UPLOAD_RUN = {"runtime_input": {"enabled": True, "input_format": "document"}}
                     **_HTTP_AUTH,
                 },
             },
-            "output_config",
-            "flow.input . text",
             id="http-post-body-spaced-path",
         ),
     ],
 )
-def test_validate_steps_publish_refuses_run_text_read_in_an_http_config_of_a_form_run(
-    updates: dict, field: str, reference: str
+def test_validate_steps_publish_accepts_explicit_run_text_in_http_config(
+    updates: dict,
 ) -> None:
-    exc = _assert_validate_steps_rejects(
+    validate_steps(
         [_step(**updates)],
-        expected_type=FlowStepValidationError,
-        match="free-text input",
-        code="flow_input_alias_not_received",
-        step_order=1,
         metadata_json=_form_metadata("case_id"),
         require_complete_template_fill_config=True,
     )
-
-    assert exc.context["field"] == field
-    assert exc.context["reference"] == reference
 
 
 def test_validate_steps_publish_accepts_run_text_in_a_free_text_runs_http_get() -> None:
@@ -832,53 +805,31 @@ def test_validate_steps_publish_accepts_run_text_in_a_free_text_runs_http_get() 
     )
 
 
-def test_publish_advice_for_an_upload_run_fits_the_step_that_reads() -> None:
-    # The step taking the upload reads it as step_input.text; another step
-    # reads an earlier step's output.
-    taking_upload = _step(input_type="document", input_config=_UPLOAD_RUN)
-    other = _step(step_order=2, input_bindings={"question": "{{ indata_text }}"})
+def test_publish_collects_inline_reads_alongside_an_upload() -> None:
+    validate_steps(
+        [
+            _step(input_type="document", input_config=_UPLOAD_RUN),
+            _step(step_order=2, input_bindings={"question": "{{ indata_json }}"}),
+        ],
+        prompt_templates={1: "Sammanfatta {{ indata_text }}."},
+        require_complete_template_fill_config=True,
+    )
 
-    upload_exc = _assert_validate_steps_rejects(
-        [taking_upload],
+
+def test_publish_refuses_a_mixed_form_requiring_an_api_only_key() -> None:
+    _assert_validate_steps_rejects(
+        [
+            _step(
+                input_bindings={"question": "{{ indata_json }} {{flow_input.file_ids}}"}
+            )
+        ],
         expected_type=FlowStepValidationError,
-        match="free-text input",
+        match="step upload",
+        code="flow_input_alias_not_received",
         step_order=1,
-        require_complete_template_fill_config=True,
-        prompts={1: "Sammanfatta {{ indata_text }}."},
-    )
-    other_exc = _assert_validate_steps_rejects(
-        [taking_upload, other],
-        expected_type=FlowStepValidationError,
-        match="free-text input",
-        step_order=2,
-        require_complete_template_fill_config=True,
-    )
-
-    assert "Read the upload with {{ step_input.text }}." in str(upload_exc)
-    assert "Read an earlier step's output instead." in str(other_exc)
-    assert "step_input.text" not in str(other_exc)
-
-
-def test_publish_refusal_states_what_the_run_form_declares_and_no_runtime_claim() -> (
-    None
-):
-    exc = _assert_validate_steps_rejects(
-        [_step(input_bindings={"question": "{{ indata_text }}"})],
-        expected_type=FlowStepValidationError,
-        match="free-text input",
         metadata_json=_form_metadata("case_id"),
         require_complete_template_fill_config=True,
     )
-
-    message = str(exc)
-    assert (
-        "The run dialog and the documented run contract supply only the declared "
-        "form fields (and uploads), so publish refuses a step that reads run text "
-        "on such a flow."
-    ) in message
-    # No claim about what a runtime payload can hold.
-    for claim in ("never", "no client", "supplies it", "nothing else"):
-        assert claim not in message
 
 
 @pytest.mark.parametrize(

@@ -61,6 +61,7 @@ FLOW_RUN_CONTRACT_PUBLIC_EXAMPLE: dict[str, Any] = {
     "flow_id": "00000000-0000-0000-0000-000000000001",
     "published_flow_version": 3,
     "uses_flow_input": True,
+    "requires_text_input": False,
     "requires_json_input": False,
     "tool_step_orders": [2],
     "final_output": {
@@ -650,7 +651,7 @@ class FlowJsonInputPublic(BaseModel):
     )
     max_bytes: int = Field(
         gt=0,
-        description="UTF-8 byte limit for compact input_payload_json after reserving space for run metadata.",
+        description="UTF-8 byte limit for compact input_payload_json after reserving the version. Normalized fields and additional run metadata also count toward this limit.",
     )
 
 
@@ -901,17 +902,25 @@ class FlowRunContractPublic(BaseModel):
         default=True,
         description="Whether any published step reads the flow input supplied at run start.",
     )
+    requires_text_input: bool = Field(
+        default=False,
+        description="Supply nonblank input_payload_json.text when a step explicitly reads it. Whole-input reads alone do not require text.",
+    )
     requires_json_input: bool = Field(
         default=False,
         description="Whether a published step explicitly reads a json or structured payload key at run start. Free text alone cannot supply it.",
     )
     json_input: FlowJsonInputPublic | None = Field(
         default=None,
-        description="Run form requirements for JSON input without declared form fields or uploads. When absent and requires_json_input is true, use the API.",
+        description="Supply JSON alongside any declared form fields and step uploads. When absent and requires_json_input is true, the run form cannot collect all required inputs.",
     )
     json_input_steps: list[FlowJsonInputStepPublic] = Field(
         default_factory=lambda: cast(list[FlowJsonInputStepPublic], []),
         description="Published steps requiring JSON input, in order. Only available to editors using a user session. Empty for API keys.",
+    )
+    whole_input_in_request: bool = Field(
+        default=False,
+        description="A configured HTTP request or fixed tool argument references the entire run input. Does not identify the destination or imply the call ran.",
     )
     tool_step_orders: list[int] = Field(
         default_factory=lambda: cast(list[int], []),

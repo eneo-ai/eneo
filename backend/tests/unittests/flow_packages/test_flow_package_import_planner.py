@@ -643,7 +643,7 @@ async def test_planner_rejects_invalid_flow_graph_before_install() -> None:
         ),
     ],
 )
-async def test_planner_refuses_a_package_that_reads_run_text_its_form_run_never_collects(
+async def test_planner_accepts_a_package_with_explicit_text_and_form_fields(
     instructions: str, question: str | None, form_fields: list[str]
 ) -> None:
     envelope = _envelope(
@@ -656,13 +656,9 @@ async def test_planner_refuses_a_package_that_reads_run_text_its_form_run_never_
         FormFieldSpec(name=name, type="text", label=name) for name in form_fields
     ]
 
-    with pytest.raises(FlowPackageValidationError) as exc_info:
-        await build_flow_package_import_plan(
-            envelope, candidates=FlowPackageImportPlannerCandidates()
-        )
-
-    assert exc_info.value.code is FlowPackageErrorCode.FLOW_DRAFT_INVALID
-    assert exc_info.value.context["reason"] == "flow_input_alias_not_received"
+    await build_flow_package_import_plan(
+        envelope, candidates=FlowPackageImportPlannerCandidates()
+    )
 
 
 async def test_planner_accepts_a_package_that_reads_the_run_text_of_a_free_text_run() -> (

@@ -758,7 +758,7 @@ def _run_input_flow(user, *, metadata_json, steps):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("metadata_json", "first_step", "prompt", "field", "reference"),
+    ("metadata_json", "first_step", "prompt"),
     [
         pytest.param(
             _FORM_ONLY_RUN,
@@ -769,54 +769,42 @@ def _run_input_flow(user, *, metadata_json, steps):
                 }
             },
             "",
-            "input_bindings.question",
-            "indata_text",
             id="form-run-question-reads-text",
         ),
         pytest.param(
             _FORM_ONLY_RUN,
             {"input_bindings": {"question": "{{ flow_input.diarienummer }}"}},
             "Sammanfatta {{ indata_text }}.",
-            "prompt",
-            "indata_text",
             id="form-run-prompt-reads-text",
         ),
         pytest.param(
             _FORM_ONLY_RUN,
             {"input_bindings": {"question": "{{ indata_json.rader }}"}},
             "",
-            "input_bindings.question",
-            "indata_json.rader",
             id="form-run-question-reads-json",
         ),
         pytest.param(
             _FORM_ONLY_RUN,
             {"input_bindings": {"question": "{{ flow_input.text }}"}},
             "",
-            "input_bindings.question",
-            "flow_input.text",
             id="form-run-question-reads-payload-text",
         ),
         pytest.param(
             _FORM_ONLY_RUN,
             {"input_bindings": {"question": "{{ flow_input.diarienummer }}"}},
             "Läs {{ flow.input.structured.rader }}.",
-            "prompt",
-            "flow.input.structured.rader",
             id="form-run-prompt-reads-payload-structured",
         ),
         pytest.param(
             None,
             {"input_type": "document", "input_config": _UPLOAD_RUN_CONFIG},
             "Sammanfatta {{ indata_text }}.",
-            "prompt",
-            "indata_text",
             id="upload-run-prompt-reads-text",
         ),
     ],
 )
-async def test_publish_flow_refuses_a_read_of_run_text_the_run_never_collects(
-    user, metadata_json, first_step, prompt, field, reference
+async def test_publish_flow_accepts_explicit_inline_reads_with_fields_or_uploads(
+    user, metadata_json, first_step, prompt
 ):
     flow_repo = AsyncMock()
     version_repo = AsyncMock()
@@ -828,7 +816,7 @@ async def test_publish_flow_refuses_a_read_of_run_text_the_run_never_collects(
             id=assistant_id,
             user=None,
             space_id=uuid4(),
-            completion_model=None,
+            completion_model=_provider_backed_model(),
             name="Assistant",
             prompt=SimpleNamespace(text=prompts.get(assistant_id, "")),
             completion_model_kwargs=ModelKwargs(),
@@ -843,17 +831,10 @@ async def test_publish_flow_refuses_a_read_of_run_text_the_run_never_collects(
     flow = _run_input_flow(user, metadata_json=metadata_json, steps=[step])
     flow_repo.get.return_value = flow
 
-    with pytest.raises(FlowStepValidationError) as caught:
-        await service.publish_flow(flow_id=flow.id)
-
-    assert caught.value.code == FlowGraphIssueCode.FLOW_INPUT_ALIAS_NOT_RECEIVED.value
-    assert caught.value.step_order == 1
-    assert caught.value.context["field"] == field
-    assert caught.value.context["reference"] == reference
-    assert reference.split(".")[0] in str(caught.value)
-    assert "flow_input." in str(caught.value) or "step_input.text" in str(caught.value)
-    version_repo.create.assert_not_awaited()
-    flow_repo.update.assert_not_awaited()
+    flow_repo.allocate_next_version.return_value = 1
+    flow_repo.update.return_value = flow.model_copy(update={"published_version": 1})
+    await service.publish_flow(flow_id=flow.id)
+    version_repo.create.assert_awaited_once()
 
 
 @pytest.mark.asyncio

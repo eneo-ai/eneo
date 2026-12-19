@@ -93,6 +93,10 @@ from eneo.flows.flow_run_input_payload import (
     normalize_and_validate_flow_run_payload,
     run_identity_from_form,
 )
+from eneo.flows.flow_run_input_requirements import (
+    published_run_inputs,
+    validate_mixed_run_inputs,
+)
 from eneo.flows.flow_run_payload_validation import (
     ensure_inline_payload_size_allowed,
     reject_reserved_input_payload_keys,
@@ -710,12 +714,19 @@ class FlowRunService:
         max_speakers: int | None | NotProvided,
         reused_step_ids: frozenset[UUID],
     ) -> _PreparedRunCreation:
-        await require_document_runtime(definition.runtime_steps())
+        runtime_steps = definition.runtime_steps()
+        await require_document_runtime(runtime_steps)
         normalized_inline_payload = normalize_and_validate_flow_run_payload(
             metadata=definition.metadata(),
             payload=input_payload_json,
         )
         reject_reserved_input_payload_keys(normalized_inline_payload)
+        form = definition.metadata().form_schema
+        inputs = published_run_inputs(
+            runtime_steps,
+            field_names={field.name for field in form.fields} if form else set(),
+        )
+        validate_mixed_run_inputs(inputs, normalized_inline_payload)
         # The form names and dates the run when the flow says which fields do;
         # a caller's own label wins.
         form_label, run_date = run_identity_from_form(
@@ -738,7 +749,6 @@ class FlowRunService:
         streamed_steps: frozenset[UUID] = frozenset()
         admit_audio: Callable[[], Awaitable[dict[UUID, int]]] | None = None
         if step_inputs is not None or definition.has_required_runtime_input():
-            runtime_steps = definition.runtime_steps()
             limits = await self._resolve_flow_input_limits()
             mapped_policy = await resolve_flow_mapped_execution_policy_from_source(
                 self.settings_service
