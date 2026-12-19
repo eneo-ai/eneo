@@ -199,9 +199,10 @@ async def measure(adapter: TenantModelAdapter, corpus: Path, output: Path) -> No
                 records = group[repeat:] + group[:repeat]
                 by_id = {r.specialist.id: r for r in records}
 
-                async def authorize(assistant_id: UUID) -> None:
+                async def authorize(assistant_id: UUID) -> frozenset[UUID]:
                     if assistant_id != NAMESPACE_URL and assistant_id not in by_id:
                         raise ValueError("Unknown synthetic specialist")
+                    return frozenset(by_id)
 
                 async def replay(
                     request: ConsultationRequest,

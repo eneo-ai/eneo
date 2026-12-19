@@ -108,7 +108,14 @@ resolved before any history row is written: a specialist the caller may not
 use is left out without exposing its name, the root learns only how many are
 unavailable, and a question with no usable specialist is refused up front. Each later model,
 query-embedding, reranking and MCP boundary rechecks current access/configuration in a short
-transaction. The parent is checked again before receiving specialist evidence.
+transaction. When comparing replies, check each earlier specialist with cited
+text once. A refusal excludes its new excerpts. Check the current specialist
+and then the parent last, before publishing any result, references or final
+consultation event. The parent's latest Space also excludes specialists that
+were unlinked, changed version or changed publication status during these
+checks. This can only narrow the set of checked sources. Keep publication
+synchronous. If the current specialist or parent fails validation, withhold
+the current reply and its sources from the chat, history and model.
 Changes to user eligibility, the specialist list, effective model, prompt,
 Skills or tool configuration stop the affected execution. Prepared values are not
 persisted authorization grants.
@@ -147,6 +154,8 @@ a distinctive term from the claim that occurs only once. If no term qualifies,
 the orchestrator can search the retrieved text explicitly. When a second specialist contributes, the
 runtime checks up to three cited originals per reply under the shared tool
 budget. It includes short passages in the handoff and reports missing checks.
+If the tool budget runs out, keep the excerpts already checked and mark the
+interrupted report and every remaining report with `execution_limit_reached`.
 This bounds the evidence available for comparison even when the orchestrator
 does not request a read. A matching passage establishes provenance. The model
 must still decide whether the evidence supports its conclusion.

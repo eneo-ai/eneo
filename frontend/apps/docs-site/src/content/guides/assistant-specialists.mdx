@@ -101,8 +101,9 @@ assistant which evidence is missing. The assistant can search the material
 retrieved for this question, read the rest of a long reply or ask a follow-up.
 When evidence still conflicts, the assistant should explain the disagreement.
 
-Eneo checks access to both assistants before returning source text. Automatic
-and requested reads use the shared tool budget. Neither starts a new consultation.
+Automatic and requested reads share the same tool budget. Neither starts a new
+consultation. If the budget runs out during a comparison, Eneo tells the main
+assistant which reports it could not finish checking.
 
 A citation links to the original source supplied by the specialist. Open the
 source to check that the passage supports the claim. If the retrieved text
@@ -117,11 +118,14 @@ continue to apply.
 
 ## Access and limits
 
-In a shared Space, everyone who can ask the orchestrator can consult the same
-published specialists through it. Eneo checks the current link and publication
-when handing off a question. Space classification, model availability and
-tool permissions still apply. Opening a specialist's own chat uses that
-assistant's ordinary access rules.
+In a shared Space, everyone who can ask the orchestrator can use its linked,
+published specialists through it. You do not need to grant each person separate
+access to each specialist. Opening a specialist's own chat uses that assistant's
+ordinary access rules.
+
+Eneo checks the link and publication status when handing off a question. It
+checks access and configuration again before returning the reply or source
+text. Space classification, model availability and tool permissions still apply.
 
 In the Svelte editor, **Specialists** marks draft assistants. Editors can choose
 **Test with drafts** to start a separate conversation with the saved configuration.

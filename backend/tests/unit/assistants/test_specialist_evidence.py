@@ -65,9 +65,10 @@ class Scenario:
             authorize=self.authorize,
         )
 
-    async def authorize(self, assistant_id: UUID) -> None:
+    async def authorize(self, assistant_id: UUID) -> frozenset[UUID]:
         if assistant_id in self.revoked:
             raise UnauthorizedException()
+        return frozenset({self.child, self.other} - self.revoked)
 
     async def execute(
         self, request: ConsultationRequest
@@ -262,6 +263,34 @@ async def test_verification_does_not_guess_at_an_ambiguous_match_or_exceed_the_b
     assert first["outcome"] == "no_unique_match"
     assert second["outcome"] == "execution_limit_reached"
     assert scene.runtime.budget.tool_calls == 3
+
+
+@pytest.mark.parametrize("available_checks", [0, 1])
+async def test_budget_exhaustion_marks_every_unchecked_report(available_checks: int):
+    scene = Scenario(tool_limit=3 + available_checks)
+    scene.refs.append(reference("a2345678", "Additional material."))
+    scene.reply += ' More detail. <inref id="a2345678"/>'
+    first = json.loads(await scene.consult())
+    scene.reply = 'Clarification. <inref id="b1234567"/>'
+    scene.refs = [reference("b1234567", "Clarifying material.")]
+    second = json.loads(await scene.consult())
+    scene.reply = 'Update. <inref id="c1234567"/>'
+    scene.refs = [reference("c1234567", "Updated material.")]
+    third = json.loads(await scene.consult(scene.other))
+
+    checks = third["verification"]
+    if available_checks:
+        assert checks[0]["outcome"] == "excerpt"
+        assert checks[0]["source_id"] == "a1234567"
+    assert checks[available_checks:] == [
+        {
+            "consultation_id": report["consultation_id"],
+            "outcome": "execution_limit_reached",
+        }
+        for report in (first, second, third)
+    ]
+    assert third["answer"] == scene.reply
+    assert scene.runtime.budget.tool_calls == 3 + available_checks
 
 
 async def test_two_consultations_of_one_blob_link_to_the_right_excerpt():

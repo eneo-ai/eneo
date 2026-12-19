@@ -144,7 +144,7 @@ class AssistantDelegation:
         attachment_ids: frozenset[UUID],
         budget: ExecutionBudget,
         execute: Callable[[ConsultationRequest], AsyncGenerator[Completion, None]],
-        authorize: Callable[[UUID], Awaitable[None]],
+        authorize: Callable[[UUID], Awaitable[frozenset[UUID]]],
         unavailable_candidates: int = 0,
     ) -> None:
         self.parent_assistant_id = parent_assistant_id
@@ -354,8 +354,44 @@ class AssistantDelegation:
             ResponseType.ERROR,
         }
 
-    async def _comparison(
-        self, consultation: AssistantConsultation, passages: list[CitedPassage]
+    async def _authorize_source(self, assistant_id: UUID) -> frozenset[UUID]:
+        """Check the specialist, then restrict it to the parent's latest links."""
+        await self.authorize(assistant_id)
+        unchanged = await self.authorize(self.parent_assistant_id)
+        if assistant_id not in unchanged:
+            raise UnauthorizedException("Specialist changed before handoff.")
+        return unchanged
+
+    async def _authorize_handoff(
+        self, consultation: AssistantConsultation
+    ) -> set[UUID]:
+        """Check earlier sources first, then both ends of the current handoff."""
+        readable: set[UUID] = set()
+        if consultation.status in ("complete", "incomplete"):
+            earlier = {
+                report.assistant_id
+                for report, citations in self._pending_checks
+                if citations and report.assistant_id != consultation.assistant_id
+            }
+            for assistant_id in earlier:
+                try:
+                    await self.authorize(assistant_id)
+                except _ACCESS_DENIED:
+                    # A previous specialist alone may have become unavailable.
+                    continue
+                readable.add(assistant_id)
+
+        # A previous check can also fail because the caller lost access.
+        # These failures must withhold the entire reply, including its sources.
+        unchanged = await self._authorize_source(consultation.assistant_id)
+        readable.add(consultation.assistant_id)
+        return readable.intersection(unchanged)
+
+    def _comparison(
+        self,
+        consultation: AssistantConsultation,
+        passages: list[CitedPassage],
+        readable: set[UUID],
     ) -> list[dict[str, object]]:
         """Supply bounded evidence before synthesis, even if the model misses a conflict.
 
@@ -375,26 +411,27 @@ class AssistantDelegation:
 
         checks: list[dict[str, object]] = []
         pending, self._pending_checks = self._pending_checks, []
-        for report, citations in pending:
+        for index, (report, citations) in enumerate(pending):
             key = str(report.id)
             if not citations:
                 checks.append({"consultation_id": key, "outcome": "no_cited_text"})
                 continue
+            if report.assistant_id not in readable:
+                checks.append({"consultation_id": key, "outcome": "denied"})
+                continue
             try:
-                # The earlier specialist may no longer be readable. No previous
-                # grant authorizes a new excerpt from that consultation.
-                if report is not consultation:
-                    await self.authorize(report.assistant_id)
                 for citation in citations[:MAX_CHECKS_PER_REPLY]:
                     self.budget.reserve_tool_call()
                     checks.append(comparison_excerpt(report, citation))
                 if len(citations) > MAX_CHECKS_PER_REPLY:
                     checks.append({"consultation_id": key, "outcome": "more_sources"})
-            except _ACCESS_DENIED:
-                checks.append({"consultation_id": key, "outcome": "denied"})
             except ExecutionLimitReached:
-                checks.append(
-                    {"consultation_id": key, "outcome": "execution_limit_reached"}
+                checks.extend(
+                    {
+                        "consultation_id": str(skipped.id),
+                        "outcome": "execution_limit_reached",
+                    }
+                    for skipped, _ in pending[index:]
                 )
                 break
         return checks
@@ -417,8 +454,7 @@ class AssistantDelegation:
                 return json.dumps({"outcome": "unavailable"})
             try:
                 self.budget.reserve_tool_call()
-                await self.authorize(consultation.assistant_id)
-                await self.authorize(self.parent_assistant_id)
+                await self._authorize_source(consultation.assistant_id)
                 self.budget.check_active()
             except _ACCESS_DENIED:
                 return json.dumps({"outcome": "denied"})
@@ -568,17 +604,15 @@ class AssistantDelegation:
                     if step.unfinished:
                         step.result_status = "failed"
             try:
-                # Even an incomplete consultation can carry evidence. Both
-                # ends of the handoff must still be authorized to release it.
-                await self.authorize(request.assistant_id)
-                await self.authorize(self.parent_assistant_id)
+                # Keep publication synchronous after the final access checks.
+                readable = await self._authorize_handoff(consultation)
                 if call_id not in self._results:
                     published, passages = publish_sources(
                         consultation,
                         previous_prefixes,
                         self.budget.reference_prefixes,
                     )
-                    checks = await self._comparison(consultation, passages)
+                    checks = self._comparison(consultation, passages, readable)
                     self._results[call_id] = handoff(consultation, published, checks)
                     self._result_references[call_id] = published
             except _ACCESS_DENIED:
@@ -594,8 +628,8 @@ _CURRENT_DELEGATION: ContextVar[AssistantDelegation | None] = ContextVar(
     "assistant_delegation", default=None
 )
 
-_CURRENT_AUTHORIZATION: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
-    "assistant_execution_authorization", default=None
+_CURRENT_AUTHORIZATION: ContextVar[Callable[[], Awaitable[frozenset[UUID]]] | None] = (
+    ContextVar("assistant_execution_authorization", default=None)
 )
 
 
