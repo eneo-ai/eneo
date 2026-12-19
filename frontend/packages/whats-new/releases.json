@@ -187,8 +187,8 @@
             "sv": "Kontrollera underlaget innan du startar ett flöde"
           },
           "body": {
-            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Select “Review inputs” to see which steps use your answers and check file order. If the flow supports a JSON check, you can catch missing values before starting.",
-            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Välj ”Kontrollera uppgifter” för att se vilka steg som använder svaren och kontrollera filernas ordning. Om flödet stöder JSON-kontroll kan du upptäcka saknade uppgifter före start."
+            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Select “Review inputs” to see which steps use your answers and check file order. If the flow supports a JSON check, you can also ask the flow assistant to check a fictional example for missing values without starting a run.",
+            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Välj ”Kontrollera uppgifter” för att se vilka steg som använder svaren och kontrollera filernas ordning. Om flödet stöder JSON-kontroll kan du även be flödesassistenten hitta saknade uppgifter i ett påhittat exempel utan att starta flödet."
           }
         },
         {

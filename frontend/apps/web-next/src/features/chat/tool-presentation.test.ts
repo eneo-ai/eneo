@@ -434,6 +434,7 @@ describe("Eneo's flows server", () => {
     "read_flow_suggestions",
     "apply_flow_suggestions",
     "dismiss_flow_suggestion",
+    "check_run_json",
     "run_flow",
     "retry_run",
     "read_run",

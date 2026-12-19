@@ -154,6 +154,8 @@ def _transaction_container(order: list[str]) -> MagicMock:
 
     @asynccontextmanager
     async def begin():
+        session = container.session.return_value
+        session.in_transaction.return_value = True
         try:
             yield
         except Exception:
@@ -161,6 +163,8 @@ def _transaction_container(order: list[str]) -> MagicMock:
             raise
         else:
             order.append("commit")
+        finally:
+            session.in_transaction.return_value = False
 
     container = MagicMock()
     container.session.return_value.begin = begin
@@ -2645,6 +2649,64 @@ def _runtime_chat(monkeypatch):
     return container, flow
 
 
+async def test_json_check_is_bound_to_the_chat_and_returns_only_its_scope(monkeypatch):
+    from eneo.flows.api import flow_access_context
+    from eneo.flows.flow_access_policy import FlowApiAction
+    from eneo.flows.flow_api_error_code import FlowApiErrorCode
+    from eneo.flows.flow_api_exceptions import FlowBadRequestException
+
+    container, flow = _runtime_chat(monkeypatch)
+    flow.published_version = 3
+    enforce = AsyncMock()
+    monkeypatch.setattr(flow_access_context, "enforce_flow_scope", enforce)
+    service = container.flow_run_service()
+
+    # The scoped read needs a transaction throughout, including after chat lookup.
+    async def check_in_transaction(**kwargs):
+        assert container.session().in_transaction() is True
+
+    service.check_json = AsyncMock(side_effect=check_in_transaction)
+    example = [{"private": False}]
+    result = await flows.check_run_json(MagicMock(), 2, structured_input=example)
+    assert not result.isError and result.structuredContent is None
+    assert "Published version 2" in result.content[0].text
+    assert "private" not in result.content[0].text
+    access = enforce.await_args
+    assert access is not None
+    assert access.kwargs["required_access"] == FlowApiAction.RUN
+    assert access.kwargs["flow_id"] == flow.id
+    service.check_json.assert_awaited_once_with(
+        flow_id=flow.id,
+        expected_flow_version=2,
+        input_payload_json={"structured": example},
+    )
+    service.create_run.assert_not_called()
+
+    service.check_json.side_effect = FlowBadRequestException(
+        "Missing value.",
+        code=FlowApiErrorCode.INPUT_REQUIRED_FIELD_MISSING,
+        context={"field_name": "structured", "private": "secret"},
+    )
+    missing = await flows.check_run_json(MagicMock(), 3, structured_input=example)
+    assert not missing.isError and "private" not in missing.content[0].text
+    assert "Missing required value in structured" in missing.content[0].text
+
+
+async def test_json_check_refuses_other_inputs_and_respects_run_access(monkeypatch):
+    from eneo.flows.api import flow_access_context
+    from eneo.main.exceptions import UnauthorizedException
+
+    container, _ = _runtime_chat(monkeypatch)
+    enforce = AsyncMock(side_effect=UnauthorizedException("Cannot run."))
+    monkeypatch.setattr(flow_access_context, "enforce_flow_scope", enforce)
+    invalid = await flows.check_run_json(MagicMock(), 3, {"private": object()})
+    assert invalid.isError and "private" not in invalid.content[0].text
+    enforce.assert_not_awaited()
+    denied = await flows.check_run_json(MagicMock(), 3, json_input=[])
+    assert denied.isError and "Cannot run." in denied.content[0].text
+    container.flow_run_service.assert_not_called()
+
+
 async def test_run_preserves_the_confirmed_version_if_publication_changes(monkeypatch):
     from eneo.flows.api import flow_run_lifecycle_router
 
@@ -2888,11 +2950,17 @@ async def test_run_version_in_the_model_offer_is_local_to_the_bound_turn():
         }
 
     for version, server in ((1, first), (2, second)):
+        check = descriptions(server)["flows__check_run_json"]
+        assert f"expected_flow_version={version}" in check
+        assert not MCPProxySession([server]).requires_confirmation(
+            "flows__check_run_json"
+        )
         run = descriptions(server)["flows__run_flow"]
         assert re.findall(r"expected_flow_version=(\d+)", run) == [str(version)]
         assert "Ignore versions from earlier messages or runs" in run
         assert MCPProxySession([server]).requires_confirmation("flows__run_flow")
 
+    assert "flows__check_run_json" not in descriptions(draft)
     run = descriptions(draft)["flows__run_flow"]
     assert "expected_flow_version=" not in run
     assert "separate round after publish_flow succeeds this turn" in run
@@ -2900,7 +2968,7 @@ async def test_run_version_in_the_model_offer_is_local_to_the_bound_turn():
     assert "flows__run_flow" not in descriptions(asking)
     assert {tool.name for tool in asking.tools} == {
         tool.name for tool in second.tools
-    } - {"run_flow"}
+    } - {"run_flow", "check_run_json"}
 
 
 @pytest.mark.parametrize("editing", [True, False])
@@ -4199,6 +4267,7 @@ def test_a_refusal_that_names_no_unsupported_key_gets_no_shape_hint():
 
 _ACTING_TOOLS = {"run_flow", "retry_run", "cancel_run", "review_run", "publish_flow"}
 _READING_TOOLS = {
+    "check_run_json",
     "sketch_flow",
     "read_flow",
     "read_step_assistant",

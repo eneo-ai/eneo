@@ -52,8 +52,10 @@ function safeNumber(text: string) {
 // followed by a colon is a key. Escaped spellings must compare by decoded value.
 function inspect(raw: string): Problem | undefined {
   const stack: (Set<string> | null)[] = [];
-  const tokens = /"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\]]|-?\d[\d.eE+-]*/g;
-  for (const [token, colon] of raw.matchAll(tokens)) {
+  const tokens = /"|[{}[\]]|-?\d[\d.eE+-]*/g;
+  const colon = /\s*:/y;
+  for (let match = tokens.exec(raw); match; match = tokens.exec(raw)) {
+    const token = match[0];
     switch (token[0]) {
       case "{":
       case "[":
@@ -65,9 +67,15 @@ function inspect(raw: string): Problem | undefined {
         stack.pop();
         break;
       case '"': {
-        const text: string = JSON.parse(colon ? token.slice(0, -colon.length) : token);
+        // A regexp matching every escape can exhaust the engine's stack on
+        // large strings. Skip escaped quotes and backslashes in one pass.
+        let end = tokens.lastIndex;
+        while (end < raw.length && raw[end] !== '"') end += raw[end] === "\\" ? 2 : 1;
+        tokens.lastIndex = end + 1;
+        const text: string = JSON.parse(raw.slice(match.index, tokens.lastIndex));
         if (text.includes("\0") || /[\uD800-\uDFFF]/u.test(text)) return "unicode";
-        if (colon) {
+        colon.lastIndex = tokens.lastIndex;
+        if (colon.test(raw)) {
           const keys = stack.at(-1);
           if (keys?.has(text)) return "duplicate";
           keys?.add(text);

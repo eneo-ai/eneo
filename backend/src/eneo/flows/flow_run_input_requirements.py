@@ -32,6 +32,7 @@ from eneo.flows.variable_resolver import FlowVariableResolver
 from eneo.main.exceptions import TypedIOValidationException
 
 if TYPE_CHECKING:
+    from eneo.flows.flow_metadata import FlowFormSchema
     from eneo.flows.published_definition import PublishedFlowDefinition
 
 JSON_KEYS = FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS]
@@ -145,8 +146,11 @@ def analyze_run_inputs(
 
 
 def published_run_inputs(
-    steps: Sequence[RuntimeStep], *, field_names: set[str]
+    steps: Sequence[RuntimeStep], *, form_schema: FlowFormSchema | None
 ) -> RunInputRequirements:
+    field_names: set[str] = (
+        {field.name for field in form_schema.fields} if form_schema else set()
+    )
     return analyze_run_inputs(
         steps, field_names=field_names, step_refs=build_step_ref_mapping(steps)
     )

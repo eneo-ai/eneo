@@ -12,12 +12,12 @@ from eneo.internal_mcp.flows import EDIT_MODE_TOOLS, build_flows_mcp_server
 from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 
 
-async def _proxy(monkeypatch, *, sketch=False):
+async def _proxy(monkeypatch, *, sketch=False, published_version=None):
     server = await build_flows_mcp_server(
         token="test",
         tenant_id=uuid4(),
         binding=AuthoringChatBinding(
-            flow_id=uuid4(), editing=True, published_version=None
+            flow_id=uuid4(), editing=True, published_version=published_version
         ),
         sketch_enabled=sketch,
     )
@@ -120,6 +120,20 @@ async def test_a_parallel_edit_cannot_race_a_run_read(monkeypatch, write_first):
     call.assert_awaited_once_with("read_run", {"run_id": run})
     await proxy.call_tools_parallel([edit])
     call.assert_awaited_with("update_step", {"expected_revision": 5})
+
+
+async def test_json_check_can_accompany_a_sketch_in_either_order(monkeypatch):
+    proxy, call = await _proxy(monkeypatch, sketch=True, published_version=3)
+    call.return_value = {"content": [{"type": "text", "text": "shown"}]}
+    check = {"expected_flow_version": 3, "json_input": []}
+    await proxy.call_tool("flows__check_run_json", check)
+    await proxy.call_tool("flows__sketch_flow", {"steps": []})
+    await proxy.call_tool("flows__check_run_json", check)
+    assert [args.args[0] for args in call.await_args_list] == [
+        "check_run_json",
+        "sketch_flow",
+        "check_run_json",
+    ]
 
 
 @pytest.mark.parametrize("action", ["add_step", "run_flow"])

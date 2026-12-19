@@ -64,7 +64,7 @@ FILE_INPUT_TYPES: Final = frozenset(
 STEP_KIND_DESCRIPTIONS: Final[Mapping[FlowStepKind, str]] = {
     FlowStepKind.AI: "a model writes text",
     FlowStepKind.STRUCTURED: "a model writes JSON",
-    FlowStepKind.COMPOSE: "text put together without a model",
+    FlowStepKind.COMPOSE: "text from form answers, nested JSON paths or earlier results without AI",
     FlowStepKind.DOCUMENT: (
         "text rendered as a Word document; `pdf` is the other output type it takes"
     ),
@@ -152,8 +152,9 @@ class StepKindValues(BaseModel):
         default=None,
         description=(
             "Omit for the run input at step 1 or the full previous result, including JSON nulls. "
-            "For selected fields use the update_step binding shape. The step then gets "
-            "text, with blank values for nulls."
+            "For selected fields use the update_step binding shape. A compose step's "
+            "question can read {{ flow_input.json.rows.0.count }} directly as text. "
+            "Nulls render as blanks."
         ),
     )
     review: FlowStepReviewPolicy | None = Field(

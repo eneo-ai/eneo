@@ -62,7 +62,7 @@ from eneo.flows.enums import (
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_api_exceptions import FlowValidationException
 from eneo.flows.flow_input_limits import flow_audio_decode_limits
-from eneo.flows.flow_metadata import form_field_display_position
+from eneo.flows.flow_metadata import FlowFormSchema, form_field_display_position
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
 from eneo.flows.flow_run_input_envelope import build_initial_run_input_envelope
 from eneo.flows.flow_run_input_requirements import JSON_KEYS, published_run_inputs
@@ -677,9 +677,10 @@ def _published_inputs(
     steps: Sequence[RuntimeStep], definition: PublishedFlowDefinition
 ) -> _PublishedInputs:
     """Whole-input reads accept text and do not imply a specific field or JSON requirement."""
-    fields = _published_form_fields(definition)
+    form = definition.metadata().form_schema
+    fields = _published_form_fields(form)
     by_name = {field.name: field for field in fields}
-    inputs = published_run_inputs(steps, field_names=set(by_name))
+    inputs = published_run_inputs(steps, form_schema=form)
     json_steps: list[FlowJsonInputStepPublic] = []
     for step in sorted(steps, key=lambda step: step.step_order):
         reads = inputs.reads[step.step_order]
@@ -715,9 +716,8 @@ def _published_inputs(
 
 
 def _published_form_fields(
-    published_definition: PublishedFlowDefinition,
+    form_schema: FlowFormSchema | None,
 ) -> list[FormFieldPublic]:
-    form_schema = published_definition.metadata().form_schema
     if form_schema is None:
         return []
     shown = sorted(

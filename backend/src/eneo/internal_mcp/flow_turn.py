@@ -21,6 +21,10 @@ EDIT_MODE_TOOLS = frozenset(
 offer them, so the model never calls what would be refused."""
 
 
+def _is_read(tool: str) -> bool:
+    return tool.startswith("read_") or tool == "check_run_json"
+
+
 def _uuid(value: object) -> str | None:
     try:
         return str(UUID(str(value)))
@@ -62,9 +66,7 @@ class FlowTurn:
                 )
             if self._intent == "sketch_requested":
                 return "Only one proposal per message. Do not retry."
-        elif self._intent in ("proposing", "sketch_requested") and not tool.startswith(
-            "read_"
-        ):
+        elif self._intent in ("proposing", "sketch_requested") and not _is_read(tool):
             return "This message is for a sketch only. Wait for a new request to act."
         return self._draft_refusal(tool, arguments)
 
@@ -74,7 +76,7 @@ class FlowTurn:
             return refusal
         if tool == "sketch_flow":
             self._intent = "sketch_requested"
-        elif not tool.startswith("read_"):
+        elif not _is_read(tool):
             self._intent = "acting"
         return None
 

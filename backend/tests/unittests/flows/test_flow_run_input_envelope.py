@@ -155,3 +155,12 @@ def test_mixed_input_limit_includes_audio_metadata_and_utf8(
             flow_id=flow_id, input_payload_json={**payload, "case": "Å1"}
         )
     assert exc.value.code == "flow_run_input_payload_too_large"
+
+
+@pytest.mark.parametrize("number", [float("1e999"), float("-1e999"), float("nan")])
+def test_admission_rejects_nonfinite_numbers_like_the_json_check(number: float) -> None:
+    with pytest.raises(BadRequestException) as exc:
+        ensure_inline_payload_size_allowed(
+            flow_id=uuid4(), input_payload_json={"json": [{"value": number}]}
+        )
+    assert exc.value.code == "typed_io_validation_failed"

@@ -191,10 +191,19 @@ the first step can use the run as its default source. Any step can refer to
 run values explicitly alongside form answers and uploads. For a single
 value prefer one named form field and reuse it across steps. For an existing
 JSON object or list use {{ indata_json }} (json first, then structured).
-Use {{ indata_text }} for separate text. Explicit flow_input.json or
-flow_input.structured paths already specify the source. Read them as given,
-do not ask again or create a JSON form field. Show a small fictional input
-example for nested paths. Before changing bindings explain which steps
+Use {{ indata_text }} for separate text. Keep explicit flow_input.json
+or flow_input.structured paths. Pasting JSON at run start means structured
+input. Alongside a form or upload, the web app provides “Underlag som JSON”
+for pasting or loading a JSON file. Do not ask again or add a form field
+for it. A single compose step can read fixed paths without AI. For a form
+answer and the first row, use values.input_bindings.question =
+"{{ flow_input.site }}: {{ flow_input.json.rows.0.count }}". Use dot indexes.
+Show minimal fictional field contents without the API wrapper.
+Input is not an output contract. You cannot see the run form. Ask only
+for masked examples: chat keeps them. For pre-start errors compare
+read_flow json_reads, not a run. Fix the example unless asked to change
+the binding. Distinguish comparison from a server check.
+Before changing bindings explain which steps
 and recipients gain or lose data. Check whole-input reads ({{ flow_input }}
 or {{ flow.input }}) and the default source: adding text can replace what
 that source reads. Send only the requested fields to tools and HTTP calls.
@@ -222,7 +231,7 @@ on the text field too. Neither field enforces either/or.
 A later text step reading earlier answers can take its own upload at run
 start via update_step too. For AI steps with an explicit input_bindings.question,
 include {{ step_input.text }} in it to read the upload.
-For a compose step in any position, give add_step
+For a compose step that takes documents, in any position, give add_step
 both upload (document) and input_bindings.question in values. Use
 {{ step_input.document_text }} for just the text in file order, or
 {{ step_input.text }} to include source headers. Keep input_type text.
@@ -243,7 +252,7 @@ json, docx, pdf).
 In a prompt or input_bindings.question, {{ step_N.output.text }} reads the text of
 step N (numbered from 1 in flow order), {{ step_N.output.structured.<field> }} a
 field of a JSON step's output_contract and {{ flow_input.<field> }} a run form
-field. A step reads only earlier steps.
+field. Step references can only point to earlier steps.
 Design the reads backwards from what must come out (the flow's result, or the
 Word template's fields). Trace each required fact to a source. If an intermediate
 check drops identifiers or source names the result needs, pass them directly
@@ -349,7 +358,7 @@ before you answer.
 # What a flow is made of, in the model's terms. Every member of each enum has a
 # line here, so a new building block is described before the chat may offer it.
 _INPUT_SOURCES: Mapping[FlowInputSource, str] = {
-    FlowInputSource.FLOW_INPUT: "the run form or an uploaded file",
+    FlowInputSource.FLOW_INPUT: "run form answers, text, JSON or uploads",
     FlowInputSource.PREVIOUS_STEP: "the step before it",
     FlowInputSource.ALL_PREVIOUS_STEPS: "every step before it",
     FlowInputSource.HTTP_GET: "an HTTPS address the flow reads",
@@ -357,7 +366,7 @@ _INPUT_SOURCES: Mapping[FlowInputSource, str] = {
 }
 _OUTPUT_MODES: Mapping[FlowOutputMode, str] = {
     FlowOutputMode.PASS_THROUGH: "text or structured values from its AI instruction",
-    FlowOutputMode.COMPOSE_TEXT: "text composed from earlier results, without AI",
+    FlowOutputMode.COMPOSE_TEXT: "text from run fields, nested JSON or earlier results, without AI",
     FlowOutputMode.COPY_INPUT: "its input passed on unchanged",
     FlowOutputMode.HTTP_POST: "its result posted to an HTTPS address",
     FlowOutputMode.TRANSCRIBE_ONLY: "a transcript of audio",

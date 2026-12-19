@@ -416,17 +416,14 @@ class FlowRunService:
         )
         ensure_inline_payload_size_allowed(
             flow_id=flow_id,
-            allow_nan=False,
             input_payload_json=build_initial_run_input_envelope(
                 normalized_inline_payload=input_payload_json,
                 flow_version=published.flow_version,
             ),
         )
         definition = published.definition
-        form = definition.metadata().form_schema
         inputs = published_run_inputs(
-            definition.runtime_steps(),
-            field_names={field.name for field in form.fields} if form else set(),
+            definition.runtime_steps(), form_schema=definition.metadata().form_schema
         )
         if not inputs.checks_json_references(definition):
             raise FlowBadRequestException(
@@ -755,10 +752,8 @@ class FlowRunService:
         )
         reject_reserved_input_payload_keys(normalized_inline_payload)
         if definition.validates_mixed_inputs():
-            form = metadata.form_schema
             inputs = published_run_inputs(
-                runtime_steps,
-                field_names={field.name for field in form.fields} if form else set(),
+                runtime_steps, form_schema=metadata.form_schema
             )
             validate_mixed_run_inputs(inputs, normalized_inline_payload)
         # The form names and dates the run when the flow says which fields do;
