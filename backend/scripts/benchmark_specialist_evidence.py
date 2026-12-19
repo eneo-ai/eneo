@@ -20,7 +20,7 @@ import hashlib
 import json
 import random
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -104,6 +104,22 @@ SCENARIOS = {
     "six": (6, False, None),
     "constrained": (6, False, 8192),
 }
+
+
+def synthetic_authorizer(
+    specialist_ids: Iterable[UUID],
+) -> Callable[[UUID], Awaitable[frozenset[UUID]]]:
+    """Keep the same synthetic package available throughout a trial."""
+    linked = frozenset(specialist_ids)
+
+    async def authorize(assistant_id: UUID) -> frozenset[UUID]:
+        if assistant_id == NAMESPACE_URL:
+            return linked
+        if assistant_id not in linked:
+            raise ValueError("Unknown synthetic specialist")
+        return frozenset()
+
+    return authorize
 
 
 async def capture(adapter: TenantModelAdapter, path: Path) -> None:
@@ -199,11 +215,6 @@ async def measure(adapter: TenantModelAdapter, corpus: Path, output: Path) -> No
                 records = group[repeat:] + group[:repeat]
                 by_id = {r.specialist.id: r for r in records}
 
-                async def authorize(assistant_id: UUID) -> frozenset[UUID]:
-                    if assistant_id != NAMESPACE_URL and assistant_id not in by_id:
-                        raise ValueError("Unknown synthetic specialist")
-                    return frozenset(by_id)
-
                 async def replay(
                     request: ConsultationRequest,
                 ) -> AsyncGenerator[Completion, None]:
@@ -232,7 +243,7 @@ async def measure(adapter: TenantModelAdapter, corpus: Path, output: Path) -> No
                     attachment_ids=frozenset(),
                     budget=budget,
                     execute=replay,
-                    authorize=authorize,
+                    authorize=synthetic_authorizer(by_id),
                 )
                 question = (
                     "Ta reda på det slutligt beviljade beloppet per projekt. Fråga varje "

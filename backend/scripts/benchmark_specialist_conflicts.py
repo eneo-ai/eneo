@@ -37,7 +37,11 @@ from eneo.completion_models.domain.execution_budget import (
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     TenantModelAdapter,
 )
-from scripts.benchmark_specialist_evidence import RECORDS, local_adapter
+from scripts.benchmark_specialist_evidence import (
+    RECORDS,
+    local_adapter,
+    synthetic_authorizer,
+)
 
 # Keep the short handoffs identical across cases. Only the original passages
 # reveal whether a reported amount is current, covers the project or conflicts.
@@ -131,10 +135,6 @@ async def trial(
     order = [r.specialist.name for r in pair]
     budget = ExecutionBudget(ExecutionLimits())
 
-    async def authorize(identifier: UUID) -> None:
-        if identifier != NAMESPACE_URL and identifier not in by_id:
-            raise ValueError("Unknown synthetic specialist")
-
     async def execute(request: ConsultationRequest) -> AsyncGenerator[Completion, None]:
         report = by_id[request.assistant_id]
         yield Completion(
@@ -162,7 +162,7 @@ async def trial(
         attachment_ids=frozenset(),
         budget=budget,
         execute=execute,
-        authorize=authorize,
+        authorize=synthetic_authorizer(by_id),
     )
     runtime.reads = []
     runtime.checks = {}
