@@ -7,7 +7,7 @@ import { initializeBrowserSession, SESSION_GENERATION_HEADER } from "@/lib/api/r
 import messages from "@/lib/i18n/messages/sv.json";
 import { toast } from "@/lib/toast";
 import { expectNoAxeViolations } from "@/test/axe";
-import { renderInApp } from "@/test/render";
+import { recordAnnouncements, renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import { flowPermissions, makeFlow, makeStep } from "../flow-fixtures";
 import type { FlowStep } from "../flows-api";
@@ -1088,7 +1088,61 @@ describe("StartRunDialog", () => {
     expect(FakeUpload.sent).toHaveLength(0);
   });
 
+  it("can retry a file when a new version raises the step's file limit", async () => {
+    const first = {
+      ...webJson,
+      steps_requiring_input: [makeInput({ max_files: 2 })]
+    };
+    const { dialog, queryClient } = await openDialog(first);
+    const input = dialog.querySelector<HTMLInputElement>('input[type=file]:not([accept*="json"])')!;
+    const pdf = (name: string) => new File(["%PDF"], name, { type: "application/pdf" });
+    FakeUpload.hold = true;
+    const original = pdf("original.pdf");
+    fireEvent.change(input, { target: { files: [original] } });
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    act(() => FakeUpload.sent[0]!.fail());
+    FakeUpload.hold = false;
+    const retry = messages.flow_transcript_upload_retry.replace("{name}", original.name);
+    await within(dialog).findByRole("button", { name: retry });
+    fireEvent.change(input, { target: { files: [pdf("a.pdf"), pdf("b.pdf")] } });
+    await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+    expect(button(dialog, retry).getAttribute("aria-disabled")).toBe("true");
+    api.routes[CONTRACT] = () => ({
+      body: {
+        ...first,
+        published_flow_version: 5,
+        steps_requiring_input: [makeInput({ max_files: 3 })]
+      }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    await waitFor(() =>
+      expect(button(dialog, retry).getAttribute("aria-disabled")).not.toBe("true")
+    );
+    fireEvent.click(button(dialog, retry));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(4));
+    expect(FakeUpload.sent.at(-1)?.body.get("upload_file")).toBe(original);
+  });
+
+  it("keeps other answers when an unanswered field named constructor is removed", async () => {
+    const { dialog, queryClient } = await openDialog({
+      ...webJson,
+      form_fields: [{ ...namingField, name: "constructor", required: false }]
+    });
+    const view = within(dialog);
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[0]" }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByText(messages.flow_runs_summary_title);
+    fireEvent.click(button(dialog, messages.back));
+    api.routes[CONTRACT] = () => ({ body: { ...webJson, published_flow_version: 5 } });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    await waitFor(() => expect(view.queryByLabelText(/^Ärende/)).toBeNull());
+    expect(view.getByDisplayValue("[0]")).toBeTruthy();
+  });
+
   it("keeps compatible answers and separates a repurposed field on a mixed form", async () => {
+    const announcements = recordAnnouncements();
     const { dialog, queryClient, onStarted } = await openDialog({
       ...webJson,
       form_fields: [namingField]
@@ -1108,8 +1162,9 @@ describe("StartRunDialog", () => {
     await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
     const target = await view.findByLabelText<HTMLTextAreaElement>(/^Mottagare/);
     expect(
-      view.getByText(messages.flow_runs_version_changed).closest('[role="status"]')
+      within(dialog.querySelector("form")!).getByText(messages.flow_runs_version_changed)
     ).toBeTruthy();
+    await waitFor(() => expect(announcements).toContain(messages.flow_runs_version_changed));
     expect(target.value).toBe("");
     expect(view.getByDisplayValue<HTMLTextAreaElement>("Gammalt svar").readOnly).toBe(true);
     fireEvent.change(target, { target: { value: "Nytt svar" } });
@@ -1308,11 +1363,11 @@ describe("StartRunDialog", () => {
     expect(view.getByText(messages.flow_runs_free_text_required)).toBeTruthy();
     enter(/^Text/, "Sammanfatta");
     fireEvent.click(next);
-    expect(
-      within(view.getByRole("region", { name: messages.flow_runs_summary_title })).getByText(
-        messages.flow_runs_fixed_tool_info
-      )
-    ).toBeTruthy();
+    const review = within(view.getByRole("region", { name: messages.flow_runs_summary_title }));
+    expect(review.getByText(messages.flow_runs_fixed_tool_info)).toBeTruthy();
+    expect(review.getByText(messages.flow_runs_json_steps)).toBeTruthy();
+    expect(review.getByText("Används i steg 1 och 2.")).toBeTruthy();
+    expect(review.getByText("Ingår i anrop från steg 1.")).toBeTruthy();
     fireEvent.click(button(dialog, messages.flow_runs_start_with_tools));
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
     expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toMatchObject({

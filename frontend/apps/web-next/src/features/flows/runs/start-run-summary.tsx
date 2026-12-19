@@ -135,6 +135,16 @@ export function RunInputDetails({
   if (summaryIsEmpty(summary)) return null;
   // In the form's order: files first where the form shows them first.
   const structured = Object.entries(summary.structured ?? {});
+  // The contract identifies readers of JSON collectively, not by key.
+  const jsonUsage =
+    showFieldUsage && jsonSteps?.length ? (
+      <FieldUsage
+        field={{
+          used_by_steps: jsonSteps.map((step) => step.step_order),
+          request_steps: jsonSteps.filter((step) => step.in_request).map((step) => step.step_order)
+        }}
+      />
+    ) : null;
   const filesFirst = inputsComeFirst(
     summary.files.map(({ input }) => input),
     summary.fields.map(({ field }) => field),
@@ -204,19 +214,12 @@ export function RunInputDetails({
           }
         >
           <StructuredPreview value={value} />
-          {/* The contract identifies JSON readers collectively, not by key. */}
-          {showFieldUsage && structured.length === 1 && jsonSteps?.length ? (
-            <FieldUsage
-              field={{
-                used_by_steps: jsonSteps.map((step) => step.step_order),
-                request_steps: jsonSteps
-                  .filter((step) => step.in_request)
-                  .map((step) => step.step_order)
-              }}
-            />
-          ) : null}
+          {structured.length === 1 && jsonUsage}
         </MetadataListItem>
       ))}
+      {structured.length > 1 && jsonUsage && (
+        <MetadataListItem label={t("flow_runs_json_steps")}>{jsonUsage}</MetadataListItem>
+      )}
       {summary.freeText ? (
         <MetadataListItem label={t("flow_runs_free_text")}>
           <span className="break-words whitespace-pre-wrap">{summary.freeText}</span>

@@ -602,15 +602,12 @@ export function useRuntimeUploads(
     if (entry?.state !== "failed" || !entry.retryable || !kept) return;
     // Cancel a withdrawn step's scheduled retry. If it returns the person can
     // retry explicitly, without a stale promise to upload at a time in the past.
-    if (
-      inputs &&
-      !inputs.some((input) => input.step_id === stepId && matchesUpload(entry, input))
-    ) {
+    const input = inputs ? inputs.find((candidate) => candidate.step_id === stepId) : kept.input;
+    if (!input || !matchesUpload(entry, input)) {
       retries.reset(key);
       update(stepId, key, { nextRetryAt: undefined });
       return;
     }
-    const { input, file } = kept;
     if (uploadCapacity(input, rows, reservations.current[stepId]).retryBlock(entry)) return;
     update(stepId, key, {
       state: "uploading",
@@ -618,7 +615,7 @@ export function useRuntimeUploads(
       problem: undefined,
       nextRetryAt: undefined
     });
-    void upload(input, { ...entry, state: "uploading" }, file);
+    void upload(input, { ...entry, state: "uploading" }, kept.file);
   }
 
   useEffect(() => {

@@ -31,6 +31,7 @@ from eneo.flows.runtime.step_definition_parser import (
 from eneo.main.exceptions import BadRequestException
 
 FLOW_DEFINITION_SCHEMA_VERSION = 1
+MIXED_INPUT_VERSION = 1
 
 FLOW_DEFINITION_SCHEMA_VERSION_MISSING = (
     FlowApiErrorCode.DEFINITION_SCHEMA_VERSION_MISSING.value
@@ -292,6 +293,18 @@ class PublishedFlowDefinition:
     def has_required_runtime_input(self) -> bool:
         return self._has_required_runtime_input
 
+    def validates_mixed_inputs(self) -> bool:
+        """Admission rules belong to the checksummed publication, never the request."""
+        if "mixed_input_version" not in self.definition_json:
+            return False
+        version = self.definition_json["mixed_input_version"]
+        if type(version) is not int or version != MIXED_INPUT_VERSION:
+            raise FlowBadRequestException(
+                "The published flow uses an unsupported mixed input version.",
+                code=FlowApiErrorCode.DEFINITION_INVALID,
+            )
+        return True
+
 
 def _parse_published_metadata(
     definition_json: Mapping[str, object],
@@ -359,6 +372,7 @@ def build_published_definition_json(
     )
     return {
         "schema_version": FLOW_DEFINITION_SCHEMA_VERSION,
+        "mixed_input_version": MIXED_INPUT_VERSION,
         "flow_id": str(flow_id),
         "name": name,
         "description": description,

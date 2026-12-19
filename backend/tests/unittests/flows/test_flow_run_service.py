@@ -1482,6 +1482,11 @@ async def test_create_run_rejects_idempotency_key_replay_with_different_payload(
         ("{{indata_json}}", {}, "flow_input_required_field_missing"),
         ("{{indata_json}}", {"json": [], "extra": 1}, "typed_io_validation_failed"),
         (
+            "{{flow_input.json}}",
+            {"json": 7, "mixed_input_version": 0},
+            "flow_input_type_mismatch",
+        ),
+        (
             "{{indata_json}}",
             {"json": [], "text": "fallback"},
             "typed_io_validation_failed",

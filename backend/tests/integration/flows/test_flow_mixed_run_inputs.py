@@ -6,6 +6,7 @@ import pytest
 
 from eneo.database.tables.mcp_server_table import SpacesMCPServers
 from eneo.files.transcriber import TranscribedAudio
+from eneo.flows.application import flow_service
 from eneo.flows.runtime.service_transcription import RegistryFlowTranscriber
 from tests.integration.flows.test_flow_delete_fencing import _wav
 from tests.integration.flows.test_flow_live_transcription_session import (
@@ -140,6 +141,11 @@ async def test_mixed_run_inputs(
             "transcription_language": "sv",
         }
         monkeypatch.setattr(RegistryFlowTranscriber, "transcribe", transcribe)
+        question += (
+            " {{ transkribering }}"
+            if sources == "audio"
+            else " {{ flow_input.transkribering }}"
+        )
         # Only the first step can use flow_input, which audio requires.
         uploads[0] = [("note.wav", _wav(), "audio/wav")]
         steps.append(
@@ -250,7 +256,10 @@ async def test_mixed_run_inputs(
         "awaiting_review" if sources == "all" else "completed"
     ), response.json()
     outputs = [step["output_payload_json"]["text"] for step in response.json()]
-    assert outputs[json_step] == ("D-42 0, 3" if "case_id" in payload else "0, 3")
+    expected = "D-42 0, 3" if "case_id" in payload else "0, 3"
+    if sources in ("audio", "all"):
+        expected += " Ljudanteckning"
+    assert outputs[json_step] == expected
     if sources in ("document", "all"):
         assert (
             outputs[json_step + 1]
@@ -260,6 +269,50 @@ async def test_mixed_run_inputs(
         assert transcribed == files[ids[0]]["file_ids"]
         assert outputs[0] == "Ljudanteckning"
     assert tool_calls.arguments == ([{"case_id": "D-42"}] if sources == "all" else [])
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_publication_pins_mixed_input_validation(
+    client,
+    flow_process_auth_headers,
+    create_published_compose_text_flow,
+    dispatched,  # noqa: F811
+    monkeypatch,
+    legacy,
+):
+    if legacy:
+        # Reproduce the old writer before the snapshot is checksummed.
+        build = flow_service.build_published_definition_json
+
+        def legacy_definition(**kwargs):
+            definition = build(**kwargs)
+            definition.pop("mixed_input_version", None)
+            return definition
+
+        monkeypatch.setattr(
+            flow_service, "build_published_definition_json", legacy_definition
+        )
+
+    headers = dict(flow_process_auth_headers)
+    flow = await create_published_compose_text_flow(
+        client,
+        headers,
+        metadata_json={"form_schema": CASE_FORM},
+        question="{{ flow_input.case_id }} {{ flow_input.json }}",
+    )
+    response = await client.post(
+        f"/api/v1/flows/{flow.flow_id}/runs/",
+        headers=headers,
+        json={
+            "expected_flow_version": flow.published_version,
+            "input_payload_json": {"case_id": "D-42", "json": 7},
+        },
+    )
+    if legacy:
+        assert response.status_code == 201, response.text
+    else:
+        assert response.status_code == 400, response.text
+        assert response.json()["code"] == "flow_input_type_mismatch"
 
 
 async def test_mixed_run_enqueues_once_and_preserves_distinct_keys(

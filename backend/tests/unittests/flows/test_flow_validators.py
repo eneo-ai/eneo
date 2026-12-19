@@ -816,11 +816,14 @@ def test_publish_collects_inline_reads_alongside_an_upload() -> None:
     )
 
 
-def test_publish_refuses_a_mixed_form_requiring_an_api_only_key() -> None:
+@pytest.mark.parametrize("key", ["file_ids", "transkribering"])
+def test_publish_refuses_mixed_inputs_without_a_source_for_the_key(key: str) -> None:
     _assert_validate_steps_rejects(
         [
             _step(
-                input_bindings={"question": "{{ indata_json }} {{flow_input.file_ids}}"}
+                input_bindings={
+                    "question": "{{ indata_json }} {{flow_input." + key + "}}"
+                }
             )
         ],
         expected_type=FlowStepValidationError,

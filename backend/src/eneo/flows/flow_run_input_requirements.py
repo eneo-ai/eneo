@@ -13,6 +13,7 @@ from eneo.flows.domain.step_kinds import FILE_INPUT_TYPES
 from eneo.flows.enums import FlowInputSource
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_api_exceptions import FlowBadRequestException
+from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
 from eneo.flows.flow_variable_definitions import (
     FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
     FLOW_INPUT_JSON_ALIAS,
@@ -60,15 +61,16 @@ def analyze_run_inputs(
     required: set[str] = set()
     json_alias = False
     has_upload = False
+    has_transcript = False
     unsupported = None
     names = PRIMARY_FLOW_INPUT_KEYS | field_names
-    for step in steps:
-        upload = build_runtime_input_config(step.input_config).enabled
-        has_upload |= upload
+    for step in sorted(steps, key=lambda step: step.step_order):
+        upload = build_runtime_input_config(step.input_config)
+        has_upload |= upload.enabled
         if (
             step.input_source == FlowInputSource.FLOW_INPUT
             and step.input_type in FILE_INPUT_TYPES
-            and not upload
+            and not upload.enabled
         ):
             unsupported = unsupported or step.step_order
         instructions = (
@@ -95,12 +97,17 @@ def analyze_run_inputs(
         for read in reads[step.step_order]:
             if read.whole_input or read.field in field_names:
                 continue
+            if has_transcript and read.field == FLOW_INPUT_TRANSCRIPTION_KEY:
+                continue
             if read.via_alias and read.field in JSON_KEYS:
                 json_alias = True
             elif read.field in _INLINE_KEYS:
                 required.add(read.field)
             else:
                 unsupported = unsupported or step.step_order
+        # A required audio upload supplies the transcript to later steps.
+        if upload.enabled and upload.required and upload.input_format == "audio":
+            has_transcript = True
     return RunInputRequirements(
         reads=reads,
         required_keys=required,

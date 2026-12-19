@@ -46,6 +46,7 @@ import {
   exceedsAggregate,
   excludedRecordingParts,
   fieldProblems,
+  formEntry,
   inputProblems,
   labelsSpeakers,
   offersMaxSpeakers,
@@ -357,6 +358,11 @@ function StartRunForm({
   const [lastForm, setLastForm] = useState(contract);
   const [retired, setRetired] = useState<{ name: string; value: string }[]>([]);
   const [updated, setUpdated] = useState(false);
+  const updatedVersion =
+    updated && !formProblem && !apiOnly && !reviewed ? contract.published_flow_version : null;
+  useEffect(() => {
+    if (updatedVersion != null) announce(t("flow_runs_version_changed"));
+  }, [updatedVersion, announce, t]);
   if (!apiOnly && lastForm !== contract) {
     setLastForm(contract);
     const { kept, withdrawn } = carryFormAnswers(lastForm, contract, values);
@@ -397,15 +403,15 @@ function StartRunForm({
   const speakerCountField = labelsSpeakers(contract, speakerLabels)
     ? maxSpeakerOption?.form_field
     : null;
-  const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : {};
+  const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : null;
   const inputIssues = submitted ? inputProblems(contract, uploads) : {};
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);
 
   function fieldMessage(name: string): string | null {
     const field = fields.find((candidate) => candidate.name === name);
-    const issue = fieldIssues[name];
+    const issue = fieldIssues?.[name];
     if (field && issue) return fieldProblemText(field, issue, t);
-    return server.fields[name] ?? null;
+    return formEntry(server.fields, name) ?? null;
   }
 
   function inputMessage(stepId: string): string | null {
@@ -418,7 +424,7 @@ function StartRunForm({
 
   function setValue(name: string, value: FieldValue) {
     setValues((current) => ({ ...current, [name]: value }));
-    if (server.fields[name]) {
+    if (formEntry(server.fields, name)) {
       setServer((current) => ({ ...current, fields: without(current.fields, name) }));
     }
   }
@@ -738,7 +744,7 @@ function StartRunForm({
           key={field.name}
           formId={formId}
           field={field}
-          value={values[field.name]}
+          value={formEntry(values, field.name)}
           onChange={(value) => setValue(field.name, value)}
           message={fieldMessage(field.name)}
         />
@@ -942,15 +948,10 @@ function StartRunForm({
         hidden={reviewed !== null}
         noValidate
         onSubmit={submit}
-        className="flex flex-col gap-5 [&_:focus]:scroll-my-4"
+        className="flex flex-col gap-5 [&_:focus]:scroll-my-4 [&_button:focus]:scroll-my-12"
       >
-        {updated && !formProblem && (
-          <Banner
-            role="status"
-            status="info"
-            title={t("flow_runs_version_changed")}
-            collapsible={false}
-          />
+        {updatedVersion != null && (
+          <Banner status="info" title={t("flow_runs_version_changed")} collapsible={false} />
         )}
         {!reviewed && excludedRecordings}
         <ContractNotices flow={flow} contract={contract} />

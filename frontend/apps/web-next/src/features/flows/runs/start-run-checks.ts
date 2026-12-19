@@ -1,6 +1,7 @@
 import {
   isMultiValue,
   fieldLabel,
+  formEntry,
   labelsSpeakers,
   runRequest,
   type RunChoices,
@@ -71,7 +72,8 @@ export function reusedInput(
   const previous = payload ?? {};
   const values = Object.fromEntries(
     orderedFields(contract).map(
-      (field) => [field.name, reusedValue(isMultiValue(field), previous[field.name])] as const
+      (field) =>
+        [field.name, reusedValue(isMultiValue(field), formEntry(previous, field.name))] as const
     )
   );
   const text = previous.text;
@@ -112,10 +114,10 @@ export function carryFormAnswers(
   values: FormValues
 ) {
   const fields = new Map((next ? orderedFields(next) : []).map((field) => [field.name, field]));
-  const kept: FormValues = {};
+  const kept: FormValues = Object.create(null);
   const withdrawn: { name: string; value: string }[] = [];
   for (const field of orderedFields(previous)) {
-    const answer = values[field.name];
+    const answer = formEntry(values, field.name);
     if (answer === undefined) continue;
     const target = fields.get(field.name);
     if (
@@ -173,7 +175,7 @@ export function startSummary(
 ): StartSummary {
   const payload = request.input_payload_json;
   const fields = orderedFields(contract).flatMap((field) => {
-    const answer = payload?.[field.name];
+    const answer = payload && formEntry(payload, field.name);
     const value = Array.isArray(answer) ? answer.join(", ") : String(answer ?? "").trim();
     return value ? [{ field, value }] : [];
   });

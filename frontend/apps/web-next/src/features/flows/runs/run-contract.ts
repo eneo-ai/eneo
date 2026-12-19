@@ -16,6 +16,11 @@ import type { RunContract, RunCreateRequest, RunFormField, RuntimeInput } from "
 export type FieldValue = string | string[];
 export type FormValues = Record<string, FieldValue>;
 
+/** Field names come from the author and may match inherited object properties. */
+export function formEntry<T>(entries: Record<string, T>, name: string): T | undefined {
+  return Object.hasOwn(entries, name) ? entries[name] : undefined;
+}
+
 /** What keeps a form field's value from being accepted. */
 export type FieldProblem = "required" | "number" | "speakerCount" | "date" | "option";
 
@@ -261,9 +266,9 @@ export function fieldProblems(
   values: FormValues,
   speakerCountField?: string | null
 ): Record<string, FieldProblem> {
-  const problems: Record<string, FieldProblem> = {};
+  const problems: Record<string, FieldProblem> = Object.create(null);
   for (const field of fields) {
-    const value = values[field.name];
+    const value = formEntry(values, field.name);
     const problem = fieldProblem(field, value);
     if (problem) {
       problems[field.name] = problem;
@@ -292,7 +297,10 @@ export function inputPayload(
   structured?: StructuredAnswers
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = Object.fromEntries(
-    orderedFields(contract).map((field) => [field.name, payloadValue(field, values[field.name])])
+    orderedFields(contract).map((field) => [
+      field.name,
+      payloadValue(field, formEntry(values, field.name))
+    ])
   );
   if (takesFreeText(contract)) payload.text = freeText;
   for (const key of structuredInputFor(contract)?.keys ?? []) {

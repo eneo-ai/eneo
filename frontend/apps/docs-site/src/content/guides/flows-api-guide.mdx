@@ -683,7 +683,10 @@ For a published version that requests an employee name, JSON measurements
 and a document, combine the named answer and the nested JSON value in one
 object. Send file IDs under the step ID from the same version. Missing
 required values, invalid JSON paths and undeclared top-level inputs in a
-mixed request can prevent the run from starting.
+mixed request can prevent the run from starting. Versions published before
+these checks were introduced keep their previous input rules. Before you
+republish, check that callers send JSON objects or arrays and only declared
+inputs.
 
 ```json
 {
