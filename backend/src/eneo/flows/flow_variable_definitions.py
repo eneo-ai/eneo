@@ -102,6 +102,7 @@ RUNTIME_VARIABLE_SHAPES: dict[str, VariableShape] = {
 
 STEP_INPUT_KEY_SHAPES: dict[str, VariableShape] = {
     "text": VariableShape.SCALAR,
+    "document_text": VariableShape.SCALAR,
     "file_ids": VariableShape.SEQUENCE,
     "extracted_text_length": VariableShape.SCALAR,
     "input_format": VariableShape.SCALAR,

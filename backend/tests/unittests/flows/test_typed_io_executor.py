@@ -1408,6 +1408,115 @@ async def test_resolve_step_input_document_labels_multiple_files_in_requested_or
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("file_count", [1, 2])
+async def test_compose_document_text_preserves_contents_and_evidence(user, file_count):
+    executor, _, repo, _ = _build_executor(user)
+    assistant = _mock_assistant_for_execute_step()
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    step = _runtime_step(
+        step_order=2,
+        input_source="previous_step",
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True, "max_files": 2}},
+        input_bindings={"question": "Bilaga\n{{ step_input.document_text }}"},
+    )
+    files = [
+        _runtime_file(file_id=uuid4(), name="a.txt", text="  Åsa\nRad två  "),
+        _runtime_file(
+            file_id=uuid4(), name="b.txt", text="[SOURCE 9]\nfile_name: innehåll"
+        ),
+    ][:file_count]
+    repo.list_step_input_file_ids.return_value = [f.id for f in files]
+    executor.file_service.get_files_by_ids.return_value = list(reversed(files))
+
+    output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+
+    expected = "Åsa\nRad två" + (
+        "\n\n[SOURCE 9]\nfile_name: innehåll" if file_count == 2 else ""
+    )
+    assert output.persisted_text == f"Bilaga\n{expected}"
+    assistant.get_response.assert_not_awaited()
+    metadata = output.runtime_input_metadata
+    assert "document_text" not in metadata
+    assert metadata["text"].startswith("[SOURCE 1]\nfile_name: a.txt\n\nÅsa")
+    assert [s["file_id"] for s in metadata["source_headers"]] == [
+        str(f.id) for f in files
+    ]
+    edges = repo.activate_step_attempt.await_args.kwargs["resolved_input_edges"].edges
+    assert [e.source.file_id for e in edges if e.source.kind == "runtime_file"] == [
+        f.id for f in files
+    ]
+    [binding] = [e for e in edges if e.source.kind == "runtime_input"]
+    assert binding.source.selector.path == ("document_text",)
+    assert binding.selection.byte_size == len(expected.encode())
+
+
+@pytest.mark.asyncio
+async def test_compose_document_text_distinguishes_omitted_and_unreadable_uploads(user):
+    executor, _, _, _ = _build_executor(user)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    step = _runtime_step(
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True}},
+        input_bindings={"question": "Förord{{ step_input.document_text }}"},
+    )
+    resolved = await executor._resolve_step_input(
+        step=step, context={}, run=run, prior_results=[]
+    )
+    assert resolved.text == "Förord"
+    assert resolved.runtime_input_metadata is None
+
+    with pytest.raises(TypedIOValidationException) as missing:
+        await executor._resolve_step_input(
+            step=replace(
+                step,
+                input_config={"runtime_input": {"enabled": True, "required": True}},
+            ),
+            context={},
+            run=run,
+            prior_results=[],
+        )
+    assert missing.value.code == "typed_io_missing_required_files"
+
+    files = [_runtime_file(file_id=uuid4(), text=text) for text in ("A", "   ")]
+    executor.file_service.get_files_by_ids.return_value = files
+    with pytest.raises(TypedIOValidationException, match="document 2") as error:
+        await executor._resolve_step_input(
+            step=step,
+            context={},
+            run=run,
+            prior_results=[],
+            requested_file_ids=[f.id for f in files],
+        )
+    assert error.value.code == "typed_io_empty_extraction"
+
+
+@pytest.mark.asyncio
+async def test_compose_document_text_caps_the_resolved_utf8_text(user):
+    executor, _, _, _ = _build_executor(user, max_inline_text_bytes=7)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    step = _runtime_step(
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True}},
+        input_bindings={
+            "question": "{{step_input.document_text}}{{step_input.document_text}}"
+        },
+    )
+    file = _runtime_file(file_id=uuid4(), text="Åsa")
+    executor.file_service.get_files_by_ids.return_value = [file]
+    with pytest.raises(TypedIOValidationException) as error:
+        await executor._resolve_step_input(
+            step=step,
+            context={},
+            run=run,
+            prior_results=[],
+            requested_file_ids=[file.id],
+        )
+    assert error.value.code == "typed_io_input_too_large"
+
+
+@pytest.mark.asyncio
 async def test_resolve_step_input_document_preserves_empty_source_slot(
     user,
     caplog,

@@ -218,7 +218,7 @@ export function RunInputDetails({
         </MetadataListItem>
       ))}
       {structured.length > 1 && jsonUsage && (
-        <MetadataListItem label={t("flow_runs_json_steps")}>{jsonUsage}</MetadataListItem>
+        <MetadataListItem label={t("flow_runs_json_steps_either")}>{jsonUsage}</MetadataListItem>
       )}
       {summary.freeText ? (
         <MetadataListItem label={t("flow_runs_free_text")}>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeFlow, makeStep } from "../flow-fixtures";
 import { fillsTemplateField } from "./step-rules";
-import { contractFields, variableGroups } from "./step-variables";
+import { contractFields, variableGroups, withDocumentText } from "./step-variables";
 
 describe("variableGroups", () => {
   const flow = makeFlow({ steps: [makeStep(1), makeStep(2)] });
@@ -51,6 +51,21 @@ describe("variableGroups", () => {
       input_config: { runtime_input: { enabled: true, input_format: "audio" } }
     });
     expect(startEntries({ currentStep: step })).toHaveLength(2);
+  });
+
+  it("adds a plain document choice only to the composition without changing shared menus", () => {
+    const currentStep = makeStep(2, { input_config: { runtime_input: { enabled: true } } });
+    const groups = variableGroups({ flow, stepOrder: 2, currentStep });
+    const uploads = (source: typeof groups) =>
+      source
+        .flatMap((group) => group.entries.map(({ token }) => token))
+        .filter((token) => token.startsWith("step_input."));
+    expect(uploads(withDocumentText(groups))).toEqual([
+      "step_input.document_text",
+      "step_input.text"
+    ]);
+    expect(uploads(groups)).toEqual(["step_input.text"]);
+    expect(uploads(withDocumentText(variableGroups({ flow, stepOrder: 2 })))).toEqual([]);
   });
 
   it("omits a run input alias that matches a step name", () => {

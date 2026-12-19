@@ -69,9 +69,45 @@ def test_publish_accepts_prompt_reads_the_run_resolves(prompt: str) -> None:
     _publish(_flow(), {2: prompt})
 
 
+def test_publish_accepts_document_text_for_compose_text_upload() -> None:
+    step = _step(
+        2,
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True, "max_files": 2}},
+        input_bindings={"question": "{{ step_input.document_text }}"},
+    )
+    _publish([_step(1), step], {})
+
+
+@pytest.mark.parametrize(
+    ("mode", "upload"),
+    [
+        ("pass_through", {"enabled": True}),
+        ("compose_text", {"enabled": False}),
+        ("compose_text", {"enabled": True, "input_format": "audio"}),
+    ],
+)
+def test_publish_restricts_document_text_to_compose_text_uploads(mode, upload) -> None:
+    step = _step(
+        1,
+        output_mode=mode,
+        input_config={"runtime_input": upload},
+        input_bindings={"question": "{{ step_input.document_text }}"},
+    )
+    with pytest.raises(FlowStepValidationError, match="document_text") as caught:
+        _publish([step], {})
+    assert caught.value.code == FlowGraphIssueCode.FLOW_INPUT_BINDING_UNSUPPORTED_KEY
+
+
 @pytest.mark.parametrize(
     ("prompt", "code", "reference"),
     [
+        pytest.param(
+            "{{ step_input.document_text }}",
+            FlowGraphIssueCode.FLOW_INPUT_BINDING_UNSUPPORTED_KEY,
+            "step_input.document_text",
+            id="document-text-in-prompt",
+        ),
         pytest.param(
             "{{ step_3.output.text }}",
             FlowGraphIssueCode.FLOW_INPUT_BINDING_FUTURE_STEP_REFERENCE,

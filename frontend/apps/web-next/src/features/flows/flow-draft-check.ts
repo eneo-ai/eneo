@@ -13,6 +13,7 @@ import { httpAnchor, type FieldAnchor } from "./editor/field-problems";
 import { readMeaning, readTone, type ReadMeaning, type TextPlace } from "./editor/request-preview";
 import {
   FILE_INPUT_TYPES,
+  canReadDocumentText,
   hasHttpConfig,
   hasUnderlag,
   headerSent,
@@ -179,7 +180,8 @@ function referenceSites(step: FlowStep, assistant: FlowAssistant | undefined) {
     sites.push({
       anchor: "input_bindings",
       tokens: tokensOf(bindings.question),
-      order: step.step_order
+      order: step.step_order,
+      place: { documentText: canReadDocumentText(step) }
     });
     sites.push({
       anchor: "input_bindings",

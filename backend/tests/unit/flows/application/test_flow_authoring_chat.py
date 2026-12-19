@@ -81,6 +81,7 @@ def test_the_instructions_build_the_whole_flow_in_the_turn_that_asks() -> None:
     instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
 
     assert "Build the whole flow in the turn that asks for it" in instructions
+    assert "one add_step call per new step in order" in instructions
     assert "when one change is saved, go on to the next" in instructions
     # What waits for the person is named at the end, not waited for.
     assert "never stops the building: go on, and name it once" in instructions
@@ -220,6 +221,8 @@ def test_the_instructions_say_what_a_word_step_and_a_delivery_step_can_do() -> N
     assert "prefer one named form field and reuse it across steps" in instructions
     assert "{{ indata_json }} (json first, then structured)" in instructions
     assert "{{ indata_text }} for separate text" in instructions
+    assert "include {{ step_input.text }} in it to read the upload" in instructions
+    assert "{{ step_input.document_text }}" in instructions
     assert "Before changing bindings explain which steps and recipients" in instructions
     assert "Never attach chat files automatically" in instructions
     # An upload is chosen by its value, never by raw fields. The value has

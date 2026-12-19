@@ -285,6 +285,7 @@ function StartRunForm({
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
   const locale = useLocale();
+  const format = useFormatter();
   const structured = structuredInputFor(contract);
   const apiOnly = !!contract.requires_json_input && !structured;
   useEffect(() => {
@@ -397,6 +398,13 @@ function StartRunForm({
 
   // A step reads the free text: a run without it has nothing to work with.
   const freeTextNeeded = freeTextForm && (mixed || takesInput(flow, contract));
+  const requirements = new Set<string>();
+  if (fields.some((field) => field.required)) requirements.add(t("flow_runs_need_fields"));
+  if (structured) requirements.add(t("flow_runs_need_json"));
+  if (freeTextNeeded) requirements.add(t("flow_runs_need_text"));
+  for (const input of inputs) {
+    if (input.required) requirements.add(t(`flow_runs_need_${input.input_format}`));
+  }
   const freeTextAnchor = `${formId}-free-text`;
   const freeTextMissing = submitted && freeTextNeeded && !freeText.trim();
   const maxSpeakerOption = contract.transcription?.max_speakers;
@@ -765,10 +773,10 @@ function StartRunForm({
               value={jsonDraft[name] ?? ""}
               problem={jsonErrors[name]}
               onReading={trackRead}
-              onChange={(value) => {
+              onChange={(value, problem) => {
                 setJsonDraft((previous) => ({ ...previous, [name]: value }));
-                if (jsonErrors[name])
-                  setJsonErrors((previous) => ({ ...previous, [name]: undefined }));
+                if (jsonErrors[name] !== problem)
+                  setJsonErrors((previous) => ({ ...previous, [name]: problem }));
               }}
             />
           ))}
@@ -955,6 +963,11 @@ function StartRunForm({
         )}
         {!reviewed && excludedRecordings}
         <ContractNotices flow={flow} contract={contract} />
+        {requirements.size > 1 && (
+          <p className="text-ax-text m-0 text-sm">
+            {t("flow_runs_needs", { items: format.list([...requirements]) })}
+          </p>
+        )}
         {/* Only there with a problem: an empty box would add a second gap to the form's rhythm. */}
         {formProblem || tooManyInAll ? (
           <div

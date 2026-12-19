@@ -8,6 +8,7 @@
  */
 import type { TextPlace } from "./editor/request-preview";
 import {
+  canReadDocumentText,
   readDeliverable,
   readRuntimeInput,
   readSpeakerMapping,
@@ -367,7 +368,8 @@ function readFacts(
   }
   const { question, refs } = bindingsOf(step);
   if (question.trim() || refs.length > 0) {
-    tokensOf(question).forEach(readToken);
+    const questionPlace = { documentText: canReadDocumentText(step) };
+    tokensOf(question).forEach((token) => readReference(token, questionPlace));
     // Source refs select a result directly. Only the question interpolates a template.
     for (const stepRef of refs) {
       const order = sourceRefStepOrder({ stepRef }, earlier);

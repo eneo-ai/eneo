@@ -138,11 +138,21 @@ describe("FlowsPage", () => {
     expect(screen.getByRole("region", { name: "Utkast" })).toBeTruthy();
   });
 
+  it("names supported uploads without reading individual flows or claiming to list all inputs", () => {
+    renderPage([
+      sparse({ id: "document", input_type: "document", output_type: "text" }),
+      sparse({ id: "file", name: "Bilagor", input_type: "file" })
+    ]);
+    expect(screen.getByText("Tar emot dokument · Resultat: Text")).toBeTruthy();
+    expect(screen.getByText("Tar emot filer")).toBeTruthy();
+    expect(api.GET).not.toHaveBeenCalled();
+  });
+
   it("says on each card what the flow takes in and gives back, its steps, whose it is when not the viewer's, and when it changed", () => {
     renderPage(dated());
     const minutes = card("Mötesprotokoll");
     expect(within(minutes).getByText("Skriver ut mötet.")).toBeTruthy();
-    expect(within(minutes).getByText("Indata: Ljud · Resultat: Word-dokument")).toBeTruthy();
+    expect(within(minutes).getByText("Tar emot ljudfiler · Resultat: Word-dokument")).toBeTruthy();
     expect(within(minutes).getByText("2 steg")).toBeTruthy();
     // Nobody took it over: it is its creator's.
     expect(within(minutes).getByText("Ägare: anna.lind")).toBeTruthy();
@@ -205,7 +215,7 @@ describe("FlowsPage", () => {
     chooseList();
     const cell = screen.getByRole("link", { name: "Mötesprotokoll" }).parentElement!;
     expect(within(cell).getByText("Skriver ut mötet.")).toBeTruthy();
-    expect(within(cell).getByText("Indata: Ljud · Resultat: Word-dokument")).toBeTruthy();
+    expect(within(cell).getByText("Tar emot ljudfiler · Resultat: Word-dokument")).toBeTruthy();
     // A flow with nothing to say about its input or result adds no empty line.
     const bare = screen.getByRole("link", { name: "Remissvar" }).parentElement!;
     expect(bare.children).toHaveLength(1);
@@ -463,7 +473,7 @@ describe("FlowsPage on a phone", () => {
     const first = row("Mötesprotokoll").closest("li")!;
     expect(within(first).getByText("Skriver ut mötet och gör ett protokoll.")).toBeTruthy();
     expect(
-      within(first).getByText(/^Indata: Ljud · Resultat: Word-dokument · 2 steg/)
+      within(first).getByText(/^Tar emot ljudfiler · Resultat: Word-dokument · 2 steg/)
     ).toBeTruthy();
     // Typed text or a form has no upload to name: only the result is said.
     expect(

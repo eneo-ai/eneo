@@ -85,6 +85,7 @@ export type VariableEntry = {
     | { type: "input_text" }
     | { type: "input_json" }
     | { type: "upload" }
+    | { type: "document_text" }
     | { type: "transcription" }
     | { type: "date" }
     | { type: "section_index" }
@@ -98,6 +99,23 @@ export type VariableGroup =
   | { type: "fields"; entries: VariableEntry[] }
   | { type: "run"; entries: VariableEntry[] }
   | { type: "step"; stepOrder: number; stepName: string; entries: VariableEntry[] };
+
+// Only the composition's own text can read the bodies without source headings.
+// Never offer this reference in AI instructions, tool arguments or delivery settings.
+export function withDocumentText(groups: VariableGroup[]): VariableGroup[] {
+  return groups.map((group) =>
+    group.type === "run"
+      ? {
+          ...group,
+          entries: group.entries.flatMap((entry): VariableEntry[] =>
+            entry.kind.type === "upload"
+              ? [{ token: "step_input.document_text", kind: { type: "document_text" } }, entry]
+              : [entry]
+          )
+        }
+      : group
+  );
+}
 
 /** A target can accept plain text, structured input, or both. */
 export function filterRunSources(

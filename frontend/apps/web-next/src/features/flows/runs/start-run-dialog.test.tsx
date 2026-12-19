@@ -993,6 +993,7 @@ describe("StartRunDialog", () => {
     });
     const view = within(dialog);
     expect(view.getByText(messages.flow_runs_whole_request_detail)).toBeTruthy();
+    expect(view.getByText("Du behöver formulärsvar, JSON, text och dokument.")).toBeTruthy();
     expect(view.queryByLabelText(RUN_LABEL)).toBeNull();
     const next = button(dialog, messages.flow_runs_summary_next);
     const field = view.getByLabelText(/^Ärende/);
@@ -1269,7 +1270,7 @@ describe("StartRunDialog", () => {
     const summary = view.getByRole("region", { name: messages.flow_runs_summary_title });
     expect(summary.textContent).not.toContain("ignored");
     fireEvent.click(details);
-    expect(within(summary).getByText(JSON.stringify(data))).toBeTruthy();
+    expect(summary.querySelector("pre")?.textContent).toBe(JSON.stringify(data, null, 2));
     expect(api.stub.calls.every((call) => call.method === "GET")).toBe(true);
     fireEvent.click(button(dialog, messages.back));
     expect((area as HTMLTextAreaElement).value).toBe(JSON.stringify(data));
@@ -1279,6 +1280,29 @@ describe("StartRunDialog", () => {
     expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
       expected_flow_version: 4,
       input_payload_json: { json: data }
+    });
+  });
+
+  it("shortens a long preview at a whole character and leaves the submitted JSON intact", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog({
+      ...webJson,
+      json_input: { ...webJson.json_input, max_bytes: 8192 }
+    });
+    const value = ["a".repeat(3997) + "📄", false, 0];
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: JSON.stringify(value) }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const view = within(dialog);
+    fireEvent.click(view.getByRole("button", { name: /Visa lista med/ }));
+    expect(view.getByText(messages.flow_runs_json_short_preview)).toBeTruthy();
+    expect(dialog.querySelector("pre")?.textContent).toBe('["' + "a".repeat(3997));
+    fireEvent.click(button(dialog, messages.flow_runs_json_collapse));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toMatchObject({
+      input_payload_json: { json: value }
     });
   });
 
@@ -1365,7 +1389,7 @@ describe("StartRunDialog", () => {
     fireEvent.click(next);
     const review = within(view.getByRole("region", { name: messages.flow_runs_summary_title }));
     expect(review.getByText(messages.flow_runs_fixed_tool_info)).toBeTruthy();
-    expect(review.getByText(messages.flow_runs_json_steps)).toBeTruthy();
+    expect(review.getByText(messages.flow_runs_json_steps_either)).toBeTruthy();
     expect(review.getByText("Används i steg 1 och 2.")).toBeTruthy();
     expect(review.getByText("Ingår i anrop från steg 1.")).toBeTruthy();
     fireEvent.click(button(dialog, messages.flow_runs_start_with_tools));
@@ -1373,6 +1397,23 @@ describe("StartRunDialog", () => {
     expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toMatchObject({
       input_payload_json: { json: { rows: [3] }, structured: [false, 0], text: "Sammanfatta" }
     });
+  });
+
+  it("keeps a malformed first file editable and flags it before review", async () => {
+    const { dialog } = await openDialog(webJson);
+    const view = within(dialog);
+    const text = '{"value":0,}';
+    const file = new File([text], "input.json", { type: "application/json" });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => new TextEncoder().encode(text).buffer
+    });
+    pickFile(dialog, file);
+    await view.findByText(messages.flow_runs_json_error_syntax);
+    const area = view.getByDisplayValue(text);
+    expect(area.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(area, { target: { value: '{"value":0}' } });
+    expect(view.queryByText(messages.flow_runs_json_error_syntax)).toBeNull();
+    expect(FakeUpload.sent).toHaveLength(0);
   });
 
   it("reads a JSON file into the editable field without uploading it", async () => {

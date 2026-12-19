@@ -125,7 +125,7 @@ describe("FlowPage on a phone", () => {
   it("shows what the flow is, what it takes and gives, its runs and a docked button to run it", async () => {
     const { container } = renderPhonePage();
     expect(await screen.findByRole("heading", { level: 1, name: "Medborgarbrev" })).toBeTruthy();
-    expect(screen.getByText("Indata: Ljud · Resultat: Word-dokument")).toBeTruthy();
+    expect(screen.getByText("Tar emot ljudfiler · Resultat: Word-dokument")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Körningar" })).toBeTruthy();
     const docked = screen.getByRole("group", { name: "Åtgärder för flödet" });
     expect(within(docked).getByRole("button", { name: "Kör flödet" })).toBeTruthy();

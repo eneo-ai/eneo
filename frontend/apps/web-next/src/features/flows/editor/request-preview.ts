@@ -23,6 +23,8 @@ export type ReadMeaning =
   | { kind: "input_text" }
   | { kind: "input_json" }
   | { kind: "upload" }
+  | { kind: "document_text" }
+  | { kind: "document_text_unavailable" }
   | { kind: "transcription" }
   | { kind: "date" }
   /** The number of the section an instruction run once per section is on. */
@@ -45,8 +47,8 @@ export type ReadMeaning =
   /** A name the flow does not declare, or a path its value does not have. */
   | { kind: "other"; token: string };
 
-/** A section prompt can read the section number. A source ref names only a step. */
-export type TextPlace = { sectionIndex?: boolean; sourceRef?: boolean };
+/** References available only in a particular field of a step. */
+export type TextPlace = { sectionIndex?: boolean; sourceRef?: boolean; documentText?: boolean };
 
 /** A step result's own keys (`_STEP_RESULT_TAILS`) beside its text and fixed-format answer. */
 const RESULT_VALUES = new Set(["output", "status", "error_message"]);
@@ -64,6 +66,7 @@ const FLOW_INPUT_KEYS = new Set([
 /** The keys of `step_input` and whether a path below them is an index (`STEP_INPUT_KEY_SHAPES`). */
 const STEP_INPUT_KEYS: Record<string, "scalar" | "sequence"> = {
   text: "scalar",
+  document_text: "scalar",
   file_ids: "sequence",
   extracted_text_length: "scalar",
   input_format: "scalar"
@@ -136,6 +139,11 @@ export function readMeaning(
       return place.sectionIndex ? { kind: "section_index" } : { kind: "section_index_unavailable" };
     case "step_input": {
       const [key = "", ...rest] = selectors;
+      if (key === "document_text" && !rest.length) {
+        return place.documentText
+          ? { kind: "document_text" }
+          : { kind: "document_text_unavailable" };
+      }
       const shape = STEP_INPUT_KEYS[key];
       if (!shape) return other;
       if (rest.length === 0) return key === "text" ? { kind: "upload" } : { kind: "run_value" };
@@ -205,6 +213,7 @@ export function readTone(meaning: ReadMeaning): "reads" | "warning" | "missing" 
       return "missing";
     case "other":
     case "fields_of_text":
+    case "document_text_unavailable":
     case "section_index_unavailable":
       return "warning";
     default:

@@ -55,7 +55,8 @@ export function valueOf(token: string, flow: Flow): Reference {
     kind: "value",
     raw: valueReference(token),
     token,
-    meaning: readMeaning(token, afterEveryStep(flow), flow)
+    // Chat can name a document variable without binding it to a particular step.
+    meaning: readMeaning(token, afterEveryStep(flow), flow, { documentText: true })
   };
 }
 

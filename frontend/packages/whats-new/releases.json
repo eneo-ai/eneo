@@ -187,8 +187,24 @@
             "sv": "Kontrollera underlaget innan du startar ett flöde"
           },
           "body": {
-            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Check which steps use your answers and put the files in order before starting.",
-            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Kontrollera vilka steg som använder svaren och ändra filernas ordning innan du startar."
+            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Select “Review inputs” to preview JSON, check which steps use your answers and verify the file order.",
+            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Välj ”Kontrollera uppgifter” för att granska JSON, se vilka steg som använder svaren och kontrollera filernas ordning."
+          }
+        },
+        {
+          "id": "flow-compose-document-text",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Combine document text without file names",
+            "sv": "Sammanställ dokumenttext utan filnamn"
+          },
+          "body": {
+            "en": "In the new web app, ask the flow assistant to combine documents in file order without adding source headings. You can also choose “Document text only” when inserting a variable in a text composition step.",
+            "sv": "I den nya webbappen kan du be flödesassistenten sammanställa dokument i filernas ordning utan att lägga till källrubriker. Du kan också infoga variabeln ”Enbart dokumenttext” i ett steg av typen ”Sätt ihop text”."
           }
         },
         {

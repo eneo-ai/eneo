@@ -96,8 +96,10 @@ JSON document can still lack a value a step needs.
 
 Replacing an edited JSON value requires confirmation. Attachments upload
 when you select them. Check the step and use the move buttons to put the
-files in order. Select **Nästa** to review the values and files before
-starting. If the published version changes, check the answers again and
+files in order. Select **Kontrollera uppgifter** to review the values and
+files before starting. Expand the JSON to check the values. The preview
+indents small inputs and tells you if it shows only part of a larger input.
+Choose **Tillbaka** to edit the original text. If the published version changes, check the answers again and
 save any recordings that no longer belong to a step.
 
 Editors can expand **Steg som behöver JSON** to locate the steps. If the
@@ -110,6 +112,17 @@ the flow supply attachments. For text and JSON steps, choose whether those
 attachments are documents, audio or files. Document, audio and file steps use
 their corresponding upload format. Set whether uploads are required and how
 many files the step accepts.
+
+For **Sätt ihop text** with document uploads, choose **Infoga variabel**
+and **Enbart dokumenttext** to include the text in file order with a blank
+line between documents. The step stops if it cannot read text from an
+uploaded document. Choose **Text från uppladdade filer** to include source
+headings and file names as well. You can still check which files the step
+received in the run.
+
+Use variables to place earlier results under your own headings. Results
+you select separately are appended after the text. Leave a result unchecked
+if you already inserted it as a variable.
 
 Under **Tillåtna filtyper**, choose the file formats the step needs. Additional
 MIME types can be entered as a comma-separated list. **Använd standardtyper**

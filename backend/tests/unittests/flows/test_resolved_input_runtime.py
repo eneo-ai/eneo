@@ -233,6 +233,44 @@ async def test_aggregate_material_admission_precedes_any_content_read():
 
 
 @pytest.mark.asyncio
+async def test_compose_document_text_with_complete_file_backed_previous_text():
+    text = "Hela underlaget.\n" * 100
+    prior, artifact, reference = _file_backed_material(text)
+    upload = SimpleNamespace(
+        id=uuid4(),
+        name="a.txt",
+        text="Åsa",
+        checksum="abc",
+        size=4,
+        file_type=FileType.TEXT,
+        mimetype="text/plain",
+    )
+    deps = replace(
+        _resolution_deps(files=[artifact, upload]), max_inline_text_bytes=1024
+    )
+    deps.file_service.repo.get_content_references.return_value = [reference]
+    deps.file_service.get_file_content.return_value = artifact
+    resolved = await resolve_step_input(
+        step=_step(
+            step_order=2,
+            input_source="previous_step",
+            output_mode="compose_text",
+            input_config={"runtime_input": {"enabled": True}},
+            input_bindings={
+                "question": "{{step_1.output.text}}{{step_input.document_text}}"
+            },
+        ),
+        context={},
+        run=_run(),
+        prior_results=[prior],
+        requested_file_ids=[upload.id],
+        deps=deps,
+    )
+    assert resolved.text == text + "Åsa"
+    assert resolved.materials[0].file_id == artifact.id
+
+
+@pytest.mark.asyncio
 async def test_material_and_runtime_files_share_processing_admission():
     prior, artifact, reference = _file_backed_material("A" * 600)
     binary = SimpleNamespace(

@@ -2884,6 +2884,25 @@ def _validate_template_read(
     is interpolated."""
 
     read = f"{field} reads '{{{{ {reference.expression} }}}}'"
+    if reference.reads_document_text:
+        step = steps_by_order[step_order]
+        try:
+            upload = build_runtime_input_config(step.input_config)
+        except BadRequestException:
+            return  # The step's upload configuration check reports this.
+        if not (
+            field == "input_bindings.question"
+            and step.output_mode == "compose_text"
+            and upload.enabled
+            and upload.input_format == FlowRuntimeInputFormat.DOCUMENT
+        ):
+            raise FlowStepValidationError(
+                f"Step {step_order}: the {read}, which is available only in "
+                "input_bindings.question for compose_text with document uploads.",
+                code=FlowGraphIssueCode.FLOW_INPUT_BINDING_UNSUPPORTED_KEY.value,
+                context=_binding_reference_context(field, reference.expression),
+                step_order=step_order,
+            )
     problem = _template_read_problem(
         reference,
         context_order=context_order,

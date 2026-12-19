@@ -32,6 +32,10 @@ from eneo.flows.flow_validators_template import (
     orphaned_template_bindings,
     unbound_template_fields,
 )
+from eneo.flows.flow_variable_definitions import (
+    FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
+    FLOW_INPUT_JSON_ALIAS,
+)
 from eneo.flows.http_transport.authored_config import (
     HTTP_CONFIG_KEYS,
     HttpAuthApiKey,
@@ -71,9 +75,13 @@ def step_reads_summary(
     """By step order: ``reads`` (the earlier results the step reads, with the
     reference and where it is written), ``readers`` (the later steps that
     read this step's result, the same way), ``form_fields`` (the run form
-    fields the step reads) and, for a step whose configuration cannot be
-    read, ``unreadable``."""
-    draft = DraftReads.of(suggestion_flow(flow, prompts=prompts))
+    fields the step reads), explicit JSON paths and, for a step whose
+    configuration cannot be read, ``unreadable``."""
+    draft = DraftReads.of(
+        suggestion_flow(flow, prompts=prompts),
+        extra_input_keys=FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS],
+    )
+    fields = set(draft.form_fields)
     by_order = {step.step_order: step for step in draft.steps}
     summary: dict[int, dict[str, Any]] = {}
     for step in draft.steps:
@@ -90,15 +98,24 @@ def step_reads_summary(
             }
             for reader, read in draft.readers_of(step.step_order)
         ]
+        input_reads = draft.form_field_reads[step.step_order]
         form_fields = [
             {"field": read.field, "where": describe_site(read.site, step)}
-            for read in draft.form_field_reads[step.step_order]
+            for read in input_reads
+            if read.field in fields
         ]
         item: dict[str, Any] = {
             "reads": reads,
             "readers": readers,
             "form_fields": form_fields,
         }
+        # A JSON alias can resolve through more than one payload key. Show
+        # the expression once, without the surrounding template or any data.
+        paths = dict.fromkeys(
+            read.json_expression for read in input_reads if read.json_expression
+        )
+        if paths:
+            item["json_reads"] = list(paths)
         if step.step_order in draft.unreadable:
             item["unreadable"] = True
         summary[step.step_order] = item

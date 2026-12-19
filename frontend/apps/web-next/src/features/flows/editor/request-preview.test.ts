@@ -51,6 +51,11 @@ describe("readMeaning", () => {
     expect(readMeaning("flow.input.text", 3, flow)).toEqual({ kind: "input_text" });
     expect(readMeaning("indata_json", 3, flow)).toEqual({ kind: "input_json" });
     expect(readMeaning("flow_input", 3, flow)).toEqual({ kind: "flow_input" });
+    expect(readMeaning("step_input.document_text", 3, flow, { documentText: true })).toEqual({
+      kind: "document_text"
+    });
+    expect(readTone(readMeaning("step_input.document_text", 3, flow))).toBe("warning");
+    expect(readMeaning("step_input.document_text.0", 3, flow).kind).toBe("other");
   });
 
   it("judges each reference as publish does (`_analyze_expression`, `_template_read_problem`)", () => {

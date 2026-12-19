@@ -108,17 +108,15 @@ export function readLabel(read: StepRead, t: Translate): string {
 }
 
 /**
- * What a flow asks for and what it gives back, in words ("Indata: Ljud ·
- * Resultat: Word-dokument"), from the fields the list already returns. A flow
- * that takes typed text or a form has no upload to name, so only its result
- * is said.
+ * The list and phone header know only the first upload format. Say what
+ * the flow accepts, leaving the full requirements to the run form.
  */
 export function flowKindLine(
   flow: Pick<FlowSparse, "input_type" | "output_type">,
   t: Translate
 ): string | null {
   const parts = [
-    flow.input_type ? t("flows_row_input", { kind: runtimeInputLabel(flow.input_type, t) }) : null,
+    flow.input_type ? t("flows_row_input", { kind: flow.input_type }) : null,
     flow.output_type ? t("flows_row_output", { kind: outputTypeLabel(flow.output_type, t) }) : null
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? parts.join(" · ") : null;

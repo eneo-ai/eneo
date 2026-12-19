@@ -216,6 +216,13 @@ SDK-specific idempotency helpers are covered in the <a href="/guides/flows-api-g
 
 To read an uploaded file alongside the previous step’s result, choose `text` or `any` as the input type. A step that reads JSON directly from the previous step cannot accept uploads. If you need JSON, define an explicit input that uses `step_input.text` and resolves to valid JSON. A step that processes one item at a time (`item_map`) cannot accept uploads.
 
+A `compose_text` step with document uploads can read
+`{{ step_input.document_text }}` in `input_bindings.question`. This joins
+the extracted text in upload order without adding source headings or file
+names. An omitted optional upload contributes an empty string. An uploaded
+document without readable text fails the step. The existing
+`{{ step_input.text }}` reference keeps the source headings.
+
 Runtime files are uploaded through step-scoped paths and passed to run creation in `step_inputs[step_id].file_ids`. A file id can be reused for multiple compatible steps in the same run. Orphan uploads can be deleted before run creation through `DELETE /api/v1/flows/{id}/runtime-files/{file_id}/`; after a file is attached to run input or output state, deletion returns HTTP 409 instead of mutating persisted execution history.
 
 The same run contract also tells clients whether the flow can pause for human review through `steps_requiring_review`, what final output shape to expect through `final_output`, and which runtime upload timeout policy to apply through `runtime_upload_policy`.

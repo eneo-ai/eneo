@@ -182,6 +182,14 @@ export function readRuntimeInput(inputConfig: unknown): RuntimeInput {
   };
 }
 
+/** Only the material of a text composition can read the documents without source headings. */
+export function canReadDocumentText(
+  step: Pick<FlowStep, "output_mode" | "input_config">,
+  upload = readRuntimeInput(step.input_config)
+) {
+  return step.output_mode === "compose_text" && upload.enabled && upload.inputFormat === "document";
+}
+
 export type RuntimeInputChange = Partial<RuntimeInput>;
 
 /**

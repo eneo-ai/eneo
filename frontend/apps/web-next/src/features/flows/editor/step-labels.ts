@@ -145,12 +145,16 @@ export function meaningLabel(
       return t("flow_step_editor_variable_input_json");
     case "upload":
       return t("flow_step_editor_variable_upload");
+    case "document_text":
+      return t("flow_step_editor_variable_document_text");
     case "transcription":
       return t("flow_step_editor_variable_transcription");
     case "date":
       return t("flow_step_editor_variable_date");
     case "section_index":
       return t("flow_step_editor_variable_section_index");
+    case "document_text_unavailable":
+      return t("flow_step_editor_read_document_text_unavailable");
     case "section_index_unavailable":
       return t("flow_step_editor_read_section_index_unavailable");
     case "fields_of_text":
@@ -199,6 +203,8 @@ export function readWarning(
           t
         )
       });
+    case "document_text_unavailable":
+      return t("flow_step_editor_reference_warning_document_text");
     case "section_index_unavailable":
       return t("flow_step_editor_reference_warning_section_index");
     case "other":
@@ -221,6 +227,8 @@ export function variableEntryLabel(entry: VariableEntry, t: T): string {
       return t("flow_step_editor_variable_input_json");
     case "upload":
       return t("flow_step_editor_variable_upload");
+    case "document_text":
+      return t("flow_step_editor_variable_document_text");
     case "transcription":
       return t("flow_step_editor_variable_transcription");
     case "date":

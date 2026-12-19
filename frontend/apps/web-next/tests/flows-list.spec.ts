@@ -37,7 +37,7 @@ test(
     const { published, drafts } = groups(page);
     // Each flow under its state, the last changed first, with what it takes in on its card.
     await expect(published.getByRole("link")).toHaveCount(1);
-    await expect(published.getByText("Indata: Ljud")).toBeVisible();
+    await expect(published.getByText("Tar emot ljudfiler")).toBeVisible();
     await expect(drafts.getByRole("link", { name: draft, exact: true })).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Sortera: Senast ändrad · Fallande", exact: true })
@@ -65,7 +65,7 @@ test(
     // The table says the same: what a flow takes in under its name, its state in a column.
     await page.getByRole("button", { name: "Lista", exact: true }).click();
     const publishedTable = published.getByRole("table", { name: "Flöden · Publicerad" });
-    await expect(publishedTable.getByText("Indata: Ljud")).toBeVisible();
+    await expect(publishedTable.getByText("Tar emot ljudfiler")).toBeVisible();
     await expect(publishedTable.getByRole("columnheader", { name: /Status/ })).toBeVisible();
     await expect(
       drafts
@@ -88,7 +88,7 @@ test.describe("on a phone", () => {
       const { published, drafts } = groups(page);
       await expect(page.getByRole("table")).toHaveCount(0);
       await expect(published.getByRole("link")).toHaveCount(1);
-      await expect(published.getByText("Indata: Ljud")).toBeVisible();
+      await expect(published.getByText("Tar emot ljudfiler")).toBeVisible();
       await expect(drafts.getByRole("link", { name: new RegExp(draft) })).toBeVisible();
       // Two flows need no search on a phone: it would only take room from the rows.
       await expect(search(page)).toHaveCount(0);

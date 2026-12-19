@@ -455,6 +455,30 @@ describe("checkDraft", () => {
     ]);
   });
 
+  it("flags a document text reference if the author removes the upload or switches to AI", () => {
+    const references = (step: Partial<FlowStep>) => {
+      const flow = makeFlow({
+        steps: [
+          makeStep(1, {
+            output_mode: "compose_text",
+            input_bindings: { question: "{{ step_input.document_text }}" },
+            input_config: { runtime_input: { enabled: true, input_format: "document" } },
+            ...step
+          })
+        ]
+      });
+      return checkDraft(flow, none).steps.flatMap(({ problems }) =>
+        problems.filter((problem) => problem.code === "reference")
+      );
+    };
+    expect(references({})).toEqual([]);
+    for (const step of [{ input_config: null }, { output_mode: "pass_through" as const }]) {
+      expect(references(step)).toMatchObject([
+        { anchor: "input_bindings", reads: [{ meaning: { kind: "document_text_unavailable" } }] }
+      ]);
+    }
+  });
+
   it("checks the texts of an HTTP call, a webhook reading its own step's answer", () => {
     const problems = (step: Partial<FlowStep>) =>
       checkDraft(makeFlow({ steps: [makeStep(1), makeStep(2, step)] }), none)
