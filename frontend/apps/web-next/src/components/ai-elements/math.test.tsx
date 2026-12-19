@@ -9,7 +9,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { resolveInrefs } from "@/lib/chat/inref";
 import { renderInApp } from "@/test/render";
-import { CitationSourcesProvider, citationComponents, remarkCitations } from "./citation";
+import { CitationSourcesProvider, citationComponents, rehypeCitations } from "./citation";
 import { katexStore, remarkLlmMath } from "./math";
 import { MessageResponse } from "./message";
 
@@ -105,10 +105,10 @@ describe("Math in answers", () => {
       { title: "Upphandlingspolicy 2024", url: "https://intranat.kommun.se/policy" }
     ];
     function Cited({ text }: { text: string }) {
-      const remarkPlugins = useMemo(() => [remarkCitations(sources.length, "msg-1")], []);
+      const rehypePlugins = useMemo(() => [rehypeCitations(sources.length, "msg-1")], []);
       return (
         <CitationSourcesProvider value={sources} prefix="msg-1" onOpenSource={() => {}}>
-          <MessageResponse remarkPlugins={remarkPlugins} components={citationComponents}>
+          <MessageResponse rehypePlugins={rehypePlugins} components={citationComponents}>
             {resolveInrefs(text, ["a5477f85-1111"])}
           </MessageResponse>
         </CitationSourcesProvider>

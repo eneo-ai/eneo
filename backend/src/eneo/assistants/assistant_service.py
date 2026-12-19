@@ -41,6 +41,7 @@ from eneo.assistants.delegation import (
 from eneo.assistants.reference_tags import (
     INLINE_REFERENCE_PATTERN,
     InlineReferenceScanner,
+    is_display_only_mime,
 )
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
@@ -418,7 +419,22 @@ class _ResolvedDelegation:
 
     plan: AssistantDelegationPlan
     policies: dict[UUID, tuple[object, ...]]
+    specialist_versions: dict[UUID, tuple[datetime | None, bool]]
     unavailable_candidates: int
+
+    def unchanged_specialists(
+        self, space: "Space", orchestrator: "Assistant"
+    ) -> frozenset[UUID]:
+        """Only narrow a handoff using the Space already read for the parent."""
+        linked = orchestrator.specialist_ids
+        return frozenset(
+            member.id
+            for member in (space.default_assistant, *space.assistants)
+            if member is not None
+            and member.id in linked
+            and self.specialist_versions.get(member.id)
+            == (member.updated_at, member.published)
+        )
 
 
 @dataclass(frozen=True)
@@ -499,12 +515,6 @@ def get_references(
     blobs = [_get_blob(blob_id) for blob_id in info_blob_ids]
 
     return [blob for blob in blobs if blob is not None]
-
-
-def is_display_only_mime(mime_type: str | None) -> bool:
-    """Display-only references never carry a ``source_id`` line, so they can
-    never be cited: image thumbnails."""
-    return (mime_type or "").startswith("image/")
 
 
 def filter_mcp_tool_references(
@@ -4308,6 +4318,7 @@ class AssistantService:
             raise BadRequestException("Invalid orchestration configuration.")
 
         policies = {plan.orchestrator_id: prepared.provider_policy()}
+        specialist_versions: dict[UUID, tuple[datetime | None, bool]] = {}
         candidates: list[AssistantCandidate] = []
         unavailable = 0
         question_tokens = current_widget_question_tokens()
@@ -4347,6 +4358,10 @@ class AssistantService:
             if child.space.id != plan.space_id:
                 raise UnauthorizedException("Specialist is outside this space.")
             policies[candidate.id] = child.provider_policy()
+            specialist_versions[candidate.id] = (
+                child.active_assistant.updated_at,
+                child.active_assistant.published,
+            )
             candidates.append(candidate)
         if not candidates:
             raise BadRequestException(
@@ -4356,6 +4371,7 @@ class AssistantService:
         return _ResolvedDelegation(
             plan=replace(plan, candidates=tuple(candidates)),
             policies=policies,
+            specialist_versions=specialist_versions,
             unavailable_candidates=unavailable,
         )
 
@@ -4417,7 +4433,7 @@ class AssistantService:
         plan = resolved.plan
         policies = resolved.policies
 
-        async def authorize(assistant_id: UUID) -> None:
+        async def authorize(assistant_id: UUID) -> frozenset[UUID]:
             if assistant_id not in policies:
                 raise UnauthorizedException("Specialist is unavailable.")
             # Widget requests may own an outer transaction for zero retention.
@@ -4472,6 +4488,9 @@ class AssistantService:
                     raise UnauthorizedException(
                         "Assistant configuration changed; start a new turn."
                     )
+                if assistant_id != plan.orchestrator_id:
+                    return frozenset()
+                return resolved.unchanged_specialists(current_space, orchestrator)
 
         parent_may_contain_uploads = bool(
             prepared.files

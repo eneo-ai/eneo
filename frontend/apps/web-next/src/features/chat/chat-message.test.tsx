@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import { mapSessionMessages } from "@/lib/chat/map-session";
@@ -65,6 +65,152 @@ function renderMessages(ui: React.ReactNode) {
 }
 
 describe("ChatMessage", () => {
+  it("keeps a document preview button when a heading uses its internal link ID", () => {
+    const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [{ type: "text", text: '<h3 id="eneo-doc-0">Planering</h3>\n\nLäs Plan.pdf här.' }]
+    };
+    renderMessages(
+      <ChatMessage
+        message={message}
+        assistant={assistant}
+        documents={[{ latest: file, versions: [file] }]}
+      />
+    );
+    expect(screen.getByRole("button", { name: /Förhandsgranska Plan.pdf/ }).textContent).toBe(
+      "Plan.pdf"
+    );
+  });
+
+  it("keeps an inline citation button when a heading uses its internal link ID", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        ...answer.parts.filter((part) => part.type === "source-document"),
+        {
+          type: "text",
+          text: `<h3 id="${answer.id}-cite-1">Lagstöd</h3>\n\nSe lagen<inref id="abcd1234"/>.`
+        }
+      ]
+    };
+    const open = vi.fn();
+    renderMessages(<ChatMessage message={message} assistant={assistant} onActivityToggle={open} />);
+    const paragraph = screen.getByText(/Se lagen/).closest("p")!;
+    const chip = within(paragraph).getByRole("button", { name: /Källa 1/ });
+    fireEvent.click(chip);
+    expect(open).toHaveBeenCalledWith(chip, { tab: "sources", source: 0 });
+  });
+
+  it("keeps authored fragments, HTML attributes, links and code separate from answer controls", () => {
+    const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
+    const text = [
+      "[Rubrik](#eneo-doc-0) [Källtext](#a-1-cite-1) [Prefix](#user-content-eneo-doc-0)",
+      '<a href="#eneo-doc-0" data-answer-control="#eneo-doc-0">Ankare</a>',
+      "[Plan.pdf](https://example.com/doc) och `Plan.pdf`",
+      "<pre>Plan.pdf</pre>"
+    ].join("\n\n");
+    const message = {
+      ...answer,
+      parts: answer.parts.map((part) => (part.type === "text" ? { ...part, text } : part))
+    };
+    renderMessages(
+      <ChatMessage
+        message={message}
+        assistant={assistant}
+        documents={[{ latest: file, versions: [file] }]}
+      />
+    );
+    for (const [name, href] of [
+      ["Rubrik", "#eneo-doc-0"],
+      ["Källtext", "#a-1-cite-1"],
+      ["Prefix", "#user-content-eneo-doc-0"],
+      ["Ankare", "#eneo-doc-0"],
+      ["Plan.pdf", "https://example.com/doc"]
+    ] as const) {
+      expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+    }
+    expect(screen.queryByRole("button", { name: /Förhandsgranska Plan/ })).toBeNull();
+  });
+
+  it("links to a heading in an earlier text part of the same answer", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        { type: "text", text: '<h3 id="budget">Budget</h3>', state: "done" },
+        { type: "reasoning", text: "Kontrollera summan.", state: "done" },
+        { type: "text", text: "[Se budget](#budget)", state: "done" }
+      ]
+    };
+    renderMessages(<ChatMessage message={message} assistant={assistant} />);
+    const heading = screen.getByRole("heading", { name: "Budget" });
+    const link = screen.getByRole("link", { name: "Se budget" });
+    expect(heading.id).toBeTruthy();
+    expect(link.getAttribute("href")).toBe(`#${heading.id}`);
+  });
+
+  it("only retargets local fragments with a sanitized id in this answer", () => {
+    const other: EneoUIMessage = {
+      ...answer,
+      id: "another-answer",
+      parts: [{ type: "text", text: '<h3 id="unrelated">Annat svar</h3>' }]
+    };
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        { type: "text", text: '<h3 id="räkning">Räkning</h3>' },
+        {
+          type: "text",
+          text: [
+            "[Belopp](#r%C3%A4kning)",
+            "[Redan rätt](#user-content-r%C3%A4kning)",
+            "[Externt](https://example.com/#r%C3%A4kning)",
+            "[Sidan](#main-content)",
+            "[Annat](#unrelated)",
+            "[Felaktigt](#%AA)"
+          ].join("\n\n")
+        }
+      ]
+    };
+    renderMessages(
+      <>
+        <ChatMessage message={other} assistant={assistant} />
+        <ChatMessage message={message} assistant={assistant} />
+      </>
+    );
+    expect(screen.getByRole("heading", { name: "Räkning" }).id).toBe("user-content-räkning");
+    for (const [name, href] of [
+      ["Belopp", "#user-content-r%C3%A4kning"],
+      ["Redan rätt", "#user-content-r%C3%A4kning"],
+      ["Externt", "https://example.com/#r%C3%A4kning"],
+      ["Sidan", "#main-content"],
+      ["Annat", "#unrelated"],
+      ["Felaktigt", "#%AA"]
+    ] as const) {
+      expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+    }
+  });
+
+  it("updates a forward link as its target appears and disappears during streaming", async () => {
+    function turn(text: string) {
+      const message: EneoUIMessage = {
+        ...answer,
+        parts: [
+          { type: "text", text: "[Hoppa](#cost)", state: "done" },
+          { type: "text", text, state: "streaming" }
+        ]
+      };
+      return <ChatMessage message={message} assistant={assistant} isStreaming />;
+    }
+    const { rerender } = renderMessages(turn("Pågår"));
+    const href = () => screen.getByRole("link", { name: "Hoppa" }).getAttribute("href");
+    expect(href()).toBe("#cost");
+    rerender(turn('<h3 id="cost">Kostnad</h3>'));
+    await waitFor(() => expect(href()).toBe("#user-content-cost"));
+    rerender(turn('<h3 id="other">Nytt avsnitt</h3>'));
+    await waitFor(() => expect(href()).toBe("#cost"));
+  });
+
   it("shows imported document properties in the inline citation preview", async () => {
     const message = {
       ...answer,

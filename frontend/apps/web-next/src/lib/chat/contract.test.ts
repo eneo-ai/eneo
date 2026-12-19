@@ -253,8 +253,11 @@ describe("cancelled mid-stream", () => {
     });
 
     await harness.chat.stop();
+    // Pin the SDK's timing here. ChatView itself watches status to enable Send.
+    const statusAfterStop = harness.chat.status;
     await pending;
 
+    expect(statusAfterStop).toBe("ready");
     expect(harness.chat.status).toBe("ready");
     expect(harness.chat.error).toBeUndefined();
     expect(harness.finish()).toMatchObject({ isAbort: true, isError: false });

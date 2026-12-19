@@ -1293,6 +1293,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/assistants/specialist-instructions/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Specialist Instructions
+     * @description Read Eneo's fixed specialist instructions. Requires a user session.
+     */
+    get: operations["get_specialist_instructions_api_v1_assistants_specialist_instructions__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/assistants/{id}/": {
     parameters: {
       query?: never;
@@ -23808,6 +23828,18 @@ export interface components {
       integration_knowledge_size: number;
     };
     /**
+     * SpecialistInstructions
+     * @description Fixed English instructions added by Eneo when consulting specialists.
+     */
+    SpecialistInstructions: {
+      /** Consultation */
+      consultation: string;
+      /** Source Reading */
+      source_reading: string;
+      /** Specialist */
+      specialist: string;
+    };
+    /**
      * StartRunRequest
      * @description Body for ``POST /runs/`` — start a new helper run.
      *
@@ -32468,6 +32500,35 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_specialist_instructions_api_v1_assistants_specialist_instructions__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpecialistInstructions"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
         };
       };
     };
