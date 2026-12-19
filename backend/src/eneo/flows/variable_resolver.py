@@ -22,7 +22,10 @@ from eneo.flows.domain.step_output import (
     material_reference_identity,
 )
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
-from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
+from eneo.flows.flow_run_input_envelope import (
+    FLOW_INPUT_TRANSCRIPTION_KEY,
+    flow_input_has_material,
+)
 from eneo.flows.flow_run_provenance import (
     FlowResolvedInputEdge,
     FlowResolvedInputFlowInputSource,
@@ -379,8 +382,12 @@ class FlowVariableResolver:
             rendered = self._to_prompt_string(value)
             # Evidence records even nulls and empty lists. Count the substitution
             # before adding any surrounding template text.
-            if edge.source.kind in {"flow_input", "step_result"} and rendered.strip():
+            if edge.source.kind == "step_result" and rendered.strip():
                 has_substantive_input = True
+            elif edge.source.kind == "flow_input" and rendered.strip():
+                has_substantive_input |= flow_input_has_material(
+                    value, path=edge.source.selector.path
+                )
             return rendered
 
         text = _TEMPLATE_VAR_PATTERN.sub(_replace, template)

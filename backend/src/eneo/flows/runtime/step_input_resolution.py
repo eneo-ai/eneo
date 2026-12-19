@@ -61,6 +61,7 @@ from eneo.flows.flow_input_limits import (
 from eneo.flows.flow_run_input_envelope import (
     FLOW_INPUT_TRANSCRIPTION_KEY,
     TRANSCRIPT_FORMAT_UNSUPPORTED_MESSAGE,
+    flow_input_has_material,
     read_admitted_audio_seconds,
     read_semantic_flow_input_payload,
 )
@@ -650,10 +651,8 @@ async def resolve_step_input(
                 )
             )
     elif step.input_source == "flow_input" and optional_upload_omitted:
-        # The implicit JSON envelope includes keys even for unanswered fields.
-        has_substantive_input = any(
-            value is not None and value != [] and str(value).strip()
-            for value in _implicit_flow_input_values(run).values()
+        has_substantive_input = flow_input_has_material(
+            _implicit_flow_input_values(run)
         )
     else:
         has_substantive_input = bool(input_text.strip())

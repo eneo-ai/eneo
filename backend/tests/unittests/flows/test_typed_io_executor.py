@@ -2614,6 +2614,30 @@ async def test_omitted_attachment_never_substitutes_an_earlier_answer(
             {"choice": " \t"},
         ),
         (None, "Read.", {"choice": None, "tags": [], "comment": " "}),
+        (
+            "Read: {{ flow_input }} {{ step_input.text }}",
+            "",
+            {"expected_flow_version": 1},
+        ),
+        ("Read: {{ flow.input }} {{ step_input.text }}", "", {}),
+        (
+            "{{ step_input.text }}",
+            "Read: {{ flow.input }}",
+            {
+                "expected_flow_version": 1,
+                "speaker_labels": False,
+                "step_inputs": {},
+                "choice": None,
+                "tags": [],
+                "comment": " ",
+                "transkribering": " ",
+            },
+        ),
+        (
+            "{{ step_input.text }}",
+            "{{ flow_input.expected_flow_version }}",
+            {"expected_flow_version": 1, "comment": "Not read"},
+        ),
     ],
 )
 async def test_omitted_upload_alone_cannot_trigger_an_empty_model_call(
@@ -2633,6 +2657,43 @@ async def test_omitted_upload_alone_cannot_trigger_an_empty_model_call(
         await executor._execute_step(step=step, run=run, attempt_no=1)
     assert exc.value.code == "typed_io_missing_required_files"
     assistant.get_response.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reference", "answer"),
+    [
+        ("flow_input", {"amount": 0}),
+        ("flow.input", {"approved": False}),
+        ("flow_input", {"json": {}}),
+        ("flow.input", {"transkribering": "Meeting notes"}),
+        ("indata_json", {"structured": {"expected_flow_version": 3}}),
+    ],
+)
+async def test_omitted_upload_preserves_selected_run_input(user, reference, answer):
+    executor, _, repo, _ = _build_executor(user)
+    repo.list_step_input_file_ids.return_value = []
+    executor._load_assistant = AsyncMock(
+        return_value=_mock_assistant_for_execute_step()
+    )
+    question = "Read: {{ " + reference + " }} {{ step_input.text }}"
+    step = _runtime_step(input_type="document", input_bindings={"question": question})
+    payload = {"expected_flow_version": 1, **answer}
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload=payload)
+
+    output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+
+    context = executor.variable_resolver.build_context(
+        payload, [], current_step_input={"text": ""}
+    )
+    assert output.input_text == executor.variable_resolver.interpolate(
+        question, context
+    )
+    edges = repo.activate_step_attempt.await_args.kwargs["resolved_input_edges"].edges
+    [edge] = [e for e in edges if e.source.kind == "flow_input"]
+    assert edge.source.selector.path == (
+        ("structured",) if reference == "indata_json" else ()
+    )
 
 
 @pytest.mark.asyncio
