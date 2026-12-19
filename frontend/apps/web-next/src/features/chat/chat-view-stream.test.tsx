@@ -137,11 +137,21 @@ vi.mock("@/lib/chat/transport", () => ({
           }
         });
       }
+      const session = {
+        type: "data-session",
+        data: {
+          session_id: "session-1",
+          completion_model: { id: "m", name: "claude-haiku", nickname: "Claude Haiku 4.5" },
+          files: [],
+          web_search_references: []
+        }
+      };
       if (spies.mode === "hold") {
         // Starts answering, then waits until the user stops it.
         return new ReadableStream({
           start(controller) {
-            controller.enqueue({ type: "start", messageId: "answer-1" });
+            controller.enqueue({ type: "start", messageId: "partial-answer" });
+            controller.enqueue(session);
             controller.enqueue({ type: "text-start", id: "t" });
             controller.enqueue({ type: "text-delta", id: "t", delta: "Gränsen " });
             abortSignal?.addEventListener("abort", () =>
@@ -152,15 +162,7 @@ vi.mock("@/lib/chat/transport", () => ({
       }
       const chunks = [
         { type: "start", messageId: "answer-1" },
-        {
-          type: "data-session",
-          data: {
-            session_id: "session-1",
-            completion_model: { id: "m", name: "claude-haiku", nickname: "Claude Haiku 4.5" },
-            files: [],
-            web_search_references: []
-          }
-        },
+        session,
         { type: "text-start", id: "t" },
         { type: "text-delta", id: "t", delta: "Gränsen är 700 000 kr." },
         { type: "text-end", id: "t" },
@@ -650,15 +652,27 @@ describe("ChatView sending", () => {
     );
   });
 
-  it("stops an answer from the stop button and says so", async () => {
+  it("announces a stop and keeps the partial answer when the next question is sent", async () => {
     spies.mode = "hold";
     renderInApp(<Harness />);
     ask("Vilken gräns gäller?");
+    const log = await screen.findByRole("log", { name: "Konversation" });
+    await within(log).findByText("Gränsen");
     const stop = await screen.findByRole("button", { name: "Stoppa generering" });
     fireEvent.click(stop);
-    await waitFor(() => expect(spies.announce).toHaveBeenCalledWith("Svaret stoppades"));
+    await screen.findByRole("button", { name: "Skicka meddelande" });
+    expect(spies.announce).toHaveBeenCalledWith("Svaret stoppades");
     expect(spies.announce).not.toHaveBeenCalledWith("Svaret är klart");
-    expect(await screen.findByRole("button", { name: "Skicka meddelande" })).toBeTruthy();
+
+    spies.mode = "answer";
+    ask("Vad är beloppet?");
+    await within(log).findByText("Gränsen är 700 000 kr.");
+    expect(within(log).getByText("Gränsen")).toBeTruthy();
+    expect(spies.sent[1]?.body).toMatchObject({ session_id: "session-1" });
+    expect(spies.sent.map(({ text }) => text)).toEqual([
+      "Vilken gräns gäller?",
+      "Vad är beloppet?"
+    ]);
   });
 });
 
