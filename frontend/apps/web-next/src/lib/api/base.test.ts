@@ -167,6 +167,24 @@ describe("Vite API transports", () => {
     expect(request.signal.aborted).toBe(true);
   });
 
+  it("ignores a late 204 after the job feed was closed while connecting", async () => {
+    const pending = Promise.withResolvers<Response>();
+    fetcher.mockReturnValueOnce(pending.promise);
+    const source = transport.createApiEventSource(transport.JOB_EVENTS_PATH);
+    const onError = vi.fn();
+    source.addEventListener("error", onError);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+
+    // A hidden tab closes the feed without ending the session. A late refusal
+    // must not tell the subscriber to close a replacement connection.
+    source.close();
+    pending.resolve(new Response(null, { status: 204, headers: { [GENERATION]: "session-a" } }));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(source.readyState).toBe(2);
+  });
+
   it("sends the generation on SSE and closes without accepting late events or reconnecting", async () => {
     let stream!: ReadableStreamDefaultController<Uint8Array>;
     fetcher.mockResolvedValueOnce(

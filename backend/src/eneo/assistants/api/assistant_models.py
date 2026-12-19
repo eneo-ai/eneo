@@ -112,6 +112,14 @@ class GroupWithEmbeddingModel(GroupInDBBase):
 
 
 # Models
+class SpecialistInstructions(BaseModel):
+    """Fixed English instructions added by Eneo when consulting specialists."""
+
+    consultation: str
+    source_reading: str
+    specialist: str
+
+
 class AssistantSpecialistInput(ModelId):
     """A specialist to consult, with an optional description for the orchestrator."""
 

@@ -95,9 +95,9 @@ uv run --no-sync python scripts/probe_loopback_cancellation.py
 ## Implemented execution and persistence contract
 
 `AssistantService` remains the canonical owner of assistant preparation and
-execution. `AssistantDelegation` exposes one typed local function to the parent
-adapter; specialists receive no delegation function. The adapter reuses its
-existing Skill and MCP tool loop. Loopback knowledge/files and the MCP proxy
+execution. `AssistantDelegation` gives the parent adapter two local tools for
+consultation and reading retrieved sources. Specialists receive neither tool.
+The adapter reuses its existing Skill and MCP tool loop. Loopback knowledge/files and the MCP proxy
 remain the tool transport, including tools nested under a specialist.
 
 The plan binds the interactive caller, tenant, Space, orchestrating assistant,
@@ -108,7 +108,14 @@ resolved before any history row is written: a specialist the caller may not
 use is left out without exposing its name, the root learns only how many are
 unavailable, and a question with no usable specialist is refused up front. Each later model,
 query-embedding, reranking and MCP boundary rechecks current access/configuration in a short
-transaction. The parent is checked again before receiving specialist evidence.
+transaction. When comparing replies, check each earlier specialist with cited
+text once. A refusal excludes its new excerpts. Check the current specialist
+and then the parent last, before publishing any result, references or final
+consultation event. The parent's latest Space also excludes specialists that
+were unlinked, changed version or changed publication status during these
+checks. This can only narrow the set of checked sources. Keep publication
+synchronous. If the current specialist or parent fails validation, withhold
+the current reply and its sources from the chat, history and model.
 Changes to user eligibility, the specialist list, effective model, prompt,
 Skills or tool configuration stop the affected execution. Prepared values are not
 persisted authorization grants.
@@ -138,6 +145,20 @@ across HTTP. No child
 can recursively delegate. Tool approval uses the parent's session and existing
 approval manager; cancellation closes child generators before proxy cleanup and
 partial history saving. Already completed remote side effects are not undone.
+
+Specialists give one readable reply with inline references and relevant
+qualifications. The same text is used for the chat and the handoff. Source IDs
+are validated and made unique before matching a claim to the original. A
+short source can be returned directly. For a longer source, the lookup needs
+a distinctive term from the claim that occurs only once. If no term qualifies,
+the orchestrator can search the retrieved text explicitly. When a second specialist contributes, the
+runtime checks up to three cited originals per reply under the shared tool
+budget. It includes short passages in the handoff and reports missing checks.
+If the tool budget runs out, keep the excerpts already checked and mark the
+interrupted report and every remaining report with `execution_limit_reached`.
+This bounds the evidence available for comparison even when the orchestrator
+does not request a read. A matching passage establishes provenance. The model
+must still decide whether the evidence supports its conclusion.
 
 The parent Question owns a nullable versioned `consultations` JSONB column.
 Snapshots retain actual questions/replies, statuses, sources and server-generated
