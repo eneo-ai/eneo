@@ -213,11 +213,10 @@ An audio upload is a transcribe step. When the flow cannot run without the
 upload it is required. A saved first step gets the same value with update_step as
 input_config.runtime_input. For ai or structured with upload alone, set
 input_type to its input_format (document or file). For pasted text with
-optional attachments, add a first text step without upload. In add_step
-settings, include a text field in
-metadata_json.form_schema.fields (for example, name underlag) and read it
-in values.instruction as {{ flow_input.underlag }}. Use update_step with
-input_type text and required false on the upload. Leave input_bindings unset
+optional attachments, use one add_step call. Set required false on the
+upload and include a text field in settings.metadata_json.form_schema.fields
+(for example, name underlag). Read it in values.instruction as
+{{ flow_input.underlag }}. Leave input_bindings unset
 so the step also gets any files. If either input suffices, set required false
 on the text field too. Neither field enforces either/or.
 A later text step reading earlier answers can take its own upload at run

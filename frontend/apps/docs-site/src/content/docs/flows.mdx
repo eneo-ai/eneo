@@ -216,6 +216,12 @@ SDK-specific idempotency helpers are covered in the <a href="/guides/flows-api-g
 
 To read an uploaded file alongside the previous step’s result, choose `text` or `any` as the input type. A step that reads JSON directly from the previous step cannot accept uploads. If you need JSON, define an explicit input that uses `step_input.text` and resolves to valid JSON. A step that processes one item at a time (`item_map`) cannot accept uploads.
 
+An AI step can combine a form answer with an optional document or file.
+When you omit the attachment, `{{ step_input.text }}` contributes an empty
+string. The step can still read your answer, including a field referenced
+in its instruction. If the attachment is the only input the step reads,
+make the upload required so the form can ask for it before the run starts.
+
 A `compose_text` step with document uploads can read
 `{{ step_input.document_text }}` in `input_bindings.question`. This joins
 the extracted text in upload order without adding source headings or file

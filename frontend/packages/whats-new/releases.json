@@ -192,6 +192,22 @@
           }
         },
         {
+          "id": "flow-optional-document-input",
+          "permissions": {
+            "allOf": ["flows_run"]
+          },
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Run a flow without an optional attachment",
+            "sv": "Kör flödet utan en valfri bilaga"
+          },
+          "body": {
+            "en": "If a step reads your form answer and accepts an optional document, you can now send just the answer. Previously, the run could stop and ask you to replace a file you never uploaded.",
+            "sv": "När ett steg läser ditt formulärsvar och tar emot en valfri bilaga kan du nu skicka enbart svaret. Tidigare kunde körningen stanna och be dig byta ut en fil som du aldrig hade laddat upp."
+          }
+        },
+        {
           "id": "flow-compose-document-text",
           "permissions": {
             "allOf": ["flows_manage"]

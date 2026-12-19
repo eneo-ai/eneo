@@ -259,6 +259,14 @@ async def resolve_step_input(
         )
     runtime_input_config = build_runtime_input_config(step.input_config)
     requested_ids = list(requested_file_ids) if runtime_input_config.enabled else []
+    optional_upload_omitted = (
+        step_input_override is None
+        and not requested_ids
+        and runtime_input_config.enabled
+        and not runtime_input_config.required
+        and runtime_input_config.input_format in {"document", "file"}
+        and runtime_input_config.execution_mode == "single_call"
+    )
     reads_document_text = (
         step.output_mode == "compose_text"
         and runtime_input_config.enabled
@@ -294,6 +302,7 @@ async def resolve_step_input(
         runtime_admission=runtime_admission,
         runtime_file_ids=requested_ids,
         reads_document_text=reads_document_text,
+        optional_upload_omitted=optional_upload_omitted,
         step_input_override=step_input_override,
     )
     if state is not None:
@@ -493,10 +502,12 @@ async def resolve_step_input(
     explicit_binding_edges: tuple[FlowResolvedInputEdge, ...] = ()
     # Keep the presentation value local to this binding. Persist the original
     # labelled text and file identities once, as for any other upload.
-    binding_metadata = runtime_input_metadata
+    binding_metadata = (
+        {"text": ""} if optional_upload_omitted else runtime_input_metadata
+    )
     if reads_document_text:
         binding_metadata = {
-            **(runtime_input_metadata or {}),
+            **(binding_metadata or {}),
             "document_text": _document_text(files or [], step_order=step.step_order),
         }
     binding = resolve_step_input_binding(
@@ -670,6 +681,7 @@ async def resolve_step_input(
         diagnostics=diagnostics,
         transcription_metadata=transcription_metadata,
         runtime_input_metadata=runtime_input_metadata,
+        optional_upload_omitted=optional_upload_omitted,
         edges=resolved_edges,
     )
 
@@ -1450,6 +1462,7 @@ async def _resolve_step_materials(
     runtime_admission: InputFileAdmission | None = None,
     runtime_file_ids: Sequence[UUID] = (),
     reads_document_text: bool = False,
+    optional_upload_omitted: bool = False,
     step_input_override: StepInputValue | None = None,
 ) -> tuple[ResolvedStepMaterial, ...]:
     results = _prior_results_by_order(prior_results=prior_results, state=state)
@@ -1674,6 +1687,8 @@ async def _resolve_step_materials(
         if runtime_admission is not None
         else None
     )
+    if optional_upload_omitted:
+        runtime_metadata = {"text": ""}
     if reads_document_text:
         # Admission measures file content separately from the inline template.
         runtime_metadata = {**(runtime_metadata or {}), "document_text": ""}
@@ -1686,7 +1701,7 @@ async def _resolve_step_materials(
         resolved_file_text=empty_material,
         input_config=step.input_config,
         current_step_input=(
-            step_input_override.runtime_input_metadata
+            step_input_override.template_input
             if step_input_override is not None
             else runtime_metadata
         ),

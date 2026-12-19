@@ -17,6 +17,7 @@ def validate_runtime_input_policy(
     input_source: str,
     raw_extracted_text: str,
     files: list[Any] | None = None,
+    optional_upload_omitted: bool = False,
 ) -> InputTypePolicy | None:
     """Validate runtime input policy constraints for a step."""
     policy = INPUT_TYPE_POLICIES.get(input_type)
@@ -38,7 +39,12 @@ def validate_runtime_input_policy(
             code=FlowApiErrorCode.TYPED_IO_FILE_SOURCE_UNSUPPORTED.value,
         )
 
-    if policy and policy.requires_extraction and not raw_extracted_text.strip():
+    if (
+        policy
+        and policy.requires_extraction
+        and not raw_extracted_text.strip()
+        and not optional_upload_omitted
+    ):
         raise TypedIOValidationException(
             f"Step {step_order}: {input_type} extraction produced empty text.",
             code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,

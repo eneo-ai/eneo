@@ -183,6 +183,16 @@ class StepInputValue:
     edges: tuple[FlowResolvedInputEdge, ...] = ()
     materials: tuple[ResolvedStepMaterial, ...] = ()
     processing_ceiling_bytes: int | None = None
+    optional_upload_omitted: bool = False
+
+    @property
+    def template_input(self) -> dict[str, Any] | None:
+        """An omitted attachment can contribute blank text, never a file record."""
+        return (
+            {"text": ""}
+            if self.optional_upload_omitted
+            else self.runtime_input_metadata
+        )
 
 
 @dataclass(frozen=True)

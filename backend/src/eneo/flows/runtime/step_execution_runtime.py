@@ -1290,6 +1290,30 @@ def execution_hash(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _missing_upload_material(
+    step: RuntimeStep, step_input: StepInputValue, prompt: FlowVariableInterpolation
+) -> bool:
+    """A missing attachment alone cannot supply a model with content.
+
+    Count what the step actually reads, including form answers in the prompt.
+    A heading left around an empty variable is not input.
+    """
+    if not step_input.optional_upload_omitted:
+        return False
+    reads = (*step_input.edges, *prompt.edges)
+    if step.input_type not in {"document", "file"} and not any(
+        edge.source.kind == "runtime_input" for edge in reads
+    ):
+        return False
+    return not any(
+        edge.source.kind
+        in {"flow_input", "step_result", "tool_answer", "http_response"}
+        and edge.selection.encoding != "bound_file"
+        and edge.selection.byte_size
+        for edge in reads
+    )
+
+
 async def prepare_step_execution(
     *,
     step: RuntimeStep,
@@ -1397,6 +1421,7 @@ async def prepare_step_execution(
             input_type=step.input_type,
             input_source=step.input_source,
             raw_extracted_text=step_input.raw_extracted_text,
+            optional_upload_omitted=step_input.optional_upload_omitted,
             files=step_input.files,
         )
     except TypedIOValidationException as exc:
@@ -1414,7 +1439,7 @@ async def prepare_step_execution(
             current_step_order=step.step_order,
             step_names_by_order=state.step_names_by_order,
             step_ref_mapping=state.step_ref_mapping,
-            current_step_input=step_input.runtime_input_metadata,
+            current_step_input=step_input.template_input,
             input_config=step.input_config,
             resolved_file_text={
                 material.identity: material.text for material in step_input.materials
@@ -1425,6 +1450,11 @@ async def prepare_step_execution(
                 prompt_text,
                 prompt_context,
                 binding_ref="assistant_prompt",
+            )
+        if _missing_upload_material(step, step_input, prompt_interpolation):
+            raise TypedIOValidationException(
+                f"Step {step.step_order}: no other material was provided for the omitted upload.",
+                code=FlowApiErrorCode.TYPED_IO_MISSING_REQUIRED_FILES.value,
             )
         effective_prompt = append_output_format_instructions(
             prompt_interpolation.text,

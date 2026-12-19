@@ -2506,6 +2506,95 @@ async def test_audio_input_previous_step_rejected_runtime(user):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["file", "document"])
+@pytest.mark.parametrize("source", ["implicit", "binding", "prompt"])
+async def test_optional_upload_uses_the_form_without_inventing_a_file(
+    user, kind, source
+):
+    executor, _, _, _ = _build_executor(user)
+    executor.flow_run_repo.list_step_input_file_ids = AsyncMock(return_value=[])
+    assistant = _mock_assistant_for_execute_step()
+    assistant.get_prompt_text.return_value = (
+        "Read {{ flow_input.comment }}" if source == "prompt" else "Summarize."
+    )
+    bindings = {
+        "implicit": None,
+        "binding": {"question": "{{ flow_input.comment }}{{ step_input.text }}"},
+        "prompt": {"question": "{{ step_input.text }}"},
+    }
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    step = _runtime_step(
+        input_type=kind,
+        input_config={
+            "runtime_input": {"enabled": True, "input_format": kind, "required": False}
+        },
+        input_bindings=bindings[source],
+    )
+    run = _run(
+        status=FlowRunStatus.RUNNING, user=user, input_payload={"comment": "Bike racks"}
+    )
+    result = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+    if source == "prompt":
+        assert not result.input_text
+        assert "Bike racks" in result.effective_prompt
+    else:
+        assert "Bike racks" in result.input_text
+    assert result.runtime_input_metadata is None
+    executor.file_service.get_files_by_ids.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        (None, "First"),
+        ("{{ step_1.output.text }}{{ step_input.text }}", "First"),
+        ("{{ step_input.text }}", ""),
+    ],
+)
+async def test_omitted_attachment_never_substitutes_an_earlier_answer(
+    user, question, expected
+):
+    executor, _, _, _ = _build_executor(user)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    previous = _completed_step_result(
+        run_id=run.id,
+        flow_id=run.flow_id,
+        tenant_id=run.tenant_id,
+        step_order=1,
+        text="First",
+    )
+    step = _runtime_step(
+        step_order=2,
+        input_source="previous_step",
+        input_config={"runtime_input": {"enabled": True}},
+        input_bindings={"question": question} if question else None,
+    )
+    resolved = await executor._resolve_step_input(
+        step=step, context={}, run=run, prior_results=[previous]
+    )
+    assert resolved.text == expected
+    assert resolved.runtime_input_metadata is None
+
+
+@pytest.mark.asyncio
+async def test_omitted_upload_alone_cannot_trigger_an_empty_model_call(user):
+    executor, _, _, _ = _build_executor(user)
+    executor.flow_run_repo.list_step_input_file_ids = AsyncMock(return_value=[])
+    assistant = _mock_assistant_for_execute_step()
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    step = _runtime_step(
+        input_type="document",
+        input_bindings={"question": "Read: {{ step_input.text }}"},
+    )
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    with pytest.raises(TypedIOValidationException) as exc:
+        await executor._execute_step(step=step, run=run, attempt_no=1)
+    assert exc.value.code == "typed_io_missing_required_files"
+    assistant.get_response.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_empty_document_extraction_uses_source_marker_not_payload_fallback(user):
     executor, _, _, _ = _build_executor(user)
     file_id = uuid4()

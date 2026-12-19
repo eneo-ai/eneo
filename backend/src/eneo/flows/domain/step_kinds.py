@@ -163,9 +163,10 @@ class StepKindValues(BaseModel):
     upload: StepKindUpload | None = Field(
         default=None,
         description=(
-            "For ai and structured, first step only. Compose accepts document "
-            "uploads at any position. Use {{ step_input.document_text }} in "
-            "input_bindings.question for the text without source headers."
+            "For ai and structured, first step only. Omit input_bindings to read "
+            "the upload automatically. Compose accepts document uploads at any "
+            "position. Only compose can use {{ step_input.document_text }} in "
+            "input_bindings.question to omit source headers."
         ),
     )
     long_material: LongMaterialConfig | None = Field(

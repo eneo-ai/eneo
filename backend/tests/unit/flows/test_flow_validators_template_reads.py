@@ -286,6 +286,26 @@ def _template_fill(binding: str) -> FlowStep:
     )
 
 
+def test_document_text_is_not_available_to_webhooks_or_word_fields() -> None:
+    binding = "{{ step_input.document_text }}"
+    webhook = _step(
+        2,
+        output_mode="http_post",
+        output_config={
+            "url": "https://example.org/hook",
+            "auth": {"mode": "none"},
+            "body": {"mode": "text_template", "template": binding},
+        },
+    )
+    with pytest.raises(FlowStepValidationError) as caught:
+        _publish([_step(1), webhook], {})
+    assert caught.value.code == FlowGraphIssueCode.FLOW_INPUT_BINDING_UNSUPPORTED_KEY
+    assert caught.value.context["field"] == "output_config.body.template"
+    with pytest.raises(FlowStepValidationError) as word:
+        _publish([_step(1), _template_fill(binding)], {})
+    assert word.value.step_order == 2
+
+
 def test_publish_fills_a_template_field_from_an_earlier_step_by_its_name() -> None:
     _publish([_step(1), _template_fill("{{ Steg 1 }}")], {})
 

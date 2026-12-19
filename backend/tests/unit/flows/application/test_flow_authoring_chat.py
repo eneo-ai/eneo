@@ -261,7 +261,8 @@ def test_pasted_text_with_optional_files_declares_and_reads_a_run_form_field() -
 
     assert "metadata_json.form_schema.fields" in recipe
     assert "{{ flow_input.underlag }}" in recipe
-    assert "input_type text" in recipe
+    assert "one add_step call" in recipe
+    assert "update_step" not in recipe
     assert "input_bindings unset" in recipe
     assert recipe.count("required false") == 2  # Upload and text field.
 
