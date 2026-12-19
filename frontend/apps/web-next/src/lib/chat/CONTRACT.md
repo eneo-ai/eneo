@@ -16,8 +16,15 @@ code was ambiguous it was changed and the change is called out.
 
 `frontend/apps/web-next/package.json` pins exact versions (no caret):
 
-- `ai` **6.0.351**
-- `@ai-sdk/react` **3.0.354**
+- `ai` **6.0.339**
+- `@ai-sdk/react` **3.0.342**
+
+Changing conversations remounts `ChatView`. An answer in the previous
+conversation must still be able to finish and get a title without updating
+the new view. [`@ai-sdk/react` 3.0.343](https://github.com/vercel/ai/commit/380f2e1)
+started stopping hook-owned chats on unmount. Before upgrading
+past 3.0.342, preserve that lifetime and run the conversation-switch test
+in `src/features/chat/chat-page.test.tsx`.
 
 Every statement below about client behaviour ("the SDK throws…", "status
 becomes…") was verified against these versions. See
