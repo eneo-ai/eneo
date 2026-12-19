@@ -536,6 +536,31 @@ describe("FlowDraftCheck", () => {
     await waitFor(() => expect(state.announce).toHaveBeenCalledWith("Redo att publicera"));
   });
 
+  it("points to the upload setting without adding a publication blocker", async () => {
+    route(ASSISTANTS);
+    const step = makeStep(1, {
+      input_type: "file",
+      input_config: { runtime_input: { enabled: true, input_format: "file" } }
+    });
+    const onProblemCount = vi.fn();
+    const onOpenStep = vi.fn();
+    renderInApp(
+      <FlowDraftCheck
+        flow={makeFlow({ steps: [step] })}
+        transcription={{ models: [], services: [] }}
+        onOpenStep={onOpenStep}
+        onProblemCount={onProblemCount}
+      />
+    );
+    await screen.findByText("Filen är enda underlaget");
+    expect(screen.queryByText("Redo att publicera")).toBeNull();
+    expect(onProblemCount).toHaveBeenLastCalledWith(0);
+    fireEvent.click(screen.getByRole("button", { name: /Öppna Steg 1/ }));
+    expect(onOpenStep).toHaveBeenCalledWith(step, "input_config.runtime_input");
+    fireEvent.click(screen.getByRole("button", { name: "Kontrollera igen" }));
+    await waitFor(() => expect(state.announce).toHaveBeenCalledWith("Filen är enda underlaget"));
+  });
+
   it("says how many suggestions the draft has, and brings their summary into view and focus", async () => {
     route(ASSISTANTS, [
       suggestion("a", ["step-2"]),

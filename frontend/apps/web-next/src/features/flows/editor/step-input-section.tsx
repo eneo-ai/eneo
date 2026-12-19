@@ -60,7 +60,8 @@ import {
   inputSourceOptions,
   inputTypeOptions,
   isDocument,
-  sourceTakesUploads
+  sourceTakesUploads,
+  type UploadAdvice
 } from "./step-rules";
 import { ToolFields } from "./step-tool-fields";
 import type { FlowPublic, InputSource, InputType, OutputType, StepConfig } from "./step-types";
@@ -182,12 +183,14 @@ function UploadMimeTypes({
 }
 
 function Uploads({
+  uploadAdvice,
   formId,
   draft,
   onChange,
   onToggleDocumentContract,
   problem
 }: {
+  uploadAdvice: UploadAdvice;
   formId: string;
   draft: StepConfig;
   onChange: (next: StepConfig) => void;
@@ -265,7 +268,18 @@ function Uploads({
           )}
           <Switch
             label={t("flow_runtime_input_required")}
-            description={t("flow_runtime_input_required_desc")}
+            description={
+              uploadAdvice === "check_draft"
+                ? t("flow_runtime_input_check_draft")
+                : uploadAdvice === "only"
+                  ? undefined
+                  : t("flow_runtime_input_required_desc")
+            }
+            status={
+              uploadAdvice === "only"
+                ? { type: "warning", message: t("flow_runtime_input_only_upload") }
+                : undefined
+            }
             value={runtime.required}
             onChange={(required) => change({ required })}
           />
@@ -620,6 +634,7 @@ function Underlag({
 
 /** What the step reads: its source, the type, and the source's own settings. */
 export function StepInputSection({
+  uploadAdvice,
   formId,
   sectionId,
   flow,
@@ -644,6 +659,7 @@ export function StepInputSection({
   problems: FieldProblems;
   groups: VariableGroup[];
   toolGroups: VariableGroup[];
+  uploadAdvice: UploadAdvice;
   showUnderlag: boolean;
 }) {
   const t = useTranslations();
@@ -782,6 +798,7 @@ export function StepInputSection({
 
       {sourceTakesUploads(draft.input_source) && (
         <Uploads
+          uploadAdvice={uploadAdvice}
           formId={formId}
           draft={draft}
           onChange={onChange}

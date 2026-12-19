@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { formatBytes } from "@/lib/format";
+import { JsonText } from "./json-text";
 import {
   parseStructuredInput,
   MAX_JSON_SOURCE_BYTES,
@@ -204,7 +205,7 @@ export function StructuredPreview({ value }: { value: JsonValueInput }) {
           style={{ maxHeight: "min(18rem, 40dvh)" }}
         >
           <pre className="text-ax-text m-0 px-3 py-2 font-mono text-sm wrap-anywhere whitespace-pre-wrap">
-            {preview.text}
+            {preview.shortened ? preview.text : <JsonText text={preview.text} />}
           </pre>
         </ScrollableArea>
       )}

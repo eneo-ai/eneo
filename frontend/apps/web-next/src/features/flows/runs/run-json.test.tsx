@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import messages from "@/lib/i18n/messages/sv.json";
+import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
-import { JsonValue } from "./run-json";
+import { JsonBlock, JsonValue, readableJson } from "./run-json";
 
 afterEach(cleanup);
 
@@ -44,4 +46,39 @@ describe("JsonValue", () => {
     // Not a `<pre>` that scrolls sideways.
     expect(container.querySelector("pre.overflow-x-auto")).toBeNull();
   });
+});
+
+describe("JSON blocks", () => {
+  it("keeps escaped text literal and highlights only the masked representation", async () => {
+    const value = {
+      'key": true': ['"a\\b" : null', -1.2e-8, false, null, "<em>test</em>"],
+      credential: { $secret: "stored", value: "private" }
+    };
+    const { container } = renderInApp(<JsonBlock value={value} />);
+    const pre = container.querySelector("pre")!;
+    expect(pre.textContent).toBe(readableJson(value, messages.flow_runs_secret_stored));
+    expect(pre.textContent).not.toContain("private");
+    expect(pre.querySelector("em")).toBeNull();
+    expect(Array.from(pre.querySelectorAll("span"), (token) => token.textContent)).toEqual([
+      JSON.stringify('key": true'),
+      JSON.stringify(value['key": true'][0]),
+      "-1.2e-8",
+      "false",
+      "null",
+      '"<em>test</em>"',
+      '"credential"',
+      JSON.stringify(`‹${messages.flow_runs_secret_stored}›`)
+    ]);
+    await expectNoAxeViolations(container);
+  });
+
+  it.each([[Array(200).fill(0)], [{ long: "x".repeat(4100) }]])(
+    "keeps large or dense blocks selectable as one plain text node",
+    (value) => {
+      const { container } = renderInApp(<JsonBlock value={value} />);
+      const pre = container.querySelector("pre")!;
+      expect(pre.childElementCount).toBe(0);
+      expect(pre.textContent).toBe(JSON.stringify(value, null, 2));
+    }
+  );
 });

@@ -85,7 +85,7 @@ import { StepOutputSection } from "./step-output-section";
 import { StepReadOnly } from "./step-read-only";
 import { openStepButtonId, sendsHeadingId, StepRunResultSections } from "./step-run-result-section";
 import { StepRequestPreviewButton } from "./step-request-preview";
-import { stepUsesModel } from "./step-rules";
+import { optionalUploadAdvice, stepUsesModel } from "./step-rules";
 import {
   assistantConfigOf,
   EDITABLE_STEP_FIELDS,
@@ -1235,6 +1235,12 @@ function StepEditorSession({
                   <StepInputSection
                     formId={formId}
                     sectionId={`${formId}-input`}
+                    uploadAdvice={optionalUploadAdvice(
+                      draft,
+                      assistantDraft.prompt,
+                      flow,
+                      stepOrder
+                    )}
                     flow={flow}
                     stepId={stepId}
                     stepOrder={stepOrder}

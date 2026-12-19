@@ -781,6 +781,67 @@ describe("checkDraft", () => {
   });
 });
 
+describe("optional uploads as the only material", () => {
+  const upload = { enabled: true, required: false, input_format: "document" };
+  const file = makeStep(1, { input_type: "document", input_config: { runtime_input: upload } });
+  const form = { form_schema: { fields: [{ name: "note", type: "text" }] } };
+  const assistants = new Map([["assistant-1", makeAssistant()]]);
+
+  it("counts material the run can supply, including text or JSON requested by another step", () => {
+    const flow = makeFlow({ steps: [file] });
+    expect(runInputReads(flow, assistants).uploadOnly).toEqual([file]);
+    expect(runInputReads({ ...flow, metadata_json: form }, assistants).uploadOnly).toEqual([]);
+    for (const question of ["{{flow_input.text}}", "{{flow_input.json.value}}"]) {
+      const later = makeStep(2, { input_bindings: { question } });
+      expect(runInputReads(makeFlow({ steps: [file, later] }), assistants).uploadOnly).toEqual([]);
+    }
+  });
+
+  it("checks what a custom question and the instruction actually read", () => {
+    const step = makeStep(2, {
+      input_config: file.input_config,
+      input_bindings: { question: "Bilaga {{ datum }}: {{ step_input . text }}" }
+    });
+    const check = (prompt: string, patch: Partial<FlowStep> = {}) => {
+      const flow = makeFlow({ steps: [makeStep(1), { ...step, ...patch }], metadata_json: form });
+      const assistant = makeAssistant({ id: step.assistant_id });
+      return runInputReads(
+        flow,
+        new Map([[assistant.id, { ...assistant, prompt: { ...assistant.prompt!, text: prompt } }]])
+      ).uploadOnly;
+    };
+    expect(check("Sammanfatta")).toEqual([step]);
+    expect(check("{{flow_input.note}}")).toEqual([]);
+    expect(check("{{step_1.output.text}}")).toEqual([]);
+    expect(check("{{flow_input.")).toEqual([]);
+    expect(check("", { input_bindings: null })).toEqual([]);
+    expect(
+      check("", {
+        input_bindings: {
+          ...step.input_bindings,
+          source_refs: [{ step_ref: "step_1", output: "text" }]
+        }
+      })
+    ).toEqual([]);
+  });
+
+  it("leaves other execution modes and required files alone", () => {
+    const steps: FlowStep[] = [
+      { ...file, input_type: "text" },
+      { ...file, output_mode: "compose_text" },
+      ...[
+        { required: true },
+        { enabled: false },
+        { execution_mode: "per_source" },
+        { input_format: "audio" }
+      ].map((patch) => ({ ...file, input_config: { runtime_input: { ...upload, ...patch } } }))
+    ];
+    for (const step of steps) {
+      expect(runInputReads(makeFlow({ steps: [step] }), assistants).uploadOnly).toEqual([]);
+    }
+  });
+});
+
 describe("stepWithoutInput", () => {
   const uploads = { runtime_input: { enabled: true } };
   const first = makeStep(1, { input_source: "flow_input", input_type: "text" });

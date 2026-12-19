@@ -33,6 +33,7 @@ import {
   chainIssue,
   formFieldFitsArgument,
   outputModeIssue,
+  optionalUploadAdvice,
   stepUsesModel,
   templateReadiness,
   type ChainIssue,
@@ -308,6 +309,19 @@ export function runInputReads(
     calls,
     shared: [...readers].filter(([, reader]) => reader.orders.size > 1),
     explicitInput: readsText || readsJson,
+    uploadOnly: flow.steps.filter((step) => {
+      const assistant = assistants.get(step.assistant_id);
+      return (
+        assistant &&
+        optionalUploadAdvice(
+          step,
+          assistant.prompt?.text ?? "",
+          flow,
+          step.step_order,
+          readsText || readsJson
+        ) === "only"
+      );
+    }),
     textDefault
   };
 }

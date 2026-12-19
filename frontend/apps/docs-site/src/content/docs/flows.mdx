@@ -219,8 +219,11 @@ To read an uploaded file alongside the previous step’s result, choose `text` o
 An AI step can combine a form answer with an optional document or file.
 When you omit the attachment, `{{ step_input.text }}` contributes an empty
 string. The step can still read your answer, including a field referenced
-in its instruction. If the attachment is the only input the step reads,
-make the upload required so the form can ask for it before the run starts.
+in its instruction. In the new web app, the editor warns you when it can
+tell that an optional file is the only input the step reads. The draft
+check links to the affected step. Make the upload required or give the
+step another input, such as a form answer. The warning does not block
+publication.
 
 A `compose_text` step with document uploads can read
 `{{ step_input.document_text }}` in `input_bindings.question`. This joins

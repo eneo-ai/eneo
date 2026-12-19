@@ -1270,7 +1270,10 @@ describe("StartRunDialog", () => {
     const summary = view.getByRole("region", { name: messages.flow_runs_summary_title });
     expect(summary.textContent).not.toContain("ignored");
     fireEvent.click(details);
-    expect(summary.querySelector("pre")?.textContent).toBe(JSON.stringify(data, null, 2));
+    const preview = summary.querySelector("pre")!;
+    expect(preview.textContent).toBe(JSON.stringify(data, null, 2));
+    expect(within(preview).getByText('"count"')).toBeTruthy();
+    expect(within(preview).getByText("false")).toBeTruthy();
     expect(api.stub.calls.every((call) => call.method === "GET")).toBe(true);
     fireEvent.click(button(dialog, messages.back));
     expect((area as HTMLTextAreaElement).value).toBe(JSON.stringify(data));

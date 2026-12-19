@@ -179,10 +179,18 @@ const SETTINGS_FIELD: Partial<Record<FlowProblem["code"], SettingsField>> = {
 };
 
 /** The check's verdict; a clean check beside the core's refusal says the refusal stands. */
-function resultSentence(check: DraftCheck, t: Translate, refused: boolean): string {
+function resultSentence(
+  check: DraftCheck,
+  t: Translate,
+  refused: boolean,
+  needsUpload: boolean
+): string {
   const count = problemCount(check);
   if (count > 0) return t("flow_editor_tools_check_problems", { count });
-  return refused ? t("flow_editor_tools_check_refused") : t("flow_editor_tools_check_clean");
+  if (refused) return t("flow_editor_tools_check_refused");
+  return needsUpload
+    ? t("flow_editor_tools_check_upload_advice")
+    : t("flow_editor_tools_check_clean");
 }
 
 /** What the core answered for the draft, as the query cache holds it now. */
@@ -412,7 +420,11 @@ export function FlowDraftCheck({
     transcription
   });
   const count = problemCount(check);
-  const { calls, shared, explicitInput, textDefault } = runInputReads(flow, currentAssistants);
+  const { calls, shared, explicitInput, textDefault, uploadOnly } = runInputReads(
+    flow,
+    currentAssistants
+  );
+  const showUploadAdvice = !pending && !unchecked && uploadOnly.length > 0;
   const unfed = explicitInput ? null : stepWithoutInput(flow);
   const reported = pending || unchecked ? null : count;
   useEffect(() => {
@@ -455,7 +467,28 @@ export function FlowDraftCheck({
     announce(
       !facts || results.some((result) => result.isError)
         ? t("flow_editor_tools_check_incomplete")
-        : resultSentence(checkDraft(flow, facts), t, request.refused)
+        : resultSentence(
+            checkDraft(flow, facts),
+            t,
+            request.refused,
+            runInputReads(flow, facts.assistants).uploadOnly.length > 0
+          )
+    );
+  }
+
+  function stepAction(step: FlowStep, anchor: FieldAnchor | null) {
+    const label = stepLabel(step, t);
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-ax-text text-sm font-semibold wrap-anywhere">{label}</span>
+        <Button
+          label={t("flow_editor_tools_check_open_step")}
+          aria-label={t("flow_editor_tools_check_open_step_named", { step: label })}
+          size="sm"
+          variant="ghost"
+          onClick={() => onOpenStep(step, anchor)}
+        />
+      </div>
     );
   }
 
@@ -489,7 +522,8 @@ export function FlowDraftCheck({
           }}
         />
       </div>
-      {pending || (count === 0 && !unchecked) ? (
+      {showUploadAdvice && count === 0 && !refused ? null : pending ||
+        (count === 0 && !unchecked) ? (
         // One quiet line, the same while it checks, so what follows does not move when it lands.
         <div className="flex min-h-6 items-center gap-2">
           {pending ? (
@@ -552,21 +586,9 @@ export function FlowDraftCheck({
               );
             })}
             {check.steps.map(({ step, problems }) => {
-              const label = stepLabel(step, t);
               return (
                 <li key={step.id ?? step.step_order} className="flex flex-col gap-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-ax-text text-sm font-semibold break-words">{label}</span>
-                    <Button
-                      label={t("flow_editor_tools_check_open_step")}
-                      aria-label={t("flow_editor_tools_check_open_step_named", { step: label })}
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        onOpenStep(step, problems[0] ? problemAnchor(problems[0]) : null)
-                      }
-                    />
-                  </div>
+                  {stepAction(step, problems[0] ? problemAnchor(problems[0]) : null)}
                   <ul className="text-ax-text m-0 flex list-disc flex-col gap-0.5 pl-5 text-sm">
                     {problems.map((problem, index) => (
                       <li key={`${problem.code}-${index}`} className="break-words">
@@ -592,6 +614,20 @@ export function FlowDraftCheck({
                 </li>
               );
             })}
+          </ul>
+        </Banner>
+      )}
+      {showUploadAdvice && (
+        <Banner
+          status="warning"
+          title={t("flow_editor_tools_check_upload_advice")}
+          description={t("flow_runtime_input_only_upload")}
+          collapsible={false}
+        >
+          <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            {uploadOnly.map((step) => (
+              <li key={step.id}>{stepAction(step, "input_config.runtime_input")}</li>
+            ))}
           </ul>
         </Banner>
       )}

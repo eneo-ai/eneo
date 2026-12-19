@@ -186,6 +186,54 @@ describe("FlowStepEditor", () => {
     ).toBeTruthy();
   });
 
+  it("explains an optional file as the only input at its switch and clears the advice immediately", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: { runtime_input: { enabled: true, required: false } }
+        })
+      ]
+    });
+    renderEditor(flow);
+    const name = messages.flow_runtime_input_required;
+    const toggle = await screen.findByRole("switch", {
+      name,
+      description: messages.flow_runtime_input_only_upload,
+      checked: false
+    });
+    expect(toggle.getAttribute("aria-invalid")).not.toBe("true");
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("switch", {
+        name,
+        description: messages.flow_runtime_input_required_desc,
+        checked: true
+      })
+    ).toBeTruthy();
+    expect(patchBodies()).toEqual([]);
+  });
+
+  it("defers to the draft check when another step can request run input", async () => {
+    renderEditor(
+      makeFlow({
+        steps: [
+          makeStep({ input_type: "document", input_config: { runtime_input: { enabled: true } } }),
+          makeStep({
+            id: "step-2",
+            step_order: 2,
+            assistant_id: "assistant-2",
+            input_source: "previous_step"
+          })
+        ]
+      })
+    );
+    await screen.findByRole("switch", {
+      name: messages.flow_runtime_input_required,
+      description: messages.flow_runtime_input_check_draft
+    });
+  });
+
   it("adds a document contract only when the author chooses one result per document", async () => {
     const flow = makeFlow({
       steps: [

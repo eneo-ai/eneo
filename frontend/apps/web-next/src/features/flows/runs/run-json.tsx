@@ -1,5 +1,6 @@
 import { ScrollableArea } from "@astryxdesign/core/ScrollableArea";
 import { useTranslations } from "use-intl";
+import { JsonText } from "./json-text";
 import { CopyButton } from "./run-copy";
 
 /** The core's stand-in for a stored credential: `{ "$secret": "stored" }`. */
@@ -72,7 +73,7 @@ export function JsonBlock({
         style={{ maxHeight }}
       >
         <pre className="m-0 px-3 py-2 font-mono text-xs [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
-          {readableJson(value, t("flow_runs_secret_stored"))}
+          <JsonText text={readableJson(value, t("flow_runs_secret_stored"))} />
         </pre>
       </ScrollableArea>
     </div>
