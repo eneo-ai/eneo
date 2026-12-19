@@ -16,6 +16,7 @@ from eneo.ai_models.completion_models.completion_model import (
     function_definition_to_tool,
 )
 from eneo.assistants.delegation import current_assistant_delegation
+from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
 from eneo.audit.application.audit_metadata import AuditMetadata
 from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.entity_types import EntityType
@@ -56,7 +57,7 @@ from eneo.mcp_servers.infrastructure.proxy import (
 from eneo.mcp_servers.infrastructure.tool_approval import get_approval_manager
 from eneo.sessions.session import SessionInDB
 from eneo.settings.encryption_service import EncryptionService
-from eneo.tokens.token_utils import log_token_count_drift
+from eneo.tokens.token_utils import count_tokens, log_token_count_drift
 
 if TYPE_CHECKING:
     from eneo.audit.application.audit_service import AuditService
@@ -496,6 +497,11 @@ class CompletionService:
 
         # Make sure everything fits in the context of the model
         max_tokens = model_adapter.get_token_limit_of_model()
+        if budget is not None and budget.child_active:
+            # The adapter appends the consultation contract to the final prompt.
+            max_tokens -= count_tokens(
+                SPECIALIST_INSTRUCTION, model_adapter.get_model_route()
+            )
 
         # Mint signed download URLs for attached files whose exact original is
         # durably stored, so the model can hand them to a URL-accepting MCP
@@ -608,8 +614,9 @@ class CompletionService:
             )
             delegation = current_assistant_delegation()
             if delegation is not None:
-                extra_tools.append(
-                    function_definition_to_tool(delegation.tool_definition)
+                extra_tools.extend(
+                    function_definition_to_tool(tool)
+                    for tool in delegation.tool_definitions
                 )
             context = self.context_builder.build_context(
                 input_str=text_input,
