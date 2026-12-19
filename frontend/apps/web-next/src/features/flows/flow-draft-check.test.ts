@@ -5,6 +5,7 @@ import {
   problemAnchor,
   problemCount,
   stepWithoutInput,
+  runInputReads,
   type DraftFacts
 } from "./flow-draft-check";
 import { makeFlow, makeStep } from "./flow-fixtures";
@@ -765,6 +766,17 @@ describe("stepWithoutInput", () => {
     const flow = makeFlow({ steps: [first, later], metadata_json: null });
     expect(stepWithoutInput(flow)?.step_order).toBe(1);
     expect(checkDraft(flow, none).steps).toEqual([]);
+  });
+
+  it("distinguishes the default text source from explicit mixed bindings", () => {
+    const input_bindings = { question: "{{indata_text}} {{flow_input.structured}}" };
+    const flow = makeFlow({ steps: [first, { ...later, input_bindings }] });
+    expect(runInputReads(flow, none.assistants)).toMatchObject({
+      explicitInput: true,
+      textDefault: first
+    });
+    const bound = makeFlow({ steps: [{ ...first, input_bindings }, later] });
+    expect(runInputReads(bound, none.assistants).textDefault).toBeUndefined();
   });
 
   it("is quiet when the step can get something", () => {

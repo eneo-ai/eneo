@@ -80,9 +80,11 @@ through an earlier step's result or by reading the whole input.
 
 For a single answer, add a field to the run form and choose it as the
 source in each step that needs the value. For a whole object or list,
-choose **JSON vid start** in a compatible step. This option is available
-when the flow has no form fields or step uploads. Include **Text vid start**
-if the flow also needs a separate text.
+choose **JSON vid start** in a compatible step. You can combine it with
+form fields, **Text vid start** and files for individual steps. For example,
+ask for a station name once, read measurements from JSON and attach two
+inspection reports to the step that compares them. Check the draft for
+requests that could send the whole input to another service.
 
 To run the published flow in the new web app, paste the object or list into
 the JSON field or load a UTF-8 JSON file. The file fills the field locally.
@@ -92,10 +94,16 @@ Review the contents before starting. The run saves the submitted values.
 Follow the author's instructions about which values to include. A valid
 JSON document can still lack a value a step needs.
 
+Replacing an edited JSON value requires confirmation. Attachments upload
+when you select them. Check the step and use the move buttons to put the
+files in order. Select **Nästa** to review the values and files before
+starting. If the published version changes, check the answers again and
+save any recordings that no longer belong to a step.
+
 Editors can expand **Steg som behöver JSON** to locate the steps. If the
-dialog only offers an [API start](/guides/flows-api-guide#get-the-run-contract),
-the published version or server does not describe the required inputs well
-enough to collect them in the app.
+published version does not describe the inputs well enough to collect them
+in the app, ask the flow owner to check the
+[run contract](/guides/flows-api-guide#get-the-run-contract).
 
 In the step's **Underlag**, turn on **Ta emot filer** to let the person running
 the flow supply attachments. For text and JSON steps, choose whether those

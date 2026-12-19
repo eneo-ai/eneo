@@ -327,20 +327,20 @@ runtime input names, earlier steps, and their output contracts:
 - `{"{{ flow_input.<field> }}"}` accepts a declared form field. A declared field
   can also be bare, such as `{"{{ case_id }}"}`, only when the runtime exposes
   that safe alias. Bare `flow_input` and its primary input keys are valid
-  where the run supplies them (see the free-text rule below); undeclared names
+  where the run supplies them (see the input rules below); undeclared names
   and unknown `flow_input` keys are rejected.
 - In a valid publish graph, bare `datum`, `indata_text`, and `transkribering`
   keep their runtime meanings. Form fields named `datum` or `indata_text` are
   reached through `flow_input.datum` or `flow_input.indata_text`.
   `transkribering` is a primary runtime input key, not a custom form field.
-- Free-text run input (`indata_text`, `indata_json`, `flow_input.text`,
-  `flow_input.json`, `flow_input.structured`) is what the run dialog's text box
-  supplies, and the box appears only when the run form collects free text. The
-  run dialog and the documented run contract supply only a flow's declared form
-  fields (and uploads), so publish refuses a question, prompt, output mapping,
-  or HTTP step URL and header that reads run text on a flow with form fields or
-  uploaded files. A version published earlier that reads it keeps running as
-  before.
+- A flow can request text (`indata_text`, `flow_input.text`) and JSON
+  (`indata_json`, `flow_input.json`, `flow_input.structured`) alongside form
+  fields and step uploads. Explicit references determine which values the
+  person supplies at the start. A reference to the whole input alone adds no
+  required fields. Check what each step reads before publishing. The default
+  text source prefers the supplied text, while a reference to the whole
+  input can include other answers. Use an explicit field in a tool argument
+  or HTTP request to send just that value.
 - Questions accept an earlier `step_N` reference or the exact trimmed earlier
   display label as a bare expression. Labels represent complete step text, so
   current, future, unknown, and dotted label paths are rejected. `source_refs`

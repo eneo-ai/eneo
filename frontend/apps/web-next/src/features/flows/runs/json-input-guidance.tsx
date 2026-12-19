@@ -126,7 +126,9 @@ export function JsonInputGuidance({
     <Collapsible
       defaultIsOpen={false}
       trigger={
-        <span className="block py-2 text-start font-medium pointer-coarse:py-3">{heading}</span>
+        <span className="block py-2 text-start text-sm font-medium pointer-coarse:py-3">
+          {heading}
+        </span>
       }
     >
       {details}

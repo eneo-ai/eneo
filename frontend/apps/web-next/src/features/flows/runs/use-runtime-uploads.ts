@@ -14,6 +14,7 @@ import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
   excludedRecordingParts,
+  matchesUpload,
   stays,
   uploadCapacity,
   type RecordingPartInfo,
@@ -173,6 +174,7 @@ export function reusableFiles(
         entry.state !== "done" ||
         !entry.fileId ||
         entry.recording ||
+        !matchesUpload(entry, source) ||
         seen.has(entry.fileId) ||
         !acceptsType(target.accepted_mimetypes ?? [], entry.mimetype) ||
         (target.max_file_size_bytes != null && entry.size > target.max_file_size_bytes)
@@ -498,6 +500,7 @@ export function useRuntimeUploads(
     const started: { entry: UploadEntry; file: File }[] = [];
     const added = picked.map((file): UploadEntry => {
       const base = {
+        selectedFor: input,
         key: crypto.randomUUID(),
         name: info.label ?? file.name,
         size: file.size,
@@ -569,7 +572,7 @@ export function useRuntimeUploads(
       return;
     replace({
       ...current.current,
-      [input.step_id]: [...rows, { ...entry, key: crypto.randomUUID() }]
+      [input.step_id]: [...rows, { ...entry, selectedFor: input, key: crypto.randomUUID() }]
     });
     announce(t("flow_runs_reused_file", { name: entry.name, step: input.step_order }));
   }
@@ -599,7 +602,10 @@ export function useRuntimeUploads(
     if (entry?.state !== "failed" || !entry.retryable || !kept) return;
     // Cancel a withdrawn step's scheduled retry. If it returns the person can
     // retry explicitly, without a stale promise to upload at a time in the past.
-    if (inputs && !inputs.some((input) => input.step_id === stepId)) {
+    if (
+      inputs &&
+      !inputs.some((input) => input.step_id === stepId && matchesUpload(entry, input))
+    ) {
       retries.reset(key);
       update(stepId, key, { nextRetryAt: undefined });
       return;

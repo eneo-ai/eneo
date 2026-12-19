@@ -20,6 +20,8 @@ import { formFieldsOf } from "./step-variables";
 export type ReadMeaning =
   | { kind: "form_field"; label: string }
   | { kind: "flow_input" }
+  | { kind: "input_text" }
+  | { kind: "input_json" }
   | { kind: "upload" }
   | { kind: "transcription" }
   | { kind: "date" }
@@ -119,9 +121,9 @@ export function readMeaning(
     case "transkribering":
       return tail ? other : { kind: "transcription" };
     case "indata_text":
-      return tail ? other : { kind: "flow_input" };
+      return tail ? other : { kind: "input_text" };
     case "indata_json":
-      return tail ? { kind: "run_value" } : { kind: "flow_input" };
+      return tail ? { kind: "run_value" } : { kind: "input_json" };
     case "föregående_steg": {
       if (tail) return other;
       const order = stepOrder - 1;
@@ -150,7 +152,7 @@ export function readMeaning(
       const label = fieldLabel(key);
       if (label !== undefined) return { kind: "form_field", label };
       if (!FLOW_INPUT_KEYS.has(key)) return other;
-      return key === "text" && input === "text" ? { kind: "flow_input" } : { kind: "run_value" };
+      return input === "text" ? { kind: "input_text" } : { kind: "run_value" };
     }
   }
 

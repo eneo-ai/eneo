@@ -70,6 +70,47 @@ const ASSISTANTS = {
 };
 
 describe("FlowDraftCheck", () => {
+  it("offers a narrower selection only for calls that read the entire payload", async () => {
+    route(ASSISTANTS);
+    const onOpenStep = vi.fn();
+    const flow = makeFlow({
+      metadata_json: {
+        form_schema: { fields: [{ name: "ref", label: "Referens", type: "text" }] }
+      },
+      steps: [
+        makeStep(1, {
+          input_source: "tool",
+          input_config: {
+            tool: {
+              mcp_server_id: "s1",
+              tool_id: "t1",
+              arguments: { ref: "{{flow_input.ref}}", data: "{{indata_json}}" }
+            }
+          }
+        }),
+        makeStep(2, {
+          output_mode: "http_post",
+          output_config: {
+            auth: { mode: "none" },
+            body: { mode: "json_template", template: "{{ flow . input }} {{indata_json}} {{ref}}" }
+          }
+        })
+      ]
+    });
+    renderInApp(
+      <FlowDraftCheck
+        flow={flow}
+        transcription={{ models: [], services: [] }}
+        onOpenStep={onOpenStep}
+      />
+    );
+    expect(screen.getByText(/JSON vid start.*steg 1 och 2/)).toBeTruthy();
+    expect(screen.getByText(/Referens.*steg 1 och 2/)).toBeTruthy();
+    expect(screen.getAllByText(/kan skicka hela underlaget/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Öppna.*steg 2/i }));
+    expect(onOpenStep).toHaveBeenCalledWith(flow.steps[1], "output_config.http.body");
+  });
+
   it("never reports a previous revision's blocker during a return visit or failed read", async () => {
     const flow = makeFlow({ draft_revision: 5 });
     const queryClient = testQueryClient();

@@ -155,13 +155,13 @@ export function variableGroups(params: {
   const steps = currentStep
     ? [...flow.steps.filter((step) => step.step_order !== currentStep.step_order), currentStep]
     : flow.steps;
-  const hasFiles = steps.some(
+  const needsFileOutsideForm = steps.some(
     (step) =>
-      readRuntimeInput(step.input_config).enabled ||
-      (step.input_source === "flow_input" && FILE_INPUT_TYPES.has(step.input_type))
+      step.input_source === "flow_input" &&
+      FILE_INPUT_TYPES.has(step.input_type) &&
+      !readRuntimeInput(step.input_config).enabled
   );
-  // The start dialog collects standalone text and JSON only without a form or file inputs.
-  if (!formFields.length && !hasFiles) {
+  if (!needsFileOutsideForm) {
     // Template analysis checks step names first, but a supplied input alias wins
     // at runtime. Keep ambiguous aliases out of the picker.
     const names = new Set(steps.map((step) => step.user_description?.trim()));

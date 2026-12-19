@@ -27,6 +27,7 @@ import { readTemplateFill } from "./editor/step-configs";
 import { savedFlowPreviewRequest } from "./editor/step-draft";
 import {
   chainIssueText,
+  meaningLabel,
   outputModeIssueText,
   readWarning,
   stepLabel as stepNumberLabel
@@ -47,6 +48,7 @@ import {
   problemAnchor,
   problemCount,
   stepWithoutInput,
+  runInputReads,
   type DraftCheck,
   type DraftFacts,
   type FlowProblem,
@@ -396,20 +398,22 @@ export function FlowDraftCheck({
     (hasTools && toolOptions.isError) ||
     preview.isError;
 
+  const currentAssistants = new Map(
+    assistants.flatMap((query) =>
+      query.data?.readForRevision === flow.draft_revision
+        ? [[query.data.id, query.data] as [string, FlowAssistant]]
+        : []
+    )
+  );
   const check = checkDraft(flow, {
-    assistants: new Map(
-      assistants.flatMap((query) =>
-        query.data?.readForRevision === flow.draft_revision
-          ? [[query.data.id, query.data] as [string, FlowAssistant]]
-          : []
-      )
-    ),
+    assistants: currentAssistants,
     toolOptions: toolOptions.data?.items ?? null,
     classification: preview.data?.steps ?? null,
     transcription
   });
   const count = problemCount(check);
-  const unfed = stepWithoutInput(flow);
+  const { calls, shared, explicitInput, textDefault } = runInputReads(flow, currentAssistants);
+  const unfed = explicitInput ? null : stepWithoutInput(flow);
   const reported = pending || unchecked ? null : count;
   useEffect(() => {
     onProblemCount?.(reported);
@@ -591,6 +595,36 @@ export function FlowDraftCheck({
           </ul>
         </Banner>
       )}
+      {textDefault && (
+        <Text size="sm" as="p" display="block" className="m-0 wrap-anywhere">
+          {t("flow_editor_tools_check_default_text", { step: stepLabel(textDefault, t) })}
+        </Text>
+      )}
+      {shared.map(([path, { meaning, orders }]) => (
+        <Text key={path} size="sm" as="p" display="block" className="m-0 wrap-anywhere">
+          {t("flow_editor_tools_check_shared_input", {
+            source: meaningLabel(meaning, path, flow, t),
+            steps: format.list([...orders].sort((a, b) => a - b).map(String))
+          })}
+        </Text>
+      ))}
+      {[...calls].map(([step, anchor]) => (
+        <Banner
+          key={step.id}
+          status="warning"
+          title={t("flow_editor_tools_check_whole_input", { step: stepLabel(step, t) })}
+          description={t("flow_editor_tools_check_whole_input_detail")}
+          collapsible={false}
+        >
+          <Button
+            label={t("flow_editor_tools_check_open_step")}
+            aria-label={t("flow_editor_tools_check_open_step_named", { step: stepLabel(step, t) })}
+            size="sm"
+            variant="ghost"
+            onClick={() => onOpenStep(step, anchor)}
+          />
+        </Banner>
+      ))}
       {unfed && !pending ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Info aria-hidden="true" className="text-ax-text-secondary size-4 shrink-0" />

@@ -21,11 +21,13 @@ export type FieldProblem = "required" | "number" | "speakerCount" | "date" | "op
 
 /** What keeps a step's files from being accepted. */
 export type InputProblem =
-  "checking" | "refused" | "required" | "too_many" | "uploading" | "failed";
+  "changed" | "checking" | "refused" | "required" | "too_many" | "uploading" | "failed";
 
 /** One picked file of a step, from the moment it is picked until the run starts. */
 export type UploadEntry = {
   key: string;
+  /** Upload requirements at selection, kept through publication changes. */
+  selectedFor?: RuntimeInput;
   name: string;
   size: number;
   mimetype: string;
@@ -156,7 +158,12 @@ export function orderedInputs(contract: Pick<RunContract, "steps_requiring_input
 
 export type RunInputContract = Pick<
   RunContract,
-  "form_fields" | "steps_requiring_input" | "uses_flow_input" | "requires_json_input" | "json_input"
+  | "form_fields"
+  | "steps_requiring_input"
+  | "uses_flow_input"
+  | "requires_text_input"
+  | "requires_json_input"
+  | "json_input"
 >;
 
 /** Only the published contract can tell us how to address a JSON value. */
@@ -165,13 +172,15 @@ export function structuredInputFor(contract: RunInputContract) {
   if (
     !contract.requires_json_input ||
     !spec ||
-    contract.form_fields?.length ||
-    contract.steps_requiring_input?.length ||
     !Array.isArray(spec.keys) ||
     !spec.keys.length ||
     new Set(spec.keys).size !== spec.keys.length ||
     !spec.keys.every((key) => key === "json" || key === "structured") ||
     typeof spec.requires_text !== "boolean" ||
+    (contract.requires_text_input === true && !spec.requires_text) ||
+    contract.form_fields?.some(
+      ({ name }) => spec.keys.some((key) => key === name) || (spec.requires_text && name === "text")
+    ) ||
     !Number.isSafeInteger(spec.max_bytes) ||
     spec.max_bytes < 1
   )
@@ -182,7 +191,7 @@ export function structuredInputFor(contract: RunInputContract) {
 export type StructuredAnswers = Partial<Record<JsonInputKey, JsonValueInput>>;
 export type StructuredDraft = Partial<Record<JsonInputKey, string>>;
 export type StructuredErrors = Partial<
-  Record<JsonInputKey, ReturnType<typeof parseStructuredInput>["problem"]>
+  Record<JsonInputKey, ReturnType<typeof parseStructuredInput>["problem"] | "missingValue">
 >;
 
 /** Validate on review, not on each keystroke. Never merge user-supplied keys into the envelope. */
@@ -199,18 +208,13 @@ export function checkStructuredInput(
   }
   const first = spec.keys.find((key) => errors[key]);
   if (first) return { errors, first };
-  // Admission measures compact JSON. Browser number formatting can differ
-  // in both directions, so a client byte count cannot decide whether it fits.
   return { answers, errors };
-}
-
-function structuredPayload(answers: StructuredAnswers, requiresText: boolean, freeText: string) {
-  return requiresText ? { ...answers, text: freeText } : answers;
 }
 
 /** Older contracts omit the input flags and still accept free text. */
 export function takesFreeText(contract: RunInputContract): boolean {
   if (contract.requires_json_input) return structuredInputFor(contract)?.requires_text === true;
+  if (contract.requires_text_input) return true;
   return (
     contract.uses_flow_input !== false &&
     (contract.form_fields ?? []).length === 0 &&
@@ -280,16 +284,21 @@ function payloadValue(field: RunFormField, value: FieldValue | undefined): unkno
   return field.type === "number" ? Number(text) : text;
 }
 
-/** `input_payload_json`: the form's values by field name, or `{ text }` for free text. */
+/** Only include keys declared by this publication. JSON stays nested under its own key. */
 export function inputPayload(
   contract: RunInputContract,
   values: FormValues,
-  freeText: string
+  freeText: string,
+  structured?: StructuredAnswers
 ): Record<string, unknown> {
-  if (takesFreeText(contract)) return { text: freeText };
-  return Object.fromEntries(
+  const payload: Record<string, unknown> = Object.fromEntries(
     orderedFields(contract).map((field) => [field.name, payloadValue(field, values[field.name])])
   );
+  if (takesFreeText(contract)) payload.text = freeText;
+  for (const key of structuredInputFor(contract)?.keys ?? []) {
+    if (structured?.[key] !== undefined) payload[key] = structured[key];
+  }
+  return payload;
 }
 
 function doneFiles(uploads: readonly UploadEntry[] | undefined): string[] {
@@ -331,12 +340,30 @@ function keptLiveTranscript(uploads: readonly UploadEntry[] | undefined): string
   return same ? kept.id : undefined;
 }
 
+/** Reordering a step is harmless. Repurposing it requires a new file choice. */
+export function matchesUpload(entry: UploadEntry, input: RuntimeInput) {
+  const prior = entry.selectedFor;
+  return (
+    !prior ||
+    prior === input ||
+    (prior.step_id === input.step_id &&
+      prior.input_format === input.input_format &&
+      prior.label === input.label &&
+      prior.description === input.description &&
+      prior.max_duration_seconds === input.max_duration_seconds &&
+      prior.max_recording_seconds === input.max_recording_seconds &&
+      (input.max_file_size_bytes == null || entry.size <= input.max_file_size_bytes) &&
+      (prior.accepted_mimetypes ?? []).join() === (input.accepted_mimetypes ?? []).join())
+  );
+}
+
 /** Whether a step's files can be sent, and if not, why. */
 export function inputProblem(
   input: RuntimeInput,
   uploads: readonly UploadEntry[] | undefined
 ): InputProblem | null {
   const entries = uploads ?? [];
+  if (entries.some((entry) => !matchesUpload(entry, input))) return "changed";
   if (entries.some((entry) => entry.state === "checking")) return "checking";
   if (entries.some((entry) => entry.state === "uploading")) return "uploading";
   if (entries.some((entry) => entry.state === "failed" && !entry.refused)) return "failed";
@@ -440,11 +467,6 @@ export type RunChoices = {
   speakerLabels: boolean | null;
   /** The person's speaker bound, or null to leave it to the form or the flow. */
   maxSpeakers: number | null;
-  /**
-   * The stored live transcript of a step whose files are the parts of a
-   * recording the live text heard whole in this form, by step id.
-   */
-  liveTranscripts?: Readonly<Record<string, string>>;
 };
 
 /** The request that starts the run, pinned to the contract's published version. */
@@ -466,9 +488,7 @@ export function runRequest(contract: RunContract, choices: RunChoices): RunCreat
       );
       // Several parts go with the transcript only as one recording.
       const liveTranscript =
-        streamed && (fileIds.length === 1 || single)
-          ? (choices.liveTranscripts?.[input.step_id] ?? keptLiveTranscript(uploads))
-          : undefined;
+        streamed && (fileIds.length === 1 || single) ? keptLiveTranscript(uploads) : undefined;
       return [
         [
           input.step_id,
@@ -485,13 +505,12 @@ export function runRequest(contract: RunContract, choices: RunChoices): RunCreat
   const labels = contract.transcription?.speaker_labels;
   return {
     expected_flow_version: contract.published_flow_version,
-    input_payload_json: choices.structured
-      ? structuredPayload(
-          choices.structured,
-          contract.json_input?.requires_text === true,
-          choices.freeText
-        )
-      : inputPayload(contract, choices.values, choices.freeText),
+    input_payload_json: inputPayload(
+      contract,
+      choices.values,
+      choices.freeText,
+      choices.structured
+    ),
     ...(Object.keys(stepInputs).length > 0 ? { step_inputs: stepInputs } : {}),
     ...(labels?.selectable && choices.speakerLabels !== null
       ? { speaker_labels: choices.speakerLabels }
@@ -500,6 +519,22 @@ export function runRequest(contract: RunContract, choices: RunChoices): RunCreat
       ? { max_speakers: choices.maxSpeakers }
       : {})
   };
+}
+
+/** A recorder may finish after review. Only enrich the already reviewed recording. */
+export function withLiveTranscripts(
+  request: RunCreateRequest,
+  transcripts: Readonly<Record<string, string>>
+): RunCreateRequest {
+  if (!request.step_inputs || !Object.keys(transcripts).length) return request;
+  const inputs = { ...request.step_inputs };
+  for (const [step, id] of Object.entries(transcripts)) {
+    const input = inputs[step];
+    if (input?.streamed && (input.file_ids?.length === 1 || input.single_recording)) {
+      inputs[step] = { ...input, live_transcript_id: id };
+    }
+  }
+  return { ...request, step_inputs: inputs };
 }
 
 /** Where a refusal of the run belongs: at a form field, at a step's files, or above the form. */

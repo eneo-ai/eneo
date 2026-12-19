@@ -17,6 +17,15 @@ function tooLarge(text: string, maxBytes: number) {
   return text.length > maxBytes || encoder.encode(text).length > maxBytes;
 }
 
+/** Lower bound only. A decimal can be shorter on the server (0.000001 becomes
+ * 1e-06). Count it as one byte and leave exact sizing and audio metadata to admission. */
+export function exceedsInlineLimit(payload: Record<string, unknown>, maxBytes: number) {
+  const minimum = JSON.stringify(payload, (_, value: unknown) =>
+    typeof value === "number" && !Number.isSafeInteger(value) ? 0 : value
+  );
+  return tooLarge(minimum, maxBytes);
+}
+
 // Compare decimal values as written and as they would be sent. Ignore notation
 // (1.20e1 and 12 are equal), but catch rounding and underflow to zero.
 function decimal(text: string) {

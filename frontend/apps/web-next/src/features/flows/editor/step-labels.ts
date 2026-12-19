@@ -139,6 +139,10 @@ export function meaningLabel(
       return meaning.label;
     case "flow_input":
       return t("flow_editor_tools_preview_read_flow_input");
+    case "input_text":
+      return t("flow_step_editor_variable_input_text");
+    case "input_json":
+      return t("flow_step_editor_variable_input_json");
     case "upload":
       return t("flow_step_editor_variable_upload");
     case "transcription":

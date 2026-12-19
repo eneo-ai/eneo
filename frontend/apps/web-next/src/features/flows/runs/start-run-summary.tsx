@@ -8,7 +8,7 @@ import { formatBytes } from "@/lib/format";
 import { StructuredPreview } from "./structured-run-fields";
 import { fieldLabel } from "./run-contract";
 import { inputLabel } from "./run-file-inputs";
-import type { RunFormField } from "./runs-api";
+import type { RunContract, RunFormField } from "./runs-api";
 import { inputsComeFirst, summaryIsEmpty, type StartSummary } from "./start-run-checks";
 
 /**
@@ -21,6 +21,7 @@ import { inputsComeFirst, summaryIsEmpty, type StartSummary } from "./start-run-
 export function StartRunSummary({
   summary,
   showFieldUsage = true,
+  jsonSteps,
   takesInput,
   headingRef,
   notices
@@ -28,6 +29,7 @@ export function StartRunSummary({
   summary: StartSummary;
   /** Omit step references when the reviewed contract has changed. */
   showFieldUsage?: boolean;
+  jsonSteps?: RunContract["json_input_steps"];
   /** Whether the flow reads anything given at the start. */
   takesInput: boolean;
   headingRef: Ref<HTMLHeadingElement>;
@@ -60,17 +62,19 @@ export function StartRunSummary({
         />
       )}
       {notices}
-      <RunInputDetails summary={summary} showFieldUsage={showFieldUsage} />
-      {showFieldUsage && summary.fields.some(({ field }) => field.used_by_steps !== undefined) && (
+      <RunInputDetails summary={summary} showFieldUsage={showFieldUsage} jsonSteps={jsonSteps} />
+      {showFieldUsage &&
+      (jsonSteps?.length ||
+        summary.fields.some(({ field }) => field.used_by_steps !== undefined)) ? (
         <Text type="supporting" display="block" textWrap="wrap">
           {t("flow_runs_summary_direct_only")}
         </Text>
-      )}
+      ) : null}
     </section>
   );
 }
 
-function FieldUsage({ field }: { field: RunFormField }) {
+function FieldUsage({ field }: { field: Pick<RunFormField, "used_by_steps" | "request_steps"> }) {
   const t = useTranslations();
   const format = useFormatter();
   const used = field.used_by_steps ?? [];
@@ -119,10 +123,12 @@ function FieldUsage({ field }: { field: RunFormField }) {
 
 export function RunInputDetails({
   summary,
-  showFieldUsage = false
+  showFieldUsage = false,
+  jsonSteps
 }: {
   summary: StartSummary;
   showFieldUsage?: boolean;
+  jsonSteps?: RunContract["json_input_steps"];
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -131,7 +137,8 @@ export function RunInputDetails({
   const structured = Object.entries(summary.structured ?? {});
   const filesFirst = inputsComeFirst(
     summary.files.map(({ input }) => input),
-    summary.fields.map(({ field }) => field)
+    summary.fields.map(({ field }) => field),
+    !!summary.structured || !!summary.freeText
   );
   const files = summary.files.map(({ input, files: stored, singleRecording }) => (
     <MetadataListItem key={input.step_id} label={inputLabel(input, t, summary.multipleFileInputs)}>
@@ -197,6 +204,17 @@ export function RunInputDetails({
           }
         >
           <StructuredPreview value={value} />
+          {/* The contract identifies JSON readers collectively, not by key. */}
+          {showFieldUsage && structured.length === 1 && jsonSteps?.length ? (
+            <FieldUsage
+              field={{
+                used_by_steps: jsonSteps.map((step) => step.step_order),
+                request_steps: jsonSteps
+                  .filter((step) => step.in_request)
+                  .map((step) => step.step_order)
+              }}
+            />
+          ) : null}
         </MetadataListItem>
       ))}
       {summary.freeText ? (

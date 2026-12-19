@@ -157,10 +157,7 @@ async function openDialog(
   );
   fireEvent.click(screen.getByRole("button", { name: "Kör" }));
   const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
-  if (
-    withContract.requires_json_input &&
-    (!withContract.json_input || withContract.form_fields?.length)
-  ) {
+  if (withContract.requires_json_input && !withContract.json_input) {
     await within(dialog).findByText(messages.flow_runs_json_input_title);
   } else {
     await within(dialog).findByRole("button", { name: messages.flow_runs_summary_next });
@@ -986,6 +983,146 @@ describe("StartRunDialog", () => {
   } as const;
   const namingMetadata = { form_schema: { fields: [{ ...namingField, role: "run_label" }] } };
 
+  it("reviews and sends shared answers once alongside separate JSON, text and step files", async () => {
+    const { dialog, onStarted } = await openDialog({
+      ...webJson,
+      whole_input_in_request: true,
+      form_fields: [{ ...namingField, role: "run_label" }],
+      json_input: { ...webJson.json_input, requires_text: true },
+      steps_requiring_input: [makeInput({ step_order: 3, step_id: "docs" })]
+    });
+    const view = within(dialog);
+    expect(view.getByText(messages.flow_runs_whole_request_detail)).toBeTruthy();
+    expect(view.queryByLabelText(RUN_LABEL)).toBeNull();
+    const next = button(dialog, messages.flow_runs_summary_next);
+    const field = view.getByLabelText(/^Ärende/);
+    const json = view.getByRole("textbox", { name: /Underlag som JSON/ });
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "A-12" } });
+    fireEvent.change(view.getByLabelText(/^Text/), { target: { value: "Jämför" } });
+    const files = dialog.querySelector<HTMLInputElement>('input[type=file]:not([accept*="json"])')!;
+    fireEvent.change(files, {
+      target: {
+        files: ["a.pdf", "b.pdf"].map(
+          (name) => new File(["%PDF"], name, { type: "application/pdf" })
+        )
+      }
+    });
+    await waitFor(() => expect(view.getAllByText(/Uppladdad/)).toHaveLength(2));
+    fireEvent.click(button(dialog, "Flytta upp b.pdf, plats 2"));
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(json);
+    fireEvent.change(json, { target: { value: '{"arende":"B","text":0}' } });
+    fireEvent.click(next);
+    const review = within(view.getByRole("region", { name: messages.flow_runs_summary_title }));
+    expect(review.getByText(messages.flow_runs_whole_request_detail)).toBeTruthy();
+    expect(review.getAllByText("A-12")).toHaveLength(1);
+    expect(review.getByText("Jämför")).toBeTruthy();
+    expect(review.getByText("b.pdf")).toBeTruthy();
+    expect(review.getByText(/Visa objekt/)).toBeTruthy();
+    expect(review.getByText("Ingår i anrop från steg 1.")).toBeTruthy();
+    await expectNoAxeViolations(document.body);
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+      expected_flow_version: 4,
+      input_payload_json: { arende: "A-12", json: { arende: "B", text: 0 }, text: "Jämför" },
+      step_inputs: { docs: { file_ids: ["file-2", "file-1"] } }
+    });
+  });
+
+  it("returns to the JSON field without losing other answers when a nested value is missing", async () => {
+    const { dialog } = await openDialog({ ...webJson, form_fields: [namingField] });
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
+    const area = view.getByRole("textbox", { name: /Underlag som JSON/ });
+    fireEvent.change(area, { target: { value: '{"a":0}' } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    api.routes[START] = () => ({
+      status: 400,
+      body: {
+        message: "Missing input",
+        code: "flow_input_required_field_missing",
+        context: { field_name: "json" }
+      }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await view.findByText(messages.flow_runs_json_error_missingValue);
+    expect(document.activeElement).toBe(area);
+    expect(view.getByDisplayValue("A-12")).toBeTruthy();
+    expect(view.getByDisplayValue('{"a":0}')).toBe(area);
+    fireEvent.change(area, { target: { value: '{"b":0}' } });
+    expect(view.queryByText(messages.flow_runs_json_error_missingValue)).toBeNull();
+  });
+
+  it("asks before replacing edited JSON and ignores a file that finishes after typing", async () => {
+    const { dialog } = await openDialog(webJson);
+    const view = within(dialog);
+    const area = view.getByRole<HTMLTextAreaElement>("textbox", { name: /Underlag som JSON/ });
+    const load = (data: Promise<ArrayBuffer>) => {
+      const file = new File(["[2]"], "new.json", { type: "application/json" });
+      Object.defineProperty(file, "arrayBuffer", { value: () => data });
+      pickFile(dialog, file);
+    };
+    const encode = (text: string) => new TextEncoder().encode(text).buffer;
+    fireEvent.change(area, { target: { value: "[1]" } });
+    load(Promise.resolve(encode('{"id":1,"id":2}')));
+    await view.findByText(messages.flow_runs_json_error_duplicate);
+    expect(area.value).toBe("[1]");
+    const late = Promise.withResolvers<ArrayBuffer>();
+    load(late.promise);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(view.getByText(messages.flow_runs_json_reading)).toBeTruthy();
+    fireEvent.change(area, { target: { value: "[3]" } });
+    await act(async () => late.resolve(encode("[2]")));
+    expect(area.value).toBe("[3]");
+    expect(view.queryByText(messages.flow_runs_json_reading)).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    load(Promise.resolve(encode("[4]")));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(area.value).toBe("[3]");
+    fireEvent.click(button(confirm, messages.flow_runs_json_replace));
+    expect(area.value).toBe("[4]");
+    expect(FakeUpload.sent).toHaveLength(0);
+  });
+
+  it("keeps compatible answers and separates a repurposed field on a mixed form", async () => {
+    const { dialog, queryClient, onStarted } = await openDialog({
+      ...webJson,
+      form_fields: [namingField]
+    });
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "Gammalt svar" } });
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[0]" }
+    });
+    api.routes[CONTRACT] = () => ({
+      body: {
+        ...webJson,
+        published_flow_version: 5,
+        form_fields: [{ ...namingField, label: "Mottagare" }]
+      }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const target = await view.findByLabelText<HTMLTextAreaElement>(/^Mottagare/);
+    expect(
+      view.getByText(messages.flow_runs_version_changed).closest('[role="status"]')
+    ).toBeTruthy();
+    expect(target.value).toBe("");
+    expect(view.getByDisplayValue<HTMLTextAreaElement>("Gammalt svar").readOnly).toBe(true);
+    fireEvent.change(target, { target: { value: "Nytt svar" } });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toEqual({
+      expected_flow_version: 5,
+      input_payload_json: { arende: "Nytt svar", json: [0] }
+    });
+  });
+
   it("uses a matching name field from metadata only on servers without roles", async () => {
     const { dialog, queryClient } = await openDialog(contract, namingMetadata);
     expect(within(dialog).queryByLabelText(RUN_LABEL)).toBeNull();
@@ -1090,6 +1227,31 @@ describe("StartRunDialog", () => {
     });
   });
 
+  it("catches oversized answers before review and accepts the exact UTF-8 limit", async () => {
+    const limit = new TextEncoder().encode('{"arende":"Å","json":[0],"text":"Ö"}').length;
+    const { dialog } = await openDialog({
+      ...webJson,
+      form_fields: [namingField],
+      json_input: { ...webJson.json_input, max_bytes: limit, requires_text: true }
+    });
+    const view = within(dialog);
+    const field = view.getByLabelText(/^Ärende/);
+    fireEvent.change(field, { target: { value: "Åa" } });
+    fireEvent.change(view.getByLabelText(/^Text/), { target: { value: "Ö" } });
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[ 0 ]" }
+    });
+    const next = button(dialog, messages.flow_runs_summary_next);
+    fireEvent.click(next);
+    expect(document.activeElement?.contains(view.getByText(/Minska mängden text eller JSON/))).toBe(
+      true
+    );
+    expect(view.queryByText(messages.flow_runs_start_submit)).toBeNull();
+    fireEvent.change(field, { target: { value: "Å" } });
+    fireEvent.click(next);
+    expect(view.getByText(messages.flow_runs_summary_title)).toBeTruthy();
+  });
+
   it("lets the server measure decimals and preserves the draft after a size refusal", async () => {
     // The server serializes each measurement as 1e-06. Even the bare array
     // uses more bytes in the browser than the entire server payload.
@@ -1113,7 +1275,7 @@ describe("StartRunDialog", () => {
     });
     const oversized = JSON.stringify([...readings, 1]);
     submit(oversized);
-    const error = await within(dialog).findByText(/Gränsen för hela körningens indata/);
+    const error = await within(dialog).findByText(/Minska mängden text eller JSON/);
     expect(document.activeElement?.contains(error)).toBe(true);
     expect((area as HTMLTextAreaElement).value).toBe(oversized);
     expect(onStarted).not.toHaveBeenCalled();
@@ -1271,8 +1433,8 @@ describe("StartRunDialog", () => {
     }
   );
 
-  it("keeps the integration fallback for a legacy mixed or incomplete specification", async () => {
-    const { dialog } = await openDialog({ ...webJson, form_fields: contract.form_fields });
+  it("keeps the fallback for a legacy contract without a JSON specification", async () => {
+    const { dialog } = await openDialog({ ...structured, form_fields: contract.form_fields });
     expect(within(dialog).getByText(messages.flow_runs_json_input_title)).toBeTruthy();
     expect(dialog.querySelector("form,textarea,button[type=submit]")).toBeNull();
   });
@@ -1378,6 +1540,30 @@ describe("StartRunDialog", () => {
     expect(within(dialog).getByText(messages.flow_runs_json_input_help)).toBeTruthy();
     expect(within(dialog).queryByRole("link")).toBeNull();
     expect(dialog.textContent).not.toContain("Steg");
+  });
+
+  it("keeps answers verbatim when a new version cannot be filled in here", async () => {
+    const { dialog, queryClient } = await openDialog({
+      ...webJson,
+      form_fields: [namingField]
+    });
+    const view = within(dialog);
+    const answer = "  Plats norr  ";
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: answer } });
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[0" }
+    });
+    api.routes[CONTRACT] = () => ({
+      body: { ...structured, published_flow_version: 5, json_input: null }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    await view.findByText(messages.flow_runs_json_input_title);
+    for (const value of [answer, "[0"]) {
+      const field = view.getByDisplayValue(value.trim()) as HTMLTextAreaElement;
+      expect(field.readOnly).toBe(true);
+      expect(field.value).toBe(value);
+    }
+    expect(dialog.querySelector("button[type=submit]")).toBeNull();
   });
 
   it("withdraws a stale start but still protects entered text when a new version requires JSON", async () => {
@@ -1708,6 +1894,7 @@ describe("StartRunDialog", () => {
     });
     fireEvent.click(button(dialog, messages.flow_runs_start_submit));
     await within(dialog).findByText("Verktygsanrop i steg 2 och 4");
+    expect(within(dialog).getByText(messages.flow_runs_version_changed)).toBeTruthy();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     const review = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
     expect(within(review).getByText("Verktygsanrop i steg 2 och 4")).toBeTruthy();

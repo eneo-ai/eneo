@@ -27,14 +27,30 @@ describe("variableGroups", () => {
     ).toEqual(["indata_text"]);
   });
 
-  it("checks fields, uploads throughout the flow and unsaved changes to this step", () => {
+  it("offers explicit text and JSON alongside fields and uploads, including unsaved edits", () => {
     const form = makeFlow({ metadata_json: { form_schema: { fields: [{ name: "namn" }] } } });
-    expect(startEntries({ flow: form })).toEqual([]);
+    expect(startEntries({ flow: form })).toHaveLength(2);
     const currentStep = makeStep(2, { input_config: { runtime_input: { enabled: true } } });
-    expect(startEntries({ currentStep })).toEqual([]);
+    expect(startEntries({ currentStep })).toHaveLength(2);
     const withFiles = makeFlow({ steps: [makeStep(1), currentStep] });
-    expect(startEntries({ flow: withFiles, stepOrder: 1 })).toEqual([]);
-    expect(startEntries({ flow: withFiles, currentStep: makeStep(2) })).toHaveLength(2);
+    expect(startEntries({ flow: withFiles, stepOrder: 1 })).toHaveLength(2);
+    expect(
+      variableGroups({ flow: form, stepOrder: 2, currentStep }).flatMap((group) =>
+        group.entries.map((entry) => entry.token)
+      )
+    ).toEqual(
+      expect.arrayContaining(["flow_input.namn", "indata_text", "indata_json", "step_input.text"])
+    );
+  });
+
+  it("offers mixed inputs for a file source only when the step collects the file", () => {
+    const input = { input_source: "flow_input", input_type: "audio" } as const;
+    expect(startEntries({ currentStep: makeStep(1, input) })).toEqual([]);
+    const step = makeStep(1, {
+      ...input,
+      input_config: { runtime_input: { enabled: true, input_format: "audio" } }
+    });
+    expect(startEntries({ currentStep: step })).toHaveLength(2);
   });
 
   it("omits a run input alias that matches a step name", () => {
