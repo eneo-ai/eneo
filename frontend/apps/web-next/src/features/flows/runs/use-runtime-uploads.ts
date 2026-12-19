@@ -239,7 +239,11 @@ function uploadProblem(error: unknown, input: RuntimeInput, t: Translator, local
 }
 
 /** What else a file added to the form is: a recording's part, with the name the form shows. */
-export type AddedFileInfo = { recording?: RecordingPartInfo; label?: string };
+export type AddedFileInfo = {
+  recording?: RecordingPartInfo;
+  label?: string;
+  selectedFor?: RuntimeInput;
+};
 
 type LocalFile = {
   input: RuntimeInput;
@@ -500,7 +504,7 @@ export function useRuntimeUploads(
     const started: { entry: UploadEntry; file: File }[] = [];
     const added = picked.map((file): UploadEntry => {
       const base = {
-        selectedFor: input,
+        selectedFor: info.selectedFor ?? input,
         key: crypto.randomUUID(),
         name: info.label ?? file.name,
         size: file.size,
@@ -516,6 +520,8 @@ export function useRuntimeUploads(
         problem,
         ...(info.recording ? {} : { refused: true })
       });
+      // Keep a recording local if the step changed while the microphone was open.
+      if (!matchesUpload(base, input)) return refuse(t("flow_runs_recording_excluded"));
       const refusal = refusalOf(input, file);
       if (refusal) return refuse(refusal);
       if (slots <= 0 && durationLimit == null) {

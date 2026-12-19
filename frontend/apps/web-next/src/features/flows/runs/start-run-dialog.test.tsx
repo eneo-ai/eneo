@@ -1309,16 +1309,19 @@ describe("StartRunDialog", () => {
     });
   });
 
-  it("catches oversized answers before review and accepts the exact UTF-8 limit", async () => {
-    const limit = new TextEncoder().encode('{"arende":"Å","json":[0],"text":"Ö"}').length;
-    const { dialog } = await openDialog({
+  it("checks the UTF-8 limit against the unique list entries sent at start", async () => {
+    const payload = { arende: "Å", platser: ["Ön", "Ängen"], json: [0], text: "Ö" };
+    const limit = new TextEncoder().encode(JSON.stringify(payload)).length;
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog({
       ...webJson,
-      form_fields: [namingField],
+      form_fields: [namingField, { name: "platser", label: "Platser", type: "list", order: 2 }],
       json_input: { ...webJson.json_input, max_bytes: limit, requires_text: true }
     });
     const view = within(dialog);
     const field = view.getByLabelText(/^Ärende/);
     fireEvent.change(field, { target: { value: "Åa" } });
+    fireEvent.change(view.getByLabelText(/^Platser/), { target: { value: "Ön\nÄngen\n Ön " } });
     fireEvent.change(view.getByLabelText(/^Text/), { target: { value: "Ö" } });
     fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
       target: { value: "[ 0 ]" }
@@ -1332,6 +1335,11 @@ describe("StartRunDialog", () => {
     fireEvent.change(field, { target: { value: "Å" } });
     fireEvent.click(next);
     expect(view.getByText(messages.flow_runs_summary_title)).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toMatchObject({
+      input_payload_json: payload
+    });
   });
 
   it("lets the server measure decimals and preserves the draft after a size refusal", async () => {

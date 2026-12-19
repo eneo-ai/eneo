@@ -860,9 +860,9 @@ function StartRunForm({
                 input={input}
                 live={contract.transcription?.live}
                 entries={uploads[input.step_id] ?? []}
-                onPart={(file, recording, label) => {
+                onPart={(file, recording, label, selectedFor) => {
                   clearInputProblem(input.step_id);
-                  return add(input, [file], { recording, label })[0]?.key;
+                  return add(input, [file], { recording, label, selectedFor })[0]?.key;
                 }}
                 keeper={keeper}
                 publishedFlowVersion={contract.published_flow_version ?? null}

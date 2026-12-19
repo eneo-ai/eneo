@@ -184,6 +184,7 @@ class StepInputValue:
     materials: tuple[ResolvedStepMaterial, ...] = ()
     processing_ceiling_bytes: int | None = None
     optional_upload_omitted: bool = False
+    has_substantive_input: bool = False
 
     @property
     def template_input(self) -> dict[str, Any] | None:

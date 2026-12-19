@@ -203,6 +203,7 @@ class ResolvedStepInputBinding:
     edges: tuple[FlowResolvedInputEdge, ...]
     diagnostic: StepDiagnostic
     structured: dict[str, Any] | None = None
+    has_substantive_input: bool = False
 
 
 async def _open_audio_download(
@@ -601,10 +602,9 @@ async def resolve_step_input(
         max_inline_text_bytes=processing_ceiling_bytes or deps.max_inline_text_bytes,
     )
 
-    if not used_question_binding and step.input_source in (
-        "previous_step",
-        "all_previous_steps",
-    ):
+    if binding is not None:
+        has_substantive_input = binding.has_substantive_input
+    elif step.input_source in ("previous_step", "all_previous_steps"):
         has_substantive_input = False
         source_description = ""
         if step.input_source == "previous_step":
@@ -649,7 +649,16 @@ async def resolve_step_input(
                     severity="info",
                 )
             )
-    elif (
+    elif step.input_source == "flow_input" and optional_upload_omitted:
+        # The implicit JSON envelope includes keys even for unanswered fields.
+        has_substantive_input = any(
+            value is not None and value != [] and str(value).strip()
+            for value in _implicit_flow_input_values(run).values()
+        )
+    else:
+        has_substantive_input = bool(input_text.strip())
+
+    if (
         not used_question_binding
         and step.input_source == "flow_input"
         and runtime_input_metadata is None
@@ -682,6 +691,7 @@ async def resolve_step_input(
         transcription_metadata=transcription_metadata,
         runtime_input_metadata=runtime_input_metadata,
         optional_upload_omitted=optional_upload_omitted,
+        has_substantive_input=has_substantive_input,
         edges=resolved_edges,
     )
 
@@ -725,6 +735,13 @@ def finalize_step_input_question(
     return text, structured
 
 
+def _implicit_flow_input_values(run: FlowRun) -> dict[str, Any]:
+    text = (run.input_payload_json or {}).get("text")
+    if isinstance(text, str):
+        return {"text": text}
+    return read_semantic_flow_input_payload(run.input_payload_json)
+
+
 def _implicit_input_source_edges(
     *,
     step: RuntimeStep,
@@ -737,24 +754,13 @@ def _implicit_input_source_edges(
     if step.input_source in OUTSIDE_INPUT_SOURCES:
         return outside_edges
     if step.input_source == "flow_input":
-        payload = run.input_payload_json or {}
-        text_value = payload.get("text")
-        if isinstance(text_value, str):
-            return (
-                _flow_input_edge(
-                    binding_ref="input_source",
-                    selector_path=("text",),
-                    selected_value=text_value,
-                ),
-            )
-        semantic_payload = read_semantic_flow_input_payload(run.input_payload_json)
         return tuple(
             _flow_input_edge(
                 binding_ref="input_source",
                 selector_path=(key,),
                 selected_value=value,
             )
-            for key, value in sorted(semantic_payload.items())
+            for key, value in sorted(_implicit_flow_input_values(run).items())
         )
     if step.input_source == "previous_step":
         previous = next(
@@ -946,6 +952,7 @@ def resolve_step_input_binding(
         return ResolvedStepInputBinding(
             text=text,
             structured=structured_source_refs_input.structured,
+            has_substantive_input=bool(structured_source_refs_input.structured),
             edges=structured_source_refs_input.edges,
             diagnostic=StepDiagnostic(
                 code="flow_underlag_summary",
@@ -960,6 +967,7 @@ def resolve_step_input_binding(
     if source_refs_input is not None:
         return ResolvedStepInputBinding(
             text=source_refs_input.text,
+            has_substantive_input=bool(source_refs_input.text.strip()),
             edges=source_refs_input.edges,
             diagnostic=StepDiagnostic(
                 code="flow_underlag_summary",
@@ -1008,6 +1016,7 @@ def resolve_step_input_binding(
     return ResolvedStepInputBinding(
         text=interpolated_question.text,
         edges=interpolated_question.edges,
+        has_substantive_input=interpolated_question.has_substantive_input,
         diagnostic=StepDiagnostic(
             code="flow_underlag_summary",
             message=(

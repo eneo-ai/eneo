@@ -1305,13 +1305,7 @@ def _missing_upload_material(
         edge.source.kind == "runtime_input" for edge in reads
     ):
         return False
-    return not any(
-        edge.source.kind
-        in {"flow_input", "step_result", "tool_answer", "http_response"}
-        and edge.selection.encoding != "bound_file"
-        and edge.selection.byte_size
-        for edge in reads
-    )
+    return not (step_input.has_substantive_input or prompt.has_substantive_input)
 
 
 async def prepare_step_execution(

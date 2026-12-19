@@ -282,6 +282,7 @@ export function fieldProblems(
 
 /** The value as the core reads it; an empty optional value is sent as null ("no answer"). */
 function payloadValue(field: RunFormField, value: FieldValue | undefined): unknown {
+  if (field.type === "list") return [...new Set(multiValues(value))];
   if (isMultiValue(field)) return multiValues(value);
   const text = singleValue(value);
   if (field.type === "text") return typeof value === "string" ? value : "";
@@ -349,7 +350,10 @@ function keptLiveTranscript(uploads: readonly UploadEntry[] | undefined): string
 }
 
 /** Reordering a step is harmless. Repurposing it requires a new file choice. */
-export function matchesUpload(entry: UploadEntry, input: RuntimeInput) {
+export function matchesUpload(
+  entry: Pick<UploadEntry, "selectedFor" | "size">,
+  input: RuntimeInput
+) {
   const prior = entry.selectedFor;
   return (
     !prior ||
