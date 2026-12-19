@@ -16,8 +16,8 @@ code was ambiguous it was changed and the change is called out.
 
 `frontend/apps/web-next/package.json` pins exact versions (no caret):
 
-- `ai` **6.0.291**
-- `@ai-sdk/react` **3.0.294**
+- `ai` **6.0.351**
+- `@ai-sdk/react` **3.0.354**
 
 Every statement below about client behaviour ("the SDK throws…", "status
 becomes…") was verified against these versions. See
@@ -417,7 +417,9 @@ What `useChat` ends in, verified against the pinned versions:
 
 Cancel semantics decided here: **a cancel is only ever initiated by the
 client** (`stop()`); the backend has no "abort" part and a server-side
-interruption is a failure. The SDK never retries or resubmits on any of
+interruption is a failure. In the mid-stream cancellation fixture, the pinned
+SDK is already `ready` when `await chat.stop()` resolves. The composer watches
+`status` directly to enable Send. The SDK never retries or resubmits on any of
 these outcomes (`sendAutomaticallyWhen` unset; `onFinish` is informational).
 "Försök igen" is an explicit new `sendMessage` by the user.
 
