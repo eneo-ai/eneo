@@ -180,6 +180,14 @@ describe("MessageResponse", () => {
     expect(container.querySelector("a[href], img[src]")).toBeNull();
   });
 
+  it("isolates answer IDs from the page and keeps links to those headings working", () => {
+    renderAnswer(vi.fn(), '<h3 id="main-content">Avsnitt</h3>\n\n[Hoppa](#main-content)');
+    const heading = screen.getByRole("heading", { name: "Avsnitt" });
+    expect(heading.id).toBeTruthy();
+    expect(heading.id).not.toBe("main-content");
+    expect(screen.getByRole("link", { name: "Hoppa" }).getAttribute("href")).toBe(`#${heading.id}`);
+  });
+
   it("keeps safe links, relative citations and image URLs usable", () => {
     renderAnswer(
       vi.fn(),
