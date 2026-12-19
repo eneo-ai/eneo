@@ -153,14 +153,15 @@ export function readMeaning(
     }
     case "flow_input":
     case "flow": {
-      const input = head === "flow_input" ? tail : tail.startsWith("input.") ? tail.slice(6) : null;
-      if (input === null) return tail === "input" ? { kind: "flow_input" } : { kind: "run_value" };
-      if (!input) return { kind: "flow_input" };
-      const key = input.split(".")[0]!;
+      // The flow object contains the entire run input under its "input" key.
+      if (head === "flow" && tail && selectors[0] !== "input") return { kind: "run_value" };
+      const path = head === "flow" ? selectors.slice(1) : selectors;
+      const [key] = path;
+      if (!key) return { kind: "flow_input" };
       const label = fieldLabel(key);
       if (label !== undefined) return { kind: "form_field", label };
       if (!FLOW_INPUT_KEYS.has(key)) return other;
-      return input === "text" ? { kind: "input_text" } : { kind: "run_value" };
+      return key === "text" && path.length === 1 ? { kind: "input_text" } : { kind: "run_value" };
     }
   }
 

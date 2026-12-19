@@ -70,7 +70,7 @@ const ASSISTANTS = {
 };
 
 describe("FlowDraftCheck", () => {
-  it("offers a narrower selection only for calls that read the entire payload", async () => {
+  it.each(["flow", "flow . input", "flow_input"])("flags whole reads via %s", async (via) => {
     route(ASSISTANTS);
     const onOpenStep = vi.fn();
     const flow = makeFlow({
@@ -92,7 +92,10 @@ describe("FlowDraftCheck", () => {
           output_mode: "http_post",
           output_config: {
             auth: { mode: "none" },
-            body: { mode: "json_template", template: "{{ flow . input }} {{indata_json}} {{ref}}" }
+            body: {
+              mode: "json_template",
+              template: `{"all": {{ ${via} }}, "details": {{indata_json}}, "ref": {{ref}}}`
+            }
           }
         })
       ]
