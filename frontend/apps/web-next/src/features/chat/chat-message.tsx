@@ -39,7 +39,8 @@ import type { TurnDurations } from "./activity-timings";
 import {
   answerLinkComponents,
   documentNames,
-  DocumentLinksProvider,
+  AnswerLinksProvider,
+  useAnswerFragments,
   useDocumentNameRehypePlugins
 } from "./answer-links";
 import { DocumentLine, DraftLine, type DocumentLineKind } from "./document-line";
@@ -625,15 +626,20 @@ function AssistantMessage({
   // Only a document link's click reads the panel; its document lines follow it themselves.
   const panel = useSidePanelStore();
   const text = messageText(message);
+  const textParts = message.parts.filter((part) => part.type === "text");
+  const { answerRef, fragmentTargets } = useAnswerFragments(
+    textParts.length > 1 && text.includes("#")
+  );
   // The names an answer can mention a document by: each is a link to it.
   const names = useMemo(
     () => documentNames(documents.flatMap((document) => document.versions)),
     [documents]
   );
   const documentPlugins = useDocumentNameRehypePlugins(names);
-  const documentLinks = useMemo(
+  const answerLinks = useMemo(
     () => ({
       names,
+      fragmentTargets,
       fileFor: (name: string) => {
         // The file meant: the one this answer created, else the newest document of that name.
         const own = messageGeneratedFiles(message).findLast(
@@ -648,7 +654,7 @@ function AssistantMessage({
       },
       onOpen: (file: GeneratedDocument, trigger: HTMLElement) => panel?.open(file, trigger)
     }),
-    [names, documents, message, panel]
+    [names, fragmentTargets, documents, message, panel]
   );
   const answering =
     message.metadata?.answeringAssistant ??
@@ -679,7 +685,6 @@ function AssistantMessage({
       onActivityToggle?.(trigger, { tab: "sources", source: index }),
     [onActivityToggle]
   );
-  const textParts = message.parts.filter((part) => part.type === "text");
   const hasText = text.trim().length > 0;
 
   return (
@@ -694,7 +699,7 @@ function AssistantMessage({
       }
       className="w-full"
     >
-      <div className="flex w-full min-w-0 flex-col gap-3 pt-1">
+      <div ref={answerRef} className="flex w-full min-w-0 flex-col gap-3 pt-1">
         {activity.hasActivity && (
           <ActivityPill
             activity={activity}
@@ -716,7 +721,7 @@ function AssistantMessage({
                 prefix={message.id}
                 onOpenSource={openSource}
               >
-                <DocumentLinksProvider value={documentLinks}>
+                <AnswerLinksProvider value={answerLinks}>
                   <MessageResponse
                     className={ANSWER_TEXT_CLASS}
                     rehypePlugins={rehypePlugins}
@@ -728,7 +733,7 @@ function AssistantMessage({
                       sourceIds
                     )}
                   </MessageResponse>
-                </DocumentLinksProvider>
+                </AnswerLinksProvider>
               </CitationSourcesProvider>
             );
           }

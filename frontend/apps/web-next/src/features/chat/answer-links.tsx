@@ -1,6 +1,14 @@
 import type { Element, ElementContent, Root } from "hast";
 import { useTranslations } from "use-intl";
-import { createContext, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from "react";
 import {
   answerControl,
   controlMarker,
@@ -78,30 +86,75 @@ export function useDocumentNameRehypePlugins(names: string[]): DocumentNamesPlug
   );
 }
 
-type DocumentLinksValue = {
+const FRAGMENT_PREFIX = "user-content-";
+const NO_TARGETS: ReadonlySet<string> = new Set();
+
+// Streamdown resolves fragments inside one Markdown tree. Text parts around
+// tools have separate trees, so share only the sanitized ids rendered by the
+// direct answer bodies. A streamed block may commit after its parent.
+export function useAnswerFragments(enabled: boolean) {
+  const [targets, setTargets] = useState(NO_TARGETS);
+  const answerRef = useCallback((root: HTMLDivElement | null) => {
+    if (!root) return;
+    const refresh = () => {
+      const elements = root.querySelectorAll<HTMLElement>(
+        `:scope > .eneo-answer [id^="${FRAGMENT_PREFIX}"]`
+      );
+      const next = new Set(Array.from(elements, (element) => element.id));
+      setTargets((current) =>
+        current.size === next.size && [...next].every((id) => current.has(id)) ? current : next
+      );
+    };
+    refresh();
+    const observer = new MutationObserver(refresh);
+    observer.observe(root, { subtree: true, childList: true, attributeFilter: ["id"] });
+    return () => observer.disconnect();
+  }, []);
+  return {
+    answerRef: enabled ? answerRef : undefined,
+    fragmentTargets: enabled ? targets : NO_TARGETS
+  };
+}
+
+function answerHref(href: string | undefined, targets: ReadonlySet<string>) {
+  if (!targets.size || !href?.startsWith("#") || href.length === 1) return href;
+  const fragment = href.slice(1);
+  try {
+    const id = decodeURIComponent(fragment);
+    if (!id.startsWith(FRAGMENT_PREFIX) && targets.has(FRAGMENT_PREFIX + id)) {
+      return "#" + FRAGMENT_PREFIX + fragment;
+    }
+  } catch {
+    // Preserve malformed escapes exactly as they passed URL sanitization.
+  }
+  return href;
+}
+
+type AnswerLinksValue = {
+  fragmentTargets: ReadonlySet<string>;
   names: string[];
   /** The document a name stands for: the newest version of that name. */
   fileFor: (name: string) => GeneratedDocument | undefined;
   onOpen: (file: GeneratedDocument, trigger: HTMLElement) => void;
 };
 
-const DocumentLinksContext = createContext<DocumentLinksValue | null>(null);
+const AnswerLinksContext = createContext<AnswerLinksValue | null>(null);
 
-export function DocumentLinksProvider({
+export function AnswerLinksProvider({
   value,
   children
 }: {
-  value: DocumentLinksValue;
+  value: AnswerLinksValue;
   children: ReactNode;
 }) {
-  return <DocumentLinksContext.Provider value={value}>{children}</DocumentLinksContext.Provider>;
+  return <AnswerLinksContext.Provider value={value}>{children}</AnswerLinksContext.Provider>;
 }
 
 const CitationLink = citationComponents.a;
 
 function AnswerLink(props: ComponentProps<"a"> & { node?: Element }) {
   const t = useTranslations();
-  const links = useContext(DocumentLinksContext);
+  const links = useContext(AnswerLinksContext);
   const marker = controlMarker(props.node);
   const match = marker ? DOC_LINK.exec(marker) : null;
   const name = match && links ? links.names[Number(match[1])] : undefined;
@@ -119,7 +172,9 @@ function AnswerLink(props: ComponentProps<"a"> & { node?: Element }) {
     );
   }
   if (match) return <>{props.children}</>;
-  return <CitationLink {...props} />;
+  return (
+    <CitationLink {...props} href={answerHref(props.href, links?.fragmentTargets ?? NO_TARGETS)} />
+  );
 }
 
 /** Pass to <MessageResponse components={answerLinkComponents}>: document names and citations as controls. */

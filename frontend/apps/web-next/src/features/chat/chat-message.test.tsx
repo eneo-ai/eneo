@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import { mapSessionMessages } from "@/lib/chat/map-session";
@@ -131,6 +131,84 @@ describe("ChatMessage", () => {
       expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
     }
     expect(screen.queryByRole("button", { name: /Förhandsgranska Plan/ })).toBeNull();
+  });
+
+  it("links to a heading in an earlier text part of the same answer", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        { type: "text", text: '<h3 id="budget">Budget</h3>', state: "done" },
+        { type: "reasoning", text: "Kontrollera summan.", state: "done" },
+        { type: "text", text: "[Se budget](#budget)", state: "done" }
+      ]
+    };
+    renderMessages(<ChatMessage message={message} assistant={assistant} />);
+    const heading = screen.getByRole("heading", { name: "Budget" });
+    const link = screen.getByRole("link", { name: "Se budget" });
+    expect(heading.id).toBeTruthy();
+    expect(link.getAttribute("href")).toBe(`#${heading.id}`);
+  });
+
+  it("only retargets local fragments with a sanitized id in this answer", () => {
+    const other: EneoUIMessage = {
+      ...answer,
+      id: "another-answer",
+      parts: [{ type: "text", text: '<h3 id="unrelated">Annat svar</h3>' }]
+    };
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        { type: "text", text: '<h3 id="räkning">Räkning</h3>' },
+        {
+          type: "text",
+          text: [
+            "[Belopp](#r%C3%A4kning)",
+            "[Redan rätt](#user-content-r%C3%A4kning)",
+            "[Externt](https://example.com/#r%C3%A4kning)",
+            "[Sidan](#main-content)",
+            "[Annat](#unrelated)",
+            "[Felaktigt](#%AA)"
+          ].join("\n\n")
+        }
+      ]
+    };
+    renderMessages(
+      <>
+        <ChatMessage message={other} assistant={assistant} />
+        <ChatMessage message={message} assistant={assistant} />
+      </>
+    );
+    expect(screen.getByRole("heading", { name: "Räkning" }).id).toBe("user-content-räkning");
+    for (const [name, href] of [
+      ["Belopp", "#user-content-r%C3%A4kning"],
+      ["Redan rätt", "#user-content-r%C3%A4kning"],
+      ["Externt", "https://example.com/#r%C3%A4kning"],
+      ["Sidan", "#main-content"],
+      ["Annat", "#unrelated"],
+      ["Felaktigt", "#%AA"]
+    ] as const) {
+      expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+    }
+  });
+
+  it("updates a forward link as its target appears and disappears during streaming", async () => {
+    function turn(text: string) {
+      const message: EneoUIMessage = {
+        ...answer,
+        parts: [
+          { type: "text", text: "[Hoppa](#cost)", state: "done" },
+          { type: "text", text, state: "streaming" }
+        ]
+      };
+      return <ChatMessage message={message} assistant={assistant} isStreaming />;
+    }
+    const { rerender } = renderMessages(turn("Pågår"));
+    const href = () => screen.getByRole("link", { name: "Hoppa" }).getAttribute("href");
+    expect(href()).toBe("#cost");
+    rerender(turn('<h3 id="cost">Kostnad</h3>'));
+    await waitFor(() => expect(href()).toBe("#user-content-cost"));
+    rerender(turn('<h3 id="other">Nytt avsnitt</h3>'));
+    await waitFor(() => expect(href()).toBe("#cost"));
   });
 
   it("shows imported document properties in the inline citation preview", async () => {
