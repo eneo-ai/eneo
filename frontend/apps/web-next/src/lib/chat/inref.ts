@@ -2,7 +2,7 @@
  * Backend RAG answers cite sources inline with `<inref id="xxxxxxxx"/>` tags,
  * where the id is an 8-hex prefix of the referenced source's id (backend
  * REFERENCE_PATTERN in assistant_service.py). These helpers rewrite the tags
- * to private markers the citation remark plugin renders as numbered chips,
+ * to private markers the citation rehype plugin renders as numbered chips,
  * hide a tag that is still streaming in, and strip tags for clipboard copy.
  */
 

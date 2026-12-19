@@ -1,6 +1,8 @@
+import type { Element } from "hast";
+import { controlMarker } from "@/components/ai-elements/answer-markdown";
 import { useTranslations } from "use-intl";
 import { useMemo, type ComponentProps } from "react";
-import { citationNumber, useCitationRemarkPlugins } from "@/components/ai-elements/citation";
+import { citationNumber, useCitationRehypePlugins } from "@/components/ai-elements/citation";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { trimPartialInref } from "@/lib/chat/inref";
 
@@ -37,11 +39,11 @@ export function WidgetAnswer({
       return index === null ? "" : `${index + 1}`;
     });
   }, [answer, streaming, referenceIndex]);
-  const remarkPlugins = useCitationRemarkPlugins(sourceCount, prefix);
+  const rehypePlugins = useCitationRehypePlugins(sourceCount, prefix);
   const components = useMemo(
     () => ({
-      a: ({ href, children, title }: ComponentProps<"a">) => {
-        const number = citationNumber(href, prefix, sourceCount);
+      a: ({ href, children, title, node }: ComponentProps<"a"> & { node?: Element }) => {
+        const number = citationNumber(controlMarker(node), prefix, sourceCount);
         if (number !== null) {
           return (
             <a
@@ -77,7 +79,7 @@ export function WidgetAnswer({
     <MessageResponse
       className="widget-answer text-ax-text text-sm leading-normal"
       isAnimating={streaming}
-      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
       components={components}
     >
       {text}
