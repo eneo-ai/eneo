@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import {
   CitationSourcesProvider,
-  useCitationRemarkPlugins
+  useCitationRehypePlugins
 } from "@/components/ai-elements/citation";
 import { ANSWER_TEXT_CLASS, MessageResponse } from "@/components/ai-elements/message";
 import { iconUrl } from "@/components/composites/icon-field";
@@ -40,7 +40,7 @@ import {
   answerLinkComponents,
   documentNames,
   DocumentLinksProvider,
-  useDocumentNameRemarkPlugins
+  useDocumentNameRehypePlugins
 } from "./answer-links";
 import { DocumentLine, DraftLine, type DocumentLineKind } from "./document-line";
 import {
@@ -630,7 +630,7 @@ function AssistantMessage({
     () => documentNames(documents.flatMap((document) => document.versions)),
     [documents]
   );
-  const documentPlugins = useDocumentNameRemarkPlugins(names);
+  const documentPlugins = useDocumentNameRehypePlugins(names);
   const documentLinks = useMemo(
     () => ({
       names,
@@ -669,8 +669,8 @@ function AssistantMessage({
   );
   const sources = activity.sources;
   const sourceIds = sources.map((source) => source.sourceId);
-  const citationPlugins = useCitationRemarkPlugins(sources.length, message.id);
-  const remarkPlugins = useMemo(
+  const citationPlugins = useCitationRehypePlugins(sources.length, message.id);
+  const rehypePlugins = useMemo(
     () => [...citationPlugins, ...documentPlugins],
     [citationPlugins, documentPlugins]
   );
@@ -719,7 +719,7 @@ function AssistantMessage({
                 <DocumentLinksProvider value={documentLinks}>
                   <MessageResponse
                     className={ANSWER_TEXT_CLASS}
-                    remarkPlugins={remarkPlugins}
+                    rehypePlugins={rehypePlugins}
                     components={answerLinkComponents}
                     isAnimating={streamingThis}
                   >

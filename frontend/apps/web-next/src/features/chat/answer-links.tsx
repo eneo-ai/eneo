@@ -1,23 +1,27 @@
+import type { Element, ElementContent, Root } from "hast";
 import { useTranslations } from "use-intl";
 import { createContext, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
+import {
+  answerControl,
+  controlMarker,
+  linkAnswerText
+} from "@/components/ai-elements/answer-markdown";
 import { citationComponents } from "@/components/ai-elements/citation";
 import type { GeneratedDocument } from "./side-panel/document-versions";
 
 /**
- * Document names in an answer. A remark plugin turns every mention of a
+ * Document names in an answer. A rehype plugin turns every mention of a
  * document the conversation holds ("se Projektplan") into a `#eneo-doc-N`
- * link node, N indexing the names it was given, and the `a` component
+ * control marker, N indexing the names it was given, and the `a` component
  * override renders exactly those as buttons that open the document in the
  * side panel. Every other link falls through to the citation link, which
  * handles `#…-cite-N` chips and plain links.
  */
 
-type MdNode = { type: string; value?: string; url?: string; children?: MdNode[] };
-
 const DOC_LINK = /^#eneo-doc-(\d{1,3})$/;
 
-function splitNames(value: string, names: string[]): MdNode[] {
-  const out: MdNode[] = [];
+function splitNames(value: string, names: string[]): ElementContent[] | undefined {
+  const out: ElementContent[] = [];
   let rest = value;
   while (rest) {
     let best: { index: number; at: number } | null = null;
@@ -32,40 +36,19 @@ function splitNames(value: string, names: string[]): MdNode[] {
     if (!best) break;
     const name = names[best.index]!;
     if (best.at > 0) out.push({ type: "text", value: rest.slice(0, best.at) });
-    out.push({
-      type: "link",
-      url: `#eneo-doc-${best.index}`,
-      children: [{ type: "text", value: name }]
-    });
+    out.push(answerControl(`#eneo-doc-${best.index}`, name));
     rest = rest.slice(best.at + name.length);
   }
-  if (out.length === 0) return [{ type: "text", value }];
+  if (out.length === 0) return;
   if (rest) out.push({ type: "text", value: rest });
   return out;
 }
 
-function transform(node: MdNode, names: string[]) {
-  if (!node.children) return;
-  const next: MdNode[] = [];
-  for (const child of node.children) {
-    if (child.type === "text" && child.value) {
-      next.push(...splitNames(child.value, names));
-    } else {
-      // Code and existing links keep their text as it is.
-      if (child.type !== "code" && child.type !== "inlineCode" && child.type !== "link") {
-        transform(child, names);
-      }
-      next.push(child);
-    }
-  }
-  node.children = next;
-}
-
 type DocumentNamesOptions = { names: string[] };
 
-function documentNamesRemark({ names }: DocumentNamesOptions) {
-  return (tree: MdNode) => {
-    if (names.length > 0) transform(tree, names);
+function documentNamesRehype({ names }: DocumentNamesOptions) {
+  return (tree: Root) => {
+    if (names.length > 0) linkAnswerText(tree, (value) => splitNames(value, names));
   };
 }
 
@@ -81,15 +64,15 @@ export function documentNames(documents: readonly GeneratedDocument[]): string[]
   return [...names].sort((a, b) => b.length - a.length);
 }
 
-type DocumentNamesPlugin = [typeof documentNamesRemark, DocumentNamesOptions];
+type DocumentNamesPlugin = [typeof documentNamesRehype, DocumentNamesOptions];
 
-/** The remark plugin list that links document names, stable while the names are. */
-export function useDocumentNameRemarkPlugins(names: string[]): DocumentNamesPlugin[] {
+/** The rehype plugin list that links document names, stable while the names are. */
+export function useDocumentNameRehypePlugins(names: string[]): DocumentNamesPlugin[] {
   const key = names.join("\u0000");
   // Streamdown caches processors by plugin name and serialized options, so
   // the same names give the same processor.
   return useMemo(
-    () => (names.length > 0 ? [[documentNamesRemark, { names }]] : []),
+    () => (names.length > 0 ? [[documentNamesRehype, { names }]] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are compared by content
     [key]
   );
@@ -116,10 +99,11 @@ export function DocumentLinksProvider({
 
 const CitationLink = citationComponents.a;
 
-function AnswerLink(props: ComponentProps<"a"> & { node?: unknown }) {
+function AnswerLink(props: ComponentProps<"a"> & { node?: Element }) {
   const t = useTranslations();
   const links = useContext(DocumentLinksContext);
-  const match = typeof props.href === "string" ? DOC_LINK.exec(props.href) : null;
+  const marker = controlMarker(props.node);
+  const match = marker ? DOC_LINK.exec(marker) : null;
   const name = match && links ? links.names[Number(match[1])] : undefined;
   const file = name ? links?.fileFor(name) : undefined;
   if (file && links) {

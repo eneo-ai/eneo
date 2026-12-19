@@ -9,7 +9,7 @@ import {
   CitationSourcesProvider,
   citationComponents,
   citationNumber,
-  remarkCitations
+  rehypeCitations
 } from "./citation";
 import { answerHeadingLevel } from "./markdown-components";
 import { katexStore } from "./math";
@@ -51,10 +51,10 @@ function Answer({
   onOpenSource: (index: number, trigger: HTMLElement) => void;
 }) {
   // Memoized like the chat does, so blocks are not re-parsed every render.
-  const remarkPlugins = useMemo(() => [remarkCitations(SOURCES.length, "msg-1")], []);
+  const rehypePlugins = useMemo(() => [rehypeCitations(SOURCES.length, "msg-1")], []);
   return (
     <CitationSourcesProvider value={SOURCES} prefix="msg-1" onOpenSource={onOpenSource}>
-      <MessageResponse remarkPlugins={remarkPlugins} components={citationComponents}>
+      <MessageResponse rehypePlugins={rehypePlugins} components={citationComponents}>
         {resolveInrefs(text, SOURCE_IDS)}
       </MessageResponse>
     </CitationSourcesProvider>
@@ -69,7 +69,7 @@ function renderAnswer(
 }
 
 describe("MessageResponse", () => {
-  // Regression: passing remarkPlugins replaced Streamdown's defaults (GFM), so
+  // Regression: passing rehypePlugins replaced Streamdown's defaults (GFM), so
   // tables rendered as raw `| a | b |` text.
   it("renders GFM tables as real tables while citations still resolve", () => {
     const { container } = renderAnswer();

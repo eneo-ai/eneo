@@ -65,6 +65,74 @@ function renderMessages(ui: React.ReactNode) {
 }
 
 describe("ChatMessage", () => {
+  it("keeps a document preview button when a heading uses its internal link ID", () => {
+    const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [{ type: "text", text: '<h3 id="eneo-doc-0">Planering</h3>\n\nLäs Plan.pdf här.' }]
+    };
+    renderMessages(
+      <ChatMessage
+        message={message}
+        assistant={assistant}
+        documents={[{ latest: file, versions: [file] }]}
+      />
+    );
+    expect(screen.getByRole("button", { name: /Förhandsgranska Plan.pdf/ }).textContent).toBe(
+      "Plan.pdf"
+    );
+  });
+
+  it("keeps an inline citation button when a heading uses its internal link ID", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        ...answer.parts.filter((part) => part.type === "source-document"),
+        {
+          type: "text",
+          text: `<h3 id="${answer.id}-cite-1">Lagstöd</h3>\n\nSe lagen<inref id="abcd1234"/>.`
+        }
+      ]
+    };
+    const open = vi.fn();
+    renderMessages(<ChatMessage message={message} assistant={assistant} onActivityToggle={open} />);
+    const paragraph = screen.getByText(/Se lagen/).closest("p")!;
+    const chip = within(paragraph).getByRole("button", { name: /Källa 1/ });
+    fireEvent.click(chip);
+    expect(open).toHaveBeenCalledWith(chip, { tab: "sources", source: 0 });
+  });
+
+  it("keeps authored fragments, HTML attributes, links and code separate from answer controls", () => {
+    const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
+    const text = [
+      "[Rubrik](#eneo-doc-0) [Källtext](#a-1-cite-1) [Prefix](#user-content-eneo-doc-0)",
+      '<a href="#eneo-doc-0" data-answer-control="#eneo-doc-0">Ankare</a>',
+      "[Plan.pdf](https://example.com/doc) och `Plan.pdf`",
+      "<pre>Plan.pdf</pre>"
+    ].join("\n\n");
+    const message = {
+      ...answer,
+      parts: answer.parts.map((part) => (part.type === "text" ? { ...part, text } : part))
+    };
+    renderMessages(
+      <ChatMessage
+        message={message}
+        assistant={assistant}
+        documents={[{ latest: file, versions: [file] }]}
+      />
+    );
+    for (const [name, href] of [
+      ["Rubrik", "#eneo-doc-0"],
+      ["Källtext", "#a-1-cite-1"],
+      ["Prefix", "#user-content-eneo-doc-0"],
+      ["Ankare", "#eneo-doc-0"],
+      ["Plan.pdf", "https://example.com/doc"]
+    ] as const) {
+      expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+    }
+    expect(screen.queryByRole("button", { name: /Förhandsgranska Plan/ })).toBeNull();
+  });
+
   it("shows imported document properties in the inline citation preview", async () => {
     const message = {
       ...answer,
