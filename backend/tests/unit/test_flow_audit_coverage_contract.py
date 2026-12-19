@@ -733,6 +733,9 @@ FLOW_ROUTE_AUDIT_CONTRACTS: dict[str, FlowAuditContract] = {
         ),
         idempotency="the reviewed checksum, target state, and mapping decision identify replays",
     ),
+    "check_flow_run_json": _no_business_event(
+        owner="flow_upload_router.check_flow_run_json",
+    ),
     "preview_flow_security_classification": _no_business_event(
         owner=(
             "flow_security_classification_router.preview_flow_security_classification"

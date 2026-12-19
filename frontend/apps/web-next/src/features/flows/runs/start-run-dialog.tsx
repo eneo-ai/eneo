@@ -77,6 +77,7 @@ import {
 } from "./run-form-fields";
 import { flowErrorText, refusalText } from "./run-messages";
 import {
+  checkRunJson,
   newIdempotencyKey,
   runContractQueryOptions,
   runKeys,
@@ -246,6 +247,7 @@ type Review = {
   request: RunCreateRequest;
   uploads: UploadsByStep;
   summary: StartSummary;
+  checkUnavailable: boolean;
   /** Null unless the browser could not confirm a local copy of omitted audio. */
   audioLossAccepted: boolean | null;
 };
@@ -259,6 +261,8 @@ function StartRunForm({
   toolNoticeId,
   reviewed,
   onReview,
+  check,
+  onCheck,
   onPendingChange,
   onStarted,
   onSaveForLater,
@@ -274,6 +278,8 @@ function StartRunForm({
   reviewed: Review | null;
   /** Shows the summary of what the form sends, or (null) the form again. */
   onReview: (summary: Review | null) => void;
+  check: AbortController | null;
+  onCheck: (controller: AbortController | null) => void;
   onPendingChange: (pending: boolean) => void;
   onStarted: (run: RunPublic) => void;
   /** Closes the form; its recordings stay on the device to continue later. */
@@ -474,6 +480,35 @@ function StartRunForm({
     return startRun(flow.id, body, key);
   }
 
+  function focusJson(key: "json" | "structured") {
+    const id = structuredAnchor(formId, key);
+    focusFirstControl(id);
+    // Keep the explanation below the field above the sticky actions.
+    document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  function showJsonProblem(error: EneoApiError) {
+    if (!structured) return false;
+    if (error.reason === "flow_run_input_payload_too_large") {
+      showFormProblem(
+        t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) }),
+        t("flow_runs_input_too_large")
+      );
+      return true;
+    }
+    const key = error.context?.field_name;
+    if (
+      error.reason === "flow_input_required_field_missing" &&
+      (key === "json" || key === "structured") &&
+      structured.keys.includes(key)
+    ) {
+      flushSync(() => setJsonErrors({ [key]: "missingValue" }));
+      focusJson(key);
+      return true;
+    }
+    return false;
+  }
+
   const start = useMutation({
     mutationFn: send,
     onMutate: () => onPendingChange(true),
@@ -495,22 +530,7 @@ function StartRunForm({
         );
         return;
       }
-      if (structured && error.reason === "flow_run_input_payload_too_large") {
-        showFormProblem(
-          t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) })
-        );
-        return;
-      }
-      const key = error.context?.field_name;
-      if (
-        error.reason === "flow_input_required_field_missing" &&
-        (key === "json" || key === "structured") &&
-        structured?.keys.includes(key)
-      ) {
-        flushSync(() => setJsonErrors({ [key]: "missingValue" }));
-        focusFirstControl(structuredAnchor(formId, key));
-        return;
-      }
+      if (showJsonProblem(error)) return;
       const message = refusalText(error, t);
       const targets = refusalTargets(error, contract);
       const first = targets[0];
@@ -550,9 +570,9 @@ function StartRunForm({
     }
   });
 
-  function submit(event: React.SubmitEvent<HTMLFormElement>) {
+  async function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!contractCurrent || start.isPending || waitingForText) return;
+    if (check || !contractCurrent || start.isPending || waitingForText) return;
     if (reviewed) {
       if (reviewed.audioLossAccepted !== false) void startNow(reviewed);
       return;
@@ -574,10 +594,7 @@ function StartRunForm({
       const firstField = fields.find((field) => foundFields[field.name]);
       if (firstField) return focusFirstControl(fieldAnchorId(formId, firstField.name));
       if (checked?.first) {
-        const id = structuredAnchor(formId, checked.first);
-        focusFirstControl(id);
-        // Keep the explanation below the field above the sticky actions.
-        document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
+        focusJson(checked.first);
         return true;
       }
       if (freeTextNeeded && !freeText.trim()) return focusFirstControl(freeTextAnchor);
@@ -632,14 +649,64 @@ function StartRunForm({
       );
       return;
     }
+    let checkUnavailable = false;
+    if (structured?.check_references && checked?.answers) {
+      const controller = new AbortController();
+      onCheck(controller);
+      announce(t("flow_runs_json_check_pending"));
+      let failure: unknown;
+      try {
+        await checkRunJson(
+          flow.id,
+          contract.published_flow_version,
+          checked.answers,
+          controller.signal
+        );
+      } catch (error) {
+        failure = error;
+      }
+      if (controller.signal.aborted) return;
+      // Restore interaction before focusing a field or the review heading.
+      flushSync(() => onCheck(null));
+      if (!currentSelection(contract, uploads)) return;
+      if (
+        failure instanceof EneoApiError &&
+        failure.status < 500 &&
+        failure.status !== 408 &&
+        failure.status !== 429
+      ) {
+        if (showJsonProblem(failure)) return;
+        void queryClient.invalidateQueries({ queryKey: runKeys.contract(flow.id) });
+        showFormProblem(
+          failure.reason === "flow_run_stale_version"
+            ? t("flow_runs_version_changed")
+            : refusalText(failure, t),
+          t("flow_runs_json_check_failed")
+        );
+        return;
+      }
+      // Admission repeats the check. A timeout here cannot have started a run.
+      checkUnavailable = failure !== undefined;
+    }
     setUpdated(false);
     onReview({
+      checkUnavailable,
       contract,
       uploads,
       request,
       summary: startSummary(contract, { ...choices, runLabel: name }, request),
       audioLossAccepted: atRisk ? false : null
     });
+  }
+
+  function currentSelection(version: RunContract, files: UploadsByStep) {
+    const current = queryClient.getQueryState(runKeys.contract(flow.id));
+    // A failed refresh has its own retry. Keep the review and the answers in place.
+    if (current?.status === "error") return false;
+    if (current?.status === "success" && current.data === version && isCurrent(files)) return true;
+    onReview(null);
+    showFormProblem(t("flow_runs_selection_changed"));
+    return false;
   }
 
   async function startNow(review: Review) {
@@ -654,18 +721,7 @@ function StartRunForm({
       onPendingChange(false);
     }
     // The query may have refreshed while the live transcript was settling.
-    const current = queryClient.getQueryState(runKeys.contract(flow.id));
-    // A failed refresh has its own retry. Keep the review and the answers in place.
-    if (current?.status === "error") return;
-    if (
-      current?.status !== "success" ||
-      current.data !== review.contract ||
-      !isCurrent(review.uploads)
-    ) {
-      onReview(null);
-      showFormProblem(t("flow_runs_selection_changed"));
-      return;
-    }
+    if (!currentSelection(review.contract, review.uploads)) return;
     const liveTranscripts = Object.fromEntries(
       inputs.flatMap((input) => {
         const id = recorders.current
@@ -762,7 +818,9 @@ function StartRunForm({
       {structured && (
         <>
           {structured.keys.length > 1 && (
-            <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_pair")}</p>
+            <p className="text-ax-text-secondary m-0 text-sm">
+              {t(structured.check_references ? "flow_runs_json_pair_check" : "flow_runs_json_pair")}
+            </p>
           )}
           {structured.keys.map((name) => (
             <StructuredRunField
@@ -770,6 +828,7 @@ function StartRunForm({
               formId={formId}
               name={name}
               multiple={structured.keys.length > 1}
+              checkReferences={structured.check_references}
               value={jsonDraft[name] ?? ""}
               problem={jsonErrors[name]}
               onReading={trackRead}
@@ -932,6 +991,13 @@ function StartRunForm({
           headingRef={summaryHeading}
           notices={
             <>
+              {reviewed.checkUnavailable && (
+                <Banner
+                  status="warning"
+                  title={t("flow_runs_json_check_unavailable")}
+                  collapsible={false}
+                />
+              )}
               {excludedRecordings}
               {reviewed.audioLossAccepted !== null && (
                 <CheckboxInput
@@ -954,6 +1020,7 @@ function StartRunForm({
       <form
         id={formId}
         hidden={reviewed !== null}
+        inert={!!check}
         noValidate
         onSubmit={submit}
         className="flex flex-col gap-5 [&_:focus]:scroll-my-4 [&_button:focus]:scroll-my-12"
@@ -1026,6 +1093,8 @@ export function StartRunDialog({
   const formId = useId();
   const toolNoticeId = useId();
   const [pending, setPending] = useState(false);
+  const [check, setCheck] = useState<AbortController | null>(null);
+  useEffect(() => () => check?.abort(), [check]);
   const [confirmClose, setConfirmClose] = useState(false);
   // What closing would throw away: a recording, or what was filled in and uploaded.
   const [closeLoses, setCloseLoses] = useState<"recording" | "input">("recording");
@@ -1036,8 +1105,10 @@ export function StartRunDialog({
   if (shownOpen !== open) {
     setShownOpen(open);
     setReviewed(null);
+    setCheck(null);
   }
   const summaryHeading = useRef<HTMLHeadingElement>(null);
+  const reviewOpenedAt = useRef(0);
   const form = useRef<StartRunFormHandle>(null);
   // Read once per opening: a read when the person comes back to the tab (a phone that was locked
   // mid-recording) would only risk the form; a start the republished flow refuses reads it again.
@@ -1075,7 +1146,10 @@ export function StartRunDialog({
 
   function review(next: Review | null) {
     flushSync(() => setReviewed(next));
-    if (next && !reviewed) summaryHeading.current?.focus();
+    if (next && !reviewed) {
+      reviewOpenedAt.current = performance.now();
+      summaryHeading.current?.focus();
+    }
   }
 
   function backToForm() {
@@ -1085,6 +1159,10 @@ export function StartRunDialog({
 
   function requestOpenChange(next: boolean) {
     if (!next && pending) return;
+    if (!next && check) {
+      check.abort();
+      setCheck(null);
+    }
     // A recording exists only in this form: closing it throws the recording away.
     if (!next && form.current?.holdsRecording()) {
       setCloseLoses("recording");
@@ -1129,6 +1207,8 @@ export function StartRunDialog({
             toolNoticeId={toolNoticeId}
             reviewed={reviewed}
             onReview={review}
+            check={check}
+            onCheck={setCheck}
             onPendingChange={setPending}
             onStarted={onStarted}
             onSaveForLater={() => {
@@ -1169,6 +1249,15 @@ export function StartRunDialog({
         form={formId}
         variant="primary"
         label={reviewed ? startLabel : t("flow_runs_summary_next")}
+        onClick={(event) => {
+          // Review becomes Start in place. Touch browsers can report both taps
+          // as single clicks. Keyboard and assistive clicks have no click count.
+          if (!reviewed || event.detail === 0) return;
+          if (event.detail > 1 || performance.now() - reviewOpenedAt.current < 500) {
+            event.preventDefault();
+            summaryHeading.current?.focus();
+          }
+        }}
         aria-describedby={
           !contractCurrent
             ? refreshErrorId
@@ -1177,8 +1266,8 @@ export function StartRunDialog({
               : undefined
         }
         isDisabled={!contractCurrent || reviewed?.audioLossAccepted === false}
-        isLoading={pending}
-        isInterruptible
+        isLoading={pending || !!check}
+        isInterruptible={!check}
       />
     ) : null;
 

@@ -335,6 +335,7 @@ async def test_public_json_input_contract(
         assert contract.json_input.model_dump() == {
             "keys": keys,
             "requires_text": requires_text,
+            "check_references": False,
             "max_bytes": 2048 - len(b'"expected_flow_version":123,'),
         }
 

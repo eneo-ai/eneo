@@ -638,6 +638,7 @@ class _PublishedInputs:
     json_steps: list[FlowJsonInputStepPublic]
     required_keys: set[str]
     unsupported_step: int | None
+    check_references: bool
 
     def json_contract(
         self, runtime: PublishedRuntimeInputs, inline_limit: int
@@ -667,6 +668,7 @@ class _PublishedInputs:
         return FlowJsonInputPublic(
             keys=keys,
             requires_text=requires_text,
+            check_references=self.check_references,
             max_bytes=inline_payload_size(minimum) + remaining,
         )
 
@@ -708,6 +710,7 @@ def _published_inputs(
         json_steps=json_steps,
         required_keys=inputs.required_keys,
         unsupported_step=inputs.unsupported_step,
+        check_references=inputs.checks_json_references(definition),
     )
 
 

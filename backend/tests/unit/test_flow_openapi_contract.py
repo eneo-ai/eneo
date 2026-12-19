@@ -523,6 +523,7 @@ def _find_parameter(operation: dict, *, name: str, location: str) -> dict:
 REQUIRED_PATHS: dict[str, set[str]] = {
     "/api/v1/flows/{id}/published/": {"get"},
     "/api/v1/flows/{id}/run-contract/": {"get"},
+    "/api/v1/flows/{id}/run-contract/check-json/": {"post"},
     "/api/v1/flows/{id}/steps/{step_id}/runtime-files/": {"post"},
     "/api/v1/flows/{id}/runtime-files/{file_id}/": {"delete"},
     "/api/v1/flows/{id}/template-files/": {"post"},
@@ -732,6 +733,12 @@ def test_flow_runtime_operation_ids_are_owned_by_endpoint_registry() -> None:
 
 
 REQUIRED_ERROR_RESPONSES: dict[tuple[str, str], set[str]] = {
+    ("/api/v1/flows/{id}/run-contract/check-json/", "post"): {
+        "400",
+        "403",
+        "404",
+        "422",
+    },
     (
         "/api/v1/flows/{id}/",
         "get",
@@ -898,6 +905,7 @@ FLOW_SETTINGS_INVALID_PAYLOAD_MESSAGES: dict[str, str] = {
 }
 
 REQUIRED_TYPED_ERROR_CODES: dict[tuple[str, str], set[str]] = {
+    ("/api/v1/flows/{id}/run-contract/check-json/", "post"): {"400", "403", "404"},
     (
         "/api/v1/flows/{id}/",
         "get",
@@ -3809,6 +3817,7 @@ def test_openapi_non_result_step_identity_exceptions_stay_nullable(
     [
         ("/api/v1/flows/{id}/runs/", "post"),
         ("/api/v1/flows/{id}/run-contract/", "get"),
+        ("/api/v1/flows/{id}/run-contract/check-json/", "post"),
         ("/api/v1/flows/{id}/steps/{step_id}/runtime-files/", "post"),
         ("/api/v1/flows/{id}/graph/", "get"),
     ],

@@ -24,6 +24,7 @@ export function StructuredRunField({
   formId,
   name,
   multiple,
+  checkReferences,
   value,
   problem,
   onReading,
@@ -32,6 +33,7 @@ export function StructuredRunField({
   formId: string;
   name: JsonInputKey;
   multiple: boolean;
+  checkReferences?: boolean;
   value: string;
   problem: StructuredErrors[JsonInputKey];
   onReading: (name: JsonInputKey, active: boolean) => void;
@@ -108,7 +110,11 @@ export function StructuredRunField({
       <TextArea
         ref={area}
         label={label}
-        description={multiple ? undefined : t("flow_runs_json_hint")}
+        description={
+          multiple
+            ? undefined
+            : t(checkReferences ? "flow_runs_json_hint_check" : "flow_runs_json_hint")
+        }
         value={value}
         onChange={(next) => {
           pending.current = null;

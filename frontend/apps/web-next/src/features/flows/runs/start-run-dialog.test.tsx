@@ -1034,6 +1034,136 @@ describe("StartRunDialog", () => {
     });
   });
 
+  const checkable = {
+    ...webJson,
+    form_fields: [namingField],
+    json_input: { ...webJson.json_input, check_references: true }
+  };
+  const checkJson = "POST /api/v1/flows/{id}/run-contract/check-json/";
+
+  it("checks only JSON and the version before review, then starts with all answers", async () => {
+    const { dialog, onStarted } = await openDialog({
+      ...checkable,
+      json_input: { ...checkable.json_input, requires_text: true }
+    });
+    const view = within(dialog);
+    const area = view.getByRole("textbox", { name: /Underlag som JSON/ });
+    const next = button(dialog, messages.flow_runs_summary_next);
+    const posts = () => api.stub.calls.filter((call) => call.method === "POST");
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
+    fireEvent.change(view.getByLabelText(/^Text/), { target: { value: "Förslag" } });
+    fireEvent.change(area, { target: { value: "{" } });
+    fireEvent.click(next);
+    expect(posts()).toHaveLength(0);
+
+    api.routes[checkJson] = () => ({
+      status: 400,
+      body: {
+        message: "Missing input",
+        code: "flow_input_required_field_missing",
+        context: { field_name: "json" }
+      }
+    });
+    fireEvent.change(area, { target: { value: '{"a":0}' } });
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(next);
+    await view.findByText(messages.flow_runs_json_error_missingValue);
+    expect(document.activeElement).toBe(area);
+    expect(view.getByDisplayValue("A-12")).toBeTruthy();
+    expect(view.getByDisplayValue('{"a":0}')).toBe(area);
+    expect(posts()[0]?.init.body).toEqual({
+      expected_flow_version: 4,
+      input_payload_json: { json: { a: 0 } }
+    });
+    expect(view.queryByText(messages.flow_runs_summary_title)).toBeNull();
+
+    api.routes[checkJson] = () => ({ status: 204, body: undefined });
+    fireEvent.change(area, { target: { value: '{"b":0}' } });
+    fireEvent.click(next);
+    await view.findByText(messages.flow_runs_summary_title);
+    const start = button(dialog, messages.flow_runs_start_submit);
+    // Both click counts occur on a second tap immediately after Review.
+    expect(fireEvent.click(start, { detail: 2 })).toBe(false);
+    expect(fireEvent.click(start, { detail: 1 })).toBe(false);
+    expect(posts()).toHaveLength(2);
+    expect(onStarted).not.toHaveBeenCalled();
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(start, { detail: 0 });
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(posts()[2]?.init.body).toEqual({
+      expected_flow_version: 4,
+      input_payload_json: { json: { b: 0 }, arende: "A-12", text: "Förslag" }
+    });
+  });
+
+  it("rechecks a changed publication without losing the JSON or starting a run", async () => {
+    const { dialog } = await openDialog(checkable);
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[0]" }
+    });
+    api.routes[CONTRACT] = () => ({ body: { ...checkable, published_flow_version: 5 } });
+    api.routes[checkJson] = () => ({
+      status: 400,
+      body: { message: "Republished", code: "flow_run_stale_version" }
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByText(messages.flow_runs_version_changed);
+    await waitFor(() =>
+      expect(api.stub.calls.filter((c) => c.path.endsWith("/run-contract/"))).toHaveLength(2)
+    );
+    expect(view.getByDisplayValue("[0]")).toBeTruthy();
+    expect(view.getByDisplayValue("A-12")).toBeTruthy();
+    expect(view.queryByText(messages.flow_runs_summary_title)).toBeNull();
+    api.routes[checkJson] = () => ({ status: 204, body: undefined });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByText(messages.flow_runs_summary_title);
+    expect(api.stub.calls.filter((c) => c.method === "POST").map((c) => c.init.body)).toEqual([
+      { expected_flow_version: 4, input_payload_json: { json: [0] } },
+      { expected_flow_version: 5, input_payload_json: { json: [0] } }
+    ]);
+  });
+
+  it("ignores a late response when the person cancels the check and keeps editing", async () => {
+    const { dialog, onStarted } = await openDialog(checkable);
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[0]" }
+    });
+    api.routes[checkJson] = () => ({ status: 204, body: undefined });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.cancel));
+    const confirmation = await screen.findByRole("alertdialog");
+    fireEvent.click(button(confirmation, messages.flow_run_dialog_close_confirm_keep));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(view.queryByText(messages.flow_runs_summary_title)).toBeNull();
+    expect(view.getByDisplayValue("[0]")).toBeTruthy();
+    expect(onStarted).not.toHaveBeenCalled();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByText(messages.flow_runs_summary_title);
+  });
+
+  it.each([429, 503])(
+    "distinguishes an unavailable check (%i) from an unconfirmed start",
+    async (status) => {
+      const { dialog, onStarted } = await openDialog(checkable);
+      const view = within(dialog);
+      fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
+      fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+        target: { value: "[0]" }
+      });
+      api.routes[checkJson] = () => ({ status, body: { message: "Unavailable" } });
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      await view.findByText(messages.flow_runs_json_check_unavailable);
+      expect(view.queryByText(messages.flow_runs_start_unconfirmed)).toBeNull();
+      expect(onStarted).not.toHaveBeenCalled();
+      fireEvent.click(button(dialog, messages.back));
+      expect(view.getByDisplayValue("[0]")).toBeTruthy();
+    }
+  );
+
   it("returns to the JSON field without losing other answers when a nested value is missing", async () => {
     const { dialog } = await openDialog({ ...webJson, form_fields: [namingField] });
     const view = within(dialog);

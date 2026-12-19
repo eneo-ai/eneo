@@ -5485,7 +5485,8 @@ export interface paths {
      *       whether the run may choose `speaker_labels`
      *
      *     Recommended consumer flow:
-     *     1. Render `form_fields` as the run form.
+     *     1. Render `form_fields` as the run form. If `json_input.check_references` is true,
+     *        check the JSON with `check_flow_run_json` before uploading files.
      *     2. Upload files before run creation and attach each file id through `step_inputs[step_id].file_ids`.
      *        For browser uploads, compute the initial timeout from the actual file size using
      *        `runtime_upload_policy`, then keep the upload alive while progress events continue.
@@ -5500,6 +5501,29 @@ export interface paths {
     get: operations["get_flow_run_contract"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/flows/{id}/run-contract/check-json/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Check published JSON input references
+     * @description When the published contract sets `json_input.check_references`, send only the
+     *     JSON objects or arrays and the published version before uploading files.
+     *     A successful check creates no run and stores no input. Run creation validates
+     *     the complete request again.
+     */
+    post: operations["check_flow_run_json"];
     delete?: never;
     options?: never;
     head?: never;
@@ -20498,6 +20522,12 @@ export interface components {
     /** FlowJsonInputPublic */
     FlowJsonInputPublic: {
       /**
+       * Check References
+       * @description Use check_flow_run_json to check nested JSON references before uploading files. Run creation checks them again.
+       * @default false
+       */
+      check_references?: boolean;
+      /**
        * Keys
        * @description Supply a separate JSON object or array under each listed key in input_payload_json.
        */
@@ -25268,6 +25298,41 @@ export interface components {
     FlowRunInputFileRetentionReplaceRequest: {
       /** @description The Flow's time for files uploaded as input to its runs, or null to keep them as long as the run. */
       input_files: components["schemas"]["FlowRunInputFileRetention"] | null;
+    };
+    /** FlowRunJsonCheckPayload */
+    FlowRunJsonCheckPayload: {
+      /** Json */
+      json?:
+        | {
+            [key: string]: components["schemas"]["JsonValue"];
+          }
+        | components["schemas"]["JsonValue"][];
+      /** Structured */
+      structured?:
+        | {
+            [key: string]: components["schemas"]["JsonValue"];
+          }
+        | components["schemas"]["JsonValue"][];
+    };
+    /**
+     * FlowRunJsonCheckRequest
+     * @example {
+     *       "expected_flow_version": 3,
+     *       "input_payload_json": {
+     *         "json": {
+     *           "records": [
+     *             {
+     *               "count": 0
+     *             }
+     *           ]
+     *         }
+     *       }
+     *     }
+     */
+    FlowRunJsonCheckRequest: {
+      /** Expected Flow Version */
+      expected_flow_version: number;
+      input_payload_json: components["schemas"]["FlowRunJsonCheckPayload"];
     };
     /**
      * FlowRunLifecycleSource
@@ -67001,6 +67066,90 @@ export interface operations {
         };
       };
       /** @description Flow not found in tenant scope. A deleted flow cannot be run or changed, so it is not found. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "not_found",
+           *       "eneo_error_code": 9000,
+           *       "message": "Flow not found."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+    };
+  };
+  check_flow_run_json: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FlowRunJsonCheckRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Missing JSON value, oversized input, unavailable check, stale version, unpublished flow or `flow_definition_checksum_mismatch`. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "flow_input_required_field_missing",
+           *       "context": {
+           *         "field_name": "json"
+           *       },
+           *       "eneo_error_code": 9007,
+           *       "message": "The JSON input is missing a value required by the flow."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Forbidden. Caller scope, tenant or space permission, and run visibility are evaluated before returning Flow runtime data. Machine-readable codes include `insufficient_scope`, `flow_run_access_denied`, and `flow_service_key_principal_not_supported`. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "insufficient_scope",
+           *       "eneo_error_code": 9001,
+           *       "message": "You do not have permission to run flows."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Flow not found. A deleted flow cannot be run or changed, so it is not found. */
       404: {
         headers: {
           [name: string]: unknown;

@@ -27,13 +27,16 @@ from eneo.database.database import AsyncSession
 from eneo.files.file_models import FilePublic
 from eneo.flows.api import flow_access_context
 from eneo.flows.api.flow_api_common import (
+    FLOW_RUN_FORBIDDEN_DESCRIPTION,
     RETIRED_FLOW_MUTATION_NOT_FOUND_CLAUSE,
     error_response,
 )
 from eneo.flows.api.flow_definition_access import flow_permissions
 from eneo.flows.api.flow_models import FlowRunContractPublic
+from eneo.flows.api.flow_run_contract_models import FlowRunJsonCheckRequest
 from eneo.flows.api.flow_runtime_paths import (
     DELETE_RUNTIME_FILE_PATH,
+    RUN_CONTRACT_CHECK_JSON_PATH,
     RUN_CONTRACT_PATH,
     UPLOAD_STEP_RUNTIME_FILE_PATH,
 )
@@ -148,7 +151,8 @@ Use this endpoint before rendering a run form to discover:
   whether the run may choose `speaker_labels`
 
 Recommended consumer flow:
-1. Render `form_fields` as the run form.
+1. Render `form_fields` as the run form. If `json_input.check_references` is true,
+   check the JSON with `check_flow_run_json` before uploading files.
 2. Upload files before run creation and attach each file id through `step_inputs[step_id].file_ids`.
    For browser uploads, compute the initial timeout from the actual file size using
    `runtime_upload_policy`, then keep the upload alive while progress events continue.
@@ -224,6 +228,73 @@ async def get_flow_run_contract(
                 scope_filter=flow_access_context.get_scope_filter(request),
             ).can_edit
         ),
+    )
+
+
+@router.post(
+    RUN_CONTRACT_CHECK_JSON_PATH,
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="check_flow_run_json",
+    summary="Check published JSON input references",
+    description="""
+When the published contract sets `json_input.check_references`, send only the
+JSON objects or arrays and the published version before uploading files.
+A successful check creates no run and stores no input. Run creation validates
+the complete request again.
+    """,
+    responses={
+        400: error_response(
+            description=(
+                "Missing JSON value, oversized input, unavailable check, stale version, "
+                "unpublished flow or `flow_definition_checksum_mismatch`."
+            ),
+            message="The JSON input is missing a value required by the flow.",
+            eneo_error_code=ErrorCodes.BAD_REQUEST,
+            code=FlowApiErrorCode.INPUT_REQUIRED_FIELD_MISSING,
+            context={"field_name": "json"},
+        ),
+        403: error_response(
+            description=FLOW_RUN_FORBIDDEN_DESCRIPTION,
+            message="You do not have permission to run flows.",
+            eneo_error_code=ErrorCodes.UNAUTHORIZED,
+            code=AccessDenialCode.INSUFFICIENT_SCOPE,
+        ),
+        404: error_response(
+            description=f"Flow not found. {RETIRED_FLOW_MUTATION_NOT_FOUND_CLAUSE}",
+            message="Flow not found.",
+            eneo_error_code=ErrorCodes.NOT_FOUND,
+        ),
+    },
+)
+@endpoint_access(
+    authentication=Authentication.USER,
+    authorization=Authorization.AUTHENTICATED,
+    reason=flow_action_access_reason(FlowApiAction.RUN),
+)
+async def check_flow_run_json(
+    id: UUID,
+    request: Request,
+    check: FlowRunJsonCheckRequest,
+    container: Container = Depends(
+        get_container(with_user=True, with_module_user=True)
+    ),
+) -> Response:
+    await flow_access_context.enforce_flow_scope(
+        request,
+        container,
+        flow_id=id,
+        required_access=FlowApiAction.RUN,
+        allow_service_key_principals=True,
+        require_published_for_service_key=True,
+    )
+    await container.flow_run_service().check_json(
+        flow_id=id,
+        expected_flow_version=check.expected_flow_version,
+        input_payload_json=dict(check.input_payload_json),
+    )
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

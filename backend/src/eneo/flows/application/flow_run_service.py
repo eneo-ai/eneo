@@ -403,6 +403,38 @@ class FlowRunService:
             )
         return normalized
 
+    async def check_json(
+        self,
+        *,
+        flow_id: UUID,
+        expected_flow_version: int,
+        input_payload_json: FlowPersistedJsonObject,
+    ) -> None:
+        """Check published JSON reads without preparing or reserving a run."""
+        published = await self._load_published_run_definition(
+            flow_id=flow_id, expected_flow_version=expected_flow_version
+        )
+        ensure_inline_payload_size_allowed(
+            flow_id=flow_id,
+            allow_nan=False,
+            input_payload_json=build_initial_run_input_envelope(
+                normalized_inline_payload=input_payload_json,
+                flow_version=published.flow_version,
+            ),
+        )
+        definition = published.definition
+        form = definition.metadata().form_schema
+        inputs = published_run_inputs(
+            definition.runtime_steps(),
+            field_names={field.name for field in form.fields} if form else set(),
+        )
+        if not inputs.checks_json_references(definition):
+            raise FlowBadRequestException(
+                "The run contract does not offer a JSON reference check.",
+                code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+            )
+        validate_mixed_run_inputs(inputs, input_payload_json, json_only=True)
+
     async def create_run(
         self,
         *,

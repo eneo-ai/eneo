@@ -296,6 +296,22 @@ export function runEvidenceQueryOptions(
   });
 }
 
+/** A one-off check. Never include a run's form answers, files or idempotency key. */
+export function checkRunJson(
+  flowId: string,
+  version: number,
+  answers: Schema<"FlowRunJsonCheckPayload">,
+  signal: AbortSignal
+) {
+  return unwrap(
+    browserApi.POST("/api/v1/flows/{id}/run-contract/check-json/", {
+      params: { path: { id: flowId } },
+      body: { expected_flow_version: version, input_payload_json: answers },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+    })
+  );
+}
+
 export function startRun(
   flowId: string,
   body: RunCreateRequest,

@@ -27,10 +27,16 @@ def reject_reserved_input_payload_keys(
     )
 
 
-def inline_payload_size(payload: FlowPersistedJsonObject) -> int:
+def inline_payload_size(
+    payload: FlowPersistedJsonObject, *, allow_nan: bool = True
+) -> int:
     return len(
         json.dumps(
-            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=allow_nan,
         ).encode("utf-8")
     )
 
@@ -39,6 +45,7 @@ def ensure_inline_payload_size_allowed(
     *,
     flow_id: UUID,
     input_payload_json: FlowPersistedJsonObject | None,
+    allow_nan: bool = True,
 ) -> None:
     """Refuse a payload over the inline limit, or one holding a lone surrogate:
     a JSON request can escape one, and it is a Python string that is not text,
@@ -47,13 +54,18 @@ def ensure_inline_payload_size_allowed(
     if input_payload_json is None:
         return
     try:
-        payload_size = inline_payload_size(input_payload_json)
+        payload_size = inline_payload_size(input_payload_json, allow_nan=allow_nan)
     except UnicodeEncodeError as exc:
         raise FlowBadRequestException(
             "Flow run input payload contains text that is not valid UTF-8.",
             code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
             context={"flow_id": str(flow_id)},
         ) from exc
+    except ValueError:
+        raise FlowBadRequestException(
+            "The JSON input must contain only finite numbers.",
+            code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+        ) from None
     max_inline_text_bytes = get_settings().flow_max_inline_text_bytes
     if payload_size <= max_inline_text_bytes:
         return
