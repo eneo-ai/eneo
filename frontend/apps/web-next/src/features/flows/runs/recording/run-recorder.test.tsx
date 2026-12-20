@@ -96,10 +96,13 @@ class FakeUpload {
 class FakeMediaRecorder {
   static isTypeSupported = (type: string) => type === "audio/webm;codecs=opus";
   state: RecordingState = "inactive";
-  mimeType = "audio/webm";
+  mimeType: string;
   ondataavailable: ((event: { data: Blob }) => void) | null = null;
   onstop: ((event: Event) => void) | null = null;
   onerror: (() => void) | null = null;
+  constructor(_stream: MediaStream, options: MediaRecorderOptions) {
+    this.mimeType = options.mimeType?.split(";")[0] ?? "audio/webm";
+  }
   start() {
     this.state = "recording";
   }
@@ -110,10 +113,10 @@ class FakeMediaRecorder {
     this.state = "recording";
   }
   requestData() {
-    this.ondataavailable?.({ data: new Blob(["audio"], { type: "audio/webm" }) });
+    this.ondataavailable?.({ data: new Blob(["audio"], { type: this.mimeType }) });
   }
   stop() {
-    this.ondataavailable?.({ data: new Blob(["audio"], { type: "audio/webm" }) });
+    this.ondataavailable?.({ data: new Blob(["audio"], { type: this.mimeType }) });
     this.state = "inactive";
     queueMicrotask(() => this.onstop?.(new Event("stop")));
   }
@@ -300,6 +303,32 @@ afterEach(() => {
 });
 
 describe("RunRecorder in the start dialog", () => {
+  it("records MP4 when the step takes MP4 and the browser also records WebM", async () => {
+    installBrowser();
+    grantMicrophone();
+    vi.spyOn(FakeMediaRecorder, "isTypeSupported").mockImplementation(
+      (type) => type.startsWith("audio/webm") || type.startsWith("audio/mp4")
+    );
+    const contract = audioContract();
+    contract.steps_requiring_input![0]!.accepted_mimetypes = ["audio/mp4"];
+    const { dialog } = await openDialog(contract);
+    await recordAndStop(dialog);
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    expect(FakeUpload.sent[0]!.type).toBe("audio/mp4");
+    expect(FakeUpload.sent[0]!.name).toMatch(/\.m4a$/);
+  });
+
+  it("explains when none of the browser's recording formats match the step", async () => {
+    installBrowser();
+    const contract = audioContract();
+    contract.steps_requiring_input![0]!.accepted_mimetypes = ["audio/mp4"];
+    const { dialog } = await openDialog(contract);
+    expect(within(dialog).getByText(messages.flow_transcript_rec_wrong_type)).toBeTruthy();
+    expect(
+      within(dialog).queryByRole("button", { name: messages.flow_transcript_rec_start })
+    ).toBeNull();
+  });
+
   it("explains in plain words a browser that cannot record, with the upload as the way on", async () => {
     installBrowser({ recorder: false });
     const { dialog } = await openDialog(audioContract());

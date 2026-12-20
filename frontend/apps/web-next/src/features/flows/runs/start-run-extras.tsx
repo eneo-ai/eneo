@@ -133,7 +133,8 @@ type Proposal = ReturnType<typeof reuseProposal>;
 export function useLastInput({
   flowId,
   contract,
-  enabled,
+  enabled: available,
+  hasRejectedEntry,
   values,
   freeText,
   hasName,
@@ -144,6 +145,7 @@ export function useLastInput({
   flowId: string;
   contract: RunContract;
   enabled: boolean;
+  hasRejectedEntry: boolean;
   values: FormValues;
   freeText: string;
   hasName: boolean;
@@ -154,6 +156,7 @@ export function useLastInput({
   const t = useTranslations();
   const announce = useAnnounce();
   const client = useQueryClient();
+  const enabled = available && !hasRejectedEntry;
   const reusable = takesReusableInput(contract);
   const last = lastOwnRunQueryOptions(flowId);
   const source = useQuery({ ...last, enabled: reusable }).data;
@@ -276,9 +279,11 @@ export function useLastInput({
         isInterruptible
         onClick={() => void load()}
       />
-      {!!contract.steps_requiring_input?.length && (
+      {hasRejectedEntry ? (
+        <p className="text-ax-text m-0 text-sm">{t("flow_runs_reuse_invalid")}</p>
+      ) : contract.steps_requiring_input?.length ? (
         <p className="text-ax-text-secondary m-0 text-xs">{t("flow_run_more_reuse_files")}</p>
-      )}
+      ) : null}
       {notice && <p className="text-ax-text m-0 text-sm">{notice.message}</p>}
       <Dialog isOpen={!!proposal} onOpenChange={cancel} width={480} maxHeight="85dvh">
         {proposal && (

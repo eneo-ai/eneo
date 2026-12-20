@@ -4,7 +4,8 @@ import type { useTranslations } from "use-intl";
 // in the viewport corner, so use the same sheet as on touch screens.
 const needsSheet = globalThis.CSS?.supports?.("position-anchor", "--field") === false;
 export const runChoicePresentation = needsSheet ? "bottom-sheet" : "adaptive";
-export const runDatePresentation = needsSheet ? "bottom-sheet" : "adaptive-bottom-sheet";
+// The seven 44px columns in the calendar sheet clip on narrow phones.
+export const runDatePresentation = needsSheet ? "native" : "adaptive-native";
 
 function choiceLabel({ label, value }: { label?: string; value: string }) {
   return <span className="wrap-anywhere whitespace-normal">{label ?? value}</span>;

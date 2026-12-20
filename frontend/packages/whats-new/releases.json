@@ -187,8 +187,8 @@
             "sv": "Kontrollera underlaget innan du startar ett flöde"
           },
           "body": {
-            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Search long lists of options and select “Review inputs” to check your choices, which steps use them and the file order. You can review previous answers before replacing your own. If the flow supports a JSON check, you can also ask the flow assistant to check a fictional example for missing values without starting a run.",
-            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Du kan söka i långa listor med alternativ. Välj ”Kontrollera uppgifter” för att granska dina val, se vilka steg som använder dem och kontrollera filernas ordning. Du kan granska tidigare svar innan de ersätter dina egna. Om flödet stöder JSON-kontroll kan du även be flödesassistenten hitta saknade uppgifter i ett påhittat exempel utan att starta flödet."
+            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Search long lists and select “Review inputs” to check your answers, the steps that use them and the file order. The form flags invalid numbers and dates before review. You can review previous answers before replacing your own. If the flow supports a JSON check, you can also ask the flow assistant to check a fictional example for missing values without starting a run.",
+            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Sök i långa listor och välj ”Kontrollera uppgifter” för att se vilka steg som använder svaren och i vilken ordning filerna skickas. Du får hjälp att rätta ogiltiga tal och datum innan du går vidare. Du kan granska tidigare svar innan de ersätter dina egna. Om flödet stöder JSON-kontroll kan du även be flödesassistenten hitta saknade uppgifter i ett påhittat exempel utan att starta flödet."
           }
         },
         {

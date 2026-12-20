@@ -20,18 +20,26 @@ const CANDIDATES: RecordingOptions[] = [
   { mimeType: "video/webm;codecs=opus", audioBitsPerSecond: SPEECH_OPUS_BITRATE }
 ];
 
-/** The first speech format the browser records, or its own default. */
+type RecordingInput = Pick<RuntimeInput, "input_format" | "accepted_mimetypes">;
+
+/** Prefer the first speech format both the browser and the step support. */
 export function selectRecordingOptions(
+  input: RecordingInput,
   isTypeSupported: (mimeType: string) => boolean
 ): RecordingOptions {
-  const supported = CANDIDATES.find(({ mimeType }) => {
+  const supported = CANDIDATES.filter(({ mimeType }) => {
     try {
       return mimeType ? isTypeSupported(mimeType) : false;
     } catch {
       return false;
     }
   });
-  return supported ?? { audioBitsPerSecond: SPEECH_AAC_BITRATE };
+  // Keep a known mismatch for the form's upload advice. Only an unknown
+  // browser format can fall back to recording with the browser's default.
+  return (
+    supported.find(({ mimeType }) => recordsInto(input, mimeType)) ??
+    supported[0] ?? { audioBitsPerSecond: SPEECH_AAC_BITRATE }
+  );
 }
 
 /** The file extension of a recorded type: `webm`, `ogg`, `m4a`. */
@@ -69,10 +77,7 @@ export function partFileName(
 }
 
 /** Whether a step's files may be recorded: it takes audio in a type this browser records. */
-export function recordsInto(
-  input: Pick<RuntimeInput, "input_format" | "accepted_mimetypes">,
-  mimeType: string | undefined
-): boolean {
+export function recordsInto(input: RecordingInput, mimeType: string | undefined): boolean {
   if (input.input_format !== "audio") return false;
   const accepted = input.accepted_mimetypes ?? [];
   if (accepted.length === 0) return true;

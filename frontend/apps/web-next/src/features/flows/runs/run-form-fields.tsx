@@ -23,8 +23,12 @@ export function focusFirstControl(id: string): boolean {
   const anchor = document.getElementById(id);
   const control =
     anchor?.querySelector<HTMLElement>(
+      'input[aria-invalid="true"]:not([disabled]):not([type=hidden])'
+    ) ??
+    anchor?.querySelector<HTMLElement>(
       ":is(input:not([type=hidden]), textarea, select, button, [tabindex]:not([tabindex='-1'])):not([disabled]):not([aria-disabled=true])"
-    ) ?? (anchor?.hasAttribute("tabindex") ? anchor : null);
+    ) ??
+    (anchor?.hasAttribute("tabindex") ? anchor : null);
   if (!control) return false;
   control.focus();
   return document.activeElement === control;
@@ -43,6 +47,8 @@ export function fieldProblemText(
       return t("flow_runs_field_required", { field: label });
     case "number":
       return t("flow_runs_field_number", { field: label });
+    case "range":
+      return t("flow_runs_field_range");
     case "speakerCount":
       return t("flow_runs_field_speaker_count", { field: label });
     case "date":
@@ -66,12 +72,14 @@ export function RunFormFieldControl({
   field,
   value,
   onChange,
+  onEntryErrorChange,
   message
 }: {
   formId: string;
   field: RunFormField;
   value: FieldValue | undefined;
   onChange: (value: FieldValue) => void;
+  onEntryErrorChange: (invalid: boolean) => void;
   message: string | null;
 }) {
   const t = useTranslations();
@@ -109,6 +117,7 @@ export function RunFormFieldControl({
     case "number":
       control = (
         <NumberInput
+          onEntryErrorChange={(error) => onEntryErrorChange(error != null)}
           label={label}
           value={text.trim() && Number.isFinite(Number(text)) ? Number(text) : null}
           onChange={(next) => onChange(next == null ? "" : String(next))}
@@ -119,12 +128,24 @@ export function RunFormFieldControl({
         />
       );
       break;
-    case "date":
+    case "date": {
+      // A partial native date reads as an empty string, just like a deliberate clear.
+      const checkDate = (event: React.SyntheticEvent<HTMLInputElement>) => {
+        if (event.currentTarget.type === "date") {
+          onEntryErrorChange(event.currentTarget.validity.badInput);
+        }
+      };
       control = (
         <DateInput
+          onEntryErrorChange={(error) => onEntryErrorChange(error != null)}
           label={label}
           value={(calendarDate(text) as IsoDate | undefined) ?? undefined}
           onChange={(next) => onChange(next ?? "")}
+          onInput={checkDate}
+          onBlur={checkDate}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") checkDate(event);
+          }}
           presentation={runDatePresentation}
           weekStartsOn="mon"
           hasClear
@@ -134,6 +155,7 @@ export function RunFormFieldControl({
         />
       );
       break;
+    }
     case "select":
       // An optional choice can be cleared again; a required one cannot.
       control = required ? (

@@ -329,6 +329,112 @@ describe("StartRunDialog", () => {
     await within(dialog).findByText(messages.flow_runs_summary_title);
   });
 
+  it("keeps rejected edits to optional numbers and dates out of the review", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [
+          { name: "antal", label: "Antal", type: "number", required: false },
+          { name: "dag", label: "Dag", type: "date", required: false }
+        ]
+      })
+    );
+    const view = within(dialog);
+    const number = view.getByRole("spinbutton");
+    const day = view.getByPlaceholderText("Välj ett datum");
+    const edit = (field: HTMLElement, value: string) => {
+      fireEvent.focus(field);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+    const next = button(dialog, messages.flow_runs_summary_next);
+    edit(number, "12");
+    edit(day, "2026-12-20");
+    edit(number, "abc");
+    edit(day, "2026-02-31");
+    fireEvent.click(next);
+    expect(view.queryByText(messages.flow_runs_summary_title)).toBeNull();
+    expect(document.activeElement).toBe(number);
+    edit(number, "9007199254740993");
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(number);
+    edit(number, "0");
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(day);
+    edit(day, "");
+    fireEvent.click(next);
+    const summary = await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText("0")).toBeTruthy();
+    expect(summary.textContent).not.toContain("2026");
+  });
+
+  it("keeps an incomplete native date distinct from a cleared optional date", async () => {
+    setViewport("phone");
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [{ name: "dag", label: "Dag", type: "date", required: false }]
+      })
+    );
+    const day = within(dialog).getByLabelText(/^Dag/);
+    expect(day.getAttribute("type")).toBe("date");
+    // jsdom does not implement editing a single segment of a native date.
+    const validity = { badInput: true };
+    Object.defineProperty(day, "validity", { value: validity });
+    fireEvent.input(day);
+    const next = button(dialog, messages.flow_runs_summary_next);
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(day);
+    expect(day.getAttribute("aria-invalid")).toBe("true");
+    validity.badInput = false;
+    fireEvent.blur(day);
+    fireEvent.click(next);
+    await within(dialog).findByRole("region", { name: messages.flow_runs_summary_title });
+  });
+
+  it("blocks rejected speaker limits until corrected or speaker labels are switched off", async () => {
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        uses_flow_input: false,
+        transcription: {
+          live: { available: false },
+          speaker_labels: {
+            default: true,
+            selectable: true,
+            required: false,
+            unavailable_reason: null
+          },
+          max_speakers: { default: 6, form_field: null, participants_field: null }
+        }
+      })
+    );
+    const view = within(dialog);
+    const input = view.getByRole("spinbutton");
+    const next = button(dialog, messages.flow_runs_summary_next);
+    for (const value of ["0", "1.5"]) {
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+      fireEvent.click(next);
+      expect(document.activeElement).toBe(input);
+      const messagesForInput = input
+        .getAttribute("aria-describedby")
+        ?.split(" ")
+        .map((id) => document.getElementById(id)?.textContent);
+      expect(
+        messagesForInput?.filter((text) => text === messages.flow_runs_speaker_limit_invalid)
+      ).toHaveLength(1);
+      expect(view.queryByText(messages.flow_runs_summary_title)).toBeNull();
+    }
+    fireEvent.click(view.getByRole("checkbox"));
+    fireEvent.click(next);
+    await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const start = api.stub.calls.find((entry) => `${entry.method} ${entry.path}` === START);
+    expect(start?.init.body).toMatchObject({ speaker_labels: false });
+    expect(start?.init.body).not.toHaveProperty("max_speakers");
+  });
+
   it("shows the inherited speaker limit without turning it into a run override", async () => {
     const { dialog, onStarted } = await openDialog(
       makeContract({

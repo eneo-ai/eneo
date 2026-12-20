@@ -71,6 +71,7 @@ describe("fieldProblem", () => {
 
   it("checks numbers, dates and choices as the core does", () => {
     expect(fieldProblem(field({ type: "number" }), "12.5")).toBeNull();
+    expect(fieldProblem(field({ type: "number" }), "9007199254740993")).toBe("range");
     expect(fieldProblem(field({ type: "number" }), "tolv")).toBe("number");
     expect(fieldProblem(field({ type: "date" }), "2026-02-30")).toBe("date");
     expect(fieldProblem(field({ type: "date" }), "2026-10-21")).toBeNull();

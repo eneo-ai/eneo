@@ -367,7 +367,7 @@ export function RunRecorder({
   const coarse = useMediaQuery("(pointer: coarse)");
   const [support] = useState(() => recordingSupport(browserEnvironment()));
   const [options] = useState(() =>
-    selectRecordingOptions((type) =>
+    selectRecordingOptions(input, (type) =>
       typeof MediaRecorder === "undefined" ? false : MediaRecorder.isTypeSupported(type)
     )
   );

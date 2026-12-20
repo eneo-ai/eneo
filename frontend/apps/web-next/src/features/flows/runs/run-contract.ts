@@ -22,7 +22,7 @@ export function formEntry<T>(entries: Record<string, T>, name: string): T | unde
 }
 
 /** What keeps a form field's value from being accepted. */
-export type FieldProblem = "required" | "number" | "speakerCount" | "date" | "option";
+export type FieldProblem = "required" | "number" | "range" | "speakerCount" | "date" | "option";
 
 /** What keeps a step's files from being accepted. */
 export type InputProblem =
@@ -250,8 +250,9 @@ export function fieldProblem(
   }
   const text = singleValue(value);
   if (!text) return field.required ? "required" : null;
-  if (field.type === "number" && !(NUMBER.test(text) && Number.isFinite(Number(text)))) {
-    return "number";
+  if (field.type === "number") {
+    if (!NUMBER.test(text) || !Number.isFinite(Number(text))) return "number";
+    if (Math.abs(Number(text)) > Number.MAX_SAFE_INTEGER) return "range";
   }
   if (field.type === "date" && !calendarDate(text)) return "date";
   if (field.type === "select" && !options.includes(text)) return "option";

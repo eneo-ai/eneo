@@ -358,6 +358,10 @@ function StartRunForm({
   }
   const [speakerLabels, setSpeakerLabels] = useState<boolean | null>(null);
   const [maxSpeakers, setMaxSpeakers] = useState<number | null>(null);
+  // Astryx keeps the last committed value while a rejected edit is visible.
+  // Track only control ids. The control owns the draft and clears its error on unmount.
+  const [rejected, setRejected] = useState<ReadonlySet<string>>(() => new Set());
+  const speakerAnchor = `${formId}-max-speakers`;
   const [submitted, setSubmitted] = useState(false);
   const [server, setServer] = useState<ServerProblems>(NO_SERVER_PROBLEMS);
   const [formProblem, setFormProblem] = useState<{ title: string; message: string } | null>(null);
@@ -370,6 +374,7 @@ function StartRunForm({
     flowId: flow.id,
     contract,
     enabled: contractCurrent && !reviewed,
+    hasRejectedEntry: rejected.size > 0,
     values,
     freeText,
     hasName: !!runLabel.trim(),
@@ -452,6 +457,9 @@ function StartRunForm({
   const freeTextAnchor = `${formId}-free-text`;
   const freeTextMissing = submitted && freeTextNeeded && !freeText.trim();
   const maxSpeakerOption = contract.transcription?.max_speakers;
+  const invalidSpeakerLimit =
+    maxSpeakers != null && (!Number.isSafeInteger(maxSpeakers) || maxSpeakers < 1);
+  const speakerError = rejected.has(speakerAnchor) || invalidSpeakerLimit;
   const speakerCountField = labelsSpeakers(contract, speakerLabels)
     ? maxSpeakerOption?.form_field
     : null;
@@ -459,7 +467,21 @@ function StartRunForm({
   const inputIssues = submitted ? inputProblems(contract, uploads) : {};
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);
 
+  function reportEntry(id: string, invalid: boolean) {
+    if (invalid) editInput();
+    setRejected((current) => {
+      if (current.has(id) === invalid) return current;
+      const next = new Set(current);
+      if (invalid) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   function fieldMessage(field: RunFormField): string | null {
+    if (rejected.has(fieldAnchorId(formId, field.name))) {
+      return field.type === "date" ? fieldProblemText(field, "date", t) : null;
+    }
     const issue = fieldIssues?.[field.name];
     return issue
       ? fieldProblemText(field, issue, t)
@@ -499,6 +521,7 @@ function StartRunForm({
       [...recorders.current.values()].some((recorder) => recorder.busy()) ||
       Object.values(uploads).some((entries) => entries.some((entry) => entry.recording)),
     holdsInput: () =>
+      rejected.size > 0 ||
       retired.length > 0 ||
       Object.values(values).some((value) =>
         Array.isArray(value) ? value.some((item) => item.trim()) : value.trim() !== ""
@@ -637,11 +660,20 @@ function StartRunForm({
     });
     // Focus goes to the first problem in the order the form shows them.
     const focusField = () => {
-      const firstField = fields.find((field) => foundFields[field.name]);
+      const firstField = fields.find(
+        (field) => foundFields[field.name] || rejected.has(fieldAnchorId(formId, field.name))
+      );
       if (firstField) {
-        if (!focusFirstControl(fieldAnchorId(formId, firstField.name))) {
+        const anchor = fieldAnchorId(formId, firstField.name);
+        if (focusFirstControl(anchor)) {
+          document.getElementById(anchor)?.scrollIntoView?.({ block: "nearest" });
+        } else {
           showFormProblem(
-            fieldProblemText(firstField, foundFields[firstField.name]!, t),
+            fieldProblemText(
+              firstField,
+              foundFields[firstField.name] ?? (firstField.type === "date" ? "date" : "number"),
+              t
+            ),
             fieldLabel(firstField)
           );
         }
@@ -678,8 +710,15 @@ function StartRunForm({
         return true;
       }
       const firstInput = inputs.find((input) => foundInputs[input.step_id]);
-      if (firstInput) focusFirstControl(inputFileAnchorId(formId, firstInput.step_id));
-      return Boolean(firstInput);
+      if (firstInput) {
+        focusFirstControl(inputFileAnchorId(formId, firstInput.step_id));
+        return true;
+      }
+      if (offersMaxSpeakers(contract, speakerLabels) && speakerError) {
+        focusFirstControl(speakerAnchor);
+        return true;
+      }
+      return false;
     };
     if (inputsFirst ? focusInput() || focusField() : focusField() || focusInput()) return;
     if (exceedsAggregate(contract, uploads)) {
@@ -868,6 +907,7 @@ function StartRunForm({
             editInput();
             applyValues({ [field.name]: value });
           }}
+          onEntryErrorChange={(invalid) => reportEntry(fieldAnchorId(formId, field.name), invalid)}
           message={fieldMessage(field)}
         />
       ))}
@@ -1036,24 +1076,37 @@ function StartRunForm({
         />
       ) : null}
       {maxSpeakerOption && offersMaxSpeakers(contract, speakerLabels) ? (
-        <NumberInput
-          label={t("flow_runs_max_speakers")}
-          description={
-            maxSpeakerOption.default != null
-              ? t("flow_runs_max_speakers_default", { count: maxSpeakerOption.default })
-              : t("flow_runs_max_speakers_automatic")
-          }
-          value={maxSpeakers}
-          onChange={(next) => {
-            editInput();
-            setMaxSpeakers(next ?? null);
-          }}
-          min={1}
-          isIntegerOnly
-          hasClear
-          isOptional
-          width="100%"
-        />
+        <div id={speakerAnchor}>
+          <NumberInput
+            onEntryErrorChange={(error) => reportEntry(speakerAnchor, error != null)}
+            status={
+              speakerError
+                ? {
+                    type: "error",
+                    message:
+                      invalidSpeakerLimit && !Number.isSafeInteger(maxSpeakers)
+                        ? t("flow_runs_field_range")
+                        : t("flow_runs_speaker_limit_invalid")
+                  }
+                : undefined
+            }
+            label={t("flow_runs_max_speakers")}
+            description={
+              maxSpeakerOption.default != null
+                ? t("flow_runs_max_speakers_default", { count: maxSpeakerOption.default })
+                : t("flow_runs_max_speakers_automatic")
+            }
+            value={maxSpeakers}
+            onChange={(next) => {
+              editInput();
+              setMaxSpeakers(next ?? null);
+            }}
+            isIntegerOnly
+            hasClear
+            isOptional
+            width="100%"
+          />
+        </div>
       ) : null}
     </Fragment>
   );

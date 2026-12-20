@@ -9,13 +9,15 @@ import {
 } from "./recording-format";
 
 describe("selectRecordingOptions", () => {
+  const audio = { input_format: "audio" as const, accepted_mimetypes: [] };
+
   it("takes the first speech format the browser records", () => {
-    expect(selectRecordingOptions((type) => type.startsWith("audio/mp4"))).toEqual({
+    expect(selectRecordingOptions(audio, (type) => type.startsWith("audio/mp4"))).toEqual({
       mimeType: "audio/mp4;codecs=mp4a.40.2",
       audioBitsPerSecond: 64_000
     });
     expect(
-      selectRecordingOptions(() => {
+      selectRecordingOptions(audio, () => {
         throw new Error("unsupported");
       })
     ).toEqual({ audioBitsPerSecond: 64_000 });
