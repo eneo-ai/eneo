@@ -3421,6 +3421,8 @@
   "flow_run_change_document": "Steget behöver läsbar text i varje dokument. Starta en ny körning och byt ut dokument som saknar text.",
   "flow_run_earlier_steps_repeat": "Tidigare steg kan köras igen.",
   "flow_runs_document_needs_text": "Ingen text hittades. Välj en version med läsbar text.",
+  "flow_runs_document_replacement_refused": "Ingen text hittades. Filen ersatte inte den förra. Ta bort den här filen eller välj en annan.",
+  "flow_runs_document_remove_refused": "Ta bort {name} (avvisad fil)",
   "flow_runs_document_omitted": "Ingen text hittades. Kontrollera att du valde rätt fil.",
   "flow_runs_document_fix": "Ta bort eller byt ut dokument utan läsbar text.",
   "flow_runs_document_required_hint": "Steget behöver läsbar text i varje dokument.",

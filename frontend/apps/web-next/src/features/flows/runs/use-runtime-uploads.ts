@@ -349,11 +349,20 @@ export function useRuntimeUploads(
         abort
       );
       retries.reset(entry.key);
+      // Storage can succeed even when the replacement cannot be used by this step.
+      const issue = documentTextIssue(input, { state: "done", hasText: stored.has_text });
+      const refused =
+        issue === "error" &&
+        entry.replaces !== undefined &&
+        current.current[input.step_id]?.some(
+          (row) => row.key === entry.replaces && documentTextIssue(input, row) !== "error"
+        );
       if (
         update(input.step_id, entry.key, {
-          state: "done",
+          state: refused ? "failed" : "done",
+          refused,
           replaces: undefined,
-          fileId: stored.id,
+          fileId: refused ? undefined : stored.id,
           hasText: stored.has_text,
           progress: 1,
           problem: undefined,
@@ -361,17 +370,15 @@ export function useRuntimeUploads(
           nextRetryAt: undefined
         })
       ) {
-        if (entry.replaces) remove(input.step_id, entry.replaces);
+        if (refused) forget(stored.id);
+        else if (entry.replaces) remove(input.step_id, entry.replaces);
         // Stored: nothing will send it again. A recording's part stays, so it
         // can still be saved as a file: it exists nowhere else on the device.
         if (!entry.recording) files.current.delete(entry.key);
         announce(
-          t(
-            stored.has_text === false && input.input_format === "document"
-              ? "flow_runs_upload_text_missing"
-              : "flow_runs_upload_finished",
-            { name: entry.name }
-          )
+          t(issue ? "flow_runs_upload_text_missing" : "flow_runs_upload_finished", {
+            name: entry.name
+          })
         );
       } else {
         // Removed while it was uploading: the stored file is not wanted.

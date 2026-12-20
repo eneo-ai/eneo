@@ -9534,6 +9534,8 @@
   "flow_run_change_document": "This step needs readable text in every document. Start a new run and replace any documents that have no readable text.",
   "flow_run_earlier_steps_repeat": "Earlier steps may run again.",
   "flow_runs_document_needs_text": "No text found. Choose a version with readable text.",
+  "flow_runs_document_replacement_refused": "No text found. The previous file was not replaced. Remove this file or choose another one.",
+  "flow_runs_document_remove_refused": "Remove {name} (rejected file)",
   "flow_runs_document_omitted": "No text found. Check that you chose the right file.",
   "flow_runs_document_fix": "Remove or replace documents without readable text.",
   "flow_runs_document_required_hint": "This step needs readable text in every document.",

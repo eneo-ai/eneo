@@ -543,6 +543,45 @@ class TestTextExtractorXLSX:
         text = TextExtractor.extract_from_xlsx(path)
         assert text_module.document_body(text, TextMimeTypes.XLSX.value) == ""
 
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "Sheet: A |",
+            "Sheet: A | headers:",
+            "Sheet: A | headers:     |  \t",
+            "Sheet: A | headers:     |",
+            "Sheet: A | headers:     |    .1",
+            "Sheet: Q1 | 2024 |    :  ",
+            "Sheet: A |    :  \nSheet: A |   : \t |   :",
+            "Sheet: A | Unnamed: 0:  \nSheet: A |   :   |   .1:",
+        ],
+    )
+    def test_retained_workbook_markers_alone_are_not_text(self, row):
+        stored = f"File: report.xls\n\n{row}"
+        assert text_module.document_body(stored, TextMimeTypes.XLS.value) == ""
+        assert text_module.document_body(stored, "text/plain") == stored
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "headers: :",
+            "headers: Unnamed: 0",
+            "Code:",
+            "   : :",
+            "Unnamed: 0: 0",
+            "Unnamed: 0: \nSheet: B",
+            "   : \ncontinued",
+        ],
+    )
+    def test_retained_workbook_preserves_real_headers_and_values(self, row):
+        body = f"Sheet: A | {row}"
+        assert (
+            text_module.document_body(
+                f"File: report.xlsx\n\n{body}", TextMimeTypes.XLSX.value
+            )
+            == body
+        )
+
     def test_extract_from_xlsx_header_only_sheet(self, tmp_path):
         """A sheet holding only its first row is text; a blank sheet adds nothing."""
         from openpyxl import Workbook

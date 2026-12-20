@@ -3,6 +3,7 @@ import logging
 import math
 import multiprocessing
 import os
+import re
 import signal
 import time
 import zipfile
@@ -199,12 +200,48 @@ _WORKBOOK_TYPES: Final = (TextMimeTypes.XLSX, TextMimeTypes.XLS)
 _WORKBOOK_TITLE: Final = "File: "
 
 
+def _workbook_row_has_text(line: str, *, first: bool) -> bool:
+    """Older extracts emitted a sheet label and column separators for blank rows."""
+    if not line.startswith("Sheet: "):
+        return bool(line.strip())  # continuation of a multiline cell
+    # A sheet name can contain " | ", but Excel forbids a colon in it.
+    colon = line.find(":", len("Sheet: "))
+    separator = line.rfind(" | ", 0, colon)
+    if colon < 0 or separator < 0:
+        # A multiline value can itself contain a line like "Sheet: B".
+        return not first and " |" not in line
+    cells = line[separator + 3 :]
+    if cells.startswith("headers:"):
+        headers = cells.removeprefix("headers:").removeprefix(" ")
+        return any(
+            header.strip() and not re.fullmatch(r"\s+\.[0-9]+", header)
+            for header in headers.removesuffix(" |").split(" | ")
+        )
+    for pair in cells.split(" | "):
+        # A real column name alone counts. Pandas also generated names for
+        # missing headers and suffixes for repeated whitespace-only headers.
+        if pair.strip() and not re.fullmatch(
+            r"(?:Unnamed: [0-9]+|\s+\.[0-9]+|\s*):\s*", pair
+        ):
+            return True
+    return False
+
+
 def document_body(text: str, mimetype: str | None) -> str:
     """Exclude the workbook's leading filename paragraph, including on stored uploads."""
     if mimetype in _WORKBOOK_TYPES and text.startswith(_WORKBOOK_TITLE):
         # Older uploads may have blank lines inside the filename.
         boundary = text.find("\n\nSheet: ")
-        return text[boundary + 2 :] if boundary >= 0 else ""
+        if boundary < 0:
+            return ""
+        body = text[boundary + 2 :]
+        # Stop on the first readable row without allocating a list of all rows.
+        if not any(
+            _workbook_row_has_text(row[0], first=row.start() == 0)
+            for row in re.finditer(r"[^\n]+", body)
+        ):
+            return ""
+        return body
     return text
 
 

@@ -1454,10 +1454,17 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("filename", ["path/report.xlsx", "retained\n\nreport.xlsx"])
-@pytest.mark.parametrize("sheet", ["", "Sheet: A | headers: Sheet: Quarter"])
+@pytest.mark.parametrize(
+    ("filename", "sheet", "readable"),
+    [
+        ("path/report.xlsx", "", False),
+        ("retained\n\nreport.xlsx", "Sheet: A |    :   ", False),
+        ("retained\n\nreport.xlsx", "Sheet: A | headers: Sheet: Quarter", True),
+        ("path/report.xlsx", "Sheet: A |    :   \n\nSheet: B | ID: 0", True),
+    ],
+)
 async def test_compose_uses_workbook_cells_without_the_file_heading(
-    user, filename, sheet
+    user, filename, sheet, readable
 ):
     executor, _, repo, _ = _build_executor(user)
     step = _runtime_step(
@@ -1483,9 +1490,14 @@ async def test_compose_uses_workbook_cells_without_the_file_heading(
         return_value=_mock_assistant_for_execute_step()
     )
 
-    if not sheet:
-        with pytest.raises(TypedIOValidationException, match="document 2"):
+    if not readable:
+        with pytest.raises(TypedIOValidationException, match="document 2") as exc:
             await executor._execute_step(step=step, run=run, attempt_no=1)
+        assert exc.value.code == "typed_io_empty_extraction"
+        assert exc.value.input_payload_json is not None
+        evidence = exc.value.input_payload_json["runtime_input"]
+        assert evidence["document_text_missing"] is True
+        assert evidence["files"][1] == {"id": str(workbook.id), "has_text": False}
     else:
         output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
         assert output.persisted_text == f"File: literal.txt\n\n{sheet}"

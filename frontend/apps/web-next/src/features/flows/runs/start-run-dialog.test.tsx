@@ -297,6 +297,92 @@ describe("StartRunDialog", () => {
     expect(document.activeElement).toBe(next);
   });
 
+  async function singleDocument() {
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        steps_requiring_input: [makeInput({ max_files: 1, requires_text_per_document: true })]
+      })
+    );
+    FakeUpload.hold = true;
+    const pick = async (name: string) => {
+      const index = FakeUpload.sent.length;
+      pickFile(dialog, new File(["pdf"], name, { type: "application/pdf" }));
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(index + 1));
+      return FakeUpload.sent[index]!;
+    };
+    return { dialog, onStarted, view: within(dialog), pick };
+  }
+
+  async function refusedReplacement(name: string) {
+    const { dialog, view, pick, onStarted } = await singleDocument();
+    const original = await pick("brev.pdf");
+    act(() => original.finish(true));
+    await view.findByText(/Uppladdad/);
+    const replacement = await pick(name);
+    act(() => replacement.finish(false));
+    await view.findByText(messages.flow_runs_document_replacement_refused);
+    return { dialog, view, onStarted };
+  }
+
+  it("starts with the original after dismissing a replacement without readable text", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, view, onStarted } = await refusedReplacement("scan.pdf");
+    expect(button(dialog, "Ladda ner brev.pdf")).toBeTruthy();
+    expect(view.queryByRole("button", { name: "Ladda ner scan.pdf" })).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(view.queryByRole("button", { name: messages.flow_runs_start_submit })).toBeNull();
+    expect(document.activeElement).toBe(view.getByText("scan.pdf").closest("li"));
+    await expectNoAxeViolations(document.body);
+
+    fireEvent.click(button(dialog, "Ta bort scan.pdf (avvisad fil)"));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+    expect(start?.init.body).toMatchObject({ step_inputs: { "step-1": { file_ids: ["file-1"] } } });
+    const deleted = api.stub.calls.filter((call) => call.method === "DELETE");
+    expect(deleted.map((call) => call.init.params?.path?.file_id)).toEqual(["file-2"]);
+  });
+
+  it("does not select a refused namesake when the original is removed", async () => {
+    const { dialog, view } = await refusedReplacement("brev.pdf");
+    fireEvent.click(button(dialog, "Ta bort brev.pdf"));
+    expect(view.queryByRole("button", { name: "Ladda ner brev.pdf" })).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(document.activeElement).toBe(view.getByText("brev.pdf").closest("li"));
+    fireEvent.click(button(dialog, "Ta bort brev.pdf (avvisad fil)"));
+    await view.findByText(/Lägg till en fil/);
+    expect(view.queryByRole("button", { name: messages.flow_runs_start_submit })).toBeNull();
+  });
+
+  it("ignores a late upload and accepts a new choice after a retried replacement lacks text", async () => {
+    const { dialog, view, pick } = await singleDocument();
+    const original = await pick("brev.pdf");
+    const stale = await pick("gammal.pdf");
+    const replacement = await pick("scan.pdf");
+    act(() => replacement.fail());
+    const retry = messages.flow_transcript_upload_retry.replace("{name}", "scan.pdf");
+    fireEvent.click(await view.findByRole("button", { name: retry }));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(4));
+    act(() => FakeUpload.sent[3]!.finish(false));
+    await view.findByText(messages.flow_runs_document_replacement_refused);
+    act(() => {
+      stale.finish(true);
+      original.finish(true);
+    });
+    await view.findByRole("button", { name: "Ladda ner brev.pdf" });
+    expect(view.queryByText("gammal.pdf")).toBeNull();
+    expect(view.queryByRole("button", { name: retry })).toBeNull();
+
+    const next = await pick("ny.pdf");
+    act(() => next.finish(true));
+    await view.findByRole("button", { name: "Ladda ner ny.pdf" });
+    expect(view.queryByText("brev.pdf")).toBeNull();
+    expect(view.queryByText("scan.pdf")).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByRole("region", { name: messages.flow_runs_summary_title });
+  });
+
   it("checks a shared file against each receiving step and keeps the warning at review", async () => {
     const { dialog } = await openDialog(
       makeContract({

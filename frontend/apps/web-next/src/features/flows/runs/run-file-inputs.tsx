@@ -222,7 +222,13 @@ function UploadRow({
         </span>
         {issue && (
           <span className={issue === "error" ? "text-ax-error text-sm" : "text-ax-text text-sm"}>
-            {t(issue === "error" ? "flow_runs_document_needs_text" : "flow_runs_document_omitted")}
+            {t(
+              entry.refused
+                ? "flow_runs_document_replacement_refused"
+                : issue === "error"
+                  ? "flow_runs_document_needs_text"
+                  : "flow_runs_document_omitted"
+            )}
           </span>
         )}
         {entry.state === "uploading" ? (
@@ -304,7 +310,9 @@ function UploadRow({
           label={
             entry.state === "uploading"
               ? t("flow_runs_upload_stop", { name: entry.name })
-              : t("flow_runs_upload_remove", { name: entry.name })
+              : entry.refused && issue
+                ? t("flow_runs_document_remove_refused", { name: entry.name })
+                : t("flow_runs_upload_remove", { name: entry.name })
           }
           icon={<X aria-hidden="true" />}
           variant="ghost"

@@ -44,7 +44,7 @@ export type UploadEntry = {
   size: number;
   mimetype: string;
   state: "checking" | "uploading" | "done" | "failed";
-  /** Previous selection in a single-file field, kept until the server accepts this upload. */
+  /** Previous selection in a single-file field, kept until the step can use this upload. */
   replaces?: string;
   /** The stored file, once the upload finished. */
   fileId?: string;
@@ -55,10 +55,7 @@ export type UploadEntry = {
   problem?: string;
   /** The failure may pass (the network, a timeout, a busy server): the same file can be sent again. */
   retryable?: boolean;
-  /**
-   * Never sent: the form refused the file before uploading it (its type, its size, one too
-   * many). The person must resolve the refusal before reviewing the run.
-   */
+  /** Not selected. The person must resolve the refusal before reviewing the run. */
   refused?: boolean;
   /**
    * A recorded part that failed and goes again by itself: when (epoch ms),
@@ -398,9 +395,13 @@ export function matchesUpload(
 }
 
 /** The same document can be optional evidence in one step and essential in another. */
-export function documentTextIssue(input: RuntimeInput, entry: UploadEntry) {
-  if (input.input_format !== "document" || entry.state !== "done" || entry.hasText !== false)
-    return null;
+export function documentTextIssue(
+  input: RuntimeInput,
+  entry: Pick<UploadEntry, "state" | "hasText" | "refused">
+) {
+  if (input.input_format !== "document" || entry.hasText !== false) return null;
+  if (entry.refused) return "error";
+  if (entry.state !== "done") return null;
   return input.requires_text_per_document ? "error" : "warning";
 }
 
@@ -414,11 +415,11 @@ export function inputProblem(
   if (entries.some((entry) => entry.state === "checking")) return "checking";
   if (entries.some((entry) => entry.state === "uploading")) return "uploading";
   if (entries.some((entry) => entry.state === "failed" && !entry.refused)) return "failed";
+  if (entries.some((entry) => documentTextIssue(input, entry) === "error")) return "document_text";
   if (entries.some((entry) => entry.refused)) return "refused";
   const count = doneFiles(entries).length;
   if (input.max_files != null && count > input.max_files) return "too_many";
   if (input.required && count === 0) return "required";
-  if (entries.some((entry) => documentTextIssue(input, entry) === "error")) return "document_text";
   return null;
 }
 
