@@ -297,16 +297,18 @@ describe("StartRunDialog", () => {
     expect(document.activeElement).toBe(next);
   });
 
-  async function singleDocument() {
+  async function singleDocument(requiresText = true) {
     const { dialog, onStarted } = await openDialog(
       makeContract({
-        steps_requiring_input: [makeInput({ max_files: 1, requires_text_per_document: true })]
+        steps_requiring_input: [
+          makeInput({ max_files: 1, requires_text_per_document: requiresText })
+        ]
       })
     );
     FakeUpload.hold = true;
-    const pick = async (name: string) => {
+    const pick = async (name: string, contents = "pdf") => {
       const index = FakeUpload.sent.length;
-      pickFile(dialog, new File(["pdf"], name, { type: "application/pdf" }));
+      pickFile(dialog, new File([contents], name, { type: "application/pdf" }));
       await waitFor(() => expect(FakeUpload.sent).toHaveLength(index + 1));
       return FakeUpload.sent[index]!;
     };
@@ -343,6 +345,57 @@ describe("StartRunDialog", () => {
     const deleted = api.stub.calls.filter((call) => call.method === "DELETE");
     expect(deleted.map((call) => call.init.params?.path?.file_id)).toEqual(["file-2"]);
   });
+
+  it.each(["text", "size"])(
+    "keeps the original when a refresh tightens the %s requirement during replacement",
+    async (rule) => {
+      const { dialog, view, pick, onStarted } = await singleDocument(false);
+      const original = await pick("brev.pdf");
+      act(() => original.finish(true));
+      await view.findByText(/Uppladdad/);
+      api.routes[START] = () => ({
+        status: 400,
+        body: { code: "flow_run_stale_version", message: "Republished" }
+      });
+      api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      await view.findByText(messages.query_error_refresh_title);
+
+      const replacement = await pick("scan.pdf", "longer");
+      api.routes[CONTRACT] = () => ({
+        body: makeContract({
+          published_flow_version: 5,
+          steps_requiring_input: [
+            makeInput({
+              max_files: 1,
+              requires_text_per_document: true,
+              max_file_size_bytes: rule === "size" ? 5 : 1000
+            })
+          ]
+        })
+      });
+      fireEvent.click(view.getByRole("button", { name: /^Försök igen/ }));
+      await view.findByText(messages.flow_runs_document_required_hint, { exact: false });
+      act(() => replacement.finish(rule === "size"));
+      await view.findByText(
+        rule === "size" ? /Filen är större än/ : messages.flow_runs_document_replacement_refused
+      );
+
+      fireEvent.click(view.getByRole("button", { name: /^Ta bort scan\.pdf/ }));
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      const starts = api.stub.calls.filter((call) => `${call.method} ${call.path}` === START);
+      expect(starts[1]?.init.body).toMatchObject({
+        expected_flow_version: 5,
+        step_inputs: { "step-1": { file_ids: ["file-1"] } }
+      });
+      const deleted = api.stub.calls.filter((call) => call.method === "DELETE");
+      expect(deleted.map((call) => call.init.params?.path?.file_id)).toEqual(["file-2"]);
+    }
+  );
 
   it("does not select a refused namesake when the original is removed", async () => {
     const { dialog, view } = await refusedReplacement("brev.pdf");

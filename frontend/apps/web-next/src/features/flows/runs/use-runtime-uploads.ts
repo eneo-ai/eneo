@@ -4,7 +4,7 @@ import {
   type FlowRuntimeUploadTimeoutEvent
 } from "@eneo/eneo-js/flows/runtime-upload-policy";
 import { useLocale, useTranslations } from "use-intl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { API_BASE, onBrowserApiRequest, onRawRefusal } from "@/lib/api/base";
 import { apiErrorFromResponse, EneoApiError } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
@@ -291,6 +291,7 @@ export function useRuntimeUploads(
   const files = useRef(new Map<string, LocalFile>());
   const claimed = useRef(new Set<string>());
   const mounted = useRef(true);
+  const latestInputs = useRef(inputs);
   // Created once; an automatic attempt sends through the latest render's `send`.
   const latestSend = useRef<(stepId: string, key: string) => void>(() => undefined);
   const [retries] = useState(
@@ -349,23 +350,28 @@ export function useRuntimeUploads(
         abort
       );
       retries.reset(entry.key);
-      // Storage can succeed even when the replacement cannot be used by this step.
-      const issue = documentTextIssue(input, { state: "done", hasText: stored.has_text });
+      // Publication can tighten the limits while the replacement is in flight.
+      // Check the current step before discarding the previous file.
+      const target = latestInputs.current?.find((step) => step.step_id === input.step_id) ?? input;
+      const problem = entry.replaces && target !== input ? refusalOf(target, file) : null;
+      const hasText = problem ? undefined : stored.has_text;
+      const issue = documentTextIssue(target, { state: "done", hasText });
       const refused =
-        issue === "error" &&
-        entry.replaces !== undefined &&
-        current.current[input.step_id]?.some(
-          (row) => row.key === entry.replaces && documentTextIssue(input, row) !== "error"
-        );
+        problem !== null ||
+        (issue === "error" &&
+          entry.replaces !== undefined &&
+          current.current[input.step_id]?.some(
+            (row) => row.key === entry.replaces && documentTextIssue(target, row) !== "error"
+          ));
       if (
         update(input.step_id, entry.key, {
           state: refused ? "failed" : "done",
           refused,
           replaces: undefined,
           fileId: refused ? undefined : stored.id,
-          hasText: stored.has_text,
+          hasText,
           progress: 1,
-          problem: undefined,
+          problem: problem ?? undefined,
           retryable: undefined,
           nextRetryAt: undefined
         })
@@ -376,9 +382,11 @@ export function useRuntimeUploads(
         // can still be saved as a file: it exists nowhere else on the device.
         if (!entry.recording) files.current.delete(entry.key);
         announce(
-          t(issue ? "flow_runs_upload_text_missing" : "flow_runs_upload_finished", {
-            name: entry.name
-          })
+          problem
+            ? `${entry.name}. ${problem}`
+            : t(issue ? "flow_runs_upload_text_missing" : "flow_runs_upload_finished", {
+                name: entry.name
+              })
         );
       } else {
         // Removed while it was uploading: the stored file is not wanted.
@@ -644,7 +652,8 @@ export function useRuntimeUploads(
     void upload(input, { ...entry, state: "uploading" }, kept.file);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    latestInputs.current = inputs;
     latestSend.current = send;
   });
 

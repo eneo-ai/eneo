@@ -198,6 +198,7 @@ class TextMimeTypes(MimeTypesBase):
 
 _WORKBOOK_TYPES: Final = (TextMimeTypes.XLSX, TextMimeTypes.XLS)
 _WORKBOOK_TITLE: Final = "File: "
+_WORKBOOK_HEADERS: Final = "headers:"
 
 
 def _workbook_row_has_text(line: str, *, first: bool) -> bool:
@@ -211,8 +212,8 @@ def _workbook_row_has_text(line: str, *, first: bool) -> bool:
         # A multiline value can itself contain a line like "Sheet: B".
         return not first and " |" not in line
     cells = line[separator + 3 :]
-    if cells.startswith("headers:"):
-        headers = cells.removeprefix("headers:").removeprefix(" ")
+    if cells.startswith(_WORKBOOK_HEADERS):
+        headers = cells.removeprefix(_WORKBOOK_HEADERS).removeprefix(" ")
         return any(
             header.strip() and not re.fullmatch(r"\s+\.[0-9]+", header)
             for header in headers.removesuffix(" |").split(" | ")
@@ -867,7 +868,15 @@ class TextExtractor:
                         for cell in first
                     ]
                     labels = headers
-                    if "" in headers or len(set(headers)) != len(headers):
+                    # Number ambiguous labels, including data columns that
+                    # would look like a header-only record in stored text.
+                    if (
+                        "" in headers
+                        or len(set(headers)) != len(headers)
+                        or any(
+                            f"{name}:".startswith(_WORKBOOK_HEADERS) for name in headers
+                        )
+                    ):
                         labels = [
                             f"[{i}] {name}".rstrip()
                             for i, name in enumerate(headers, 1)
@@ -889,7 +898,7 @@ class TextExtractor:
                         parts.append("\n".join(lines))
                     elif any(headers):
                         parts.append(
-                            f"Sheet: {sheet_name} | headers: "
+                            f"Sheet: {sheet_name} | {_WORKBOOK_HEADERS} "
                             + " | ".join(filter(None, headers))
                         )
             return "\n\n".join(parts)

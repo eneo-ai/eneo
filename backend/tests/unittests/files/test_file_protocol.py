@@ -359,6 +359,7 @@ async def test_cancelled_pdf_upload_kills_child_and_cleans_up(
         ("Count", 0, "Sheet: Sheet | Count: 0"),
         ("Confirmed", False, "Sheet: Sheet | Confirmed: False"),
         ("Key", "NA", "Sheet: Sheet | Key: NA"),
+        ("headers", " .1", "Sheet: Sheet | [1] headers:  .1"),
     ],
 )
 async def test_workbook_readiness_matches_the_stored_body(protocol, header, cell, body):
