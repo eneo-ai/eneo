@@ -182,7 +182,9 @@ Use this endpoint before rendering a run form to discover:
 
 Recommended consumer flow:
 1. Collect `form_fields`, nonblank `text` when `requires_text_input` is true, and
-   an object or array for each key in `json_input.keys` when present. If
+   the JSON values the steps read. The browser uses `json_input.keys` for its
+   object or array fields. See `FlowRunCreateRequest.input_payload_json` for
+   direct API submissions, including scalar values. If
    `json_input.check_references` is true, use `check_flow_run_json` to check the
    JSON separately before uploading files.
 2. Upload files before run creation and attach each file id through `step_inputs[step_id].file_ids`.

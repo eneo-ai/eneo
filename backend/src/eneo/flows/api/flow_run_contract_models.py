@@ -696,7 +696,10 @@ class FlowJsonInputPublic(BaseModel):
 
     keys: list[FlowJsonInputKey] = Field(
         min_length=1,
-        description="Supply a separate JSON object or array under each listed key in input_payload_json.",
+        description=(
+            "Keys for the browser's JSON fields. Each field takes an object or array. "
+            "These keys alone do not describe the value types accepted at run creation."
+        ),
     )
     requires_text: bool = Field(
         description="Also supply nonblank text under input_payload_json.text."

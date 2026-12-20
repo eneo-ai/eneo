@@ -305,8 +305,13 @@ a time zone, a single choice as its option string, and lists and multiple choice
 as arrays of strings. Keep the order of the list.
 
 A flow can also require free text and JSON alongside these answers. Add nonblank
-`text` if `requires_text_input` is true. Add an object or array under each key in
-`json_input.keys` when present. If `json_input.check_references` is true, you can
+`text` if `requires_text_input` is true. The browser collects an object or array
+for each key in `json_input.keys`. If a flow has no form fields or uploads and
+reads the whole value directly, the API can also take a scalar. For example,
+send `{"json": 7}` for a step that reads `flow_input.json` as a number.
+
+The `indata_json` alias and the separate JSON check take only objects or arrays.
+If `json_input.check_references` is true, you can
 [check required JSON values](/guides/flows-api-guide#check-required-json-values)
 before uploading files. A successful check covers only those JSON references.
 Keep the answers for run creation and send the same `expected_flow_version`.

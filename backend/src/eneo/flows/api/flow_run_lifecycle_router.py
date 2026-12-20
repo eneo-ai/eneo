@@ -180,8 +180,10 @@ _FLOW_RUN_CREATE_DESCRIPTION = (
 
     Generic consumer sequence:
     1. Read `GET /api/v1/flows/{id}/run-contract/`. Build `input_payload_json` from
-       `form_fields`, nonblank `text` when `requires_text_input` is true, and an object
-       or array under each key in `json_input.keys` when present. If
+       `form_fields`, nonblank `text` when `requires_text_input` is true, and the
+       JSON values the steps read. The browser fields in `json_input.keys` do
+       not restrict a direct whole-value read to objects or arrays when the
+       flow has no form fields or uploads. If
        `json_input.check_references` is true, you can check the JSON separately with
        `POST /api/v1/flows/{id}/run-contract/check-json/` before uploading files.
     2. Upload required files via `.../steps/{step_id}/runtime-files/` using step ids
