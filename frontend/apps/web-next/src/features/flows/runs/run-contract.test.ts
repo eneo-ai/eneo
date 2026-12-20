@@ -121,33 +121,21 @@ describe("inputPayload", () => {
   });
 });
 
-it("tracks the submitted uses of a shared file separately for each affected size limit", () => {
+it("tracks only the submitted uses included in the server's total", () => {
   const inputs = [
     makeInput({ step_id: "a" }),
     makeInput({ step_id: "b" }),
     makeInput({ step_id: "c", input_format: "audio" })
   ];
   const uploads = {
-    a: [done("doc")],
+    a: [done("doc"), done("scan")],
     b: [{ ...done("doc"), key: "reuse" }],
     c: [done("recording")]
   };
-  expect(budgetFileKeys("answers", inputs, uploads)).toEqual([]);
-  expect(budgetFileKeys("inline_text", inputs, uploads)).toEqual(["doc", "reuse"]);
-  expect(budgetFileKeys("other", inputs, uploads)).toEqual(["doc", "reuse"]);
-  expect(budgetFileKeys("audio", inputs, uploads)).toEqual(["recording"]);
-  expect(budgetFileKeys("binary", inputs, uploads)).toEqual([]);
-  expect(budgetFileKeys("binary", inputs, uploads, new Set(["doc"]))).toEqual(["doc", "reuse"]);
-});
-
-it("keeps the keys for each counted use and excludes files outside the reported total", () => {
-  const inputs = [makeInput({ step_id: "a" }), makeInput({ step_id: "b" })];
-  const uploads = {
-    a: [done("text"), done("pdf")],
-    b: [{ ...done("pdf"), key: "shared" }]
-  };
-  expect(budgetFileKeys("other", inputs, uploads, new Set(["pdf"]))).toEqual(["pdf", "shared"]);
-  expect(budgetFileKeys("inline_text", inputs, uploads, new Set())).toEqual([]);
+  expect(budgetFileKeys(inputs, uploads)).toEqual([]);
+  expect(budgetFileKeys(inputs, uploads, new Set())).toEqual([]);
+  expect(budgetFileKeys(inputs, uploads, new Set(["doc"]))).toEqual(["doc", "reuse"]);
+  expect(budgetFileKeys(inputs, uploads, new Set(["recording"]))).toEqual(["recording"]);
 });
 
 describe("inputProblem", () => {

@@ -3038,7 +3038,7 @@ describe("StartRunDialog", () => {
   });
 
   it.each(["inline_text", "binary"])(
-    "keeps a %s limit after removing an unrelated recording",
+    "keeps the previous %s total when the server omits the counted files",
     async (kind) => {
       api.routes[START] = () => ({
         status: 400,
@@ -3058,11 +3058,23 @@ describe("StartRunDialog", () => {
       const { dialog } = await openDialog(
         makeContract({ steps_requiring_input: [makeInput(), audio] })
       );
-      pickFile(dialog, new File(["text"], "brev.pdf", { type: "application/pdf" }));
+      FakeUpload.hold = true;
+      pickFile(
+        dialog,
+        new File(["text"], "brev.pdf", { type: "application/pdf" }),
+        new File(["scan"], "scan.pdf", { type: "application/pdf" })
+      );
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+      act(() => {
+        FakeUpload.sent[0]!.finish(true);
+        FakeUpload.sent[1]!.finish(false);
+      });
+      FakeUpload.hold = false;
+      await within(dialog).findByText(messages.flow_runs_document_omitted);
       fireEvent.change(dialog.querySelectorAll('input[type="file"]')[1]!, {
         target: { files: [new File(["RIFF"], "ljud.wav", { type: "audio/wav" })] }
       });
-      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(3));
       fireEvent.click(button(dialog, messages.flow_runs_summary_next));
       fireEvent.click(button(dialog, messages.flow_runs_start_submit));
       const error = await within(dialog).findByText(/9,3\s*MB.*8\s*MB/);
@@ -3071,14 +3083,15 @@ describe("StartRunDialog", () => {
       expect(dialog.contains(error)).toBe(true);
       fireEvent.click(button(dialog, "Ta bort ljud.wav"));
       expect(dialog.contains(error)).toBe(true);
+      fireEvent.click(button(dialog, "Ta bort scan.pdf"));
+      expect(dialog.contains(error)).toBe(true);
       pickFile(dialog, new File(["more"], "extra.pdf", { type: "application/pdf" }));
       await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
       expect(dialog.contains(error)).toBe(true);
       fireEvent.click(button(dialog, "Ta bort extra.pdf"));
       expect(dialog.contains(error)).toBe(true);
       fireEvent.click(button(dialog, "Ta bort brev.pdf"));
-      // Older binary refusals name neither the file group nor its contributors.
-      expect(dialog.contains(error)).toBe(kind === "binary");
+      expect(dialog.contains(error)).toBe(true);
       expect(within(dialog).getByDisplayValue("Besök")).toBeTruthy();
       expect(api.stub.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     }

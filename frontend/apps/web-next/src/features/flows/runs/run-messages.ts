@@ -1,6 +1,5 @@
 import { EneoApiError, getErrorMessage } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
-import type { InputBudget } from "./run-contract";
 import type { RunCreateRequest, RunError } from "./runs-api";
 
 /** next-intl's translator, as far as these messages use it. */
@@ -141,7 +140,10 @@ function byteCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-export type InputLimit = { budget: InputBudget; countedFileIds?: ReadonlySet<string> };
+export type InputLimit = {
+  budget: "answers" | "inline_text" | "audio" | "other" | "binary";
+  countedFileIds?: ReadonlySet<string>;
+};
 
 /** Only the server knows the size of the extracted text and the stored files. */
 export function inputSizeRefusal(

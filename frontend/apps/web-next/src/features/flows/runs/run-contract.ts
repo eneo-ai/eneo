@@ -327,27 +327,16 @@ export function doneKeys(uploads: readonly UploadEntry[] | undefined): string[] 
   );
 }
 
-export type InputBudget = "answers" | "inline_text" | "audio" | "other" | "binary";
-
-/** Reusing a file gives it a separate key for each step that counts it. */
+/** A reused file counts once per step. File type alone cannot tell us which files contributed. */
 export function budgetFileKeys(
-  budget: InputBudget,
   inputs: readonly RuntimeInput[],
   uploads: UploadsByStep,
   countedFileIds?: ReadonlySet<string>
 ): string[] {
-  // An ungrouped limit can apply to either audio or other files. Without
-  // contributor IDs, removing a file cannot tell us the total has changed.
-  if (budget === "answers" || (budget === "binary" && !countedFileIds)) return [];
-  return inputs.flatMap(({ input_format, step_id }) => {
-    const entries = uploads[step_id];
-    if (countedFileIds)
-      return doneKeys(entries?.filter((entry) => entry.fileId && countedFileIds.has(entry.fileId)));
-    // Older servers only identify the group of files.
-    if (budget === "audio" && input_format !== "audio") return [];
-    if ((budget === "inline_text" || budget === "other") && input_format === "audio") return [];
-    return doneKeys(entries);
-  });
+  if (!countedFileIds?.size) return [];
+  return inputs.flatMap(({ step_id }) =>
+    doneKeys(uploads[step_id]?.filter((entry) => entry.fileId && countedFileIds.has(entry.fileId)))
+  );
 }
 
 /**

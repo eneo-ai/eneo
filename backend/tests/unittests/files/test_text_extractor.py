@@ -566,6 +566,8 @@ class TestTextExtractorXLSX:
         [
             "headers: :",
             "headers: Unnamed: 0",
+            "headers:  |",
+            "headers:  .1",
             "Code:",
             "   : :",
             "Unnamed: 0: 0",

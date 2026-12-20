@@ -62,7 +62,6 @@ import {
   speakersBlockRun,
   takesFreeText,
   type FieldValue,
-  type InputBudget,
   type UploadsByStep,
   type FormValues
 } from "./run-contract";
@@ -371,7 +370,7 @@ function StartRunForm({
   const [lastProblem, setFormProblem] = useState<{
     title: string;
     message: string;
-    budget?: InputBudget;
+    budget?: InputLimit["budget"];
     fileKeys?: string[];
   } | null>(null);
   // Adding a file cannot reduce the total. A replacement counts only once it succeeds.
@@ -556,9 +555,7 @@ function StartRunForm({
     title = t("flow_runs_not_started"),
     limit?: InputLimit
   ) {
-    const fileKeys = limit
-      ? budgetFileKeys(limit.budget, inputs, uploads, limit.countedFileIds)
-      : undefined;
+    const fileKeys = budgetFileKeys(inputs, uploads, limit?.countedFileIds);
     flushSync(() => setFormProblem({ title, message, budget: limit?.budget, fileKeys }));
     summaryRef.current?.focus();
   }

@@ -214,9 +214,17 @@ def _workbook_row_has_text(line: str, *, first: bool) -> bool:
     cells = line[separator + 3 :]
     if cells.startswith(_WORKBOOK_HEADERS):
         headers = cells.removeprefix(_WORKBOOK_HEADERS).removeprefix(" ")
+        if not headers:
+            return False
+        columns = headers.removesuffix(" |").split(" | ")
+        # Older exports skipped empty labels and only suffixed duplicates.
+        # A leading separator or a first label like " .1" is cell data
+        # from a column named "headers", not an empty header list.
+        if not columns[0] or columns[0].strip():
+            return True
         return any(
             header.strip() and not re.fullmatch(r"\s+\.[0-9]+", header)
-            for header in headers.removesuffix(" |").split(" | ")
+            for header in columns[1:]
         )
     for pair in cells.split(" | "):
         # A real column name alone counts. Pandas also generated names for
