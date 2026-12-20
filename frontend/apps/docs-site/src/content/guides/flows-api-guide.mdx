@@ -873,11 +873,34 @@ await client.flows.runs.create({
 });
 ```
 
-If the start response is lost, retry with the same inputs, version and key.
-A retry can return `flow_run_stale_version` after republication even if the
-first request created a run. Check the run history and your own request records
-before starting work on the new version. If the outcome is still uncertain,
-pause automatic retries. Use a fresh key only for an intentional new run.
+For automatic retries, keep the original serialized request body and
+`Idempotency-Key` together in protected storage for the retry window, if
+your data policy permits. Keep credentials out of the replay record. If the
+response is lost, resend that body and key. Rebuilding the body from the same
+inputs after an SDK upgrade can change what is sent and cause
+`flow_run_idempotency_conflict`.
+
+For example, a server that saved the original JSON string as `requestBody`
+can replay it at the same endpoint with a current credential for the same
+caller. Check the HTTP status and error code before retrying again.
+
+```js
+const response = await fetch(`${baseUrl}/api/v1/flows/${flowId}/runs/`, {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "Idempotency-Key": idempotencyKey,
+    "X-API-Key": apiKey,
+  },
+  body: requestBody,
+});
+```
+
+A retry can also return `flow_run_stale_version` after republication even if
+the first request created a run. If you cannot replay the original request or
+still cannot confirm the outcome, pause automatic retries. Check the run history
+and your own request records before starting again. Use a fresh key only for
+an intentional new run.
 
 If the run labels speakers and offers `transcription.max_speakers`, include `max_speakers` in `inputs` to
 set a positive upper bound. Omit it to inherit the configured value or pass

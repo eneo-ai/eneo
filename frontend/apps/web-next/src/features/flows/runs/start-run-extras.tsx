@@ -17,7 +17,7 @@ import {
   takesReusableInput
 } from "./start-run-checks";
 import { fieldLabel, type FormValues } from "./run-contract";
-import { getRunDetail, lastOwnRunQueryOptions, runKeys, type RunContract } from "./runs-api";
+import { getRunForReuse, lastOwnRunQueryOptions, runKeys, type RunContract } from "./runs-api";
 
 /**
  * The run's own name: optional, one line, the run page's title. Text past
@@ -236,7 +236,7 @@ export function useLastInput({
     reading.current = request;
     setPending(true);
     try {
-      const run = await getRunDetail(flowId, id, request.signal);
+      const run = await getRunForReuse(flowId, id, request.signal);
       if (request.signal.aborted) return;
       if (!current()) return outdated();
       if (run.id !== id || run.flow_id !== flowId || run.flow_version !== version) {

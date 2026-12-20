@@ -9522,6 +9522,7 @@
   "flow_runs_field_required": "Fyll i {field}.",
   "flow_runs_field_required_choose": "Välj ett alternativ.",
   "flow_runs_field_number": "Ange ett tal för ”{field}”, till exempel 12 eller 3,5.",
+  "flow_runs_field_precision": "Talet skulle avrundas när det skickas. Kontrollera antalet siffror.",
   "flow_runs_field_range": "Talet är för stort för att återges säkert. Kontrollera antalet siffror.",
   "flow_runs_speaker_limit_invalid": "Ange ett heltal från 1 och uppåt eller lämna fältet tomt.",
   "flow_runs_reuse_invalid": "Rätta eller rensa det ogiltiga värdet innan du hämtar tidigare svar.",

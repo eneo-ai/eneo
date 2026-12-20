@@ -2,8 +2,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import { useImperativeHandle, useState } from "react";
+import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { initializeBrowserSession, SESSION_GENERATION_HEADER } from "@/lib/api/refusal";
+import en from "@/lib/i18n/messages/en.json";
 import messages from "@/lib/i18n/messages/sv.json";
 import { toast } from "@/lib/toast";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -339,7 +341,7 @@ describe("StartRunDialog", () => {
       })
     );
     const view = within(dialog);
-    const number = view.getByRole("spinbutton");
+    const number = view.getByLabelText(/^Antal/);
     const day = view.getByPlaceholderText("Välj ett datum");
     const edit = (field: HTMLElement, value: string) => {
       fireEvent.focus(field);
@@ -357,6 +359,8 @@ describe("StartRunDialog", () => {
     edit(number, "9007199254740993");
     fireEvent.click(next);
     expect(document.activeElement).toBe(number);
+    expect(view.getByText(messages.flow_runs_field_precision)).toBeTruthy();
+    expect((number as HTMLInputElement).value).toBe("9007199254740993");
     edit(number, "0");
     fireEvent.click(next);
     expect(document.activeElement).toBe(day);
@@ -366,6 +370,37 @@ describe("StartRunDialog", () => {
     expect(within(summary).getByText("0")).toBeTruthy();
     expect(summary.textContent).not.toContain("2026");
   });
+
+  it.each([
+    { locale: "sv", copy: messages, invalid: "1.234,5", valid: "1,234" },
+    { locale: "en", copy: en, invalid: "1,234", valid: "1.234" }
+  ])(
+    "keeps the decimal place when editing in $locale",
+    async ({ locale, copy, invalid, valid }) => {
+      api.routes[CONTRACT] = () => ({
+        body: makeContract({
+          form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }]
+        })
+      });
+      renderInApp(
+        <IntlProvider locale={locale} messages={copy}>
+          <Harness onStarted={vi.fn()} canEdit />
+        </IntlProvider>
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Kör" }));
+      const input = await screen.findByLabelText(/^Antal/);
+      const next = screen.getByRole("button", { name: copy.flow_runs_summary_next });
+      fireEvent.change(input, { target: { value: invalid } });
+      expect((input as HTMLInputElement).value).toBe(invalid);
+      fireEvent.click(next);
+      expect(document.activeElement).toBe(input);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      fireEvent.change(input, { target: { value: valid } });
+      fireEvent.click(next);
+      const summary = await screen.findByRole("region", { name: copy.flow_runs_summary_title });
+      expect(within(summary).getByText(valid)).toBeTruthy();
+    }
+  );
 
   it("fits the date picker to a narrow mouse window without undoing a rejected edit", async () => {
     const { dialog } = await openDialog(
@@ -901,7 +936,7 @@ describe("StartRunDialog", () => {
     const source = makeRunSummary({ id: "run-7", flow_version: 4 });
     api.routes[LIST] = () => ({ body: { items: [source] } });
     const read = Promise.withResolvers<runsApi.RunDetail>();
-    const spy = vi.spyOn(runsApi, "getRunDetail").mockReturnValueOnce(read.promise);
+    const spy = vi.spyOn(runsApi, "getRunForReuse").mockReturnValueOnce(read.promise);
     onTestFinished(() => spy.mockRestore());
     const opened = await openDialog(withContract);
     const reuse = await within(opened.dialog).findByRole("button", {
@@ -1052,6 +1087,55 @@ describe("StartRunDialog", () => {
     await finish();
     expect(field.value).toBe("");
     expect(within(dialog).getByText(messages.flow_run_more_reuse_interrupted)).toBeTruthy();
+  });
+
+  it.each(["10000000000000001", "0.10000000000000001", "1e-500"])(
+    "skips %s when parsing would change the previous answer",
+    async (digits) => {
+      const source = makeRunSummary();
+      api.routes[LIST] = () => ({ body: { items: [source] } });
+      // Supply raw digits so the fixture itself cannot round the answer.
+      const raw = JSON.stringify(
+        makeRunDetail({ ...source, input_payload_json: { antal: "raw" } })
+      ).replace('"antal":"raw"', '"antal":' + digits);
+      api.routes[DETAIL] = () => ({ body: raw });
+      const { dialog } = await openDialog(
+        makeContract({
+          form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }]
+        })
+      );
+      const view = within(dialog);
+      fireEvent.click(await view.findByRole("button", { name: messages.flow_run_more_reuse }));
+      await view.findByText(
+        `${messages.flow_run_more_reuse_none} ${messages.flow_run_more_reuse_skipped}`
+      );
+      expect((view.getByLabelText(/^Antal/) as HTMLInputElement).value).toBe("");
+    }
+  );
+
+  it("reuses an exact large number and starts with the same numeric answer", async () => {
+    const source = makeRunSummary();
+    const antal = 10_000_000_000_000_000;
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({ ...source, input_payload_json: { antal } })
+    });
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }]
+      })
+    );
+    const view = within(dialog);
+    fireEvent.click(await view.findByRole("button", { name: messages.flow_run_more_reuse }));
+    await view.findByDisplayValue(String(antal));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText(String(antal))).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+    expect(start?.init.body).toMatchObject({ input_payload_json: { antal } });
   });
 
   it.each([3, 4])(

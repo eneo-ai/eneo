@@ -6,7 +6,7 @@ import { useId, type ReactNode, type Ref } from "react";
 import { formatCalendarDate } from "@/lib/calendar-date";
 import { formatBytes } from "@/lib/format";
 import { StructuredPreview } from "./structured-run-fields";
-import { fieldLabel } from "./run-contract";
+import { displayRunNumber, fieldLabel } from "./run-contract";
 import { inputLabel } from "./run-file-inputs";
 import type { RunContract, RunFormField } from "./runs-api";
 import { inputsComeFirst, summaryIsEmpty, type StartSummary } from "./start-run-checks";
@@ -208,7 +208,9 @@ export function RunInputDetails({
             <span className="wrap-anywhere">
               {field.type === "date"
                 ? formatCalendarDate(value, locale, { dateStyle: "long" })
-                : value}
+                : field.type === "number"
+                  ? displayRunNumber(value, locale)
+                  : value}
             </span>
           )}
           {showFieldUsage && <FieldUsage field={field} />}

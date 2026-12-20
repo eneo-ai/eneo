@@ -1,6 +1,11 @@
 import { calendarDate } from "@/lib/calendar-date";
 import { EneoApiError } from "@/lib/api/errors";
-import { parseStructuredInput, type JsonInputKey, type JsonValueInput } from "./structured-input";
+import {
+  parseStructuredInput,
+  preservesDecimal,
+  type JsonInputKey,
+  type JsonValueInput
+} from "./structured-input";
 import type { LiveTranscriptRef } from "./recording/recording-store";
 import type { RunContract, RunCreateRequest, RunFormField, RuntimeInput } from "./runs-api";
 
@@ -131,6 +136,17 @@ export function uploadCapacity(input: RuntimeInput, entries: readonly UploadEntr
 const MULTI_VALUE = new Set(["multiselect", "list"]);
 const NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
 
+/** Keep invalid drafts intact. Only translate an unambiguous decimal separator. */
+export function displayRunNumber(text: string, locale: string) {
+  return locale === "sv" && NUMBER.test(text) ? text.replace(".", ",") : text;
+}
+
+export function readRunNumber(text: string, locale: string) {
+  if (locale !== "sv") return text;
+  const normalized = text.replace(",", ".");
+  return NUMBER.test(normalized) ? normalized : text;
+}
+
 export function isMultiValue(field: Pick<RunFormField, "type">): boolean {
   return MULTI_VALUE.has(field.type);
 }
@@ -251,8 +267,9 @@ export function fieldProblem(
   const text = singleValue(value);
   if (!text) return field.required ? "required" : null;
   if (field.type === "number") {
-    if (!NUMBER.test(text) || !Number.isFinite(Number(text))) return "number";
-    if (Math.abs(Number(text)) > Number.MAX_SAFE_INTEGER) return "range";
+    const number = Number(text);
+    if (!NUMBER.test(text) || !Number.isFinite(number)) return "number";
+    if (!preservesDecimal(text, number)) return "range";
   }
   if (field.type === "date" && !calendarDate(text)) return "date";
   if (field.type === "select" && !options.includes(text)) return "option";
@@ -273,7 +290,7 @@ export function fieldProblems(
       problems[field.name] = problem;
     } else if (field.name === speakerCountField && singleValue(value)) {
       const count = Number(value);
-      if (!Number.isInteger(count) || count < 1) problems[field.name] = "speakerCount";
+      if (!Number.isSafeInteger(count) || count < 1) problems[field.name] = "speakerCount";
     }
   }
   return problems;

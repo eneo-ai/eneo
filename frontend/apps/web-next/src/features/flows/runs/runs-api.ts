@@ -203,18 +203,27 @@ export function runDetailQueryOptions(
   });
 }
 
-/** The run's audited detail, read once (what "use the last run's input" fills the form from). */
-export function getRunDetail(
+/** Only the form reuses previous answers. Preserve the digits of a numeric
+ * answer until the field checks whether it can be sent unchanged. */
+export async function getRunForReuse(
   flowId: string,
   runId: string,
   signal: AbortSignal
-): Promise<RunDetail> {
-  return unwrap(
+): Promise<Pick<RunDetail, "id" | "flow_id" | "flow_version" | "input_payload_json">> {
+  const raw = await unwrap(
     browserApi.GET("/api/v1/flows/{id}/runs/{run_id}/", {
       params: { path: { id: flowId, run_id: runId } },
+      parseAs: "text",
       signal
     })
   );
+  return JSON.parse(raw, (_key, value: unknown, context?: { source?: string }) => {
+    if (typeof value !== "number") return value;
+    if (context?.source) return context.source === String(value) ? value : context.source;
+    // Older engines lack source digits. The API emits double fractions
+    // but can send larger integers. Skip just those, like any non-scalar.
+    return Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : Symbol("unverified number");
+  });
 }
 
 /**

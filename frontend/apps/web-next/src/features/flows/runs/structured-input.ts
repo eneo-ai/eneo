@@ -29,7 +29,7 @@ export function exceedsInlineLimit(payload: Record<string, unknown>, maxBytes: n
 // Compare decimal values as written and as they would be sent. Ignore notation
 // (1.20e1 and 12 are equal), but catch rounding and underflow to zero.
 function decimal(text: string) {
-  const [mantissa = "", exponent = "0"] = text.replace(/^-/, "").split(/[Ee]/);
+  const [mantissa = "", exponent = "0"] = text.replace(/^[-+]/, "").split(/[Ee]/);
   const [whole = "", fraction = ""] = mantissa.split(".");
   const digits = (whole + fraction).replace(/^0+/, "");
   if (!digits) return "0";
@@ -40,11 +40,16 @@ function decimal(text: string) {
   return significant + "e" + power;
 }
 
+/** Compare a validated decimal token with the JSON number the run would send. */
+export function preservesDecimal(text: string, value: number) {
+  return decimal(text) === decimal(String(value));
+}
+
 function safeNumber(text: string) {
   const value = Number(text);
   if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))
     return false;
-  return decimal(text) === decimal(String(value));
+  return preservesDecimal(text, value);
 }
 
 // JSON.parse has already checked the grammar. Inspect the original tokens
