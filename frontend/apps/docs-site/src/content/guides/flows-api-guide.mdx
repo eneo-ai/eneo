@@ -621,8 +621,13 @@ Response shape:
 
 #### Check required JSON values
 
-When `json_input.check_references` is true, you can check whether the
-published steps can read the values they need inside the JSON. Send only
+Read `json_input.check_references` for the published version. New
+publications can offer the check for nested reads even without a form or
+uploads. Older versions keep their original rules. A reference to the
+entire JSON value alone does not enable the check.
+
+When the flag is true, you can check whether the published steps can
+read the values they need inside the JSON. Send only
 the published version and the objects or arrays listed in `json_input.keys`.
 For example, for a contract that lists only `json`, send:
 
@@ -638,6 +643,8 @@ Content-Type: application/json
 
 The check requires permission to run the flow. It returns `204` on success
 without saving the JSON, creating a run or calling any tools or models.
+In this example, a count of `0` is present. If a step reads
+`records.0.count`, a missing key or an empty array fails the check.
 For `flow_input_required_field_missing`, use `context.field_name` to identify
 the affected input. For `flow_run_stale_version`, fetch the contract again.
 Run creation still validates the complete request, including the combined

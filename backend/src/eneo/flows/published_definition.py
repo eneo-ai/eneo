@@ -33,7 +33,7 @@ from eneo.main.exceptions import BadRequestException
 FLOW_DEFINITION_SCHEMA_VERSION = 1
 # Keep the writer independent of the versions readers accept. To pause
 # publication of v2, write v1 again without dropping support for saved v2.
-MIXED_INPUT_VERSION = 1
+MIXED_INPUT_VERSION = 2
 
 FLOW_DEFINITION_SCHEMA_VERSION_MISSING = (
     FlowApiErrorCode.DEFINITION_SCHEMA_VERSION_MISSING.value

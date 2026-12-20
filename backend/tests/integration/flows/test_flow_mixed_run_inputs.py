@@ -315,6 +315,51 @@ async def test_publication_pins_mixed_input_validation(
         assert response.json()["code"] == "flow_input_type_mismatch"
 
 
+async def test_json_without_form_rejects_missing_row_and_runs_with_zero(
+    client,
+    db_container,
+    admin_user,
+    flow_process_auth_headers,
+    create_published_compose_text_flow,
+    dispatched,  # noqa: F811
+):
+    headers = dict(flow_process_auth_headers)
+    flow = await create_published_compose_text_flow(
+        client, headers, question="{{ indata_json.rows.0.count }}"
+    )
+    contract = await _contract(client, headers, flow.flow_id)
+    assert contract["json_input"]["check_references"] is True
+    path = f"/api/v1/flows/{flow.flow_id}"
+    check = f"{path}/run-contract/check-json/"
+    start = f"{path}/runs/"
+    body = {
+        "expected_flow_version": flow.published_version,
+        "input_payload_json": {"json": {"rows": []}},
+    }
+    for endpoint in (check, start):
+        response = await client.post(endpoint, headers=headers, json=body)
+        assert response.status_code == 400, response.text
+        assert response.json()["code"] == "flow_input_required_field_missing"
+        assert response.json()["context"] == {"field_name": "json"}
+    assert not dispatched
+    assert await _stored_inputs(db_container, flow.flow_id) == {}
+
+    body["input_payload_json"] = {"json": {"rows": [{"count": 0}]}}
+    assert (await client.post(check, headers=headers, json=body)).status_code == 204
+    created = await client.post(start, headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    run_id = UUID(created.json()["id"])
+    assert dispatched == [run_id]
+    async with db_container() as container:
+        run = await container.flow_run_repo().get(
+            run_id=run_id, tenant_id=admin_user.tenant_id
+        )
+    await _execute(run, admin_user)
+    result = await client.get(f"{start}{run_id}/", headers=headers)
+    assert result.status_code == 200, result.text
+    assert result.json()["result"] == {"kind": "inline_text", "text": "0"}
+
+
 async def test_mixed_run_enqueues_once_and_preserves_distinct_keys(
     client,
     db_container,
