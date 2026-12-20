@@ -7,7 +7,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useTranslations } from "use-intl";
 import { calendarDate } from "@/lib/calendar-date";
-import { runChoiceProps } from "./run-choices";
+import { runChoiceProps, runDatePresentation } from "./run-choices";
 import { fieldLabel, type FieldProblem, type FieldValue } from "./run-contract";
 import type { RunFormField } from "./runs-api";
 
@@ -125,7 +125,7 @@ export function RunFormFieldControl({
           label={label}
           value={(calendarDate(text) as IsoDate | undefined) ?? undefined}
           onChange={(next) => onChange(next ?? "")}
-          presentation="adaptive-bottom-sheet"
+          presentation={runDatePresentation}
           weekStartsOn="mon"
           hasClear
           status={status}

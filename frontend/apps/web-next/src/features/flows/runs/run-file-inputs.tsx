@@ -9,6 +9,7 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Download, RotateCw, X } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
+import { runChoicePresentation } from "./run-choices";
 import { saveUrl, signedFileUrl, toastDownloadError } from "@/features/files/signed-file-url";
 import { browserApi } from "@/lib/api/browser";
 import { formatBytes } from "@/lib/format";
@@ -399,7 +400,7 @@ export function RunFileInput({
       {onReuse && reuseOptions?.length ? (
         <div>
           <DropdownMenu
-            presentation="adaptive"
+            presentation={runChoicePresentation}
             button={{ label: t("flow_runs_reuse_upload"), size: "sm", variant: "ghost" }}
             items={reuseOptions.map(({ entry, source, position }) => ({
               label: entry.name,

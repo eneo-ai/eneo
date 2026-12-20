@@ -6,9 +6,9 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { runChoiceProps } from "./run-choices";
 import { useId, useState } from "react";
 import { flushSync } from "react-dom";
+import { runChoicePresentation, runChoiceProps } from "./run-choices";
 import { focusFirstControl } from "./run-form-fields";
 import { JsonValue } from "./run-json";
 import { readReviewJson, type StructuredDraft } from "./review-draft";
@@ -386,7 +386,7 @@ function ScalarControl({
           label={label}
           description={description}
           placeholder={t("flow_run_extras_review_choose")}
-          presentation="adaptive"
+          presentation={runChoicePresentation}
           value={typeof value === "boolean" ? String(value) : undefined}
           onChange={(next) => onChange(next === "true")}
           options={[

@@ -42,6 +42,7 @@ import { useElementWidth } from "@/lib/hooks/use-element-width";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
 import { useDebouncedValue } from "../editor/use-debounced-value";
+import { runChoicePresentation } from "./run-choices";
 import { formatCount, formatSeconds } from "./run-format";
 import { CancelRunButton, runActions, type RunActionNotice } from "./run-actions";
 import { refusalText } from "./run-messages";
@@ -527,7 +528,7 @@ export function FlowRunsList({
             label={t("flow_run_extras_status_filter")}
             size="sm"
             width="100%"
-            presentation="adaptive"
+            presentation={runChoicePresentation}
             value={status ?? ANY_STATUS}
             onChange={(value) => setStatus(value === ANY_STATUS ? null : (value as RunStatusValue))}
             options={[
