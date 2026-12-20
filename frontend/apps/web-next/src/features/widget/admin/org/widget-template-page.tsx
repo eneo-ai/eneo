@@ -2,7 +2,6 @@
 
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
-import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -11,14 +10,13 @@ import { FileText, Palette } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useId, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
-import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { PageHeader } from "@/components/composites/page-header";
 import { SaveStatusIndicator, SaveStatusProvider } from "@/components/composites/save-status";
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { browserApi } from "@/lib/api/browser";
 import { WidgetTemplateAutosave, type WidgetTemplate } from "../autosave";
-import { toastWidgetError, widgetFieldErrors } from "../errors";
+import { toastWidgetError, widgetErrorCode, widgetFieldErrors } from "../errors";
 import {
   LOCK_GROUPS,
   publicationSummary,
@@ -27,7 +25,9 @@ import {
 import { collapseWhitespace } from "../text";
 import { DraftWrapper, useTextDraft } from "../use-text-draft";
 import { useAutosave } from "../use-widget-autosave";
+import { WidgetFieldGrid } from "../widget-field-grid";
 import { WidgetPersonaFields } from "../widget-persona-fields";
+import { WidgetPublicationDialog } from "../widget-publication-dialog";
 import { WidgetTextsFields } from "../widget-texts-fields";
 import { WidgetThemeFields } from "../widget-theme-fields";
 import {
@@ -160,6 +160,7 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
   // The dialog names what the followers lose or regain, so an admin is not
   // confirming a count but a change.
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [publicationConflict, setPublicationConflict] = useState(false);
   // A blank name stays in the field; the editor still counts it as unsaved.
   const nameHeld = !collapseWhitespace(name.text);
   useEffect(() => {
@@ -181,11 +182,24 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
       let published = false;
       // Edits made while publishing wait for the release and are saved after it.
       await autosave.exclusive(async () => {
-        if (autosave.hasPending) return null;
-        const saved = await widgetTemplateApi.publish(initial.id);
-        cacheWidgetTemplate(queryClient, saved);
-        published = true;
-        return saved;
+        if (autosave.unsaved) return null;
+        try {
+          const saved = await widgetTemplateApi.publish(template);
+          cacheWidgetTemplate(queryClient, saved);
+          setPublicationConflict(false);
+          published = true;
+          return saved;
+        } catch (error) {
+          if (widgetErrorCode(error) !== "template_publication_conflict") throw error;
+          const latest = await queryClient.query({
+            ...widgetTemplateQueryOptions(browserApi, initial.id),
+            staleTime: 0
+          });
+          cacheWidgetTemplate(queryClient, latest);
+          setConfirmOpen(false);
+          setPublicationConflict(true);
+          return latest;
+        }
       });
       if (!published) return;
       await Promise.all([
@@ -250,15 +264,20 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
               <Button
                 variant="primary"
                 label={t("widget_admin_template_publish")}
-                isDisabled={!template.has_unpublished_changes}
+                isDisabled={state.unsaved || !template.has_unpublished_changes}
                 isLoading={publishing && !confirmOpen}
                 isInterruptible
-                clickAction={requestPublish}
+                onClick={requestPublish}
               />
             </div>
           }
         />
 
+        {publicationConflict && (
+          <p role="alert" className="text-ax-red text-sm">
+            {t("widget_admin_template_publish_conflict")}
+          </p>
+        )}
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(380px,460px)]">
           <div className="flex min-w-0 flex-col gap-6">
             <SettingsGroup
@@ -276,7 +295,7 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
                   ? t("widget_admin_template_not_published_help")
                   : t("widget_admin_template_publish_description")}
               </p>
-              <div className="grid gap-6 sm:grid-cols-2">
+              <WidgetFieldGrid>
                 <DraftWrapper onFocus={name.onFocus} onBlur={name.onBlur}>
                   <TextInput
                     label={t("name")}
@@ -300,23 +319,21 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
                   }
                   width="100%"
                 />
-                <div className="sm:col-span-2">
-                  <DraftWrapper onFocus={description.onFocus} onBlur={description.onBlur}>
-                    <TextArea
-                      label={t("description")}
-                      description={t("widget_admin_template_description_description")}
-                      value={description.text}
-                      maxLength={500}
-                      rows={2}
-                      width="100%"
-                      onChange={(value) => {
-                        description.setText(value);
-                        autosave.patch({ description: value });
-                      }}
-                    />
-                  </DraftWrapper>
-                </div>
-              </div>
+              </WidgetFieldGrid>
+              <DraftWrapper onFocus={description.onFocus} onBlur={description.onBlur}>
+                <TextArea
+                  label={t("description")}
+                  description={t("widget_admin_template_description_description")}
+                  value={description.text}
+                  maxLength={500}
+                  rows={2}
+                  width="100%"
+                  onChange={(value) => {
+                    description.setText(value);
+                    autosave.patch({ description: value });
+                  }}
+                />
+              </DraftWrapper>
               <Switch
                 label={t("widget_admin_template_default")}
                 description={t("widget_admin_template_default_description")}
@@ -452,95 +469,58 @@ function TemplateEditor({ template: initial }: { template: WidgetTemplate }) {
         </div>
       </div>
 
-      <Dialog
-        isOpen={confirmOpen}
-        onOpenChange={(open) => {
-          if (!publishing) setConfirmOpen(open);
-        }}
-        purpose="form"
-        width={480}
-      >
-        <Layout
-          height="auto"
-          header={
-            <DialogHeader
-              title={
-                template.linked_widgets === 1
-                  ? t("widget_admin_template_publish_confirm_title_one")
-                  : t("widget_admin_template_publish_confirm_title", {
-                      count: String(template.linked_widgets)
-                    })
-              }
-              onOpenChange={(open) => {
-                if (!publishing) setConfirmOpen(open);
-              }}
-            />
+      {confirmOpen && (
+        <WidgetPublicationDialog
+          title={
+            template.linked_widgets === 1
+              ? t("widget_admin_template_publish_confirm_title_one")
+              : t("widget_admin_template_publish_confirm_title", {
+                  count: String(template.linked_widgets)
+                })
           }
-          content={
-            <LayoutContent>
-              <div className="flex flex-col gap-3">
-                <p className="text-ax-text-secondary text-sm">
-                  {t("widget_admin_template_publish_confirm_description")}
-                </p>
-                <ul
-                  className="flex list-disc flex-col gap-1 pl-5 text-sm"
-                  aria-label={t("widget_admin_template_publish_changes_label")}
-                >
-                  {summary.written.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_writes", {
-                        parts: groupNames(summary.written)
-                      })}
-                    </li>
-                  )}
-                  {summary.newlyLocked.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_new_locks", {
-                        parts: groupNames(summary.newlyLocked)
-                      })}
-                    </li>
-                  )}
-                  {summary.released.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_released_locks", {
-                        parts: groupNames(summary.released)
-                      })}
-                    </li>
-                  )}
-                  {summary.changedUnlocked.length > 0 && (
-                    <li>
-                      {t("widget_admin_template_publish_unlocked_changes", {
-                        parts: groupNames(summary.changedUnlocked)
-                      })}
-                    </li>
-                  )}
-                  {changesNothing && (
-                    <li>{t("widget_admin_template_publish_no_widget_changes")}</li>
-                  )}
-                </ul>
-              </div>
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter>
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button
-                  label={t("cancel")}
-                  isDisabled={publishing}
-                  onClick={() => setConfirmOpen(false)}
-                />
-                <Button
-                  variant="primary"
-                  label={t("widget_admin_template_publish")}
-                  isLoading={publishing}
-                  isInterruptible
-                  clickAction={publish}
-                />
-              </div>
-            </LayoutFooter>
-          }
-        />
-      </Dialog>
+          description={t("widget_admin_template_publish_confirm_description")}
+          reviewLabel={t("widget_admin_template_publish_changes_label")}
+          confirmLabel={t("widget_admin_template_publish")}
+          loading={publishing}
+          close={() => setConfirmOpen(false)}
+          confirm={() => void publish()}
+        >
+          <ul
+            className="flex list-disc flex-col gap-1 pl-5 text-sm"
+            aria-label={t("widget_admin_template_publish_changes_label")}
+          >
+            {summary.written.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_writes", {
+                  parts: groupNames(summary.written)
+                })}
+              </li>
+            )}
+            {summary.newlyLocked.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_new_locks", {
+                  parts: groupNames(summary.newlyLocked)
+                })}
+              </li>
+            )}
+            {summary.released.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_released_locks", {
+                  parts: groupNames(summary.released)
+                })}
+              </li>
+            )}
+            {summary.changedUnlocked.length > 0 && (
+              <li>
+                {t("widget_admin_template_publish_unlocked_changes", {
+                  parts: groupNames(summary.changedUnlocked)
+                })}
+              </li>
+            )}
+            {changesNothing && <li>{t("widget_admin_template_publish_no_widget_changes")}</li>}
+          </ul>
+        </WidgetPublicationDialog>
+      )}
     </>
   );
 }

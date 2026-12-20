@@ -13,6 +13,8 @@ class WidgetDailyUsage(BasePublic):
     # Both completed usage and in-flight budget charges are durable.
     widget_id: Mapped[UUID] = mapped_column(ForeignKey(Widgets.id, ondelete="CASCADE"))
     day: Mapped[date] = mapped_column(sa.Date())
+    preview_questions: Mapped[int] = mapped_column(server_default="0")
+    preview_tokens: Mapped[int] = mapped_column(server_default="0")
     questions: Mapped[int] = mapped_column(server_default="0")
     input_tokens: Mapped[int] = mapped_column(server_default="0")
     output_tokens: Mapped[int] = mapped_column(server_default="0")

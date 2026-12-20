@@ -1,6 +1,6 @@
 ---
 title: Gallring
-translationSource: guides/data-retention.mdx@259db3956306
+translationSource: guides/data-retention.mdx@92fe5c67e0e1
 ---
 
 # Gallring
@@ -68,10 +68,11 @@ utanför: ytans tid är ett standardvärde, inte ett tak.
 - **Hjälpassistenter**, till exempel Promptguiden, ligger i organisationsytan,
   som ingen vy ger en tid. Ge hjälpassistenten en egen tid om dess chattar ska
   tas bort.
-- **Webbwidgetar** följer bara widgetens egen tid, hållen inom organisationens
-  widgetpolicy som den ser ut natten för varje körning. En widget med `0`
-  sparar ingen konversation efter svaret, även när minimum är högre. Hela konversationen
-  tas bort på en gång, räknat från när den startade.
+- **Webbwidgetar** använder den kortaste av samtalets ursprungliga lagringstid
+  och widgetens nuvarande tid inom organisationens widgetpolicy.
+  Rensningen tar bort hela samtalet räknat från starttiden.
+  Vid `0` dagar tar widgeten bort nya samtal efter svaret. För äldre samtal
+  gäller fortfarande minimitiden, upp till samtalets ursprungliga gräns.
 - **Granskningsloggen** har en period för organisationen, oberoende av alla
   tider för konversationer.
 
@@ -120,8 +121,8 @@ på samma sätt.
 **Webbwidgetar:** intervallet finns under **Administratör → Webbwidgetar →
 Policy** (**Minst dagar**, **Högst dagar**, vardera 0 till 3650; 0 till 365
 tills en policy sparas). En widgets egen tid finns under **Webbwidget → Öppna
-widgetinställningar → Regler → Integritet → Lagringstid i dagar**. `0` sparar
-ingen konversation efter svaret. Se
+widgetinställningar → Regler → Integritet → Lagringstid i dagar**. Vid `0`
+tas nya samtal bort efter svaret. Se
 [Bädda in en chattwidget](/guides/embed-widget#conversation-retention).
 
 **Granskningsloggen** (1 till 2555 dagar): i Svelte-appen **Administratör →

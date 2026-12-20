@@ -7,8 +7,8 @@ switching back to workers that cannot interpret their parameters.
 
 from alembic import op
 
-revision = "202612161100"
-down_revision = "202612161000"
+revision = "202612201100"
+down_revision = "202612201000"
 branch_labels = None
 depends_on = None
 

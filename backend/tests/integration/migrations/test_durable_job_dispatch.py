@@ -22,8 +22,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.migration_isolation]
 
 _PREVIOUS_REVISION = "202607281340"
 _STAGING_REVISION = "202607291000"
-_BEFORE_IMPORTS = "202612161000"
-_IMPORTS_REVISION = "202612161100"
+_BEFORE_IMPORTS = "202612201000"
+_IMPORTS_REVISION = "202612201100"
 _INDEX = "ix_jobs_durable_dispatch"
 _IMPORTS_INDEX = "ix_jobs_durable_dispatch_with_imports"
 

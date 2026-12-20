@@ -29,8 +29,8 @@
             "sv": "Publicera en assistent som webbwidget"
           },
           "body": {
-            "en": "Editors create a chat widget for a published assistant under Publishing, preview it, test it inside Eneo and copy the install snippet for the organisation's website. Administrators set the policy, activate widgets and keep house-style templates. Visitors chat anonymously without cookies, with citations, bot protection, limits and a daily budget built in. Activation lets widgets consult linked specialists, including those published later. You can show visitors their completed answers. Collections show whether a widget can use them now and warn when publishing a linked draft could make them available.",
-            "sv": "Redaktörer skapar en chattwidget för en publicerad assistent under Publicering, förhandsgranskar den, testar den i Eneo och kopierar installationskoden till organisationens webbplats. Administratörer sätter policyn, aktiverar widgetar och underhåller mallar för husstilen. Besökare chattar anonymt utan kakor och ser källorna i svaren; botskydd, begränsningar och en daglig budget ingår. Efter aktivering kan widgeten rådfråga kopplade specialister, även dem som publiceras senare. Du kan välja att visa deras färdiga svar för besökarna. Kunskapssamlingar visar om en widget kan använda dem nu och varnar när publicering av ett kopplat utkast kan göra dem tillgängliga."
+            "en": "With the widgets permission and edit rights in a shared space, you can set up a chat for a published assistant, test it in Eneo and copy the install snippet. By default you can publish it yourself. If an administrator pauses the widget or locks an existing pause, only an administrator can resume it.",
+            "sv": "Med widgetbehörighet och rätt att redigera i en delad yta kan du skapa en chatt för en publicerad assistent, testa den i Eneo och kopiera installationskoden. Som standard kan du publicera själv. Om en administratör pausar widgeten eller låser en befintlig paus får bara en administratör återuppta den."
           }
         },
         {
@@ -41,12 +41,12 @@
           "type": "improved",
           "area": "assistants",
           "title": {
-            "en": "Widgets follow the assistant’s tool selection",
-            "sv": "Widgeten följer assistentens verktygsval"
+            "en": "Review visitor access before activating a widget",
+            "sv": "Granska besökarnas åtkomst innan du aktiverar en widget"
           },
           "body": {
-            "en": "An active widget follows the assistant’s saved MCP tool selection. Pilots upgrading from per-widget tool approval should review active assistants before upgrading. Previously unconfirmed tools that are enabled on the assistant become available to visitors at upgrade if the organisation’s policy permits them. Eneo logs every approved attempt to call one of those tools, including attempts the MCP proxy stops locally. Web search tools are reviewed separately by the organisation. The widget policy can refuse such tools altogether, and while a widget is active only an administrator can change its allowed websites, privacy, bot protection or template.",
-            "sv": "En aktiv widget följer assistentens sparade val av MCP-verktyg. Piloter som har använt separat verktygsgodkännande per widget bör granska aktiva assistenter före uppgradering. Tidigare obekräftade verktyg som är påslagna i assistenten blir tillgängliga för besökare vid uppgraderingen om organisationens policy tillåter dem. Eneo loggar varje godkänt försök att anropa ett sådant verktyg, även när MCP-proxyn stoppar det lokalt. Organisationen granskar webbsökningens verktyg separat. Widgetpolicyn kan avböja sådana verktyg helt, och medan en widget är aktiv kan bara en administratör ändra dess tillåtna webbplatser, integritet, botskydd eller mall."
+            "en": "Before activating a widget, check what visitors can use, what they see and how many questions they can ask. Your organisation can restrict publication to administrators and require approval for new resources, with both settings off by default. Eneo asks you to confirm before limiting widgets to approved resources. Previously approved resources remain available.",
+            "sv": "Granska vad besökarna får använda och se och hur många frågor de får ställa innan du aktiverar widgeten. Organisationen kan begränsa publicering till administratörer och kräva godkännande av nya resurser, två krav som är avstängda från början. Eneo ber dig bekräfta innan åtkomsten begränsas till godkända resurser. Tidigare godkända resurser förblir tillgängliga."
           }
         },
         {
@@ -61,8 +61,8 @@
             "sv": "Assistenter som rådfrågar specialister"
           },
           "body": {
-            "en": "An assistant can now consult other assistants in its space before it answers. Add them under Specialists in the assistant's settings and describe what each one should be asked about. The assistant asks them focused questions, can follow up, and writes one combined answer. In either web app, expand View steps under the answer to see each question, the specialist's reply, its sources and the tools it used. Editors can test draft specialists in a separate chat before publishing them for everyone who uses the assistant. Before you unpublish or delete a specialist, you can see which assistants will lose it.",
-            "sv": "En assistent kan nu rådfråga andra assistenter i sin yta innan den svarar. Lägg till dem under Specialister i assistentens inställningar och beskriv vad var och en ska frågas om. Assistenten ställer avgränsade frågor till dem, kan ställa följdfrågor och skriver ett samlat svar. I båda webbgränssnitten kan du välja Visa steg under svaret för att se varje fråga, specialistens svar, dess källor och verktyg. Som redaktör kan du testa specialister i en separat chatt innan du publicerar dem för alla som använder assistenten. Innan du avpublicerar eller tar bort en specialist ser du vilka assistenter som förlorar den."
+            "en": "Add assistants from the same space under Specialists, describe when to ask each one and expand the explanation in the main web app to read the instructions Eneo adds. Your assistant can compare source passages and ask follow-up questions, and you can open View steps in either web app to see each specialist’s questions, replies, sources and tools. As an editor, you can test drafts in a separate chat and see which assistants would lose a specialist before you unpublish or delete it.",
+            "sv": "Under Specialister kan du lägga till assistenter från samma yta, beskriva när de ska rådfrågas och i det ordinarie webbgränssnittet fälla ut en förklaring med Eneos exakta instruktioner. Assistenten kan jämföra källutdrag och ställa följdfrågor, och under Visa steg i båda webbgränssnitten ser du frågor, svar, källor och verktyg. Som redaktör kan du testa utkast i en separat chatt och se vilka assistenter som påverkas innan du avpublicerar eller tar bort en specialist."
           }
         },
         {

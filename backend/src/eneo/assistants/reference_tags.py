@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from typing import Generic, TypeVar
+from uuid import UUID, uuid4
 
 INLINE_REFERENCE_PATTERN = re.compile(r'<inref id="([0-9a-f]{8})"/>')
 # Every tag is this long, so a tag ending in new text starts at most this many
@@ -13,6 +14,33 @@ _TAG_LENGTH = len('<inref id="00000000"/>')
 _CITATION = re.compile(r'<inref\s+id="[^"<>]*"\s*/?>|</inref>')
 
 TBlob = TypeVar("TBlob")
+
+
+def mint_reference_id(existing_prefixes: set[str]) -> UUID:
+    """Reserve a turn-unique inline identifier across all reference pools."""
+    for _ in range(9):
+        ref_id = uuid4()
+        if ref_id.hex[:8] not in existing_prefixes:
+            existing_prefixes.add(ref_id.hex[:8])
+            return ref_id
+    raise RuntimeError("Could not mint a unique source identifier")
+
+
+def is_display_only_mime(mime_type: str | None) -> bool:
+    """Image thumbnails have no source_id and cannot support inline citations."""
+    return (mime_type or "").startswith("image/")
+
+
+def validate_inline_references(text: str, aliases: dict[str, str]) -> str:
+    """Keep only tags grounded in this specialist's own unambiguous sources."""
+
+    def resolve(match: re.Match[str]) -> str:
+        tag = INLINE_REFERENCE_PATTERN.fullmatch(match[0])
+        if tag and (source_id := aliases.get(tag[1])):
+            return f'<inref id="{source_id}"/>'
+        return "[source unavailable]"
+
+    return _CITATION.sub(resolve, text)
 
 
 def _blob_id(blob: object) -> object:

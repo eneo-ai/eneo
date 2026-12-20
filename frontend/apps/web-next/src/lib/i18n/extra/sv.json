@@ -1602,6 +1602,7 @@
   "templates": "Mallar",
   "widget_admin_snippet_description": "Klistra in detta en gång på webbplatsen, helst sist i sidans body. Den flytande versionen uppdateras automatiskt med Eneo.",
   "widget_admin_overview_failed": "Översikten kunde inte laddas.",
+  "widget_admin_permission_required": "Du behöver widgetbehörighet för att hantera webbwidgetar i den här ytan.",
   "widget_admin_policy_failed": "Policyn kunde inte laddas.",
   "widget_admin_template_failed": "Mallen kunde inte laddas.",
   "account": "Konto",

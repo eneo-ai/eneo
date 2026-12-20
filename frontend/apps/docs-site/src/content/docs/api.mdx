@@ -182,6 +182,11 @@ supports tool calling. This version requires an interactive user session: an API
 key asking such an assistant receives `400` with
 `code: "orchestration_requires_session"`.
 
+`GET /api/v1/assistants/specialist-instructions/` requires a user session.
+It returns Eneo’s fixed English instructions in `consultation`,
+`source_reading` and `specialist`. The response is the same for every user.
+It contains no candidate list, assistant configuration or chat content.
+
 The parent question owns `consultations`, a list of versioned records containing
 server-generated IDs, ordinal, specialist identity, actual question and answer,
 status, sources, tool steps and model-attributed usage. Each tool step has a

@@ -413,7 +413,7 @@ export function mathPlugin(typeset: Pluggable | null): MathPlugin {
 // code block around a `language-math` code element.
 const MATH_CLASSES = ["language-math", "math-display", "math-inline"];
 
-function hasMathClass(node: Element, classes = MATH_CLASSES): boolean {
+export function hasMathClass(node: Element, classes = MATH_CLASSES): boolean {
   const own = node.properties.className;
   return Array.isArray(own) && own.some((name) => classes.includes(String(name)));
 }
