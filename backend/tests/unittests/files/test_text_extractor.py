@@ -527,6 +527,20 @@ class TestTextExtractorXLSX:
         result = TextExtractor.extract_from_xlsx(xlsx_path)
         assert isinstance(result, str)
         assert "File: empty.xlsx" in result
+        assert (
+            TextExtractor.extract_from_xlsx(xlsx_path, "empty\n\nSheet: other.xlsx")
+            == "File: empty  Sheet: other.xlsx"
+        )
+
+    def test_workbook_with_only_whitespace_has_no_document_body(self, tmp_path):
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        workbook.active["A1"] = "   "
+        path = tmp_path / "spaces.xlsx"
+        workbook.save(path)
+        text = TextExtractor.extract_from_xlsx(path)
+        assert text_module.document_body(text, TextMimeTypes.XLSX.value) == ""
 
     def test_extract_from_xlsx_header_only_sheet(self, tmp_path):
         """A sheet holding only its first row is text; a blank sheet adds nothing."""
@@ -537,6 +551,7 @@ class TestTextExtractorXLSX:
         ws = wb.active
         ws.title = "Members"
         ws["A1"] = "Name"
+        ws["B1"] = "   "
         ws["C1"] = "Role\nin board"
         wb.create_sheet("Blank")
         wb.save(xlsx_path)

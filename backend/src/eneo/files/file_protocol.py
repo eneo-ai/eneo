@@ -21,7 +21,12 @@ from eneo.files.image_processing import (
     extract_images_from_office,
     extract_images_from_pdf,
 )
-from eneo.files.text import PdfExtractionLimits, TextExtractor, TextMimeTypes
+from eneo.files.text import (
+    PdfExtractionLimits,
+    TextExtractor,
+    TextMimeTypes,
+    document_body,
+)
 from eneo.main.bounded_executor import BoundedExecutor
 from eneo.main.config import get_settings
 from eneo.main.exceptions import FileTooLargeException
@@ -302,7 +307,7 @@ class FileProtocol:
                     media_type,
                     upload_file.filename,
                 )
-            has_text = bool(text.strip())
+            has_text = bool(document_body(text, media_type).strip())
             extracted = PendingFileContent(
                 variant=FileContentVariant.EXTRACTED_TEXT,
                 chunks=_bytes_chunks(text.encode("utf-8")),

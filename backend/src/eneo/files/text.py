@@ -195,6 +195,18 @@ class TextMimeTypes(MimeTypesBase):
 # Text Processing
 # =============================================================================
 
+_WORKBOOK_TYPES: Final = (TextMimeTypes.XLSX, TextMimeTypes.XLS)
+_WORKBOOK_TITLE: Final = "File: "
+
+
+def document_body(text: str, mimetype: str | None) -> str:
+    """Exclude the workbook's leading filename paragraph, including on stored uploads."""
+    if mimetype in _WORKBOOK_TYPES and text.startswith(_WORKBOOK_TITLE):
+        _, separator, body = text.partition("\n\n")
+        return body if separator and body.startswith("Sheet: ") else ""
+    return text
+
+
 TextExtractionWarning = Literal["pdf_text_likely_reversed"]
 PDF_TEXT_LIKELY_REVERSED_WARNING: Final[TextExtractionWarning] = (
     "pdf_text_likely_reversed"
@@ -795,7 +807,7 @@ class TextExtractor:
     def extract_from_xlsx(filepath: Path, filename: str | None = None) -> str:
         import pandas as pd
 
-        display_name = filename or filepath.name
+        display_name = (filename or filepath.name).replace("\r", " ").replace("\n", " ")
         try:
             # pandas-stubs miss the context-manager protocol on ExcelFile, so
             # close() explicitly to avoid leaking the underlying file handle.
@@ -804,7 +816,7 @@ class TextExtractor:
                 parts: list[str] = []
 
                 # Global file context (helpful for first chunk and direct chat)
-                parts.append(f"File: {display_name}")
+                parts.append(f"{_WORKBOOK_TITLE}{display_name}")
 
                 for sheet_name in xls.sheet_names:
                     df: pd.DataFrame = pd.read_excel(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
@@ -829,7 +841,7 @@ class TextExtractor:
                         headers = [
                             name
                             for name in column_names
-                            if not name.startswith("Unnamed: ")
+                            if name.strip() and not name.startswith("Unnamed: ")
                         ]
                         if headers:
                             parts.append(
@@ -946,7 +958,7 @@ class TextExtractor:
                 extracted_text = self.extract_from_docx(filepath)
             case TextMimeTypes.PPTX:
                 extracted_text = self.extract_from_pptx(filepath)
-            case TextMimeTypes.XLSX | TextMimeTypes.XLS:
+            case _ if mimetype in _WORKBOOK_TYPES:
                 # The workbook's name heads its text, as context for its chunks.
                 extracted_text = self.extract_from_xlsx(
                     filepath, filename or filepath.name

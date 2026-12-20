@@ -32,6 +32,7 @@ from eneo.files.text import (
     PdfExtractionLimitExceeded,
     PdfExtractionLimits,
     TextExtractor,
+    TextMimeTypes,
 )
 from eneo.main.config import get_settings
 from eneo.main.exceptions import FileTooLargeException
@@ -139,6 +140,9 @@ async def _content_bytes(content) -> bytes:
         ("application/pdf", "  En sida  ", True),
         ("text/plain", "\u00a0\n\t", False),
         ("text/plain", "å", True),
+        ("text/plain", "File: literal.txt", True),
+        (TextMimeTypes.XLSX.value, "File: blank.xlsx", False),
+        (TextMimeTypes.XLS.value, "File: old.xls\n\nSheet: A | headers: Item", True),
         ("audio/mpeg", None, None),
         ("image/png", None, None),
     ],
@@ -201,7 +205,7 @@ async def test_upload_reports_only_nonblank_extracted_text(
         assert storage.prepare_in_transaction.await_count == len(captured)
     if text is not None:
         assert saved.size == len(captured[1])
-        assert saved.has_text is bool(captured[1].decode().strip())
+        assert captured[1].decode().strip() == text.strip()
     repo.get_content_references.assert_not_awaited()
     repo.get_legacy_infos.assert_not_awaited()
 

@@ -24,11 +24,12 @@ from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.outcome import Outcome
 from eneo.completion_models.domain.model_capacity import ModelCapacity
 from eneo.completion_models.domain.model_kwargs_capabilities import SupportedModelKwargs
-from eneo.files.file_models import FileType
+from eneo.files.file_models import File, FileType
 from eneo.files.text import (
     PDF_TEXT_LIKELY_REVERSED_WARNING,
     TEXT_EXTRACTION_WARNINGS,
     TextExtractor,
+    TextMimeTypes,
 )
 from eneo.flows.application.flow_run_export_json import (
     _build_step_output_summary,
@@ -1450,6 +1451,43 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
     [binding] = [e for e in edges if e.source.kind == "runtime_input"]
     assert binding.source.selector.path == ("document_text",)
     assert binding.selection.byte_size == len(expected.encode())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sheet", ["", "Sheet: A | headers: Sheet: Quarter"])
+async def test_compose_uses_workbook_cells_without_the_file_heading(user, sheet):
+    executor, _, repo, _ = _build_executor(user)
+    step = _runtime_step(
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True, "max_files": 2}},
+        input_bindings={"question": "{{ step_input.document_text }}"},
+    )
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    workbook = File.model_construct(
+        id=uuid4(),
+        name="report.xlsx",
+        mimetype=TextMimeTypes.XLSX.value,
+        file_type=FileType.TEXT,
+        checksum="checksum",
+        size=100,
+        text=f"File: path/report.xlsx\n\n{sheet}".strip(),
+    )
+    literal = _runtime_file(file_id=uuid4(), text="File: literal.txt")
+    literal.mimetype = "text/plain"
+    repo.list_step_input_file_ids.return_value = [literal.id, workbook.id]
+    executor.file_service.get_files_by_ids.return_value = [literal, workbook]
+    executor._load_assistant = AsyncMock(
+        return_value=_mock_assistant_for_execute_step()
+    )
+
+    if not sheet:
+        with pytest.raises(TypedIOValidationException, match="document 2"):
+            await executor._execute_step(step=step, run=run, attempt_no=1)
+    else:
+        output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+        assert output.persisted_text == f"File: literal.txt\n\n{sheet}"
+        assert output.runtime_input_metadata["files"][1]["has_text"] is True
+    assert workbook.text.startswith("File: path/report.xlsx")
 
 
 @pytest.mark.asyncio

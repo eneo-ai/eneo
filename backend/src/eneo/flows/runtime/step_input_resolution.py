@@ -23,6 +23,7 @@ from eneo.files.file_models import FileContentVariant, FileType
 from eneo.files.text import (
     TextExtractionWarning,
     TextExtractor,
+    document_body,
 )
 from eneo.flows.domain.flow import FlowRun, FlowStepResult
 from eneo.flows.domain.runtime import (
@@ -1940,7 +1941,16 @@ async def _load_runtime_files(
             requested_ids=requested_ids, deps=deps, exc=exc
         )
     _require_every_requested_file(files, requested_ids=requested_ids)
-    return files
+    return [_runtime_document(file) for file in files]
+
+
+def _runtime_document(file: File) -> File:
+    # Keep stored text and the shared file cache intact. Every step projection
+    # (including the labelled source and its metadata) reads the same body.
+    if not file.text:
+        return file
+    body = document_body(file.text, getattr(file, "mimetype", None))
+    return file if body == file.text else file.model_copy(update={"text": body})
 
 
 async def _describe_runtime_files(

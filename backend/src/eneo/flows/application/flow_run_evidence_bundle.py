@@ -56,7 +56,10 @@ from eneo.flows.flow_run_provenance import (
     project_resolved_input_lineage,
 )
 from eneo.flows.flow_run_redaction import MaskedField, redact_payload_with_manifest
-from eneo.flows.flow_run_step_input_file import FlowRunStepInputFileMetadata
+from eneo.flows.flow_run_step_input_file import (
+    FlowRunStepInputFileMetadata,
+    document_text_evidence,
+)
 from eneo.flows.flow_run_step_result_file import FlowRunStepResultFile
 from eneo.flows.infrastructure.flow_run_webhook_delivery_repo import (
     FlowRunWebhookDeliveryRead,
@@ -344,7 +347,9 @@ def build_evidence_bundle(
     )
 
 
-def redact_evidence_bundle(bundle: EvidenceBundle) -> RedactedEvidenceBundle:
+def redact_evidence_bundle(
+    bundle: EvidenceBundle, *, for_view: bool = False
+) -> RedactedEvidenceBundle:
     masked_paths: list[str] = []
     masked_fields: list[MaskedField] = []
     run_result = redact_payload_with_manifest(
@@ -360,6 +365,7 @@ def redact_evidence_bundle(bundle: EvidenceBundle) -> RedactedEvidenceBundle:
         payloads=[
             _dump_result_record(
                 result,
+                for_view=for_view,
                 runtime_input_file_ids=_runtime_input_file_ids_for_result(
                     result,
                     bundle.runtime_input_file_ids_by_step_result_id,
@@ -633,11 +639,16 @@ def _runtime_input_file_metadata_for_result(
 def _dump_result_record(
     item: FlowStepResult,
     *,
+    for_view: bool = False,
     runtime_input_file_ids: Sequence[UUID] = (),
     runtime_input_file_metadata: Sequence[FlowRunStepInputFileMetadata] = (),
     citation_summary: FlowCitationSummaryPublic | None = None,
 ) -> dict[str, Any]:
     dumped = item.model_dump(mode="json")
+    # Only the view exposes this step flag. Normalization below replaces the
+    # attempt's original files with the remaining relational metadata.
+    if for_view:
+        _, dumped["document_text_missing"] = document_text_evidence(item)
     dumped["effective_prompt_truncated"] = (item.input_payload_json or {}).get(
         "effective_prompt_truncated", False
     )
