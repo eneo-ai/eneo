@@ -2,9 +2,51 @@ import { describe, expect, it } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { testTranslator } from "@/test/i18n";
 import { EneoApiError } from "@/lib/api/errors";
-import { refusalText, runErrorText } from "./run-messages";
+import { inputSizeRefusal, refusalText, runErrorText } from "./run-messages";
 
 const t = testTranslator();
+
+describe("inputSizeRefusal", () => {
+  function refusal(context: Record<string, unknown>, reason = "flow_run_input_exceeds_limit") {
+    return inputSizeRefusal(new EneoApiError("Refused", { status: 400, reason, context }), t, "sv");
+  }
+
+  it("keeps a one-byte overrun visible and distinguishes audio from other files", () => {
+    const facts = { kind: "binary", measured: 1048577, ceiling: 1048576 };
+    const audio = refusal({ ...facts, file_group: "audio" });
+    expect(audio?.message).toMatch(/Ljudfilerna.*1\s048\s577 B.*1\s048\s576 B/);
+    expect(refusal({ ...facts, file_group: "other" })?.message).toContain("Ljud och ren text");
+    expect(refusal(facts)?.message).not.toContain("ljud");
+  });
+
+  it("mentions answers only when they were submitted with the files", () => {
+    const error = new EneoApiError("Refused", {
+      status: 400,
+      reason: "flow_run_input_exceeds_limit",
+      context: { kind: "inline_text", measured: 12288, ceiling: 8192 }
+    });
+    expect(inputSizeRefusal(error, t, "sv", { text: "Beskrivning" })?.message).toContain(
+      "Svaren och texten"
+    );
+    expect(inputSizeRefusal(error, t, "sv", {})?.message).toContain("Texten från filerna");
+  });
+
+  it("does not infer a size from incomplete or contradictory evidence", () => {
+    expect(refusal({ kind: "inline_text", ceiling: 1024 })).toBeNull();
+    expect(refusal({ kind: "inline_text", ceiling: 1024, measured: 100 })).toBeNull();
+    expect(refusal({ kind: "unknown", ceiling: 1024, measured: 1025 })).toBeNull();
+    expect(
+      refusal({ max_inline_text_bytes: 4096 }, "flow_run_input_payload_too_large")?.message
+    ).toContain("4 kB");
+  });
+
+  it("distinguishes no counted files from an older response without that information", () => {
+    const facts = { kind: "inline_text", measured: 12288, ceiling: 8192 };
+    expect(refusal({ ...facts, counted_file_ids: [] })?.budget).toBe("answers");
+    expect(refusal(facts)?.budget).toBe("inline_text");
+    expect(refusal({ ...facts, counted_file_ids: [null] })?.countedFileIds).toBeUndefined();
+  });
+});
 
 it("warns before a new run when the external tool may already have acted", () => {
   const error = new EneoApiError("Refused", {

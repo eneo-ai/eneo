@@ -12,7 +12,7 @@ import { StatusLabel } from "@/components/composites/status-label";
 import { LongMaterialCoverage } from "../long-material-coverage";
 import { CitationSummary } from "./run-citations";
 import { CopyButton } from "./run-copy";
-import { formatSeconds, formatStepTokens, stepInputFiles } from "./run-format";
+import { formatSeconds, formatStepTokens } from "./run-format";
 import { JsonBlock, JsonValue } from "./run-json";
 import { runErrorText, stepWarningText, type Translator } from "./run-messages";
 import { isJsonObject } from "../editor/step-types";
@@ -299,11 +299,12 @@ function StepInputJson({ result, rest }: { result: RunStep; rest: Record<string,
     result.diagnostics?.some(
       (item) => item.code === "compose_text_used" && item.severity === "info"
     );
-  if (!composed) return json;
+  const missingText = result.status === "failed" && result.document_text_missing === true;
+  if (!composed && !missingText) return json;
   return (
     <VStack gap={2}>
       <Text as="p" size="sm">
-        {t("flow_runs_input_composed")}
+        {t(missingText ? "flow_runs_document_required_hint" : "flow_runs_input_composed")}
       </Text>
       <LazyCollapsible
         isOpen={technicalOpen}
@@ -423,6 +424,7 @@ function StepCard({
   const locale = useLocale();
   const view = notRun ? NOT_RUN_STEP_VIEW : stepStatusView(step.status);
   const result = step.result;
+  const runtime = result ? runtimeInputSummary(result) : null;
   const duration = result ? stepDurationMs(result) : null;
   // A failed attempt can contribute to the run total even when its
   // result has no counts. Don't claim that the entire usage is missing.
@@ -532,13 +534,10 @@ function StepCard({
           <CitationSummary summary={result.citation_summary} />
         </div>
       ) : null}
-      {result &&
-      ((result.runtime_input_file_ids ?? []).length > 0 ||
-        runtimeInputSummary(result) ||
-        result.runtime_input_files_removed_at) ? (
+      {result && (runtime || result.runtime_input_files_removed_at) ? (
         <div className="flex flex-col gap-1">
           <p className="text-ax-text text-sm font-medium">{t("flow_runs_step_input_files")}</p>
-          <StepRuntimeInputSummary result={result} />
+          {runtime ? <StepRuntimeInputSummary summary={runtime} /> : null}
           {result.runtime_input_files_removed_at ? (
             <p className="text-ax-text-secondary m-0 text-sm">
               {t(
@@ -557,7 +556,7 @@ function StepCard({
           <RunInputFiles
             flowId={flowId}
             runId={runId}
-            files={stepInputFiles(result)}
+            files={runtime?.files ?? []}
             label={t("flow_runs_step_input_files")}
           />
         </div>

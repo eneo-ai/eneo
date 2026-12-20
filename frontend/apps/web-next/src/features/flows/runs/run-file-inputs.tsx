@@ -17,6 +17,7 @@ import { useFocusRescue } from "@/lib/focus-rescue";
 import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { UploadRetryHint } from "./recording/upload-retry-hint";
 import {
+  documentTextIssue,
   uploadCapacity,
   matchesUpload,
   type InputProblem,
@@ -34,6 +35,17 @@ export function inputAnchorId(formId: string, stepId: string): string {
 /** The id of the element around a step's file field, for "go to the problem" with the files. */
 export function inputFileAnchorId(formId: string, stepId: string): string {
   return `${inputAnchorId(formId, stepId)}-files`;
+}
+
+/** The affected document can be far below the picker in a long list. */
+export function focusDocumentProblem(formId: string, stepId: string): boolean {
+  const row = document
+    .getElementById(inputAnchorId(formId, stepId))
+    ?.querySelector<HTMLElement>("[data-document-error]");
+  if (!row) return false;
+  row.focus({ preventScroll: true });
+  row.scrollIntoView?.({ block: "center" });
+  return document.activeElement === row;
 }
 
 export function inputLabel(
@@ -62,7 +74,11 @@ export function inputProblemText(
     case "refused":
       return t("flow_runs_input_refused", { input: label });
     case "required":
-      return t("flow_runs_input_required", { input: label });
+      return input.label?.trim()
+        ? t("flow_runs_input_required", { input: label })
+        : t("flow_runs_input_required_step", { step: input.step_order });
+    case "document_text":
+      return t("flow_runs_document_fix");
     case "too_many":
       return t("flow_runs_input_too_many", { input: label, count: input.max_files ?? 0 });
     case "uploading":
@@ -138,6 +154,7 @@ async function downloadUploaded(
 
 function UploadRow({
   entry,
+  issue,
   recordingFull,
   order,
   onRemove,
@@ -147,6 +164,7 @@ function UploadRow({
   onDownload
 }: {
   entry: UploadEntry;
+  issue: ReturnType<typeof documentTextIssue>;
   recordingFull: boolean;
   order?: { position: number; total: number; move: (delta: number) => void };
   onRemove: () => void;
@@ -168,9 +186,17 @@ function UploadRow({
           ? t("flow_runs_retry_full")
           : undefined;
   return (
-    <li className="border-ax-border grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-t py-2 first:border-t-0">
+    <li
+      data-document-error={issue === "error" ? "" : undefined}
+      tabIndex={issue === "error" ? -1 : undefined}
+      className="border-ax-border focus-visible:outline-ring grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-t py-2 first:border-t-0 focus-visible:outline-2 focus-visible:outline-offset-2"
+    >
       <span className="mt-0.5 w-4" aria-hidden="true">
-        {entry.state === "done" ? (
+        {issue ? (
+          <CircleAlert
+            className={issue === "error" ? "text-ax-error size-4" : "text-ax-warning size-4"}
+          />
+        ) : entry.state === "done" ? (
           <CircleCheck className="text-ax-success size-4" />
         ) : entry.state === "failed" ? (
           <CircleAlert className="text-ax-error size-4" />
@@ -194,6 +220,11 @@ function UploadRow({
                 ? t("flow_runs_upload_done", { size: formatBytes(entry.size, locale) })
                 : null}
         </span>
+        {issue && (
+          <span className={issue === "error" ? "text-ax-error text-sm" : "text-ax-text text-sm"}>
+            {t(issue === "error" ? "flow_runs_document_needs_text" : "flow_runs_document_omitted")}
+          </span>
+        )}
         {entry.state === "uploading" ? (
           <ProgressBar
             label={t("flow_runs_upload_progress_label", { name: entry.name })}
@@ -296,9 +327,11 @@ export function RunFileInput({
   formId,
   input,
   showStep = false,
+  showUploadHint = false,
   entries,
   reserved = 0,
   message,
+  waitMessage,
   onAdd,
   onMove,
   reuseOptions,
@@ -312,9 +345,11 @@ export function RunFileInput({
   formId: string;
   input: RuntimeInput;
   showStep?: boolean;
+  showUploadHint?: boolean;
   entries: readonly UploadEntry[];
   reserved?: number;
   message: string | null;
+  waitMessage?: string;
   onAdd: (files: File[]) => void;
   onMove?: (key: string, delta: number) => void;
   reuseOptions?: { source: RuntimeInput; entry: UploadEntry; position: number }[];
@@ -336,7 +371,14 @@ export function RunFileInput({
   const handheld = useMediaQuery(HANDHELD_QUERY);
   const label = inputLabel(input, t, showStep);
   const limits = inputLimitsText(input, t, locale);
-  const description = [input.description?.trim(), limits].filter(Boolean).join(" ");
+  const description = [
+    input.description?.trim(),
+    showUploadHint && t("flow_runs_attachments_hint"),
+    input.requires_text_per_document && t("flow_runs_document_required_hint"),
+    limits
+  ]
+    .filter(Boolean)
+    .join(" ");
   const multiple = input.max_files == null || input.max_files > 1;
   // A pick with no file the step takes: the field's own sentence (the wrong type or size, by
   // name) says more than the form's earlier one, which would otherwise cover it.
@@ -380,6 +422,7 @@ export function RunFileInput({
         width="100%"
         {...(input.required ? { isRequired: true } : { isOptional: true })}
       />
+      {waitMessage ? <p className="text-ax-text m-0 mt-2 text-sm">{waitMessage}</p> : null}
     </div>
   );
   // Keyed: where a phone's width crosses 768 px (a tablet's split view) the recorder moves and
@@ -433,6 +476,7 @@ export function RunFileInput({
             <UploadRow
               key={entry.key}
               entry={entry}
+              issue={documentTextIssue(input, entry)}
               recordingFull={recordingFull}
               order={
                 canOrder && onMove

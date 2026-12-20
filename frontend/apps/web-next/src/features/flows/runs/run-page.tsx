@@ -254,12 +254,14 @@ function RunProblem({
   flow,
   steps,
   onShowStep,
+  changeDocument,
   rerunOffered
 }: {
   run: RunDetail;
   flow: FlowPublic;
   steps: readonly RunStepView[];
   onShowStep: (order: number) => void;
+  changeDocument: boolean;
   rerunOffered: boolean;
 }) {
   const t = useTranslations();
@@ -270,6 +272,7 @@ function RunProblem({
         stepName={(order) => steps.find((step) => step.order === order)?.label.trim() || null}
         reviewSteps={flow.steps}
         onShowStep={onShowStep}
+        changeDocument={changeDocument}
         rerunOffered={rerunOffered}
       />
     );
@@ -602,7 +605,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
           userId: user.id,
           publishedVersion: flow.published_version
         },
-        { steps: stepViews }
+        { steps: stepViews, error: run?.error }
       )
     : null;
   const [starting, setStarting] = useState(false);
@@ -651,7 +654,8 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
           isInterruptible
         />
       ) : null}
-      {offers?.retry ? (
+      {/* A newly failed run can still be showing the previous step results. */}
+      {offers?.retry && !detail.isPending && !steps.isPending ? (
         <RetryRunButton
           spaceRouteId={routeId}
           flowId={flowId}
@@ -936,6 +940,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
                 flow={flow}
                 steps={stepViews}
                 onShowStep={revealStep}
+                changeDocument={offers?.changeDocument ?? false}
                 rerunOffered={Boolean(offers?.retry || offers?.newRun)}
               />
             ) : null}

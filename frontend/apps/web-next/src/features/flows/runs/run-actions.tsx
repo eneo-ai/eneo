@@ -15,7 +15,9 @@ import {
   newIdempotencyKey,
   retryRun,
   runKeys,
+  type RunError,
   type RunRetry,
+  type RunStep,
   type RunSummary
 } from "./runs-api";
 
@@ -50,15 +52,20 @@ export type RunHeldBack = "unpublished" | "version_changed" | "starter_only";
  * The error's `retryable` does not demote it: the core sets it only for
  * the few codes after which a new run repeats no provider work, so false
  * says nothing about whether the same error comes back (a 503, a timeout).
- * Cancel follows the core's status table.
+ * A confirmed document text failure is different: retry reuses the same
+ * files. Only a new run lets the starter replace them.
  */
 export function runActions(
   run: Pick<RunSummary, "status" | "flow_version" | "started_by">,
   person: { canRun: boolean; userId: string; publishedVersion: number | null | undefined },
-  facts: { steps: readonly { order: number; status: string | null }[] } | null
+  facts: {
+    steps: readonly { order: number; status: string | null; result?: RunStep | null }[];
+    error?: RunError | null;
+  } | null
 ): {
   retry: boolean;
   newRun: boolean;
+  changeDocument: boolean;
   heldBack: RunHeldBack | null;
   primary: "retry" | "new_run" | null;
   cancel: boolean;
@@ -77,11 +84,23 @@ export function runActions(
           : reusable && startedByUser(run, person.userId) === false
             ? "starter_only"
             : null;
-  const retry = failed && reusable && heldBack === null;
+  const error = facts?.error;
+  const failedStep = facts?.steps.find((step) => step.order === error?.step_order);
+  const changeDocument =
+    failed &&
+    heldBack === null &&
+    error?.code === "typed_io_empty_extraction" &&
+    failedStep?.status === "failed" &&
+    failedStep.result?.status === "failed" &&
+    failedStep.result.error_code === error.code &&
+    (error.step_id == null || error.step_id === failedStep.result.step_id) &&
+    failedStep.result.document_text_missing === true;
+  const retry = failed && reusable && heldBack === null && !changeDocument;
   const newRun = ended && heldBack !== "unpublished";
   return {
     retry,
     newRun,
+    changeDocument,
     heldBack,
     primary: retry ? "retry" : newRun ? "new_run" : null,
     cancel: isCancellable(run.status)

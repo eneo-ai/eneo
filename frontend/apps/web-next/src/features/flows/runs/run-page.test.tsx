@@ -5071,6 +5071,76 @@ describe("FlowRunPage on a phone", () => {
     expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 
+  function answerDocumentFailure() {
+    failedWith("typed_io_empty_extraction", false, {
+      step_order: 2,
+      details: { tool_call_possible: true }
+    });
+    state.routes[GRAPH] = () => ({
+      body: makeRunGraph([
+        { order: 1, label: "Hämta", status: "completed" },
+        { order: 2, label: "Läs", status: "failed" }
+      ])
+    });
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, {
+          status: "failed",
+          error_code: "typed_io_empty_extraction",
+          document_text_missing: true
+        })
+      ]
+    });
+  }
+
+  it("waits for the failed attempt before offering to retry the previous inputs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const running = makeRunSummary({ status: "running", finished_at: null, revision: 2 });
+    answerRun(running, makeRunDetail({ ...running, result: null }));
+    state.routes[GRAPH] = () => ({
+      body: makeRunGraph([
+        { order: 1, label: "Hämta", status: "completed" },
+        { order: 2, label: "Läs", status: "running" }
+      ])
+    });
+    state.routes[STEPS] = () => ({ body: [makeRunStep(1), makeRunStep(2, { status: "running" })] });
+    renderRun();
+    await screen.findByText(messages.flow_runs_result_pending);
+    answerDocumentFailure();
+    const release = holdAnswers(STEPS);
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByText(messages.flow_error_typed_io_empty_extraction);
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    release();
+    await screen.findByText(messages.flow_run_change_document);
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
+  it("offers a new run to change the document on a verified failure and keeps the tool warning", async () => {
+    setViewport("phone");
+    answerDocumentFailure();
+    const { container } = renderRun();
+    const again = await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(again.getAttribute("data-variant")).toBe("primary");
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
+    expect(screen.getByText(messages.flow_run_earlier_steps_repeat)).toBeTruthy();
+    expect(screen.getByText(messages.flow_run_extras_failure_tool_may_have_acted)).toBeTruthy();
+    await expectNoAxeViolations(container);
+    fireEvent.click(again);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(calls("POST /api/v1/flows/{id}/runs/{run_id}/retry/")).toHaveLength(0);
+  });
+
+  it("keeps the retry available when the same error code lacks document evidence", async () => {
+    failedWith("typed_io_empty_extraction", false, { step_order: 2 });
+    renderRun();
+    const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
+    expect(retry.getAttribute("data-variant")).toBe("primary");
+    expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
+  });
+
   it("leads with the retry when the error's code is not retryable: that says nothing about the same error", async () => {
     // A 503 from a service ends with retryable false, yet running again may well succeed.
     failedWith("typed_io_http_non_success", false, { step_order: 2 });

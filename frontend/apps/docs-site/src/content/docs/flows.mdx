@@ -228,9 +228,21 @@ publication.
 A `compose_text` step with document uploads can read
 `{{ step_input.document_text }}` in `input_bindings.question`. This joins
 the extracted text in upload order without adding source headings or file
-names. An omitted optional upload contributes an empty string. An uploaded
-document without readable text fails the step. The existing
+names. An omitted optional upload contributes an empty string. When a
+step reads `{{ step_input.document_text }}`, it fails if any selected
+document has no readable text. The existing
 `{{ step_input.text }}` reference keeps the source headings.
+
+In the new web app, files upload as soon as you select them. If Eneo finds
+no text, the file is marked in the form. When the step needs text from
+every document, remove the marked file or replace it with a readable copy
+before you start. You can keep the other files. If you reuse a document,
+each step checks its own requirements.
+
+After a run, check the files under the affected step. Finding text in a
+PDF does not mean every page was readable. If a run failed because a
+document had no text, start a new run to change the file. Check what
+earlier steps did first, since they can run again.
 
 Runtime files are uploaded through step-scoped paths and passed to run creation in `step_inputs[step_id].file_ids`. A file id can be reused for multiple compatible steps in the same run. Orphan uploads can be deleted before run creation through `DELETE /api/v1/flows/{id}/runtime-files/{file_id}/`; after a file is attached to run input or output state, deletion returns HTTP 409 instead of mutating persisted execution history.
 

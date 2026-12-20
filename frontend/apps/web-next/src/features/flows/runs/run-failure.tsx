@@ -147,6 +147,7 @@ export function RunFailure({
   stepName,
   reviewSteps = [],
   onShowStep = showRunStep,
+  changeDocument = false,
   rerunOffered = true
 }: {
   error: FailureError;
@@ -155,13 +156,15 @@ export function RunFailure({
   /** The flow's steps, for a refused review policy that names no step. */
   reviewSteps?: readonly ReviewPolicyStep[];
   onShowStep?: (order: number) => void;
+  /** A retry would reuse the very documents that stopped this step. */
+  changeDocument?: boolean;
   /** The person can run the flow again from here (a retry or a new run). */
   rerunOffered?: boolean;
 }) {
   const t = useTranslations();
   const [technicalOpen, setTechnicalOpen] = useState(false);
   const reviewPolicy = error.code === "flow_review_policy_invalid";
-  const catalog = runErrorCatalogText(error, t);
+  const catalog = changeDocument ? t("flow_run_change_document") : runErrorCatalogText(error, t);
   // The code's own sentence, in Swedish, when the banner says something more specific.
   const codeText = flowErrorText(error.code, t);
   const guidance = catalog ? null : (error.user_action?.trim() ?? null);
@@ -192,7 +195,7 @@ export function RunFailure({
         ) : (
           <ul className="text-ax-text m-0 flex list-disc flex-col gap-1 pl-5 text-sm">
             {failureFacts(error)
-              .filter((fact) => rerunOffered || fact.kind !== "retry")
+              .filter((fact) => fact.kind !== "retry" || (rerunOffered && !changeDocument))
               .map((fact) => (
                 <FactLine
                   key={fact.kind}
@@ -202,6 +205,9 @@ export function RunFailure({
                   onShowStep={onShowStep}
                 />
               ))}
+            {changeDocument && (error.step_order ?? 0) > 1 ? (
+              <li>{t("flow_run_earlier_steps_repeat")}</li>
+            ) : null}
           </ul>
         )}
         <LazyCollapsible

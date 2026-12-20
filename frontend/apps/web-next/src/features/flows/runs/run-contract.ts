@@ -26,7 +26,14 @@ export type FieldProblem = "required" | "number" | "range" | "speakerCount" | "d
 
 /** What keeps a step's files from being accepted. */
 export type InputProblem =
-  "changed" | "checking" | "refused" | "required" | "too_many" | "uploading" | "failed";
+  | "changed"
+  | "checking"
+  | "refused"
+  | "required"
+  | "too_many"
+  | "uploading"
+  | "failed"
+  | "document_text";
 
 /** One picked file of a step, from the moment it is picked until the run starts. */
 export type UploadEntry = {
@@ -41,6 +48,7 @@ export type UploadEntry = {
   replaces?: string;
   /** The stored file, once the upload finished. */
   fileId?: string;
+  hasText?: boolean | null;
   /** Share of the bytes sent, 0 to 1, while uploading. */
   progress?: number;
   /** Why the upload failed, as a sentence. */
@@ -322,6 +330,27 @@ export function doneKeys(uploads: readonly UploadEntry[] | undefined): string[] 
   );
 }
 
+export type InputBudget = "answers" | "inline_text" | "audio" | "other" | "binary";
+
+/** Reusing a file gives it a separate key for each step that counts it. */
+export function budgetFileKeys(
+  budget: InputBudget,
+  inputs: readonly RuntimeInput[],
+  uploads: UploadsByStep,
+  countedFileIds?: ReadonlySet<string>
+): string[] {
+  if (budget === "answers") return [];
+  return inputs.flatMap(({ input_format, step_id }) => {
+    const entries = uploads[step_id];
+    if (countedFileIds)
+      return doneKeys(entries?.filter((entry) => entry.fileId && countedFileIds.has(entry.fileId)));
+    // Older servers only identify the group of files.
+    if (budget === "audio" && input_format !== "audio") return [];
+    if ((budget === "inline_text" || budget === "other") && input_format === "audio") return [];
+    return doneKeys(entries);
+  });
+}
+
 /**
  * Whether a step's stored files are the parts of one recording made in the
  * form: more than one, every one recorded, all in the same recording.
@@ -368,6 +397,13 @@ export function matchesUpload(
   );
 }
 
+/** The same document can be optional evidence in one step and essential in another. */
+export function documentTextIssue(input: RuntimeInput, entry: UploadEntry) {
+  if (input.input_format !== "document" || entry.state !== "done" || entry.hasText !== false)
+    return null;
+  return input.requires_text_per_document ? "error" : "warning";
+}
+
 /** Whether a step's files can be sent, and if not, why. */
 export function inputProblem(
   input: RuntimeInput,
@@ -382,6 +418,7 @@ export function inputProblem(
   const count = doneFiles(entries).length;
   if (input.max_files != null && count > input.max_files) return "too_many";
   if (input.required && count === 0) return "required";
+  if (entries.some((entry) => documentTextIssue(input, entry) === "error")) return "document_text";
   return null;
 }
 

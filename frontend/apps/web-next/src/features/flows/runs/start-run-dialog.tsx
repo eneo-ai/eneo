@@ -38,6 +38,7 @@ import { RecordingKeeper } from "./recording/recording-keeper";
 import { RunRecorder, type RecorderHandle } from "./recording/run-recorder";
 import {
   blockingTemplates,
+  budgetFileKeys,
   checkStructuredInput,
   structuredInputFor,
   type StructuredAnswers,
@@ -61,11 +62,13 @@ import {
   speakersBlockRun,
   takesFreeText,
   type FieldValue,
+  type InputBudget,
   type UploadsByStep,
   type FormValues
 } from "./run-contract";
 import {
   ExcludedRecordings,
+  focusDocumentProblem,
   inputAnchorId,
   inputFileAnchorId,
   inputProblemText,
@@ -77,7 +80,7 @@ import {
   focusFirstControl,
   RunFormFieldControl
 } from "./run-form-fields";
-import { flowErrorText, refusalText } from "./run-messages";
+import { flowErrorText, type InputLimit, inputSizeRefusal, refusalText } from "./run-messages";
 import {
   checkRunJson,
   newIdempotencyKey,
@@ -88,7 +91,8 @@ import {
   type RunCreateRequest,
   type RunFormField,
   type RunJsonCheckResult,
-  type RunPublic
+  type RunPublic,
+  type RuntimeInput
 } from "./runs-api";
 import {
   carryFormAnswers,
@@ -364,7 +368,18 @@ function StartRunForm({
   const speakerAnchor = `${formId}-max-speakers`;
   const [submitted, setSubmitted] = useState(false);
   const [server, setServer] = useState<ServerProblems>(NO_SERVER_PROBLEMS);
-  const [formProblem, setFormProblem] = useState<{ title: string; message: string } | null>(null);
+  const [lastProblem, setFormProblem] = useState<{
+    title: string;
+    message: string;
+    budget?: InputBudget;
+    fileKeys?: string[];
+  } | null>(null);
+  // Adding a file cannot reduce the total. A replacement counts only once it succeeds.
+  let formProblem = lastProblem;
+  if (lastProblem?.fileKeys?.length) {
+    const selected = new Set(inputs.flatMap((input) => doneKeys(uploads[input.step_id])));
+    if (lastProblem.fileKeys.some((key) => !selected.has(key))) formProblem = null;
+  }
 
   const {
     cancel: cancelReuse,
@@ -384,7 +399,7 @@ function StartRunForm({
       const fields: [string, FieldValue][] = [];
       for (const change of changes) {
         if (change.field) fields.push([change.field.name, change.value]);
-        else setFreeText(change.value);
+        else changeFreeText(change.value);
       }
       if (fields.length) applyValues(Object.fromEntries(fields));
     }
@@ -436,7 +451,10 @@ function StartRunForm({
     setJsonErrors({});
     setServer(NO_SERVER_PROBLEMS);
     if (withdrawn.length) setRetired([...retired, ...withdrawn]);
-    if (lastForm.published_flow_version !== contract.published_flow_version) setUpdated(true);
+    if (lastForm.published_flow_version !== contract.published_flow_version) {
+      if (lastProblem?.budget) setFormProblem(null);
+      setUpdated(true);
+    }
   }
   const labels = contract.transcription?.speaker_labels;
   const blocked = blockingTemplates(contract).length > 0 || speakersBlockRun(contract);
@@ -488,15 +506,36 @@ function StartRunForm({
       : (formEntry(server.fields, field.name) ?? null);
   }
 
-  function inputMessage(stepId: string): string | null {
-    if (stopFirst === stepId) return t("flow_transcript_rec_stop_first");
-    const input = inputs.find((candidate) => candidate.step_id === stepId);
+  function fileFeedback(input: RuntimeInput) {
+    const stepId = input.step_id;
+    if (stopFirst === stepId) return { message: t("flow_transcript_rec_stop_first") };
     const issue = inputIssues[stepId];
-    if (input && issue) return inputProblemText(input, issue, t, showFileStep);
-    return server.inputs[stepId] ?? null;
+    if (!issue) return { message: server.inputs[stepId] ?? null };
+    const message = inputProblemText(input, issue, t, showFileStep);
+    return issue === "checking" || issue === "uploading"
+      ? { message: null, waitMessage: message }
+      : { message };
+  }
+
+  function focusFileField(stepId: string) {
+    const anchor = inputFileAnchorId(formId, stepId);
+    if (focusFirstControl(anchor)) {
+      document.getElementById(anchor)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }
+
+  function clearAnswerLimit() {
+    if (formProblem?.budget === "answers" || formProblem?.budget === "inline_text")
+      setFormProblem(null);
+  }
+
+  function changeFreeText(value: string) {
+    clearAnswerLimit();
+    setFreeText(value);
   }
 
   function applyValues(changes: FormValues) {
+    clearAnswerLimit();
     setValues((current) => ({ ...current, ...changes }));
     const keys = Object.keys(changes);
     if (keys.some((name) => formEntry(server.fields, name))) {
@@ -504,14 +543,22 @@ function StartRunForm({
     }
   }
 
-  function clearInputProblem(stepId: string) {
+  function clearInputProblem(input: RuntimeInput) {
     editInput();
+    const stepId = input.step_id;
     if (!server.inputs[stepId]) return;
     setServer((current) => ({ ...current, inputs: without(current.inputs, [stepId]) }));
   }
 
-  function showFormProblem(message: string, title = t("flow_runs_not_started")) {
-    flushSync(() => setFormProblem({ title, message }));
+  function showFormProblem(
+    message: string,
+    title = t("flow_runs_not_started"),
+    limit?: InputLimit
+  ) {
+    const fileKeys = limit
+      ? budgetFileKeys(limit.budget, inputs, uploads, limit.countedFileIds)
+      : undefined;
+    flushSync(() => setFormProblem({ title, message, budget: limit?.budget, fileKeys }));
     summaryRef.current?.focus();
   }
 
@@ -556,7 +603,8 @@ function StartRunForm({
     if (error.reason === "flow_run_input_payload_too_large") {
       showFormProblem(
         t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) }),
-        t("flow_runs_input_too_large")
+        t("flow_runs_input_too_large"),
+        { budget: "answers" }
       );
       return true;
     }
@@ -586,7 +634,7 @@ function StartRunForm({
       }
       onStarted(run);
     },
-    onError: (error) => {
+    onError: (error, request) => {
       onReview(null);
       // A lost response can follow a successful start, including a tool call.
       if (!(error instanceof EneoApiError) || error.status === 408 || error.status >= 500) {
@@ -598,6 +646,11 @@ function StartRunForm({
         return;
       }
       if (showJsonProblem(error)) return;
+      const limit = inputSizeRefusal(error, t, locale, request.input_payload_json);
+      if (limit) {
+        showFormProblem(limit.message, t("flow_runs_input_too_large"), limit);
+        return;
+      }
       const message = refusalText(error, t);
       const targets = refusalTargets(error, contract);
       const first = targets[0];
@@ -626,7 +679,7 @@ function StartRunForm({
             }
           }))
         );
-        focusFirstControl(inputFileAnchorId(formId, first.stepId));
+        focusFileField(first.stepId);
         return;
       }
       // A republished flow may ask for other fields: read the contract again.
@@ -711,7 +764,15 @@ function StartRunForm({
       }
       const firstInput = inputs.find((input) => foundInputs[input.step_id]);
       if (firstInput) {
-        focusFirstControl(inputFileAnchorId(formId, firstInput.step_id));
+        const issue = foundInputs[firstInput.step_id];
+        if (issue === "checking" || issue === "uploading") {
+          document
+            .getElementById(inputFileAnchorId(formId, firstInput.step_id))
+            ?.scrollIntoView?.({ block: "center" });
+          announce(inputProblemText(firstInput, issue, t, showFileStep));
+        } else if (issue !== "document_text" || !focusDocumentProblem(formId, firstInput.step_id)) {
+          focusFileField(firstInput.step_id);
+        }
         return true;
       }
       if (offersMaxSpeakers(contract, speakerLabels) && speakerError) {
@@ -753,7 +814,8 @@ function StartRunForm({
     ) {
       showFormProblem(
         t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) }),
-        t("flow_runs_input_too_large")
+        t("flow_runs_input_too_large"),
+        { budget: "answers" }
       );
       return;
     }
@@ -936,6 +998,7 @@ function StartRunForm({
               }}
               onReading={trackRead}
               onChange={(value, problem) => {
+                clearAnswerLimit();
                 setJsonDraft((previous) => ({ ...previous, [name]: value }));
                 if (fileErrors[name])
                   setFileErrors((previous) => ({ ...previous, [name]: undefined }));
@@ -961,7 +1024,7 @@ function StartRunForm({
             value={freeText}
             onChange={(next) => {
               editInput();
-              setFreeText(next);
+              changeFreeText(next);
             }}
             rows={5}
             width="100%"
@@ -998,30 +1061,31 @@ function StartRunForm({
           formId={formId}
           input={input}
           showStep={showFileStep}
+          showUploadHint={!mixed && input === inputs[0]}
           entries={uploads[input.step_id] ?? []}
           reserved={reserved[input.step_id]}
-          message={inputMessage(input.step_id)}
+          {...fileFeedback(input)}
           onAdd={(files) => {
-            clearInputProblem(input.step_id);
+            clearInputProblem(input);
             add(input, files);
           }}
           reuseOptions={reusableFiles(inputs, uploads, input, reserved[input.step_id])}
           onReuse={(entry) => {
-            clearInputProblem(input.step_id);
+            clearInputProblem(input);
             reuse(input, entry);
           }}
           onMove={(key, delta) => {
-            clearInputProblem(input.step_id);
+            clearInputProblem(input);
             move(input.step_id, key, delta);
           }}
           onRemove={(key) => {
-            clearInputProblem(input.step_id);
+            clearInputProblem(input);
             const recorded = uploads[input.step_id]?.find((entry) => entry.key === key)?.recording;
             if (recorded) void keeper.forgetPart(input.step_id, recorded.sessionId, recorded.index);
             remove(input.step_id, key);
           }}
           onRetry={(key) => {
-            clearInputProblem(input.step_id);
+            clearInputProblem(input);
             retry(input.step_id, key);
           }}
           fileOf={fileOf}
@@ -1034,14 +1098,14 @@ function StartRunForm({
                 live={contract.transcription?.live}
                 entries={uploads[input.step_id] ?? []}
                 onPart={(file, recording, label, selectedFor) => {
-                  clearInputProblem(input.step_id);
+                  clearInputProblem(input);
                   return add(input, [file], { recording, label, selectedFor })[0]?.key;
                 }}
                 keeper={keeper}
                 publishedFlowVersion={contract.published_flow_version ?? null}
                 onSaveForLater={onSaveForLater}
                 onDiscard={(keys) => {
-                  clearInputProblem(input.step_id);
+                  clearInputProblem(input);
                   for (const key of keys) remove(input.step_id, key);
                 }}
                 handleRef={recorderRef(input.step_id)}

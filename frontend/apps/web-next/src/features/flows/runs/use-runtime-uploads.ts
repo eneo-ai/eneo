@@ -13,6 +13,7 @@ import { measureAudioSeconds } from "./audio-length";
 import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
+  documentTextIssue,
   excludedRecordingParts,
   matchesUpload,
   stays,
@@ -175,6 +176,7 @@ export function reusableFiles(
         !entry.fileId ||
         entry.recording ||
         !matchesUpload(entry, source) ||
+        documentTextIssue(target, entry) === "error" ||
         seen.has(entry.fileId) ||
         !acceptsType(target.accepted_mimetypes ?? [], entry.mimetype) ||
         (target.max_file_size_bytes != null && entry.size > target.max_file_size_bytes)
@@ -352,6 +354,7 @@ export function useRuntimeUploads(
           state: "done",
           replaces: undefined,
           fileId: stored.id,
+          hasText: stored.has_text,
           progress: 1,
           problem: undefined,
           retryable: undefined,
@@ -362,7 +365,14 @@ export function useRuntimeUploads(
         // Stored: nothing will send it again. A recording's part stays, so it
         // can still be saved as a file: it exists nowhere else on the device.
         if (!entry.recording) files.current.delete(entry.key);
-        announce(t("flow_runs_upload_finished", { name: entry.name }));
+        announce(
+          t(
+            stored.has_text === false && input.input_format === "document"
+              ? "flow_runs_upload_text_missing"
+              : "flow_runs_upload_finished",
+            { name: entry.name }
+          )
+        );
       } else {
         // Removed while it was uploading: the stored file is not wanted.
         forget(stored.id);
@@ -580,7 +590,10 @@ export function useRuntimeUploads(
       ...current.current,
       [input.step_id]: [...rows, { ...entry, selectedFor: input, key: crypto.randomUUID() }]
     });
-    announce(t("flow_runs_reused_file", { name: entry.name, step: input.step_order }));
+    const reused = t("flow_runs_reused_file", { name: entry.name, step: input.step_order });
+    announce(
+      documentTextIssue(input, entry) ? `${reused} ${t("flow_runs_document_omitted")}` : reused
+    );
   }
 
   function move(stepId: string, key: string, delta: number) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runActions } from "./run-actions";
-import { makeRunSummary } from "./run-fixtures";
+import { makeRunStep, makeRunSummary } from "./run-fixtures";
+import type { RunError } from "./runs-api";
 
 const person = { canRun: true, userId: "user-1", publishedVersion: 3 };
 const failed = makeRunSummary({ status: "failed", flow_version: 3 });
@@ -30,11 +31,38 @@ describe("runActions", () => {
     expect(runActions(failed, person, null).retry).toBe(false);
   });
 
-  it("leads with the retry whatever the error's code: `retryable` does not say the same error comes back", () => {
-    expect(runActions(failed, person, { steps: firstDone })).toMatchObject({
-      retry: true,
-      newRun: true,
-      primary: "retry"
+  it("requires the same failed step and code before recommending a different document", () => {
+    const error: RunError = {
+      code: "typed_io_empty_extraction",
+      message: "technical",
+      step_order: 2,
+      retryable: false
+    };
+    const result = makeRunStep(2, {
+      status: "failed",
+      error_code: error.code,
+      document_text_missing: true
+    });
+    const steps = [firstDone[0]!, { order: 2, status: "failed", result }];
+    for (const mismatch of [
+      { step_id: "another" },
+      { step_order: 1 },
+      { code: "flow_step_timeout" as const }
+    ]) {
+      expect(runActions(failed, person, { steps, error: { ...error, ...mismatch } })).toMatchObject(
+        {
+          primary: "retry",
+          changeDocument: false
+        }
+      );
+    }
+    expect(runActions(failed, { ...person, publishedVersion: 4 }, { steps, error })).toMatchObject({
+      heldBack: "version_changed",
+      changeDocument: false
+    });
+    expect(runActions(failed, { ...person, canRun: false }, { steps, error })).toMatchObject({
+      primary: null,
+      changeDocument: false
     });
   });
 

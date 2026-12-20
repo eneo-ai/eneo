@@ -192,6 +192,22 @@
           }
         },
         {
+          "id": "flow-document-text-check",
+          "permissions": {
+            "allOf": ["flows_run"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Check documents before starting a flow",
+            "sv": "Kontrollera dokument innan du startar ett flöde"
+          },
+          "body": {
+            "en": "In the new web app, you can see which documents have no readable text. If a step needs text from every document, remove or replace the marked files before you start. Your other files and answers stay in place.",
+            "sv": "I den nya webbappen ser du vilka dokument som saknar läsbar text. Om ett steg behöver text från varje dokument kan du ta bort eller byta ut de markerade filerna före start. Du behåller övriga filer och svar."
+          }
+        },
+        {
           "id": "flow-optional-document-input",
           "permissions": {
             "allOf": ["flows_run"]

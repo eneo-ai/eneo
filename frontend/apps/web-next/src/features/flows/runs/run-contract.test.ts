@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EneoApiError } from "@/lib/api/errors";
 import {
   blockingTemplates,
+  budgetFileKeys,
   exceedsAggregate,
   fieldProblem,
   fieldProblems,
@@ -120,7 +121,45 @@ describe("inputPayload", () => {
   });
 });
 
+it("tracks the submitted uses of a shared file separately for each affected size limit", () => {
+  const inputs = [
+    makeInput({ step_id: "a" }),
+    makeInput({ step_id: "b" }),
+    makeInput({ step_id: "c", input_format: "audio" })
+  ];
+  const uploads = {
+    a: [done("doc")],
+    b: [{ ...done("doc"), key: "reuse" }],
+    c: [done("recording")]
+  };
+  expect(budgetFileKeys("answers", inputs, uploads)).toEqual([]);
+  expect(budgetFileKeys("inline_text", inputs, uploads)).toEqual(["doc", "reuse"]);
+  expect(budgetFileKeys("other", inputs, uploads)).toEqual(["doc", "reuse"]);
+  expect(budgetFileKeys("audio", inputs, uploads)).toEqual(["recording"]);
+  expect(budgetFileKeys("binary", inputs, uploads)).toEqual(["doc", "reuse", "recording"]);
+});
+
+it("keeps the keys for each counted use and excludes files outside the reported total", () => {
+  const inputs = [makeInput({ step_id: "a" }), makeInput({ step_id: "b" })];
+  const uploads = {
+    a: [done("text"), done("pdf")],
+    b: [{ ...done("pdf"), key: "shared" }]
+  };
+  expect(budgetFileKeys("other", inputs, uploads, new Set(["pdf"]))).toEqual(["pdf", "shared"]);
+  expect(budgetFileKeys("inline_text", inputs, uploads, new Set())).toEqual([]);
+});
+
 describe("inputProblem", () => {
+  it("only blocks a verified empty document at a step that needs its text", () => {
+    const strict = makeInput({ requires_text_per_document: true, required: false });
+    const empty = { ...done("scan"), hasText: false };
+    expect(inputProblem(strict, [done("letter"), empty])).toBe("document_text");
+    expect(inputProblem(strict, [])).toBeNull();
+    expect(inputProblem(strict, [{ ...empty, hasText: null }, done("old")])).toBeNull();
+    expect(inputProblem(makeInput(), [empty])).toBeNull();
+    expect(inputProblem({ ...strict, input_format: "audio" }, [empty])).toBeNull();
+  });
+
   const input = makeInput({ required: true, max_files: 2 });
 
   it("keeps attachments when a step moves but blocks reuse after its purpose or limits change", () => {

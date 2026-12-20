@@ -47,8 +47,13 @@ export function typeNames(mimetypes: readonly string[]): string[] {
   return [...new Set(mimetypes.map((type) => TYPE_NAMES[type.toLowerCase()] ?? type))];
 }
 
-/** A file a step received: its name and type name where the core named it. */
-export type StepInputFile = { fileId: string; name: string | null; typeName: string | null };
+/** The visible file and, for documents, whether the step found text in it. */
+export type StepInputFile = {
+  fileId: string;
+  name: string | null;
+  typeName: string | null;
+  hasText?: boolean;
+};
 
 /**
  * The files a step received, in the order of `runtime_input_file_ids`, each
@@ -56,36 +61,43 @@ export type StepInputFile = { fileId: string; name: string | null; typeName: str
  * core did not name).
  */
 export function stepInputFiles(
-  step: Pick<RunStep, "runtime_input_file_ids" | "runtime_input_files">
+  step: Pick<RunStep, "runtime_input_file_ids" | "runtime_input_files">,
+  includeDocumentText = true
 ): StepInputFile[] {
-  const named = new Map((step.runtime_input_files ?? []).map((file) => [file.file_id, file]));
-  return (step.runtime_input_file_ids ?? []).map((fileId) => {
+  const files = step.runtime_input_files ?? [];
+  const ids = step.runtime_input_file_ids ?? [];
+  const named = new Map(files.map((file) => [file.file_id, file]));
+  const unambiguous = named.size === files.length && new Set(ids).size === ids.length;
+  return ids.map((fileId) => {
     const file = named.get(fileId);
     return {
       fileId,
       name: file?.name.trim() || null,
-      typeName: file?.mimetype ? (typeNames([file.mimetype])[0] ?? null) : null
+      typeName: file?.mimetype ? (typeNames([file.mimetype])[0] ?? null) : null,
+      hasText:
+        includeDocumentText && unambiguous && typeof file?.has_text === "boolean"
+          ? file.has_text
+          : undefined
     };
   });
 }
 
-/** What a step takes, in one line: "PDF, Word (.docx) · högst 25 MB per fil · högst 3 filer". */
 export function inputLimitsText(input: RuntimeInput, t: Translate, locale: string): string {
   const parts: string[] = [];
-  const types = typeNames(input.accepted_mimetypes ?? []);
-  if (types.length > 0) parts.push(types.join(", "));
+  if (input.max_files != null)
+    parts.push(t("flow_runs_input_limit_count", { count: input.max_files }));
   if (input.max_file_size_bytes != null) {
     parts.push(
       t("flow_runs_input_max_size", { size: formatBytes(input.max_file_size_bytes, locale) })
     );
   }
-  if (input.max_files != null)
-    parts.push(t("flow_runs_input_max_files", { count: input.max_files }));
   if (input.max_duration_seconds != null) {
     parts.push(
       t("flow_runs_input_max_duration", { minutes: Math.floor(input.max_duration_seconds / 60) })
     );
   }
+  const types = typeNames(input.accepted_mimetypes ?? []);
+  if (types.length > 0) parts.push(types.join(", "));
   return parts.join(" · ");
 }
 

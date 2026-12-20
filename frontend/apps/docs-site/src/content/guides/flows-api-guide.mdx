@@ -721,8 +721,10 @@ Two size checks can reject the start even after every upload succeeds.
   that contributed bytes to that limit. Match them to your submitted
   `step_inputs`. A file bound to two steps counts twice but appears once in
   the list. Removing a plain text file, for example, cannot fix a binary
-  limit exceeded by two PDFs. If the list is absent, show the overall
-  limit and avoid guessing which files contributed.
+  limit exceeded by two PDFs. An empty list means no upload contributed
+  to the measured total. For an inline text error, check the answers.
+  If the list is absent, show the overall limit and avoid guessing which
+  files contributed.
 
 Upload response shape:
 

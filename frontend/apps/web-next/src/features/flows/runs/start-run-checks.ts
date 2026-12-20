@@ -1,4 +1,5 @@
 import {
+  documentTextIssue,
   isMultiValue,
   fieldLabel,
   fieldProblem,
@@ -220,7 +221,13 @@ export type StartSummary = {
   files: {
     input: RuntimeInput;
     singleRecording?: boolean;
-    files: { key: string; name: string; size: number; sameFileAsStep?: number }[];
+    files: {
+      key: string;
+      name: string;
+      size: number;
+      sameFileAsStep?: number;
+      missingText?: boolean;
+    }[];
   }[];
 };
 
@@ -258,7 +265,15 @@ export function startSummary(
       if (entry.state !== "done" || !entry.fileId) return [];
       const sameFileAsStep = firstStep.get(entry.fileId);
       if (sameFileAsStep === undefined) firstStep.set(entry.fileId, input.step_order);
-      return [{ key: entry.key, name: entry.name, size: entry.size, sameFileAsStep }];
+      return [
+        {
+          key: entry.key,
+          name: entry.name,
+          size: entry.size,
+          sameFileAsStep,
+          missingText: !!documentTextIssue(input, entry)
+        }
+      ];
     });
     const singleRecording = request.step_inputs?.[input.step_id]?.single_recording === true;
     return stored.length > 0 ? [{ input, files: stored, singleRecording }] : [];
