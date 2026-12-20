@@ -587,7 +587,8 @@ Response shape:
     "min_timeout_seconds": 120,
     "seconds_per_mebibyte": 8,
     "max_timeout_seconds": 600,
-    "idle_timeout_seconds": 120
+    "idle_timeout_seconds": 120,
+    "response_timeout_seconds": 960
   },
   "steps_requiring_review": [
     {
@@ -609,7 +610,7 @@ Response shape:
   "template_readiness": [],
   "transcription": {
     "live": { "available": true, "reason": null },
-    "speaker_labels": { "selectable": true, "required": false, "default": true }
+    "speaker_labels": { "selectable": true, "required": false, "default": true, "unavailable_reason": null }
   }
 }
 ```
@@ -650,6 +651,13 @@ the affected input. For `flow_run_stale_version`, fetch the contract again.
 Run creation still validates the complete request, including the combined
 size of the inputs.
 
+With `@eneo/eneo-js`, call `client.flows.runContract.checkJson({ id, expected_flow_version, input_payload_json })`.
+The SDK sends only the `json` and `structured` answers with the version. A successful
+check resolves without a value. On a server refusal, read `error.status` and
+`error.response?.code`. The SDK’s `error.code` holds the numeric Eneo code.
+Use `error.response?.request_id` for support. Keep credentials, answers, file contents
+and raw errors out of client logs.
+
 ### 2) Upload files
 
 ```http
@@ -678,6 +686,21 @@ types are rejected even when Eneo can detect the file contents. In browser code,
 The returned file id belongs under `step_inputs[step_id].file_ids` when starting the run.
 You may reuse the same file id under multiple compatible step ids when several steps should
 process the same uploaded binary.
+
+Use `runtime_upload_policy.response_timeout_seconds` for the wait after sending
+the last byte. A `413` calls for a smaller file. For `415`, check the file contents
+and the declared media type against the step. On `503 flow_run_audio_measurement_busy`,
+wait before retrying the upload. A PDF rejected with `flow_run_upload_pdf_exceeds_limit`
+and `context.reason` of `extraction_capacity` can also be retried after a delay.
+
+Two size checks can reject the start even after every upload succeeds.
+
+- For `flow_run_input_payload_too_large`, reduce inline answers to fit
+  `context.max_inline_text_bytes`.
+- For `flow_run_input_exceeds_limit`, compare `context.measured` with
+  `context.ceiling` in bytes. The `inline_text` budget includes answers and
+  extracted text. Audio and other binary files have separate budgets, both
+  reported as `context.kind` of `binary`. A file bound to two steps counts twice.
 
 Upload response shape:
 
@@ -830,25 +853,31 @@ If you use `@eneo/eneo-js` (`frontend/packages/eneo-js`), the Flow client accept
 Example:
 
 ```js
-const stepInputs = {
-  [stepId]: { file_ids: [runtimeUpload.id] },
+const inputs = {
+  run_label: "Site visit",
+  input_payload_json: answers,
+  step_inputs: { [stepId]: { file_ids: [runtimeFileId] } },
 };
-
-const idempotencyKey = await client.flows.runs.deriveUploadIntentIdempotencyKey(
-  {
-    flowId,
-    expectedFlowVersion: runContract.published_flow_version,
-    step_inputs: stepInputs,
-  },
-);
+const version = runContract.published_flow_version;
+const idempotencyKey = await client.flows.runs.deriveUploadIntentIdempotencyKey({
+  flowId,
+  expectedFlowVersion: version,
+  ...inputs,
+});
 
 await client.flows.runs.create({
   flow: { id: flowId },
-  expected_flow_version: runContract.published_flow_version,
-  step_inputs: stepInputs,
+  expected_flow_version: version,
+  ...inputs,
   idempotencyKey,
 });
 ```
+
+Use the same inputs and key to retry an uncertain start. For an intentional
+new run with identical content, supply a fresh key. If the run labels speakers
+and offers `transcription.max_speakers`, include `max_speakers` in `inputs` to
+set a positive upper bound. Omit it to inherit the configured value or pass
+`null` for automatic counting.
 
 ### Audio-to-document runtime pattern
 

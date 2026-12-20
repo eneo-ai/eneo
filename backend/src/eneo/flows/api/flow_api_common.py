@@ -104,6 +104,14 @@ def error_response(
     }
 
 
+def authentication_required_response() -> dict[str, Any]:
+    return error_response(
+        description="Supply valid credentials before retrying this request.",
+        message="Unauthenticated",
+        eneo_error_code=ErrorCodes.AUTHENTICATION_ERROR,
+    )
+
+
 def audit_actor_kwargs(user: Any) -> AuditActorKwargs:
     fields = FlowPrincipal.from_user(user).audit_actor_fields()
     return {

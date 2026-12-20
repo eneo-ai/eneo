@@ -33,6 +33,7 @@ from eneo.flows.api.flow_api_common import (
     RETIRED_FLOW_HISTORY_READ_CLAUSE,
     RETIRED_FLOW_MUTATION_NOT_FOUND_CLAUSE,
     audit_actor_kwargs,
+    authentication_required_response,
     commit_flow_runtime_write_before_response,
     error_response,
 )
@@ -178,21 +179,25 @@ _FLOW_RUN_CREATE_DESCRIPTION = (
     immediately poll `GET /api/v1/flows/{id}/runs/{run_id}/status/` with the id from the response.
 
     Generic consumer sequence:
-    1. Inspect `GET /api/v1/flows/{id}/run-contract/` to understand the published form fields,
-       required runtime step inputs, and version pinning requirements.
+    1. Read `GET /api/v1/flows/{id}/run-contract/`. Build `input_payload_json` from
+       `form_fields`, nonblank `text` when `requires_text_input` is true, and an object
+       or array under each key in `json_input.keys` when present. If
+       `json_input.check_references` is true, you can check the JSON separately with
+       `POST /api/v1/flows/{id}/run-contract/check-json/` before uploading files.
     2. Upload required files via `.../steps/{step_id}/runtime-files/` using step ids
        from the run contract before creating the run. A returned file id may be
        reused under each compatible `step_inputs[step_id].file_ids` entry for
        the same Flow.
     3. Submit the returned uploaded files through `step_inputs[step_id].file_ids`,
-       together with any structured `input_payload_json` fields in this run request.
+       together with the complete `input_payload_json` and the contract's
+       `published_flow_version` as `expected_flow_version`.
        When the run contract's `transcription.speaker_labels.selectable` is true, the
        request may also choose `speaker_labels`; when `transcription.max_speakers` is
        present, it may bound the speaker count with `max_speakers`.
     4. Poll `GET /api/v1/flows/{id}/runs/{run_id}/status/` until the run is terminal.
        Then retrieve this run's audited detail or use `.../steps/` for evidence.
 
-    Request bodies reject unknown JSON fields. The removed top-level `file_ids` field returns
+    The request rejects unknown top-level fields. The removed top-level `file_ids` field returns
     `400` with code `flow_run_top_level_file_ids_not_supported`; use
     `step_inputs[step_id].file_ids` instead. A `speaker_labels` choice the run contract does
     not offer returns `422` with code `flow_run_speaker_labels_not_selectable`, and a
@@ -394,19 +399,27 @@ async def get_flow_run_capacity(
     responses={
         400: error_response(
             description=(
-                "Flow cannot be run in its current state or the request payload is "
-                "invalid. Machine-readable codes include "
+                "For `flow_run_stale_version`, fetch the run contract again and "
+                "review the inputs against the new version. Missing or blank "
+                "required inputs (`flow_input_required_field_missing`, "
+                "`flow_input_required_field_empty`) identify the key in "
+                "`context.field_name`. A missing JSON reference names its input key. "
+                "`flow_run_required_step_input_missing` lists the steps in "
+                "`context.step_ids`. Check `context.step_id` for individual file "
+                "errors such as `flow_run_file_not_bound_to_flow`. "
+                "`flow_run_input_payload_too_large` limits inline answers alone "
+                "(`context.max_inline_text_bytes`). `flow_run_input_exceeds_limit` "
+                "checks combined inputs including uploads. Compare `context.measured` "
+                "with `context.ceiling` in bytes for `context.kind`. "
+                "Other codes include `flow_run_audio_exceeds_limit`, "
                 "`flow_not_published`, `flow_definition_checksum_mismatch`, "
-                "`flow_run_top_level_file_ids_not_supported`, "
-                "`flow_run_idempotency_conflict`, and "
-                "`flow_run_required_step_input_missing`. Runtime step-input errors "
-                "include context.step_ids so clients can highlight the missing "
-                "required upload controls."
+                "`flow_run_top_level_file_ids_not_supported` and `flow_run_idempotency_conflict`."
             ),
             message="Flow must be published before creating runs.",
             eneo_error_code=ErrorCodes.BAD_REQUEST,
             code=FlowApiErrorCode.FLOW_NOT_PUBLISHED,
         ),
+        401: authentication_required_response(),
         403: error_response(
             description=FLOW_RUN_FORBIDDEN_DESCRIPTION,
             message="API key space scope does not match requested flow.",

@@ -173,6 +173,8 @@ Endpoint order:
 ### 1. Discover contract
 
 Request the published run contract before you show upload or form controls.
+Keep service keys on your server. Authorize the signed-in user for the flow and
+its files before forwarding a request. Use the same principal for uploads and start.
 
 Request:
 
@@ -188,6 +190,10 @@ Response:
 {
   "flow_id": "00000000-0000-0000-0000-000000000001",
   "published_flow_version": 3,
+  "uses_flow_input": true,
+  "requires_text_input": false,
+  "requires_json_input": false,
+  "json_input": null,
   "final_output": {
     "step_id": "00000000-0000-0000-0000-000000000104",
     "step_order": 4,
@@ -242,7 +248,8 @@ Response:
     "min_timeout_seconds": 120,
     "seconds_per_mebibyte": 8,
     "max_timeout_seconds": 600,
-    "idle_timeout_seconds": 120
+    "idle_timeout_seconds": 120,
+    "response_timeout_seconds": 960
   },
   "steps_requiring_review": [
     {
@@ -269,7 +276,8 @@ Response:
     "speaker_labels": {
       "selectable": true,
       "required": false,
-      "default": true
+      "default": true,
+      "unavailable_reason": null
     },
     "max_speakers": {
       "form_field": null,
@@ -288,6 +296,20 @@ Response:
 `transcription` describes the audio options for a flow that transcribes recorded audio, and is `null` for any other flow. See [Live text and speaker labels](#live-text-and-speaker-labels).
 
 `security_classification` is the security classification of the flow's space, with its `name`, `description`, and `security_level`, so your app can tell users what information the flow may take; it is `null` when the space has none or the organization has turned security classifications off.
+
+#### Build the form from the published version
+
+Use each field’s `name` for submission and its `label` for display. Send form answers
+in `input_payload_json`. A number can be zero. Send dates as `YYYY-MM-DD` without
+a time zone, a single choice as its option string, and lists and multiple choices
+as arrays of strings. Keep the order of the list.
+
+A flow can also require free text and JSON alongside these answers. Add nonblank
+`text` if `requires_text_input` is true. Add an object or array under each key in
+`json_input.keys` when present. If `json_input.check_references` is true, you can
+[check required JSON values](/guides/flows-api-guide#check-required-json-values)
+before uploading files. A successful check covers only those JSON references.
+Keep the answers for run creation and send the same `expected_flow_version`.
 
 ### 2. Upload runtime file
 
@@ -1110,6 +1132,7 @@ Endpoint facts:
 | Endpoint                                   | Method | Success       | Operation               |
 | ------------------------------------------ | ------ | ------------- | ----------------------- |
 | `/api/v1/flows/{id}/run-contract/`         | `GET`  | `200 OK`      | `get_flow_run_contract` |
+| `/api/v1/flows/{id}/run-contract/check-json/` | `POST` | `204 No Content` | `check_flow_run_json` |
 | `/api/v1/flows/{id}/runs/`                 | `POST` | `201 Created` | `create_flow_run`       |
 | `/api/v1/flows/{id}/runs/{run_id}/status/` | `GET`  | `200 OK`      | `get_flow_run_status`   |
 | `/api/v1/flows/{id}/runs/{run_id}/`        | `GET`  | `200 OK`      | `get_flow_run`          |
