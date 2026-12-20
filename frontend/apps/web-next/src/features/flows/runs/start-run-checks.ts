@@ -43,11 +43,13 @@ export function withRunLabel(body: RunCreateRequest, label: string): RunCreateRe
 }
 
 /** A value a previous run sent, as the form field holds it now. */
-function reusedValue(multi: boolean, value: unknown): FieldValue {
+function reusedValue(field: RunFormField, value: unknown): FieldValue {
   const scalar = (item: unknown) =>
     typeof item === "string" || typeof item === "number" || typeof item === "boolean";
-  if (multi) {
+  if (isMultiValue(field)) {
     if (Array.isArray(value)) return value.every(scalar) ? value.map(String) : [];
+    if (field.type === "multiselect" && typeof value === "string" && field.options?.includes(value))
+      return [value];
     return typeof value === "string"
       ? value
           .split(",")
@@ -72,8 +74,7 @@ export function reusedInput(
   const previous = payload ?? {};
   const values = Object.fromEntries(
     orderedFields(contract).map(
-      (field) =>
-        [field.name, reusedValue(isMultiValue(field), formEntry(previous, field.name))] as const
+      (field) => [field.name, reusedValue(field, formEntry(previous, field.name))] as const
     )
   );
   const text = previous.text;
@@ -179,7 +180,23 @@ export function carryFormAnswers(
       fieldLabel(target) === fieldLabel(field) &&
       target.role === field.role
     ) {
-      kept[field.name] = answer;
+      // An option removed by republication can no longer be unchecked.
+      // Keep available choices and show the rest with the other withdrawn answers.
+      if (target.type === "multiselect" && Array.isArray(answer)) {
+        const available = new Set(target.options);
+        const removed = answer.filter((item) => !available.has(item));
+        if (removed.length) withdrawn.push({ name: fieldLabel(field), value: removed.join("\n") });
+        kept[field.name] = answer.filter((item) => available.has(item));
+      } else if (
+        target.type === "select" &&
+        typeof answer === "string" &&
+        answer &&
+        !target.options?.includes(answer)
+      ) {
+        withdrawn.push({ name: fieldLabel(field), value: answer });
+      } else {
+        kept[field.name] = answer;
+      }
     } else {
       const value = Array.isArray(answer) ? answer.join("\n") : answer;
       if (value.trim()) withdrawn.push({ name: fieldLabel(field), value });
@@ -193,8 +210,8 @@ export type StartSummary = {
   structured?: StructuredAnswers;
   /** The run's name, or null when it has none. */
   runLabel: string | null;
-  /** The form fields given a value, in form order, each value as one line of text. */
-  fields: { field: RunFormField; value: string }[];
+  /** Preserve item boundaries, including commas in an individual choice. */
+  fields: { field: RunFormField; value: FieldValue }[];
   /** The free text, or null when the form takes none or it is blank. */
   freeText: string | null;
   speakers?: { enabled: boolean; max?: number | null };
@@ -229,8 +246,8 @@ export function startSummary(
   const payload = request.input_payload_json;
   const fields = orderedFields(contract).flatMap((field) => {
     const answer = payload && formEntry(payload, field.name);
-    const value = Array.isArray(answer) ? answer.join(", ") : String(answer ?? "").trim();
-    return value ? [{ field, value }] : [];
+    const value = Array.isArray(answer) ? answer.map(String) : String(answer ?? "").trim();
+    return value.length ? [{ field, value }] : [];
   });
   const freeText =
     takesFreeText(contract) && typeof payload?.text === "string" ? payload.text.trim() : "";

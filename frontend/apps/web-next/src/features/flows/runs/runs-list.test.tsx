@@ -231,6 +231,42 @@ describe("FlowRunsList", () => {
     await expectNoAxeViolations(container);
   });
 
+  it("clears the search, status and own runs together and returns focus to search", async () => {
+    answerList(withOthers(makeRunSummary()));
+    renderInApp(<List />);
+    const search = await screen.findByRole("textbox", { name: messages.flow_run_journey_search });
+    const mine = screen.getByRole("checkbox", { name: messages.flow_runs_only_mine });
+    const status = screen.getByRole("combobox", { name: messages.flow_run_extras_status_filter });
+
+    answerList([]);
+    fireEvent.click(status);
+    fireEvent.click(
+      await screen.findByRole("option", { name: `${messages.flow_runs_status_failed} (0)` })
+    );
+    await screen.findByText(/Inga körningar med status/);
+    fireEvent.click(mine);
+    fireEvent.change(search, { target: { value: "Mötet" } });
+    await screen.findByText(messages.flow_runs_filters_empty_title);
+    expect(screen.getByText(messages.flow_runs_filters_empty)).toBeTruthy();
+    expect(listCalls().at(-1)?.init.params?.query).toMatchObject({
+      mine: true,
+      status: ["failed"],
+      search: "Mötet"
+    });
+
+    const before = listCalls().length;
+    const clear = screen.getByRole("button", { name: messages.flow_runs_clear_filters });
+    act(() => clear.focus());
+    fireEvent.click(clear);
+    await screen.findByRole("table");
+    expect(document.activeElement).toBe(search);
+    expect((search as HTMLInputElement).value).toBe("");
+    expect((mine as HTMLInputElement).checked).toBe(false);
+    expect(status.textContent).toContain(messages.flow_run_extras_status_any);
+    // The full list is cached. There was no request for a half-cleared filter.
+    expect(listCalls()).toHaveLength(before);
+  });
+
   it("names a run by its name, with its start time under it", async () => {
     answerList([makeRunSummary({ id: "run-9", run_label: "Ärende 42" })]);
     renderInApp(<List />);
@@ -777,6 +813,9 @@ describe("FlowRunsList on a phone", () => {
     answerList(fourRuns().slice(0, 1));
     fireEvent.change(search, { target: { value: "ett" } });
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    const previous = screen.getByRole("listitem");
+    expect(state.announce).toHaveBeenCalledWith("1 körning visas");
+    state.announce.mockClear();
     // The whole list has left the cache by the time the search is cleared.
     queryClient.removeQueries({ predicate: (query) => !query.isActive() });
 
@@ -795,16 +834,25 @@ describe("FlowRunsList on a phone", () => {
     fireEvent.change(search, { target: { value: "" } });
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(screen.getByRole("textbox", { name: /Sök körningar/ })).toBe(search);
+    expect(screen.getByText(messages.flow_runs_loading)).toBeTruthy();
+    expect(previous.isConnected).toBe(true);
+    expect(previous.closest('[inert][aria-busy="true"]')).toBeTruthy();
+    expect(state.announce).not.toHaveBeenCalledWith("4 körningar visas");
     release();
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(4));
     expect(screen.getByRole("textbox", { name: /Sök körningar/ })).toBe(search);
+    expect(screen.queryByText(messages.flow_runs_loading)).toBeNull();
+    expect(screen.getByRole("list").closest("[inert]")).toBeNull();
+    expect(state.announce).toHaveBeenCalledWith("4 körningar visas");
   });
 
-  it("gives the search field the whole width, without its hint", async () => {
+  it("gives the search field the whole width and a search key, with the hint inside the field", async () => {
     setViewport("phone");
     answerList(fourRuns());
     withRun();
     const search = await screen.findByRole("textbox", { name: /Sök körningar/ });
+    expect(search.getAttribute("enterkeyhint")).toBe("search");
+    expect(search.getAttribute("placeholder")).toBe(messages.flow_run_journey_search_hint);
     expect(screen.queryByText(messages.flow_run_journey_search_hint)).toBeNull();
     expect(search.closest(".astryx-field")?.getAttribute("style")).toContain("100%");
   });

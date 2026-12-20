@@ -62,6 +62,15 @@ describe("reusedInput", () => {
     steps_requiring_input: [makeInput()]
   });
 
+  it("keeps a previous answer intact when the entire string is a current option", () => {
+    const current = makeContract({
+      form_fields: [
+        { name: "val", label: "Val", type: "multiselect", options: ["Norr", "Öst", "Norr, Öst"] }
+      ]
+    });
+    expect(reusedInput(current, { val: "Norr, Öst" }).values.val).toEqual(["Norr, Öst"]);
+  });
+
   it("gives each field of the form the value the run sent, and leaves a new field empty", () => {
     expect(
       reusedInput(form, {
@@ -191,7 +200,7 @@ describe("startSummary", () => {
     expect(summary.runLabel).toBe("Ärende 12");
     expect(summary.fields.map(({ field, value }) => [field.name, value])).toEqual([
       ["arende", "Bygglov"],
-      ["taggar", "a, b"]
+      ["taggar", ["a", "b"]]
     ]);
     expect(summary.freeText).toBeNull();
     expect(

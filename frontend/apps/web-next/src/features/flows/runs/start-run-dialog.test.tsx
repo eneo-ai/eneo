@@ -797,6 +797,125 @@ describe("StartRunDialog", () => {
     };
   }
 
+  it("filters a long checklist without losing earlier picks and clears it on request", async () => {
+    const options = ["Norr", "Söder", "Öst", "Väst", "A", "B", "C", "D", "Norr, öst"];
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [
+          { name: "val", label: "Område", type: "multiselect", required: true, options }
+        ]
+      })
+    );
+    fireEvent.click(within(dialog).getByText(messages.flow_runs_field_choose_many));
+    const search = await screen.findByPlaceholderText(messages.flow_runs_field_search);
+    fireEvent.click(await screen.findByRole("option", { name: "Söder" }));
+    fireEvent.change(search, { target: { value: "Norr," } });
+    fireEvent.click(await screen.findByRole("option", { name: "Norr, öst" }));
+    fireEvent.keyDown(search, { key: "Escape" });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText("Norr, öst")).toBeTruthy();
+    expect(within(summary).getByText("Söder")).toBeTruthy();
+    fireEvent.click(button(dialog, messages.back));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Rensa alla/ }));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(within(dialog).getByText(messages.flow_runs_field_choose_at_least_one)).toBeTruthy();
+  });
+
+  it("focuses the invalid choice when field names differ only by a Swedish letter", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [
+          { name: "år", label: "År", type: "text", order: 1 },
+          {
+            name: "är",
+            label: "Område",
+            type: "select",
+            required: true,
+            options: ["Norr", "Söder"],
+            order: 2
+          }
+        ]
+      })
+    );
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(document.activeElement).toBe(within(dialog).getByRole("combobox", { name: /Område/ }));
+  });
+
+  it("names the invalid field in a focused alert when the picker cannot receive focus", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [
+          {
+            name: "plats",
+            label: "Område",
+            type: "select",
+            required: true,
+            options: ["Norr", "Söder"]
+          }
+        ]
+      })
+    );
+    const picker = within(dialog).getByRole("combobox", { name: /Område/ });
+    vi.spyOn(picker, "focus").mockImplementation(() => {});
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(document.activeElement?.textContent).toContain("Område");
+    expect(document.activeElement?.textContent).toContain(messages.flow_runs_field_required_choose);
+    expect(document.activeElement?.querySelector('[role="alert"]')).toBeTruthy();
+    expect(
+      within(dialog).queryByRole("region", { name: messages.flow_runs_summary_title })
+    ).toBeNull();
+  });
+
+  it("blocks review when a legacy required choice has no selectable option", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [
+          { name: "val", label: "Område", type: "multiselect", required: true, options: [] }
+        ]
+      })
+    );
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(
+      within(dialog).queryByRole("region", { name: messages.flow_runs_summary_title })
+    ).toBeNull();
+    expect(document.activeElement?.textContent).toContain("Område");
+    expect(within(dialog).getByText(/saknar alternativ/)).toBeTruthy();
+  });
+
+  it("withdraws only the retired choices and reviews the remaining selection before sending", async () => {
+    const choices = (options: string[], version: number) =>
+      makeContract({
+        published_flow_version: version,
+        form_fields: [
+          { name: "val", label: "Område", type: "multiselect", required: true, options }
+        ]
+      });
+    const { dialog, queryClient } = await openDialog(choices(["Syd", "Norr, öst", "Väst"], 4));
+    for (const name of ["Syd", "Norr, öst", "Väst"]) {
+      fireEvent.click(within(dialog).getByRole("checkbox", { name }));
+    }
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    api.routes[CONTRACT] = () => ({ body: choices(["Norr, öst", "Väst"], 5) });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await within(dialog).findByText(messages.flow_runs_selection_changed);
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+    expect(within(dialog).getByDisplayValue("Syd")).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = within(dialog).getByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText("Norr, öst")).toBeTruthy();
+    expect(within(summary).getByText("Väst")).toBeTruthy();
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary() });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() =>
+      expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toMatchObject({
+        expected_flow_version: 5,
+        input_payload_json: { val: ["Norr, öst", "Väst"] }
+      })
+    );
+  });
+
   it("ignores a late reply even if the person typed and then cleared their answer", async () => {
     const { dialog, finish } = await pendingReuse();
     const field = within(dialog).getByLabelText(/^Ärende/) as HTMLInputElement;
@@ -1139,7 +1258,7 @@ describe("StartRunDialog", () => {
       ).not.toBe("true");
     });
 
-    it("moves focus to the first problem as the form shows them: the file before a field", async () => {
+    it("keeps the first file problem actionable when an optional choice disappears", async () => {
       // A publication can remove an option the person selected before the refresh.
       const withOptions = (options: string[]) =>
         makeContract({
@@ -1154,9 +1273,7 @@ describe("StartRunDialog", () => {
       fireEvent.click(button(dialog, messages.flow_runs_summary_next));
 
       expect(await within(dialog).findByText("Lägg till en fil i Brevet.")).toBeTruthy();
-      expect(
-        within(dialog).getByText(messages.flow_runs_field_option.replace("{field}", "Val"))
-      ).toBeTruthy();
+      expect(within(dialog).getByDisplayValue("A")).toBeTruthy();
       const files = dialog.querySelector('[id$="-input-step-1-files"]')!;
       expect(files.contains(document.activeElement)).toBe(true);
     });

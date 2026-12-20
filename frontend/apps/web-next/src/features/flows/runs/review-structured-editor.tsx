@@ -6,6 +6,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
+import { runChoiceProps } from "./run-choices";
 import { useId, useState } from "react";
 import { flushSync } from "react-dom";
 import { focusFirstControl } from "./run-form-fields";
@@ -385,6 +386,7 @@ function ScalarControl({
           label={label}
           description={description}
           placeholder={t("flow_run_extras_review_choose")}
+          presentation="adaptive"
           value={typeof value === "boolean" ? String(value) : undefined}
           onChange={(next) => onChange(next === "true")}
           options={[
@@ -396,19 +398,19 @@ function ScalarControl({
       );
     case "enum": {
       const choices = fieldChoices(schema);
-      const current = typeof value === "string" ? value : "";
-      const chosen = current !== "" || choices.includes("");
+      const current = typeof value === "string" ? value : undefined;
       return (
         <Selector
           label={label}
           description={description}
           placeholder={t("flow_run_extras_review_choose")}
-          value={chosen ? current : undefined}
+          {...runChoiceProps(choices.length, t)}
+          value={current}
           onChange={onChange}
           options={[
             // A stored value the contract no longer offers stays visible, not choosable.
-            ...(chosen && !choices.includes(current)
-              ? [{ value: current, label: current, disabled: true }]
+            ...(current !== undefined && !choices.includes(current)
+              ? [{ value: current, label: current || t("flow_runs_value_empty"), disabled: true }]
               : []),
             ...choices.map((choice) => ({
               value: choice,

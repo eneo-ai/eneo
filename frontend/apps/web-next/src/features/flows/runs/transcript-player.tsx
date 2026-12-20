@@ -503,6 +503,7 @@ export function useTranscriptPlayback({
       ) : null}
       <div className="flex flex-wrap items-end gap-3">
         <Selector
+          presentation="adaptive"
           label={t("flow_transcript_audio_rate")}
           value={String(rate)}
           onChange={(value) => {

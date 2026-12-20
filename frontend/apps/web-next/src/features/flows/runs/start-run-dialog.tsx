@@ -46,6 +46,7 @@ import {
   doneKeys,
   exceedsAggregate,
   excludedRecordingParts,
+  fieldLabel,
   fieldProblems,
   formEntry,
   inputProblems,
@@ -85,6 +86,7 @@ import {
   startRun,
   type RunContract,
   type RunCreateRequest,
+  type RunFormField,
   type RunJsonCheckResult,
   type RunPublic
 } from "./runs-api";
@@ -457,11 +459,11 @@ function StartRunForm({
   const inputIssues = submitted ? inputProblems(contract, uploads) : {};
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);
 
-  function fieldMessage(name: string): string | null {
-    const field = fields.find((candidate) => candidate.name === name);
-    const issue = fieldIssues?.[name];
-    if (field && issue) return fieldProblemText(field, issue, t);
-    return formEntry(server.fields, name) ?? null;
+  function fieldMessage(field: RunFormField): string | null {
+    const issue = fieldIssues?.[field.name];
+    return issue
+      ? fieldProblemText(field, issue, t)
+      : (formEntry(server.fields, field.name) ?? null);
   }
 
   function inputMessage(stepId: string): string | null {
@@ -636,7 +638,15 @@ function StartRunForm({
     // Focus goes to the first problem in the order the form shows them.
     const focusField = () => {
       const firstField = fields.find((field) => foundFields[field.name]);
-      if (firstField) return focusFirstControl(fieldAnchorId(formId, firstField.name));
+      if (firstField) {
+        if (!focusFirstControl(fieldAnchorId(formId, firstField.name))) {
+          showFormProblem(
+            fieldProblemText(firstField, foundFields[firstField.name]!, t),
+            fieldLabel(firstField)
+          );
+        }
+        return true;
+      }
       const firstJson = structured?.keys.find((key) => checked?.errors[key] || fileErrors[key]);
       if (firstJson) {
         if (fileErrors[firstJson] && jsonDraft[firstJson]) {
@@ -651,7 +661,12 @@ function StartRunForm({
         }
         return true;
       }
-      if (freeTextNeeded && !freeText.trim()) return focusFirstControl(freeTextAnchor);
+      if (freeTextNeeded && !freeText.trim()) {
+        if (!focusFirstControl(freeTextAnchor)) {
+          showFormProblem(t("flow_runs_free_text_required"), t("flow_runs_free_text"));
+        }
+        return true;
+      }
       return false;
     };
     const focusInput = () => {
@@ -853,7 +868,7 @@ function StartRunForm({
             editInput();
             applyValues({ [field.name]: value });
           }}
-          message={fieldMessage(field.name)}
+          message={fieldMessage(field)}
         />
       ))}
 

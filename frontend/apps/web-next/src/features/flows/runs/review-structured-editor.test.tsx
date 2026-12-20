@@ -53,6 +53,25 @@ function Editor({
 afterEach(cleanup);
 
 describe("StructuredReviewEditor", () => {
+  it("distinguishes a missing answer from an explicit empty option", () => {
+    const schema = { type: "object", properties: { val: { type: "string", enum: ["", "Ja"] } } };
+    const field = (value: ReviewValue) => (
+      <StructuredReviewEditor
+        id="choice"
+        draft={{ kind: "structured", schema, value }}
+        original={{}}
+        problem={null}
+        onChange={vi.fn()}
+      />
+    );
+    const { rerender } = renderInApp(field({}));
+    expect(screen.getByRole("combobox").textContent).toContain(
+      messages.flow_run_extras_review_choose
+    );
+    rerender(field({ val: "" }));
+    expect(screen.getByRole("combobox").textContent).toContain(messages.flow_runs_value_empty);
+  });
+
   it("marks the fields that differ from the step's output, with what they were", async () => {
     const { container } = renderInApp(
       <Editor start={{ beslut: "Avslag", ort: "Sundsvall", punkter: [{ text: "a" }] }} />

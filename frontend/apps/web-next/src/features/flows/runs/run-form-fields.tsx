@@ -1,10 +1,13 @@
+import { Banner } from "@astryxdesign/core/Banner";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
 import { DateInput, type DateInputProps } from "@astryxdesign/core/DateInput";
+import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useTranslations } from "use-intl";
 import { calendarDate } from "@/lib/calendar-date";
+import { runChoiceProps } from "./run-choices";
 import { fieldLabel, type FieldProblem, type FieldValue } from "./run-contract";
 import type { RunFormField } from "./runs-api";
 
@@ -12,19 +15,19 @@ type IsoDate = NonNullable<DateInputProps["value"]>;
 
 /** The id of the element around a form field, for "go to the problem". */
 export function fieldAnchorId(formId: string, name: string): string {
-  return `${formId}-field-${name.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  return `${formId}-field-${encodeURIComponent(name)}`;
 }
 
 /** Moves focus to the first control inside the element with `id`. */
 export function focusFirstControl(id: string): boolean {
-  const control = document
-    .getElementById(id)
-    ?.querySelector<HTMLElement>(
-      "input:not([type=hidden]), textarea, select, button, [tabindex]:not([tabindex='-1'])"
-    );
+  const anchor = document.getElementById(id);
+  const control =
+    anchor?.querySelector<HTMLElement>(
+      ":is(input:not([type=hidden]), textarea, select, button, [tabindex]:not([tabindex='-1'])):not([disabled]):not([aria-disabled=true])"
+    ) ?? (anchor?.hasAttribute("tabindex") ? anchor : null);
   if (!control) return false;
   control.focus();
-  return true;
+  return document.activeElement === control;
 }
 
 export function fieldProblemText(
@@ -35,9 +38,9 @@ export function fieldProblemText(
   const label = fieldLabel(field);
   switch (problem) {
     case "required":
-      return isListType(field)
-        ? t("flow_runs_field_required_choose", { field: label })
-        : t("flow_runs_field_required", { field: label });
+      if (field.type === "multiselect") return t("flow_runs_field_choose_at_least_one");
+      if (field.type === "select") return t("flow_runs_field_required_choose");
+      return t("flow_runs_field_required", { field: label });
     case "number":
       return t("flow_runs_field_number", { field: label });
     case "speakerCount":
@@ -45,7 +48,7 @@ export function fieldProblemText(
     case "date":
       return t("flow_runs_field_date", { field: label });
     case "option":
-      return t("flow_runs_field_option", { field: label });
+      return t("flow_runs_field_option");
   }
 }
 
@@ -79,6 +82,27 @@ export function RunFormFieldControl({
   const text = typeof value === "string" ? value : "";
   const list = Array.isArray(value) ? value : [];
   const options = field.options ?? [];
+  const { renderValue, ...choices } = runChoiceProps(options.length, t);
+  const id = fieldAnchorId(formId, field.name);
+
+  if (isListType(field) && !options.length) {
+    return (
+      <div
+        id={id}
+        tabIndex={-1}
+        className="focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        <Banner
+          title={label}
+          description={t(
+            required ? "flow_runs_field_no_choices" : "flow_runs_field_no_choices_optional"
+          )}
+          status={required ? "error" : "info"}
+          collapsible={false}
+        />
+      </div>
+    );
+  }
 
   let control: React.ReactNode;
   switch (field.type) {
@@ -114,6 +138,8 @@ export function RunFormFieldControl({
       // An optional choice can be cleared again; a required one cannot.
       control = required ? (
         <Selector
+          {...choices}
+          renderValue={renderValue}
           label={label}
           options={options}
           value={text || undefined}
@@ -125,6 +151,8 @@ export function RunFormFieldControl({
         />
       ) : (
         <Selector
+          {...choices}
+          renderValue={renderValue}
           label={label}
           options={options}
           value={text || null}
@@ -138,14 +166,27 @@ export function RunFormFieldControl({
       );
       break;
     case "multiselect":
-      control = (
+      control = choices.hasSearch ? (
+        <MultiSelector
+          {...choices}
+          {...requirement}
+          label={label}
+          value={list}
+          onChange={onChange}
+          options={options}
+          placeholder={t("flow_runs_field_choose_many")}
+          status={status}
+          width="100%"
+          hasClear
+        />
+      ) : (
         <CheckboxList
+          {...requirement}
           label={label}
           value={list}
           onChange={(next) => onChange(next)}
           density="compact"
           status={status}
-          description={required ? t("flow_runs_field_choose_at_least_one") : undefined}
         >
           {options.map((option) => (
             <CheckboxListItem key={option} value={option} label={option} />
@@ -181,5 +222,5 @@ export function RunFormFieldControl({
       );
   }
 
-  return <div id={fieldAnchorId(formId, field.name)}>{control}</div>;
+  return <div id={id}>{control}</div>;
 }

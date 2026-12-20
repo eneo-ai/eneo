@@ -68,16 +68,42 @@ export function RunDialogLayout({
   label: string;
   focusable?: boolean;
 }) {
-  const short = useMediaQuery("(height < 30rem)");
+  const lowViewport = useMediaQuery("(height < 30rem)");
+  const [cramped, setCramped] = useState(false);
+  const layout = useRef<HTMLDivElement>(null);
+  const region = useRef<HTMLDivElement>(null);
+  const observeContent = useCallback((element: HTMLDivElement | null) => {
+    region.current = element;
+    return keepFocusVisible(element);
+  }, []);
+  const hasContent = content != null;
+  useLayoutEffect(() => {
+    const outer = layout.current;
+    const body = region.current;
+    if (!outer || !body || lowViewport) return;
+    // Large text and wrapping titles can leave too little room even on a tall
+    // screen. Subtract the same header and footer in either scrolling mode.
+    const observer = new ResizeObserver(() => {
+      if (!outer.clientHeight) return;
+      const available = outer.clientHeight - (outer.scrollHeight - body.clientHeight);
+      const line = parseFloat(getComputedStyle(body).fontSize);
+      setCramped(available < 10 * line);
+    });
+    observer.observe(outer);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [hasContent, lowViewport]);
+  const short = lowViewport || cramped;
   return (
     <Layout
       {...slots}
+      ref={layout}
       height={short ? "auto" : "fill"}
       className={short ? "overflow-y-auto" : undefined}
       content={
         content != null ? (
           <LayoutContent
-            ref={keepFocusVisible}
+            ref={observeContent}
             role="region"
             label={label}
             tabIndex={focusable ? 0 : undefined}

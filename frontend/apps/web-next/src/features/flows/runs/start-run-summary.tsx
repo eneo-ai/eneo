@@ -198,11 +198,19 @@ export function RunInputDetails({
       {filesFirst ? files : null}
       {summary.fields.map(({ field, value }) => (
         <MetadataListItem key={field.name} label={fieldLabel(field)}>
-          <span className="break-words">
-            {field.type === "date"
-              ? formatCalendarDate(value, locale, { dateStyle: "long" })
-              : value}
-          </span>
+          {Array.isArray(value) ? (
+            <ul className="m-0 list-disc space-y-1 ps-4 wrap-anywhere">
+              {value.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <span className="wrap-anywhere">
+              {field.type === "date"
+                ? formatCalendarDate(value, locale, { dateStyle: "long" })
+                : value}
+            </span>
+          )}
           {showFieldUsage && <FieldUsage field={field} />}
         </MetadataListItem>
       ))}
