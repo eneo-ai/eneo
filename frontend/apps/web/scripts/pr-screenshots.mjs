@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { chromium } from "playwright";
+import { chromium, devices } from "playwright";
 
 const {
   positionals: [revision, address, ...extra],
@@ -29,19 +29,18 @@ function isLocal(url) {
 const target = new URL(address);
 if (!isLocal(target)) throw new Error("Use a local test server with synthetic data.");
 
-const devices = [
-  { name: "desktop", viewport: { width: 1280, height: 800 }, mobile: false },
-  { name: "mobile", viewport: { width: 390, height: 844 }, mobile: true }
+const captures = [
+  { name: "desktop", viewport: { width: 1280, height: 800 } },
+  { name: "mobile", ...devices["Pixel 7"], viewport: { width: 390, height: 844 } }
 ];
 
 const directory = await mkdtemp(join(tmpdir(), "eneo-pr-"));
 const browser = await chromium.launch({ headless: Boolean(ready) });
 try {
-  for (const { name, viewport, mobile } of devices) {
+  for (const { name, ...device } of captures) {
     const context = await browser.newContext({
-      viewport,
-      isMobile: mobile,
-      hasTouch: mobile,
+      ...device,
+      screen: device.viewport,
       locale: "sv-SE",
       colorScheme: "light",
       reducedMotion: "reduce",
