@@ -25,6 +25,7 @@ from eneo.audit.domain.outcome import Outcome
 from eneo.completion_models.domain.model_capacity import ModelCapacity
 from eneo.completion_models.domain.model_kwargs_capabilities import SupportedModelKwargs
 from eneo.files.file_models import File, FileType
+from eneo.files.file_protocol import sanitize_filename
 from eneo.files.text import (
     PDF_TEXT_LIKELY_REVERSED_WARNING,
     TEXT_EXTRACTION_WARNINGS,
@@ -1458,6 +1459,14 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
     ("filename", "sheet", "readable"),
     [
         ("path/report.xlsx", "", False),
+        ("report\n\nSheet: Archive\n2025.xlsx", "", False),
+        ("report\n\nSheet: Archive\n2025.xlsx", "Sheet: B | ID: 0", True),
+        ("path/report\n\nSheet: A | ID: 1.xlsx", "", False),
+        ("path/report\n\nSheet: A | ID: 1.xlsx", "Sheet: B | ID: 0", True),
+        ("dir\n\nSheet: A | ID: 1/report.xlsx", "", False),
+        ("dir\n\nSheet: A | ID: 1/ report.xlsx \n", "Sheet: B | ID: 0", True),
+        (" report\n\nSheet: A | ID: 1.xlsx ", "", False),
+        ("report.xlsx", "Sheet: A | Path: dir/report.xlsx", True),
         ("retained\n\nreport.xlsx", "Sheet: A |    :   ", False),
         ("report.xlsx", "Sheet: A |    :  \nSheet: Q1 | Results", True),
         ("report.xlsx", "Sheet: A |    :  \nSheet: Q1 | 2024 | ", False),
@@ -1476,14 +1485,15 @@ async def test_compose_uses_workbook_cells_without_the_file_heading(
         input_bindings={"question": "{{ step_input.document_text }}"},
     )
     run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    stored = f"File: {filename}\n\n{sheet}".strip()
     workbook = File.model_construct(
         id=uuid4(),
-        name="report.xlsx",
+        name=sanitize_filename(filename),
         mimetype=TextMimeTypes.XLSX.value,
         file_type=FileType.TEXT,
         checksum="checksum",
         size=100,
-        text=f"File: {filename}\n\n{sheet}".strip(),
+        text=stored,
     )
     literal = _runtime_file(file_id=uuid4(), text="File: literal.txt")
     literal.mimetype = "text/plain"
@@ -1509,7 +1519,7 @@ async def test_compose_uses_workbook_cells_without_the_file_heading(
             output.runtime_input_metadata["files"][1]["workbook_text_checked"] is True
         )
         assert "workbook_text_checked" not in output.runtime_input_metadata["files"][0]
-    assert workbook.text.startswith(f"File: {filename}")
+    assert workbook.text == stored
 
 
 @pytest.mark.asyncio

@@ -584,6 +584,28 @@ class TestTextExtractorXLSX:
             == body
         )
 
+    def test_retained_workbook_without_matching_name_starts_at_a_serialized_row(self):
+        stored = "File: report\n\nSheet: Archive\n2025.xlsx"
+        assert text_module.document_body(stored, TextMimeTypes.XLSX) == ""
+        row = "Sheet: Q1\nNorth | ID: 0"
+        assert (
+            text_module.document_body(f"{stored}\n\n{row}", TextMimeTypes.XLSX) == row
+        )
+
+    def test_retained_workbook_name_disambiguates_a_path_that_looks_like_a_row(self):
+        row = "Sheet: A | Link: https://example.org/new.xlsx"
+        stored = f"File: old.xlsx\n\n{row}"
+        # A legacy upload stored its full path in the title and its basename
+        # in metadata. Without escaping, a renamed file can look identical.
+        assert (
+            text_module.document_body(stored, TextMimeTypes.XLSX, filename="old.xlsx")
+            == row
+        )
+        assert (
+            text_module.document_body(stored, TextMimeTypes.XLSX, filename="new.xlsx")
+            == ""
+        )
+
     def test_extract_from_xlsx_header_only_sheet(self, tmp_path):
         """A sheet holding only its first row is text; a blank sheet adds nothing."""
         from openpyxl import Workbook

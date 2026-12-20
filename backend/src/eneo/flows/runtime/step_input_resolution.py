@@ -1950,7 +1950,9 @@ def _runtime_document(file: File) -> File:
     # (including the labelled source and its metadata) reads the same body.
     if not file.text:
         return file
-    body = document_body(file.text, getattr(file, "mimetype", None))
+    body = document_body(
+        file.text, getattr(file, "mimetype", None), filename=getattr(file, "name", None)
+    )
     return file if body == file.text else file.model_copy(update={"text": body})
 
 

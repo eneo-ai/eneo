@@ -198,6 +198,7 @@ class TextMimeTypes(MimeTypesBase):
 
 _WORKBOOK_TYPES: Final = (TextMimeTypes.XLSX, TextMimeTypes.XLS)
 _WORKBOOK_TITLE: Final = "File: "
+_WORKBOOK_TITLE_END: Final = re.compile(r"\s*(?:\n\n(?=Sheet: )|\Z)")
 _WORKBOOK_HEADERS: Final = "headers:"
 
 
@@ -244,14 +245,28 @@ def is_workbook_mimetype(mimetype: object) -> bool:
     )
 
 
-def document_body(text: str, mimetype: str | None) -> str:
+def _workbook_rows(text: str, filename: str | None) -> str:
+    # Older titles included the raw path. Match the first complete, trimmed
+    # basename so a later cell containing the same path stays in the data.
+    if filename:
+        for prefix in re.finditer(rf"(?:\A{_WORKBOOK_TITLE}|/)\s*", text):
+            if text.startswith(filename, prefix.end()):
+                boundary = _WORKBOOK_TITLE_END.match(text, prefix.end() + len(filename))
+                if boundary:
+                    return text[boundary.end() :]
+
+    # Without a matching name an unescaped title can mimic a row. Require
+    # the row separator. Sheet names can contain newlines but no colon.
+    row = re.search(r"\n\nSheet: [^:]+ \|(?: |$)", text)
+    return text[row.start() + 2 :] if row else ""
+
+
+def document_body(
+    text: str, mimetype: str | None, *, filename: str | None = None
+) -> str:
     """Exclude the workbook's leading filename paragraph, including on stored uploads."""
     if is_workbook_mimetype(mimetype) and text.startswith(_WORKBOOK_TITLE):
-        # Older uploads may have blank lines inside the filename.
-        boundary = text.find("\n\nSheet: ")
-        if boundary < 0:
-            return ""
-        body = text[boundary + 2 :]
+        body = _workbook_rows(text, filename)
         # Stop on the first readable row without allocating a list of all rows.
         if not any(
             _workbook_row_has_text(row[0], first=row.start() == 0)
