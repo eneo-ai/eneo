@@ -5109,7 +5109,7 @@ describe("FlowRunPage on a phone", () => {
     });
   }
 
-  it("waits for the failed attempt before offering to retry the previous inputs", async () => {
+  async function showRunningReader() {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const running = makeRunSummary({ status: "running", finished_at: null, revision: 2 });
     answerRun(running, makeRunDetail({ ...running, result: null }));
@@ -5122,15 +5122,60 @@ describe("FlowRunPage on a phone", () => {
     state.routes[STEPS] = () => ({ body: [makeRunStep(1), makeRunStep(2, { status: "running" })] });
     renderRun();
     await screen.findByText(messages.flow_runs_result_pending);
+  }
+
+  it("waits for the failed attempt before offering to retry the previous inputs", async () => {
+    await showRunningReader();
     answerDocumentFailure();
     const release = holdAnswers(STEPS);
     await act(() => vi.advanceTimersByTimeAsync(2_100));
     await screen.findByText(messages.flow_error_typed_io_empty_extraction);
     expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
     release();
     await screen.findByText(messages.flow_run_change_document);
     expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(screen.getByRole("button", { name: messages.flow_runs_new_run })).toBeTruthy();
   });
+
+  it("keeps a new run available while a failed read waits to try again", async () => {
+    answerDocumentFailure();
+    state.routes[DETAIL] = () => ({ status: 503, body: { message: "Busy" } });
+    renderRun(undefined, undefined, { retry: 3, retryDelay: 60_000 });
+    await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(calls(DETAIL)).toHaveLength(1);
+  });
+
+  it.each([STEPS, DETAIL])(
+    "keeps retry unavailable when the previous %s is still shown after a failed refresh",
+    async (route) => {
+      await showRunningReader();
+      answerDocumentFailure();
+      state.routes[route] = () => ({ status: 503, body: { message: "Busy" } });
+      await act(() => vi.advanceTimersByTimeAsync(2_100));
+      await screen.findByText(messages.query_error_refresh_title);
+      expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+      expect(screen.queryByText(messages.flow_runs_result_pending)).toBeNull();
+      if (route === DETAIL) {
+        expect(screen.getByText(messages.flow_runs_detail_failed)).toBeTruthy();
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: messages.flow_run_show_failed_step }));
+        expect(document.activeElement).toBe(screen.getByRole("article", { name: "Steg 2: Läs" }));
+      }
+      expect(
+        screen
+          .getByRole("button", { name: messages.flow_runs_new_run })
+          .getAttribute("data-variant")
+      ).toBe("primary");
+
+      answerDocumentFailure();
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      await screen.findByText(messages.flow_run_change_document);
+      expect(screen.queryByText(messages.query_error_refresh_title)).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    }
+  );
 
   it("offers a new run to change the document on a verified failure and keeps the tool warning", async () => {
     setViewport("phone");
@@ -5184,9 +5229,21 @@ describe("FlowRunPage on a phone", () => {
     expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
   });
 
-  it("keeps the retry available when the same error code lacks document evidence", async () => {
+  it("restores retry after a successful refresh for the same error without document evidence", async () => {
+    await showRunningReader();
     failedWith("typed_io_empty_extraction", false, { step_order: 2 });
-    renderRun();
+    state.routes[STEPS] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByText(messages.query_error_refresh_title);
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, { status: "failed", error_code: "typed_io_empty_extraction" })
+      ]
+    });
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
     const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
     expect(retry.getAttribute("data-variant")).toBe("primary");
     expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
