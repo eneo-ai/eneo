@@ -218,25 +218,25 @@ function measured(impact: Partial<FlowSuggestionImpact>): FlowSuggestionImpact {
 describe("measuredImpactText", () => {
   it("states the estimate and the latest included version without assigning it to all runs", () => {
     expect(measuredImpactText(measured({}), t)).toBe(
-      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1\u00a0800 tokens per körning med mätvärden."
+      "Underlaget omfattar 8 körningar till och med version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 1\u00a0800 tokens per körning med mätvärden."
     );
     expect(measuredImpactText(measured({}), tEn)).toBe(
-      "This finding covers 8 runs up to version 3. Available measurements link about 1,800 tokens per run to this finding."
+      "This finding covers 8 runs up to version 3. The part covered by this suggestion used an estimated average of 1,800 tokens per run with available measurements."
     );
   });
 
   it("rounds to a number a person reads, and keeps a small one as it is", () => {
     expect(measuredImpactText(measured({ tokens_per_run: 123_456, run_count: 1 }), t)).toBe(
-      "Underlaget omfattar 1 körning av version 3. Förslaget gäller en uppskattad åtgång på 120\u00a0000 tokens per körning med mätvärden."
+      "Underlaget omfattar 1 körning av version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 120\u00a0000 tokens per körning med mätvärden."
     );
     expect(measuredImpactText(measured({ tokens_per_run: 87 }), t)).toContain(
-      "Förslaget gäller en uppskattad åtgång på 87 tokens"
+      "Den del som förslaget gäller beräknas ha använt i genomsnitt 87 tokens"
     );
   });
 
   it("says when the step has changed since the runs it measured", () => {
     expect(measuredImpactText(measured({ step_changed_since: true }), t)).toBe(
-      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1\u00a0800 tokens per körning med mätvärden. " +
+      "Underlaget omfattar 8 körningar till och med version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 1\u00a0800 tokens per körning med mätvärden. " +
         "Steget har ändrats sedan dess."
     );
   });
@@ -254,7 +254,7 @@ describe("measuredImpactText", () => {
     expect(
       measuredImpactText(measured({ version: null, run_count: 1, tokens_per_run: 0 }), tEn)
     ).toBe(
-      "This finding covers 1 run. Available measurements link about 0 tokens per run to this finding."
+      "This finding covers 1 run. The part covered by this suggestion used an estimated average of 0 tokens per run with available measurements."
     );
   });
 
@@ -276,11 +276,11 @@ describe("measuredSuggestionText", () => {
       impact: measured({})
     };
     expect(measuredSuggestionText(item, t)).toBe(
-      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1\u00a0800 tokens per körning med mätvärden. " +
-        "I 4 av de 5 uppmätta körningarna delade underlagen 62\u00a0% av texten."
+      "Underlaget omfattar 8 körningar till och med version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 1\u00a0800 tokens per körning med mätvärden. " +
+        "I 4 av de 5 uppmätta körningarna fanns i genomsnitt 62\u00a0% av det kortare underlagets text även i det längre."
     );
     expect(measuredSuggestionText(item, tEn)).toContain(
-      "In 4 of 5 measured runs, the inputs shared 62% of their text."
+      "In 4 of 5 measured runs, an average of 62% of the shorter input also appeared in the longer one."
     );
   });
 
@@ -291,7 +291,9 @@ describe("measuredSuggestionText", () => {
         { ...plain, params: { ...plain.params, measured_overlaps: [overlaps[0]] } },
         t
       )
-    ).toBe("I 3 av de 5 uppmätta körningarna delade underlagen 40\u00a0% av texten.");
+    ).toBe(
+      "I 3 av de 5 uppmätta körningarna fanns i genomsnitt 40\u00a0% av det kortare underlagets text även i det längre."
+    );
     expect(measuredSuggestionText(plain, t)).toBeNull();
   });
 });
@@ -518,9 +520,10 @@ describe("suggestionText with the draft's steps", () => {
         held_runs: 4
       }),
       "Modellen skriver av svaret från @[Sammanfatta](step:step-1) ord för ord",
-      "I 4 av de 5 uppmätta körningarna var 83\u00a0% av stegets svar texten från " +
-        "@[Sammanfatta](step:step-1), avskriven ord för ord. Kopian läses av " +
-        "@[Granska](step:step-3), som kan läsa @[Sammanfatta](step:step-1) direkt i stället."
+      "I 4 av de 5 uppmätta körningarna kopierade modellen i genomsnitt 83\u00a0% av svaret " +
+        "ord för ord från @[Sammanfatta](step:step-1). Kontrollera om du kan låta " +
+        "@[Granska](step:step-3) läsa direkt från @[Sammanfatta](step:step-1) utan att " +
+        "förlora någon information. Då slipper modellen kopiera texten."
     ],
     [
       suggestion("overlapping_inputs", ["step-3", "step-1", "step-2"], {
@@ -534,9 +537,10 @@ describe("suggestionText with the draft's steps", () => {
         held_runs: 5
       }),
       "Svaren från @[Sammanfatta](step:step-1) och @[Skriv svar](step:step-2) har mycket text gemensamt",
-      "I 5 av de 5 uppmätta körningarna hade svaret från @[Sammanfatta](step:step-1) via " +
+      "I 5 av de 5 uppmätta körningarna fick modellen svaret från @[Sammanfatta](step:step-1) via " +
         "{{step_1.output.text}} i instruktionen och svaret från @[Skriv svar](step:step-2) som indata " +
-        "från föregående steg 62\u00a0% av texten gemensamt"
+        "från föregående steg. I genomsnitt fanns 62\u00a0% av det kortare svarets text även i det längre. " +
+        "Om steget klarar sig med ett av svaren kan du ta bort hänvisningen till det andra."
     ],
     [
       suggestion("deterministic_candidate", ["step-2"], {
@@ -547,10 +551,10 @@ describe("suggestionText with the draft's steps", () => {
         held_runs: 3
       }),
       "Modellen sätter mest ihop texten som steget får",
-      "I 3 av de 4 uppmätta körningarna var 96\u00a0% av stegets svar hämtat ord för ord ur " +
-        "underlaget, med bara lite egen text (cirka 180 byte). Behövs inte den egna delen " +
-        "kan ett steg av typen ”Sätt ihop text” vara värt att pröva och jämföra: det " +
-        "anropar ingen modell och kostar därför inga tokens."
+      "I 3 av de 4 uppmätta körningarna hämtade modellen i genomsnitt 96\u00a0% av svaret " +
+        "ord för ord ur underlaget. Modellen lade till cirka 180 byte egen text per svar. " +
+        "Om du inte behöver den texten kan du prova ”Sätt ihop text” och jämföra resultaten. " +
+        "Det steget använder ingen modell och förbrukar därför inga tokens."
     ],
     [
       suggestion("oversized_reasoning", ["step-2"], {

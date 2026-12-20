@@ -225,7 +225,7 @@ describe("StartRunDialog", () => {
     const { dialog } = await openDialog();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
 
-    expect(await within(dialog).findByText("Fyll i Ärende.")).toBeTruthy();
+    expect(await within(dialog).findByText("Fyll i ”Ärende”.")).toBeTruthy();
     expect(within(dialog).getByText("Lägg till en fil i Brevet.")).toBeTruthy();
     const field = within(dialog).getByLabelText(/^Ärende/);
     expect(field.getAttribute("aria-invalid")).toBe("true");
@@ -1352,7 +1352,7 @@ describe("StartRunDialog", () => {
       await within(dialog).findByRole("button", { name: messages.flow_run_more_reuse })
     );
     expect(await within(dialog).findByText(messages.flow_run_more_reuse_none)).toBeTruthy();
-    expect(within(dialog).getByText("Fyll i Ärende.")).toBeTruthy();
+    expect(within(dialog).getByText("Fyll i ”Ärende”.")).toBeTruthy();
   });
 
   it("suppresses late errors after the person changes the run name", async () => {

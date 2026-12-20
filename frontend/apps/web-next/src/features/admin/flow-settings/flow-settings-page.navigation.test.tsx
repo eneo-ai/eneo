@@ -50,7 +50,7 @@ async function show() {
       })
     ]
   });
-  const field = await screen.findByLabelText("Dokument per filfält");
+  const field = await screen.findByLabelText("Högsta antal filer per fält");
   fireEvent.focus(field);
   fireEvent.change(field, { target: { value: "40" } });
   fireEvent.blur(field);
