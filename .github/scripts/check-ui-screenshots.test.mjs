@@ -52,6 +52,26 @@ test("missing, duplicate, hidden and placeholder references still get advice", (
   ]) assert.ok(screenshotAdvice(body), body);
 });
 
+test("code examples cannot supply screenshots or exceptions", () => {
+  const rows = [desktop, mobile].join("\n");
+  for (const example of [
+    "```md\n" + rows + "\n```",
+    "  ~~~markdown\n" + rows + "\n  ~~~",
+    "````\n```\n" + rows + "\n````",
+    "    " + desktop + "\n    " + mobile,
+    "\t" + desktop + "\n\t" + mobile,
+    "```\nSkip: Example only\n```",
+    "    No UI change",
+  ]) assert.ok(screenshotAdvice("## Screenshots\n\n" + example), example);
+  assert.ok(screenshotAdvice("## Accessibility\n~~~\nNo UI change\n~~~"));
+});
+
+test("examples in other sections cannot hide a real comparison", () => {
+  const example = "## Testing\n```md\n## Screenshots\n<!--\n```\n";
+  assert.equal(screenshotAdvice(example + comparison + "\n<!-- end -->"), null);
+  assert.equal(screenshotAdvice("<!--\n```md\n-->\n" + comparison), null);
+});
+
 test("screenshot notes stay out of release notes", () => {
   const body = "## User-facing\r\n<!-- hint -->\r\nMenu now opens.\r\n" + comparison;
   assert.equal(userFacingSection(body), "Menu now opens.");

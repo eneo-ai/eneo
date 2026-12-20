@@ -1,6 +1,41 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
+// Read the template's top-level answers. A code example can contain headings,
+// image rows or even an HTML comment opener that would hide the real answer.
+function visibleLines(body) {
+  const lines = [];
+  let fence = "";
+  let inComment = false;
+  for (let line of (body ?? "").split(/\r?\n/)) {
+    if (inComment) {
+      const end = line.indexOf("-->");
+      if (end === -1) continue;
+      line = line.slice(end + 3);
+      inComment = false;
+    }
+
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      continue;
+    }
+    if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
+      fence = marker[1];
+      continue;
+    }
+    if (/^(?: {4}| {0,3}\t)/.test(line)) continue;
+
+    // Preserve inline code such as `<!--` when stripping comments.
+    lines.push(line.replace(/`[^`]*`|<!--.*?(?:-->|$)/g, (match) => {
+      if (match.startsWith("`")) return match;
+      inComment = !match.endsWith("-->");
+      return "";
+    }));
+  }
+  return lines;
+}
+
 function section(lines, heading) {
   const content = [];
   let found = false;
@@ -26,10 +61,7 @@ function imageUrl(cell) {
 }
 
 export function screenshotAdvice(body) {
-  // Keep inline code intact so a quoted `<!--` cannot swallow later headings.
-  const lines = (body ?? "")
-    .replace(/`[^`\r\n]*`|<!--[\s\S]*?-->/g, (match) => match.startsWith("`") ? match : "")
-    .split(/\r?\n/);
+  const lines = visibleLines(body);
   const screenshots = section(lines, "screenshots");
   const noUI = /^No UI change\.?$/im;
   if (noUI.test(screenshots) || (!screenshots && noUI.test(section(lines, "accessibility")))) {
