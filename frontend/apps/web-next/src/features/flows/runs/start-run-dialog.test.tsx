@@ -12,6 +12,7 @@ import { setViewport } from "@/test/setup-dom";
 import { flowPermissions, makeFlow, makeStep } from "../flow-fixtures";
 import type { FlowStep } from "../flows-api";
 import { makeContract, makeInput, makeRunDetail, makeRunSummary } from "./run-fixtures";
+import * as runsApi from "./runs-api";
 import { runKeys, type RunContract, type RunPublic } from "./runs-api";
 import { MAX_JSON_SOURCE_BYTES } from "./structured-input";
 
@@ -768,38 +769,248 @@ describe("StartRunDialog", () => {
     ).toBeTruthy();
   });
 
-  it("fills the form from the caller's last run when asked, and the files are picked again", async () => {
-    api.routes[LIST] = () => ({
-      body: {
-        count: 1,
-        items: [makeRunSummary({ id: "run-7" })],
-        has_more: true,
-        status_counts: null
-      }
-    });
-    api.routes[DETAIL] = () => ({
-      body: makeRunDetail({ id: "run-7", input_payload_json: { arende: "Bygglov", prio: "Hög" } })
-    });
-    const { dialog } = await openDialog();
-    const reuse = await within(dialog).findByRole("button", {
+  async function pendingReuse(withContract = contract, beforeRead?: (dialog: HTMLElement) => void) {
+    const source = makeRunSummary({ id: "run-7", flow_version: 4 });
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    const read = Promise.withResolvers<runsApi.RunDetail>();
+    const spy = vi.spyOn(runsApi, "getRunDetail").mockReturnValueOnce(read.promise);
+    onTestFinished(() => spy.mockRestore());
+    const opened = await openDialog(withContract);
+    const reuse = await within(opened.dialog).findByRole("button", {
       name: messages.flow_run_more_reuse
     });
-    expect(within(dialog).getByText(messages.flow_run_more_reuse_files)).toBeTruthy();
-    const list = api.stub.calls.find((call) => `${call.method} ${call.path}` === LIST);
-    expect((list?.init as { params?: { query?: unknown } }).params?.query).toEqual({
-      limit: 1,
-      mine: true,
-      include_status_counts: false
-    });
-    // The run's input is a content read, made only when asked for.
-    expect(api.stub.calls.some((call) => `${call.method} ${call.path}` === DETAIL)).toBe(false);
-
+    beforeRead?.(opened.dialog);
     fireEvent.click(reuse);
+    await waitFor(() => expect(spy).toHaveBeenCalledOnce());
+    return {
+      ...opened,
+      reuse,
+      signal: spy.mock.calls[0]![2],
+      fail: () =>
+        act(async () => {
+          read.reject(new Error("Late failure"));
+        }),
+      finish: () =>
+        act(async () => {
+          read.resolve(makeRunDetail({ ...source, input_payload_json: { arende: "Bygglov" } }));
+        })
+    };
+  }
 
-    await waitFor(() =>
-      expect((within(dialog).getByLabelText(/^Ärende/) as HTMLInputElement).value).toBe("Bygglov")
+  it("ignores a late reply even if the person typed and then cleared their answer", async () => {
+    const { dialog, finish } = await pendingReuse();
+    const field = within(dialog).getByLabelText(/^Ärende/) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Eget ärende" } });
+    fireEvent.change(field, { target: { value: "" } });
+    await finish();
+    expect(field.value).toBe("");
+    expect(within(dialog).getByText(messages.flow_run_more_reuse_interrupted)).toBeTruthy();
+  });
+
+  it.each([3, 4])(
+    "reuses my answers from version %i on demand, without old files",
+    async (version) => {
+      api.routes[LIST] = () => ({
+        body: {
+          count: 1,
+          items: [makeRunSummary({ id: "run-7", flow_version: version })],
+          has_more: true,
+          status_counts: null
+        }
+      });
+      api.routes[DETAIL] = () => ({
+        body: makeRunDetail({
+          id: "run-7",
+          flow_version: version,
+          input_payload_json: { arende: "Bygglov", prio: "Hög" }
+        })
+      });
+      const { dialog } = await openDialog();
+      const reuse = await within(dialog).findByRole("button", {
+        name: messages.flow_run_more_reuse
+      });
+      expect(within(dialog).getByText(messages.flow_run_more_reuse_files)).toBeTruthy();
+      const list = api.stub.calls.find((call) => `${call.method} ${call.path}` === LIST);
+      expect((list?.init as { params?: { query?: unknown } }).params?.query).toEqual({
+        limit: 1,
+        mine: true,
+        include_status_counts: false
+      });
+      // The run's input is a content read, made only when asked for.
+      expect(api.stub.calls.some((call) => `${call.method} ${call.path}` === DETAIL)).toBe(false);
+
+      const field = within(dialog).getByLabelText(/^Ärende/) as HTMLInputElement;
+      fireEvent.click(reuse);
+      if (version === 3) {
+        const preview = await screen.findByRole("dialog", { name: /version 3/ });
+        expect(within(preview).getByText(messages.flow_run_more_reuse_version)).toBeTruthy();
+        expect(within(preview).getByText("Bygglov")).toBeTruthy();
+        expect(field.value).toBe("");
+        await expectNoAxeViolations(document.body);
+        fireEvent.click(button(preview, messages.flow_run_more_reuse_apply));
+      }
+
+      await waitFor(() =>
+        expect((within(dialog).getByLabelText(/^Ärende/) as HTMLInputElement).value).toBe("Bygglov")
+      );
+      expect(FakeUpload.sent).toEqual([]);
+    }
+  );
+
+  it.each(["file", "version", "source", "close", "new read"])(
+    "drops the old response after a change to the form (%s)",
+    async (change) => {
+      const { dialog, queryClient, finish, signal, reuse } = await pendingReuse();
+      if (change === "file")
+        pickFile(dialog, new File(["%PDF"], "brev.pdf", { type: "application/pdf" }));
+      if (change === "version") {
+        api.routes[CONTRACT] = () => ({ body: { ...contract, published_flow_version: 5 } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      }
+      if (change === "source") {
+        api.routes[LIST] = () => ({ body: { items: [makeRunSummary({ id: "run-8" })] } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.list("flow-1") }));
+      }
+      if (change === "close") {
+        fireEvent.click(button(dialog, messages.cancel));
+        fireEvent.click(screen.getByRole("button", { name: "Kör" }));
+        await screen.findByLabelText(/^Ärende/);
+      }
+      if (change === "new read") {
+        api.routes[DETAIL] = () => ({
+          body: makeRunDetail({
+            id: "run-7",
+            flow_version: 4,
+            input_payload_json: { arende: "Senaste" }
+          })
+        });
+        fireEvent.click(reuse);
+        await screen.findByDisplayValue("Senaste");
+      }
+      await waitFor(() => expect(signal.aborted).toBe(true));
+      await finish();
+      expect(screen.queryByDisplayValue("Bygglov")).toBeNull();
+      expect(screen.queryByRole("dialog", { name: /version/ })).toBeNull();
+      if (change === "source" || change === "version")
+        expect(screen.getByText(messages.flow_run_more_reuse_updated)).toBeTruthy();
+    }
+  );
+
+  it("keeps the submitted answers, review and Back in sync after a late response", async () => {
+    const { dialog, finish } = await pendingReuse(
+      { ...contract, steps_requiring_input: [] },
+      (form) =>
+        fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Mitt svar" } })
     );
-    expect(FakeUpload.sent).toEqual([]);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await finish();
+    expect(within(dialog).getByText("Mitt svar", { selector: ":not(textarea)" })).toBeTruthy();
+    fireEvent.click(button(dialog, messages.back));
+    expect(within(dialog).getByDisplayValue("Mitt svar")).toBeTruthy();
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary() });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() =>
+      expect(api.stub.calls.find((call) => call.method === "POST")?.init.body).toMatchObject({
+        input_payload_json: { arende: "Mitt svar" }
+      })
+    );
+  });
+
+  it("abandons reuse at microphone reservation and leaves recording running", async () => {
+    const spy = vi.spyOn(recorder, "RunRecorder").mockImplementation(function TestRecorder({
+      handleRef,
+      reserve,
+      input
+    }) {
+      const [busy, setBusy] = useState(false);
+      useImperativeHandle(handleRef, () => ({
+        busy: () => busy,
+        finishing: () => false,
+        settled: async () => undefined,
+        liveTranscriptFor: () => undefined
+      }));
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            reserve(input.step_id, 1);
+            setBusy(true);
+          }}
+        >
+          {busy ? "Pågår" : "Spela in"}
+        </button>
+      );
+    });
+    onTestFinished(() => spy.mockRestore());
+    const { dialog, finish, signal, reuse } = await pendingReuse({
+      ...contract,
+      steps_requiring_input: [
+        makeInput({ input_format: "audio", accepted_mimetypes: ["audio/wav"] })
+      ]
+    });
+    fireEvent.click(button(dialog, "Spela in"));
+    expect(signal.aborted).toBe(true);
+    await finish();
+    expect(within(dialog).queryByDisplayValue("Bygglov")).toBeNull();
+    fireEvent.click(reuse);
+    expect(within(dialog).getByText(messages.flow_run_more_reuse_recording)).toBeTruthy();
+    expect(button(dialog, "Pågår")).toBeTruthy();
+  });
+
+  it("preserves field errors if there is nothing to fill in", async () => {
+    api.routes[LIST] = () => ({ body: { items: [makeRunSummary()] } });
+    api.routes[DETAIL] = () => ({ body: makeRunDetail({ input_payload_json: {} }) });
+    const { dialog } = await openDialog();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: messages.flow_run_more_reuse })
+    );
+    expect(await within(dialog).findByText(messages.flow_run_more_reuse_none)).toBeTruthy();
+    expect(within(dialog).getByText("Fyll i Ärende.")).toBeTruthy();
+  });
+
+  it("suppresses late errors after the person changes the run name", async () => {
+    const error = vi.spyOn(toast, "error");
+    onTestFinished(() => error.mockRestore());
+    const { dialog, fail } = await pendingReuse();
+    fireEvent.change(within(dialog).getByLabelText(RUN_LABEL), { target: { value: "Egen" } });
+    await fail();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("asks once before replacing answers and retaining the current file and run name", async () => {
+    const { dialog, finish, reuse } = await pendingReuse(contract, (form) => {
+      fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Mitt svar" } });
+      fireEvent.change(within(form).getByLabelText(RUN_LABEL), {
+        target: { value: "Min körning" }
+      });
+      pickFile(form, new File(["%PDF"], "brev.pdf", { type: "application/pdf" }));
+    });
+    await finish();
+    const preview = await screen.findByRole("dialog", { name: /version 4/ });
+    expect(within(preview).getByText(messages.flow_run_more_reuse_name_kept)).toBeTruthy();
+    expect(within(preview).getByText(messages.flow_run_more_reuse_files_kept)).toBeTruthy();
+    expect(button(preview, messages.flow_run_more_reuse_replace).getAttribute("type")).toBe(
+      "button"
+    );
+    expect(document.activeElement).not.toBe(button(preview, messages.flow_run_more_reuse_replace));
+    fireEvent.click(button(preview, messages.flow_run_more_reuse_keep));
+    expect(within(dialog).getByDisplayValue("Mitt svar")).toBeTruthy();
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({
+        id: "run-7",
+        flow_version: 4,
+        input_payload_json: { arende: "Bygglov" }
+      })
+    });
+    fireEvent.click(reuse);
+    fireEvent.click(
+      await screen.findByRole("button", { name: messages.flow_run_more_reuse_replace })
+    );
+    expect(within(dialog).getByDisplayValue("Bygglov")).toBeTruthy();
+    expect(within(dialog).getByDisplayValue("Min körning")).toBeTruthy();
+    expect(within(dialog).getByText(/brev.pdf/)).toBeTruthy();
   });
 
   it("says why the last run's input could not be read, with the error id for support", async () => {
@@ -908,34 +1119,44 @@ describe("StartRunDialog", () => {
       ).toBe(true);
     });
 
-    it("moves focus to the first problem as the form shows them: the file before a field", async () => {
-      // The last run's date, which the field cannot read, is a problem at the field.
-      api.routes[LIST] = () => ({
-        body: {
-          count: 1,
-          items: [makeRunSummary({ id: "run-7" })],
-          has_more: false,
-          status_counts: null
-        }
-      });
+    it("omits a previous date that the current control cannot show", async () => {
+      api.routes[LIST] = () => ({ body: { items: [makeRunSummary()] } });
       api.routes[DETAIL] = () => ({
-        body: makeRunDetail({ id: "run-7", input_payload_json: { datum: "i morgon" } })
+        body: makeRunDetail({ input_payload_json: { datum: "i morgon" } })
       });
       const { dialog } = await openDialog(optionalFields);
       fireEvent.click(
         await within(dialog).findByRole("button", { name: messages.flow_run_more_reuse })
       );
-      await waitFor(() =>
-        expect(api.stub.calls.some((call) => call.path.endsWith("{run_id}/"))).toBe(true)
+      await within(dialog).findByText(
+        `${messages.flow_run_more_reuse_none} ${messages.flow_run_more_reuse_skipped}`
       );
       fireEvent.click(button(dialog, messages.flow_runs_summary_next));
-
-      expect(await within(dialog).findByText("Lägg till en fil i Brevet.")).toBeTruthy();
       expect(
         within(dialog)
           .getByLabelText(/^Datum/)
           .getAttribute("aria-invalid")
-      ).toBe("true");
+      ).not.toBe("true");
+    });
+
+    it("moves focus to the first problem as the form shows them: the file before a field", async () => {
+      // A publication can remove an option the person selected before the refresh.
+      const withOptions = (options: string[]) =>
+        makeContract({
+          ...optionalFields,
+          form_fields: [{ name: "val", label: "Val", type: "multiselect", options }]
+        });
+      const { dialog, queryClient } = await openDialog(withOptions(["A", "B"]));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: "A" }));
+      api.routes[CONTRACT] = () => ({ body: { ...withOptions(["B"]), published_flow_version: 4 } });
+      await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      await waitFor(() => expect(within(dialog).queryByRole("checkbox", { name: "A" })).toBeNull());
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+
+      expect(await within(dialog).findByText("Lägg till en fil i Brevet.")).toBeTruthy();
+      expect(
+        within(dialog).getByText(messages.flow_runs_field_option.replace("{field}", "Val"))
+      ).toBeTruthy();
       const files = dialog.querySelector('[id$="-input-step-1-files"]')!;
       expect(files.contains(document.activeElement)).toBe(true);
     });

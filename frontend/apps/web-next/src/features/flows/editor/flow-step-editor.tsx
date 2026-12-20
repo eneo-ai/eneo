@@ -23,7 +23,7 @@ import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { stepName } from "../flow-steps";
 import type { SuggestionDismissal, SuggestionFix } from "../flow-suggestion-item";
 import { StepSuggestions } from "../flow-suggestions-section";
-import { storeFlow } from "../flows-api";
+import { flowKeys, storeFlow } from "../flows-api";
 import {
   classificationPreviewQueryOptions,
   flowAssistantQueryOptions,
@@ -472,7 +472,11 @@ function StepEditorSession({
       draft,
       stepOrder: step.step_order,
       assistantId: step.assistant_id,
-      dirty: stepChanges(saved, draft) !== null || assistantUpdate !== null || invalidContract
+      dirty:
+        stepChanges(saved, draft) !== null ||
+        assistantUpdate !== null ||
+        (!assistantSaved && Object.keys(assistantEdits).length > 0) ||
+        invalidContract
     };
   }
 
@@ -541,6 +545,7 @@ function StepEditorSession({
   // The session's draft can hold a credential typed in the form, so it is
   // never the mutation's variables (React Query keeps those in its cache).
   const save = useSecretMutation({
+    mutationKey: flowKeys.draftWrite(propFlow.id),
     mutationFn: async (current: Session) => {
       const update = buildEditorUpdate({
         flow: current.flow,

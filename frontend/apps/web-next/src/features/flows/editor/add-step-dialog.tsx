@@ -22,6 +22,7 @@ import {
 } from "@/components/composites/query-state";
 import { useSpace } from "@/features/spaces/use-space";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { flowKeys } from "../flows-api";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import {
   getFlow,
@@ -249,6 +250,7 @@ function AddStepPicker({
   }, [chosenId]);
 
   const add = useMutation({
+    mutationKey: flowKeys.draftWrite(flow.id),
     mutationFn: async ({ task, option }: Row) => {
       const update = newStepUpdate(flow, position, option, {
         name: stepName(task),

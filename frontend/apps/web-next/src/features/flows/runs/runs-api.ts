@@ -204,10 +204,15 @@ export function runDetailQueryOptions(
 }
 
 /** The run's audited detail, read once (what "use the last run's input" fills the form from). */
-export function getRunDetail(flowId: string, runId: string): Promise<RunDetail> {
+export function getRunDetail(
+  flowId: string,
+  runId: string,
+  signal: AbortSignal
+): Promise<RunDetail> {
   return unwrap(
     browserApi.GET("/api/v1/flows/{id}/runs/{run_id}/", {
-      params: { path: { id: flowId, run_id: runId } }
+      params: { path: { id: flowId, run_id: runId } },
+      signal
     })
   );
 }

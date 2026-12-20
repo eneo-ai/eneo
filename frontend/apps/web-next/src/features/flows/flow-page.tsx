@@ -8,6 +8,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import {
   queryOptions,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -282,11 +283,14 @@ function FlowWorkspace({
   // Edits on screen that are not saved: the open step's, or the settings form
   // while it is open (the two are never on screen together).
   const [unsavedEdits, setUnsavedEdits] = useState(false);
-  const onUnsavedChange = useCallback((unsaved: boolean) => {
-    setUnsavedEdits(unsaved);
-    // Saved or dropped: "save or cancel first" is no longer true.
-    if (!unsaved) setNotice((last) => (last?.cause === "unsaved" ? null : last));
-  }, []);
+  const onUnsavedChange = useCallback(
+    (unsaved: boolean) => {
+      setUnsavedEdits(unsaved);
+      // Saved or dropped: "save or cancel first" is no longer true.
+      if (!unsaved) setNotice((last) => (last?.cause === "unsaved" ? null : last));
+    },
+    [setNotice]
+  );
   const [chatWork, setChatWork] = useState(false);
   const [focusNeedsWorkspace, setFocusNeedsWorkspace] = useState(false);
   const [retentionOpen, setRetentionOpen] = useState(false);
@@ -377,7 +381,7 @@ function FlowWorkspace({
         cause: stale ? undefined : cause
       });
     },
-    [flowId, queryClient, t]
+    [flowId, queryClient, setNotice, t]
   );
 
   // Reveal the field once per action, even for a request with several pills.
@@ -414,6 +418,7 @@ function FlowWorkspace({
   };
 
   const edit = useMutation({
+    mutationKey: flowKeys.draftWrite(flow.id),
     mutationFn: (change: EditorChange) =>
       updateFlowEditor(flowId, {
         ...change,
@@ -428,6 +433,7 @@ function FlowWorkspace({
   // screen and answers with the flow, which refetches the step list, the
   // editor and the suggestions by its revision.
   const fix = useMutation({
+    mutationKey: flowKeys.draftWrite(flow.id),
     mutationFn: ({ revision, fingerprints }: { revision: number; fingerprints: string[] }) =>
       applyFlowSuggestions(flowId, revision, fingerprints),
     onSuccess: (result) => {
@@ -675,46 +681,71 @@ function FlowWorkspace({
     announce(describeChanges(changes, after, t) ?? t("flows_chat_flow_reloaded"));
   }
 
-  /**
-   * Publishes the saved draft. A draft the page already knows cannot be
-   * published is not sent: a notice says why (it is an alert, so it is read
-   * out too). Edits not yet saved hold it back until saved or dropped; an
-   * empty list or a problem also takes focus to what to fix (the step list,
-   * or "Före publicering").
-   */
+  const writing = useIsMutating({ mutationKey: flowKeys.draftWrite(flow.id) });
+
+  function showEditor() {
+    if (!beside) flushSync(() => setChatAt(null));
+    if (editorRef.current) editorRef.current.focus();
+    else openSettings();
+  }
+
+  // Publication from the header and from chat must target the same saved draft.
+  function publicationHold(revision?: number) {
+    if (publish.isPending) return { message: t("flows_publish_in_progress") };
+    if (writing || queryClient.isMutating({ mutationKey: flowKeys.draftWrite(flow.id) }))
+      return { message: t("flows_publish_wait") };
+    const current = queryClient.getQueryData<FlowPublic>(flowKeys.flow(flow.id));
+    if (current?.published_version != null) return { message: t("flows_publish_already") };
+    if (!canPublish || !current?.permissions.can_publish)
+      return { message: t("flows_publish_unknown") };
+    if (revision === undefined && current.draft_revision !== flow.draft_revision)
+      return { message: t("flow_error_stale_revision") };
+    if (
+      revision !== undefined &&
+      (revision !== flow.draft_revision || current.draft_revision !== revision)
+    )
+      return { message: t("flows_publish_changed") };
+    if (unsavedEdits) {
+      return {
+        cause: "unsaved" as const,
+        message: openedStep
+          ? t("flows_publish_unsaved_step", { step: openedStep.step_order })
+          : t("flows_publish_unsaved_settings"),
+        action: {
+          label: t(openedStep ? "flows_change_card_show_step" : "flows_publish_show_settings"),
+          onClick: showEditor
+        }
+      };
+    }
+    if (!steps.length) return { message: t("flows_publish_needs_steps"), heading: stepsHeadingRef };
+    if (draftProblems)
+      return {
+        message: t("flow_editor_tools_check_problems", { count: draftProblems }),
+        heading: checkHeadingRef
+      };
+  }
+
   function requestPublish() {
     if (publish.isPending) return;
-    const hold = (description: string, status: Notice["status"], cause?: Notice["cause"]) => {
+    const block = publicationHold();
+    if (block) {
       noticeKey.current += 1;
       setNotice({
         key: noticeKey.current,
-        status,
+        status: block.cause ? "error" : "warning",
         title: t("flows_notice_not_published"),
-        description,
-        cause
+        description: block.cause ? t("flows_publish_unsaved") : block.message,
+        cause: block.cause
       });
-    };
-    if (unsavedEdits) {
-      hold(t("flows_publish_unsaved"), "error", "unsaved");
-      return;
-    }
-    const focusProblem = (heading: RefObject<HTMLHeadingElement | null>) => {
-      if (tab === "runs") {
-        publishTarget.current = heading;
-        selectNarrowTab("definition");
-        return;
-      }
-      if (!beside && view === "chat") flushSync(() => setChatAt(null));
-      heading.current?.focus();
-    };
-    if (steps.length === 0) {
-      hold(t("flows_publish_needs_steps"), "warning");
-      focusProblem(stepsHeadingRef);
-      return;
-    }
-    if (draftProblems) {
-      hold(t("flow_editor_tools_check_problems", { count: draftProblems }), "warning");
-      focusProblem(checkHeadingRef);
+      if (block.heading) {
+        if (tab === "runs") {
+          publishTarget.current = block.heading;
+          selectNarrowTab("definition");
+        } else {
+          if (!beside && view === "chat") flushSync(() => setChatAt(null));
+          block.heading.current?.focus();
+        }
+      } else if (block.action && !beside && view === "chat") block.action.onClick();
       return;
     }
     publish.mutate();
@@ -915,7 +946,9 @@ function FlowWorkspace({
           ref={publishButtonRef}
           size={actionSize}
           label={t("publish")}
-          variant={publishReady && !(phone && view === "chat") ? "primary" : "secondary"}
+          variant={
+            publishReady && !unsavedEdits && !(phone && view === "chat") ? "primary" : "secondary"
+          }
           onClick={requestPublish}
           // The label stays while it publishes (isLoading would leave an
           // empty button); requestPublish ignores a press meanwhile.
@@ -1076,6 +1109,9 @@ function FlowWorkspace({
             actions={
               <>
                 <FlowStatusBadge publishedVersion={flow.published_version} />
+                {!beside && view === "chat" && unsavedEdits && !settingsDirty ? (
+                  <Badge variant="warning" label={t("flows_publish_unsaved_short")} />
+                ) : null}
                 {settingsDirty ? (
                   <Badge variant="warning" label={t("flow_page_settings_unsaved")} />
                 ) : null}
@@ -1311,6 +1347,7 @@ function FlowWorkspace({
             <FlowChatPanel
               flow={flow}
               flowRetry={flowRetry}
+              checkPublication={publicationHold}
               onFlowMayHaveChanged={() => void refreshFlow("chat")}
               onRefused={(error, title) => refused(error, title, steps)}
               onComposer={setChatComposer}

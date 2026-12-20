@@ -1,6 +1,7 @@
 import {
   isMultiValue,
   fieldLabel,
+  fieldProblem,
   formEntry,
   labelsSpeakers,
   runRequest,
@@ -46,7 +47,7 @@ function reusedValue(multi: boolean, value: unknown): FieldValue {
   const scalar = (item: unknown) =>
     typeof item === "string" || typeof item === "number" || typeof item === "boolean";
   if (multi) {
-    if (Array.isArray(value)) return value.filter(scalar).map(String);
+    if (Array.isArray(value)) return value.every(scalar) ? value.map(String) : [];
     return typeof value === "string"
       ? value
           .split(",")
@@ -61,9 +62,8 @@ function reusedValue(multi: boolean, value: unknown): FieldValue {
  * The form as a previous run filled it, from that run's accepted input
  * (`input_payload_json`): every field the form has now gets the value the run
  * sent for it (a list for a multi-value field) or is left empty, and a
- * free-text form gets the run's text (`freeText` is null when the run sent
- * none, so the form keeps what it has). Files are not reused; they are picked
- * again.
+ * free-text form gets the run's text or null when the run sent none.
+ * Files are never copied from a previous run.
  */
 export function reusedInput(
   contract: RunInputContract,
@@ -80,6 +80,59 @@ export function reusedInput(
   return {
     values,
     freeText: takesFreeText(contract) && typeof text === "string" ? text : null
+  };
+}
+
+type AnswerChange = { field: RunFormField; value: FieldValue } | { field: null; value: string };
+
+function filled(value: FieldValue | undefined) {
+  return Array.isArray(value) ? value.some((part) => part.trim()) : !!value?.trim();
+}
+
+/**
+ * Replace the set of answers, never silently merge two cases. Only offer clears
+ * alongside a new answer, and never write an option the control cannot show.
+ * Run detail has no historical field definitions, so these labels are today's.
+ */
+export function reuseProposal(
+  contract: RunInputContract,
+  payload: Record<string, unknown> | null | undefined,
+  values: FormValues,
+  freeText: string
+) {
+  const previous = reusedInput(contract, payload);
+  const changes: AnswerChange[] = [];
+  const unmatched = new Set(
+    Object.keys(payload ?? {}).filter((key) => {
+      const raw = payload?.[key];
+      return raw != null && raw !== "" && (!Array.isArray(raw) || raw.length > 0);
+    })
+  );
+  let replaces = false;
+  for (const field of orderedFields(contract)) {
+    const current = formEntry(values, field.name);
+    const empty = isMultiValue(field) ? [] : "";
+    const answer = previous.values[field.name] ?? empty;
+    const valid = filled(answer) && !fieldProblem(field, answer);
+    if (valid) unmatched.delete(field.name);
+    const value = valid ? answer : empty;
+    if (JSON.stringify(value) !== JSON.stringify(current ?? empty)) {
+      changes.push({ field, value });
+      if (filled(current)) replaces = true;
+    }
+  }
+  if (takesFreeText(contract)) {
+    if (previous.freeText !== null) unmatched.delete("text");
+    const value = previous.freeText?.trim() ? previous.freeText : "";
+    if (freeText !== value) {
+      changes.push({ field: null, value });
+      if (filled(freeText)) replaces = true;
+    }
+  }
+  return {
+    changes: changes.some(({ value }) => filled(value)) ? changes : [],
+    replaces,
+    skipped: unmatched.size > 0
   };
 }
 

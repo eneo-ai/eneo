@@ -6,7 +6,12 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import { ToolApprovalCard } from "./message-parts";
-import { ToolDecisionBar } from "./tool-approvals";
+import {
+  ToolApprovalsContext,
+  ToolDecisionBar,
+  useToolApprovalState,
+  type PublicationCheck
+} from "./tool-approvals";
 
 const api = vi.hoisted(() => ({
   POST: vi.fn(async () => ({ data: {}, response: new Response() }))
@@ -40,6 +45,100 @@ function renderCard(data: ToolApprovalData) {
 function decisionsSent() {
   return api.POST.mock.calls.map((call) => (call as unknown[])[1]);
 }
+
+function PublicationRequest({
+  data,
+  check,
+  phone = false
+}: {
+  data: ToolApprovalData;
+  check: PublicationCheck;
+  phone?: boolean;
+}) {
+  const approvals = useToolApprovalState();
+  return (
+    <ToolApprovalsContext value={{ ...approvals, publication: { id: data.approval_id, check } }}>
+      {phone ? (
+        <ToolDecisionBar data={data} assistantName="Flödesassistenten" />
+      ) : (
+        <ToolApprovalCard data={data} />
+      )}
+    </ToolApprovalsContext>
+  );
+}
+
+describe("flow publication approval", () => {
+  const publish = flowsCall("publish", "publish_flow", { expected_revision: 0 });
+  const request: ToolApprovalData = {
+    approval_id: "approval",
+    status: "pending",
+    tools: [publish]
+  };
+
+  it("rechecks the local draft at click time and never silently approves a later save", async () => {
+    let blocked = false;
+    const check = vi.fn(() => (blocked ? { message: "Spara först" } : undefined));
+    renderInApp(<PublicationRequest data={request} check={check} />);
+    expect(screen.getByText("Utkastets revision: 0")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Publicera flödet" });
+    blocked = true;
+    fireEvent.click(button);
+    expect(check).toHaveBeenLastCalledWith(0);
+    expect(api.POST).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Avvisa: Publicera flödet" }));
+    await waitFor(() => expect(decisionsSent()).toHaveLength(1));
+    expect(decisionsSent()[0]).toMatchObject({
+      body: [{ approved: false, tool_call_id: "publish" }]
+    });
+  });
+
+  it("only lets the current workspace approve a publish request", () => {
+    renderCard(request);
+    expect(screen.queryByRole("button", { name: /Godkänn|^Publicera/ })).toBeNull();
+    expect(screen.getByText(/Avvisa den och be om en ny/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Avvisa/ })).toBeTruthy();
+  });
+
+  it("keeps keyboard focus on the reason if publication becomes unavailable", () => {
+    const view = renderInApp(<PublicationRequest data={request} check={() => undefined} />);
+    screen.getByRole("button", { name: "Publicera flödet" }).focus();
+    view.rerender(
+      <PublicationRequest data={request} check={() => ({ message: "Utkastet har ändrats." })} />
+    );
+    const reason = screen.getByText("Utkastet har ändrats.");
+    expect(reason.getAttribute("role")).toBe("status");
+    expect(document.activeElement).toBe(reason);
+    expect(api.POST).not.toHaveBeenCalled();
+  });
+
+  it("asks for decisions on the other calls before publishing on a phone", async () => {
+    setViewport("phone");
+    renderInApp(
+      <PublicationRequest
+        phone
+        data={{ ...request, tools: [publish, lookup] }}
+        check={() => undefined}
+      />
+    );
+    expect(screen.queryByRole("button", { name: /Godkänn alla/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Granska 2 verktyg" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.queryByRole("button", { name: /Godkänn alla|^Publicera/ })).toBeNull();
+    fireEvent.click(sheet.getByRole("button", { name: "Avvisa lou/troskelvarden" }));
+    const publishAction = await sheet.findByRole("button", { name: "Publicera flödet" });
+    publishAction.focus();
+    fireEvent.keyDown(publishAction, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const bar = screen.getByRole("region", { name: "Publicera det sparade utkastet?" });
+    await waitFor(() => expect(bar.contains(document.activeElement)).toBe(true));
+    fireEvent.click(within(bar).getByRole("button", { name: "Publicera flödet" }));
+    await waitFor(() => expect(decisionsSent()).toHaveLength(2));
+    expect(decisionsSent().map((d) => (d as { body: unknown }).body)).toEqual([
+      [{ approved: false, tool_call_id: "call-1" }],
+      [{ approved: true, tool_call_id: "publish" }]
+    ]);
+  });
+});
 
 describe("ToolApprovalCard", () => {
   it("names each decision after its tool and records the decision", async () => {

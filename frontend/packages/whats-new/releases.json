@@ -187,8 +187,8 @@
             "sv": "Kontrollera underlaget innan du startar ett flöde"
           },
           "body": {
-            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Select “Review inputs” to see which steps use your answers and check file order. If the flow supports a JSON check, you can also ask the flow assistant to check a fictional example for missing values without starting a run.",
-            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Välj ”Kontrollera uppgifter” för att se vilka steg som använder svaren och kontrollera filernas ordning. Om flödet stöder JSON-kontroll kan du även be flödesassistenten hitta saknade uppgifter i ett påhittat exempel utan att starta flödet."
+            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Select “Review inputs” to see which steps use your answers and check file order. You can review previous answers before replacing your own. If the flow supports a JSON check, you can also ask the flow assistant to check a fictional example for missing values without starting a run.",
+            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Välj ”Kontrollera uppgifter” för att se vilka steg som använder svaren och kontrollera filernas ordning. Du kan granska tidigare svar innan de ersätter dina egna. Om flödet stöder JSON-kontroll kan du även be flödesassistenten hitta saknade uppgifter i ett påhittat exempel utan att starta flödet."
           }
         },
         {
@@ -296,8 +296,8 @@
             "sv": "Se vilka steg flödesassistenten ändrade"
           },
           "body": {
-            "en": "In the new web app, you can compare upload requirements and file limits in chat. You can also see when a change updates another step’s instructions. If the preview cannot show the difference, open the step to check its settings.",
-            "sv": "I den nya webbappen kan du jämföra filkrav och filgränser i chatten. Du ser också när en ändring påverkar instruktionen i ett annat steg. Om skillnaden inte syns i chatten kan du öppna steget och kontrollera inställningarna."
+            "en": "In the new web app, you can compare upload requirements and file limits in chat. You can also see when a change updates another step’s instructions. If the preview cannot show the difference, open the step to check its settings. Chat asks you to save or discard edits before publishing.",
+            "sv": "I den nya webbappen kan du jämföra filkrav och filgränser i chatten. Du ser också när en ändring påverkar instruktionen i ett annat steg. Om skillnaden inte syns i chatten kan du öppna steget och kontrollera inställningarna. Chatten ber dig spara eller avbryta ändringar innan du publicerar."
           }
         },
         {

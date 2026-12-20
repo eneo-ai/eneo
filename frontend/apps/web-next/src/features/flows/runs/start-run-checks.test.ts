@@ -4,6 +4,7 @@ import {
   fitRunLabel,
   inputsComeFirst,
   reusedInput,
+  reuseProposal,
   RUN_LABEL_MAX_LENGTH,
   startSummary,
   summaryIsEmpty,
@@ -94,7 +95,56 @@ describe("reusedInput", () => {
   });
 });
 
+describe("reuseProposal", () => {
+  const form = makeContract({
+    form_fields: [
+      { name: "case", label: "Ärende", type: "text" },
+      { name: "count", label: "Antal", type: "number" },
+      { name: "tags", label: "Taggar", type: "multiselect", options: ["a"] }
+    ]
+  });
+
+  it("offers no clears when all previous answers are missing or already present", () => {
+    const values = { case: "Eget", count: "0" };
+    for (const payload of [null, {}, { count: 0, tags: [] }]) {
+      const proposal = reuseProposal(form, payload, values, "");
+      expect(proposal.changes).toEqual([]);
+      expect(proposal.skipped).toBe(false);
+    }
+  });
+
+  it("proposes the whole replacement, including fields to clear, and skips unavailable options", () => {
+    const proposal = reuseProposal(form, { count: 0, tags: ["a", "b"] }, { case: "Eget" }, "");
+    expect(proposal).toMatchObject({
+      changes: [
+        { field: { name: "case" }, value: "" },
+        { field: { name: "count" }, value: "0" }
+      ],
+      replaces: true,
+      skipped: true
+    });
+  });
+
+  it("never silently combines current free text with earlier form fields", () => {
+    const mixed = { ...form, requires_text_input: true };
+    const proposal = reuseProposal(mixed, { case: "Tidigare" }, {}, "Nuvarande");
+    expect(proposal.replaces).toBe(true);
+    expect(proposal.changes).toContainEqual({ field: null, value: "" });
+  });
+});
+
 describe("takesReusableInput", () => {
+  it("does not mix earlier answers with JSON for the new run", () => {
+    expect(
+      takesReusableInput(
+        makeContract({
+          requires_json_input: true,
+          form_fields: [{ name: "a", label: "A", type: "text" }]
+        })
+      )
+    ).toBe(false);
+  });
+
   it("is true for a form with fields or a free text, and false for files only", () => {
     expect(takesReusableInput(makeContract())).toBe(true);
     expect(
