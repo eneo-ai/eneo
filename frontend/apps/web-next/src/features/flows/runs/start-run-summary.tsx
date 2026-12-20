@@ -176,7 +176,7 @@ export function RunInputDetails({
               {file.name}
               {file.missingText && (
                 <Text type="supporting" display="block">
-                  {t("flow_runs_document_omitted")}
+                  {t("flow_runs_document_text_missing_still_included")}
                 </Text>
               )}
               {file.sameFileAsStep !== undefined && (

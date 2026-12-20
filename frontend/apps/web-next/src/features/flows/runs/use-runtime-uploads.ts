@@ -607,7 +607,9 @@ export function useRuntimeUploads(
     });
     const reused = t("flow_runs_reused_file", { name: entry.name, step: input.step_order });
     announce(
-      documentTextIssue(input, entry) ? `${reused} ${t("flow_runs_document_omitted")}` : reused
+      documentTextIssue(input, entry)
+        ? `${reused} ${t("flow_runs_document_text_missing_still_included")}`
+        : reused
     );
   }
 

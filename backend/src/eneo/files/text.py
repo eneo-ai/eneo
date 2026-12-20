@@ -200,13 +200,16 @@ _WORKBOOK_TYPES: Final = (TextMimeTypes.XLSX, TextMimeTypes.XLS)
 _WORKBOOK_TITLE: Final = "File: "
 _WORKBOOK_TITLE_END: Final = re.compile(r"\s*(?:\n\n(?=Sheet: )|\Z)")
 _WORKBOOK_HEADERS: Final = "headers:"
+# Sheet names can contain newlines and pipes, but no colon. Consume the
+# full prefix before treating any following line as a cell continuation.
+_WORKBOOK_ROW_PREFIX: Final = r"Sheet: [^:]+ \|"
+_WORKBOOK_ROWS: Final = re.compile(rf"{_WORKBOOK_ROW_PREFIX}[^\n]*|[^\n]+")
 
 
 def _workbook_row_has_text(line: str, *, first: bool) -> bool:
     """Older extracts emitted a sheet label and column separators for blank rows."""
     if not line.startswith("Sheet: "):
         return bool(line.strip())  # continuation of a multiline cell
-    # A sheet name can contain " | ", but Excel forbids a colon in it.
     colon = line.find(":", len("Sheet: "))
     separator = line.rfind(" | ", 0, colon)
     if colon < 0 or separator < 0:
@@ -255,9 +258,8 @@ def _workbook_rows(text: str, filename: str | None) -> str:
                 if boundary:
                     return text[boundary.end() :]
 
-    # Without a matching name an unescaped title can mimic a row. Require
-    # the row separator. Sheet names can contain newlines but no colon.
-    row = re.search(r"\n\nSheet: [^:]+ \|(?: |$)", text)
+    # Without a matching name an unescaped title can mimic a row.
+    row = re.search(rf"\n\n{_WORKBOOK_ROW_PREFIX}(?: |$)", text)
     return text[row.start() + 2 :] if row else ""
 
 
@@ -270,7 +272,7 @@ def document_body(
         # Stop on the first readable row without allocating a list of all rows.
         if not any(
             _workbook_row_has_text(row[0], first=row.start() == 0)
-            for row in re.finditer(r"[^\n]+", body)
+            for row in _WORKBOOK_ROWS.finditer(body)
         ):
             return ""
         return body

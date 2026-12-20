@@ -9537,7 +9537,7 @@
   "flow_runs_document_needs_text": "Eneo found no text in this file. Try a file where you can select and copy the text.",
   "flow_runs_document_replacement_refused": "Eneo found no text in this file. It won’t be included in the run.",
   "flow_runs_document_remove_refused": "Remove {name} (rejected file)",
-  "flow_runs_document_omitted": "Eneo found no text in this file. The file will still be included when you start the run.",
+  "flow_runs_document_text_missing_still_included": "Eneo found no text in this file. The file will still be included when you start the run.",
   "flow_runs_document_kept": "Your previous file is still selected. Remove the new file to use the previous one.",
   "flow_runs_document_replace": "Choose another file to continue.",
   "flow_runs_document_fix": "{count, plural, one {Remove the marked file. You can then choose a different file.} other {Remove the marked files. You can then choose other files.}}",

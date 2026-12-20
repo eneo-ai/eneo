@@ -483,10 +483,10 @@ describe("StartRunDialog", () => {
       await within(dialog).findByRole("region", { name: messages.flow_runs_summary_title })
     );
     expect(summary.getByText("scan.pdf").closest("li")?.textContent).toContain(
-      messages.flow_runs_document_omitted
+      messages.flow_runs_document_text_missing_still_included
     );
     expect(summary.getByText("text.pdf").closest("li")?.textContent).not.toContain(
-      messages.flow_runs_document_omitted
+      messages.flow_runs_document_text_missing_still_included
     );
     await expectNoAxeViolations(document.body);
   });
@@ -3070,7 +3070,7 @@ describe("StartRunDialog", () => {
         FakeUpload.sent[1]!.finish(false);
       });
       FakeUpload.hold = false;
-      await within(dialog).findByText(messages.flow_runs_document_omitted);
+      await within(dialog).findByText(messages.flow_runs_document_text_missing_still_included);
       fireEvent.change(dialog.querySelectorAll('input[type="file"]')[1]!, {
         target: { files: [new File(["RIFF"], "ljud.wav", { type: "audio/wav" })] }
       });

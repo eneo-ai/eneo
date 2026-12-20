@@ -239,7 +239,7 @@ function UploadRow({
                 ? "flow_runs_document_replacement_refused"
                 : issue === "error"
                   ? "flow_runs_document_needs_text"
-                  : "flow_runs_document_omitted"
+                  : "flow_runs_document_text_missing_still_included"
             )}
           </span>
         )}
