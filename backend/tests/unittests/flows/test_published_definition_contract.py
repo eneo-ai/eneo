@@ -63,6 +63,7 @@ def test_writer_owns_definition_envelope_and_orders_steps() -> None:
     )
 
     assert definition["schema_version"] == FLOW_DEFINITION_SCHEMA_VERSION
+    assert definition["mixed_input_version"] == 1
     assert definition["flow_id"] == str(flow_id)
     assert definition["name"] == "Flow"
     assert definition["description"] == "Description"

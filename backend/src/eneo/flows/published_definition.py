@@ -31,9 +31,8 @@ from eneo.flows.runtime.step_definition_parser import (
 from eneo.main.exceptions import BadRequestException
 
 FLOW_DEFINITION_SCHEMA_VERSION = 1
-# Keep the writer independent of the versions readers accept. To pause
-# publication of v2, write v1 again without dropping support for saved v2.
-MIXED_INPUT_VERSION = 2
+# Publish v1 until every reader, including rollback targets, understands v2.
+MIXED_INPUT_VERSION = 1
 
 FLOW_DEFINITION_SCHEMA_VERSION_MISSING = (
     FlowApiErrorCode.DEFINITION_SCHEMA_VERSION_MISSING.value

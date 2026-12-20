@@ -6,6 +6,7 @@ import pytest
 
 from eneo.database.tables.mcp_server_table import SpacesMCPServers
 from eneo.files.transcriber import TranscribedAudio
+from eneo.flows import published_definition
 from eneo.flows.application import flow_service
 from eneo.flows.runtime.service_transcription import RegistryFlowTranscriber
 from tests.integration.flows.test_flow_delete_fencing import _wav
@@ -315,7 +316,10 @@ async def test_publication_pins_mixed_input_validation(
         assert response.json()["code"] == "flow_input_type_mismatch"
 
 
-async def test_json_without_form_rejects_missing_row_and_runs_with_zero(
+@pytest.mark.parametrize("version", [1, 2])
+async def test_json_without_form_uses_the_published_admission_version(
+    version,
+    monkeypatch,
     client,
     db_container,
     admin_user,
@@ -324,11 +328,15 @@ async def test_json_without_form_rejects_missing_row_and_runs_with_zero(
     dispatched,  # noqa: F811
 ):
     headers = dict(flow_process_auth_headers)
-    flow = await create_published_compose_text_flow(
-        client, headers, question="{{ indata_json.rows.0.count }}"
-    )
+    with monkeypatch.context() as writer:
+        if version == 2:
+            writer.setattr(published_definition, "MIXED_INPUT_VERSION", 2)
+        flow = await create_published_compose_text_flow(
+            client, headers, question="{{ indata_json.rows.0.count }}"
+        )
+    # Admission must follow the saved version even after a writer rollback.
     contract = await _contract(client, headers, flow.flow_id)
-    assert contract["json_input"]["check_references"] is True
+    assert contract["json_input"]["check_references"] is (version == 2)
     path = f"/api/v1/flows/{flow.flow_id}"
     check = f"{path}/run-contract/check-json/"
     start = f"{path}/runs/"
@@ -336,6 +344,15 @@ async def test_json_without_form_rejects_missing_row_and_runs_with_zero(
         "expected_flow_version": flow.published_version,
         "input_payload_json": {"json": {"rows": []}},
     }
+    if version == 1:
+        response = await client.post(check, headers=headers, json=body)
+        assert response.status_code == 400, response.text
+        assert response.json()["code"] == "typed_io_validation_failed"
+        assert not dispatched
+        created = await client.post(start, headers=headers, json=body)
+        assert created.status_code == 201, created.text
+        assert dispatched == [UUID(created.json()["id"])]
+        return
     for endpoint in (check, start):
         response = await client.post(endpoint, headers=headers, json=body)
         assert response.status_code == 400, response.text

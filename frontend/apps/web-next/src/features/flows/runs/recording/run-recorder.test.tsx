@@ -318,6 +318,67 @@ describe("RunRecorder in the start dialog", () => {
     expect(FakeUpload.sent[0]!.name).toMatch(/\.m4a$/);
   });
 
+  it.each(["manual", "device lost"])(
+    "keeps Stop and updates the next format after a refresh (%s)",
+    async (end) => {
+      installBrowser();
+      const track = grantMicrophone();
+      vi.spyOn(FakeMediaRecorder, "isTypeSupported").mockImplementation(
+        (type) => type.startsWith("audio/webm") || type.startsWith("audio/mp4")
+      );
+      const audio = audioContract();
+      audio.steps_requiring_input![0]!.accepted_mimetypes = ["audio/mp4"];
+      const { dialog, queryClient } = await openDialog(audio);
+      const view = within(dialog);
+      fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+      const stop = await view.findByRole("button", { name: messages.flow_transcript_rec_stop });
+      stop.focus();
+
+      const updated = audioContract();
+      updated.steps_requiring_input![0]!.accepted_mimetypes = ["audio/webm"];
+      api.routes[CONTRACT] = () => ({ body: updated });
+      await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      await waitFor(() => expect(dialog.querySelector('input[accept="audio/webm"]')).toBeTruthy());
+      expect(button(dialog, messages.flow_transcript_rec_stop)).toBe(stop);
+      expect(document.activeElement).toBe(stop);
+      expect(track.stop).not.toHaveBeenCalled();
+      if (end === "manual") fireEvent.click(stop);
+      else track.dispatchEvent(new Event("ended"));
+      await view.findByRole("button", { name: /^Spara Inspelning, del 1 .* som fil$/ });
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect([...device.db.parts.values()].map((part) => part.mimeType)).toEqual(["audio/mp4"]);
+      expect(FakeUpload.sent).toHaveLength(0);
+
+      if (end === "device lost") {
+        await view.findByText(messages.flow_transcript_rec_ended_title, {}, { timeout: 3_000 });
+        expect(microphone).toHaveBeenCalledTimes(1);
+      }
+      fireEvent.click(view.getByRole("button", { name: /^Ta bort Inspelning, del 1/ }));
+      await recordAndStop(dialog);
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+      expect(FakeUpload.sent[0]!.type).toBe("audio/webm");
+    }
+  );
+
+  it("waits until a paused recording stops to show an unsupported format after a refresh", async () => {
+    installBrowser();
+    grantMicrophone();
+    const { dialog, queryClient } = await openDialog(audioContract());
+    const view = within(dialog);
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+    fireEvent.click(await view.findByRole("button", { name: messages.flow_transcript_rec_pause }));
+
+    const updated = audioContract();
+    updated.steps_requiring_input![0]!.accepted_mimetypes = ["audio/mp4"];
+    api.routes[CONTRACT] = () => ({ body: updated });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    await waitFor(() => expect(dialog.querySelector('input[accept="audio/mp4"]')).toBeTruthy());
+    expect(view.queryByText(messages.flow_transcript_rec_wrong_type)).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_stop));
+    await view.findByText(messages.flow_transcript_rec_wrong_type);
+    expect(FakeUpload.sent).toHaveLength(0);
+  });
+
   it("explains when none of the browser's recording formats match the step", async () => {
     installBrowser();
     const contract = audioContract();

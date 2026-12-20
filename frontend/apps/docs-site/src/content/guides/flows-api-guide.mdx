@@ -622,10 +622,11 @@ Response shape:
 
 #### Check required JSON values
 
-Read `json_input.check_references` for the published version. New
-publications can offer the check for nested reads even without a form or
-uploads. Older versions keep their original rules. A reference to the
-entire JSON value alone does not enable the check.
+Read `json_input.check_references` for the published version. The presence
+of a JSON field alone does not guarantee a check. For example, a flow can
+check nested values when it also takes form answers or uploads. If the
+flag is false, skip this endpoint. A missing nested value may then cause
+a step to fail during the run.
 
 When the flag is true, you can check whether the published steps can
 read the values they need inside the JSON. Send only
