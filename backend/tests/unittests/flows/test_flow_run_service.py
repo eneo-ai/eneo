@@ -1510,6 +1510,11 @@ async def test_create_run_rejects_idempotency_key_replay_with_different_payload(
         ),
         ("{{flow_input.structured}}", {"structured": 0}, "flow_input_type_mismatch"),
         (
+            "{{flow_input.json.rows.0}} {{flow_input.file_ids}}",
+            {"json": {}},
+            "flow_input_required_field_missing",
+        ),
+        (
             "{{indata_json.readings.0}}",
             {"json": {}, "structured": {"readings": [0]}},
             "flow_input_required_field_missing",
@@ -1574,6 +1579,108 @@ async def test_create_run_checks_mixed_inputs_before_creating_a_run(
         assert runs.create.await_args.kwargs["input_payload_json"] == {
             **payload,
             "answer": "",
+            "expected_flow_version": 1,
+        }
+
+
+def _input_publication(user, flow, version: int | None = 2) -> FlowVersionModel:
+    """Pin admission rules independently of the version being written during rollout."""
+    publication = _runtime_version(user, flow)
+    if version is None:
+        del publication.definition_json["mixed_input_version"]
+    else:
+        publication.definition_json["mixed_input_version"] = version
+    publication.definition_checksum = published_definition_checksum(
+        publication.definition_json
+    )
+    return publication
+
+
+def _json_only_run_service(user, question, version=2):
+    flow_repo = _flow_repo()
+    runs = flow_run_repo_mock()
+    versions = AsyncMock()
+    flow = _flow(user)
+    flow.steps[0] = flow.steps[0].model_copy(
+        update={"input_bindings": {"question": question}}
+    )
+    _seed_flow_repo(flow_repo, flow)
+    versions.get.return_value = _input_publication(user, flow, version)
+    runs.count_active_runs.return_value = 0
+    runs.create.return_value = _run(user, flow.id)
+    service = _flow_run_service(
+        user=user,
+        flow_repo=flow_repo,
+        flow_run_repo=runs,
+        flow_version_repo=versions,
+        runtime_upload_repo=_runtime_upload_repo(),
+        max_concurrent_runs=5,
+    )
+    return service, flow, runs
+
+
+@pytest.mark.parametrize("version", [None, 1])
+async def test_old_json_only_publication_does_not_gain_checks(user, version):
+    service, flow, runs = _json_only_run_service(
+        user, "{{indata_json.readings.0}}", version
+    )
+    await service.create_run(flow_id=flow.id, input_payload_json={"json": {}})
+    runs.create.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("question", "payload", "error"),
+    [
+        ("{{indata_json.readings.0}}", {}, "flow_input_required_field_missing"),
+        (
+            "{{indata_json.readings.0}}",
+            {"json": {"reading": "private"}, "structured": {"readings": [0]}},
+            "flow_input_required_field_missing",
+        ),
+        (
+            "{{indata_json.readings.0}}",
+            {"json": 7, "structured": {"readings": [0]}},
+            "flow_input_type_mismatch",
+        ),
+        (
+            "{{indata_text}} {{flow.input.structured.readings.0}}",
+            {"json": {"readings": [0]}, "structured": {"readings": []}},
+            "flow_input_required_field_missing",
+        ),
+        (
+            "{{flow_input.json.readings.0}}",
+            {"json": {}, "mixed_input_version": 1},
+            "flow_input_required_field_missing",
+        ),
+        (
+            "{{indata_json.readings.0}}",
+            {"json": None, "structured": {"readings": [0]}},
+            None,
+        ),
+        ("{{flow_input.json}}", {"json": 7, "extra": False}, None),
+        (
+            "{{flow.input.json}} {{indata_text}} {{flow_input.structured.readings}}",
+            {"json": 0, "text": " ", "extra": 1, "structured": {"readings": None}},
+            None,
+        ),
+    ],
+)
+async def test_json_without_form_checks_paths_only_before_start(
+    user, question, payload, error
+):
+    service, flow, runs = _json_only_run_service(user, question)
+    if error:
+        with pytest.raises(BadRequestException) as exc:
+            await service.create_run(flow_id=flow.id, input_payload_json=payload)
+        assert exc.value.code == error
+        assert "readings" not in str(exc.value)
+        assert "private" not in str(exc.value)
+        runs.create.assert_not_awaited()
+        runs.count_active_runs.assert_not_awaited()
+    else:
+        await service.create_run(flow_id=flow.id, input_payload_json=payload)
+        assert runs.create.await_args.kwargs["input_payload_json"] == {
+            **payload,
             "expected_flow_version": 1,
         }
 

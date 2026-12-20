@@ -416,6 +416,29 @@ def test_the_instructions_show_the_expected_result_without_doing_the_work() -> N
     assert "Explaining a run the person asks about" in instructions
 
 
+def test_draft_examples_and_reference_checks_are_never_runs() -> None:
+    instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
+
+    assert "suggest a test" not in instructions
+    assert "A draft cannot run, even as a test" in instructions
+    assert "a run request never authorizes publishing" in instructions
+    assert 'read_flow section="published_json"' in instructions
+    assert "check_run_json only when check_references is true" in instructions
+    assert "Report only the paths checked" in instructions
+    assert "expected, not tested" in instructions
+    assert "trace the example's fields to the saved steps here in chat" in instructions
+
+
+def test_fixed_reads_respect_exclusions_and_do_not_limit_saved_input() -> None:
+    instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
+
+    assert "Never offer or add an excluded option" in instructions
+    assert "a fixed index reads one row" in instructions
+    assert "suggest the source send ready-made text" in instructions
+    assert "the run saves the entire JSON" in instructions
+    assert "check field names and nesting first" in instructions
+
+
 def test_the_instructions_describe_the_result_after_the_build_in_the_same_answer() -> (
     None
 ):
@@ -584,6 +607,9 @@ def test_the_instructions_leave_the_confirmation_to_the_chat() -> None:
         instructions
     )
     assert "the person declined the confirmation or did not answer it" in instructions
+    assert "do not ask or call again without a new request" in instructions
+    assert "Only retry draft edits" in instructions
+    assert "permissions.can_publish" in instructions
 
 
 def test_the_instructions_carry_what_the_tool_servers_notes_said() -> None:

@@ -96,7 +96,7 @@ from eneo.flows.flow_run_input_payload import (
 )
 from eneo.flows.flow_run_input_requirements import (
     published_run_inputs,
-    validate_mixed_run_inputs,
+    validate_run_inputs,
 )
 from eneo.flows.flow_run_payload_validation import (
     ensure_inline_payload_size_allowed,
@@ -427,11 +427,6 @@ class FlowRunService:
         inputs = published_run_inputs(
             definition.runtime_steps(), form_schema=definition.metadata().form_schema
         )
-        if not inputs.checks_json_references(definition):
-            raise FlowBadRequestException(
-                "The run contract does not offer a JSON reference check.",
-                code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
-            )
         if for_run_form:
             # The API accepts both alias sources. A single form field cannot,
             # and an extra source could take precedence during resolution.
@@ -442,7 +437,7 @@ class FlowRunService:
                     "Check one object or array for that field.",
                     code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
                 )
-        validate_mixed_run_inputs(inputs, input_payload_json, json_only=True)
+        validate_run_inputs(inputs, definition, input_payload_json, json_only=True)
 
     async def create_run(
         self,
@@ -763,11 +758,11 @@ class FlowRunService:
             payload=input_payload_json,
         )
         reject_reserved_input_payload_keys(normalized_inline_payload)
-        if definition.validates_mixed_inputs():
+        if definition.mixed_input_version():
             inputs = published_run_inputs(
                 runtime_steps, form_schema=metadata.form_schema
             )
-            validate_mixed_run_inputs(inputs, normalized_inline_payload)
+            validate_run_inputs(inputs, definition, normalized_inline_payload)
         # The form names and dates the run when the flow says which fields do;
         # a caller's own label wins.
         form_label, run_date = run_identity_from_form(

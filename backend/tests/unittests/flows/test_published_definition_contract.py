@@ -70,7 +70,33 @@ def test_writer_owns_definition_envelope_and_orders_steps() -> None:
     assert [step["step_order"] for step in definition["steps"]] == [1, 2]
 
 
-def test_unknown_mixed_input_version_cannot_fall_back_to_legacy_admission() -> None:
+def test_rolling_back_writer_keeps_both_input_versions_readable(monkeypatch):
+    def publish():
+        return build_published_definition_json(
+            flow_id=uuid4(),
+            name="Flow",
+            description=None,
+            metadata_json=None,
+            steps=[_step()],
+        )
+
+    monkeypatch.setattr(published_definition_module, "MIXED_INPUT_VERSION", 2)
+    current = publish()
+    monkeypatch.setattr(published_definition_module, "MIXED_INPUT_VERSION", 1)
+    rolled_back = publish()
+    assert (
+        parse_published_definition(current, flow_version=1).mixed_input_version() == 2
+    )
+    assert (
+        parse_published_definition(rolled_back, flow_version=2).mixed_input_version()
+        == 1
+    )
+
+
+@pytest.mark.parametrize("version", [True, False, None, 0, 2.0, "2", 999])
+def test_unknown_mixed_input_version_cannot_fall_back_to_legacy_admission(
+    version,
+) -> None:
     definition = build_published_definition_json(
         flow_id=uuid4(),
         name="Flow",
@@ -78,10 +104,10 @@ def test_unknown_mixed_input_version_cannot_fall_back_to_legacy_admission() -> N
         metadata_json=None,
         steps=[_step()],
     )
-    definition["mixed_input_version"] = 999
+    definition["mixed_input_version"] = version
     published = parse_published_definition(definition, flow_version=1)
     with pytest.raises(FlowBadRequestException) as exc_info:
-        published.validates_mixed_inputs()
+        published.mixed_input_version()
     assert exc_info.value.code is FlowApiErrorCode.DEFINITION_INVALID
 
 

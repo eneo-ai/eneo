@@ -236,7 +236,7 @@ def _stale_chat(monkeypatch, order: list[str], current_revision):
     )
     monkeypatch.setattr(flow_authoring_operations, "get_flow", read)
 
-    async def operation(*_):
+    async def operation(*_, **_kwargs):
         order.append("write")
         raise FlowBadRequestException(
             "Flödet har ändrats sedan det lästes in. Ladda om sidan.",
@@ -244,6 +244,26 @@ def _stale_chat(monkeypatch, order: list[str], current_revision):
         )
 
     return operation, load, read, chat
+
+
+async def test_stale_publication_stops_instead_of_reapplying_to_a_new_draft(
+    monkeypatch,
+):
+    from eneo.flows.application import flow_authoring_operations
+
+    order: list[str] = []
+    operation, *_ = _stale_chat(monkeypatch, order, 9)
+    monkeypatch.setattr(flow_authoring_operations, "publish_flow", operation)
+
+    result = await flows.publish_flow(MagicMock(), expected_revision=8)
+
+    assert result.isError is True
+    refusal = json.loads(result.content[0].text)
+    assert refusal["code"] == "stale_revision"
+    assert refusal["current_revision"] == 9
+    assert "reapply" not in refusal["message"]
+    assert "new explicit request" in refusal["message"]
+    assert order == ["write", "rollback", "commit"]
 
 
 async def test_a_stale_change_tells_the_model_the_revision_to_read_again_at(
@@ -2670,6 +2690,7 @@ async def test_json_check_is_bound_to_the_chat_and_returns_only_its_scope(monkey
     result = await flows.check_run_json(MagicMock(), 2, structured_input=example)
     assert not result.isError and result.structuredContent is None
     assert "Published version 2" in result.content[0].text
+    assert "nested JSON references resolved. No run started." in result.content[0].text
     assert "private" not in result.content[0].text
     access = enforce.await_args
     assert access is not None
@@ -2694,15 +2715,17 @@ async def test_json_check_is_bound_to_the_chat_and_returns_only_its_scope(monkey
     assert 'section="published_json"' in missing.content[0].text
 
 
+@pytest.mark.parametrize("with_form", [True, False])
 async def test_chat_corrects_against_published_paths_in_the_run_forms_single_field(
     monkeypatch,
+    with_form,
 ):
     from eneo.flows.api import flow_access_context
     from tests.unittests.flows.test_flow_router import _user
     from tests.unittests.flows.test_flow_run_service import (
         _flow,
         _flow_run_service,
-        _runtime_version,
+        _input_publication,
     )
 
     container, chat_flow = _runtime_chat(monkeypatch)
@@ -2713,7 +2736,9 @@ async def test_chat_corrects_against_published_paths_in_the_run_forms_single_fie
             "form_schema": {
                 "fields": [{"name": "site", "type": "text", "required": True}]
             }
-        },
+        }
+        if with_form
+        else None,
     ).model_copy(update={"id": chat_flow.id})
     step = draft.steps[0]
     draft.steps[0] = step.model_copy(
@@ -2724,7 +2749,7 @@ async def test_chat_corrects_against_published_paths_in_the_run_forms_single_fie
         }
     )
     versions = AsyncMock()
-    versions.get.return_value = _runtime_version(user, draft)
+    versions.get.return_value = _input_publication(user, draft)
     draft.steps[0] = step.model_copy(
         update={"input_bindings": {"question": "{{ flow_input.json.items.0.count }}"}}
     )
@@ -3043,6 +3068,7 @@ async def test_run_version_in_the_model_offer_is_local_to_the_bound_turn():
     for version, server in ((1, first), (2, second)):
         check = descriptions(server)["flows__check_run_json"]
         assert f"expected_flow_version={version}" in check
+        assert 'section="published_json"' in check and "check_references=true" in check
         assert not MCPProxySession([server]).requires_confirmation(
             "flows__check_run_json"
         )
