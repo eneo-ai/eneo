@@ -1454,8 +1454,11 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("filename", ["path/report.xlsx", "retained\n\nreport.xlsx"])
 @pytest.mark.parametrize("sheet", ["", "Sheet: A | headers: Sheet: Quarter"])
-async def test_compose_uses_workbook_cells_without_the_file_heading(user, sheet):
+async def test_compose_uses_workbook_cells_without_the_file_heading(
+    user, filename, sheet
+):
     executor, _, repo, _ = _build_executor(user)
     step = _runtime_step(
         output_mode="compose_text",
@@ -1470,7 +1473,7 @@ async def test_compose_uses_workbook_cells_without_the_file_heading(user, sheet)
         file_type=FileType.TEXT,
         checksum="checksum",
         size=100,
-        text=f"File: path/report.xlsx\n\n{sheet}".strip(),
+        text=f"File: {filename}\n\n{sheet}".strip(),
     )
     literal = _runtime_file(file_id=uuid4(), text="File: literal.txt")
     literal.mimetype = "text/plain"
@@ -1487,7 +1490,7 @@ async def test_compose_uses_workbook_cells_without_the_file_heading(user, sheet)
         output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
         assert output.persisted_text == f"File: literal.txt\n\n{sheet}"
         assert output.runtime_input_metadata["files"][1]["has_text"] is True
-    assert workbook.text.startswith("File: path/report.xlsx")
+    assert workbook.text.startswith(f"File: {filename}")
 
 
 @pytest.mark.asyncio

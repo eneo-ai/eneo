@@ -132,6 +132,32 @@ describe("runtimeInputSummary", () => {
     expect(summary?.files.map((file) => file.hasText)).toEqual([true, undefined]);
     expect(summary?.documentsWithText).toBeNull();
   });
+
+  it("does not restore historical files or their text status after removal", () => {
+    const result = {
+      input_payload_json: {
+        runtime_input: {
+          input_format: "document",
+          file_ids: ["gone", "kept"],
+          files: [{ id: "kept", has_text: false }]
+        }
+      },
+      runtime_input_file_ids: ["kept"],
+      runtime_input_files: [
+        { file_id: "gone", name: "removed.pdf", mimetype: "application/pdf", has_text: true }
+      ]
+    };
+    expect(
+      runtimeInputSummary({ ...result, runtime_input_file_removal_status: "partial" })
+    ).toMatchObject({
+      fileCount: 1,
+      files: [{ fileId: "kept", name: null, hasText: undefined }],
+      documentsWithText: null
+    });
+    expect(
+      runtimeInputSummary({ ...result, runtime_input_file_removal_status: "complete" })
+    ).toMatchObject({ fileCount: 0, files: [], documentsWithText: null });
+  });
 });
 
 describe("transcriptionFacts", () => {

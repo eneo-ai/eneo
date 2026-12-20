@@ -536,7 +536,8 @@ class TestTextExtractorXLSX:
         from openpyxl import Workbook
 
         workbook = Workbook()
-        workbook.active["A1"] = "   "
+        workbook.active.append(["   ", "   "])
+        workbook.active.append(["  ", "\t"])
         path = tmp_path / "spaces.xlsx"
         workbook.save(path)
         text = TextExtractor.extract_from_xlsx(path)
@@ -560,6 +561,21 @@ class TestTextExtractorXLSX:
 
         assert result == (
             "File: names.xlsx\n\nSheet: Members | headers: Name | Role in board"
+        )
+
+    def test_extract_from_xlsx_distinguishes_repeated_and_missing_headers(
+        self, tmp_path
+    ):
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        workbook.active.append(["Key", "Key", "Key [1]", None])
+        workbook.active.append(["001", "002", "003", "NA"])
+        path = tmp_path / "keys.xlsx"
+        workbook.save(path)
+        text = TextExtractor.extract_from_xlsx(path)
+        assert text_module.document_body(text, TextMimeTypes.XLSX.value) == (
+            "Sheet: Sheet | [1] Key: 001 | [2] Key: 002 | [3] Key [1]: 003 | [4]: NA"
         )
 
     def test_extract_from_xlsx_with_special_characters(self, tmp_path):

@@ -124,14 +124,19 @@ export function runtimeInputSummary(result: Partial<RunStep>): RuntimeInputSumma
   const removed =
     result.runtime_input_files_removed_at ||
     (result.runtime_input_file_removal_status ?? "none") !== "none";
-  const files = stepInputFiles(result, !removed && (format == null || format === "document"));
+  // Retained IDs still identify individual documents, but no longer describe
+  // the whole input. Never recover removed files from the original payload.
+  const files =
+    result.runtime_input_file_removal_status === "complete"
+      ? []
+      : stepInputFiles(result, format == null || format === "document");
   return {
-    fileCount: typedIds.length > 0 || removed ? typedIds.length : payloadIds.length,
+    fileCount: files.length || (removed ? 0 : payloadIds.length),
     extractedTextLength: format === "audio" ? count(runtimeInput?.extracted_text_length) : null,
     inputFormat: word(format),
     files,
     documentsWithText:
-      files.length > 0 && files.every((file) => file.hasText !== undefined)
+      !removed && files.length > 0 && files.every((file) => file.hasText !== undefined)
         ? files.filter((file) => file.hasText).length
         : null
   };

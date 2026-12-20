@@ -541,7 +541,7 @@ function StepCard({
           {result.runtime_input_files_removed_at ? (
             <p className="text-ax-text-secondary m-0 text-sm">
               {t(
-                result.runtime_input_file_removal_status === "partial"
+                runtime?.files.length
                   ? "flow_runs_step_input_files_partial"
                   : "flow_runs_step_input_files_removed",
                 {

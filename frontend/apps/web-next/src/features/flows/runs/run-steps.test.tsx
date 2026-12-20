@@ -996,22 +996,39 @@ describe("RunSteps step details", () => {
     await expectNoAxeViolations(container);
   });
 
-  it("keeps the remaining file visible during partial removal", () => {
-    const steps = runStepViews(makeRunGraph([{ order: 1, label: "Läs", status: "completed" }]), [
-      makeRunStep(1, {
-        runtime_input_file_ids: ["file-2"],
-        runtime_input_files: [
-          { file_id: "file-2", name: "later.pdf", mimetype: "application/pdf", has_text: true }
-        ],
-        runtime_input_file_removal_status: "partial",
-        runtime_input_files_removed_at: "2026-12-07T08:30:00Z"
-      })
-    ]);
-    renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
-    expect(screen.getByText(/^Gallringen av filerna började/)).toBeTruthy();
-    expect(screen.getByText("later.pdf")).toBeTruthy();
-    expect(screen.queryByText(/text hittades/i)).toBeNull();
-  });
+  it.each(["partial", undefined] as const)(
+    "shows retained document statuses without a total after removal (status %s)",
+    async (status) => {
+      const steps = runStepViews(makeRunGraph([{ order: 1, label: "Läs", status: "completed" }]), [
+        makeRunStep(1, {
+          input_payload_json: {
+            runtime_input: { input_format: "document", file_ids: ["gone", "a", "b"] }
+          },
+          runtime_input_file_ids: ["a", "b"],
+          runtime_input_files: [
+            { file_id: "gone", name: "removed.pdf", mimetype: "application/pdf", has_text: false },
+            { file_id: "b", name: "later.pdf", mimetype: "application/pdf", has_text: true },
+            { file_id: "a", name: "scan.pdf", mimetype: "application/pdf", has_text: false }
+          ],
+          runtime_input_file_removal_status: status,
+          runtime_input_files_removed_at: "2026-12-07T08:30:00Z"
+        })
+      ]);
+      const { container } = renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+      expect(screen.getByText(/^Gallringen av filerna började/)).toBeTruthy();
+      const rows = within(
+        screen.getByRole("list", { name: messages.flow_runs_step_input_files })
+      ).getAllByRole("listitem");
+      expect(rows).toHaveLength(2);
+      expect(within(rows[0]!).getByText("scan.pdf")).toBeTruthy();
+      expect(within(rows[0]!).getByText(messages.flow_run_document_text_missing)).toBeTruthy();
+      expect(within(rows[1]!).getByText("later.pdf")).toBeTruthy();
+      expect(within(rows[1]!).getByText(messages.flow_run_document_text_found)).toBeTruthy();
+      expect(screen.queryByText("removed.pdf")).toBeNull();
+      expect(screen.queryByText(/Text hittades i \d+ av/)).toBeNull();
+      await expectNoAxeViolations(container);
+    }
+  );
 
   it("says when retention removed a step's files, in place of their names", () => {
     const steps = runStepViews(makeRunGraph([{ order: 1, label: "Läs", status: "completed" }]), [

@@ -351,6 +351,42 @@ async def test_cancelled_pdf_upload_kills_child_and_cleans_up(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("header", "cell", "body"),
+    [
+        ("  ", " \t ", ""),
+        ("Code", "   ", "Sheet: Sheet | headers: Code"),
+        ("Count", 0, "Sheet: Sheet | Count: 0"),
+        ("Confirmed", False, "Sheet: Sheet | Confirmed: False"),
+        ("Key", "NA", "Sheet: Sheet | Key: NA"),
+    ],
+)
+async def test_workbook_readiness_matches_the_stored_body(protocol, header, cell, body):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.append([header])
+    book.active.append([cell])
+    source = BytesIO()
+    book.save(source)
+    protocol.file_size_service.get_file_size.return_value = source.tell()
+    protocol.text_extractor = TextExtractor()
+    source.seek(0)
+    upload = UploadFile(
+        file=source,
+        filename="data.xlsx",
+        headers={"content-type": TextMimeTypes.XLSX.value},
+    )
+    async with protocol.prepare_upload(
+        upload, upload_admission_snapshot=_UPLOAD_ADMISSION
+    ) as prepared:
+        assert prepared.has_text is bool(body)
+        by_variant = {content.variant: content for content in prepared.contents}
+        stored = await _content_bytes(by_variant[FileContentVariant.EXTRACTED_TEXT])
+        assert stored.decode() == f"File: data.xlsx\n\n{body}".strip()
+
+
+@pytest.mark.asyncio
 async def test_prepare_pdf_preserves_original_and_extracted_text_variants(
     protocol, tmp_path
 ):

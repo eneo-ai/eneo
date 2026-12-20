@@ -6,14 +6,14 @@ import os
 import signal
 import time
 import zipfile
-from collections.abc import Generator, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Generator, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from multiprocessing.process import BaseProcess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal
 
 import magic
 import pdfplumber
@@ -202,8 +202,9 @@ _WORKBOOK_TITLE: Final = "File: "
 def document_body(text: str, mimetype: str | None) -> str:
     """Exclude the workbook's leading filename paragraph, including on stored uploads."""
     if mimetype in _WORKBOOK_TYPES and text.startswith(_WORKBOOK_TITLE):
-        _, separator, body = text.partition("\n\n")
-        return body if separator and body.startswith("Sheet: ") else ""
+        # Older uploads may have blank lines inside the filename.
+        boundary = text.find("\n\nSheet: ")
+        return text[boundary + 2 :] if boundary >= 0 else ""
     return text
 
 
@@ -809,68 +810,52 @@ class TextExtractor:
 
         display_name = (filename or filepath.name).replace("\r", " ").replace("\n", " ")
         try:
-            # pandas-stubs miss the context-manager protocol on ExcelFile, so
-            # close() explicitly to avoid leaking the underlying file handle.
-            xls = pd.ExcelFile(filepath, engine="calamine")
-            try:
-                parts: list[str] = []
-
-                # Global file context (helpful for first chunk and direct chat)
-                parts.append(f"{_WORKBOOK_TITLE}{display_name}")
-
+            parts = [f"{_WORKBOOK_TITLE}{display_name}"]
+            with closing(pd.ExcelFile(filepath, engine="calamine")) as xls:
                 for sheet_name in xls.sheet_names:
-                    df: pd.DataFrame = pd.read_excel(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-                        xls, sheet_name=sheet_name, engine="calamine"
+                    # Read the header as cells. Inferred labels such as "Unnamed: 0"
+                    # or the suffix on a repeated blank must not count as text.
+                    sheet = pd.read_excel(
+                        xls,
+                        sheet_name=sheet_name,
+                        engine="calamine",
+                        header=None,
+                        dtype=str,
+                        keep_default_na=False,
+                        na_values=[""],
                     )
-
-                    # Clean column names (ensure strings, remove newlines)
-                    df.columns = (  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                        df.columns.astype(str).str.replace("\n", " ")  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                    )
-
-                    if df.empty:  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                        # The first row is the header; a sheet holding only
-                        # that row (a list of names, say) is still text.
-                        column_names = [
-                            str(name)
-                            for name in cast(
-                                Iterable[object],
-                                df.columns,  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                            )
+                    first = next(sheet.itertuples(index=False, name=None), ())
+                    headers = [
+                        str(cell).replace("\n", " ").strip() if pd.notna(cell) else ""
+                        for cell in first
+                    ]
+                    labels = headers
+                    if "" in headers or len(set(headers)) != len(headers):
+                        labels = [
+                            f"[{i}] {name}".rstrip()
+                            for i, name in enumerate(headers, 1)
                         ]
-                        headers = [
-                            name
-                            for name in column_names
-                            if name.strip() and not name.startswith("Unnamed: ")
-                        ]
-                        if headers:
-                            parts.append(
-                                f"Sheet: {sheet_name} | headers: " + " | ".join(headers)
-                            )
-                        continue
 
-                    # Handle merged cells - forward fill values
-                    df = df.ffill()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-
-                    # Serialize each row as self-contained key-value pairs
-                    # This ensures every chunk has full context, even if split
-                    def serialize_row(row: pd.Series) -> str:  # type: ignore[type-arg]  # pd.Series generic param unavailable at runtime
-                        # Filter out NaN to save tokens
+                    # Keep merged cells readable in each chunk without filling
+                    # missing data from the header itself.
+                    lines: list[str] = []
+                    data = sheet.tail(-1).ffill()
+                    for row in data.itertuples(index=False, name=None):
                         pairs = [
-                            f"{col}: {val}"
-                            for col, val in row.items()
-                            if pd.notna(val)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]  # pandas stubs are incomplete
+                            f"{label}: {value}"
+                            for label, value in zip(labels, row, strict=True)
+                            if pd.notna(value) and str(value).strip()
                         ]
-                        return f"Sheet: {sheet_name} | " + " | ".join(pairs)
-
-                    # pandas apply/str.cat return types are unknown due to incomplete stubs
-                    raw_sheet_text = df.apply(serialize_row, axis=1).str.cat(sep="\n")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-                    sheet_text: str = str(raw_sheet_text)  # pyright: ignore[reportUnknownArgumentType]  # pandas stubs are incomplete
-                    parts.append(sheet_text)
-
-                return "\n\n".join(parts)
-            finally:
-                xls.close()  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]  # pandas-stubs miss ExcelFile.close
+                        if pairs:
+                            lines.append(f"Sheet: {sheet_name} | " + " | ".join(pairs))
+                    if lines:
+                        parts.append("\n".join(lines))
+                    elif any(headers):
+                        parts.append(
+                            f"Sheet: {sheet_name} | headers: "
+                            + " | ".join(filter(None, headers))
+                        )
+            return "\n\n".join(parts)
         except ValueError:
             raise CorruptFileError("Cannot parse Excel format") from None
         except Exception as e:
