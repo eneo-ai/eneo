@@ -181,6 +181,20 @@ def test_check_json_keeps_explicit_keys_distinct_and_uses_first_alias_source(cap
     assert "sensitive" not in result.text + caplog.text
 
 
+def test_check_json_needs_both_fields_when_steps_read_both_explicitly():
+    client, path, _ = _client(
+        "{{ flow_input.json.count }} {{ flow_input.structured.unit }}"
+    )
+    assert client.get(path).json()["json_input"]["keys"] == ["json", "structured"]
+    values = {"json": {"count": 0}, "structured": {"unit": "cm"}}
+    endpoint = path + "check-json/"
+    for key in values:
+        missing = client.post(endpoint, json=_body({key: values[key]}))
+        assert missing.status_code == 400
+        assert missing.json()["code"] == "flow_input_required_field_missing"
+    assert client.post(endpoint, json=_body(values)).status_code == 204
+
+
 def test_check_json_requires_run_access_and_matching_version():
     body = _body({"json": {}}, version=2)
     client, path, container = _client("{{ indata_json.0 }}", can_run=False)

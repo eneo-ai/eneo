@@ -31,6 +31,7 @@ import { toast } from "@/lib/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
 import { cn } from "@/lib/utils";
 import { formFieldsOf, restrictedBeforeApproval } from "../flow-form-fields";
+import { NOT_PUBLISHED } from "../flow-refusals";
 import type { FlowPublic } from "../flows-api";
 import { structuredAnchor, StructuredRunField } from "./structured-run-fields";
 import { exceedsInlineLimit, MAX_JSON_SOURCE_BYTES, type JsonInputKey } from "./structured-input";
@@ -251,6 +252,7 @@ type Review = {
   uploads: UploadsByStep;
   summary: StartSummary;
   checkUnavailable: boolean;
+  startInterrupted?: boolean;
   /** Null unless the browser could not confirm a local copy of omitted audio. */
   audioLossAccepted: boolean | null;
 };
@@ -578,6 +580,7 @@ function StartRunForm({
       }
       // A republished flow may ask for other fields: read the contract again.
       void queryClient.invalidateQueries({ queryKey: runKeys.contract(flow.id) });
+      if (error.reason === NOT_PUBLISHED) return;
       showFormProblem(
         error.reason === "flow_run_stale_version" ? t("flow_runs_version_changed") : message
       );
@@ -712,18 +715,34 @@ function StartRunForm({
   }
 
   async function startNow(review: Review) {
+    if (!onlineManager.isOnline()) return;
+    if (review.startInterrupted) onReview({ ...review, startInterrupted: false });
     // The final text of a recording heard whole may spare the run transcribing it again.
     const handles = [...recorders.current.values()];
+    let interrupted = false;
     if (handles.some((recorder) => recorder.finishing())) {
       setWaitingForText(true);
       onPendingChange(true);
       announce(t("flow_transcript_live_waiting"));
-      await Promise.all(handles.map((recorder) => recorder.settled()));
-      setWaitingForText(false);
-      onPendingChange(false);
+      // Reconnecting before the transcript settles must not resume a start.
+      const unsubscribe = onlineManager.subscribe((connected) => {
+        if (!connected) interrupted = true;
+      });
+      try {
+        await Promise.all(handles.map((recorder) => recorder.settled()));
+      } finally {
+        unsubscribe();
+        setWaitingForText(false);
+        onPendingChange(false);
+      }
     }
     // The query may have refreshed while the live transcript was settling.
-    if (!onlineManager.isOnline() || !currentSelection(review.contract, review.uploads)) return;
+    if (!currentSelection(review.contract, review.uploads)) return;
+    if (interrupted) {
+      onReview({ ...review, startInterrupted: true });
+      announce(t("flow_runs_start_interrupted"));
+      return;
+    }
     const liveTranscripts = Object.fromEntries(
       inputs.flatMap((input) => {
         const id = recorders.current
@@ -1011,7 +1030,19 @@ function StartRunForm({
                   id={`${formId}-offline`}
                   status="warning"
                   title={t("offline_banner_title")}
-                  description={t("flow_runs_start_offline")}
+                  description={t(
+                    start.isPending
+                      ? "flow_runs_start_awaiting_response"
+                      : "flow_runs_start_offline"
+                  )}
+                  collapsible={false}
+                />
+              ) : reviewed.startInterrupted ? (
+                <Banner
+                  id={`${formId}-interrupted`}
+                  status="warning"
+                  title={t("flow_runs_not_started")}
+                  description={t("flow_runs_start_interrupted")}
                   collapsible={false}
                 />
               ) : (
@@ -1151,6 +1182,8 @@ export function StartRunDialog({
   const apiOnly = contract.data?.requires_json_input === true && !structuredInputFor(contract.data);
   // Keep the last successful response during a refresh so an open step keeps focus.
   const contractCurrent = contract.isSuccess;
+  const unpublished =
+    contract.error instanceof EneoApiError && contract.error.reason === NOT_PUBLISHED;
   const refreshErrorId = `${formId}-refresh`;
   const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");
 
@@ -1162,6 +1195,17 @@ export function StartRunDialog({
     previousRead.current =
       open && contract.data ? { data: contract.data, failed: contract.isRefetchError } : null;
     if (
+      open &&
+      previous &&
+      !previous.failed &&
+      contract.isRefetchError &&
+      (document.activeElement === reviewButton.current || document.activeElement === document.body)
+    ) {
+      // The fixed footer can leave both the explanation and Retry above the visible area.
+      focusFirstControl(refreshErrorId);
+      document.getElementById(refreshErrorId)?.scrollIntoView?.({ block: "start" });
+    }
+    if (
       previous &&
       (previous.failed || previous.data !== contract.data) &&
       contractCurrent &&
@@ -1172,7 +1216,15 @@ export function StartRunDialog({
       if (reviewed) summaryHeading.current?.focus();
       else form.current?.focusForm();
     }
-  }, [open, contract.data, contract.isRefetchError, contractCurrent, apiOnly, reviewed]);
+  }, [
+    open,
+    contract.data,
+    contract.isRefetchError,
+    contractCurrent,
+    apiOnly,
+    reviewed,
+    refreshErrorId
+  ]);
 
   function review(next: Review | null) {
     flushSync(() => setReviewed(next));
@@ -1194,6 +1246,12 @@ export function StartRunDialog({
     const result = await checkRunJson(flow.id, version, answers, controller.signal);
     // Only the dialog cancels this signal. The API handles its own timeout.
     if (controller.signal.aborted) return null;
+    if (result instanceof EneoApiError && result.reason === NOT_PUBLISHED) {
+      // Keep the check pending until the form can offer Retry or show the new version.
+      await contract.refetch();
+      if (!controller.signal.aborted) setCheck(null);
+      return null;
+    }
     flushSync(() => setCheck(null));
     return result;
   }
@@ -1243,7 +1301,11 @@ export function StartRunDialog({
       content = (
         <>
           <div id={refreshErrorId} className="mb-5 empty:hidden">
-            <RefreshError queries={[contract]} />
+            <RefreshError
+              queries={[contract]}
+              title={unpublished ? t("flow_runs_not_published") : undefined}
+              description={unpublished ? t("flow_runs_unpublished_retry") : undefined}
+            />
           </div>
           <StartRunForm
             flow={flow}
@@ -1284,7 +1346,8 @@ export function StartRunDialog({
   const toolSteps = reviewed?.contract.tool_step_orders;
   const reviewDescriptions = [
     reviewed && !online && `${formId}-offline`,
-    online && reviewed?.checkUnavailable && `${formId}-json-warning`,
+    online && reviewed?.startInterrupted && `${formId}-interrupted`,
+    online && !reviewed?.startInterrupted && reviewed?.checkUnavailable && `${formId}-json-warning`,
     reviewed && toolSteps?.length !== 0 && toolNoticeId
   ]
     .filter(Boolean)

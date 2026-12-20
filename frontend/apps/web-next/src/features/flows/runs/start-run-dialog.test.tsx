@@ -1122,9 +1122,58 @@ describe("StartRunDialog", () => {
     }
     await waitFor(() => expect(start.getAttribute("aria-disabled")).not.toBe("true"));
     expect(create).not.toHaveBeenCalled();
+    const response = Promise.withResolvers<void>();
+    const post = api.stub.client.POST;
+    const delayed = vi.spyOn(api.stub.client, "POST").mockImplementationOnce(async (...args) => {
+      const result = post(...args);
+      await response.promise;
+      return result;
+    });
     fireEvent.click(start);
+    try {
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
+      act(() => onlineManager.setOnline(false));
+      expect(view.queryByText(messages.flow_runs_start_offline)).toBeNull();
+      expect(view.getByText(messages.flow_runs_start_awaiting_response)).toBeTruthy();
+    } finally {
+      delayed.mockRestore();
+      act(() => onlineManager.setOnline(true));
+      response.resolve();
+    }
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
     expect(create).toHaveBeenCalledOnce();
+  });
+
+  it("keeps answers and shows one localized retry if the flow was unpublished", async () => {
+    const { dialog } = await openDialog(checkable);
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
+    fireEvent.change(view.getByRole("textbox", { name: /Underlag som JSON/ }), {
+      target: { value: "[0]" }
+    });
+    const unpublished = () => ({
+      status: 400,
+      body: { message: "Flow must be published.", code: "flow_not_published" }
+    });
+    api.routes[checkJson] = unpublished;
+    api.routes[CONTRACT] = unpublished;
+    const review = button(dialog, messages.flow_runs_summary_next);
+    review.focus();
+    fireEvent.click(review);
+    await view.findByText(messages.flow_runs_not_published);
+    expect(view.getByText(messages.flow_runs_unpublished_retry)).toBeTruthy();
+    expect(view.queryByText("Flow must be published.")).toBeNull();
+    expect(view.queryByText(messages.flow_runs_json_check_failed)).toBeNull();
+    expect(button(dialog, messages.flow_runs_summary_next).getAttribute("aria-disabled")).toBe(
+      "true"
+    );
+    api.routes[CONTRACT] = () => ({ body: { ...checkable, published_flow_version: 5 } });
+    const retry = view.getByRole("button", { name: /^Försök igen/ });
+    await waitFor(() => expect(document.activeElement).toBe(retry));
+    fireEvent.click(retry);
+    await view.findByText(messages.flow_runs_version_changed);
+    expect(view.getByDisplayValue("[0]")).toBeTruthy();
+    expect(view.getByDisplayValue("A-12")).toBeTruthy();
   });
 
   it("rechecks a changed publication without losing the JSON or starting a run", async () => {
@@ -2090,8 +2139,8 @@ describe("StartRunDialog", () => {
     }
   );
 
-  it.each(["failed", "republished"])(
-    "handles a %s contract read while the last transcript is pending",
+  it.each(["failed", "republished", "reconnected"])(
+    "guards the pending transcript before starting (%s)",
     async (result) => {
       const text = Promise.withResolvers<void>();
       let finishing = true;
@@ -2123,6 +2172,20 @@ describe("StartRunDialog", () => {
       fireEvent.click(start);
       fireEvent.submit(dialog.querySelector("form")!);
       expect(settled).toHaveBeenCalledOnce();
+      if (result !== "failed") {
+        act(() => onlineManager.setOnline(false));
+        act(() => onlineManager.setOnline(true));
+      }
+      if (result === "reconnected") {
+        finishing = false;
+        await act(async () => text.resolve());
+        expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+        expect(within(dialog).getByText(messages.flow_runs_start_interrupted)).toBeTruthy();
+        api.routes[START] = () => ({ status: 201, body: makeRunSummary() });
+        fireEvent.click(start);
+        await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+        return;
+      }
       api.routes[CONTRACT] = () =>
         result === "failed"
           ? { status: 503, body: { message: "Busy" } }

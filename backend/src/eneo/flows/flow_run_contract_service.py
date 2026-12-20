@@ -630,6 +630,16 @@ def _security_classification(space: Space) -> FlowSecurityClassificationPublic |
     )
 
 
+def run_form_json_keys(required_keys: set[str]) -> list[FlowJsonInputKey]:
+    """For JSON reads, reuse explicit keys across steps. An alias alone uses json."""
+    keys: list[FlowJsonInputKey] = []
+    if "json" in required_keys or "structured" not in required_keys:
+        keys.append("json")
+    if "structured" in required_keys:
+        keys.append("structured")
+    return keys
+
+
 @dataclass(frozen=True, slots=True)
 class _PublishedInputs:
     uses_flow_input: bool
@@ -646,13 +656,7 @@ class _PublishedInputs:
         if not self.json_steps or self.unsupported_step is not None:
             return None
 
-        # The alias accepts either key. Reuse an explicit key across all steps,
-        # defaulting to json only when no step names a key.
-        keys: list[FlowJsonInputKey] = []
-        if "json" in self.required_keys or "structured" not in self.required_keys:
-            keys.append("json")
-        if "structured" in self.required_keys:
-            keys.append("structured")
+        keys = run_form_json_keys(self.required_keys)
         requires_text = "text" in self.required_keys
         # Reserve exactly the bytes admission adds to a nonempty payload.
         minimum: FlowPersistedJsonObject = {key: [] for key in keys}

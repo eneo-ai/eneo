@@ -71,6 +71,7 @@ from eneo.flows.flow_input_limits import (
 )
 from eneo.flows.flow_run_contract_service import (
     build_run_output_contract,
+    run_form_json_keys,
     settle_max_speakers,
     speaker_labels_option,
     speaker_service_gap,
@@ -409,6 +410,7 @@ class FlowRunService:
         flow_id: UUID,
         expected_flow_version: int,
         input_payload_json: FlowPersistedJsonObject,
+        for_run_form: bool = False,
     ) -> None:
         """Check published JSON reads without preparing or reserving a run."""
         published = await self._load_published_run_definition(
@@ -430,6 +432,16 @@ class FlowRunService:
                 "The run contract does not offer a JSON reference check.",
                 code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
             )
+        if for_run_form:
+            # The API accepts both alias sources. A single form field cannot,
+            # and an extra source could take precedence during resolution.
+            keys = run_form_json_keys(inputs.required_keys)
+            if input_payload_json.keys() - set(keys):
+                raise FlowBadRequestException(
+                    f"The run form expects only the {keys[0]} field. "
+                    "Check one object or array for that field.",
+                    code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+                )
         validate_mixed_run_inputs(inputs, input_payload_json, json_only=True)
 
     async def create_run(

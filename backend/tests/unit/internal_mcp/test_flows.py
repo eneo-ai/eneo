@@ -2679,6 +2679,7 @@ async def test_json_check_is_bound_to_the_chat_and_returns_only_its_scope(monkey
         flow_id=flow.id,
         expected_flow_version=2,
         input_payload_json={"structured": example},
+        for_run_form=True,
     )
     service.create_run.assert_not_called()
 
@@ -2690,6 +2691,96 @@ async def test_json_check_is_bound_to_the_chat_and_returns_only_its_scope(monkey
     missing = await flows.check_run_json(MagicMock(), 3, structured_input=example)
     assert not missing.isError and "private" not in missing.content[0].text
     assert "Missing required value in structured" in missing.content[0].text
+    assert 'section="published_json"' in missing.content[0].text
+
+
+async def test_chat_corrects_against_published_paths_in_the_run_forms_single_field(
+    monkeypatch,
+):
+    from eneo.flows.api import flow_access_context
+    from tests.unittests.flows.test_flow_router import _user
+    from tests.unittests.flows.test_flow_run_service import (
+        _flow,
+        _flow_run_service,
+        _runtime_version,
+    )
+
+    container, chat_flow = _runtime_chat(monkeypatch)
+    user = _user()
+    draft = _flow(
+        user,
+        metadata_json={
+            "form_schema": {
+                "fields": [{"name": "site", "type": "text", "required": True}]
+            }
+        },
+    ).model_copy(update={"id": chat_flow.id})
+    step = draft.steps[0]
+    draft.steps[0] = step.model_copy(
+        update={
+            "input_bindings": {
+                "question": "{{ indata_json.rows.0.count }} {{ flow_input.structured.unit }}"
+            }
+        }
+    )
+    versions = AsyncMock()
+    versions.get.return_value = _runtime_version(user, draft)
+    draft.steps[0] = step.model_copy(
+        update={"input_bindings": {"question": "{{ flow_input.json.items.0.count }}"}}
+    )
+    container.user.return_value = user
+    container.flow_version_repo.return_value = versions
+    repo = container.flow_repo()
+    repo.get = AsyncMock(return_value=draft)
+    repo.definition_version = AsyncMock(return_value=(draft.draft_revision, 1))
+    container.flow_run_service.return_value = _flow_run_service(
+        user=user,
+        flow_repo=repo,
+        flow_version_repo=versions,
+        flow_run_repo=AsyncMock(),
+        runtime_upload_repo=AsyncMock(),
+    )
+    monkeypatch.setattr(flow_access_context, "enforce_flow_scope", AsyncMock())
+    monkeypatch.setattr(
+        flow_authoring_operations,
+        "get_flow_definition",
+        AsyncMock(return_value=(draft, draft)),
+    )
+
+    _, published = await _read(section="published_json")
+    assert published == {
+        "published_version": 1,
+        "check_references": True,
+        "check_keys": ["structured"],
+        "steps": [
+            {
+                "step_order": 1,
+                "json_reads": [
+                    "indata_json.rows.0.count",
+                    "flow_input.structured.unit",
+                ],
+            }
+        ],
+    }
+
+    async def check(value, extra=None):
+        answer = await flows.check_run_json(
+            MagicMock(),
+            published["published_version"],
+            json_input=extra,
+            structured_input=value,
+        )
+        return answer.content[0].text
+
+    rows = [{"count": 0}]
+    assert "Missing required" in await check({"items": rows, "unit": "m"})
+    for extra in ({"rows": rows}, {"items": rows}):
+        assert "only the structured field" in await check(
+            {"unit": "m", "rows": rows}, extra
+        )
+    assert "references resolved" in await check({"rows": rows, "unit": "m"})
+    repo.get.return_value = draft.model_copy(update={"published_version": 2})
+    assert "flow_run_stale_version" in await check({"rows": rows, "unit": "m"})
 
 
 async def test_json_check_refuses_other_inputs_and_respects_run_access(monkeypatch):

@@ -200,8 +200,9 @@ answer and the first row, use values.input_bindings.question =
 "{{ flow_input.site }}: {{ flow_input.json.rows.0.count }}". Use dot indexes.
 Show minimal fictional field contents without the API wrapper.
 Input is not an output contract. You cannot see the run form. Ask only
-for masked examples: chat keeps them. For pre-start errors compare
-read_flow json_reads, not a run. Fix the example unless asked to change
+for masked examples: chat keeps them. For published examples and pre-start
+errors use read_flow section="published_json" for the checked version's
+paths and keys. Other sections show draft reads. Fix the example unless asked to change
 the binding. Distinguish comparison from a server check.
 Before changing bindings explain which steps
 and recipients gain or lose data. Check whole-input reads ({{ flow_input }}

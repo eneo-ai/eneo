@@ -279,22 +279,34 @@ async def check_flow_run_json(
         get_container(with_user=True, with_module_user=True)
     ),
 ) -> Response:
+    await check_published_json(id, request, check, container, for_run_form=False)
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+async def check_published_json(
+    flow_id: UUID,
+    request: Request,
+    check: FlowRunJsonCheckRequest,
+    container: Container,
+    *,
+    for_run_form: bool,
+) -> None:
     await flow_access_context.enforce_flow_scope(
         request,
         container,
-        flow_id=id,
+        flow_id=flow_id,
         required_access=FlowApiAction.RUN,
         allow_service_key_principals=True,
         require_published_for_service_key=True,
     )
     await container.flow_run_service().check_json(
-        flow_id=id,
+        flow_id=flow_id,
         expected_flow_version=check.expected_flow_version,
         input_payload_json=dict(check.input_payload_json),
-    )
-    return Response(
-        status_code=status.HTTP_204_NO_CONTENT,
-        headers={"Cache-Control": "private, no-store"},
+        for_run_form=for_run_form,
     )
 
 
