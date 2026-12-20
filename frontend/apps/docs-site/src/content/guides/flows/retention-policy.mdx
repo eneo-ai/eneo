@@ -132,7 +132,7 @@ These stay:
 
 The space's time does not reach content that never became part of a run. The upload window under **Admin > Flow retention** sets when live text that is never bound to a run expires (fixed when the text is created), and the explicit purge removes such expired live text. Audio uploaded for a run that was never started is removed only when the Flow has [a time for uploaded files](#uploaded-files); without one, no scheduled task removes it, and neither does the explicit purge. The debug-evidence time on the same page is saved, but in this version nothing is removed when it has passed. When a run is removed, its debug evidence (step results with their stored prompts) is removed with it, and so are its files that nothing else uses.
 
-Create-run idempotency is tied to the run row. Once a run is removed, a request with the same `Idempotency-Key` creates a new run; if the upload it names has been removed too, that request can be refused when its input is checked.
+Create-run idempotency is tied to the run row. After removal, the same `Idempotency-Key` can start another run if the request still passes validation. A changed publication or a missing upload can prevent that start.
 
 Eneo records each pass that runs with the retention engine's audit events (`data_retention_batch` and `data_retention_run`), with counts and without run content. No event is written per run. A five-minute check that finds no due run is not a pass: it writes no execution record and no event. The nightly run still records one execution of the task. Health shows whether removal keeps up: `flows.run_history` reads `degraded` once a run has been due for more than an hour.
 

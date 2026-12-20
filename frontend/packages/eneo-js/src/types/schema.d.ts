@@ -5603,12 +5603,12 @@ export interface paths {
      *         `flow_run_max_speakers_not_available`. A `run_label` that is not one line of 1 to
      *         120 characters after trimming returns `422` with code `flow_run_invalid_label`.
      *
-     *         `Idempotency-Key` is optional but recommended for retried writes. Reusing the same key with
-     *         the same request payload returns the existing run payload. Reusing the same key with a
-     *         different payload returns `400` with code `flow_run_idempotency_conflict`. Replay does not
-     *         enqueue another run; it returns the current retained run row. Replay lasts while the
-     *         matching run row is retained; clients should keep the returned run id as the durable
-     *         polling handle.
+     *         To retry an uncertain start, use the same key in `Idempotency-Key` and the same request
+     *         body, including `expected_flow_version`. The server validates the publication and inputs
+     *         before looking up the key. If those checks pass and the matching run row is retained,
+     *         replay returns that run without enqueuing another. Keep its id for polling.
+     *         A retry can return `flow_run_stale_version` even if the original start succeeded.
+     *         Check for the original run before starting work against a newer version.
      *
      *         Service-key principals may create published-flow runs in v1. Draft ownership still
      *         requires a user principal.
@@ -67352,7 +67352,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description Optional caller-supplied idempotency key of 1 to 255 characters after trimming; a longer or blank key returns `400` with code `flow_run_invalid_idempotency_key`. That bound is enforced as a typed error rather than as a schema `maxLength`, so a validator generated from this document will not catch it. Reusing the same key with the same request payload returns the existing run payload. Reusing the same key with a different payload returns `400` with code `flow_run_idempotency_conflict`. Replay is available while the matching run row is retained; once retention removes the row the key no longer matches and the same request creates a new run, so keep the returned run id as the durable polling handle. */
+        /** @description Optional caller-supplied idempotency key of 1 to 255 characters after trimming; a longer or blank key returns `400` with code `flow_run_invalid_idempotency_key`. That bound is enforced as a typed error rather than as a schema `maxLength`, so a validator generated from this document will not catch it. The server checks `expected_flow_version` and validates inputs before looking up the key. After those checks, the same key and payload return the existing run while it is retained. A different payload returns `400 flow_run_idempotency_conflict`. After removal the same key can create a new run. */
         "Idempotency-Key"?: string | null;
       };
       path: {
@@ -67382,13 +67382,6 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          /**
-           * @example {
-           *       "code": "flow_not_published",
-           *       "eneo_error_code": 9007,
-           *       "message": "Flow must be published before creating runs."
-           *     }
-           */
           "application/json": components["schemas"]["GeneralError"];
         };
       };

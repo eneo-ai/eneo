@@ -778,12 +778,11 @@ Reserved `input_payload_json` keys: `expected_flow_version`, `file_ids`, `speake
 
 #### Why `Idempotency-Key` matters
 
-Run creation supports caller-supplied idempotency. Reusing the same key with the same payload returns the existing run. Reusing the same key with a different payload returns:
-
-- `400`
-- code: `flow_run_idempotency_conflict`
-
-This is especially useful for browser retries, webhook retries, and unreliable networks.
+The server checks the published version and validates inputs before it looks
+up the caller's `Idempotency-Key`. Once those checks pass, the same key and
+payload return the existing run while it is retained. A different payload
+returns `400 flow_run_idempotency_conflict`. After retention removes the run,
+the same key can start another run.
 
 #### Receiving terminal Flow webhooks
 
@@ -874,9 +873,13 @@ await client.flows.runs.create({
 });
 ```
 
-Use the same inputs and key to retry an uncertain start. For an intentional
-new run with identical content, supply a fresh key. If the run labels speakers
-and offers `transcription.max_speakers`, include `max_speakers` in `inputs` to
+If the start response is lost, retry with the same inputs, version and key.
+A retry can return `flow_run_stale_version` after republication even if the
+first request created a run. Check the run history and your own request records
+before starting work on the new version. If the outcome is still uncertain,
+pause automatic retries. Use a fresh key only for an intentional new run.
+
+If the run labels speakers and offers `transcription.max_speakers`, include `max_speakers` in `inputs` to
 set a positive upper bound. Omit it to inherit the configured value or pass
 `null` for automatic counting.
 
@@ -1361,7 +1364,7 @@ wrong is the most common integration mistake:
 
 | Endpoint                     | `Idempotency-Key`     | Note                                                                                                                 |
 | ---------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `POST .../runs/`             | Optional, recommended | Same key + same body replays the existing run; same key + different body returns `400 flow_run_idempotency_conflict` |
+| `POST .../runs/`             | Optional, recommended | After version and input checks, the same key and body return the retained run. A changed body can cause a conflict. |
 | `PATCH .../{checkpoint_id}/` | Not accepted          | Concurrency is controlled by `expected_checkpoint_revision`                                                          |
 | `POST .../approve/`          | Not accepted          | Same                                                                                                                 |
 | `POST .../reject/`           | Not accepted          | Same                                                                                                                 |
