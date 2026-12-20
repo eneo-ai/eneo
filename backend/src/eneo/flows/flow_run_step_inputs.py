@@ -469,6 +469,7 @@ async def validate_submitted_step_inputs(
                 default=0,
             ),
             inline_payload=inline_payload,
+            include_counted_file_ids=not reused_step_ids,
         )
 
     # A step whose result the run imports reads nothing, so it needs no file:

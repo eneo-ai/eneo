@@ -12,7 +12,7 @@ from eneo.files.audio import AudioDecodeLimits
 from eneo.files.file_models import FileContentVariant, FileMetadata, FileType
 from eneo.files.file_repo import FileRepository
 from eneo.flows.domain.mapped_execution_policy import FlowMappedExecutionPolicy
-from eneo.flows.domain.runtime import RuntimeStep
+from eneo.flows.domain.runtime import InputFileSize, RuntimeStep
 from eneo.flows.enums import FlowRuntimeInputFormat
 from eneo.flows.flow_input_limits import FlowInputLimits
 from eneo.flows.flow_run_step_inputs import (
@@ -25,6 +25,7 @@ from eneo.flows.flow_run_step_inputs import (
     validate_submitted_step_inputs,
 )
 from eneo.flows.principal import FlowPrincipal
+from eneo.flows.runtime.input_files import ensure_input_file_budget
 from eneo.main.config import get_settings
 from eneo.main.exceptions import BadRequestException
 
@@ -116,6 +117,7 @@ async def test_admission_measures_all_steps_from_metadata(
         if expected_kind == "inline_text":
             assert error.value.context == {
                 "kind": "inline_text",
+                "counted_file_ids": [str(file_id) for file_id in file_ids],
                 "measured": 12,
                 "ceiling": inline_ceiling,
             }
@@ -123,10 +125,40 @@ async def test_admission_measures_all_steps_from_metadata(
             assert error.value.context == {
                 "kind": "binary",
                 "file_group": "audio" if input_format == "audio" else "other",
+                "counted_file_ids": [str(file_id) for file_id in file_ids],
                 "measured": 160,
                 "ceiling": binary_ceiling,
             }
     file_repo.get_legacy_content.assert_not_awaited()
+
+
+def test_binary_refusal_identifies_only_submitted_contributors_and_keeps_worker_ids_private():
+    pdf, text, audio = uuid4(), uuid4(), uuid4()
+    sizes = {
+        pdf: InputFileSize(inline_bytes=2, binary_bytes=6, upload_bytes=6, audio=False),
+        text: InputFileSize(
+            inline_bytes=3, binary_bytes=0, upload_bytes=3, audio=False
+        ),
+        audio: InputFileSize(
+            inline_bytes=0, binary_bytes=5, upload_bytes=5, audio=True
+        ),
+    }
+    for submitted in (True, False):
+        with pytest.raises(BadRequestException) as error:
+            ensure_input_file_budget(
+                file_ids=[pdf, text, audio, pdf],
+                sizes=sizes,
+                max_inline_text_bytes=10,
+                file_max_size_bytes=10,
+                audio_max_size_bytes=10,
+                include_counted_file_ids=submitted,
+            )
+        assert error.value.context is not None
+        assert error.value.context["measured"] == 12
+        if submitted:
+            assert error.value.context["counted_file_ids"] == [str(pdf)]
+        else:
+            assert "counted_file_ids" not in error.value.context
 
 
 def _runtime_step() -> RuntimeStep:
@@ -206,6 +238,7 @@ async def test_admission_bounds_selected_image_and_original_upload_separately(
         assert error.value.context == {
             "kind": "binary",
             "file_group": "other",
+            "counted_file_ids": [str(file_id)],
             "measured": 120,
             "ceiling": 100,
         }

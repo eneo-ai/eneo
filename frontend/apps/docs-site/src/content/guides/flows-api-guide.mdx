@@ -717,7 +717,12 @@ Two size checks can reject the start even after every upload succeeds.
   extracted text. Audio and other binary files have separate budgets, both
   reported as `context.kind` of `binary`. When available, `context.file_group`
   identifies the group that exceeded its limit, either `audio` or `other`.
-  A file bound to two steps counts twice.
+  When present, `context.counted_file_ids` lists the distinct uploaded files
+  that contributed bytes to that limit. Match them to your submitted
+  `step_inputs`. A file bound to two steps counts twice but appears once in
+  the list. Removing a plain text file, for example, cannot fix a binary
+  limit exceeded by two PDFs. If the list is absent, show the overall
+  limit and avoid guessing which files contributed.
 
 Upload response shape:
 
