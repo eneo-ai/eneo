@@ -231,6 +231,14 @@ class FlowRuntimeInputContractPublic(BaseModel):
     description: str | None = None
     required: bool
     input_format: FlowRuntimeInputFormat
+    requires_text_per_document: bool = Field(
+        default=False,
+        description=(
+            "True when this step composes text from the extracted body of every "
+            "submitted document. An optional upload may still be omitted. False "
+            "does not guarantee that another kind of step can use an empty file."
+        ),
+    )
     max_files: int | None = None
     max_file_size_bytes: int | None = None
     max_duration_seconds: int | None = Field(

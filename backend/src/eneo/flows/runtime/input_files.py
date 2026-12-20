@@ -79,16 +79,21 @@ def ensure_input_file_budget(
             audio_bytes += size.binary_bytes
         else:
             binary_bytes += size.binary_bytes
-    for kind, measured, ceiling in (
-        ("inline_text", inline_bytes, max_inline_text_bytes),
-        ("binary", binary_bytes, file_max_size_bytes),
-        ("binary", audio_bytes, audio_max_size_bytes),
+    for kind, group, measured, ceiling in (
+        ("inline_text", None, inline_bytes, max_inline_text_bytes),
+        ("binary", "other", binary_bytes, file_max_size_bytes),
+        ("binary", "audio", audio_bytes, audio_max_size_bytes),
     ):
         if measured > ceiling:
             raise FlowBadRequestException(
                 "The aggregate run input exceeds the input byte ceiling.",
                 code=FlowApiErrorCode.RUN_INPUT_EXCEEDS_LIMIT,
-                context={"kind": kind, "measured": measured, "ceiling": ceiling},
+                context={
+                    "kind": kind,
+                    "measured": measured,
+                    "ceiling": ceiling,
+                    **({"file_group": group} if group else {}),
+                },
             )
 
 

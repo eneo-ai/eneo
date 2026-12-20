@@ -27150,6 +27150,11 @@ export interface components {
        */
       file_id: string;
       /**
+       * Has Text
+       * @description Whether this attempt found any non-blank text in this document. True does not imply every page was readable. Null for other input formats or when the evidence cannot identify the file.
+       */
+      has_text?: boolean | null;
+      /**
        * Mimetype
        * @description The file's MIME type, or null when none was recorded.
        */
@@ -27232,6 +27237,12 @@ export interface components {
       current_attempt_no?: number | null;
       /** Diagnostics */
       diagnostics?: components["schemas"]["FlowStepDiagnosticPublic"][];
+      /**
+       * Document Text Missing
+       * @description True only when this attempt failed because the step required text from each uploaded document and at least one had none. The failure remains recorded even after files are removed.
+       * @default false
+       */
+      document_text_missing?: boolean;
       /** Effective Prompt */
       effective_prompt?: string | null;
       /**
@@ -27424,7 +27435,7 @@ export interface components {
       readonly runtime_input_file_removal_status: "none" | "partial" | "complete";
       /**
        * Runtime Input Files
-       * @description Name and MIME type of each file in `runtime_input_file_ids`, in the same order, for files in the run's tenant. Read by the step outputs endpoint; null in evidence reads, which carry the same names in `input_payload_json.runtime_input.files`.
+       * @description Name, MIME type and available text evidence for each file in `runtime_input_file_ids`, in the same order, for files in the run's tenant. Read by the step outputs endpoint. Null in evidence reads, where the original metadata may be available in `input_payload_json.runtime_input.files`. The legacy `runtime_input.extracted_text_length` can include source headings, file names and placeholders.
        */
       runtime_input_files?: components["schemas"]["FlowRunStepInputFilePublic"][] | null;
       /**
@@ -27874,6 +27885,52 @@ export interface components {
       terminal_runs_with_open_attempts_count?: number;
     };
     /**
+     * FlowRuntimeFilePublic
+     * @example {
+     *       "created_at": "2026-03-17T10:04:00Z",
+     *       "id": "00000000-0000-0000-0000-000000000701",
+     *       "mimetype": "audio/mpeg",
+     *       "name": "review-audio.mp3",
+     *       "size": 1843200,
+     *       "updated_at": "2026-03-17T10:04:00Z"
+     *     }
+     */
+    FlowRuntimeFilePublic: {
+      /** Created At */
+      created_at?: string | null;
+      /**
+       * Has Download Reference
+       * @default false
+       */
+      has_download_reference?: boolean;
+      /**
+       * Has Text
+       * @description True if extraction found nonblank document text, false if it found none. Null when unknown or inapplicable, including audio.
+       */
+      has_text?: boolean | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Mimetype */
+      mimetype: string;
+      /** Name */
+      name: string;
+      /** Original Size */
+      original_size?: number | null;
+      /** Revises File Id */
+      revises_file_id?: string | null;
+      /** Size */
+      size: number;
+      /** Token Count */
+      token_count?: number | null;
+      /** Transcription */
+      transcription?: string | null;
+      /** Updated At */
+      updated_at?: string | null;
+    };
+    /**
      * FlowRuntimeHealthFlag
      * @enum {string}
      */
@@ -27970,6 +28027,12 @@ export interface components {
       recording_part_seconds?: number | null;
       /** Required */
       required: boolean;
+      /**
+       * Requires Text Per Document
+       * @description True when this step composes text from the extracted body of every submitted document. An optional upload may still be omitted. False does not guarantee that another kind of step can use an empty file.
+       * @default false
+       */
+      requires_text_per_document?: boolean;
       /**
        * Step Id
        * Format: uuid
@@ -67372,7 +67435,7 @@ export interface operations {
           "application/json": components["schemas"]["FlowRunPublic"];
         };
       };
-      /** @description For `flow_run_stale_version`, fetch the run contract again and review the inputs against the new version. Missing or blank required inputs (`flow_input_required_field_missing`, `flow_input_required_field_empty`) identify the key in `context.field_name`. A missing JSON reference names its input key. `flow_run_required_step_input_missing` lists the steps in `context.step_ids`. Check `context.step_id` for individual file errors such as `flow_run_file_not_bound_to_flow`. `flow_run_input_payload_too_large` limits inline answers alone (`context.max_inline_text_bytes`). `flow_run_input_exceeds_limit` checks combined inputs including uploads. Compare `context.measured` with `context.ceiling` in bytes for `context.kind`. Other codes include `flow_run_audio_exceeds_limit`, `flow_not_published`, `flow_definition_checksum_mismatch`, `flow_run_top_level_file_ids_not_supported` and `flow_run_idempotency_conflict`. */
+      /** @description For `flow_run_stale_version`, fetch the run contract again and review the inputs against the new version. Missing or blank required inputs (`flow_input_required_field_missing`, `flow_input_required_field_empty`) identify the key in `context.field_name`. A missing JSON reference names its input key. `flow_run_required_step_input_missing` lists the steps in `context.step_ids`. Check `context.step_id` for individual file errors such as `flow_run_file_not_bound_to_flow`. `flow_run_input_payload_too_large` limits inline answers alone (`context.max_inline_text_bytes`). `flow_run_input_exceeds_limit` checks combined inputs including uploads. Compare `context.measured` with `context.ceiling` in bytes for `context.kind` (`inline_text` or `binary`). For binary input, `context.file_group` identifies the exceeded budget (`audio` or `other`). A file submitted to multiple steps counts once per step. Other codes include `flow_run_audio_exceeds_limit`, `flow_not_published`, `flow_definition_checksum_mismatch`, `flow_run_top_level_file_ids_not_supported` and `flow_run_idempotency_conflict`. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -70818,7 +70881,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["FilePublic"];
+          "application/json": components["schemas"]["FlowRuntimeFilePublic"];
         };
       };
       /** @description The flow is unpublished, the step is unknown or disabled, the file is empty, the audio is unreadable, or the published snapshot failed verification with `flow_definition_checksum_mismatch`. For audio duration, decoded size or PDF extraction limits, read `context.limit`, `context.measured` and `context.ceiling`. If `flow_run_upload_pdf_exceeds_limit` has `context.reason` equal to `extraction_capacity`, wait and retry the same PDF. */

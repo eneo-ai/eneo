@@ -80,6 +80,7 @@ async function compilePublishedFlowWebAppJourney(runtimeFile: File) {
     stepId: inputStep.step_id,
     file: runtimeFile
   });
+  if (inputStep.requires_text_per_document && upload.has_text === false) return;
   const run = await flows.runs.create({
     flow: { id: flowId },
     expected_flow_version: contract.published_flow_version,

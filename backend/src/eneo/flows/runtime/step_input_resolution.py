@@ -110,6 +110,7 @@ from eneo.flows.template_reference_analyzer import (
     TemplateReference,
     analyze_template,
     consumes_runtime_input,
+    requires_text_per_document,
 )
 from eneo.main.exceptions import (
     BadRequestException,
@@ -269,18 +270,8 @@ async def resolve_step_input(
         and runtime_input_config.input_format in {"document", "file"}
         and runtime_input_config.execution_mode == "single_call"
     )
-    reads_document_text = (
-        step.output_mode == "compose_text"
-        and runtime_input_config.enabled
-        and runtime_input_config.input_format == "document"
-        and any(
-            reference.reads_document_text
-            for reference in analyze_template(
-                question_binding(step.input_bindings) or "",
-                step_refs=state.step_ref_mapping if state else {},
-                form_field_names=set(),
-            )
-        )
+    reads_document_text = requires_text_per_document(
+        step, runtime_input_config, step_refs=state.step_ref_mapping if state else {}
     )
     if reads_document_text and runtime_input_config.required and not requested_ids:
         raise TypedIOValidationException(
@@ -2002,15 +1993,26 @@ def _require_every_requested_file(
 
 
 def _document_text(files: Sequence[File], *, step_order: int) -> str:
-    bodies: list[str] = []
-    for number, file in enumerate(files, start=1):
-        body = (file.text or "").strip()
-        if not body:
-            raise TypedIOValidationException(
-                f"Step {step_order}: no readable text in uploaded document {number}.",
-                code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
-            )
-        bodies.append(body)
+    bodies = [(file.text or "").strip() for file in files]
+    if "" in bodies:
+        number = bodies.index("") + 1
+        error = TypedIOValidationException(
+            f"Step {step_order}: no readable text in uploaded document {number}.",
+            code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
+        )
+        # Other input paths share this error code. Record the precise failure
+        # on this attempt without persisting names or any of the document text.
+        error.input_payload_json = {
+            "runtime_input": {
+                "input_format": "document",
+                "document_text_missing": True,
+                "files": [
+                    {"id": str(file.id), "has_text": bool(body)}
+                    for file, body in zip(files, bodies, strict=True)
+                ],
+            }
+        }
+        raise error
     return "\n\n".join(bodies)
 
 
@@ -2049,11 +2051,10 @@ def _extract_text_from_files(
             if logger is not None:
                 logger.warning(
                     "flow_executor.runtime_input_source_text_unavailable "
-                    "step_order=%d source_number=%d file_id=%s file_name=%s",
+                    "step_order=%d source_number=%d file_id=%s",
                     step_order,
                     source_number,
                     getattr(file, "id", None),
-                    _runtime_source_file_name(file),
                 )
             continue
         extraction_warnings = _runtime_source_extraction_warnings(
@@ -2081,11 +2082,10 @@ def _extract_text_from_files(
             if logger is not None:
                 logger.warning(
                     "flow_executor.runtime_input_source_extraction_warning "
-                    "step_order=%d source_number=%d file_id=%s file_name=%s warning=%s",
+                    "step_order=%d source_number=%d file_id=%s warning=%s",
                     step_order,
                     source_number,
                     getattr(file, "id", None),
-                    _runtime_source_file_name(file),
                     warning,
                 )
     return "\n\n".join(extracted), diagnostics, extraction_warnings_by_file

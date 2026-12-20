@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
 from eneo.flows.flow_variable_definitions import (
@@ -15,10 +15,15 @@ from eneo.flows.flow_variable_definitions import (
     step_input_key_shape,
     variable_path_segments,
 )
+from eneo.flows.input_binding_contract_rules import question_binding
 from eneo.flows.variable_resolver import (
     iter_template_expressions,
     runtime_step_alias_order,
 )
+
+if TYPE_CHECKING:
+    from eneo.flows.domain.flow import FlowRuntimeInputConfig
+    from eneo.flows.domain.runtime import RuntimeStep
 
 
 class TemplateReferenceKind(str, Enum):
@@ -93,6 +98,28 @@ def analyze_template(
             )
         )
     return references
+
+
+def requires_text_per_document(
+    step: RuntimeStep,
+    runtime_input: FlowRuntimeInputConfig,
+    *,
+    step_refs: dict[str, int],
+) -> bool:
+    """The compose binding checks every supplied document, even on optional uploads."""
+    return (
+        step.output_mode == "compose_text"
+        and runtime_input.enabled
+        and runtime_input.input_format == "document"
+        and any(
+            reference.reads_document_text
+            for reference in analyze_template(
+                question_binding(step.input_bindings) or "",
+                step_refs=step_refs,
+                form_field_names=set(),
+            )
+        )
+    )
 
 
 def consumes_runtime_input(references: list[TemplateReference]) -> bool:

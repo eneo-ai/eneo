@@ -840,7 +840,12 @@ async def test_step_outputs_name_the_input_files_next_to_their_ids(
     (step,) = [item for item in response.json() if item["step_id"] == seeded["step_id"]]
     (file_id,) = step["runtime_input_file_ids"]
     assert step["runtime_input_files"] == [
-        {"file_id": file_id, "name": "underlag.pdf", "mimetype": "application/pdf"}
+        {
+            "file_id": file_id,
+            "name": "underlag.pdf",
+            "mimetype": "application/pdf",
+            "has_text": True,
+        }
     ]
     evidence = await client.get(f"{run_path}/evidence/", headers=headers)
     assert evidence.status_code == 200, evidence.text

@@ -113,13 +113,19 @@ async def test_admission_measures_all_steps_from_metadata(
         with pytest.raises(BadRequestException) as error:
             await validate_submitted_step_inputs(**kwargs)
         assert error.value.code == "flow_run_input_exceeds_limit"
-        assert error.value.context == {
-            "kind": expected_kind,
-            "measured": 12 if expected_kind == "inline_text" else 160,
-            "ceiling": inline_ceiling
-            if expected_kind == "inline_text"
-            else binary_ceiling,
-        }
+        if expected_kind == "inline_text":
+            assert error.value.context == {
+                "kind": "inline_text",
+                "measured": 12,
+                "ceiling": inline_ceiling,
+            }
+        else:
+            assert error.value.context == {
+                "kind": "binary",
+                "file_group": "audio" if input_format == "audio" else "other",
+                "measured": 160,
+                "ceiling": binary_ceiling,
+            }
     file_repo.get_legacy_content.assert_not_awaited()
 
 
@@ -199,6 +205,7 @@ async def test_admission_bounds_selected_image_and_original_upload_separately(
     if original_bytes < 100:
         assert error.value.context == {
             "kind": "binary",
+            "file_group": "other",
             "measured": 120,
             "ceiling": 100,
         }

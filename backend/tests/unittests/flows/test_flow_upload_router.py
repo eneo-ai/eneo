@@ -13,6 +13,7 @@ import pytest
 from fastapi import Response, UploadFile
 
 from eneo.audit.domain.action_types import ActionType
+from eneo.files.file_models import FileInfo, FilePublic, FileType
 from eneo.flows.api import flow_access_context as flow_access_context_module
 from eneo.flows.api import flow_upload_router
 from eneo.flows.api.flow_models import FlowRunContractPublic
@@ -88,6 +89,51 @@ async def test_get_flow_run_contract_enforces_scope_and_returns_contract(
         container, flow=flow, actor=None, scope_filter=ANY
     )
     assert result.published_flow_version == 2
+
+
+@pytest.mark.parametrize(
+    ("file_type", "size", "has_text"),
+    [(FileType.TEXT, 0, False), (FileType.TEXT, 17, True), (FileType.AUDIO, 91, None)],
+)
+def test_upload_response_keeps_text_fact_local_to_flows(file_type, size, has_text):
+    route = next(
+        route
+        for route in flow_upload_router.router.routes
+        if route.endpoint is upload_flow_runtime_file
+    )
+    saved = FileInfo(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        name="source",
+        checksum="abc",
+        mimetype="audio/mpeg" if file_type is FileType.AUDIO else "text/plain",
+        file_type=file_type,
+        size=size,
+        original_size=91,
+        has_text=has_text,
+    )
+    public = FilePublic.model_validate(saved).model_dump()
+    assert "has_text" not in public
+    assert route.response_model.model_validate(saved).model_dump() == {
+        **public,
+        "has_text": has_text,
+    }
+
+
+@pytest.mark.parametrize("size", [0, 100])
+def test_upload_without_extraction_evidence_keeps_text_unknown(size):
+    legacy = dict(
+        id=uuid4(),
+        name="legacy.pdf",
+        mimetype="application/pdf",
+        size=size,
+        original_size=100,
+        token_count=size,
+        file_type=FileType.TEXT,
+    )
+    assert (
+        flow_upload_router.FlowRuntimeFilePublic.model_validate(legacy).has_text is None
+    )
 
 
 @pytest.mark.asyncio

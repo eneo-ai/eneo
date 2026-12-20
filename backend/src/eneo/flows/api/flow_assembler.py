@@ -65,7 +65,13 @@ from eneo.flows.domain.step_output import (
     interpret_step_text,
 )
 from eneo.flows.domain.transcript_source import TranscriptSourceReference
-from eneo.flows.enums import FlowOutputDelivery, FlowOutputType, FlowRunStatus
+from eneo.flows.enums import (
+    FlowOutputDelivery,
+    FlowOutputType,
+    FlowRunStatus,
+    FlowStepResultStatus,
+)
+from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_run_contract_service import project_run_deliverables
 from eneo.flows.flow_run_input_envelope import (
     read_max_speakers,
@@ -81,6 +87,7 @@ from eneo.flows.http_transport import redact_persisted_config
 from eneo.flows.infrastructure.flow_run_webhook_delivery_repo import (
     FlowRunWebhookDeliveryRead,
 )
+from eneo.json_types import JsonObject
 
 if TYPE_CHECKING:
     from eneo.flows.api.flow_definition_access import FlowPermissions
@@ -90,6 +97,41 @@ logger = logging.getLogger(__name__)
 _MAX_LOGGED_DIAGNOSTIC_ERROR_TYPES = 3
 _MAX_LOGGED_DIAGNOSTIC_EXTRA_KEYS = 3
 _PUBLIC_STEP_DIAGNOSTIC_FIELDS = frozenset(FlowStepDiagnosticPublic.model_fields)
+
+
+def _document_text_evidence(result: FlowStepResult) -> tuple[dict[UUID, bool], bool]:
+    """Read the current result only. Other failures can share the extraction code."""
+    payload: JsonObject = result.input_payload_json or {}
+    runtime = payload.get("runtime_input")
+    if not isinstance(runtime, dict) or runtime.get("input_format") != "document":
+        return {}, False
+    missing = (
+        result.status is FlowStepResultStatus.FAILED
+        and result.error_code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+        and runtime.get("document_text_missing") is True
+    )
+    if not missing and result.status is not FlowStepResultStatus.COMPLETED:
+        return {}, False
+    files = runtime.get("files")
+    if not isinstance(files, list):
+        return {}, False
+    by_id: dict[UUID, bool] = {}
+    for file in files:
+        if not isinstance(file, dict):
+            continue
+        key, value = file.get("id"), file.get("has_text")
+        if not isinstance(key, str) or not isinstance(value, bool):
+            continue
+        try:
+            file_id = UUID(key)
+        except ValueError:
+            continue
+        if file_id in by_id and by_id[file_id] != value:
+            return {}, False
+        by_id[file_id] = value
+    if missing and False not in by_id.values():
+        return {}, False
+    return by_id, missing
 
 
 class FlowAssembler:
@@ -334,6 +376,8 @@ class FlowAssembler:
                 },
             }
         step = FlowRunStepPublic.model_validate(result)
+        text_by_id, document_text_missing = _document_text_evidence(result)
+        retained_ids = set(runtime_input_file_ids)
         # Until the transcript is written, the decision the current attempt
         # stored before transcribing says why the live text was not used.
         fallback = (
@@ -348,6 +392,7 @@ class FlowAssembler:
             update={
                 **fallback,
                 "input_payload_json": input_payload,
+                "document_text_missing": document_text_missing,
                 "diagnostics": _project_step_diagnostics(result),
                 "runtime_input_file_ids": list(runtime_input_file_ids),
                 "runtime_input_files": (
@@ -356,9 +401,10 @@ class FlowAssembler:
                             file_id=file.file_id,
                             name=file.name,
                             mimetype=file.mimetype,
+                            has_text=text_by_id.get(file.file_id),
                         )
                         for file in runtime_input_files
-                        if file.name is not None
+                        if file.name is not None and file.file_id in retained_ids
                     ]
                     if runtime_input_files is not None
                     else None

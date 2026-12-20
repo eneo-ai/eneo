@@ -6,6 +6,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import pytest
+
 from eneo.flows.api.flow_assembler import FlowAssembler
 from eneo.flows.api.flow_models import FlowRunErrorPublic
 from eneo.flows.domain.flow import FlowStepResult
@@ -55,9 +57,98 @@ def test_step_outputs_name_the_readable_input_files_in_order():
             "file_id": named.file_id,
             "name": "underlag.pdf",
             "mimetype": "application/pdf",
+            "has_text": None,
         },
-        {"file_id": untyped.file_id, "name": "notes", "mimetype": None},
+        {
+            "file_id": untyped.file_id,
+            "name": "notes",
+            "mimetype": None,
+            "has_text": None,
+        },
     ]
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_document_evidence_follows_visible_ids_after_removal(failed: bool):
+    removed, empty, readable, hidden, other = (uuid4() for _ in range(5))
+    result = _step_result()
+    result.current_attempt_no = 1
+    result.runtime_input_files_removed_at = result.updated_at
+    runtime = {
+        "input_format": "document",
+        "files": [
+            {"id": str(removed), "has_text": True},
+            {"id": str(readable), "has_text": True},
+            {"id": str(empty), "has_text": False},
+            {"id": str(hidden), "has_text": False, "name": "private.pdf"},
+        ],
+    }
+    if failed:
+        result.status = FlowStepResultStatus.FAILED
+        result.error_code = "typed_io_empty_extraction"
+        runtime["document_text_missing"] = True
+    result.input_payload_json = {"runtime_input": runtime}
+    ids = [empty, hidden, readable, other]
+    public = FlowAssembler().to_step_public(
+        result,
+        runtime_input_file_ids=ids,
+        runtime_input_files=[
+            FlowRunStepInputFileRef(
+                file_id=key, name=None if key == hidden else "same.pdf", mimetype=None
+            )
+            for key in ids
+        ],
+    )
+    assert public.document_text_missing is failed
+    assert [(f.file_id, f.has_text) for f in public.runtime_input_files or []] == [
+        (empty, False),
+        (readable, True),
+        (other, None),
+    ]
+    after_removal = FlowAssembler().to_step_public(result, runtime_input_files=[])
+    assert after_removal.document_text_missing is failed
+    assert after_removal.runtime_input_files == []
+
+
+@pytest.mark.parametrize(
+    ("input_format", "values", "failed", "marker"),
+    [
+        ("audio", [False], False, None),
+        ("file", [False], False, None),
+        (None, [False], False, None),
+        ("document", [False, True], False, None),
+        ("document", ["false"], False, None),
+        ("document", [0], False, None),
+        ("document", [False], True, None),
+        ("document", [False], True, "true"),
+        ("document", [True], True, True),
+    ],
+)
+def test_uncertain_evidence_does_not_identify_a_document_failure(
+    input_format, values, failed, marker
+):
+    file_id = uuid4()
+    result = _step_result()
+    result.current_attempt_no = 1
+    if failed:
+        result.status = FlowStepResultStatus.FAILED
+        result.error_code = "typed_io_empty_extraction"
+    result.input_payload_json = {
+        "runtime_input": {
+            "input_format": input_format,
+            "files": [{"id": str(file_id), "has_text": value} for value in values],
+            "document_text_missing": marker,
+        }
+    }
+    public = FlowAssembler().to_step_public(
+        result,
+        runtime_input_file_ids=[file_id],
+        runtime_input_files=[
+            FlowRunStepInputFileRef(file_id=file_id, name="a", mimetype=None)
+        ],
+    )
+    assert public.document_text_missing is False
+    assert public.runtime_input_files and public.runtime_input_files[0].has_text is None
 
 
 def test_step_outputs_without_read_names_leave_the_list_null():
