@@ -24,6 +24,7 @@ from eneo.files.text import (
     TextExtractionWarning,
     TextExtractor,
     document_body,
+    is_workbook_mimetype,
 )
 from eneo.flows.domain.flow import FlowRun, FlowStepResult
 from eneo.flows.domain.runtime import (
@@ -2268,7 +2269,7 @@ def _build_runtime_file_metadata(
         file_type = None
     text_value = getattr(file, "text", None)
     transcription_value = getattr(file, "transcription", None)
-    return {
+    metadata: dict[str, Any] = {
         "id": str(getattr(file, "id")),
         "name": getattr(file, "name", None),
         "checksum": getattr(file, "checksum", None),
@@ -2282,6 +2283,9 @@ def _build_runtime_file_metadata(
         ),
         RUNTIME_SOURCE_EXTRACTION_WARNINGS_FIELD: list(extraction_warnings),
     }
+    if isinstance(text_value, str) and is_workbook_mimetype(metadata["mimetype"]):
+        metadata["workbook_text_checked"] = True
+    return metadata
 
 
 def _compose_runtime_and_chained_input(

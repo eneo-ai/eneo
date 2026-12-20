@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from eneo.files.text import TextMimeTypes
 from eneo.flows.api.flow_assembler import FlowAssembler
 from eneo.flows.api.flow_models import FlowRunErrorPublic
 from eneo.flows.domain.flow import FlowStepResult
@@ -68,8 +69,44 @@ def test_step_outputs_name_the_readable_input_files_in_order():
     ]
 
 
+@pytest.mark.parametrize(
+    ("name", "retained_type", "recorded_type", "checked", "has_text", "expected"),
+    [
+        ("a", TextMimeTypes.XLSX, TextMimeTypes.PDF, None, True, None),
+        ("a", TextMimeTypes.XLS, None, "true", True, None),
+        ("a", None, TextMimeTypes.XLS, None, True, None),
+        ("a.XLSX", None, None, None, True, None),
+        ("a", TextMimeTypes.XLSX, None, True, True, True),
+        ("a", TextMimeTypes.XLSX, None, True, False, False),
+        ("a", TextMimeTypes.PDF, TextMimeTypes.PDF, None, True, True),
+    ],
+)
+def test_completed_workbook_needs_evidence_beyond_the_filename(
+    name, retained_type, recorded_type, checked, has_text, expected
+):
+    file_id = uuid4()
+    result = _step_result()
+    metadata = {"id": str(file_id), "mimetype": recorded_type, "has_text": has_text}
+    if checked is not None:
+        metadata["workbook_text_checked"] = checked
+    result.input_payload_json = {
+        "runtime_input": {"input_format": "document", "files": [metadata]}
+    }
+    public = FlowAssembler().to_step_public(
+        result,
+        runtime_input_file_ids=[file_id],
+        runtime_input_files=[
+            FlowRunStepInputFileRef(file_id=file_id, name=name, mimetype=retained_type)
+        ],
+    )
+    assert public.runtime_input_files
+    assert public.runtime_input_files[0].has_text is expected
+    assert not public.document_text_missing
+
+
+@pytest.mark.parametrize("name", ["same.pdf", "same.xlsx"])
 @pytest.mark.parametrize("failed", [False, True])
-def test_document_evidence_follows_visible_ids_after_removal(failed: bool):
+def test_document_evidence_follows_visible_ids_after_removal(failed: bool, name: str):
     removed, empty, readable, hidden, other = (uuid4() for _ in range(5))
     result = _step_result()
     result.current_attempt_no = 1
@@ -87,6 +124,9 @@ def test_document_evidence_follows_visible_ids_after_removal(failed: bool):
         result.status = FlowStepResultStatus.FAILED
         result.error_code = "typed_io_empty_extraction"
         runtime["document_text_missing"] = True
+    elif name.endswith(".xlsx"):
+        for file in runtime["files"]:
+            file["workbook_text_checked"] = True
     result.input_payload_json = {"runtime_input": runtime}
     ids = [empty, hidden, readable, other]
     public = FlowAssembler().to_step_public(
@@ -94,7 +134,7 @@ def test_document_evidence_follows_visible_ids_after_removal(failed: bool):
         runtime_input_file_ids=ids,
         runtime_input_files=[
             FlowRunStepInputFileRef(
-                file_id=key, name=None if key == hidden else "same.pdf", mimetype=None
+                file_id=key, name=None if key == hidden else name, mimetype=None
             )
             for key in ids
         ],

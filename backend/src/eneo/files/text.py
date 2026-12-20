@@ -236,9 +236,16 @@ def _workbook_row_has_text(line: str, *, first: bool) -> bool:
     return False
 
 
+def is_workbook_mimetype(mimetype: object) -> bool:
+    return (
+        isinstance(mimetype, str)
+        and mimetype.partition(";")[0].strip().lower() in _WORKBOOK_TYPES
+    )
+
+
 def document_body(text: str, mimetype: str | None) -> str:
     """Exclude the workbook's leading filename paragraph, including on stored uploads."""
-    if mimetype in _WORKBOOK_TYPES and text.startswith(_WORKBOOK_TITLE):
+    if is_workbook_mimetype(mimetype) and text.startswith(_WORKBOOK_TITLE):
         # Older uploads may have blank lines inside the filename.
         boundary = text.find("\n\nSheet: ")
         if boundary < 0:

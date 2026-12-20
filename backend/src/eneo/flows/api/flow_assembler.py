@@ -341,7 +341,9 @@ class FlowAssembler:
                 },
             }
         step = FlowRunStepPublic.model_validate(result)
-        text_by_id, document_text_missing = document_text_evidence(result)
+        text_by_id, document_text_missing = document_text_evidence(
+            result, runtime_input_files or ()
+        )
         retained_ids = set(runtime_input_file_ids)
         # Until the transcript is written, the decision the current attempt
         # stored before transcribing says why the live text was not used.

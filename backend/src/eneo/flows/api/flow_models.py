@@ -2525,7 +2525,8 @@ class FlowRunStepInputFilePublic(BaseModel):
         description=(
             "Whether this attempt found any non-blank text in this document. "
             "True does not imply every page was readable. Null for other input "
-            "formats or when the evidence cannot identify the file."
+            "formats or when the result is unknown, including older workbooks "
+            "where the filename alone could count as text."
         ),
     )
 

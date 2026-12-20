@@ -359,8 +359,11 @@ checkDocument({ requires_text_per_document: true }, { has_text: true }); // no_k
 Keep the user's other files and answers. Treat a missing or null
 `has_text` as unknown. Even when text was found, a scanned page may
 still be missing. If the run failed, check `document_text_missing` on
-the failed step and `has_text` in its `runtime_input_files`. A retry
-reuses the files. To replace a document, check for side effects in
+the failed step and `has_text` in its `runtime_input_files`. For older
+Excel uploads, this value can be null because the original check counted
+the filename as text even when the workbook was empty.
+
+A retry reuses the files. To replace a document, check for side effects in
 earlier steps and create a new run with a new idempotency key.
 
 ### 3. Create run

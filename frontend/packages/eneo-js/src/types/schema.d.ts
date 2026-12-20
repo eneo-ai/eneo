@@ -27151,7 +27151,7 @@ export interface components {
       file_id: string;
       /**
        * Has Text
-       * @description Whether this attempt found any non-blank text in this document. True does not imply every page was readable. Null for other input formats or when the evidence cannot identify the file.
+       * @description Whether this attempt found any non-blank text in this document. True does not imply every page was readable. Null for other input formats or when the result is unknown, including older workbooks where the filename alone could count as text.
        */
       has_text?: boolean | null;
       /**

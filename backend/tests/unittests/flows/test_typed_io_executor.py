@@ -1503,6 +1503,10 @@ async def test_compose_uses_workbook_cells_without_the_file_heading(
         output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
         assert output.persisted_text == f"File: literal.txt\n\n{sheet}"
         assert output.runtime_input_metadata["files"][1]["has_text"] is True
+        assert (
+            output.runtime_input_metadata["files"][1]["workbook_text_checked"] is True
+        )
+        assert "workbook_text_checked" not in output.runtime_input_metadata["files"][0]
     assert workbook.text.startswith(f"File: {filename}")
 
 
