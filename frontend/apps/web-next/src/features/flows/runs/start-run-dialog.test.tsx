@@ -424,6 +424,64 @@ describe("StartRunDialog", () => {
     expect(native.value).toBe("2026-02-28");
   });
 
+  function rejectNativeDate(day: HTMLElement) {
+    expect(day.getAttribute("type")).toBe("date");
+    // jsdom does not implement editing a single segment of a native date.
+    const validity = { badInput: true };
+    Object.defineProperty(day, "validity", { value: validity });
+    fireEvent.input(day);
+    expect(day.getAttribute("aria-invalid")).toBe("true");
+    return validity;
+  }
+
+  it("keeps only date rejections whose picker survives a publication change", async () => {
+    setViewport("phone");
+    api.routes[LIST] = () => ({ body: { items: [makeRunSummary()] } });
+    const first = makeContract({
+      form_fields: [
+        { name: "start", label: "Start", type: "date", required: false },
+        { name: "slut", label: "Slut", type: "date", required: false }
+      ]
+    });
+    const { dialog, queryClient } = await openDialog(first);
+    const view = within(dialog);
+    const end = view.getByLabelText(/^Slut/);
+    rejectNativeDate(view.getByLabelText(/^Start/));
+    const validity = rejectNativeDate(end);
+
+    api.routes[CONTRACT] = () => ({
+      body: makeContract({
+        published_flow_version: 4,
+        form_fields: [
+          { name: "start", label: "Plats", type: "text", required: true },
+          { name: "slut", label: "Slut", type: "date", required: false }
+        ]
+      })
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    fireEvent.change(await view.findByLabelText(/^Plats/), { target: { value: "Uppsala" } });
+    const next = button(dialog, messages.flow_runs_summary_next);
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(end);
+    expect(end.getAttribute("aria-invalid")).toBe("true");
+    validity.badInput = false;
+    fireEvent.blur(end);
+    expect(button(dialog, messages.flow_run_more_reuse).getAttribute("aria-disabled")).not.toBe(
+      "true"
+    );
+    fireEvent.click(next);
+    const summary = await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText("Uppsala")).toBeTruthy();
+
+    fireEvent.click(button(dialog, messages.back));
+    api.routes[CONTRACT] = () => ({ body: { ...first, published_flow_version: 5 } });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const restored = await view.findByLabelText(/^Start/);
+    expect(restored.getAttribute("aria-invalid")).not.toBe("true");
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByRole("region", { name: messages.flow_runs_summary_title });
+  });
+
   it("keeps an incomplete native date distinct from a cleared optional date", async () => {
     setViewport("phone");
     const { dialog } = await openDialog(
@@ -432,11 +490,7 @@ describe("StartRunDialog", () => {
       })
     );
     const day = within(dialog).getByLabelText(/^Dag/);
-    expect(day.getAttribute("type")).toBe("date");
-    // jsdom does not implement editing a single segment of a native date.
-    const validity = { badInput: true };
-    Object.defineProperty(day, "validity", { value: validity });
-    fireEvent.input(day);
+    const validity = rejectNativeDate(day);
     const next = button(dialog, messages.flow_runs_summary_next);
     fireEvent.click(next);
     expect(document.activeElement).toBe(day);

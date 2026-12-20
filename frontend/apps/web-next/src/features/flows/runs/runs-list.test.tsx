@@ -267,6 +267,38 @@ describe("FlowRunsList", () => {
     expect(listCalls()).toHaveLength(before);
   });
 
+  it.each(["search", "elsewhere"])(
+    "only rescues focus inside filters that disappear after clearing (focus on %s)",
+    async (focus) => {
+      answerList(withOthers(makeRunSummary()));
+      const { queryClient } = renderInApp(
+        <>
+          <List />
+          <button type="button">{messages.flow_runs_show_more}</button>
+        </>
+      );
+      const search = await screen.findByRole("textbox", { name: messages.flow_run_journey_search });
+      const outside = screen.getByRole("button", { name: messages.flow_runs_show_more });
+      answerList([]);
+      fireEvent.click(screen.getByRole("checkbox", { name: messages.flow_runs_only_mine }));
+      await screen.findByText(messages.flow_runs_empty_mine_title);
+
+      // Retention removed runs while the filters were active. The next read replaces the cache.
+      queryClient.removeQueries({ predicate: (query) => !query.isActive() });
+      answerList([makeRunSummary()]);
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_clear_filters }));
+      expect(document.activeElement).toBe(search);
+      if (focus === "elsewhere") act(() => outside.focus());
+
+      await screen.findByRole("table");
+      expect(search.isConnected).toBe(false);
+      const heading = screen.getByRole("heading", { name: messages.flow_runs_heading });
+      await waitFor(() =>
+        expect(document.activeElement).toBe(focus === "search" ? heading : outside)
+      );
+    }
+  );
+
   it("names a run by its name, with its start time under it", async () => {
     answerList([makeRunSummary({ id: "run-9", run_label: "Ärende 42" })]);
     renderInApp(<List />);

@@ -359,7 +359,7 @@ function StartRunForm({
   const [speakerLabels, setSpeakerLabels] = useState<boolean | null>(null);
   const [maxSpeakers, setMaxSpeakers] = useState<number | null>(null);
   // Astryx keeps the last committed value while a rejected edit is visible.
-  // Track only control ids. The control owns the draft and clears its error on unmount.
+  // Native date inputs can unmount without reporting that the rejected edit is gone.
   const [rejected, setRejected] = useState<ReadonlySet<string>>(() => new Set());
   const speakerAnchor = `${formId}-max-speakers`;
   const [submitted, setSubmitted] = useState(false);
@@ -409,6 +409,17 @@ function StartRunForm({
   useEffect(() => {
     if (updatedVersion != null) announce(t("flow_runs_version_changed"));
   }, [updatedVersion, announce, t]);
+  if (rejected.size && (apiOnly || lastForm !== contract)) {
+    // A new publication can reuse a date field's name for a different control.
+    const active = new Set<string>();
+    if (!apiOnly) {
+      for (const field of fields) {
+        if (field.type === "date") active.add(fieldAnchorId(formId, field.name));
+      }
+      if (offersMaxSpeakers(contract, speakerLabels)) active.add(speakerAnchor);
+    }
+    setRejected(new Set([...rejected].filter((id) => active.has(id))));
+  }
   if (!apiOnly && lastForm !== contract) {
     setLastForm(contract);
     const { kept, withdrawn } = carryFormAnswers(lastForm, contract, values);

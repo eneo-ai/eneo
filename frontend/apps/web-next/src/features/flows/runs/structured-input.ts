@@ -52,6 +52,37 @@ function safeNumber(text: string) {
   return preservesDecimal(text, value);
 }
 
+// Start just after the opening quote. Matching all escapes in one regexp
+// can exhaust the engine's stack on long JSON strings.
+function afterString(raw: string, start: number) {
+  let end = start;
+  while (end < raw.length && raw[end] !== '"') end += raw[end] === "\\" ? 2 : 1;
+  return end + 1;
+}
+
+/** Preserve answers that would round during JSON.parse for the form to
+ * validate. The original digits aren't available in every browser's reviver.
+ * Never rewrite quoted content, including numeric field names. */
+export function preserveAnswerDigits(raw: string) {
+  const tokens = /"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  const parts: string[] = [];
+  let start = 0;
+  for (let match = tokens.exec(raw); match; match = tokens.exec(raw)) {
+    const token = match[0];
+    if (token === '"') {
+      tokens.lastIndex = afterString(raw, tokens.lastIndex);
+      continue;
+    }
+    const value = Number(token);
+    if (token === String(value) || preservesDecimal(token, value)) continue;
+    parts.push(raw.slice(start, match.index), '"', token, '"');
+    start = tokens.lastIndex;
+  }
+  if (!start) return raw;
+  parts.push(raw.slice(start));
+  return parts.join("");
+}
+
 // JSON.parse has already checked the grammar. Inspect the original tokens
 // because parsing drops earlier duplicate keys and rounds numbers. A string
 // followed by a colon is a key. Escaped spellings must compare by decoded value.
@@ -72,11 +103,7 @@ function inspect(raw: string): Problem | undefined {
         stack.pop();
         break;
       case '"': {
-        // A regexp matching every escape can exhaust the engine's stack on
-        // large strings. Skip escaped quotes and backslashes in one pass.
-        let end = tokens.lastIndex;
-        while (end < raw.length && raw[end] !== '"') end += raw[end] === "\\" ? 2 : 1;
-        tokens.lastIndex = end + 1;
+        tokens.lastIndex = afterString(raw, tokens.lastIndex);
         const text: string = JSON.parse(raw.slice(match.index, tokens.lastIndex));
         if (text.includes("\0") || /[\uD800-\uDFFF]/u.test(text)) return "unicode";
         colon.lastIndex = tokens.lastIndex;

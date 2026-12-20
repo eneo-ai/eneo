@@ -19,7 +19,7 @@ import {
 import { History, Search } from "lucide-react";
 import Link from "@/lib/link";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import { Table } from "@/components/astryx/table";
@@ -259,6 +259,17 @@ export function FlowRunsList({
   const [status, setStatus] = useState<RunStatusValue | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  // Clearing can leave too few runs for filters. Check focus just before they
+  // disappear, since the person may have moved on while the list was loading.
+  const watchFilters = useCallback(
+    (group: HTMLDivElement | null) => {
+      if (!group) return;
+      return () => {
+        if (group.contains(document.activeElement)) rescue(() => headingRef.current);
+      };
+    },
+    [rescue]
+  );
   const [sort, setSort] = useState<RunsSort>(DEFAULT_SORT);
   const term = searchInput.trim();
   const debounced = useDebouncedValue(term, SEARCH_DELAY_MS);
@@ -511,7 +522,10 @@ export function FlowRunsList({
         </p>
       ) : null}
       {showFilters ? (
-        <div className="grid min-w-0 grid-cols-1 items-end gap-x-4 gap-y-2 @min-[33rem]:grid-cols-2 @min-[53rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_18rem]">
+        <div
+          ref={watchFilters}
+          className="grid min-w-0 grid-cols-1 items-end gap-x-4 gap-y-2 @min-[33rem]:grid-cols-2 @min-[53rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_18rem]"
+        >
           <TextInput
             ref={searchRef}
             label={t("flow_run_journey_search")}

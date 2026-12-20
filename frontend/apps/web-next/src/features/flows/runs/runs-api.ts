@@ -4,6 +4,7 @@ import { browserApi, type EneoClient } from "@/lib/api/browser";
 import { EneoApiError, isFinalError, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { proxiedDownloadPath } from "@/features/files/signed-file-url";
+import { preserveAnswerDigits } from "./structured-input";
 import { OMISSION_REASON, type TranscriptSourceSegment } from "./transcript";
 import type { TranscriptWords } from "./transcript-playback";
 
@@ -217,13 +218,7 @@ export async function getRunForReuse(
       signal
     })
   );
-  return JSON.parse(raw, (_key, value: unknown, context?: { source?: string }) => {
-    if (typeof value !== "number") return value;
-    if (context?.source) return context.source === String(value) ? value : context.source;
-    // Older engines lack source digits. The API emits double fractions
-    // but can send larger integers. Skip just those, like any non-scalar.
-    return Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : Symbol("unverified number");
-  });
+  return JSON.parse(preserveAnswerDigits(raw));
 }
 
 /**
