@@ -1049,11 +1049,57 @@ async def test_background_sync_cannot_use_an_invalidated_connection(
         assert source.last_sync_attempted_at == STALE
 
 
-@pytest.mark.parametrize("full", [True, False], ids=["manual-full", "notification"])
+@pytest.mark.parametrize(
+    "change", ["personal", "rescheduled", "recovered", "disconnected", "replaced"]
+)
+async def test_retry_handoff_rechecks_the_source_after_releasing_the_lease(
+    db_container, redis_client, dispatches, change
+):
+    async with db_container() as c:
+        app_id = await _tenant_app(c, active=True)
+        if change == "personal":
+            sid, _ = await _personal_sync_source(c)
+        else:
+            sid = await _source(c, auth_type="tenant_app", tenant_app_id=app_id)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        source.delta_token = None
+        source.last_sync_status = "error"
+        source.full_sync_retry_at = STALE
+        source.full_sync_retry_count = 1
+        request = SharePointSyncRetry(
+            id=source.user_integration_id,
+            integration_knowledge_id=sid,
+            user_id=uuid4(),
+            expected_retry_at=STALE,
+        )
+        if change == "rescheduled":
+            # Even a new deadline which is already due is a different attempt.
+            source.full_sync_retry_at = STALE + timedelta(hours=1)
+        elif change == "recovered":
+            source.delta_token = "newer"
+        elif change == "disconnected":
+            (await c.session().get(UserIntegrationDB, request.id)).authenticated = False
+        elif change == "replaced":
+            other = await _source(c, auth_type="tenant_app", tenant_app_id=app_id)
+            replacement = await c.session().get(IntegrationKnowledgeDB, other)
+            source.user_integration_id = replacement.user_integration_id
+
+    async with db_container() as c:
+        assert await c.sharepoint_webhook_service().requeue_org_retry(request) is None
+        assert (
+            await c.session().scalar(sa.select(sa.func.count()).select_from(Jobs)) == 0
+        )
+    assert not await redis_client.exists(sync_queued_key(str(sid)))
+    assert not dispatches.calls
+
+
+@pytest.mark.parametrize(
+    "path", ["manual-full", "pending-change", "notification", "first-change", "retry"]
+)
 @pytest.mark.parametrize(
     "change", ["inactive", "demoted", "no_admin", "deleted", "deleted_no_admin"]
 )
-async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
+async def test_only_the_current_admin_can_consume_a_queued_org_sync(
     db_container,
     admin_user,
     app,
@@ -1061,16 +1107,25 @@ async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
     redis_client,
     retry_graph,
     monkeypatch,
-    full,
+    path,
     change,
 ):
-    """The selected admin loses access while the follow-up waits in the queue."""
+    """The selected admin loses access while a single change waits in the queue."""
+    if path == "retry":
+        monkeypatch.setattr(get_settings(), "sharepoint_catch_up_after_hours", 0)
     token = AsyncMock(return_value="access")
     monkeypatch.setattr(TenantAppAuthService, "get_access_token", token)
     retry_graph.get_delta_changes.return_value = ([], "delta-after-handoff")
     async with db_container() as c:
         configured = await _configure_app(c, "app-secret")
         sid = await _source(c, auth_type="tenant_app", tenant_app_id=configured.id)
+        if path in ("first-change", "retry"):
+            source = await c.session().get(IntegrationKnowledgeDB, sid)
+            source.delta_token = None
+            if path == "retry":
+                source.last_sync_status = "error"
+                source.full_sync_retry_at = STALE
+                source.full_sync_retry_count = 1
         old_admin = uuid4()
         await c.session().execute(
             sa.insert(Users).values(
@@ -1085,10 +1140,19 @@ async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
             sa.insert(users_roles_table),
             [{"user_id": old_admin, "role_id": role.id} for role in admin_user.roles],
         )
+    full = path == "manual-full"
     marker = (sync_pending_full_key if full else sync_pending_key)(str(sid))
-    await redis_client.set(marker, "1", ex=60)
     async with db_container() as c:
-        await c.sharepoint_webhook_service().queue_sync_for_knowledge(sid, full=full)
+        if path in ("manual-full", "pending-change"):
+            await redis_client.set(marker, "1", ex=60)
+            await c.sharepoint_webhook_service().queue_sync_for_knowledge(
+                sid, full=full
+            )
+        else:
+            assert await _queue_by_path(c, "notification", sid) == 1
+            assert not await redis_client.exists(
+                marker, sync_pending_full_key(str(sid))
+            )
     await dispatches.wait_for(1)
     job_id, first = dispatches.deliveries[0]
     assert first.user_id == old_admin
@@ -1106,19 +1170,28 @@ async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
         if change.endswith("no_admin"):
             (await c.session().get(Users, admin_user.id)).state = "inactive"
 
-    run = pull_sharepoint_content if full else sync_sharepoint_delta
+    run_full = path in ("manual-full", "first-change", "retry")
+    run = pull_sharepoint_content if run_full else sync_sharepoint_delta
     assert not await run({"job_id": str(job_id)}, first)
     token.assert_not_awaited()
-    assert await redis_client.exists(marker)
+    if path != "retry":
+        assert await redis_client.exists(marker)
     async with db_container() as c:
         assert (await c.session().get(Jobs, job_id)).status == "failed"
+        if path == "retry":
+            source = await c.session().get(IntegrationKnowledgeDB, sid)
+            assert source.full_sync_retry_at == STALE
+            assert source.full_sync_retry_count == 1
+            assert not await redis_client.exists(
+                marker, sync_pending_full_key(str(sid))
+            )
     if change.endswith("no_admin"):
         # Neither the follow-up nor periodic selection may use a disabled admin.
         async with asyncio.timeout(5):
             while await redis_client.exists(sync_lock_key(str(sid))):
                 await asyncio.sleep(0.01)
         assert (await _catch_up_now())["queued"] == 0
-        assert await redis_client.exists(marker)
+        assert bool(await redis_client.exists(marker)) == (path != "retry")
         assert len(dispatches.calls) == 1
         assert not await redis_client.exists(sync_queued_key(str(sid)))
         return
@@ -1126,23 +1199,36 @@ async def test_only_the_current_admin_can_consume_a_deferred_org_sync(
     await dispatches.wait_for(2)
     job_id, next_job = dispatches.deliveries[1]
     assert next_job.user_id == admin_user.id
+    if path == "retry":
+        assert isinstance(next_job, SharePointSyncRetry)
+        assert next_job.expected_retry_at == STALE
+        assert next_job.id == first.id
+    elif not full:
+        assert isinstance(next_job, SharepointContentTaskParam)
+        assert next_job.sync_trigger == "webhook"
     # An obsolete delivery may not clear the successor’s reservation.
     assert not await run({"job_id": str(dispatches.deliveries[0][0])}, first)
     assert await redis_client.exists(sync_queued_key(str(sid)))
     assert (
         dispatches.calls
-        == [("pull_sharepoint_content" if full else "sync_sharepoint_delta", sid)] * 2
+        == [("pull_sharepoint_content" if run_full else "sync_sharepoint_delta", sid)]
+        * 2
     )
     assert await run({"job_id": str(job_id)}, next_job)
     assert not await redis_client.exists(marker, sync_queued_key(str(sid)))
-    if full:
+    if run_full:
         assert retry_graph.get_drive_root_children.await_count
     else:
         retry_graph.get_delta_changes.assert_awaited_once()
     async with db_container() as c:
         source = await c.session().get(IntegrationKnowledgeDB, sid)
         assert source.last_sync_status == "success"
-        assert source.delta_token == ("token" if full else "delta-after-handoff")
+        if run_full:
+            assert source.delta_token == ("token" if full else "delta-token")
+            assert source.full_sync_retry_at is None
+            assert source.full_sync_retry_count == 0
+        else:
+            assert source.delta_token == "delta-after-handoff"
         assert (await c.session().get(Jobs, job_id)).status == "complete"
 
 

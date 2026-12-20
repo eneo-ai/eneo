@@ -3,6 +3,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 from eneo.actors.actors.space_actor import SpaceAccessFacts
+from eneo.integration.domain.entities.integration_knowledge import (
+    SharePointSyncUserUnavailable,
+)
 from eneo.integration.domain.entities.user_integration import (
     UserIntegration,
 )
@@ -106,15 +109,12 @@ class UserIntegrationService:
             )
 
     def require_active_sync_user(self, user_id: "UUID") -> None:
-        if (
-            user_id != self.user.id
-            or self.user.deleted_at is not None
-            or self.user.state not in SIGN_IN_STATES
-            or self.user.tenant.state != TenantState.ACTIVE
-        ):
+        if user_id != self.user.id or self.user.tenant.state != TenantState.ACTIVE:
             raise UnauthorizedException(
                 "SharePoint sync requires an active user in an active tenant"
             )
+        if self.user.deleted_at is not None or self.user.state not in SIGN_IN_STATES:
+            raise SharePointSyncUserUnavailable("The sync user can no longer sign in")
 
     def require_sharepoint_sync_access(
         self, knowledge: "IntegrationKnowledge", request: "SharepointContentTaskParam"
@@ -124,7 +124,6 @@ class UserIntegrationService:
         A background job runs as the personal owner or a current tenant admin.
         Space import rights belong to the initial interactive request.
         """
-        self.require_active_sync_user(request.user_id)
         connection = knowledge.user_integration
         if (
             knowledge.tenant_id != self.user.tenant_id
@@ -147,13 +146,20 @@ class UserIntegrationService:
                 )
         elif (
             connection.auth_type != "tenant_app"
-            or Permission.ADMIN not in self.user.permissions
             or connection.tenant_app_id is None
             or connection.tenant_app_id != request.tenant_app_id
             or request.token_id is not None
         ):
             raise UnauthorizedException(
                 "Organization SharePoint sync requires an administrator and the current app"
+            )
+        self.require_active_sync_user(request.user_id)
+        if (
+            connection.auth_type == "tenant_app"
+            and Permission.ADMIN not in self.user.permissions
+        ):
+            raise SharePointSyncUserUnavailable(
+                "The organization sync user is no longer an administrator"
             )
 
     async def get_authorized_integration(

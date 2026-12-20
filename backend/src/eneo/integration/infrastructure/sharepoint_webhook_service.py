@@ -28,6 +28,7 @@ from eneo.database.tables.users_table import Users
 from eneo.database.transaction_callbacks import after_outer_transaction
 from eneo.integration.domain.entities.integration_knowledge import (
     SYNC_STATUS_NEVER,
+    SharePointSyncUserUnavailable,
     sharepoint_change_can_sync,
 )
 from eneo.integration.domain.entities.sharepoint_subscription import (
@@ -973,21 +974,44 @@ class SharepointWebhookService:
             ),
         )
 
+    @classmethod
+    def _retry_source(
+        cls, request: SharePointSyncRetry
+    ) -> sa.Select[tuple[IntegrationKnowledgeDBModel, UserIntegrationDBModel]]:
+        """Only the same outstanding attempt on the same connection can run."""
+        knowledge = IntegrationKnowledgeDBModel
+        return cls._eligible_sources().where(
+            knowledge.id == request.integration_knowledge_id,
+            knowledge.user_integration_id == request.id,
+            knowledge.delta_token.is_(None),
+            knowledge.full_sync_retry_at == request.expected_retry_at,
+            knowledge.full_sync_retry_at <= datetime.now(timezone.utc),
+        )
+
+    async def requeue_org_retry(self, request: SharePointSyncRetry) -> Task | None:
+        """Hand an unserved retry to the current admin without spending an attempt."""
+        stmt = self._retry_source(request).where(
+            UserIntegrationDBModel.auth_type == "tenant_app"
+        )
+        pair = (await self.session.execute(stmt)).tuples().one_or_none()
+        if pair is None:
+            return None
+        source, connection = pair
+        return await self._queue_sync(
+            source,
+            connection,
+            context=_QueueContext(),
+            retry_at=request.expected_retry_at,
+        )
+
     async def resolve_sync_retry(
         self, request: SharePointSyncRetry, user: UserInDB
     ) -> SharepointContentTaskParam | None:
         """Resolve the binding after taking the lease. A superseded job is harmless."""
-        knowledge = IntegrationKnowledgeDBModel
-        if request.user_id != user.id or request.expected_retry_at > datetime.now(
-            timezone.utc
-        ):
+        if request.user_id != user.id:
             return None
-        stmt = self._eligible_sources().where(
-            knowledge.id == request.integration_knowledge_id,
-            knowledge.tenant_id == user.tenant_id,
-            knowledge.user_integration_id == request.id,
-            knowledge.delta_token.is_(None),
-            knowledge.full_sync_retry_at == request.expected_retry_at,
+        stmt = self._retry_source(request).where(
+            IntegrationKnowledgeDBModel.tenant_id == user.tenant_id
         )
         pair = (await self.session.execute(stmt)).tuples().one_or_none()
         if pair is None:
@@ -997,7 +1021,9 @@ class SharepointWebhookService:
             # Use the current administrator selected for background work,
             # independent of who originally imported this source.
             if (await self._get_tenant_admin(connection.tenant_id)).id != user.id:
-                return None
+                raise SharePointSyncUserUnavailable(
+                    "The administrator selected for this retry has changed"
+                )
         elif connection.user_id != user.id:
             return None
         kind = "drive" if source.resource_type == "onedrive" else "site"

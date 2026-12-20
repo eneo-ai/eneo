@@ -16,6 +16,7 @@ from eneo.database.database import sessionmanager
 from eneo.database.tables.model_providers_table import ModelProviders
 from eneo.database.transaction_callbacks import after_outer_transaction
 from eneo.integration.domain.entities.integration_knowledge import (
+    SharePointSyncUserUnavailable,
     sharepoint_change_can_sync,
 )
 from eneo.integration.domain.task_params import (
@@ -204,8 +205,16 @@ async def _leave_marker_or_fail(
         raise RuntimeError("Could not leave the pending sync marker")
 
 
-async def _queue_follow_up(redis_client: "redis.Redis", knowledge_id: UUID) -> None:
-    """Queue a job for the markers still left once the lease is released.
+async def _queue_follow_up(
+    redis_client: "redis.Redis",
+    knowledge_id: UUID,
+    *,
+    unserved_retry: SharePointSyncRetry | None = None,
+) -> None:
+    """Queue outstanding work after the lease is released.
+
+    An explicit full sync takes precedence over an unserved retry. A retry
+    has its own persistent deadline and never needs a manual marker.
 
     A marker is left here by a sync requested during the lease that the
     holder did not run: one set after its last pending pass, one put back
@@ -217,6 +226,14 @@ async def _queue_follow_up(redis_client: "redis.Redis", knowledge_id: UUID) -> N
     """
     knowledge_id_str = str(knowledge_id)
     full = bool(await redis_client.exists(_pending_full_key(knowledge_id_str)))
+    if not full and unserved_retry is not None:
+        # A change marker cannot deliver a scheduled retry when catch-up is
+        # off. Recheck the exact attempt after releasing the old user's lease.
+        async with sessionmanager.session() as session, session.begin():
+            container = Container(session=providers.Object(session))
+            service = container.sharepoint_webhook_service()
+            if await service.requeue_org_retry(unserved_retry) is not None:
+                return
     if not full and not await redis_client.exists(_pending_key(knowledge_id_str)):
         return
     logger.info(
@@ -231,6 +248,8 @@ async def _queue_follow_up(redis_client: "redis.Redis", knowledge_id: UUID) -> N
 async def _sync_lease(
     container: "Container",
     params: "SharePointImport | SharepointContentTaskParam | SharePointSyncRetry",
+    *,
+    user_unavailable: bool = False,
 ) -> AsyncGenerator[tuple["redis.Redis", bool]]:
     """Open Redis and take the knowledge's sync lease for the block.
 
@@ -294,13 +313,18 @@ async def _sync_lease(
             )
         try:
             if follow_up:
-                await _queue_follow_up(redis_client, params.integration_knowledge_id)
+                await _queue_follow_up(
+                    redis_client,
+                    params.integration_knowledge_id,
+                    unserved_retry=params
+                    if user_unavailable and isinstance(params, SharePointSyncRetry)
+                    else None,
+                )
         except Exception as exc:
             log_error(
                 logger,
                 logging.ERROR,
-                "Could not queue the follow-up sync of knowledge %s; the periodic "
-                "catch-up picks its markers up",
+                "Could not queue the follow-up sync of knowledge %s",
                 knowledge_id_str,
                 error=exc,
             )
@@ -312,6 +336,10 @@ async def _sync_lease(
 
     try:
         yield redis_client, True
+    except SharePointSyncUserUnavailable:
+        user_unavailable = True
+        await _preserve_org_change(redis_client, params)
+        raise
     except (_SyncStartUnavailable, JobStartDeferred):
         # A failed acknowledgement leaves its marker in place. Immediate
         # follow-ups would loop on it. Redelivery or catch-up will retry.
@@ -526,6 +554,20 @@ async def _reject_initial_import(
         raise JobStartDeferred()
 
 
+async def _preserve_org_change(
+    client: "redis.Redis",
+    params: SharePointImport | SharepointContentTaskParam | SharePointSyncRetry,
+) -> None:
+    # A directly queued notification can be the only copy of a change.
+    # Never turn it or a conditional retry into a manual full sync.
+    if (
+        isinstance(params, SharepointContentTaskParam)
+        and params.tenant_app_id is not None
+        and getattr(params, "sync_trigger", None) == "webhook"
+    ):
+        await _leave_marker_or_fail(client, str(params.integration_knowledge_id))
+
+
 async def _recover_missing_owner(
     container: "Container", params: ResourceTaskParams
 ) -> None:
@@ -537,15 +579,9 @@ async def _recover_missing_owner(
         return
 
     # Release the queue slot and let normal follow-up selection check the
-    # binding, current admins and retry schedule after commit. A notification
-    # may have been the only copy of a change. Never manufacture a manual sync.
-    async with _sync_lease(container, params) as (client, _):
-        if (
-            isinstance(params, SharepointContentTaskParam)
-            and params.tenant_app_id is not None
-            and getattr(params, "sync_trigger", None) == "webhook"
-        ):
-            await _leave_marker_or_fail(client, str(params.integration_knowledge_id))
+    # binding, current admins and retry schedule after commit.
+    async with _sync_lease(container, params, user_unavailable=True) as (client, _):
+        await _preserve_org_change(client, params)
 
 
 async def _resolve_initial_import(

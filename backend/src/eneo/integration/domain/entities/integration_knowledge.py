@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
 from eneo.base.base_entity import Entity
+from eneo.main.exceptions import UnauthorizedException
 
 if TYPE_CHECKING:
     from eneo.embedding_models.domain.embedding_model import EmbeddingModel
@@ -25,6 +26,10 @@ KNOWLEDGE_NAME_LENGTH_REASON = (
 SYNC_STATUS_NEVER = "never"
 SYNC_STATUS_SUCCESS = "success"
 SYNC_STATUS_ERROR = "error"
+
+
+class SharePointSyncUserUnavailable(UnauthorizedException):
+    """The queued user can no longer run a sync on this connection."""
 
 
 def sharepoint_change_can_sync(
