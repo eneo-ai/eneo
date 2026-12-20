@@ -35,9 +35,16 @@ describe("inputSizeRefusal", () => {
     expect(refusal({ kind: "inline_text", ceiling: 1024 })).toBeNull();
     expect(refusal({ kind: "inline_text", ceiling: 1024, measured: 100 })).toBeNull();
     expect(refusal({ kind: "unknown", ceiling: 1024, measured: 1025 })).toBeNull();
-    expect(
-      refusal({ max_inline_text_bytes: 4096 }, "flow_run_input_payload_too_large")?.message
-    ).toContain("4 kB");
+  });
+
+  it("keeps an answer-only limit independent of any file IDs in the response", () => {
+    const result = refusal(
+      { max_inline_text_bytes: 4096, counted_file_ids: ["doc"] },
+      "flow_run_input_payload_too_large"
+    );
+    expect(result?.message).toContain("4 kB");
+    expect(result?.budget).toBe("answers");
+    expect(result?.countedFileIds).toBeUndefined();
   });
 
   it("distinguishes no counted files from an older response without that information", () => {
