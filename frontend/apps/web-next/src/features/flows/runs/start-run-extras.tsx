@@ -34,6 +34,7 @@ export function RunLabelField({
   const [cut, setCut] = useState(false);
   return (
     <TextInput
+      controlClassName="min-h-8"
       label={t("flow_run_extras_run_label")}
       description={t("flow_run_extras_run_label_hint", { max: RUN_LABEL_MAX_LENGTH })}
       value={value}
@@ -98,6 +99,7 @@ export function RunDialogLayout({
     <Layout
       {...slots}
       ref={layout}
+      defaultHasDividers
       height={short ? "auto" : "fill"}
       className={short ? "overflow-y-auto" : undefined}
       content={
@@ -285,7 +287,7 @@ export function useLastInput({
         <p className="text-ax-text-secondary m-0 text-xs">{t("flow_run_more_reuse_files")}</p>
       ) : null}
       {notice && <p className="text-ax-text m-0 text-sm">{notice.message}</p>}
-      <Dialog isOpen={!!proposal} onOpenChange={cancel} width={480} maxHeight="85dvh">
+      <Dialog isOpen={!!proposal} onOpenChange={cancel} width="30rem" maxHeight="90dvh">
         {proposal && (
           <RunDialogLayout
             label={title}

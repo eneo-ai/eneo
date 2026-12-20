@@ -367,6 +367,28 @@ describe("StartRunDialog", () => {
     expect(summary.textContent).not.toContain("2026");
   });
 
+  it("fits the date picker to a narrow mouse window without undoing a rejected edit", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [{ name: "dag", label: "Dag", type: "date", required: false }]
+      })
+    );
+    const view = within(dialog);
+    const day = view.getByPlaceholderText("Välj ett datum");
+    fireEvent.focus(day);
+    fireEvent.change(day, { target: { value: "2026-02-" } });
+    act(() => setViewport({ width: 320, height: 720, pointer: "fine" }));
+    expect(view.getByPlaceholderText("Välj ett datum")).toBe(day);
+    fireEvent.blur(day);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(document.activeElement).toBe(day);
+    fireEvent.change(day, { target: { value: "2026-02-28" } });
+    fireEvent.blur(day);
+    const native = view.getByLabelText(/^Dag/) as HTMLInputElement;
+    expect(native.type).toBe("date");
+    expect(native.value).toBe("2026-02-28");
+  });
+
   it("keeps an incomplete native date distinct from a cleared optional date", async () => {
     setViewport("phone");
     const { dialog } = await openDialog(

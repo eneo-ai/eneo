@@ -1078,6 +1078,7 @@ function StartRunForm({
       {maxSpeakerOption && offersMaxSpeakers(contract, speakerLabels) ? (
         <div id={speakerAnchor}>
           <NumberInput
+            controlClassName="min-h-8"
             onEntryErrorChange={(error) => reportEntry(speakerAnchor, error != null)}
             status={
               speakerError
@@ -1182,7 +1183,7 @@ function StartRunForm({
         inert={checkingJson}
         noValidate
         onSubmit={submit}
-        className="flex flex-col gap-5 [&_:focus]:scroll-my-4 [&_button:focus]:scroll-my-12"
+        className="flex flex-col gap-5 [&_.astryx-field-label]:flex-wrap [&_.astryx-field-label]:wrap-anywhere [&_:focus]:scroll-my-4 [&_button:focus]:scroll-my-12"
       >
         {updatedVersion != null && (
           <Banner status="info" title={t("flow_runs_version_changed")} collapsible={false} />
@@ -1502,8 +1503,8 @@ export function StartRunDialog({
         onOpenChange={check ? cancelCheck : requestOpenChange}
         purpose={apiOnly ? "info" : "form"}
         variant={whole && !apiOnly ? "fullscreen" : "standard"}
-        width={apiOnly ? 480 : 640}
-        maxHeight="85dvh"
+        width={apiOnly ? "30rem" : "40rem"}
+        maxHeight="90dvh"
       >
         <RunDialogLayout
           label={apiOnly ? t("flow_runs_json_input_title") : part}

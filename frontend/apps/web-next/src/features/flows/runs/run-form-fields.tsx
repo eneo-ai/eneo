@@ -5,9 +5,10 @@ import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { calendarDate } from "@/lib/calendar-date";
-import { runChoiceProps, runDatePresentation } from "./run-choices";
+import { runChoiceProps, useRunDatePresentation } from "./run-choices";
 import { fieldLabel, type FieldProblem, type FieldValue } from "./run-contract";
 import type { RunFormField } from "./runs-api";
 
@@ -56,6 +57,46 @@ export function fieldProblemText(
     case "option":
       return t("flow_runs_field_option");
   }
+}
+
+function RunDateInput({
+  onInvalidEntry,
+  ...props
+}: DateInputProps & { onInvalidEntry: (invalid: boolean) => void }) {
+  const preferred = useRunDatePresentation();
+  // Switching pickers discards unfinished and rejected edits, restoring the old date.
+  const [editing, setEditing] = useState<DateInputProps["presentation"]>();
+  const [rejected, setRejected] = useState<DateInputProps["presentation"]>();
+  const presentation = editing ?? rejected ?? preferred;
+  const report = (invalid: boolean) => {
+    setRejected(invalid ? presentation : undefined);
+    onInvalidEntry(invalid);
+  };
+  const checkDate = (event: React.SyntheticEvent<HTMLInputElement>) => {
+    // A partial native date reads as an empty string, just like a deliberate clear.
+    if (event.currentTarget.type === "date") report(event.currentTarget.validity.badInput);
+  };
+  return (
+    <DateInput
+      {...props}
+      onEntryErrorChange={(error) => report(error != null)}
+      onInput={checkDate}
+      onFocus={() => setEditing(presentation)}
+      onBlur={(event) => {
+        checkDate(event);
+        setEditing(undefined);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") checkDate(event);
+      }}
+      presentation={presentation}
+      format="system_date"
+      containerClassName="@container"
+      controlClassName="min-h-8 @max-[12rem]:gap-0.5 @max-[12rem]:px-0.5"
+      weekStartsOn="mon"
+      hasClear
+    />
+  );
 }
 
 function isListType(field: RunFormField) {
@@ -112,77 +153,56 @@ export function RunFormFieldControl({
     );
   }
 
+  // Keep the touch size from the theme, but let enlarged text raise the minimum.
+  const inputProps = { label, status, width: "100%", controlClassName: "min-h-8" };
   let control: React.ReactNode;
   switch (field.type) {
     case "number":
       control = (
         <NumberInput
           onEntryErrorChange={(error) => onEntryErrorChange(error != null)}
-          label={label}
+          {...inputProps}
           value={text.trim() && Number.isFinite(Number(text)) ? Number(text) : null}
           onChange={(next) => onChange(next == null ? "" : String(next))}
-          status={status}
           hasClear
-          width="100%"
           {...requirement}
         />
       );
       break;
-    case "date": {
-      // A partial native date reads as an empty string, just like a deliberate clear.
-      const checkDate = (event: React.SyntheticEvent<HTMLInputElement>) => {
-        if (event.currentTarget.type === "date") {
-          onEntryErrorChange(event.currentTarget.validity.badInput);
-        }
-      };
+    case "date":
       control = (
-        <DateInput
-          onEntryErrorChange={(error) => onEntryErrorChange(error != null)}
-          label={label}
-          value={(calendarDate(text) as IsoDate | undefined) ?? undefined}
-          onChange={(next) => onChange(next ?? "")}
-          onInput={checkDate}
-          onBlur={checkDate}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") checkDate(event);
-          }}
-          presentation={runDatePresentation}
-          weekStartsOn="mon"
-          hasClear
-          status={status}
-          width="100%"
+        <RunDateInput
+          {...inputProps}
           {...requirement}
+          value={calendarDate(text) as IsoDate | undefined}
+          onChange={(next) => onChange(next ?? "")}
+          onInvalidEntry={onEntryErrorChange}
         />
       );
       break;
-    }
     case "select":
       // An optional choice can be cleared again; a required one cannot.
       control = required ? (
         <Selector
           {...choices}
           renderValue={renderValue}
-          label={label}
+          {...inputProps}
           options={options}
           value={text || undefined}
           onChange={(next: string) => onChange(next)}
           placeholder={t("flow_runs_field_choose")}
-          status={status}
-          width="100%"
           isRequired
         />
       ) : (
         <Selector
           {...choices}
           renderValue={renderValue}
-          label={label}
+          {...inputProps}
           options={options}
           value={text || null}
           onChange={(next: string | null) => onChange(next ?? "")}
           placeholder={t("flow_runs_field_choose")}
           hasClear
-          status={status}
-          width="100%"
           isOptional
         />
       );
@@ -192,13 +212,11 @@ export function RunFormFieldControl({
         <MultiSelector
           {...choices}
           {...requirement}
-          label={label}
+          {...inputProps}
           value={list}
           onChange={onChange}
           options={options}
           placeholder={t("flow_runs_field_choose_many")}
-          status={status}
-          width="100%"
           hasClear
         />
       ) : (
