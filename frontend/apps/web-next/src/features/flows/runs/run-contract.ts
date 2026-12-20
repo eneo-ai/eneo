@@ -336,7 +336,9 @@ export function budgetFileKeys(
   uploads: UploadsByStep,
   countedFileIds?: ReadonlySet<string>
 ): string[] {
-  if (budget === "answers") return [];
+  // An ungrouped limit can apply to either audio or other files. Without
+  // contributor IDs, removing a file cannot tell us the total has changed.
+  if (budget === "answers" || (budget === "binary" && !countedFileIds)) return [];
   return inputs.flatMap(({ input_format, step_id }) => {
     const entries = uploads[step_id];
     if (countedFileIds)

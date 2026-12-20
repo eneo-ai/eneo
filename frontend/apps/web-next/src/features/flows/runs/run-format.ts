@@ -92,9 +92,15 @@ export function inputLimitsText(input: RuntimeInput, t: Translate, locale: strin
     );
   }
   if (input.max_duration_seconds != null) {
-    parts.push(
-      t("flow_runs_input_max_duration", { minutes: Math.floor(input.max_duration_seconds / 60) })
-    );
+    const minutes = Math.floor(input.max_duration_seconds / 60);
+    const seconds = input.max_duration_seconds % 60;
+    const duration =
+      seconds === 0
+        ? t("flow_transcript_length_minutes", { minutes })
+        : minutes > 0
+          ? t("flow_runs_duration_minutes", { minutes, seconds })
+          : t("flow_runs_duration_seconds", { seconds });
+    parts.push(t("flow_runs_input_max_duration", { duration }));
   }
   const types = typeNames(input.accepted_mimetypes ?? []);
   if (types.length > 0) parts.push(types.join(", "));

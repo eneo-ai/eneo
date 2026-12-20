@@ -136,7 +136,8 @@ it("tracks the submitted uses of a shared file separately for each affected size
   expect(budgetFileKeys("inline_text", inputs, uploads)).toEqual(["doc", "reuse"]);
   expect(budgetFileKeys("other", inputs, uploads)).toEqual(["doc", "reuse"]);
   expect(budgetFileKeys("audio", inputs, uploads)).toEqual(["recording"]);
-  expect(budgetFileKeys("binary", inputs, uploads)).toEqual(["doc", "reuse", "recording"]);
+  expect(budgetFileKeys("binary", inputs, uploads)).toEqual([]);
+  expect(budgetFileKeys("binary", inputs, uploads, new Set(["doc"]))).toEqual(["doc", "reuse"]);
 });
 
 it("keeps the keys for each counted use and excludes files outside the reported total", () => {

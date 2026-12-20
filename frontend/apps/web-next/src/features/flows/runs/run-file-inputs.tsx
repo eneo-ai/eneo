@@ -63,7 +63,8 @@ export function inputProblemText(
   input: RuntimeInput,
   problem: InputProblem,
   t: ReturnType<typeof useTranslations>,
-  showStep: boolean
+  showStep: boolean,
+  entries: readonly UploadEntry[] = []
 ): string {
   const label = inputLabel(input, t, showStep);
   switch (problem) {
@@ -78,7 +79,18 @@ export function inputProblemText(
         ? t("flow_runs_input_required", { input: label })
         : t("flow_runs_input_required_step", { step: input.step_order });
     case "document_text":
-      return t("flow_runs_document_fix");
+      if (input.max_files === 1) {
+        if (
+          entries.some(
+            (entry) => entry.state === "done" && documentTextIssue(input, entry) !== "error"
+          )
+        )
+          return t("flow_runs_document_kept");
+        if (input.required) return t("flow_runs_document_replace");
+      }
+      return t("flow_runs_document_fix", {
+        count: entries.filter((entry) => documentTextIssue(input, entry) === "error").length
+      });
     case "too_many":
       return t("flow_runs_input_too_many", { input: label, count: input.max_files ?? 0 });
     case "uploading":

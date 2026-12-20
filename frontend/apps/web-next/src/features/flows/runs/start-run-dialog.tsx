@@ -482,7 +482,7 @@ function StartRunForm({
     ? maxSpeakerOption?.form_field
     : null;
   const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : null;
-  const inputIssues = submitted ? inputProblems(contract, uploads) : {};
+  const inputIssues = inputProblems(contract, uploads);
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);
 
   function reportEntry(id: string, invalid: boolean) {
@@ -510,8 +510,9 @@ function StartRunForm({
     const stepId = input.step_id;
     if (stopFirst === stepId) return { message: t("flow_transcript_rec_stop_first") };
     const issue = inputIssues[stepId];
-    if (!issue) return { message: server.inputs[stepId] ?? null };
-    const message = inputProblemText(input, issue, t, showFileStep);
+    if (!issue || (!submitted && issue !== "document_text"))
+      return { message: server.inputs[stepId] ?? null };
+    const message = inputProblemText(input, issue, t, showFileStep, uploads[stepId]);
     return issue === "checking" || issue === "uploading"
       ? { message: null, waitMessage: message }
       : { message };
