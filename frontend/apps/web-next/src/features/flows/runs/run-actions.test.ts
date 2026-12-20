@@ -52,17 +52,20 @@ describe("runActions", () => {
       expect(runActions(failed, person, { steps, error: { ...error, ...mismatch } })).toMatchObject(
         {
           primary: "retry",
-          changeDocument: false
+          documentTextMissing: false
         }
       );
     }
     expect(runActions(failed, { ...person, publishedVersion: 4 }, { steps, error })).toMatchObject({
       heldBack: "version_changed",
-      changeDocument: false
+      primary: "new_run",
+      retry: false,
+      documentTextMissing: true
     });
     expect(runActions(failed, { ...person, canRun: false }, { steps, error })).toMatchObject({
       primary: null,
-      changeDocument: false
+      retry: false,
+      documentTextMissing: true
     });
   });
 

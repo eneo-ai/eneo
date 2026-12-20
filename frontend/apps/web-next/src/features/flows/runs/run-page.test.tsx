@@ -69,9 +69,10 @@ const firstStepFailed = makeRunGraph([
 function failedWith(
   code: string,
   retryable: boolean,
-  extra: Partial<RunDetail["error"] & object> = {}
+  extra: Partial<RunDetail["error"] & object> = {},
+  flowVersion = 3
 ) {
-  const failed = makeRunSummary({ status: "failed" });
+  const failed = makeRunSummary({ status: "failed", flow_version: flowVersion });
   answerRun(
     failed,
     makeRunDetail({
@@ -5071,11 +5072,13 @@ describe("FlowRunPage on a phone", () => {
     expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 
-  function answerDocumentFailure() {
-    failedWith("typed_io_empty_extraction", false, {
-      step_order: 2,
-      details: { tool_call_possible: true }
-    });
+  function answerDocumentFailure(flowVersion = 3) {
+    failedWith(
+      "typed_io_empty_extraction",
+      false,
+      { step_order: 2, details: { tool_call_possible: true } },
+      flowVersion
+    );
     state.routes[GRAPH] = () => ({
       body: makeRunGraph([
         { order: 1, label: "Hämta", status: "completed" },
@@ -5124,6 +5127,7 @@ describe("FlowRunPage on a phone", () => {
     const again = await screen.findByRole("button", { name: messages.flow_runs_new_run });
     expect(again.getAttribute("data-variant")).toBe("primary");
     expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(screen.getByText(messages.flow_run_document_text_failure)).toBeTruthy();
     expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
     expect(screen.getByText(messages.flow_run_earlier_steps_repeat)).toBeTruthy();
     expect(screen.getByText(messages.flow_run_extras_failure_tool_may_have_acted)).toBeTruthy();
@@ -5131,6 +5135,26 @@ describe("FlowRunPage on a phone", () => {
     fireEvent.click(again);
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(calls("POST /api/v1/flows/{id}/runs/{run_id}/retry/")).toHaveLength(0);
+  });
+
+  it("keeps the document diagnosis after republication and offers the current version", async () => {
+    answerDocumentFailure(2);
+    renderRun();
+    await screen.findByText(messages.flow_runs_retry_version_changed);
+    await screen.findByText(messages.flow_run_document_text_failure);
+    expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
+    expect(screen.getByRole("button", { name: messages.flow_runs_new_run })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
+  it("explains the document failure without suggesting an action to a viewer", async () => {
+    answerDocumentFailure();
+    renderRun(["flows_view"]);
+    await screen.findByText(messages.flow_run_document_text_failure);
+    expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
+    expect(screen.queryByText(messages.flow_run_earlier_steps_repeat)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
   });
 
   it("keeps the retry available when the same error code lacks document evidence", async () => {

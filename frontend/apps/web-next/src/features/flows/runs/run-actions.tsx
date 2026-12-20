@@ -65,13 +65,13 @@ export function runActions(
 ): {
   retry: boolean;
   newRun: boolean;
-  changeDocument: boolean;
+  documentTextMissing: boolean;
   heldBack: RunHeldBack | null;
   primary: "retry" | "new_run" | null;
   cancel: boolean;
 } {
-  const failed = person.canRun && run.status === "failed";
-  const ended = failed || (person.canRun && run.status === "cancelled");
+  const failed = run.status === "failed";
+  const ended = person.canRun && (failed || run.status === "cancelled");
   const reusable = facts?.steps.find((step) => step.order === 1)?.status === "completed";
   const heldBack: RunHeldBack | null = !ended
     ? null
@@ -86,21 +86,20 @@ export function runActions(
             : null;
   const error = facts?.error;
   const failedStep = facts?.steps.find((step) => step.order === error?.step_order);
-  const changeDocument =
+  const documentTextMissing =
     failed &&
-    heldBack === null &&
     error?.code === "typed_io_empty_extraction" &&
     failedStep?.status === "failed" &&
     failedStep.result?.status === "failed" &&
     failedStep.result.error_code === error.code &&
     (error.step_id == null || error.step_id === failedStep.result.step_id) &&
     failedStep.result.document_text_missing === true;
-  const retry = failed && reusable && heldBack === null && !changeDocument;
+  const retry = person.canRun && failed && reusable && heldBack === null && !documentTextMissing;
   const newRun = ended && heldBack !== "unpublished";
   return {
     retry,
     newRun,
-    changeDocument,
+    documentTextMissing,
     heldBack,
     primary: retry ? "retry" : newRun ? "new_run" : null,
     cancel: isCancellable(run.status)

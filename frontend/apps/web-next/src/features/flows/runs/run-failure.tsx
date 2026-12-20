@@ -147,7 +147,7 @@ export function RunFailure({
   stepName,
   reviewSteps = [],
   onShowStep = showRunStep,
-  changeDocument = false,
+  documentTextMissing = false,
   rerunOffered = true
 }: {
   error: FailureError;
@@ -156,15 +156,18 @@ export function RunFailure({
   /** The flow's steps, for a refused review policy that names no step. */
   reviewSteps?: readonly ReviewPolicyStep[];
   onShowStep?: (order: number) => void;
-  /** A retry would reuse the very documents that stopped this step. */
-  changeDocument?: boolean;
+  /** Confirmed by the failed step, even when no new run is available. */
+  documentTextMissing?: boolean;
   /** The person can run the flow again from here (a retry or a new run). */
   rerunOffered?: boolean;
 }) {
   const t = useTranslations();
   const [technicalOpen, setTechnicalOpen] = useState(false);
   const reviewPolicy = error.code === "flow_review_policy_invalid";
-  const catalog = changeDocument ? t("flow_run_change_document") : runErrorCatalogText(error, t);
+  const catalog = documentTextMissing
+    ? t("flow_run_document_text_failure")
+    : runErrorCatalogText(error, t);
+  const changeDocument = documentTextMissing && rerunOffered;
   // The code's own sentence, in Swedish, when the banner says something more specific.
   const codeText = flowErrorText(error.code, t);
   const guidance = catalog ? null : (error.user_action?.trim() ?? null);
@@ -194,8 +197,9 @@ export function RunFailure({
           </>
         ) : (
           <ul className="text-ax-text m-0 flex list-disc flex-col gap-1 pl-5 text-sm">
+            {changeDocument ? <li>{t("flow_run_change_document")}</li> : null}
             {failureFacts(error)
-              .filter((fact) => fact.kind !== "retry" || (rerunOffered && !changeDocument))
+              .filter((fact) => fact.kind !== "retry" || (rerunOffered && !documentTextMissing))
               .map((fact) => (
                 <FactLine
                   key={fact.kind}

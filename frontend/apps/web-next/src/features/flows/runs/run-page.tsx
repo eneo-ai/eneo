@@ -254,14 +254,14 @@ function RunProblem({
   flow,
   steps,
   onShowStep,
-  changeDocument,
+  documentTextMissing,
   rerunOffered
 }: {
   run: RunDetail;
   flow: FlowPublic;
   steps: readonly RunStepView[];
   onShowStep: (order: number) => void;
-  changeDocument: boolean;
+  documentTextMissing: boolean;
   rerunOffered: boolean;
 }) {
   const t = useTranslations();
@@ -272,7 +272,7 @@ function RunProblem({
         stepName={(order) => steps.find((step) => step.order === order)?.label.trim() || null}
         reviewSteps={flow.steps}
         onShowStep={onShowStep}
-        changeDocument={changeDocument}
+        documentTextMissing={documentTextMissing}
         rerunOffered={rerunOffered}
       />
     );
@@ -940,7 +940,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
                 flow={flow}
                 steps={stepViews}
                 onShowStep={revealStep}
-                changeDocument={offers?.changeDocument ?? false}
+                documentTextMissing={offers?.documentTextMissing ?? false}
                 rerunOffered={Boolean(offers?.retry || offers?.newRun)}
               />
             ) : null}

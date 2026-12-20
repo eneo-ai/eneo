@@ -1459,6 +1459,8 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
     [
         ("path/report.xlsx", "", False),
         ("retained\n\nreport.xlsx", "Sheet: A |    :   ", False),
+        ("report.xlsx", "Sheet: A |    :  \nSheet: Q1 | Results", True),
+        ("report.xlsx", "Sheet: A |    :  \nSheet: Q1 | 2024 | ", False),
         ("retained\n\nreport.xlsx", "Sheet: A | headers: Sheet: Quarter", True),
         ("report.xlsx", "Sheet: A | headers:  |", True),
         ("path/report.xlsx", "Sheet: A |    :   \n\nSheet: B | ID: 0", True),

@@ -209,8 +209,9 @@ def _workbook_row_has_text(line: str, *, first: bool) -> bool:
     colon = line.find(":", len("Sheet: "))
     separator = line.rfind(" | ", 0, colon)
     if colon < 0 or separator < 0:
-        # A multiline value can itself contain a line like "Sheet: B".
-        return not first and " |" not in line
+        # A blank legacy row ends at the separator. A continuation line
+        # such as "Sheet: Q1 | Results" still contains cell text.
+        return not first and not line.rstrip().endswith(" |")
     cells = line[separator + 3 :]
     if cells.startswith(_WORKBOOK_HEADERS):
         headers = cells.removeprefix(_WORKBOOK_HEADERS).removeprefix(" ")
