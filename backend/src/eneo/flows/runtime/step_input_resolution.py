@@ -26,7 +26,7 @@ from eneo.files.text import (
     document_body,
     is_workbook_mimetype,
 )
-from eneo.flows.domain.flow import FlowRun, FlowStepResult
+from eneo.flows.domain.flow import FlowRun, FlowRuntimeInputConfig, FlowStepResult
 from eneo.flows.domain.runtime import (
     InputFileAdmission,
     InputFileSize,
@@ -272,9 +272,10 @@ async def resolve_step_input(
         and runtime_input_config.input_format in {"document", "file"}
         and runtime_input_config.execution_mode == "single_call"
     )
-    reads_document_text = requires_text_per_document(
+    requires_text = requires_text_per_document(
         step, runtime_input_config, step_refs=state.step_ref_mapping if state else {}
     )
+    reads_document_text = requires_text and step.output_mode == "compose_text"
     if reads_document_text and runtime_input_config.required and not requested_ids:
         raise TypedIOValidationException(
             f"Step {step.step_order}: document upload is required.",
@@ -500,11 +501,15 @@ async def resolve_step_input(
     binding_metadata = (
         {"text": ""} if optional_upload_omitted else runtime_input_metadata
     )
-    if reads_document_text:
-        binding_metadata = {
-            **(binding_metadata or {}),
-            "document_text": _document_text(files or [], step_order=step.step_order),
-        }
+    if requires_text:
+        bodies = _required_document_bodies(
+            files or [], step_order=step.step_order, config=runtime_input_config
+        )
+        if reads_document_text:
+            binding_metadata = {
+                **(binding_metadata or {}),
+                "document_text": "\n\n".join(bodies),
+            }
     binding = resolve_step_input_binding(
         step=step,
         run=run,
@@ -2005,19 +2010,26 @@ def _require_every_requested_file(
         )
 
 
-def _document_text(files: Sequence[File], *, step_order: int) -> str:
+def _required_document_bodies(
+    files: Sequence[File], *, step_order: int, config: FlowRuntimeInputConfig
+) -> list[str]:
     bodies = [(file.text or "").strip() for file in files]
     if "" in bodies:
-        number = bodies.index("") + 1
+        # Per-source preflight sees one file at a time, not its position in the upload.
+        source = (
+            "an uploaded document"
+            if config.execution_mode == "per_source"
+            else f"uploaded document {bodies.index('') + 1}"
+        )
         error = TypedIOValidationException(
-            f"Step {step_order}: no readable text in uploaded document {number}.",
+            f"Step {step_order}: no readable text in {source}.",
             code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
         )
         # Other input paths share this error code. Record the precise failure
         # on this attempt without persisting names or any of the document text.
         error.input_payload_json = {
             "runtime_input": {
-                "input_format": "document",
+                "input_format": config.input_format.value,
                 "document_text_missing": True,
                 "files": [
                     {"id": str(file.id), "has_text": bool(body)}
@@ -2026,7 +2038,7 @@ def _document_text(files: Sequence[File], *, step_order: int) -> str:
             }
         }
         raise error
-    return "\n\n".join(bodies)
+    return bodies
 
 
 def _extract_text_from_files(

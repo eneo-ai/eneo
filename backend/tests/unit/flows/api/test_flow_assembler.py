@@ -105,14 +105,19 @@ def test_completed_workbook_needs_evidence_beyond_the_filename(
 
 
 @pytest.mark.parametrize("name", ["same.pdf", "same.xlsx"])
-@pytest.mark.parametrize("failed", [False, True])
-def test_document_evidence_follows_visible_ids_after_removal(failed: bool, name: str):
+@pytest.mark.parametrize(
+    ("failed", "input_format"),
+    [(False, "document"), (True, "document"), (True, "file")],
+)
+def test_document_evidence_follows_visible_ids_after_removal(
+    failed: bool, input_format: str, name: str
+):
     removed, empty, readable, hidden, other = (uuid4() for _ in range(5))
     result = _step_result()
     result.current_attempt_no = 1
     result.runtime_input_files_removed_at = result.updated_at
     runtime = {
-        "input_format": "document",
+        "input_format": input_format,
         "files": [
             {"id": str(removed), "has_text": True},
             {"id": str(readable), "has_text": True},

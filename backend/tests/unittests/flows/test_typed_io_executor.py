@@ -3238,8 +3238,10 @@ async def test_per_source_reader_on_a_later_step_reads_one_file_and_the_previous
     }
 
 
+@pytest.mark.parametrize("input_format", ["document", "file"])
 async def test_per_source_reader_on_a_later_step_rejects_textless_file_before_provider_dispatch(
     user,
+    input_format,
 ):
     executor, _, flow_run_repo, _ = _build_executor(user)
     file_id = uuid4()
@@ -3261,14 +3263,27 @@ async def test_per_source_reader_on_a_later_step_rejects_textless_file_before_pr
     run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
     state = _state_after_first_step(run, text="Inventory from the first step")
 
+    step = _later_step_reader(max_files=1)
+    step = replace(
+        step,
+        input_config={
+            "runtime_input": {
+                **step.input_config["runtime_input"],
+                "input_format": input_format,
+            }
+        },
+    )
     with pytest.raises(TypedIOValidationException) as exc_info:
-        await executor._execute_step(
-            step=_later_step_reader(max_files=1), run=run, state=state, attempt_no=1
-        )
+        await executor._execute_step(step=step, run=run, state=state, attempt_no=1)
 
     assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
     runtime_input = (exc_info.value.input_payload_json or {}).get("runtime_input", {})
-    assert "document_text_missing" not in runtime_input
+    assert runtime_input == {
+        "input_format": input_format,
+        "document_text_missing": True,
+        "files": [{"id": str(file_id), "has_text": False}],
+    }
+    assistant.preflight_response_context.assert_not_awaited()
     assistant.get_response.assert_not_awaited()
 
 
@@ -3802,6 +3817,9 @@ async def test_per_source_reader_rejects_textless_file_before_provider_dispatch(
         await executor._execute_step(step=step, run=run, attempt_no=1)
 
     assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+    assert (exc_info.value.input_payload_json or {})["runtime_input"][
+        "document_text_missing"
+    ] is True
     assistant.preflight_response_context.assert_not_awaited()
     assistant.get_response.assert_not_awaited()
 
@@ -3858,6 +3876,9 @@ async def test_per_source_reader_rejects_zero_sources_before_provider_dispatch(u
         await executor._execute_step(step=step, run=run, attempt_no=1)
 
     assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+    assert "document_text_missing" not in (exc_info.value.input_payload_json or {}).get(
+        "runtime_input", {}
+    )
     assistant.preflight_response_context.assert_not_awaited()
     assistant.get_response.assert_not_awaited()
 

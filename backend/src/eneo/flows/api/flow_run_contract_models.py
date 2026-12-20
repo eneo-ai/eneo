@@ -234,8 +234,9 @@ class FlowRuntimeInputContractPublic(BaseModel):
     requires_text_per_document: bool = Field(
         default=False,
         description=(
-            "True when this step composes text from the extracted body of every "
-            "submitted document. An optional upload may still be omitted. False "
+            "True when this step needs text from every submitted document, "
+            "including when it reads each file separately. An optional upload "
+            "may still be omitted. False "
             "does not guarantee that another kind of step can use an empty file."
         ),
     )

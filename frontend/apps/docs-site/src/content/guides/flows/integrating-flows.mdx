@@ -342,7 +342,9 @@ Response:
 
 For document uploads, apply the check to each selected file and each step
 that will use it. For example, a scanned PDF might be usable in a step
-with other inputs but fail a step that needs the text of every document.
+with other inputs but fail a step that reads each document separately.
+Check the flag for both `document` and `file` inputs. An optional field can
+stay empty even when each file you do supply needs text.
 
 ```js
 function checkDocument(step, upload) {

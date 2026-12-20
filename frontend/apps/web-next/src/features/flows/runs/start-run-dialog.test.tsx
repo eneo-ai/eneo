@@ -443,7 +443,7 @@ describe("StartRunDialog", () => {
     const { dialog } = await openDialog(
       makeContract({
         steps_requiring_input: [
-          makeInput({ label: "Bilagor", requires_text_per_document: true }),
+          makeInput({ label: "Bilagor", input_format: "file", requires_text_per_document: true }),
           makeInput({
             step_id: "step-2",
             step_order: 2,

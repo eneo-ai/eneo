@@ -129,7 +129,7 @@ export function runtimeInputSummary(result: Partial<RunStep>): RuntimeInputSumma
   const files =
     result.runtime_input_file_removal_status === "complete"
       ? []
-      : stepInputFiles(result, format == null || format === "document");
+      : stepInputFiles(result, format == null || format === "document" || format === "file");
   return {
     fileCount: files.length || (removed ? 0 : payloadIds.length),
     extractedTextLength: format === "audio" ? count(runtimeInput?.extracted_text_length) : null,

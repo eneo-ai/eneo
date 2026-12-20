@@ -143,6 +143,8 @@ describe("inputProblem", () => {
     const strict = makeInput({ requires_text_per_document: true, required: false });
     const empty = { ...done("scan"), hasText: false };
     expect(inputProblem(strict, [done("letter"), empty])).toBe("document_text");
+    expect(inputProblem({ ...strict, input_format: "file" }, [empty])).toBe("document_text");
+    expect(inputProblem(makeInput({ input_format: "file" }), [empty])).toBeNull();
     expect(inputProblem(strict, [])).toBeNull();
     expect(inputProblem(strict, [{ ...empty, hasText: null }, done("old")])).toBeNull();
     expect(inputProblem(makeInput(), [empty])).toBeNull();
@@ -150,6 +152,13 @@ describe("inputProblem", () => {
   });
 
   const input = makeInput({ required: true, max_files: 2 });
+
+  it("keeps the reason for a rejected replacement if the step no longer requires text", () => {
+    const scan = { ...done("scan"), state: "failed" as const, hasText: false, refused: true };
+    expect(inputProblem(makeInput({ input_format: "file" }), [done("letter"), scan])).toBe(
+      "document_text"
+    );
+  });
 
   it("keeps attachments when a step moves but blocks reuse after its purpose or limits change", () => {
     const entries = [{ ...done("a"), selectedFor: input }];

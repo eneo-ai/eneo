@@ -5072,7 +5072,7 @@ describe("FlowRunPage on a phone", () => {
     expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 
-  function answerDocumentFailure(flowVersion = 3) {
+  function answerDocumentFailure(flowVersion = 3, format: "document" | "file" = "document") {
     failedWith(
       "typed_io_empty_extraction",
       false,
@@ -5091,7 +5091,19 @@ describe("FlowRunPage on a phone", () => {
         makeRunStep(2, {
           status: "failed",
           error_code: "typed_io_empty_extraction",
-          document_text_missing: true
+          document_text_missing: true,
+          input_payload_json: {
+            runtime_input: {
+              input_format: format,
+              document_text_missing: true,
+              files: [{ id: "scan", has_text: false }]
+            }
+          },
+          runtime_input_file_ids: ["letter", "scan"],
+          runtime_input_files: [
+            { file_id: "letter", name: "brev.pdf", mimetype: "application/pdf", has_text: null },
+            { file_id: "scan", name: "kopia.pdf", mimetype: "application/pdf", has_text: false }
+          ]
         })
       ]
     });
@@ -5145,6 +5157,21 @@ describe("FlowRunPage on a phone", () => {
     expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
     expect(screen.getByRole("button", { name: messages.flow_runs_new_run })).toBeTruthy();
     expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
+  it("names the failed file in a per-source run without guessing about other files", async () => {
+    answerDocumentFailure(3, "file");
+    renderRun();
+    await screen.findByText(messages.flow_run_document_text_failure);
+    expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
+    expect(screen.getByRole("button", { name: messages.flow_runs_new_run })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    const scan = await screen.findByText("kopia.pdf");
+    expect(scan.closest("li")?.textContent).toContain(messages.flow_run_document_text_missing);
+    expect(screen.getByText("brev.pdf").closest("li")?.textContent).not.toContain(
+      messages.flow_run_document_text_missing
+    );
+    expect(screen.queryByText(messages.flow_run_document_text_found)).toBeNull();
   });
 
   it("explains the document failure without suggesting an action to a viewer", async () => {

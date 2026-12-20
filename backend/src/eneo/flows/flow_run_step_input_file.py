@@ -61,15 +61,24 @@ def document_text_evidence(
     """Read the current result only. Other failures can share the extraction code."""
     payload: JsonObject = result.input_payload_json or {}
     runtime = payload.get("runtime_input")
-    if not isinstance(runtime, dict) or runtime.get("input_format") != "document":
+    if not isinstance(runtime, dict) or runtime.get("input_format") not in (
+        "document",
+        "file",
+    ):
         return {}, False
     missing = (
         result.status is FlowStepResultStatus.FAILED
         and result.error_code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
         and runtime.get("document_text_missing") is True
     )
-    if not missing and result.status is not FlowStepResultStatus.COMPLETED:
-        return {}, False
+    if not missing:
+        if result.status is not FlowStepResultStatus.COMPLETED:
+            return {}, False
+        if (
+            runtime["input_format"] == "file"
+            and runtime.get("execution_mode") != "per_source"
+        ):
+            return {}, False
     files = runtime.get("files")
     if not isinstance(files, list):
         return {}, False

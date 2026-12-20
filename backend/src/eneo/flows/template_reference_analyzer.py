@@ -106,10 +106,13 @@ def requires_text_per_document(
     *,
     step_refs: dict[str, int],
 ) -> bool:
-    """The compose binding checks every supplied document, even on optional uploads."""
+    """Whether every supplied file needs text, independent of upload cardinality."""
+    if not runtime_input.enabled:
+        return False
+    if runtime_input.execution_mode == "per_source":
+        return runtime_input.input_format in {"document", "file"}
     return (
         step.output_mode == "compose_text"
-        and runtime_input.enabled
         and runtime_input.input_format == "document"
         and any(
             reference.reads_document_text

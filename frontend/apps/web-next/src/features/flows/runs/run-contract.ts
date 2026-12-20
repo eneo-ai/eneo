@@ -390,10 +390,11 @@ export function documentTextIssue(
   input: RuntimeInput,
   entry: Pick<UploadEntry, "state" | "hasText" | "refused">
 ) {
-  if (input.input_format !== "document" || entry.hasText !== false) return null;
+  if (entry.hasText !== false || input.input_format === "audio") return null;
   if (entry.refused) return "error";
   if (entry.state !== "done") return null;
-  return input.requires_text_per_document ? "error" : "warning";
+  if (input.requires_text_per_document) return "error";
+  return input.input_format === "document" ? "warning" : null;
 }
 
 /** Whether a step's files can be sent, and if not, why. */

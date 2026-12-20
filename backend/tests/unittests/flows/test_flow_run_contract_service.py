@@ -25,6 +25,7 @@ from eneo.flows.flow_metadata import FlowFormFieldType
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
 from eneo.flows.flow_run_contract_service import (
     FlowRunContractService,
+    _runtime_input_contracts,
     build_run_output_contract,
     max_speakers_option,
     settle_max_speakers,
@@ -33,6 +34,7 @@ from eneo.flows.flow_run_contract_service import (
     speaker_service_gap_in_space,
     speakers_identifiable,
 )
+from eneo.flows.flow_run_step_inputs import build_runtime_step_input_specs
 from eneo.flows.published_definition import (
     FLOW_DEFINITION_SCHEMA_VERSION,
     FLOW_PUBLISHED_FORM_SCHEMA_INVALID,
@@ -1651,6 +1653,27 @@ def _runtime_step(*, step_order: int, output_type: str) -> RuntimeStep:
         output_config=None,
         output_type=output_type,
     )
+
+
+@pytest.mark.parametrize("input_format", ["document", "file"])
+def test_per_source_contract_requires_text_even_for_optional_uploads(input_format):
+    step = replace(
+        _runtime_step(step_order=2, output_type="json"),
+        input_config={
+            "runtime_input": {
+                "enabled": True,
+                "execution_mode": "per_source",
+                "input_format": input_format,
+                "max_files": 2,
+            }
+        },
+    )
+    specs = build_runtime_step_input_specs(steps=[step], limits=_limits())
+    [upload] = _runtime_input_contracts(
+        specs, step_refs={}, audio_max_duration_seconds=60
+    )
+    assert upload.required is False
+    assert upload.requires_text_per_document is True
 
 
 def test_final_step_output_type_returns_none_for_no_steps() -> None:
