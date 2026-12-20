@@ -3351,6 +3351,28 @@ async def test_overview_retains_legacy_uploads_and_is_readable_for_invalid_ones(
     assert "configured_max_files" not in first
 
 
+async def test_the_overview_reports_when_a_per_source_upload_is_required(monkeypatch):
+    from eneo.flows.enums import FlowInputType
+
+    draft = _reading_chat(monkeypatch)
+    step = draft.steps[0]
+    step.input_type = FlowInputType.DOCUMENT
+    step.input_config = {
+        "runtime_input": {
+            "enabled": True,
+            "execution_mode": "per_source",
+            "max_files": 2,
+            "required": False,
+        }
+    }
+    _, overview = await _read()
+    assert overview["steps"][0]["upload_required"] is True
+    assert step.input_config["runtime_input"]["required"] is False
+    step.input_config["runtime_input"]["max_files"] = -1
+    _, overview = await _read()
+    assert overview["steps"][0]["upload_unreadable"] is True
+
+
 async def test_the_overview_lists_every_step_with_its_reads_and_readers(monkeypatch):
     public = _reading_chat(monkeypatch)
 

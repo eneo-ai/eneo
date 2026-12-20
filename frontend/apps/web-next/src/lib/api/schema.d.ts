@@ -28025,11 +28025,14 @@ export interface components {
        * @description How long each part of a recording should be for the input's file slots (`max_files`) to hold a recording of `max_recording_seconds`: start a new part at this length, or earlier when a part nears `max_duration_seconds` or `max_file_size_bytes`. Set only for audio inputs.
        */
       recording_part_seconds?: number | null;
-      /** Required */
+      /**
+       * Required
+       * @description True when the run needs at least one file for this step. This includes steps that read one file at a time and have no other input.
+       */
       required: boolean;
       /**
        * Requires Text Per Document
-       * @description True when this step needs text from every submitted document, including when it reads each file separately. An optional upload may still be omitted. False does not guarantee that another kind of step can use an empty file.
+       * @description True when this step needs text from every submitted document, including when it reads each file separately. Check required to decide whether the upload can be omitted. False does not guarantee that another kind of step can use an empty file.
        * @default false
        */
       requires_text_per_document?: boolean;

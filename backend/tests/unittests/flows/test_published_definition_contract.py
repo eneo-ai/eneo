@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 
 import eneo.flows.published_definition as published_definition_module
+from eneo.files.text import TEXT_EXTRACTION_WARNINGS
 from eneo.flows.domain.canonical_json_hash import canonical_json_hash
 from eneo.flows.domain.runtime_invariant_exceptions import (
     FlowPublishedDefinitionWithoutExecutableStepsError,
@@ -456,6 +457,49 @@ def test_published_definition_detects_required_runtime_input(
     published_definition = parse_published_definition(definition, flow_version=7)
 
     assert published_definition.has_required_runtime_input() is expected
+
+
+def test_missing_step_inputs_still_trigger_validation_for_a_per_source_upload() -> None:
+    fields = {
+        "source_label": {"type": "string"},
+        "source_file_id": {"type": "string"},
+        "extraction_warnings": {
+            "type": "array",
+            "items": {"type": "string", "enum": sorted(TEXT_EXTRACTION_WARNINGS)},
+        },
+    }
+    step = {
+        **_step(),
+        "input_type": "document",
+        "output_type": "json",
+        "output_contract": {
+            "type": "object",
+            "properties": {
+                "documents": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": fields,
+                        "required": list(fields),
+                    },
+                }
+            },
+            "required": ["documents"],
+        },
+        "input_config": {
+            "runtime_input": {
+                "enabled": True,
+                "execution_mode": "per_source",
+                "max_files": 2,
+            }
+        },
+    }
+    definition = build_published_definition_json(
+        flow_id=uuid4(), name="Flow", description=None, metadata_json=None, steps=[step]
+    )
+    assert parse_published_definition(
+        definition, flow_version=7
+    ).has_required_runtime_input()
 
 
 def test_published_definition_rejects_non_object_input_config() -> None:

@@ -248,15 +248,27 @@ def is_workbook_mimetype(mimetype: object) -> bool:
     )
 
 
+def _workbook_display_name(filename: str) -> str:
+    return filename.replace("\r", " ").replace("\n", " ")
+
+
 def _workbook_rows(text: str, filename: str | None) -> str:
-    # Older titles included the raw path. Match the first complete, trimmed
-    # basename so a later cell containing the same path stays in the data.
+    # Only the first line can contain a flattened title. Older titles used
+    # raw paths spanning multiple lines. A cell can also contain a path.
     if filename:
+        display_name = _workbook_display_name(filename)
+        first_break = text.find("\n")
         for prefix in re.finditer(rf"(?:\A{_WORKBOOK_TITLE}|/)\s*", text):
-            if text.startswith(filename, prefix.end()):
-                boundary = _WORKBOOK_TITLE_END.match(text, prefix.end() + len(filename))
-                if boundary:
-                    return text[boundary.end() :]
+            start = prefix.end()
+            if text.startswith(filename, start):
+                end = start + len(filename)
+            elif start < first_break and text.startswith(display_name, start):
+                end = start + len(display_name)
+            else:
+                continue
+            boundary = _WORKBOOK_TITLE_END.match(text, end)
+            if boundary:
+                return text[boundary.end() :]
 
     # Without a matching name an unescaped title can mimic a row.
     row = re.search(rf"\n\n{_WORKBOOK_ROW_PREFIX}(?: |$)", text)
@@ -879,7 +891,7 @@ class TextExtractor:
     def extract_from_xlsx(filepath: Path, filename: str | None = None) -> str:
         import pandas as pd
 
-        display_name = (filename or filepath.name).replace("\r", " ").replace("\n", " ")
+        display_name = _workbook_display_name(filename or filepath.name)
         try:
             parts = [f"{_WORKBOOK_TITLE}{display_name}"]
             with closing(pd.ExcelFile(filepath, engine="calamine")) as xls:

@@ -930,6 +930,27 @@ async def test_a_step_that_must_have_files_is_refused_without_them() -> None:
     assert refused.value.context == {"step_ids": [str(step.step_id)]}
 
 
+async def test_only_a_per_source_reader_with_other_input_can_omit_its_files() -> None:
+    step = replace(
+        _runtime_step(),
+        input_type="document",
+        input_config={
+            "runtime_input": {
+                "enabled": True,
+                "execution_mode": "per_source",
+                "max_files": 2,
+            }
+        },
+    )
+    with pytest.raises(BadRequestException) as refused:
+        await _validate_without_files(step)
+    assert refused.value.code == "flow_run_required_step_input_missing"
+    assert refused.value.context == {"step_ids": [str(step.step_id)]}
+    await _validate_without_files(
+        replace(step, step_order=2, input_source="previous_step", input_type="text")
+    )
+
+
 async def test_a_step_whose_result_is_imported_needs_no_files() -> None:
     """Its files may have been removed since it read them; another step that
     must run is still held to its own."""

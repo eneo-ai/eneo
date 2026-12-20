@@ -462,7 +462,9 @@ describe("StartRunDialog", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: /scan.pdf/ }));
     await within(dialog).findByText(messages.flow_runs_document_needs_text);
     expect(
-      within(dialog).getByText("Ta bort den markerade filen. Du kan sedan välja en annan fil.")
+      within(dialog).getByText(
+        "Ta bort den markerade filen och välj en annan fil för att fortsätta."
+      )
     ).toBeTruthy();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     expect(

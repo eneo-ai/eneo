@@ -609,6 +609,17 @@ class TestTextExtractorXLSX:
             == ""
         )
 
+    def test_flattened_filename_in_a_cell_cannot_end_a_legacy_title(self):
+        row = "Sheet: A | Path: dir/sales report.xlsx"
+        assert (
+            text_module.document_body(
+                f"File: old.xlsx\n\n{row}",
+                TextMimeTypes.XLSX,
+                filename="sales\nreport.xlsx",
+            )
+            == row
+        )
+
     def test_extract_from_xlsx_header_only_sheet(self, tmp_path):
         """A sheet holding only its first row is text; a blank sheet adds nothing."""
         from openpyxl import Workbook

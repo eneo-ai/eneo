@@ -1467,6 +1467,7 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
         ("dir\n\nSheet: A | ID: 1/ report.xlsx \n", "Sheet: B | ID: 0", True),
         (" report\n\nSheet: A | ID: 1.xlsx ", "", False),
         ("report.xlsx", "Sheet: A | Path: dir/report.xlsx", True),
+        ("dir/sales\nreport.xlsx", "Sheet: A | Path: dir/sales report.xlsx", True),
         ("retained\n\nreport.xlsx", "Sheet: A |    :   ", False),
         ("report.xlsx", "Sheet: Q1\nNorth |    :", False),
         ("report.xlsx", "Sheet: Q1\nNorth |    : 0", True),

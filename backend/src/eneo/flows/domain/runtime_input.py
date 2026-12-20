@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -10,7 +10,12 @@ from eneo.files.mime_support import (
     supported_text_mimes,
 )
 from eneo.flows.domain.flow import FlowRuntimeInputConfig
+from eneo.flows.type_policies import INPUT_TYPE_POLICIES
 from eneo.main.exceptions import BadRequestException
+
+if TYPE_CHECKING:
+    from eneo.flows.domain.flow import FlowStep
+    from eneo.flows.domain.runtime import RuntimeStep
 
 
 def parse_runtime_input_config(
@@ -47,6 +52,17 @@ def build_runtime_input_config(
         return config
     if default_required and not config.required:
         config = config.model_copy(update={"required": True})
+    return config
+
+
+def runtime_input_for_step(step: RuntimeStep | FlowStep) -> FlowRuntimeInputConfig:
+    """A per-source reader can skip files only when it also reads earlier steps."""
+    config = parse_runtime_input_config(step.input_config)
+    if not config.enabled or config.required or config.execution_mode != "per_source":
+        return config
+    policy = INPUT_TYPE_POLICIES.get(step.input_type)
+    if policy is not None and policy.requires_extraction:
+        return config.model_copy(update={"required": True})
     return config
 
 

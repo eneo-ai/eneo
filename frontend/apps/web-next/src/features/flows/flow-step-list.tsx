@@ -18,7 +18,7 @@ import { blockingError, ListError } from "@/components/composites/query-state";
 import { flowAssistantQueryOptions } from "./editor/editor-api";
 import {
   readDeliverable,
-  readRuntimeInput,
+  readStepUpload,
   readsOneFileAtATime,
   runResultHost
 } from "./editor/step-configs";
@@ -70,7 +70,7 @@ function RunFileFields({
 }) {
   const t = useTranslations();
   const fields = steps.flatMap((step) => {
-    const field = readRuntimeInput(step.input_config);
+    const field = readStepUpload(step);
     return field.enabled ? [{ step, field }] : [];
   });
   if (!fields.length) return null;

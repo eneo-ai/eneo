@@ -1656,12 +1656,17 @@ def _runtime_step(*, step_order: int, output_type: str) -> RuntimeStep:
 
 
 @pytest.mark.parametrize("input_format", ["document", "file"])
-def test_per_source_contract_requires_text_even_for_optional_uploads(input_format):
+@pytest.mark.parametrize("step_order", [1, 2])
+def test_per_source_contract_distinguishes_file_and_text_requirements(
+    input_format, step_order
+):
     step = replace(
-        _runtime_step(step_order=2, output_type="json"),
+        _runtime_step(step_order=step_order, output_type="json"),
+        input_type=input_format if step_order == 1 else "text",
         input_config={
             "runtime_input": {
                 "enabled": True,
+                "required": False,
                 "execution_mode": "per_source",
                 "input_format": input_format,
                 "max_files": 2,
@@ -1672,7 +1677,7 @@ def test_per_source_contract_requires_text_even_for_optional_uploads(input_forma
     [upload] = _runtime_input_contracts(
         specs, step_refs={}, audio_max_duration_seconds=60
     )
-    assert upload.required is False
+    assert upload.required is (step_order == 1)
     assert upload.requires_text_per_document is True
 
 

@@ -19,6 +19,7 @@ from eneo.flows.domain.runtime import RuntimeStep
 from eneo.flows.domain.runtime_input import (
     build_runtime_input_config,
     runtime_input_accept_mimetypes,
+    runtime_input_for_step,
 )
 from eneo.flows.enums import FlowRuntimeInputFormat
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
@@ -116,7 +117,7 @@ def build_runtime_step_input_specs(
     resolved_mapped_policy = mapped_policy or resolve_flow_mapped_execution_policy(None)
     specs: dict[UUID, RuntimeStepInputSpec] = {}
     for step in steps:
-        runtime_input = build_runtime_input_config(step.input_config)
+        runtime_input = runtime_input_for_step(step)
         if not runtime_input.enabled:
             continue
         specs[step.step_id] = RuntimeStepInputSpec(

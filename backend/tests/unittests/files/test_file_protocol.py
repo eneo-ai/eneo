@@ -33,6 +33,7 @@ from eneo.files.text import (
     PdfExtractionLimits,
     TextExtractor,
     TextMimeTypes,
+    document_body,
 )
 from eneo.main.config import get_settings
 from eneo.main.exceptions import FileTooLargeException
@@ -360,6 +361,11 @@ async def test_cancelled_pdf_upload_kills_child_and_cleans_up(
         ("Confirmed", False, "Sheet: Sheet | Confirmed: False"),
         ("Key", "NA", "Sheet: Sheet | Key: NA"),
         ("headers", " .1", "Sheet: Sheet | [1] headers:  .1"),
+        (
+            "Path",
+            "archive/sales\nreport.xlsx",
+            "Sheet: Sheet | Path: archive/sales\nreport.xlsx",
+        ),
     ],
 )
 async def test_workbook_readiness_matches_the_stored_body(protocol, header, cell, body):
@@ -375,16 +381,21 @@ async def test_workbook_readiness_matches_the_stored_body(protocol, header, cell
     source.seek(0)
     upload = UploadFile(
         file=source,
-        filename="data.xlsx",
+        filename="archive/sales\nreport.xlsx",
         headers={"content-type": TextMimeTypes.XLSX.value},
     )
     async with protocol.prepare_upload(
         upload, upload_admission_snapshot=_UPLOAD_ADMISSION
     ) as prepared:
         assert prepared.has_text is bool(body)
+        assert prepared.name == "sales\nreport.xlsx"
         by_variant = {content.variant: content for content in prepared.contents}
         stored = await _content_bytes(by_variant[FileContentVariant.EXTRACTED_TEXT])
-        assert stored.decode() == f"File: data.xlsx\n\n{body}".strip()
+        assert stored.decode() == f"File: sales report.xlsx\n\n{body}".strip()
+        assert (
+            document_body(stored.decode(), TextMimeTypes.XLSX, filename=prepared.name)
+            == body
+        )
 
 
 @pytest.mark.asyncio

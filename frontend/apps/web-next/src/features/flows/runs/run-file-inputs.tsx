@@ -78,19 +78,19 @@ export function inputProblemText(
       return input.label?.trim()
         ? t("flow_runs_input_required", { input: label })
         : t("flow_runs_input_required_step", { step: input.step_order });
-    case "document_text":
+    case "document_text": {
+      const hasUsableFile = entries.some(
+        (entry) => entry.state === "done" && documentTextIssue(input, entry) !== "error"
+      );
       if (input.max_files === 1) {
-        if (
-          entries.some(
-            (entry) => entry.state === "done" && documentTextIssue(input, entry) !== "error"
-          )
-        )
-          return t("flow_runs_document_kept");
+        if (hasUsableFile) return t("flow_runs_document_kept");
         if (input.required) return t("flow_runs_document_replace");
       }
-      return t("flow_runs_document_fix", {
-        count: entries.filter((entry) => documentTextIssue(input, entry) === "error").length
-      });
+      const count = entries.filter((entry) => documentTextIssue(input, entry) === "error").length;
+      return input.required && !hasUsableFile
+        ? t("flow_runs_document_fix_required", { count })
+        : t("flow_runs_document_fix", { count });
+    }
     case "too_many":
       return t("flow_runs_input_too_many", { input: label, count: input.max_files ?? 0 });
     case "uploading":

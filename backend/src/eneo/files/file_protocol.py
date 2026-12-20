@@ -305,7 +305,7 @@ class FileProtocol:
                 text = await self.text_extractor.extract_bounded(
                     filepath,
                     media_type,
-                    upload_file.filename,
+                    display_name,
                 )
             has_text = bool(document_body(text, media_type).strip())
             extracted = PendingFileContent(

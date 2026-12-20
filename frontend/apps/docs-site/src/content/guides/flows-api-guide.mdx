@@ -520,8 +520,8 @@ This endpoint is the canonical published runtime contract. It includes:
 - `steps_requiring_input` for runtime step uploads
 - `steps_requiring_input[].requires_text_per_document` when each supplied
   document must have text. This includes steps that read one file at a time
-  (`per_source`). Use `required` separately to decide whether
-  the user can omit the upload.
+  (`per_source`). Use `required` to decide whether the user can omit the upload.
+  A `per_source` step that reads only uploaded files always requires at least one.
 - `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. A fixed question can replace the default run input. Use `form_fields` to decide which answers to collect.
 - `requires_text_input` means a step explicitly reads text, for example through `indata_text`. When true, supply nonblank `text` in `input_payload_json`. When false, omit `text` if a newly published flow combines JSON input with named form fields or step uploads. Such a flow rejects extra `text` even if a step reads the entire input.
 - `requires_json_input` means a step explicitly reads structured data from `input_payload_json`. For `indata_json`, send an object or array under `json` or `structured`. For a direct reference such as `flow_input.json.case_id`, use the exact key (`json`). Pasting JSON into a plain text field cannot supply that value.
