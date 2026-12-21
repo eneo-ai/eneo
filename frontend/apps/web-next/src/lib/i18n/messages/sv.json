@@ -2035,6 +2035,7 @@
   "integration_status_not_configured": "Inte konfigurerad",
   "integration_status_error": "Status kunde inte hämtas",
   "sharepoint_config_load_error": "SharePoint-konfigurationen kunde inte laddas.",
+  "sharepoint_configuration_changed": "SharePoint-anslutningen har ändrats. Öppna inställningarna igen och kontrollera anslutningen innan du fortsätter.",
   "sharepoint_config_saved": "SharePoint-konfigurationen sparades.",
   "sharepoint_secret_updated": "Klienthemligheten uppdaterades.",
   "sharepoint_app_deleted": "SharePoint-integrationen togs bort.",
