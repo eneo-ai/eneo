@@ -193,11 +193,9 @@ export async function orOn404<T, F>(read: Promise<T>, fallback: F): Promise<T | 
 }
 
 /**
- * Backend error code → i18n message key. Mirrors the SvelteKit app's
- * getErrorMessage mapping; codes without an entry fall back to the backend's
- * English message. When the backend adds a code, add the `eneo_error_{code}`
- * key to src/lib/i18n/extra/{en,sv}.json (or the Svelte catalogs), run
- * `bun run i18n:convert`, and add the entry below.
+ * Codes without an entry fall back to the backend's English message.
+ * Add new `eneo_error_{code}` keys to src/lib/i18n/messages/{en,sv}.json
+ * and map the code below.
  */
 const ERROR_MESSAGE_KEYS: Record<number, string> = {
   // Authorization & authentication

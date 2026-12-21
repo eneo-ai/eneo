@@ -155,18 +155,11 @@ hard-coded colours.
 
 The app uses use-intl.
 The locale comes from the `eneo_locale` cookie (default `sv`, also `en`), and
-changing it reloads the document. Catalogs in `src/lib/i18n/messages/` are
-generated from the SvelteKit app's Paraglide catalogs:
+changing it reloads the document.
 
-```bash
-bun run i18n:convert
-```
+Edit the React catalogs in `src/lib/i18n/messages/{sv,en}.json` directly.
+Use flat keys and ICU strings. Update both languages together. SvelteKit has
+its own translations and changes there do not update React.
 
-The script flags messages that need manual ICU review; do not edit the
-generated catalogs by hand. Add web-next-only strings (and web-next wording of
-an apps/web string) to `src/lib/i18n/extra/{sv,en}.json`, then regenerate.
-
-`bun run lint` runs `scripts/check-i18n.mjs`, which fails when `sv`/`en` drift
-apart, when a literal `t("key")` call is missing from the generated catalogs,
-or when the catalogs differ from what the converter writes (a hand edit, or
-apps/web's catalogs changed since the last run): regenerate to fix it.
+`bun run lint` checks for duplicate keys, differences between the Swedish
+and English key sets and missing literal `t("key")` lookups.
