@@ -110,8 +110,8 @@ export function CapabilitiesSection({ assistant }: { assistant: Assistant }) {
                   onCheckedChange={() => setValue(toggleCapability(selected, capability.purpose))}
                 />
               </div>
-              {capability.purpose === "file_creation" && enabled && (
-                <AssistantDocumentTemplateChoice assistant={assistant} />
+              {capability.purpose === "file_creation" && (
+                <AssistantDocumentTemplateChoice assistant={assistant} enabled={enabled} />
               )}
             </div>
           );

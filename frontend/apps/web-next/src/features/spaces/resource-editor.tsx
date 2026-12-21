@@ -22,6 +22,7 @@ import type { AppUpdate } from "@/features/apps/editor/use-app";
 import type { GroupChatUpdate } from "@/features/group-chats/use-group-chat";
 import { revealProblems } from "@/components/composites/field-problem";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { EneoApiError } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 
 // All three APIs accept partial updates. Each field owns a disjoint part of
@@ -78,6 +79,7 @@ export function useEditorField<T>({
   value: saved,
   patch,
   equals = Object.is,
+  enabled = true,
   problem,
   onSaved,
   onDiscard
@@ -86,6 +88,8 @@ export function useEditorField<T>({
   value: T;
   patch: (value: T) => Changes;
   equals?: (a: T, b: T) => boolean;
+  /** Keep a temporarily hidden selection until Save or Discard, but omit it from the request. */
+  enabled?: boolean;
   problem?: (value: T) => string | FieldProblem | undefined;
   onSaved?: (value: T) => void;
   onDiscard?: (value: T) => void;
@@ -104,13 +108,13 @@ export function useEditorField<T>({
   if (edit && !dirty && !editor?.saving) setEdit(null);
 
   // Register only mounted changes. A hidden phone section stays mounted.
-  const issue = dirty ? problem?.(value) : undefined;
+  const issue = enabled && dirty ? problem?.(value) : undefined;
   const id = typeof issue === "string" ? key : issue?.id;
   const message = typeof issue === "string" ? issue : issue?.message;
   useLayoutEffect(() => {
     if (!register || !dirty || !edit) return;
     return register(key, {
-      patch: edit.patch,
+      patch: enabled ? edit.patch : {},
       problem: id && message ? { id, message } : undefined,
       reset(saved) {
         if (saved) edit.onSaved?.(edit.value);
@@ -118,13 +122,13 @@ export function useEditorField<T>({
         setEdit((current) => (current === edit ? null : current));
       }
     });
-  }, [register, key, dirty, edit, id, message]);
+  }, [register, key, dirty, edit, id, message, enabled]);
 
   useLayoutEffect(() => {
-    if (!dirty) return;
+    if (!enabled || !dirty) return;
     setStatus?.(key, "dirty");
     return () => setStatus?.(key, null);
-  }, [dirty, key, setStatus]);
+  }, [dirty, enabled, key, setStatus]);
 
   return {
     value,
@@ -155,14 +159,13 @@ export function EditorSaveBar() {
   const [submitted, setSubmitted] = useState(false);
   const rescue = useFocusRescue();
   const status = useRef<HTMLSpanElement>(null);
-  const submitting = useRef(false);
+  const submitting = useRef<{ left: boolean } | null>(null);
+  const dirty = Object.keys(changes).length > 0;
   useLayoutEffect(() => {
-    if (statuses["editor-save"] === "error" && !editor?.fields.size)
-      setStatus?.("editor-save", null);
-  }, [statuses, editor, setStatus]);
+    if (statuses["editor-save"] === "error" && !dirty) setStatus?.("editor-save", null);
+  }, [statuses, dirty, setStatus]);
   if (!editor) throw new Error("EditorSaveBar requires ResourceEditor");
   const { fields, save, saving, setSaving } = editor;
-  const dirty = fields.size > 0;
   const invalid = [...fields.values()].find((edit) => edit.problem)?.problem;
   const uploading = Object.entries(statuses).some(
     ([key, status]) => key !== "editor-save" && status === "saving"
@@ -186,7 +189,11 @@ export function EditorSaveBar() {
   }
 
   function abandon() {
-    if (!submitting.current) for (const edit of fields.values()) edit.reset(false);
+    if (submitting.current) {
+      submitting.current.left = true;
+      return;
+    }
+    for (const edit of fields.values()) edit.reset(false);
   }
 
   function discard() {
@@ -199,7 +206,7 @@ export function EditorSaveBar() {
   }
 
   async function submit() {
-    if (uploading || submitting.current || !fields.size) return;
+    if (uploading || submitting.current || !dirty) return;
     const edits = [...fields.values()];
     if (invalid) {
       const field = document.getElementById(invalid.id);
@@ -210,27 +217,45 @@ export function EditorSaveBar() {
       revealProblems(() => setSubmitted(true), target);
       return;
     }
-    submitting.current = true;
+    const request = { left: false };
+    submitting.current = request;
     setSubmitted(false);
     setSaving(true);
     setStatus?.("editor-save", "saving");
     try {
       await save(changes);
-      restoreFocus();
-      for (const edit of edits) edit.reset(true);
-      setStatus?.("editor-save", null);
     } catch (error) {
+      // Only a definitive rejection lets us release abandoned uploads. A lost
+      // response could mean the server is still attaching them.
+      if (
+        request.left &&
+        error instanceof EneoApiError &&
+        [400, 403, 404, 409, 422].includes(error.status)
+      ) {
+        for (const edit of edits) edit.reset(false);
+      }
       setStatus?.("editor-save", "error");
       toastApiError(error, t);
+      return;
     } finally {
-      submitting.current = false;
+      submitting.current = null;
       setSaving(false);
     }
+    for (const edit of edits) edit.reset(true);
+    setStatus?.("editor-save", null);
+    if (!request.left) restoreFocus();
   }
 
   return (
     <>
-      <LeaveConfirmation active={active} onLeave={abandon} pathnameOnly />
+      <LeaveConfirmation
+        active={active}
+        onLeave={abandon}
+        pathnameOnly
+        title={saving ? t("editor_saving_leave_title") : undefined}
+        description={saving ? t("editor_saving_leave_description") : undefined}
+        confirmLabel={saving ? t("editor_saving_leave_confirm") : undefined}
+      />
       {(dirty || saving) && (
         <PageSaveBar
           label={t("editor_unsaved")}

@@ -7939,5 +7939,8 @@
   "editor_mcp_save": "När du sparar gäller ändringarna av MCP-servrar och verktyg från besökarens nästa fråga, inom organisationens widgetpolicy. Kontrollera vad ett verktyg kan läsa eller ändra innan du slår på det.",
   "editor_unsaved": "Osparade ändringar",
   "editor_save_hint": "Ändringarna börjar gälla när du sparar.",
+  "editor_saving_leave_title": "Sparningen pågår",
+  "editor_saving_leave_description": "Du kan vänta här tills sparningen är klar. Om du lämnar sidan fortsätter sparningen, men du ser inte om den lyckas. Ändringar du gjort efter att du klickade på Spara försvinner.",
+  "editor_saving_leave_confirm": "Lämna ändå",
   "editor_name_required": "Ange ett namn."
 }
