@@ -261,6 +261,26 @@ function ask(question: string) {
   fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
 }
 
+function renderPdfChat() {
+  const appContext = testAppContext({
+    limits: {
+      attachments: {
+        formats: [
+          { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
+        ]
+      }
+    }
+  });
+  const { container } = renderInApp(<Harness />, { appContext });
+  return async function attachPdf() {
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, {
+      target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
+    });
+    return screen.findByRole("list", { name: "1 bilaga bifogad" });
+  };
+}
+
 describe("ChatView streaming an answer", () => {
   it("says that an answer is coming when the request goes, not while it waits for a model save", async () => {
     spies.mode = "answer";
@@ -1033,6 +1053,40 @@ describe("ChatView when generation fails", () => {
     expect(vi.mocked(browserApi.DELETE).mock.calls.length).toBe(deleteCount);
   });
 
+  it("clears the empty draft error when a file is attached and sends it alone on Enter", async () => {
+    spies.mode = "answer";
+    const attachPdf = renderPdfChat();
+    const field = screen.getByRole("textbox", { name: /^Fråga / });
+    ask("  ");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(spies.sent).toHaveLength(0);
+
+    const attachments = await attachPdf();
+    await waitFor(() => expect(within(attachments).queryByText("Laddar upp…")).toBeNull());
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent).toMatchObject([{ text: "", body: { files: [{ id: "file-1" }] } }]);
+    expect(within(screen.getByRole("log")).getByText("Policy.pdf")).toBeTruthy();
+  });
+
+  it("waits for a file-only send and retries it with the original file and no text", async () => {
+    spies.holdUpload = () => {};
+    const attachPdf = renderPdfChat();
+    await attachPdf();
+    fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+    expect(screen.getByText("Laddar upp bilagor (0 av 1)...")).toBeTruthy();
+    expect(spies.sent).toHaveLength(0);
+    await act(async () => spies.holdUpload!({ id: "file-1", name: "Policy.pdf" }));
+    await screen.findByRole("button", { name: "Ta bort Policy.pdf" });
+    const request = { text: "", body: { files: [{ id: "file-1" }] } };
+    expect(spies.sent).toMatchObject([request]);
+    spies.mode = "answer";
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent).toMatchObject([request, request]);
+  });
+
   it("sends a question with uploads still running and issues the request once they are done", async () => {
     vi.stubGlobal(
       "URL",
@@ -1040,21 +1094,8 @@ describe("ChatView when generation fails", () => {
     );
     spies.mode = "answer";
     spies.holdUpload = () => {};
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [
-            { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-          ]
-        }
-      }
-    });
-    const { container } = renderInApp(<Harness />, { appContext });
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    fireEvent.change(input, {
-      target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
-    });
-    await screen.findByRole("list", { name: "1 bilaga bifogad" });
+    const attachPdf = renderPdfChat();
+    await attachPdf();
 
     ask("Sammanfatta policyn");
     // The question is in the conversation at once, with its upload on it,
@@ -1082,21 +1123,8 @@ describe("ChatView when generation fails", () => {
       Object.assign(URL, { createObjectURL: () => "blob:policy", revokeObjectURL: vi.fn() })
     );
     spies.holdUpload = () => {};
-    const appContext = testAppContext({
-      limits: {
-        attachments: {
-          formats: [
-            { mimetype: "application/pdf", extensions: ["pdf"], size: 10_000_000, vision: false }
-          ]
-        }
-      }
-    });
-    const { container } = renderInApp(<Harness />, { appContext });
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    fireEvent.change(input, {
-      target: { files: [new File(["%PDF"], "Policy.pdf", { type: "application/pdf" })] }
-    });
-    await screen.findByRole("list", { name: "1 bilaga bifogad" });
+    const attachPdf = renderPdfChat();
+    await attachPdf();
 
     ask("Sammanfatta policyn");
     await screen.findByText("Laddar upp bilagor (0 av 1)...");
