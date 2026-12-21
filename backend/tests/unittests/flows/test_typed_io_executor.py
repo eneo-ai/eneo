@@ -1473,6 +1473,12 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
         ("report.xlsx", "Sheet: Q1\nNorth |    : 0", True),
         ("report.xlsx", "Sheet: A |    :  \nSheet: Q1 | Results", True),
         ("report.xlsx", "Sheet: Data |    : \nSheet: Q1 |", True),
+        ("report.xlsx", "Sheet: A |  : \nSheet: A | Unnamed: 0:", True),
+        (
+            "report.xlsx",
+            "Sheet: A | Unnamed: 1:  \nSheet: A |  :   | Unnamed: 1:",
+            False,
+        ),
         ("report.xlsx", "Sheet: Data |    : \n\nSheet: Q1 |", False),
         ("report.xlsx", "Sheet: A |    :  \n\nSheet: Q1 | 2024 | ", False),
         ("retained\n\nreport.xlsx", "Sheet: A | headers: Sheet: Quarter", True),

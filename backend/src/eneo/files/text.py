@@ -210,53 +210,65 @@ def _workbook_has_text(body: str) -> bool:
     """Read legacy rows without splitting a multiline cell at every newline."""
     rows = _WORKBOOK_ROWS.finditer(body)
     row = next(rows, None)
-    pairs = 0
+    previous: list[str] | None = None
     while row is not None:
         following = next(rows, None)
         end = following.start() if following else len(body)
         cells = body[row.end() : end].removeprefix(" ").rstrip("\n")
-        if _workbook_cells_have_text(cells):
+        # A cell can end in a newline. A new sheet also needs a new name.
+        sheet_end = following is None or following[0] != row[0]
+        if sheet_end and following is not None and not body.endswith("\n\n", 0, end):
             return True
 
-        # Forward filling kept a column on every later row once it had a
-        # value. Fewer pairs, or a different sheet after a single newline,
-        # means the apparent marker is actually cell text.
-        count = cells.count(" | ") + 1 if cells.strip() else 0
-        if count < pairs:
-            return True
-        if body.endswith("\n\n", 0, end):
-            pairs = 0
-        elif following and following[0] != row[0]:
-            return True
+        if cells.startswith(_WORKBOOK_HEADERS):
+            # A header-only sheet cannot have another row.
+            if previous is not None or not sheet_end or _headers_have_text(cells):
+                return True
         else:
-            pairs = count
+            columns = _blank_workbook_columns(cells)
+            if columns is None:
+                return True
+            # Forward filling retained every populated column in order, even
+            # when new columns appeared between them. Otherwise this apparent
+            # row is a continuation of cell text, not an empty row.
+            if previous:
+                remaining = iter(columns)
+                if any(label not in remaining for label in previous):
+                    return True
+            previous = None if sheet_end else columns
         row = following
     return False
 
 
-def _workbook_cells_have_text(cells: str) -> bool:
-    if cells.startswith(_WORKBOOK_HEADERS):
-        headers = cells.removeprefix(_WORKBOOK_HEADERS).removeprefix(" ")
-        if not headers:
-            return False
-        columns = headers.removesuffix(" |").split(" | ")
-        # Older exports skipped empty labels and only suffixed duplicates.
-        # A leading separator or a first label like " .1" is cell data
-        # from a column named "headers", not an empty header list.
-        if not columns[0] or columns[0].strip():
-            return True
-        return any(
-            header.strip() and not re.fullmatch(r"\s+\.[0-9]+", header)
-            for header in columns[1:]
-        )
+def _headers_have_text(cells: str) -> bool:
+    headers = cells.removeprefix(_WORKBOOK_HEADERS).removeprefix(" ")
+    if not headers:
+        return False
+    columns = headers.removesuffix(" |").split(" | ")
+    # Older exports skipped empty labels and only suffixed duplicates.
+    # A leading separator or a first label like " .1" is cell data
+    # from a column named "headers", not an empty header list.
+    if not columns[0] or columns[0].strip():
+        return True
+    return any(
+        header.strip() and not re.fullmatch(r"\s+\.[0-9]+", header)
+        for header in columns[1:]
+    )
+
+
+def _blank_workbook_columns(cells: str) -> list[str] | None:
+    """Return labels in order, or None if a label or value contains real text."""
+    columns: list[str] = []
     for pair in cells.split(" | "):
-        # A real column name alone counts. Pandas also generated names for
-        # missing headers and suffixes for repeated whitespace-only headers.
-        if pair.strip() and not re.fullmatch(
-            r"(?:Unnamed: [0-9]+|\s+\.[0-9]+|\s*):\s*", pair
-        ):
-            return True
-    return False
+        if not pair.strip():
+            continue
+        # Pandas generated names for missing headers and suffixes for
+        # repeated whitespace-only headers. Keep the original whitespace.
+        match = re.fullmatch(r"(Unnamed: [0-9]+|\s+\.[0-9]+|\s*):\s*", pair)
+        if not match:
+            return None
+        columns.append(match[1])
+    return columns
 
 
 def is_workbook_mimetype(mimetype: object) -> bool:
