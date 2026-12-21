@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@9ccd70567030
+translationSource: guides/deployment.mdx@3f8942c92cbf
 ---
 
 import { Callout } from "nextra/components";
@@ -219,8 +219,8 @@ eller anslutas till `eneo_data_net`.
 Från 2.3 behöver du [välja webbgränssnitt](#choose-web-app) före bytet.
 Behåll valda Compose-filer och profiler i alla kommandon nedan.
 
-Starta de nya generella workerprocesserna innan du öppnar API:t vid uppgraderingen
-som inför återhämtning av appkörningar. De kan ta emot både gamla och nya jobb.
+Efter migreringen kan de nya workerprocesserna för den allmänna kön ta emot
+både gamla och nya appjobb.
 Om en ny körning tappar sin plats i kön skickas samma jobb till kön igen efter
 fem minuter. Workern måste begära jobbet i databasen inom två timmar från det
 att körningen skickades in. Om workern begär jobbet i tid kan den starta det
@@ -230,18 +230,18 @@ underhållskörning efter fem minuters inaktivitet. Användaren
 kan då öppna resultatet, ladda ner ett sparat transkript och använda samma
 inspelning i en ny körning.
 
-En uppgradering som inför varaktiga kunskapsoriginal och äldre fil-/ikonlagring
-kräver en kontrollerad dränering av jobb och stopp av gamla skrivare före
-migrering. Kör inte en rullande uppdatering för den övergången. Följ
+Om uppgraderingen inför permanent lagring av originalfiler och flyttar äldre
+filer och ikoner behöver du låta pågående jobb bli klara och stoppa tjänster
+som skriver till databasen. Kör inte en rullande uppdatering för den övergången. Följ
 [uppgraderingsguiden för filer och ikoner](/guides/file-icon-storage-upgrade)
 och [backup- och återställningsrutinen](/guides/object-content-storage#back-up-and-restore).
 
-Inför den version som tömmer sparade frågeloggar stoppar du dessutom alla
-backend- och workerinstanser i den tidigare versionen innan `db-init` körs. Bara
-den nya versionen kontrollerar om något har gallrats innan den sparar en logg,
-så en logg som en äldre backend eller worker sparar medan migreringen pågår
-behåller sitt innehåll. Stoppa dem och kontrollera att det andra kommandot inte
-listar någon container. Med Compose-filen från 2.2 utelämnar du `crawler-worker`
+Inför 2.4 pausar du nya jobb, stänger den publika åtkomsten till API:t och
+låter pågående jobb bli klara. Stoppa alla backend- och workerinstanser i den
+tidigare versionen innan du säkerhetskopierar databasen. Om en gammal instans
+sparar en frågelogg under migreringen kan innehållet bli kvar. Kontrollera att
+det andra kommandot inte listar någon container som körs.
+Med Compose-filen från 2.2 utelämnar du `crawler-worker`
 i båda kommandona. Tjänsten tillkom i 2.3.
 
 ```bash
@@ -301,6 +301,12 @@ inte verktygsavbildningen för sig. Från 2.2 vägrar `db-init`, backend, worker
 och webbappen att starta medan en omdöpt miljövariabel är satt utan sin
 ersättare; följ [Uppgradera till 2.2.0](/guides/upgrade-2-2-0) innan du
 uppgraderar dit.
+
+Håll den publika åtkomsten stängd under starten. Referensfilen för Compose
+startar backend före workern. Kontrollera att den nya workern kan bearbeta
+jobb i den allmänna kön och att lagringen är redo innan du öppnar för trafik.
+Om du återställer en säkerhetskopia på 2.4 ska du följa [Efter en
+återställning](/guides/data-retention#after-a-restore) innan du startar några workers.
 
 Behåll en kopia av miljöfiler, krypteringsnyckel, releasepaket och exakt
 Compose-kommando. Vid återställning ska databasen och objektlagringen höra
