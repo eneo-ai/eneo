@@ -1474,6 +1474,11 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
         ("report.xlsx", "Sheet: A |    :  \nSheet: Q1 | Results", True),
         ("report.xlsx", "Sheet: Data |    : \nSheet: Q1 |", True),
         ("report.xlsx", "Sheet: A |  : \nSheet: A | Unnamed: 0:", True),
+        ("report.xlsx", "Sheet: A |  :  | \nSheet: A |  :", True),
+        ("report.xlsx", "Sheet: A |  :   \nSheet: A |  :", False),
+        ("report.xlsx", "Sheet: A |  :  |  |   :", True),
+        ("report.xlsx", "Sheet: A |  :  | :", True),
+        ("report.xlsx", "Sheet: A | \nSheet: A |  :", False),
         (
             "report.xlsx",
             "Sheet: A | Unnamed: 1:  \nSheet: A |  :   | Unnamed: 1:",

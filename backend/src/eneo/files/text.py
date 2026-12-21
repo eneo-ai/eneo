@@ -258,13 +258,15 @@ def _headers_have_text(cells: str) -> bool:
 
 def _blank_workbook_columns(cells: str) -> list[str] | None:
     """Return labels in order, or None if a label or value contains real text."""
+    # A row can have no pairs. Within a row every separator must join two
+    # pairs, otherwise the pipe itself is cell text.
+    if not cells.strip():
+        return []
     columns: list[str] = []
     for pair in cells.split(" | "):
-        if not pair.strip():
-            continue
-        # Pandas generated names for missing headers and suffixes for
-        # repeated whitespace-only headers. Keep the original whitespace.
-        match = re.fullmatch(r"(Unnamed: [0-9]+|\s+\.[0-9]+|\s*):\s*", pair)
+        # Pandas named missing headers and suffixed duplicate labels.
+        # Even a whitespace-only label has at least one character.
+        match = re.fullmatch(r"(Unnamed: [0-9]+|\s+(?:\.[0-9]+)?):\s*", pair)
         if not match:
             return None
         columns.append(match[1])
