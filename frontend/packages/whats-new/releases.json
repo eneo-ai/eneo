@@ -273,6 +273,19 @@
           }
         },
         {
+          "id": "no-access-page-explained",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "See when you lack access to a page",
+            "sv": "Se när du saknar åtkomst till en sida"
+          },
+          "body": {
+            "en": "If you open a link to a page you do not have access to, Eneo now says so and shows the way back to the start page. It used to ask you to wait or to delete your cookies, which did not help.",
+            "sv": "Om du öppnar en länk till en sida du inte har åtkomst till säger Eneo det och visar vägen till startsidan. Tidigare blev du ombedd att vänta eller radera cookies, vilket inte hjälpte."
+          }
+        },
+        {
           "id": "chat-send-files-without-text",
           "type": "fixed",
           "area": "chat",

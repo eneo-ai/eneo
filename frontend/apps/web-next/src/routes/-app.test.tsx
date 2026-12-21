@@ -1130,10 +1130,25 @@ it.each([false, true])(
       router.state.matches.find((match) => match.routeId === "/_app/spaces/$spaceId")?.status
     ).toBe("notFound");
     expect(screen.queryAllByText("Upphandling")).toHaveLength(0);
+    expect(document.title).toBe(`${messages.page_not_found} · Eneo`);
     expect(requestedPaths().filter((path) => path === "/api/v1/spaces/missing/")).toHaveLength(1);
     expect(navigate).not.toHaveBeenCalled();
   }
 );
+
+it("tells someone without access to a space so, in the page, its title and the sidebar", async () => {
+  replies.set(
+    "/api/v1/spaces/closed/",
+    new Response(JSON.stringify({ message: "No permission", eneo_error_code: 9001 }), {
+      status: 403,
+      headers: { [GENERATION]: "document-session", "content-type": "application/json" }
+    })
+  );
+  await renderRoute("/spaces/closed/overview");
+  await screen.findByRole("heading", { name: messages.shell_no_access_title });
+  await waitFor(() => expect(document.title).toBe(`${messages.shell_no_access_title} · Eneo`));
+  expect(screen.queryByText(messages.shell_spaces_load_failed)).toBeNull();
+});
 
 it("uses a fresh space already in the query cache and sets the layout title", async () => {
   const { router } = await renderRoute("/spaces/space-1", undefined, ({ queryClient }) => {

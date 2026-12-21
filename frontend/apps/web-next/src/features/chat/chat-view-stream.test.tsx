@@ -896,7 +896,7 @@ describe("ChatView when generation fails", () => {
 
     expect(await screen.findByText("Din session har gått ut. Logga in igen.")).toBeTruthy();
     expect(spies.announce).toHaveBeenCalledWith("Din session har gått ut. Logga in igen.");
-    fireEvent.click(screen.getByRole("button", { name: "Visa detaljer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expandera" }));
     const list = await screen.findByRole("list", { name: "Tekniska detaljer" });
     expect(
       within(list)
@@ -931,7 +931,7 @@ describe("ChatView when generation fails", () => {
 
     expect(await screen.findByText("Något gick fel. Försök igen.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("{");
-    fireEvent.click(screen.getByRole("button", { name: "Visa detaljer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expandera" }));
     const list = await screen.findByRole("list", { name: "Tekniska detaljer" });
     expect(within(list).getByText("Not authenticated")).toBeTruthy();
     expect(document.body.textContent).not.toContain("{");
@@ -941,16 +941,12 @@ describe("ChatView when generation fails", () => {
     renderInApp(<Harness />);
     ask("Vilken gräns gäller?");
 
-    // A sentence, never the raw error; the original text waits behind "Visa detaljer".
+    // A sentence, never the raw error; the original text waits behind the toggle.
     expect(await screen.findByText("Något gick fel. Försök igen.")).toBeTruthy();
     expect(spies.announce).toHaveBeenCalledWith("Något gick fel. Försök igen.");
-    const details = screen.getByRole("button", { name: "Visa detaljer" });
-    expect(details.getAttribute("aria-expanded")).toBe("false");
-    const region = document.getElementById(details.getAttribute("aria-controls") ?? "")!;
-    expect(region.contains(screen.getByText("Tjänsten svarar inte"))).toBe(true);
-    fireEvent.click(details);
-    expect(details.getAttribute("aria-expanded")).toBe("true");
-    const list = within(region).getByRole("list", { name: "Tekniska detaljer" });
+    expect(screen.queryByText("Tjänsten svarar inte")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expandera" }));
+    const list = screen.getByRole("list", { name: "Tekniska detaljer" });
     expect(within(list).getByText("Tjänsten svarar inte")).toBeTruthy();
     // The failed first question returns to the composer instead of vanishing.
     await waitFor(() =>
