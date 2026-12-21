@@ -94,6 +94,8 @@ export const DEVICE_GROUPS = ["phone", "ipad", "desktop"] as const;
 export function walkTags(walk: `@${string}`, viewport: string): string[] {
   const device = DEVICE_GROUPS.find((group) => viewport.startsWith(group));
   if (!device) throw new Error(`${viewport}: no device group in DEVICE_GROUPS`);
+  // Schedule the mini separately but keep it in focused --grep @ipad runs.
+  if (viewport === "ipad-mini") return [walk, "@mini", "@ipad"];
   return [walk, `@${device}`];
 }
 

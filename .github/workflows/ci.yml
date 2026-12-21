@@ -623,6 +623,8 @@ jobs:
     timeout-minutes: 60
     # Balance by duration. One keyboard walk can take longer than 50
     # individual screen tests. Keep one worker per isolated backend.
+    # In run 50852765690 the tablet and rest jobs took over 19 minutes.
+    # Split off the iPad mini and move migration and shell specs to screens.
     # Split the slow-phone measurements across two stacks by route parity.
     # The upload test stays last on its own stack after queued-result cases.
     # ci-web-next-e2e-legs.mjs checks the disjoint selections against Playwright.
@@ -635,9 +637,9 @@ jobs:
           - { leg: walks-3, grep: "@layout-odd|@a11y-dark", grep_invert: "@upload-worker" }
           - { leg: walks-4, grep: "@contract @phone|@turn", grep_invert: "@upload-worker" }
           - { leg: walks-5, grep: "@layout-even|@a11y-light", grep_invert: "@upload-worker" }
-          - { leg: walks-6, grep: "@keyboard @desktop|@text-size", grep_invert: "@upload-worker" }
-          - { leg: screens, grep: " (admin|assistant|document|editor|forced|knowledge|mcp|resource|sharepoint|skills|space)-[^ ]*[.]spec[.]ts ", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@a11y-routes @ipad|@layout-odd|@a11y-dark|@contract @phone|@turn|@layout-even|@a11y-light|@keyboard @desktop|@text-size" }
-          - { leg: rest, grep: ".", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@a11y-routes @ipad|@layout-odd|@a11y-dark|@contract @phone|@turn|@layout-even|@a11y-light|@keyboard @desktop|@text-size| (admin|assistant|document|editor|forced|knowledge|mcp|resource|sharepoint|skills|space)-[^ ]*[.]spec[.]ts ", upload_worker: true }
+          - { leg: walks-6, grep: "@keyboard @desktop|@text-size|@a11y-routes @mini", grep_invert: "@upload-worker" }
+          - { leg: screens, grep: " (admin|assistant|document|editor|forced|knowledge|mcp|migration|resource|sharepoint|shell|skills|space)-[^ ]*[.]spec[.]ts ", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@a11y-routes @ipad|@layout-odd|@a11y-dark|@contract @phone|@turn|@layout-even|@a11y-light|@keyboard @desktop|@text-size|@a11y-routes @mini" }
+          - { leg: rest, grep: ".", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@a11y-routes @ipad|@layout-odd|@a11y-dark|@contract @phone|@turn|@layout-even|@a11y-light|@keyboard @desktop|@text-size|@a11y-routes @mini| (admin|assistant|document|editor|forced|knowledge|mcp|migration|resource|sharepoint|shell|skills|space)-[^ ]*[.]spec[.]ts ", upload_worker: true }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
