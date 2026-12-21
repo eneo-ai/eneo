@@ -4,24 +4,14 @@ Rules for humans and AI agents working in `frontend/apps/web-next`. The repo
 root [AGENTS.md](../../../AGENTS.md) still applies (documentation and release
 changes).
 
-This app is the optional React/Vite beta with Astryx. SvelteKit remains the
-primary frontend and the default for frontend development; work here must be
-explicitly intended for the beta. See
+This is the primary frontend. Implement all new frontend work here following
 [the frontend development policy](../../../AGENTS.md#frontend-development).
-The UI rules below apply to web-next.
 
-## Vite migration
+## Architecture
 
-On `feat/web-next-vite` and its slice branches, the target is a Vite SPA with
-TanStack Router and Query; FastAPI is the only server. Build framework-neutral
-React in `src/features`, `src/components` and `src/lib`, with routes in
-`src/routes`. Do not reintroduce `src/app` or a frontend auth server. SvelteKit in `apps/web` is the production behaviour reference and
-must not be changed by migration slices.
-
-Follow the migration epic `eneo-web-next-vite-ded5` in Beads from the
-`flows-core` workspace. Land reviewed slices by fast-forward on
-`feat/web-next-vite`; never modify `develop` or merge, approve, close or enable
-auto-merge on a pull request.
+This is a React/Vite SPA with TanStack Router and Query. FastAPI is the only
+server. Keep React in `src/features`, `src/components` and `src/lib`, with routes
+in `src/routes`. Do not reintroduce `src/app` or a frontend auth server.
 
 ## In short
 

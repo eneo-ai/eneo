@@ -1,14 +1,12 @@
 # @eneo/web-next
 
-The optional React/Vite SPA with TanStack Router, TanStack Query and Astryx for Eneo. SvelteKit in
-`frontend/apps/web` is the primary frontend and the default for frontend
-development. Implement ordinary frontend fixes and new features in Svelte;
-work here must be explicitly intended for the beta. See
-[the frontend development policy](../../../AGENTS.md#frontend-development).
+Eneo's primary frontend is a React/Vite SPA with TanStack Router, TanStack
+Query and Astryx. All new features and improvements belong here.
+See [the frontend development policy](../../../AGENTS.md#frontend-development).
 Both apps share the backend, accounts and data.
 
 For deployment, callback registration, the opt-in banner and rollback, use
-[the deployment guide](../docs-site/src/content/guides/deployment.mdx#run-the-react-beta-alongside-the-existing-app).
+[the deployment guide](../docs-site/src/content/guides/deployment.mdx#choose-web-app).
 
 ## Development
 
@@ -38,7 +36,7 @@ does.
 
 The browser suite runs against the production build served by FastAPI:
 `E2E_BASE_URL=http://localhost:8124 bun run test:e2e`. Copy the asset map from the
-running backend image first. See [frontend/TESTING.md](../../TESTING.md#react-beta-vite-and-fastapi)
+running backend image first. See [frontend/TESTING.md](../../TESTING.md#react-vite-and-fastapi)
 for the isolated stack and test credentials; the Vite dev server cannot supply
 the suite's production CSP and hashed chunks.
 
@@ -73,7 +71,7 @@ PUBLIC_ORIGIN=http://localhost:3101
 WIDGET_LOADER_DIR=../frontend/packages/widget-loader
 ```
 
-Build the widget loader from `frontend` with
+The workspace `bun run dev` builds the widget loader automatically. When starting Vite directly, build it from `frontend` with
 `bun run --filter @eneo/widget-loader build`. The backend serves its public
 loader files, manifest and launcher settings in development even with
 `WEB_APP_ENABLED=false`, so the Vite preview and “Test in Eneo” need no built
@@ -122,7 +120,7 @@ preview is a static mock since a template has no widget behind it.
 
 Password login and generic OIDC federation use FastAPI's browser-session
 endpoints and HTTP-only cookies (`__Host-eneo_web` in production, `eneo_web`
-on development localhost). Register the beta's callback with the federation
+on development localhost). Register the app's callback with the federation
 and identity provider as described in the deployment guide. The frontend does
 not hold tokens or OIDC client secrets.
 
