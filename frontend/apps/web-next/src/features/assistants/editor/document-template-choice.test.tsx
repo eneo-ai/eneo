@@ -326,3 +326,46 @@ it("drops a pending template choice when file creation is removed", async () => 
     )
   );
 });
+
+it("keeps the unsaved template when file creation is switched off and back on", async () => {
+  const queryClient = testQueryClient();
+  queryClient.setQueryData(assistantQueryOptions(browserApi, saved.id).queryKey, {
+    ...saved,
+    available_capabilities: [{ purpose: "file_creation", available: true }]
+  });
+  renderInApp(<Harness capabilities />, { queryClient });
+  fireEvent.click(await screen.findByRole("button", { name: "Ändra dokumentmall" }));
+  fireEvent.click(screen.getByRole("radio", { name: /Organisationens standard/ }));
+  const toggle = document.getElementById("assistant-file_creation")!;
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("button", { name: "Ändra dokumentmall" })).toBeNull();
+  fireEvent.click(toggle);
+  await screen.findByText("Dokumentmall: Kommunens mall (organisationens standard)");
+  expect(api.POST).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+  await waitFor(() =>
+    expect(api.POST).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/assistants/{id}/",
+      expect.objectContaining({
+        body: { document_template: { mode: "default", template_id: null } }
+      })
+    )
+  );
+});
+
+it("does not offer an empty save when a new capability and its template are both inactive", async () => {
+  const queryClient = testQueryClient();
+  queryClient.setQueryData(assistantQueryOptions(browserApi, saved.id).queryKey, {
+    ...saved,
+    enabled_capabilities: [],
+    available_capabilities: [{ purpose: "file_creation", available: true }]
+  });
+  renderInApp(<Harness capabilities />, { queryClient });
+  const toggle = document.getElementById("assistant-file_creation")!;
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByRole("button", { name: "Ändra dokumentmall" }));
+  fireEvent.click(await screen.findByRole("radio", { name: /Organisationens standard/ }));
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("button", { name: "Spara" })).toBeNull();
+  expect(api.POST).not.toHaveBeenCalled();
+});

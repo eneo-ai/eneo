@@ -16,18 +16,26 @@ import type { Assistant } from "./use-assistant";
 type Choice = Schema<"DocumentTemplateChoicePublic">;
 
 /** The template followed by this assistant's Word and PDF output. */
-export function AssistantDocumentTemplateChoice({ assistant }: { assistant: Assistant }) {
+export function AssistantDocumentTemplateChoice({
+  assistant,
+  enabled = true
+}: {
+  assistant: Assistant;
+  enabled?: boolean;
+}) {
   const t = useTranslations();
   const statusTarget = useRef<HTMLParagraphElement>(null);
   const rescue = useFocusRescue();
-  const templates = useQuery(availableDocumentTemplatesQueryOptions(browserApi));
+  const templates = useQuery({ ...availableDocumentTemplatesQueryOptions(browserApi), enabled });
   const editable = assistant.permissions?.includes("edit") ?? false;
   const { value: choice, setValue } = useEditorField({
     key: "assistant-document-template",
+    enabled,
     value: assistant.document_template,
     equals: (a, b) => a?.mode === b?.mode && a?.template_id === b?.template_id,
     patch: (document_template) => ({ document_template })
   });
+  if (!enabled) return null;
   const options = templates.data?.items;
   const selected = options?.find((template) => template.id === choice?.template_id);
   const defaultName =

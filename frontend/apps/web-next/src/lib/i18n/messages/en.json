@@ -7939,5 +7939,8 @@
   "editor_mcp_save": "Once saved, changes to MCP servers and tools apply from the visitor’s next question, subject to your organisation’s widget policy. Check what a tool can read or change before enabling it.",
   "editor_unsaved": "Unsaved changes",
   "editor_save_hint": "Changes take effect when you save.",
+  "editor_saving_leave_title": "Save in progress",
+  "editor_saving_leave_description": "You can wait here for the save to finish. If you leave, the save will continue, but you will not see whether it succeeds. Changes you made after choosing Save will be lost.",
+  "editor_saving_leave_confirm": "Leave anyway",
   "editor_name_required": "Enter a name."
 }
