@@ -59,7 +59,7 @@ message's text parts (joined with `\n`) and the per-send options
 
 | Field                     | Type                                       | Notes                                                                                       |
 | ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `question`                | `string`                                   | The user's text.                                                                            |
+| `question`                | `string`                                   | The user's text, or `""` when sending only files.                                           |
 | `stream`                  | `true`                                     | Always `true` on this path.                                                                 |
 | `files`                   | `{ id: string }[]`                         | Uploaded attachment ids (defaults to `[]`).                                                 |
 | `session_id`              | `string \| null`                           | Continue a conversation.                                                                    |

@@ -260,6 +260,22 @@
           }
         },
         {
+          "id": "chat-send-files-without-text",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Send a file without typing a message",
+            "sv": "Skicka en fil utan att skriva ett meddelande"
+          },
+          "body": {
+            "en": "In the beta web app, you can attach one or more files in chat and select Send without typing a question. If a file is still uploading, the chat waits for it to finish.",
+            "sv": "I webbappens beta kan du bifoga en eller flera filer i chatten och välja Skicka utan att skriva en fråga. Om en fil fortfarande laddas upp väntar chatten tills den är klar."
+          }
+        },
+        {
           "id": "react-skill-editor-actions",
           "type": "improved",
           "area": "skills",
