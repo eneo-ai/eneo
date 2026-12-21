@@ -32,7 +32,12 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await startup()
+    try:
+        await startup()
+    except Exception as error:
+        # The API server only reports that its worker failed to boot.
+        logger.error("Startup failed: %s", error, exc_info=True)
+        raise
     # The loopback internal-MCP servers are mounted sub-apps; Starlette does
     # not run a mounted app's lifespan, so the parent must drive their session
     # managers. Skip in OpenAPI-only mode (no startup deps, no requests served).
@@ -72,9 +77,7 @@ async def startup():
         # any other transient storage dependency failure and retry through
         # readiness and reconciliation after startup.
         pass
-    except (ObjectContentConfigurationError, ObjectStoreConnectionError) as error:
-        # The API server only reports that its worker failed to boot.
-        logger.error("Startup refused: %s", error)
+    except (ObjectContentConfigurationError, ObjectStoreConnectionError):
         await object_content_runtime.stop()
         await sessionmanager.close()
         await aiohttp_client.stop()

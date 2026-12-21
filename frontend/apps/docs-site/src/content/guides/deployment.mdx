@@ -1061,6 +1061,10 @@ docker compose logs -f backend
 docker compose logs --tail=100 backend worker
 ```
 
+If the backend stops while it starts, its log has a line beginning with
+`Startup failed:` that says why, for example that it cannot reach the database
+or Redis.
+
 ---
 
 ## Maintenance

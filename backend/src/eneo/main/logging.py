@@ -159,6 +159,8 @@ ContextJSONFormatter = OTELJSONFormatter
 
 # Disable loggers from other packages if loglevel is INFO or above
 for _logger in logging.root.manager.loggerDict:
+    if _logger == "eneo" or _logger.startswith("eneo."):
+        continue
     if get_loglevel() <= logging.DEBUG:
         logging.getLogger(_logger).setLevel(logging.INFO)
     else:
@@ -236,6 +238,16 @@ class SimpleLogger(logging.Logger):
 def get_logger(module_name: str):
     # If we don't add a handler manually one will be created for us
     return SimpleLogger(name=module_name, level=get_loglevel())
+
+
+# The parent of every logging.getLogger(__name__) in this package: those lines
+# get the level and output of get_logger. They stop here, because a plain
+# logging.info(), as in the settings module, gives the root logger a handler of
+# its own, which would print each line again.
+_package_logger = logging.getLogger("eneo")
+_package_logger.handlers = get_logger("eneo").handlers
+_package_logger.setLevel(get_loglevel())
+_package_logger.propagate = False
 
 
 def redact_values(text: str, *values: str, placeholder: str = "[REDACTED]") -> str:

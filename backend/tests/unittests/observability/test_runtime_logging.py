@@ -1,4 +1,8 @@
+import json
 import logging
+import os
+import subprocess
+import sys
 from datetime import timedelta
 
 import pytest
@@ -28,6 +32,34 @@ def test_simple_logger_respects_level_changes_after_logging(
     assert [
         record.getMessage() for record in caplog.records if record.name == logger.name
     ] == ["enabled"]
+
+
+def test_a_module_logger_writes_one_json_line_at_the_default_level():
+    """In its own process: what matters is which loggers exist before the setup
+    runs, and that the root logger gets a plain handler of its own."""
+    program = """
+import logging
+early = logging.getLogger("eneo.imported.before.the.setup")
+import eneo.main.logging
+logging.basicConfig()
+early.error("early module")
+logging.getLogger("eneo.imported.after").info("late module")
+logging.getLogger("eneo.imported.after").debug("too detailed")
+"""
+    run = subprocess.run(
+        [sys.executable, "-c", program],
+        env={**os.environ, "LOGLEVEL": "INFO", "JSON_LOGS": "true"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    lines = [json.loads(line) for line in run.stdout.splitlines()]
+    assert [(line["severity_text"], line["body"]) for line in lines] == [
+        ("ERROR", "early module"),
+        ("INFO", "late module"),
+    ]
+    assert "module" not in run.stderr
 
 
 class FakeRedisSuccess:

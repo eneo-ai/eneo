@@ -1,5 +1,4 @@
 import logging
-import traceback
 import uuid
 from typing import Any, Protocol, cast
 
@@ -82,6 +81,7 @@ from eneo.object_content.object_store_connection import (
     ObjectStoreProbeTlsFailed,
     ObjectStoreProbeUnavailable,
 )
+from eneo.observability.error_log import log_error
 from eneo.server.middleware.cors import add_cors_headers
 from eneo.server.middleware.trace_id import current_trace_id
 from eneo.skills.domain.skill import (
@@ -527,15 +527,16 @@ def add_exception_handlers(app: FastAPI):
         # It runs in ServerErrorMiddleware, outside the CORS and trace
         # middlewares, so this handler adds their headers itself.
         error_id = str(uuid.uuid4())[:8]
-        logger.error(
-            f"Unhandled Exception [error_id={error_id}]",
+        log_error(
+            logger,
+            logging.ERROR,
+            "Unhandled Exception [error_id=%s]",
+            error_id,
+            error=exc,
             extra={
                 "error_id": error_id,
                 "path": request.url.path,
                 "method": request.method,
-                "exception_type": type(exc).__name__,
-                "exception_message": str(exc),
-                "traceback": traceback.format_exc(),
             },
         )
 
@@ -617,16 +618,25 @@ def add_exception_handlers(app: FastAPI):
             else:
                 details = None
 
-            if status_code >= 400:
-                log_level = logging.WARNING if status_code < 500 else logging.ERROR
-                logger.log(
-                    log_level,
+            if status_code >= 500:
+                logger.error(
                     "%s %s → %d: %s",
                     request.method,
                     request.url.path,
                     status_code,
                     message,
                     extra={"details": details, "error_code": error_code},
+                )
+            else:
+                # A refusal's message can repeat what was sent, such as an
+                # e-mail address.
+                logger.warning(
+                    "%s %s → %d: %s",
+                    request.method,
+                    request.url.path,
+                    status_code,
+                    type(exc).__name__,
+                    extra={"error_code": error_code},
                 )
 
             return JSONResponse(

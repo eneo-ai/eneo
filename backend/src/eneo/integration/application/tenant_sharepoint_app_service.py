@@ -260,7 +260,7 @@ class TenantSharePointAppService:
         if existing_app:
             logger.info(
                 f"Updating existing SharePoint app for tenant {tenant_id} "
-                f"to use service account ({service_account_email})"
+                "to use a service account"
             )
             existing_app.update_credentials(
                 client_id=client_id,
@@ -281,8 +281,7 @@ class TenantSharePointAppService:
             return await self.tenant_app_repo.update(existing_app)
         else:
             logger.info(
-                f"Creating new SharePoint service account for tenant {tenant_id} "
-                f"({service_account_email})"
+                f"Creating new SharePoint service account for tenant {tenant_id}"
             )
             new_app = TenantSharePointApp(
                 tenant_id=tenant_id,

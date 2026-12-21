@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@1d665b7565ef
+translationSource: guides/deployment.mdx@64fb9916ee71
 ---
 
 import { Callout } from "nextra/components";
@@ -154,6 +154,10 @@ curl -fsS https://eneo.example.se/api/livez
 curl -fsS https://eneo.example.se/api/healthz
 curl -fsS https://eneo.example.se/version
 ```
+
+Om backend stannar när den startar finns en rad i dess logg som börjar med
+`Startup failed:` och säger varför, till exempel att den inte når databasen
+eller Redis.
 
 `/api/livez` visar att API-processen svarar. `/api/healthz` kontrollerar också
 worker och innehållslagring. På aktuella avbildningar finns `/api/readyz` som
