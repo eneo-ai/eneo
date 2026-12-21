@@ -224,7 +224,7 @@ function KnowledgePill({
 export type ComposerProps = {
   value: string;
   onChange: (value: string) => void;
-  /** Sends the current value (the caller clears it). Never called with an empty draft. */
+  /** Sends the draft when it has text or attachments. The caller clears it. */
   onSubmit: () => void;
   /**
    * Why the question cannot be sent now, besides an empty draft (the context
@@ -356,16 +356,21 @@ export function Composer({
   const unavailableId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useMergedRefs(field, textareaRef);
-  // What stopped the last send, shown at the field until the draft changes.
-  const [problem, setProblem] = useState<string | null>(null);
+  const [showProblem, setShowProblem] = useState(false);
   const canAttach = attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
     enabled: canAttach && attachments.canAddMore
   });
   const hasAttachments = attachments.attachments.length > 0;
+  // A file can arrive from the picker, a drop or a paste without a text change.
+  const blocked =
+    !hasAttachments && value.trim() === ""
+      ? t(canAttach ? "chat_composer_empty_with_attachments" : "chat_composer_empty")
+      : sendBlocked;
+  const problem = showProblem ? blocked : null;
 
   const change = (next: string) => {
-    setProblem(null);
+    setShowProblem(false);
     onChange(next);
   };
 
@@ -379,14 +384,13 @@ export function Composer({
       announce(unavailable);
       return;
     }
-    const missing = value.trim() === "" ? t("chat_composer_empty") : sendBlocked;
-    if (missing) {
+    if (blocked) {
       // Rendered first, so the field is read with its new description.
-      revealProblems(() => setProblem(missing), field.current);
-      announce(missing);
+      revealProblems(() => setShowProblem(true), field.current);
+      announce(blocked);
       return;
     }
-    setProblem(null);
+    setShowProblem(false);
     onSubmit();
   };
 

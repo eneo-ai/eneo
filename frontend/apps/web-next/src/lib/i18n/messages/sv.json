@@ -7653,6 +7653,7 @@
   "audit_config_server_unknown": "Serverläget kunde inte läsas om. Dina ändringar finns kvar.",
   "audit_event": "Händelse",
   "chat_composer_empty": "Skriv en fråga först.",
+  "chat_composer_empty_with_attachments": "Skriv ett meddelande eller bifoga en fil.",
   "chat_context_draft_preserved": "Ditt utkast har bevarats. Du kan ändra det eller börja en ny konversation.",
   "chat_context_rejection_counts": "{used} / {limit} tokens ({excess} över gränsen).",
   "chat_header_space_tail": "I {space}",
