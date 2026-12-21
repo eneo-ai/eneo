@@ -1216,11 +1216,11 @@ For the upgrade to 2.3, also stop every backend and worker replica before
 its migrations and the old Scrapy worker cannot run side by side. Returning to
 2.2 requires restoring the backup taken in the next step.
 
-For the release that empties stored question logs, stop every backend and
-worker of the earlier version before `db-init` as well. Only the new version
-checks for a removal before it stores a log, so a log that an earlier backend or
-worker stores while the migration runs keeps its content. Stop them, then check
-that the second command lists no container. With the 2.2 Compose file,
+For 2.4, pause new work, close public access to the API and let running jobs
+finish. Stop every backend and worker of the previous version before taking
+the backup. An old instance that saves a question log during migration can
+leave its contents intact. Check that the second command lists no running
+containers. With the 2.2 Compose file,
 omit `crawler-worker` from both commands. It was added in 2.3.
 
 ```bash
@@ -1230,8 +1230,7 @@ docker compose --env-file .env --env-file release.env ps --status running backen
 
 Stop replicas that run on other hosts the same way.
 
-When upgrading to the release with app run recovery, start the general workers
-before reopening the API. They accept both old and new app jobs. If a new
+After migration, the general workers accept both old and new app jobs. If a new
 submission loses its queue delivery, maintenance offers the same job again
 after five minutes. A worker has two hours from submission to claim the job
 in the database. If it begins the claim in time, it can still start the job
@@ -1254,6 +1253,11 @@ content needs no second backup artifact.
 ### Pull and deploy
 
 Run these commands with the new release's `docker-compose.yml` in place.
+Keep public access closed during startup. The reference Compose file starts
+the backend before the worker. Before reopening traffic, verify that the new
+general worker can process jobs and check storage readiness as described below.
+When restoring a backup on 2.4, follow [After a restore](/guides/data-retention#after-a-restore)
+before starting any workers.
 `crawler-worker` exists from 2.3, so Compose rejects it with the 2.2 file; with
 the 2.3 file and no running container, stopping it does nothing.
 
