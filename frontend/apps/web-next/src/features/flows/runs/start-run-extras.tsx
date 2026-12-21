@@ -8,7 +8,7 @@ import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { toastApiError } from "@/lib/api/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
-import { RunActionButton } from "./run-action-button";
+import { RunActionButton as RunFormAction } from "./run-action-button";
 import { refusalText } from "./run-messages";
 import {
   fitRunLabel,
@@ -119,6 +119,8 @@ export function RunDialogLayout({
     />
   );
 }
+
+export { RunFormAction };
 
 type Proposal = ReturnType<typeof reuseProposal>;
 
@@ -263,7 +265,7 @@ export function useLastInput({
   const title = t("flow_run_more_reuse_title", { version });
   const control = (
     <div className="flex flex-col items-start gap-1">
-      <RunActionButton
+      <RunFormAction
         label={t("flow_run_more_reuse")}
         icon={<History aria-hidden="true" />}
         size="sm"
@@ -308,11 +310,11 @@ export function useLastInput({
             footer={
               <LayoutFooter>
                 <div className="flex flex-wrap justify-end gap-2 max-sm:flex-col">
-                  <RunActionButton
+                  <RunFormAction
                     label={t(proposal.replaces ? "flow_run_more_reuse_keep" : "cancel")}
                     onClick={cancel}
                   />
-                  <RunActionButton
+                  <RunFormAction
                     label={t(
                       proposal.replaces
                         ? "flow_run_more_reuse_replace"
