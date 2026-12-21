@@ -1094,6 +1094,207 @@ async def test_retry_handoff_rechecks_the_source_after_releasing_the_lease(
 
 
 @pytest.mark.parametrize(
+    "event", ["duplicate", "early", "rescheduled", "reconnected", "manual", "rollback"]
+)
+async def test_deferred_notification_is_bound_to_the_due_attempt(
+    db_container, app, redis_client, dispatches, retry_graph, monkeypatch, event
+):
+    """Only the same connection and deadline can use a deferred notification."""
+    monkeypatch.setattr(get_settings(), "sharepoint_catch_up_after_hours", 0)
+    due = datetime.now(timezone.utc) + timedelta(hours=1) if event == "early" else STALE
+    async with db_container() as c:
+        sid, _ = await _personal_sync_source(c)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        source.last_sync_status = "error"
+        source.full_sync_retry_at = due
+        source.full_sync_retry_count = 1
+        subscription = await _subscribe(c, sid)
+
+    await redis_client.set(sync_lock_key(str(sid)), "busy", ex=60)
+    async with db_container() as c:
+        service = c.sharepoint_webhook_service()
+        assert await service.queue_syncs_for_subscription(subscription) == 0
+        if event == "duplicate":
+            assert await service.queue_syncs_for_subscription(subscription) == 0
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        if event == "rescheduled":
+            source.full_sync_retry_at = STALE + timedelta(hours=1)
+        elif event == "reconnected":
+            other, _ = await _personal_sync_source(c)
+            replacement = await c.session().get(IntegrationKnowledgeDB, other)
+            source.user_integration_id = replacement.user_integration_id
+    assert await redis_client.exists(sync_pending_key(str(sid)))
+    assert not await redis_client.exists(sync_pending_full_key(str(sid)))
+    await redis_client.delete(sync_lock_key(str(sid)))
+    if event == "rollback":
+        async with db_container() as c:
+            assert await _queue_by_path(c, "follow-up", sid) == 1
+            await c.session().rollback()
+        async with asyncio.timeout(5):
+            while await redis_client.exists(sync_queued_key(str(sid))):
+                await asyncio.sleep(0.01)
+        assert not dispatches.calls
+    # Even the early notification's deadline has passed by release time.
+    with freeze_time(
+        datetime.now(timezone.utc) + timedelta(hours=2), real_asyncio=True
+    ):
+        async with db_container() as c:
+            queued = await c.sharepoint_webhook_service().queue_sync_for_knowledge(
+                sid, full=event == "manual"
+            )
+    if event not in ("duplicate", "manual", "rollback"):
+        assert queued is None
+        assert not dispatches.calls
+        return
+    assert queued is not None
+    await dispatches.wait_for(1)
+    assert len(dispatches.calls) == 1
+    job_id, params = dispatches.deliveries[0]
+    if event == "manual":
+        assert isinstance(params, SharepointContentTaskParam)
+        assert params.sync_trigger == "manual"
+    else:
+        assert isinstance(params, SharePointSyncRetry)
+        assert params.expected_retry_at == due
+        # A second worker that loses the lease cannot consume the notification.
+        await redis_client.set(sync_lock_key(str(sid)), "busy-again", ex=60)
+        assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
+        retry_graph.initialize_delta_token.assert_not_awaited()
+        await redis_client.delete(sync_lock_key(str(sid)))
+        async with db_container() as c:
+            assert await _queue_by_path(c, "follow-up", sid) == 1
+        await dispatches.wait_for(2)
+        next_id, successor = dispatches.deliveries[1]
+        assert successor == params
+        assert await pull_sharepoint_content({"job_id": str(next_id)}, successor)
+        retry_graph.initialize_delta_token.assert_awaited_once()
+
+
+async def _add_older_admin(c, admin_user) -> UUID:
+    old_admin = uuid4()
+    await c.session().execute(
+        sa.insert(Users).values(
+            id=old_admin,
+            email="former@example.com",
+            state="active",
+            tenant_id=admin_user.tenant_id,
+            created_at=STALE,
+        )
+    )
+    await c.session().execute(
+        sa.insert(users_roles_table),
+        [{"user_id": old_admin, "role_id": role.id} for role in admin_user.roles],
+    )
+    return old_admin
+
+
+@pytest.mark.parametrize("timing", ["free", "leased"])
+@pytest.mark.parametrize("state", ["due", "cursor", "future"])
+async def test_notification_after_admin_change(
+    db_container,
+    admin_user,
+    app,
+    dispatches,
+    redis_client,
+    retry_graph,
+    monkeypatch,
+    timing,
+    state,
+):
+    """A rejected manual job must hand off a real change even with catch-up off."""
+    monkeypatch.setattr(get_settings(), "sharepoint_catch_up_after_hours", 0)
+    monkeypatch.setattr(
+        TenantAppAuthService, "get_access_token", AsyncMock(return_value="access")
+    )
+    deadline = (
+        STALE if state == "due" else datetime.now(timezone.utc) + timedelta(hours=1)
+    )
+    async with db_container() as c:
+        configured = await _configure_app(c, "app-secret")
+        sid = await _source(c, auth_type="tenant_app", tenant_app_id=configured.id)
+        old_admin = await _add_older_admin(c, admin_user)
+        if state != "cursor":
+            source = await c.session().get(IntegrationKnowledgeDB, sid)
+            source.delta_token = None
+            source.last_sync_status = "error"
+            source.full_sync_retry_at = deadline
+            source.full_sync_retry_count = 1
+    async with db_container() as c:
+        await c.sharepoint_webhook_service().queue_sync_for_knowledge(sid, full=True)
+    await dispatches.wait_for(1)
+    job_id, manual = dispatches.deliveries[0]
+    assert manual.user_id == old_admin
+    async with db_container() as c:
+        await c.session().execute(
+            sa.delete(users_roles_table).where(users_roles_table.c.user_id == old_admin)
+        )
+
+    async def notify():
+        async with db_container() as c:
+            eligible = await c.user_repo().list_tenant_admins(
+                tenant_id=admin_user.tenant_id
+            )
+            assert [user.id for user in eligible] == [admin_user.id]
+            assert bool(await redis_client.exists(sync_lock_key(str(sid)))) == (
+                timing == "leased"
+            )
+            await _queue_by_path(c, "notification", sid)
+
+    # Deliver at the last point when the notification still sees the lease.
+    callbacks: set[asyncio.Task[None]] = set()
+
+    def after_commit(session, *, on_commit, on_rollback):
+        async def release():
+            if timing == "leased":
+                await notify()
+            await on_commit()
+
+        after_outer_transaction(
+            session, on_commit=release, on_rollback=on_rollback, tasks=callbacks
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "eneo.integration.tasks.integration_task.after_outer_transaction",
+            after_commit,
+        )
+        assert not await pull_sharepoint_content({"job_id": str(job_id)}, manual)
+        await asyncio.gather(*callbacks)
+    if timing == "free":
+        await notify()
+    retry_graph.initialize_delta_token.assert_not_awaited()
+    async with db_container() as c:
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        if state != "cursor":
+            assert (source.full_sync_retry_at, source.full_sync_retry_count) == (
+                deadline,
+                1,
+            )
+        queued = list(
+            await c.session().scalars(
+                sa.select(Jobs.task).where(
+                    Jobs.status == "queued", Jobs.user_id == admin_user.id
+                )
+            )
+        )
+    if state == "future":
+        assert not queued
+        return
+    assert queued == [
+        "pull_sharepoint_content" if state == "due" else "sync_sharepoint_delta"
+    ]
+    await dispatches.wait_for(2)
+    next_id, successor = dispatches.deliveries[1]
+    assert successor.user_id == admin_user.id
+    if state == "due":
+        assert isinstance(successor, SharePointSyncRetry)
+        assert successor.expected_retry_at == deadline
+        assert successor.id == manual.id
+        assert await pull_sharepoint_content({"job_id": str(next_id)}, successor)
+        retry_graph.initialize_delta_token.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
     "path", ["manual-full", "pending-change", "notification", "first-change", "retry"]
 )
 @pytest.mark.parametrize(
@@ -1126,20 +1327,7 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
                 source.last_sync_status = "error"
                 source.full_sync_retry_at = STALE
                 source.full_sync_retry_count = 1
-        old_admin = uuid4()
-        await c.session().execute(
-            sa.insert(Users).values(
-                id=old_admin,
-                email="former@example.com",
-                state="active",
-                tenant_id=admin_user.tenant_id,
-                created_at=STALE,
-            )
-        )
-        await c.session().execute(
-            sa.insert(users_roles_table),
-            [{"user_id": old_admin, "role_id": role.id} for role in admin_user.roles],
-        )
+        old_admin = await _add_older_admin(c, admin_user)
     full = path == "manual-full"
     marker = (sync_pending_full_key if full else sync_pending_key)(str(sid))
     async with db_container() as c:

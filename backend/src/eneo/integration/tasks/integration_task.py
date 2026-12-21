@@ -31,6 +31,7 @@ from eneo.integration.infrastructure.repo_impl.integration_knowledge_repo_impl i
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     leave_marker,
     release_sync_queue_slot,
+    sync_pending_retry_key,
 )
 from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_lock_key as _lock_key,
@@ -335,6 +336,18 @@ async def _sync_lease(
         run_detached(release())
 
     try:
+        if isinstance(params, SharePointSyncRetry):
+            # Only the holder can settle this exact attempt. Consume its
+            # notification even on a skip so it cannot queue itself forever.
+            key = sync_pending_retry_key(
+                params.integration_knowledge_id, params.id, params.expected_retry_at
+            )
+            try:
+                await redis_client.delete(key)
+            except (RedisError, OSError) as exc:
+                raise _SyncStartUnavailable(
+                    "Could not acknowledge the retry notification"
+                ) from exc
         yield redis_client, True
     except SharePointSyncUserUnavailable:
         user_unavailable = True

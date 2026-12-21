@@ -61,6 +61,7 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_lock_key,
     sync_pending_full_key,
     sync_pending_key,
+    sync_pending_retry_key,
     sync_queued_key,
 )
 from eneo.jobs.job_models import Task
@@ -389,7 +390,7 @@ class SharepointWebhookService:
             knowledge_db,
             user_integration_db,
         ) in await self._fetch_knowledge_by_subscription(subscription.id):
-            if await self._deferred_to_running_sync(str(knowledge_db.id)):
+            if await self._deferred_to_running_sync(knowledge_db):
                 continue
             if await self._queue_sync(
                 knowledge_db,
@@ -525,7 +526,7 @@ class SharepointWebhookService:
                 )
                 continue
 
-            if await self._deferred_to_running_sync(knowledge_id_str):
+            if await self._deferred_to_running_sync(knowledge_db):
                 queued_knowledge.add(knowledge_id_str)
                 continue
 
@@ -641,6 +642,21 @@ class SharepointWebhookService:
             or ("onedrive" if resource_type == "drive" else "site"),
         )
 
+    @staticmethod
+    def _notification_retry_at(
+        knowledge: IntegrationKnowledgeDBModel,
+    ) -> datetime | None:
+        """Only a notification received after the deadline can replace catch-up."""
+        due = knowledge.full_sync_retry_at
+        if (
+            knowledge.delta_token
+            or due is None
+            or get_settings().sharepoint_catch_up_after_hours != 0
+            or due > datetime.now(timezone.utc)
+        ):
+            return None
+        return due
+
     async def _queue_sync(
         self,
         knowledge_db: IntegrationKnowledgeDBModel,
@@ -667,17 +683,18 @@ class SharepointWebhookService:
                 full_sync_retry_at=knowledge_db.full_sync_retry_at,
             )
         ):
-            # With catch-up off, a real notification is the only automatic
-            # delivery path. Send the scheduled attempt, never an unrestricted
-            # full sync. The worker rechecks this exact deadline under lease.
-            due = knowledge_db.full_sync_retry_at
-            if (
-                notification_resource is None
-                or get_settings().sharepoint_catch_up_after_hours != 0
-                or due is None
-                or due > datetime.now(timezone.utc)
-            ):
+            due = self._notification_retry_at(knowledge_db)
+            if due is None:
                 return None
+            if notification_resource is None:
+                # A deferred notification may deliver only the same attempt.
+                # The worker acknowledges it under the lease. A queue
+                # reservation or rolled-back insert cannot serve a change.
+                key = sync_pending_retry_key(
+                    knowledge_db.id, user_integration_db.id, due
+                )
+                if not await self.redis_client.exists(key):
+                    return None
             retry_at = due
         knowledge_id_str = str(knowledge_db.id)
         user_cache = context.users
@@ -1103,7 +1120,9 @@ class SharepointWebhookService:
             session.sync_session, on_commit=committed, on_rollback=rolled_back
         )
 
-    async def _deferred_to_running_sync(self, knowledge_id: str) -> bool:
+    async def _deferred_to_running_sync(
+        self, knowledge: IntegrationKnowledgeDBModel
+    ) -> bool:
         """Leave the pending marker instead of a job while a sync holds the lease.
 
         Graph sends several notifications per change and most carry no item
@@ -1115,6 +1134,7 @@ class SharepointWebhookService:
         A marker that the holder may not read (``marker_then_recheck``) is
         served by the job queued now.
         """
+        knowledge_id = str(knowledge.id)
         try:
             if not await self.redis_client.exists(sync_lock_key(knowledge_id)):
                 return False
@@ -1125,7 +1145,15 @@ class SharepointWebhookService:
                 type(exc).__name__,
             )
             return False
-        if not await marker_then_recheck(self.redis_client, knowledge_id):
+        due = self._notification_retry_at(knowledge)
+        retry_key = (
+            sync_pending_retry_key(knowledge.id, knowledge.user_integration_id, due)
+            if due is not None
+            else None
+        )
+        if not await marker_then_recheck(
+            self.redis_client, knowledge_id, retry_key=retry_key
+        ):
             return False
         logger.info(
             "Knowledge %s is being synced; left a pending marker for the lease "
