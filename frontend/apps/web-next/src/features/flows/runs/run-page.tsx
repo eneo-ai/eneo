@@ -72,8 +72,8 @@ import {
 import {
   CancelRunButton,
   RetryRunButton,
-  retryFactsFromGraph,
   runActions,
+  runRetryFacts,
   type RunActionNotice
 } from "./run-actions";
 import { ReviewPanel } from "./review-panel";
@@ -606,11 +606,12 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
     (time ? t("flow_runs_run_title", { time }) : t("flow_runs_run_title_plain"));
 
   // Previous results can stay on screen, but must never qualify a step for reuse.
-  const currentDetail = readSignature === signature ? detailRead.data : undefined;
+  const awaitingDetail = !hasAnswered(detail) && !detail.isError;
+  const awaitingSteps = !hasAnswered(steps) && !steps.isError;
   const retryFacts =
-    currentDetail && stepsRead.data
-      ? { steps: stepViews, error: currentDetail.error }
-      : retryFactsFromGraph(progress.data?.graph, currentDetail?.error);
+    progress.data && readSignature === signature && !awaitingDetail
+      ? runRetryFacts(progress.data.graph, detailRead.data, stepsRead.data ? stepViews : undefined)
+      : null;
   const person = {
     canRun: can("flows_run") && flow.permissions.can_run,
     userId: user.id,
@@ -621,9 +622,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   const waitingForRetry =
     summary?.status === "failed" &&
     !retryFacts &&
-    (currentDetail
-      ? !steps.failureCount && steps.isFetching
-      : !detail.failureCount && detail.isFetching) &&
+    ((awaitingDetail && detail.isFetching) || (awaitingSteps && steps.isFetching)) &&
     runActions(summary, person, { steps: stepViews }).retry;
   const showNewRun = offers?.newRun && !waitingForRetry;
   const [starting, setStarting] = useState(false);

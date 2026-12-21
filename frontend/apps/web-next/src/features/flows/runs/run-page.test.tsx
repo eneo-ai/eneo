@@ -5229,7 +5229,7 @@ describe("FlowRunPage on a phone", () => {
     expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
   });
 
-  function failHttpWithUnavailableSteps(firstStatus: "completed" | null) {
+  function failHttp(firstStatus: "completed" | null) {
     failedWith("typed_io_http_non_success", false, { step_order: 2 });
     state.routes[GRAPH] = () => ({
       body: makeRunGraph([
@@ -5237,33 +5237,69 @@ describe("FlowRunPage on a phone", () => {
         { order: 2, label: "Läs", status: "failed" }
       ])
     });
-    state.routes[STEPS] = () => ({ status: 503, body: { message: "Busy" } });
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, { status: "failed", error_code: "typed_io_http_non_success" })
+      ]
+    });
   }
 
-  it("retries a later HTTP failure using the current graph when step results cannot refresh", async () => {
-    await showRunningReader();
-    failHttpWithUnavailableSteps("completed");
-    const release = holdAnswers(DETAIL);
-    const retryRoute = "POST /api/v1/flows/{id}/runs/{run_id}/retry/";
-    state.routes[retryRoute] = () => ({
-      status: 201,
-      body: { created: true, first_executed_step_order: 2, run: makeRunSummary({ id: "run-2" }) }
-    });
-    await act(() => vi.advanceTimersByTimeAsync(2_100));
-    await screen.findByText(messages.query_error_refresh_title);
-    expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
-    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  it.each([STEPS, DETAIL])(
+    "can retry a later HTTP failure when %s cannot refresh",
+    async (unavailable) => {
+      await showRunningReader();
+      failHttp("completed");
+      state.routes[unavailable] = () => ({ status: 503, body: { message: "Busy" } });
+      const release = holdAnswers(unavailable === DETAIL ? STEPS : DETAIL);
+      const retryRoute = "POST /api/v1/flows/{id}/runs/{run_id}/retry/";
+      state.routes[retryRoute] = () => ({
+        status: 201,
+        body: { created: true, first_executed_step_order: 2, run: makeRunSummary({ id: "run-2" }) }
+      });
+      await act(() => vi.advanceTimersByTimeAsync(2_100));
+      await screen.findByText(messages.query_error_refresh_title);
+      expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
 
-    release();
+      release();
+      const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
+      expect(retry.getAttribute("data-variant")).toBe("primary");
+      fireEvent.click(retry);
+      await waitFor(() => expect(calls(retryRoute)).toHaveLength(1));
+    }
+  );
+
+  it("keeps the retry button in place while rechecking unavailable details", async () => {
+    await showRunningReader();
+    failHttp("completed");
+    state.routes[DETAIL] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
     const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
-    expect(retry.getAttribute("data-variant")).toBe("primary");
-    fireEvent.click(retry);
-    await waitFor(() => expect(calls(retryRoute)).toHaveLength(1));
+
+    const release = holdAnswers(DETAIL);
+    const reads = calls(DETAIL).length;
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+    await waitFor(() => expect(calls(DETAIL).length).toBeGreaterThan(reads));
+    expect(retry.isConnected).toBe(true);
+    release();
+  });
+
+  it("does not infer retry from the graph alone when both reads fail", async () => {
+    await showRunningReader();
+    failHttp("completed");
+    for (const route of [DETAIL, STEPS]) {
+      state.routes[route] = () => ({ status: 503, body: { message: "Busy" } });
+    }
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
   });
 
   it("does not infer a reusable first step from a previous result when the graph lacks a status", async () => {
     await showRunningReader();
-    failHttpWithUnavailableSteps(null);
+    failHttp(null);
+    state.routes[STEPS] = () => ({ status: 503, body: { message: "Busy" } });
     await act(() => vi.advanceTimersByTimeAsync(2_100));
     await screen.findByText(messages.query_error_refresh_title);
     await screen.findByRole("button", { name: messages.flow_runs_new_run });

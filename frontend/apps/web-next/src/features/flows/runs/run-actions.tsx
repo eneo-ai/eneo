@@ -7,7 +7,7 @@ import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog"
 import { EneoApiError } from "@/lib/api/errors";
 import { RunActionButton } from "./run-action-button";
 import { refusalText } from "./run-messages";
-import { runStepViews } from "./run-progress";
+import { runStepViews, type RunStepView } from "./run-progress";
 import { runHref } from "./run-routes";
 import { startedByUser } from "./run-starter";
 import { isCancellable, runStatusView } from "./run-status";
@@ -16,6 +16,7 @@ import {
   newIdempotencyKey,
   retryRun,
   runKeys,
+  type RunDetail,
   type RunError,
   type RunGraph,
   type RunRetry,
@@ -46,14 +47,40 @@ export type RunHeldBack = "unpublished" | "version_changed" | "starter_only";
 
 const EMPTY_EXTRACTION = "typed_io_empty_extraction";
 
-/** An extraction failure needs the failed step's result to tell whether a file must change. */
-export function retryFactsFromGraph(
-  graph: RunGraph | undefined,
-  error: RunError | null | undefined
+/** Use only current reads. An extraction failure needs both to identify a missing document. */
+export function runRetryFacts(
+  graph: RunGraph,
+  detail: Pick<RunDetail, "error"> | undefined,
+  steps: readonly RunStepView[] | undefined
 ) {
-  if (!graph || !error?.code || error.code === EMPTY_EXTRACTION) return null;
-  const steps = runStepViews(graph, null);
-  return steps.find((step) => step.order === 1)?.status ? { steps, error } : null;
+  if (detail && steps) return { steps, error: detail.error };
+  if (!steps) {
+    const error = detail?.error;
+    if (!error?.code || error.code === EMPTY_EXTRACTION) return null;
+    const statuses = runStepViews(graph, null);
+    return statuses.find((step) => step.order === 1)?.status ? { steps: statuses, error } : null;
+  }
+
+  // Later steps can inherit the same failure without running. Check the first
+  // step after the completed prefix, where the server would resume.
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  for (const [index, { order, result }] of steps.entries()) {
+    if (!result || order !== index + 1) return null;
+    const node = nodes.get(result.step_id);
+    if (node?.step_order !== order || node.run_status !== result.status) return null;
+    if (result.status === "completed") continue;
+    if (
+      index === 0 ||
+      result.status !== "failed" ||
+      !result.started_at ||
+      !result.error_code ||
+      result.error_code === EMPTY_EXTRACTION ||
+      result.document_text_missing
+    )
+      return null;
+    return { steps };
+  }
+  return null;
 }
 
 /**

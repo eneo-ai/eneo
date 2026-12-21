@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { runActions } from "./run-actions";
-import { makeRunStep, makeRunSummary } from "./run-fixtures";
+import { runActions, runRetryFacts } from "./run-actions";
+import { makeRunGraph, makeRunStep, makeRunSummary } from "./run-fixtures";
+import { runStepViews } from "./run-progress";
 import type { RunError } from "./runs-api";
 
 const person = { canRun: true, userId: "user-1", publishedVersion: 3 };
@@ -13,6 +14,58 @@ const firstFailed = [
   { order: 1, status: "failed" },
   { order: 2, status: null }
 ];
+
+describe("retry without run detail", () => {
+  const graph = makeRunGraph([
+    { order: 1, label: "Hämta", status: "completed" },
+    { order: 2, label: "Läs", status: "failed" },
+    { order: 3, label: "Skriv", status: "failed" }
+  ]);
+  const failure = makeRunStep(2, { status: "failed", error_code: "typed_io_http_non_success" });
+
+  it("preserves the retry rules for the current publication and starter", () => {
+    const facts = runRetryFacts(graph, undefined, runStepViews(graph, [makeRunStep(1), failure]));
+    expect(runActions(failed, person, facts).primary).toBe("retry");
+    for (const change of [{ canRun: false }, { userId: "another" }, { publishedVersion: 4 }]) {
+      expect(runActions(failed, { ...person, ...change }, facts).retry).toBe(false);
+    }
+  });
+
+  it("requires a nonempty, uninterrupted prefix before the failure", () => {
+    const steps = runStepViews(graph, [makeRunStep(1), failure]);
+    const firstFails = makeRunGraph([{ order: 1, label: "Läs", status: "failed" }]);
+    const first = makeRunStep(1, { status: "failed", error_code: failure.error_code });
+    expect(runRetryFacts(firstFails, undefined, runStepViews(firstFails, [first]))).toBeNull();
+    expect(runRetryFacts(graph, undefined, steps.slice(1))).toBeNull();
+  });
+
+  it.each([{ run_status: null }, { run_status: "running" }, { id: "another" }])(
+    "requires the graph to confirm the completed prefix %j",
+    (change) => {
+      const current = {
+        ...graph,
+        nodes: graph.nodes.map((node) => (node.step_order === 1 ? { ...node, ...change } : node))
+      };
+      const steps = runStepViews(current, [makeRunStep(1), failure]);
+      expect(runRetryFacts(current, undefined, steps)).toBeNull();
+    }
+  );
+
+  it.each([
+    { step_id: "another" },
+    { started_at: null },
+    { error_code: null },
+    { error_code: "typed_io_empty_extraction" as const },
+    { document_text_missing: true }
+  ])("does not use a later failure to override missing or conflicting evidence %j", (change) => {
+    const steps = runStepViews(graph, [
+      makeRunStep(1),
+      { ...failure, ...change },
+      makeRunStep(3, { status: "failed", error_code: failure.error_code })
+    ]);
+    expect(runRetryFacts(graph, undefined, steps)).toBeNull();
+  });
+});
 
 describe("runActions", () => {
   it("offers a retry only when the core has a completed first step to reuse", () => {
