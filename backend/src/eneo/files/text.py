@@ -203,20 +203,38 @@ _WORKBOOK_HEADERS: Final = "headers:"
 # Sheet names can contain newlines and pipes, but no colon. Consume the
 # full prefix before treating any following line as a cell continuation.
 _WORKBOOK_ROW_PREFIX: Final = r"Sheet: [^:]+ \|"
-_WORKBOOK_ROWS: Final = re.compile(rf"{_WORKBOOK_ROW_PREFIX}[^\n]*|[^\n]+")
+_WORKBOOK_ROWS: Final = re.compile(rf"^{_WORKBOOK_ROW_PREFIX}", re.MULTILINE)
 
 
-def _workbook_row_has_text(line: str, *, first: bool) -> bool:
-    """Older extracts emitted a sheet label and column separators for blank rows."""
-    if not line.startswith("Sheet: "):
-        return bool(line.strip())  # continuation of a multiline cell
-    colon = line.find(":", len("Sheet: "))
-    separator = line.rfind(" | ", 0, colon)
-    if colon < 0 or separator < 0:
-        # A blank legacy row ends at the separator. A continuation line
-        # such as "Sheet: Q1 | Results" still contains cell text.
-        return not first and not line.rstrip().endswith(" |")
-    cells = line[separator + 3 :]
+def _workbook_has_text(body: str) -> bool:
+    """Read legacy rows without splitting a multiline cell at every newline."""
+    rows = _WORKBOOK_ROWS.finditer(body)
+    row = next(rows, None)
+    pairs = 0
+    while row is not None:
+        following = next(rows, None)
+        end = following.start() if following else len(body)
+        cells = body[row.end() : end].removeprefix(" ").rstrip("\n")
+        if _workbook_cells_have_text(cells):
+            return True
+
+        # Forward filling kept a column on every later row once it had a
+        # value. Fewer pairs, or a different sheet after a single newline,
+        # means the apparent marker is actually cell text.
+        count = cells.count(" | ") + 1 if cells.strip() else 0
+        if count < pairs:
+            return True
+        if body.endswith("\n\n", 0, end):
+            pairs = 0
+        elif following and following[0] != row[0]:
+            return True
+        else:
+            pairs = count
+        row = following
+    return False
+
+
+def _workbook_cells_have_text(cells: str) -> bool:
     if cells.startswith(_WORKBOOK_HEADERS):
         headers = cells.removeprefix(_WORKBOOK_HEADERS).removeprefix(" ")
         if not headers:
@@ -281,13 +299,7 @@ def document_body(
     """Exclude the workbook's leading filename paragraph, including on stored uploads."""
     if is_workbook_mimetype(mimetype) and text.startswith(_WORKBOOK_TITLE):
         body = _workbook_rows(text, filename)
-        # Stop on the first readable row without allocating a list of all rows.
-        if not any(
-            _workbook_row_has_text(row[0], first=row.start() == 0)
-            for row in _WORKBOOK_ROWS.finditer(body)
-        ):
-            return ""
-        return body
+        return body if _workbook_has_text(body) else ""
     return text
 
 
