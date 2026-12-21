@@ -3,10 +3,10 @@ import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
 import { Text } from "@astryxdesign/core/Text";
 import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useId, type ReactNode, type Ref } from "react";
-import { formatCalendarDate } from "@/lib/calendar-date";
 import { formatBytes } from "@/lib/format";
 import { StructuredPreview } from "./structured-run-fields";
-import { displayRunNumber, fieldLabel } from "./run-contract";
+import { RunAnswer } from "./run-answer";
+import { fieldLabel } from "./run-contract";
 import { inputLabel } from "./run-file-inputs";
 import type { RunContract, RunFormField } from "./runs-api";
 import { inputsComeFirst, summaryIsEmpty, type StartSummary } from "./start-run-checks";
@@ -198,21 +198,7 @@ export function RunInputDetails({
       {filesFirst ? files : null}
       {summary.fields.map(({ field, value }) => (
         <MetadataListItem key={field.name} label={fieldLabel(field)}>
-          {Array.isArray(value) ? (
-            <ul className="m-0 list-disc space-y-1 ps-4 wrap-anywhere">
-              {value.map((item, index) => (
-                <li key={index}>{item}</li>
-              ))}
-            </ul>
-          ) : (
-            <span className="wrap-anywhere">
-              {field.type === "date"
-                ? formatCalendarDate(value, locale, { dateStyle: "long" })
-                : field.type === "number"
-                  ? displayRunNumber(value, locale)
-                  : value}
-            </span>
-          )}
+          <RunAnswer field={field} value={value} />
           {showFieldUsage && <FieldUsage field={field} />}
         </MetadataListItem>
       ))}

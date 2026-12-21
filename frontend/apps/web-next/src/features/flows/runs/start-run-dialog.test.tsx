@@ -1281,6 +1281,48 @@ describe("StartRunDialog", () => {
     expect(start?.init.body).toMatchObject({ input_payload_json: { antal } });
   });
 
+  it("shows previous answers in the same format as the final check", async () => {
+    const text = "Första raden\nAndra raden";
+    const source = makeRunSummary({ flow_version: 3 });
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({
+        ...source,
+        input_payload_json: { antal: 7.5, dag: "2026-11-12", val: ["A", "B"], text }
+      })
+    });
+    const { dialog } = await openDialog(
+      makeContract({
+        published_flow_version: 4,
+        requires_text_input: true,
+        form_fields: [
+          { name: "antal", label: "Antal", type: "number" },
+          { name: "dag", label: "Dag", type: "date" },
+          { name: "val", label: "Val", type: "multiselect", options: ["A", "B"] },
+          { name: "kommentar", label: "Kommentar", type: "text" }
+        ]
+      })
+    );
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Kommentar/), { target: { value: "Eget svar" } });
+    fireEvent.click(await view.findByRole("button", { name: messages.flow_run_more_reuse }));
+    const preview = await screen.findByRole("dialog", { name: /version 3/ });
+    function expectAnswers(panel: HTMLElement) {
+      const answers = within(panel);
+      expect(answers.getByText("7,5")).toBeTruthy();
+      expect(answers.getByText("12 november 2026")).toBeTruthy();
+      expect(answers.getByText("Första raden Andra raden").textContent).toBe(text);
+      const options = within(answers.getByRole("list")).getAllByRole("listitem");
+      expect(options.map((option) => option.textContent)).toEqual(["A", "B"]);
+    }
+    expectAnswers(preview);
+    expect(within(preview).getByText(messages.flow_run_more_reuse_clear)).toBeTruthy();
+    fireEvent.click(button(preview, messages.flow_run_more_reuse_replace));
+    expect(view.queryByDisplayValue("Eget svar")).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expectAnswers(await view.findByRole("region", { name: messages.flow_runs_summary_title }));
+  });
+
   it.each([3, 4])(
     "reuses my answers from version %i on demand, without old files",
     async (version) => {
@@ -1463,13 +1505,23 @@ describe("StartRunDialog", () => {
     });
     await finish();
     const preview = await screen.findByRole("dialog", { name: /version 4/ });
+    expect(preview).toBe(dialog);
+    const answers = within(preview).getAllByRole("definition");
+    expect(answers.map((answer) => answer.textContent)).toEqual([
+      messages.flow_run_more_reuse_current + "Mitt svar",
+      messages.flow_run_more_reuse_after + "Bygglov"
+    ]);
+    expect(within(preview).queryByRole("textbox")).toBeNull();
     expect(within(preview).getByText(messages.flow_run_more_reuse_name_kept)).toBeTruthy();
     expect(within(preview).getByText(messages.flow_run_more_reuse_files_kept)).toBeTruthy();
     expect(button(preview, messages.flow_run_more_reuse_replace).getAttribute("type")).toBe(
       "button"
     );
-    expect(document.activeElement).not.toBe(button(preview, messages.flow_run_more_reuse_replace));
+    expect(document.activeElement).toBe(within(preview).getByRole("region", { name: /version 4/ }));
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
     fireEvent.click(button(preview, messages.flow_run_more_reuse_keep));
+    expect(document.activeElement).toBe(reuse);
     expect(within(dialog).getByDisplayValue("Mitt svar")).toBeTruthy();
     api.routes[DETAIL] = () => ({
       body: makeRunDetail({
@@ -1482,10 +1534,80 @@ describe("StartRunDialog", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: messages.flow_run_more_reuse_replace })
     );
+    expect(document.activeElement).toBe(reuse);
     expect(within(dialog).getByDisplayValue("Bygglov")).toBeTruthy();
     expect(within(dialog).getByDisplayValue("Min körning")).toBeTruthy();
     expect(within(dialog).getByText(/brev.pdf/)).toBeTruthy();
   });
+
+  it("leaves the dialog dismissible if the contract is removed during a preview", async () => {
+    const { dialog, finish, queryClient } = await pendingReuse(contract, (form) => {
+      fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Eget" } });
+    });
+    await finish();
+    await screen.findByRole("button", { name: messages.flow_run_more_reuse_replace });
+    api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => queryClient.resetQueries({ queryKey: runKeys.contract("flow-1") }));
+    await within(dialog).findByText(messages.flow_runs_contract_failed);
+    expect(screen.queryByRole("button", { name: messages.flow_run_more_reuse_replace })).toBeNull();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("does not pass the second tap on Replace to a new footer action in its place", async () => {
+    const { dialog, finish } = await pendingReuse(contract, (form) => {
+      fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Eget" } });
+    });
+    await finish();
+    const replace = button(dialog, messages.flow_run_more_reuse_replace);
+    vi.spyOn(replace, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 400, 300, 44));
+    const tap = { detail: 1, clientX: 120, clientY: 420 };
+    fireEvent.click(replace, tap);
+    expect(fireEvent.click(button(dialog, messages.cancel), tap)).toBe(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const next = button(dialog, messages.flow_runs_summary_next);
+    expect(fireEvent.click(next, { ...tap, detail: 2 })).toBe(false);
+    expect(fireEvent.click(next, { ...tap, clientY: 350 })).toBe(true);
+    expect(within(dialog).getByText("Lägg till en fil i Brevet.")).toBeTruthy();
+  });
+
+  it.each(["escape", "source", "version", "refresh failed"])(
+    "returns from a preview to the same draft without submitting (%s)",
+    async (change) => {
+      const { dialog, finish, reuse, queryClient } = await pendingReuse(contract, (form) => {
+        fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Eget" } });
+      });
+      await finish();
+      const replace = await screen.findByRole("button", {
+        name: messages.flow_run_more_reuse_replace
+      });
+      replace.focus();
+      if (change === "escape") fireEvent.keyDown(replace, { key: "Escape" });
+      if (change === "source") {
+        api.routes[LIST] = () => ({ body: { items: [] } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.list("flow-1") }));
+      }
+      if (change === "version") {
+        api.routes[CONTRACT] = () => ({ body: { ...contract, published_flow_version: 5 } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      }
+      if (change === "refresh failed") {
+        api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      }
+      await waitFor(() => expect(replace.isConnected).toBe(false));
+      const field = within(dialog).getByDisplayValue("Eget");
+      if (change === "refresh failed") {
+        expect(document.activeElement).toBe(
+          within(dialog).getByRole("button", { name: /^Försök igen/ })
+        );
+      } else {
+        expect(document.activeElement).toBe(change === "source" ? field : reuse);
+      }
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+    }
+  );
 
   it("says why the last run's input could not be read, with the error id for support", async () => {
     const error = vi.spyOn(toast, "error");
