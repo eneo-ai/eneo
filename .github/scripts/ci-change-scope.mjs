@@ -85,6 +85,7 @@ export function planCi(files, eventName, { publication = false } = {}) {
       frontend: scope.frontend,
       "frontend-e2e": scope.frontend_e2e,
       "frontend-web-next": scope.web_next,
+      "frontend-web-next-tests": scope.web_next,
       "frontend-web-next-e2e": scope.web_next_e2e,
       "schema-drift": scope.schema,
       "docker-builds": images.length > 0,
