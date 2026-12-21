@@ -88,7 +88,7 @@ function AssistantDescriptionDialog({
             <FormButton
               type="submit"
               variant="primary"
-              label={t(mode === "add" ? "add_to_group" : "save")}
+              label={t(mode === "add" ? "add_to_group" : "apply")}
             />
           </DialogFooter>
         </form>

@@ -2,7 +2,7 @@ import { useTranslations } from "use-intl";
 import { ResourceAttachmentsSection } from "@/features/files/resource-attachments-section";
 import { useAppContext } from "@/components/providers/app-context";
 import type { assistantToolModel } from "./effective-config";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
+import type { Assistant } from "./use-assistant";
 
 export function AttachmentsSection({
   assistant,
@@ -12,7 +12,6 @@ export function AttachmentsSection({
   model: ReturnType<typeof assistantToolModel>;
 }) {
   const t = useTranslations();
-  const update = useUpdateAssistant(assistant.id);
   const { settings } = useAppContext();
 
   return (
@@ -24,7 +23,6 @@ export function AttachmentsSection({
         fileReferencesEnabled: settings.file_references_enabled === true,
         selectedModel: model
       }}
-      onSave={(attachments) => update.mutateAsync({ attachments })}
     />
   );
 }

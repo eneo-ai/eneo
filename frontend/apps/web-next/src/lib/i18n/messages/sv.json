@@ -7246,8 +7246,6 @@
   "showing": "Visar",
   "signup": "Registrera",
   "signup_same_email_note": "Säkerställ att de registrerar sig med samma e-postadress som du har registrerat.",
-  "skills_bindings_save": "Spara skills",
-  "skills_bindings_saved": "Skill-kopplingar sparade.",
   "skills_library_deleted_success": "Skill borttagen.",
   "skip": "Hoppa över",
   "skip_to_main": "Hoppa till huvudinnehåll",
@@ -7756,7 +7754,6 @@
   "sharepoint_import_selection_limit": "Importera högst {limit} objekt åt gången. Ta bort valda filer eller mappar för att fortsätta.",
   "sharepoint_subscription_time_remaining": "{time} kvar",
   "shell_back_to": "Tillbaka till {name}",
-  "skills_bindings_save_error": "Skill-kopplingarna kunde inte sparas",
   "skills_library_delete_error": "Skillen kunde inte raderas",
   "skills_reference_preview_ready": "Förhandsgranskningen är klar.",
   "space_group_user_count": "{count, plural, one {# användare} other {# användare}}",
@@ -7939,5 +7936,8 @@
   "skills_apply_revision_to_draft": "Byt version i utkastet",
   "skills_back_to_chat": "Tillbaka till chatten",
   "skills_create_and_return": "Skapa och återgå till chatten",
-  "widget_admin_mcp_autosave": "Ändringar av MCP-servrar och verktyg sparas automatiskt och gäller från besökarens nästa fråga, inom organisationens widgetpolicy. Kontrollera vad ett verktyg kan läsa eller ändra innan du slår på det."
+  "editor_mcp_save": "När du sparar gäller ändringarna av MCP-servrar och verktyg från besökarens nästa fråga, inom organisationens widgetpolicy. Kontrollera vad ett verktyg kan läsa eller ändra innan du slår på det.",
+  "editor_unsaved": "Osparade ändringar",
+  "editor_save_hint": "Ändringarna börjar gälla när du sparar.",
+  "editor_name_required": "Ange ett namn."
 }

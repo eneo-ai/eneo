@@ -202,6 +202,19 @@
           }
         },
         {
+          "id": "react-editor-explicit-save",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Save settings together in the React beta",
+            "sv": "Spara inställningar tillsammans i React-betan"
+          },
+          "body": {
+            "en": "When you edit an assistant, app or group chat, choose Save to apply your changes across all sections. Until then, others keep using the last saved settings.",
+            "sv": "När du redigerar en assistent, app eller gruppchatt väljer du Spara för att ändringarna i alla avsnitt ska börja gälla. Fram till dess använder andra de senast sparade inställningarna."
+          }
+        },
+        {
           "id": "react-skill-editor-actions",
           "type": "improved",
           "area": "skills",

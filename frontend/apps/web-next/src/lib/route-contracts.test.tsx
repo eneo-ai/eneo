@@ -1,15 +1,13 @@
 // @vitest-environment jsdom
 import { createRoute, HeadContent, Outlet } from "@tanstack/react-router";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { useAutosaveField } from "@/components/composites/use-autosave";
+import { expect, it, vi } from "vitest";
+import { ResourceEditor, useEditorField, EditorSaveBar } from "@/features/spaces/resource-editor";
 import { renderWithRouter } from "@/test/router";
 import { testAppContext, testQueryClient } from "@/test/render";
 import { sessionKeys } from "./api/session";
 import { resourceTitle, spaceTitle } from "./route-head";
 import { requirePermission } from "./route-helpers";
-
-afterEach(() => vi.useRealTimers());
 
 it("uses the deepest title and falls back to its page name with the parent space", async () => {
   const { router } = await renderWithRouter(<HeadContent />, {
@@ -60,8 +58,8 @@ it("performs the permission redirect as internal navigation", async () => {
   expect(screen.queryByRole("heading", { name: "Administration" })).toBeNull();
 });
 
-it("keeps a draft for search changes and flushes it only to its original entity on ID changes", async () => {
-  const save = vi.fn<(id: string, value: string) => Promise<void>>().mockResolvedValue(undefined);
+it("keeps edits on section changes and confirms discarding them before changing the assistant", async () => {
+  const save = vi.fn();
   const { router } = await renderWithRouter(null, {
     route: "/assistants/a",
     routes: (root) => {
@@ -73,11 +71,18 @@ it("keeps a draft for search changes and flushes it only to its original entity 
       });
       function Editor() {
         const { assistantId } = editor.useParams();
-        const field = useAutosaveField({
+        return (
+          <ResourceEditor save={save}>
+            <Prompt assistantId={assistantId} />
+            <EditorSaveBar />
+          </ResourceEditor>
+        );
+      }
+      function Prompt({ assistantId }: { assistantId: string }) {
+        const field = useEditorField({
           key: "prompt",
-          value: `Saved ${assistantId}`,
-          save: (value) => save(assistantId, value),
-          commitDebounceMs: 1000
+          value: "Saved " + assistantId,
+          patch: (text) => ({ prompt: { text } })
         });
         return (
           <input
@@ -91,13 +96,17 @@ it("keeps a draft for search changes and flushes it only to its original entity 
     }
   });
   const input = await screen.findByRole("textbox", { name: "Prompt" });
-  vi.useFakeTimers();
   fireEvent.change(input, { target: { value: "Draft A" } });
   await act(() => router.navigate({ href: "/assistants/a?tab=advanced" }));
   expect(screen.getByRole("textbox", { name: "Prompt" })).toBe(input);
   expect(save).not.toHaveBeenCalled();
-  await act(() => router.navigate({ href: "/assistants/b" }));
-  await act(() => vi.advanceTimersByTimeAsync(1500));
-  expect(save).toHaveBeenCalledExactlyOnceWith("a", "Draft A");
+  await act(async () => {
+    void router.navigate({ href: "/assistants/b" });
+  });
+  await screen.findByRole("alertdialog");
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Prompt" }).value).toBe("Draft A");
+  fireEvent.click(screen.getByRole("button", { name: "Lämna utan att spara" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/assistants/b"));
+  expect(save).not.toHaveBeenCalled();
   expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Prompt" }).value).toBe("Saved b");
 });
