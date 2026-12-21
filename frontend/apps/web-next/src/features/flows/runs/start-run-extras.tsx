@@ -16,7 +16,7 @@ import {
   takesReusableInput
 } from "./start-run-checks";
 import { RunAnswer } from "./run-answer";
-import { fieldLabel, formEntry, type FormValues } from "./run-contract";
+import { fieldLabel, type FormValues } from "./run-contract";
 import { getRunForReuse, lastOwnRunQueryOptions, runKeys, type RunContract } from "./runs-api";
 
 /**
@@ -147,15 +147,11 @@ export type AnswerPreview = Proposal & { version: number };
 
 function PreviousAnswers({
   preview,
-  values,
-  freeText,
   differentVersion,
   hasName,
   hasFiles
 }: {
   preview: AnswerPreview;
-  values: FormValues;
-  freeText: string;
   differentVersion: boolean;
   hasName: boolean;
   hasFiles: boolean;
@@ -168,41 +164,34 @@ function PreviousAnswers({
       {hasFiles && <p>{t("flow_run_more_reuse_files_kept")}</p>}
       {preview.skipped && <p>{t("flow_run_more_reuse_skipped")}</p>}
       <dl className="@container m-0 flex flex-col gap-4">
-        {preview.changes.map(({ field, value }) => {
-          const current = field ? formEntry(values, field.name) : freeText;
-          const replacing =
-            current && (Array.isArray(current) ? current.length > 0 : !!current.trim());
-          return (
-            <div
-              key={field ? `field-${field.name}` : "free-text"}
-              className="grid grid-cols-1 gap-1 @md:grid-cols-2 @md:gap-x-5"
-            >
-              <dt className="col-span-full font-semibold">
-                {field ? fieldLabel(field) : t("flow_runs_free_text")}
-              </dt>
-              {replacing && (
-                <dd className="text-ax-text-secondary m-0 whitespace-pre-wrap">
-                  <span className="block text-xs">{t("flow_run_more_reuse_current")}</span>
-                  <RunAnswer field={field} value={current} />
-                </dd>
-              )}
-              <dd className="m-0 whitespace-pre-wrap only-of-type:col-span-full">
-                {value.length ? (
-                  <>
-                    {replacing && (
-                      <span className="text-ax-text-secondary block text-xs">
-                        {t("flow_run_more_reuse_after")}
-                      </span>
-                    )}
-                    <RunAnswer field={field} value={value} />
-                  </>
-                ) : (
-                  t("flow_run_more_reuse_clear")
-                )}
+        {preview.changes.map(({ field, current, value }) => (
+          <div
+            key={field ? `field-${field.name}` : "free-text"}
+            className="grid grid-cols-1 gap-1 @md:grid-cols-2 @md:gap-x-5"
+          >
+            <dt className="col-span-full font-semibold">
+              {field ? fieldLabel(field) : t("flow_runs_free_text")}
+            </dt>
+            {current && (
+              <dd className="text-ax-text-secondary m-0 whitespace-pre-wrap">
+                <span className="block text-xs">{t("flow_run_more_reuse_current")}</span>
+                <RunAnswer field={field} value={current} />
               </dd>
-            </div>
-          );
-        })}
+            )}
+            <dd className="m-0 whitespace-pre-wrap only-of-type:col-span-full">
+              {preview.replaces && (
+                <span className="text-ax-text-secondary block text-xs">
+                  {t(current ? "flow_run_more_reuse_after" : "flow_run_more_reuse_new")}
+                </span>
+              )}
+              {value.length ? (
+                <RunAnswer field={field} value={value} />
+              ) : (
+                t("flow_run_more_reuse_clear")
+              )}
+            </dd>
+          </div>
+        ))}
       </dl>
     </div>
   );
@@ -392,8 +381,6 @@ export function useLastInput({
     comparison: preview && (
       <PreviousAnswers
         preview={preview}
-        values={values}
-        freeText={freeText}
         differentVersion={differentVersion}
         hasName={hasName}
         hasFiles={hasFiles}

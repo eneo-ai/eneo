@@ -1611,7 +1611,7 @@ export function StartRunDialog({
                     ? part
                     : undefined
               }
-              onOpenChange={preview ? undefined : requestOpenChange}
+              onOpenChange={preview || check || pending ? undefined : requestOpenChange}
             />
           }
           content={open ? content : null}

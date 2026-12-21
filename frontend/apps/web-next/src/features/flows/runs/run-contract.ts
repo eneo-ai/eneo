@@ -296,14 +296,21 @@ export function fieldProblems(
   return problems;
 }
 
-/** The value as the core reads it; an empty optional value is sent as null ("no answer"). */
-function payloadValue(field: RunFormField, value: FieldValue | undefined): unknown {
-  if (field.type === "list") return [...new Set(multiValues(value))];
-  if (isMultiValue(field)) return multiValues(value);
-  const text = singleValue(value);
+/** Shared by the preview and request. Keep number drafts as text until validation. */
+export function runFieldValue(field: RunFormField, value: FieldValue | undefined): FieldValue {
+  if (isMultiValue(field)) {
+    const items = multiValues(value);
+    return field.type === "list" ? [...new Set(items)] : items;
+  }
   if (field.type === "text") return typeof value === "string" ? value : "";
-  if (!text) return null;
-  return field.type === "number" ? Number(text) : text;
+  return singleValue(value);
+}
+
+function payloadValue(field: RunFormField, value: FieldValue | undefined): unknown {
+  const answer = runFieldValue(field, value);
+  if (Array.isArray(answer) || field.type === "text") return answer;
+  if (!answer) return null;
+  return field.type === "number" ? Number(answer) : answer;
 }
 
 /** Only include keys declared by this publication. JSON stays nested under its own key. */

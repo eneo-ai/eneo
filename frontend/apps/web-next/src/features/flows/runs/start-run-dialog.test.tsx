@@ -1325,7 +1325,9 @@ describe("StartRunDialog", () => {
       expect(options.map((option) => option.textContent)).toEqual(["A", "B"]);
     }
     expectAnswers(preview);
-    expect(within(preview).getByText(messages.flow_run_more_reuse_clear)).toBeTruthy();
+    expect(within(preview).getAllByText(messages.flow_run_more_reuse_new)).toHaveLength(4);
+    const cleared = within(preview).getByText(messages.flow_run_more_reuse_clear);
+    expect(within(cleared).getByText(messages.flow_run_more_reuse_after)).toBeTruthy();
     fireEvent.click(button(preview, messages.flow_run_more_reuse_replace));
     expect(view.queryByDisplayValue("Eget svar")).toBeNull();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
@@ -2029,7 +2031,7 @@ describe("StartRunDialog", () => {
     ]);
   });
 
-  it("ignores a late response when the person cancels the check and keeps editing", async () => {
+  it.each(["Escape", "button"])("ignores late JSON results after %s", async (via) => {
     const { dialog, onStarted } = await openDialog(checkable);
     const view = within(dialog);
     fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
@@ -2040,11 +2042,14 @@ describe("StartRunDialog", () => {
     const review = button(dialog, messages.flow_runs_summary_next);
     fireEvent.click(review);
     const cancel = button(dialog, "Avbryt kontroll");
+    expect(view.queryByRole("button", { name: messages.close })).toBeNull();
     cancel.focus();
-    fireEvent.click(cancel);
+    if (via === "Escape") fireEvent.keyDown(cancel, { key: "Escape" });
+    else fireEvent.click(cancel);
     await act(async () => {});
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(document.activeElement).toBe(review);
+    expect(button(dialog, messages.close)).toBeTruthy();
     expect(view.queryByText(messages.flow_runs_summary_title)).toBeNull();
     expect(view.getByDisplayValue("[0]")).toBeTruthy();
     expect(onStarted).not.toHaveBeenCalled();
@@ -2184,7 +2189,7 @@ describe("StartRunDialog", () => {
     expect(document.activeElement).toBe(notice);
     expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
     load(1, "[3]");
-    const confirm = await screen.findByRole("alertdialog");
+    const confirm = await screen.findByRole("alertdialog", { description: /JSON \(structured\)/ });
     fireEvent.click(button(confirm, messages.flow_runs_json_replace));
     api.routes[checkJson] = () => ({ status: 204, body: undefined });
     fireEvent.click(next);

@@ -238,7 +238,12 @@ export function RunFormFieldControl({
           status={status}
         >
           {options.map((option) => (
-            <CheckboxListItem key={option} value={option} label={option} />
+            <CheckboxListItem
+              key={option}
+              value={option}
+              label={choices.renderOption({ value: option })}
+              align="first-line"
+            />
           ))}
         </CheckboxList>
       );

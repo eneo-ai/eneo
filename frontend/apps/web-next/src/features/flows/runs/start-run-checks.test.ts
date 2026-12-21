@@ -118,6 +118,7 @@ describe("reuseProposal", () => {
     for (const payload of [null, {}, { count: 0, tags: [] }]) {
       const proposal = reuseProposal(form, payload, values, "");
       expect(proposal.changes).toEqual([]);
+      expect(proposal.replaces).toBe(false);
       expect(proposal.skipped).toBe(false);
     }
   });
@@ -134,11 +135,37 @@ describe("reuseProposal", () => {
     });
   });
 
+  it("does not offer to clear blank fields while filling a different answer", () => {
+    const proposal = reuseProposal(
+      { ...form, requires_text_input: true },
+      { count: 0 },
+      { case: "  ", tags: [" "] },
+      "\n"
+    );
+    expect(proposal.replaces).toBe(false);
+    expect(proposal.changes).toMatchObject([{ field: { name: "count" }, value: "0" }]);
+  });
+
+  it("ignores redundant list entries and number padding but preserves spaces in text", () => {
+    const contract = makeContract({
+      form_fields: [...(form.form_fields ?? []), { name: "items", label: "Lista", type: "list" }]
+    });
+    const proposal = reuseProposal(
+      contract,
+      { tags: ["a"], items: ["A", "B"], case: "A", count: 0 },
+      { tags: ["a", " "], items: ["A", " B ", "", "A"], case: "  A", count: "0 " },
+      ""
+    );
+    expect(proposal.changes).toMatchObject([
+      { field: { name: "case" }, current: "  A", value: "A" }
+    ]);
+  });
+
   it("never silently combines current free text with earlier form fields", () => {
     const mixed = { ...form, requires_text_input: true };
     const proposal = reuseProposal(mixed, { case: "Tidigare" }, {}, "Nuvarande");
     expect(proposal.replaces).toBe(true);
-    expect(proposal.changes).toContainEqual({ field: null, value: "" });
+    expect(proposal.changes).toContainEqual({ field: null, current: "Nuvarande", value: "" });
   });
 });
 
