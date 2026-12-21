@@ -1106,21 +1106,49 @@ runtime container first. Ordinary chat and backend readiness remain independent.
   control and bytes are both included in the PostgreSQL backup.
 </Callout>
 
-**Database backup with pg_dump (recommended):**
+**Database backup with pg_dump**
+
+Run this in the deployment directory. Include your Compose profiles and
+overlays on the `docker compose` line. The command checks that the compressed
+dump can be read and contains data before printing its unique path. If it
+fails or prints no path, stop and resolve the error before continuing.
 
 ```bash
-# Create timestamped database backup
-docker compose exec -T db pg_dump -U postgres eneo | gzip > backup_$(date +%Y%m%d_%H%M%S).sql.gz
+bash <<'BACKUP'
+set -euo pipefail
+umask 077
+dir=$(mktemp -d ./eneo-backup.XXXXXXXX)
+partial="$dir/eneo.sql.gz.partial"
+trap 'rm -f "$partial"' EXIT
+docker compose --env-file .env --env-file release.env exec -T db pg_dump -U postgres eneo </dev/null | gzip > "$partial"
+bytes=$(gzip -dc "$partial" | wc -c)
+test "$bytes" -gt 0
+mv "$partial" "$dir/eneo.sql.gz"
+printf '%s\n' "$dir/eneo.sql.gz"
+BACKUP
+```
 
-# Restore from backup (if needed)
-gunzip -c backup_20250108.sql.gz | docker compose exec -T db psql -U postgres eneo
+Before migrating, test the restore in an **isolated deployment** running the
+original release. Replace both paths below. Check that the test Compose project
+uses a separate database container and volume. The command creates a new database
+and stops if that name is already in use. Stop on any error. Verify that the
+tables and exact row counts (`count(*)` per table) match the stopped source
+before proceeding. Remove the isolated test environment after verification.
+
+```bash
+bash <<'RESTORE'
+set -euo pipefail
+cd /path/to/isolated-deployment
+docker compose --env-file .env --env-file release.env exec -T db createdb -U postgres -T template0 eneo_restore_check </dev/null
+gzip -dc /path/to/eneo.sql.gz | docker compose --env-file .env --env-file release.env exec -T db psql -X -v ON_ERROR_STOP=1 -1 -f - -U postgres -d eneo_restore_check
+RESTORE
 ```
 
 **Volume backup (for complete recovery):**
 
 ```bash
 # Stop services first
-docker compose down
+docker compose --env-file .env --env-file release.env down
 
 # Backup PostgreSQL data volume
 docker run --rm -v eneo_eneo_postgres_data:/data -v $(pwd):/backup ubuntu \
@@ -1192,11 +1220,12 @@ For the release that empties stored question logs, stop every backend and
 worker of the earlier version before `db-init` as well. Only the new version
 checks for a removal before it stores a log, so a log that an earlier backend or
 worker stores while the migration runs keeps its content. Stop them, then check
-that the second command lists no container:
+that the second command lists no container. With the 2.2 Compose file,
+omit `crawler-worker` from both commands. It was added in 2.3.
 
 ```bash
-docker compose --env-file .env --env-file release.env stop backend worker
-docker compose --env-file .env --env-file release.env ps --status running backend worker
+docker compose --env-file .env --env-file release.env stop backend worker crawler-worker
+docker compose --env-file .env --env-file release.env ps --status running backend worker crawler-worker
 ```
 
 Stop replicas that run on other hosts the same way.
@@ -1213,12 +1242,10 @@ download any saved transcript and start a new run with the same recording.
 
 ### Take the stopped-writer recovery point
 
-After the drain is verified and every old writer is stopped, create the database
-backup:
-
-```bash
-docker compose exec -T db pg_dump -U postgres eneo | gzip > backup_$(date +%Y%m%d).sql.gz
-```
+After the drain is verified and every old writer is stopped, follow the
+[database backup and test restore](#backups) above. Keep the writers stopped.
+Only proceed to `db-init` once the restore has been verified. The migration
+permanently clears the content of existing question logs.
 
 If object-store rows exist, take the matching endpoint snapshot while writers
 remain stopped and label both artifacts as one recovery point. Inline-only
@@ -1243,32 +1270,32 @@ docker compose --env-file .env --env-file release.env ps
 For the bundled store:
 
 ```bash
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \
   config --quiet
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \
   stop backend worker crawler-worker
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \
   pull
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \
   run --rm db-init
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \
   up -d
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \
@@ -1348,14 +1375,14 @@ for stop, restore, and `up`; otherwise the store and its private network are
 omitted.
 
 ```bash
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \
   stop backend worker crawler-worker object-content
 # Restore the matching PostgreSQL dump and object-store snapshot as described
 # in the linked procedure, then start the pinned versions:
-docker compose \
+docker compose --env-file .env --env-file release.env \
   --profile object-content \
   -f docker-compose.yml \
   -f docker-compose.object-content.yml \

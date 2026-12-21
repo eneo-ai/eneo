@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@0b19bcc5f4fa
+translationSource: guides/deployment.mdx@9ccd70567030
 ---
 
 import { Callout } from "nextra/components";
@@ -230,14 +230,6 @@ underhållskörning efter fem minuters inaktivitet. Användaren
 kan då öppna resultatet, ladda ner ett sparat transkript och använda samma
 inspelning i en ny körning.
 
-Ta databasbackup och, om objektlagrade poster finns, en matchande ögonblicksbild
-av objektlagringen medan skrivningar är stoppade. Behandla dem som en gemensam
-återställningspunkt. Inline-innehåll följer med PostgreSQL-backupen.
-
-```bash
-docker compose exec -T db pg_dump -U postgres eneo | gzip > eneo-backup.sql.gz
-```
-
 En uppgradering som inför varaktiga kunskapsoriginal och äldre fil-/ikonlagring
 kräver en kontrollerad dränering av jobb och stopp av gamla skrivare före
 migrering. Kör inte en rullande uppdatering för den övergången. Följ
@@ -249,14 +241,59 @@ backend- och workerinstanser i den tidigare versionen innan `db-init` körs. Bar
 den nya versionen kontrollerar om något har gallrats innan den sparar en logg,
 så en logg som en äldre backend eller worker sparar medan migreringen pågår
 behåller sitt innehåll. Stoppa dem och kontrollera att det andra kommandot inte
-listar någon container:
+listar någon container. Med Compose-filen från 2.2 utelämnar du `crawler-worker`
+i båda kommandona. Tjänsten tillkom i 2.3.
 
 ```bash
-docker compose --env-file .env --env-file release.env stop backend worker
-docker compose --env-file .env --env-file release.env ps --status running backend worker
+docker compose --env-file .env --env-file release.env stop backend worker crawler-worker
+docker compose --env-file .env --env-file release.env ps --status running backend worker crawler-worker
 ```
 
 Stoppa instanser på andra värdar på samma sätt.
+
+Ta databasbackupen i driftsättningskatalogen medan alla skrivningar är stoppade.
+Behåll valda profiler och Compose-filer på raden med `docker compose`. Kommandot
+kontrollerar att den komprimerade kopian går att läsa och innehåller data innan
+det skriver ut en unik sökväg. Avbryt om kommandot misslyckas eller om ingen
+sökväg skrivs ut.
+
+```bash
+bash <<'BACKUP'
+set -euo pipefail
+umask 077
+dir=$(mktemp -d ./eneo-backup.XXXXXXXX)
+partial="$dir/eneo.sql.gz.partial"
+trap 'rm -f "$partial"' EXIT
+docker compose --env-file .env --env-file release.env exec -T db pg_dump -U postgres eneo </dev/null | gzip > "$partial"
+bytes=$(gzip -dc "$partial" | wc -c)
+test "$bytes" -gt 0
+mv "$partial" "$dir/eneo.sql.gz"
+printf '%s\n' "$dir/eneo.sql.gz"
+BACKUP
+```
+
+Om objektlagrade poster finns, ta en matchande ögonblicksbild av objektlagringen
+medan skrivningar är stoppade. Behandla kopiorna som en gemensam återställningspunkt.
+Inline-innehåll följer med PostgreSQL-backupen.
+
+Prova återställningen i en **isolerad installation** med den ursprungliga
+versionen. Byt ut båda sökvägarna nedan. Kontrollera att testprojektet har en
+egen databascontainer och volym. Kommandot skapar en ny databas och avbryter
+om namnet redan används.
+
+```bash
+bash <<'RESTORE'
+set -euo pipefail
+cd /path/to/isolated-deployment
+docker compose --env-file .env --env-file release.env exec -T db createdb -U postgres -T template0 eneo_restore_check </dev/null
+gzip -dc /path/to/eneo.sql.gz | docker compose --env-file .env --env-file release.env exec -T db psql -X -v ON_ERROR_STOP=1 -1 -f - -U postgres -d eneo_restore_check
+RESTORE
+```
+
+Avbryt vid fel. Kontrollera att tabellerna och deras exakta radantal (`count(*)`
+per tabell) stämmer med originalet innan du kör `db-init`. Migreringen tömmer
+innehållet i befintliga frågeloggar
+permanent. Ta bort den isolerade testmiljön efter kontrollen.
 
 Vid uppgradering byter du ut hela releasepaketet (`release.env` och
 `release.json`) på en gång och behåller det gamla för återställning. Uppdatera
