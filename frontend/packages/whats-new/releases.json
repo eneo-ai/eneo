@@ -202,19 +202,6 @@
           }
         },
         {
-          "id": "react-editor-explicit-save",
-          "type": "improved",
-          "area": "spaces",
-          "title": {
-            "en": "Save settings together in the React beta",
-            "sv": "Spara inställningar tillsammans i React-betan"
-          },
-          "body": {
-            "en": "When you edit an assistant, app or group chat, choose Save to apply your changes across all sections. Until then, others keep using the last saved settings.",
-            "sv": "När du redigerar en assistent, app eller gruppchatt väljer du Spara för att ändringarna i alla avsnitt ska börja gälla. Fram till dess använder andra de senast sparade inställningarna."
-          }
-        },
-        {
           "id": "react-skill-editor-actions",
           "type": "improved",
           "area": "skills",
@@ -225,6 +212,19 @@
           "body": {
             "en": "Save a version in Content and choose which bindings to update in Publication. In an app or assistant, review a new version or detach a skill before saving your changes. Create a skill from Personal Chat to return to the same conversation and choose when to use it.",
             "sv": "Spara en version under Innehåll och välj vilka kopplingar som ska uppdateras under Publicering. I en app eller assistent kan du granska en ny version eller koppla loss en skill innan du sparar. När du skapar en skill från Personlig chatt kommer du tillbaka till samma samtal och väljer själv när den ska användas."
+          }
+        },
+        {
+          "id": "react-editor-explicit-save",
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Save settings together in the React beta",
+            "sv": "Spara inställningar tillsammans i React-betan"
+          },
+          "body": {
+            "en": "When you edit an assistant, app or group chat, choose Save to apply your changes across all sections. Until then, others keep using the last saved settings.",
+            "sv": "När du redigerar en assistent, app eller gruppchatt väljer du Spara för att ändringarna i alla avsnitt ska börja gälla. Fram till dess använder andra de senast sparade inställningarna."
           }
         },
         {
