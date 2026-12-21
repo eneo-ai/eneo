@@ -298,24 +298,30 @@ export function FlowRunsList({
   });
 
   const listed = useMemo(() => runs.data?.pages.flatMap((page) => page.items) ?? [], [runs.data]);
+  const updating = term !== search || runs.isPlaceholderData;
+  const resultsFor = `${mine}|${status}|${search}`;
+  // A placeholder keeps the previous page, but reports a timestamp of zero.
+  // Match local starts against that page's order and age until the new one arrives.
+  const [displayed, setDisplayed] = useState({ resultsFor, sort, listedAt: runs.dataUpdatedAt });
+  if (
+    runs.data &&
+    !runs.isPlaceholderData &&
+    (displayed.resultsFor !== resultsFor ||
+      displayed.sort !== sort ||
+      displayed.listedAt !== runs.dataUpdatedAt)
+  ) {
+    setDisplayed({ resultsFor, sort, listedAt: runs.dataUpdatedAt });
+  }
+  const differentFilters = runs.isPlaceholderData && resultsFor !== displayed.resultsFor;
+  const filtering = term !== search || differentFilters;
   const shown = withStartedRuns(
     listed,
     runs.data?.pages[0]?.status_counts ?? undefined,
-    runs.isPlaceholderData ? [] : started,
-    filter,
-    runs.dataUpdatedAt
+    differentFilters ? [] : started,
+    runs.isPlaceholderData ? { ...filter, sort: displayed.sort } : filter,
+    runs.isPlaceholderData ? displayed.listedAt : runs.dataUpdatedAt
   );
   const items = shown.items;
-  const updating = term !== search || runs.isPlaceholderData;
-  const resultsFor = `${mine}|${status}|${search}`;
-  // Only a filter change makes the old rows unsafe to act on. A sort must
-  // leave the header button focused. Keep the filters while waiting even
-  // when the previous search found too few rows to merit filters.
-  const [displayedFor, setDisplayedFor] = useState(resultsFor);
-  if (runs.data && !runs.isPlaceholderData && displayedFor !== resultsFor) {
-    setDisplayedFor(resultsFor);
-  }
-  const filtering = term !== search || (runs.isPlaceholderData && resultsFor !== displayedFor);
   const showFilters = items.length > FEW_RUNS || filtersActive || filtering;
 
   // Announce a settled search once, never a poll, a page or an interim

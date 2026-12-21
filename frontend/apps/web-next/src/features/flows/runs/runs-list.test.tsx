@@ -66,6 +66,17 @@ function listCalls() {
   return state.stub.calls.filter((call) => `${call.method} ${call.path}` === LIST);
 }
 
+function holdList() {
+  const held = Promise.withResolvers<void>();
+  const get = state.stub.client.GET;
+  const spy = vi.spyOn(state.stub.client, "GET").mockImplementation((path, init) => {
+    const answer = get(path, init);
+    return `GET ${path}` === LIST ? held.promise.then(() => answer) : answer;
+  });
+  onTestFinished(() => spy.mockRestore());
+  return { release: held.resolve, spy };
+}
+
 beforeEach(() => {
   state.routes = {};
 });
@@ -713,6 +724,33 @@ describe("FlowRunsList", () => {
     expect(screen.queryByRole("button", { name: messages.flow_runs_redispatch })).toBeNull();
   });
 
+  it("keeps the only local run and sort focus until the sorted page answers", async () => {
+    const queryClient = testQueryClient();
+    const run = makeRunDetail({ id: "run-new", status: "queued", run_label: "Ärende 7" });
+    rememberStartedRun(queryClient, "flow-1", run, Date.now() + 60_000);
+    rememberStartedRun(queryClient, "flow-1", makeRunDetail({ id: "old", run_label: "Old" }), 1);
+    answerList([]);
+    renderInApp(<List />, { queryClient });
+    const link = await screen.findByRole("link", { name: "Ärende 7" });
+    const sort = screen.getByRole("button", { name: new RegExp(messages.flow_runs_column_status) });
+    const { release } = holdList();
+    answerList([makeRunSummary({ id: "listed", run_label: "Bekräftad körning" })]);
+    sort.focus();
+    fireEvent.click(sort);
+    await waitFor(() =>
+      expect(listCalls().at(-1)?.init.params?.query).toMatchObject({ sort: "status" })
+    );
+    expect(link.isConnected).toBe(true);
+    expect(link.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(sort);
+    expect(screen.queryByRole("link", { name: "Old" })).toBeNull();
+
+    release();
+    await screen.findByRole("link", { name: "Bekräftad körning" });
+    expect(screen.queryByRole("link", { name: "Ärende 7" })).toBeNull();
+    expect(document.activeElement).toBe(sort);
+  });
+
   it("shows a run this tab just started before the list reports it, and then once", async () => {
     const queryClient = testQueryClient();
     rememberStartedRun(
@@ -852,16 +890,7 @@ describe("FlowRunsList on a phone", () => {
     queryClient.removeQueries({ predicate: (query) => !query.isActive() });
 
     // The one row stays until the answer is in, and so must the field the person is in.
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const get = state.stub.client.GET;
-    const spy = vi.spyOn(state.stub.client, "GET").mockImplementation((path, init) => {
-      const answer = get(path, init);
-      return `GET ${path}` === LIST ? held.then(() => answer) : answer;
-    });
-    onTestFinished(() => spy.mockRestore());
+    const { release, spy } = holdList();
     answerList(fourRuns());
     fireEvent.change(search, { target: { value: "" } });
     await waitFor(() => expect(spy).toHaveBeenCalled());
