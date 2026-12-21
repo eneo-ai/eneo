@@ -260,6 +260,19 @@
           }
         },
         {
+          "id": "screen-readers-name-options",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "Hear what each option is called with a screen reader",
+            "sv": "Hör vad varje alternativ heter med skärmläsare"
+          },
+          "body": {
+            "en": "Screen readers now say the name of each option you choose between, for example when you edit an assistant or change settings on My account. The options used to be read out without a name.",
+            "sv": "Skärmläsare säger nu namnet på varje alternativ du väljer mellan, till exempel när du redigerar en assistent eller ändrar inställningar på Mitt konto. Tidigare lästes alternativen upp utan namn."
+          }
+        },
+        {
           "id": "chat-send-files-without-text",
           "type": "fixed",
           "area": "chat",

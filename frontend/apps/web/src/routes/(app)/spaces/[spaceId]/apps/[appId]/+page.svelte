@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button } from "$lib/components/ui/button/index.js";
   import { Page } from "$lib/components/layout";
+  import { selectPageTab } from "$lib/components/layout/Page/ctx";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
   import { onMount } from "svelte";
   import { getEneoSocket } from "$lib/core/EneoSocket";
@@ -9,6 +10,7 @@
   import AppSwitcher from "$lib/features/apps/components/AppSwitcher.svelte";
   import type { AppRunSparse } from "@eneo/eneo-js";
   import { fade } from "svelte/transition";
+  import { writable } from "svelte/store";
   import { IconLoadingSpinner } from "@eneo/icons/loading-spinner";
   import { m } from "$lib/paraglide/messages";
   import { localizeHref } from "$lib/paraglide/runtime";
@@ -18,6 +20,8 @@
   const {
     state: { currentSpace }
   } = getSpacesManager();
+
+  const tabs = writable("");
 
   let results: AppRunSparse[] = [];
   async function updateResultsFromPageLoad(data: { results: Promise<AppRunSparse[]> }) {
@@ -43,7 +47,7 @@
   >
 </svelte:head>
 
-<Page.Root>
+<Page.Root tabController={tabs}>
   <Page.Header>
     <Page.Title truncate={true} parent={{ href: `/spaces/${$currentSpace.routeId}/apps` }}>
       <AppSwitcher currentApp={data.app}></AppSwitcher>
@@ -61,11 +65,7 @@
           >{m.edit()}</Button
         >
       {/if}
-      <Page.TabTrigger asFragment tab="run">
-        {#snippet children({ trigger })}
-          <Button {...trigger}>{m.new_run()}</Button>
-        {/snippet}
-      </Page.TabTrigger>
+      <Button onclick={() => selectPageTab(tabs, "run")}>{m.new_run()}</Button>
     </Page.Flex>
   </Page.Header>
 
