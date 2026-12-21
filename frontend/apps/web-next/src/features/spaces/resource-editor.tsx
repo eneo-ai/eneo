@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode
 } from "react";
+import { flushSync } from "react-dom";
 import { useTranslations } from "use-intl";
 import { LeaveConfirmation } from "@/components/composites/leave-confirmation";
 import { PageSaveBar } from "@/components/composites/page-save-bar";
@@ -143,7 +144,7 @@ export function useEditorUpload(key: string, uploading: boolean) {
   const setStatus = useSetSaveStatus();
   useLayoutEffect(() => {
     if (!uploading) return;
-    setStatus?.(key, "saving");
+    setStatus?.(key, "uploading");
     return () => setStatus?.(key, null);
   }, [key, uploading, setStatus]);
   return editor?.saving ?? false;
@@ -167,9 +168,7 @@ export function EditorSaveBar() {
   if (!editor) throw new Error("EditorSaveBar requires ResourceEditor");
   const { fields, save, saving, setSaving } = editor;
   const invalid = [...fields.values()].find((edit) => edit.problem)?.problem;
-  const uploading = Object.entries(statuses).some(
-    ([key, status]) => key !== "editor-save" && status === "saving"
-  );
+  const uploading = Object.values(statuses).includes("uploading");
   const active = dirty || saving || uploading;
   const failed = statuses["editor-save"] === "error";
   if (!active && submitted) setSubmitted(false);
@@ -241,7 +240,11 @@ export function EditorSaveBar() {
       submitting.current = null;
       setSaving(false);
     }
-    for (const edit of edits) edit.reset(true);
+    // The saved fields first: were they still unsaved when the save ends, the
+    // header would go from saving to unsaved to saved, and not announce the save.
+    flushSync(() => {
+      for (const edit of edits) edit.reset(true);
+    });
     setStatus?.("editor-save", null);
     if (!request.left) restoreFocus();
   }

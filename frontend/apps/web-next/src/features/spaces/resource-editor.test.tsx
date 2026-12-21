@@ -16,6 +16,13 @@ vi.mock("@/features/api-keys/resource-api-keys-section", () => ({
 vi.mock("@/features/skills/use-can-attach-skills", () => ({ useCanAttachSkills: () => false }));
 const api = vi.hoisted(() => ({ POST: vi.fn(), PATCH: vi.fn(), GET: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
+const apiFetch = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api/base", async (original) => ({ ...(await original<object>()), apiFetch }));
+const announce = vi.hoisted(() => vi.fn());
+vi.mock("@astryxdesign/core/hooks", async (original) => ({
+  ...(await original<object>()),
+  useAnnounce: () => announce
+}));
 const ok = (data: unknown) => ({ data, response: new Response("{}") });
 const original = {
   id: "example",
@@ -45,6 +52,8 @@ afterEach(() => {
   api.GET.mockReset();
   api.POST.mockReset();
   api.PATCH.mockReset();
+  apiFetch.mockReset();
+  announce.mockReset();
 });
 function show(kind: "assistants" | "apps" | "group-chats") {
   const client = testQueryClient();
@@ -199,4 +208,33 @@ it("retains a newer edit, even a return to the original, after a slow save", asy
   fireEvent.click(saveButton());
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(save.mock.calls[1]?.[1].body).toEqual({ prompt: { text: "Klar", description: "" } });
+});
+
+it.each([
+  ["assistants", "assistant-name"],
+  ["apps", "app-name"],
+  ["group-chats", "group-chat-name"]
+] as const)("announces once that changes to %s are saved", async (kind, name) => {
+  show(kind);
+  change(name, "Nytt namn");
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(beforeUnload()).toBe(false));
+  await waitFor(() => expect(announce.mock.calls).toEqual([["Alla ändringar sparade"]]));
+});
+
+it("shows an icon upload as one, and does not call it saved when it fails", async () => {
+  show("assistants");
+  const upload = Promise.withResolvers<{ ok: boolean; status: number }>();
+  apiFetch.mockReturnValue(upload.promise);
+  const input = document.querySelector<HTMLInputElement>("input[type=file][accept*=image]")!;
+  fireEvent.change(input, {
+    target: { files: [new File(["x"], "ikon.png", { type: "image/png" })] }
+  });
+  expect(await screen.findAllByText("Laddar upp...")).not.toHaveLength(0);
+  expect(screen.queryByText("Sparar…")).toBeNull();
+
+  await act(async () => upload.resolve({ ok: false, status: 500 }));
+
+  await waitFor(() => expect(screen.queryByText("Laddar upp...")).toBeNull());
+  expect(announce).not.toHaveBeenCalled();
 });
