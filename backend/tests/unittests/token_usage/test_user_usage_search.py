@@ -13,6 +13,7 @@ from eneo.database.tables.help_assistant_runs_table import HelpAssistantRuns
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.users_table import Users
+from eneo.main.exceptions import NotFoundException
 from eneo.token_usage.infrastructure.user_token_usage_analyzer import (
     UserTokenUsageAnalyzer,
 )
@@ -193,3 +194,22 @@ async def test_no_matches_returns_an_empty_result_and_zero_count(analyzer):
     result = await analyzer.get_user_token_usage(TENANT, START, END, search="absent")
     assert result.users == []
     assert result.total_users == 0
+
+
+async def test_a_person_without_usage_in_the_period_has_zero_usage(analyzer):
+    person_without_username = UUID(int=200)
+    before = datetime(2026, 1, 1)
+
+    summary = await analyzer.get_single_user_summary(
+        TENANT, person_without_username, before, before
+    )
+
+    assert summary.user_id == person_without_username
+    assert summary.username == summary.email == "needle_app@example.com"
+    assert (summary.total_tokens, summary.total_requests) == (0, 0)
+    assert summary.models_used == []
+
+
+async def test_a_person_of_another_tenant_is_not_found(analyzer):
+    with pytest.raises(NotFoundException):
+        await analyzer.get_single_user_summary(UUID(int=2), UUID(int=100), START, END)
