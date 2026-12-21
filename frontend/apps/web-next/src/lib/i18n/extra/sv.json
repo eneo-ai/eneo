@@ -548,7 +548,7 @@
   "chat_rename_conversation": "Byt namn på konversationen",
   "chat_retry": "Försök igen",
   "chat_show_activity": "Visa aktivitet",
-  "chat_sovereignty_hint_full": "Data behandlas inom er infrastruktur. Kontrollera viktiga uppgifter mot källorna.",
+  "chat_check_sources_hint": "Kontrollera viktiga uppgifter mot källorna.",
   "chat_start_ask": "Ställ en fråga till {name}.",
   "chat_start_subtitle": "Vad vill du ha hjälp med idag?",
   "chat_tool_approval_hint": "Assistenten vill köra verktyg. Godkänn eller avvisa varje anrop.",

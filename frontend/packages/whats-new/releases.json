@@ -231,6 +231,19 @@
           }
         },
         {
+          "id": "beta-chat-source-reminder",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "Check important facts against the sources",
+            "sv": "Kontrollera viktiga uppgifter mot källorna"
+          },
+          "body": {
+            "en": "In the beta web app, the reminder below the chat box no longer says where your data is processed. That depends on how your organisation has configured Eneo.",
+            "sv": "I webbappens beta ser du en påminnelse om att kontrollera källorna under chattrutan. Uppgiften om var dina data behandlas är borttagen eftersom det beror på hur din organisation har konfigurerat Eneo."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "type": "new",
           "area": "admin",
