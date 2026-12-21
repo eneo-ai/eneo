@@ -272,6 +272,80 @@ describe("WidgetRulesFields policy", () => {
     await vi.waitFor(() => expect(autosave.stranded).toBe(false));
   });
 
+  describe("a shorter retention, which deletes conversations", () => {
+    const warning = () => page.getByRole("alert");
+
+    test("waits for confirmation on a widget that has been live", async () => {
+      const { autosave, save } = setup(widget({ status: "paused" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+
+      await expect.element(warning()).toHaveTextContent("widget_admin_retention_shorter_warning");
+      await vi.waitFor(() => expect(autosave.stranded).toBe(true));
+      expect(autosave.widget.privacy.retention_days).toBe(30);
+
+      await page.getByRole("button", { name: "widget_admin_retention_shorter_save" }).click();
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith({
+          privacy: expect.objectContaining({ retention_days: 14 }),
+          revision: 0
+        })
+      );
+      await expect.element(warning()).not.toBeInTheDocument();
+      await expect.element(retention()).toHaveFocus();
+    });
+
+    test("goes back to the saved value when it is cancelled", async () => {
+      const { autosave } = setup(widget({ status: "active" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await page.getByRole("button", { name: "cancel" }).click();
+
+      await expect.element(retention()).toHaveValue(30);
+      await expect.element(retention()).toHaveFocus();
+      expect(autosave.unsaved).toBe(false);
+    });
+
+    test("saves at once on a draft, which has had no visitors", async () => {
+      const { save } = setup(widget());
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      await expect.element(warning()).not.toBeInTheDocument();
+    });
+
+    test("lets go of the warning when a longer period is typed instead", async () => {
+      const { save } = setup(widget({ status: "active" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await expect.element(warning()).toBeVisible();
+      await userEvent.fill(retention(), "45");
+      await userEvent.tab();
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith({
+          privacy: expect.objectContaining({ retention_days: 45 }),
+          revision: 0
+        })
+      );
+      await expect.element(warning()).not.toBeInTheDocument();
+      expect(document.activeElement).not.toBe(document.body);
+    });
+
+    test.each(["9999", ""])("cannot be confirmed once the field holds %j", async (typed) => {
+      setup(widget({ status: "active" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await expect.element(warning()).toHaveTextContent("widget_admin_retention_shorter_warning");
+      await userEvent.fill(retention(), typed);
+      await userEvent.tab();
+      await expect
+        .element(page.getByRole("button", { name: "widget_admin_retention_shorter_save" }))
+        .not.toBeInTheDocument();
+      await expect.element(retention()).toHaveAttribute("aria-invalid", "true");
+      expect(document.activeElement).not.toBe(document.body);
+    });
+  });
+
   test("an editor is held to the organisation's limits before saving", async () => {
     const save = vi.fn();
     setup(widget(), save);

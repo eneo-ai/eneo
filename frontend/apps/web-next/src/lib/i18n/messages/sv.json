@@ -5109,6 +5109,8 @@
   "widget_admin_retention": "Lagringstid i dagar",
   "widget_admin_retention_description": "Hur länge konversationer sparas. 0 betyder att inget lagras efter att svaret har levererats.",
   "widget_admin_retention_description_policy": "Hur länge konversationer sparas. 0 betyder att inget lagras efter att svaret har levererats. Organisationen tillåter {min}–{max} dagar.",
+  "widget_admin_retention_shorter_warning": "Konversationer som är äldre än den nya tiden raderas permanent vid nästa nattliga rensning. Tiden sparas först när du bekräftar.",
+  "widget_admin_retention_shorter_save": "Spara kortare tid",
   "widget_admin_store_feedback_text": "Spara fritextåterkoppling",
   "widget_admin_store_feedback_text_description": "Av som standard: bara tumme upp eller ner sparas, aldrig vad besökaren skrev.",
   "widget_admin_protection": "Skydd",

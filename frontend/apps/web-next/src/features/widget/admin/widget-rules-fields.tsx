@@ -1,12 +1,15 @@
 "use client";
 
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
 import { SettingsGroup } from "@/components/composites/settings-rows";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
 import { blockerLabel } from "./blockers";
 import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
@@ -19,6 +22,7 @@ type Status = { type: "error"; message: string } | undefined;
 
 /** A whole number committed when the field is left; out of range stays in the field with an error. */
 function RuleNumber({
+  ref,
   label,
   description,
   value,
@@ -30,6 +34,7 @@ function RuleNumber({
   onCommit,
   onRange
 }: {
+  ref?: Ref<HTMLInputElement>;
   label: string;
   description: string;
   value: number;
@@ -47,7 +52,9 @@ function RuleNumber({
   const t = useTranslations();
   const locale = useLocale();
   const [rangeError, setRangeError] = useState<string | null>(null);
-  const held = rangeError !== null;
+  // Text that is no whole number stays in the field, which says so itself.
+  const [isRejected, setIsRejected] = useState(false);
+  const held = rangeError !== null || isRejected;
   // The parent's callback is read through a ref: reporting a held state
   // re-renders the parent, which hands down a new callback, and an effect
   // keyed on it would report again without end.
@@ -63,6 +70,7 @@ function RuleNumber({
   const status: Status = message ? { type: "error", message } : undefined;
   return (
     <NumberInput
+      ref={ref}
       label={label}
       description={description}
       value={value}
@@ -73,6 +81,7 @@ function RuleNumber({
       status={status}
       isDisabled={disabledMessage !== undefined}
       disabledMessage={disabledMessage}
+      onEntryErrorChange={(error) => setIsRejected(error !== null)}
       onChange={(next) => {
         if (next === null || !Number.isInteger(next) || next < min || next > max) {
           setRangeError(
@@ -117,6 +126,36 @@ export function WidgetRulesFields({
     autosave.patch({ limits: { ...widget.limits, ...change } });
   const privacy = (change: Partial<Widget["privacy"]>) =>
     autosave.patch({ privacy: { ...widget.privacy, ...change } });
+
+  // The next cleanup deletes what a shorter period no longer keeps, so the field
+  // holds the value until that is confirmed. A draft has had no visitors.
+  const [shorterRetention, setShorterRetention] = useState<number | null>(null);
+  const [retentionHeld, setRetentionHeld] = useState(false);
+  const retentionField = useRef<HTMLInputElement>(null);
+  const rescueFocus = useFocusRescue();
+  const savedRetention = widget.privacy.retention_days ?? 0;
+  function commitRetention(days: number) {
+    const kept = Math.min(savedRetention, review?.retention_days ?? Infinity);
+    const shorter = widget.status !== "draft" && days < kept;
+    setShorterRetention(shorter ? days : null);
+    if (!shorter && days !== savedRetention) privacy({ retention_days: days });
+  }
+  function settleRetention(save: boolean) {
+    if (save && shorterRetention !== null) privacy({ retention_days: shorterRetention });
+    setShorterRetention(null);
+  }
+  const holdsRetention = shorterRetention !== null;
+  const asksRetention = holdsRetention && !retentionHeld;
+  // The question can go while focus is on one of its buttons, or on the way there.
+  useEffect(() => {
+    const field = retentionField.current;
+    if (asksRetention) return () => rescueFocus(field);
+  }, [asksRetention, rescueFocus]);
+  useEffect(() => {
+    autosave.markDraft("rule-retention-shorter", holdsRetention);
+    return () => autosave.markDraft("rule-retention-shorter", false);
+  }, [autosave, holdsRetention]);
+
   // What is wrong with a field: the value the server refused, or the saved
   // value breaking the organisation's policy.
   const problem = (path: string, ...codes: string[]): string | undefined => {
@@ -311,6 +350,7 @@ export function WidgetRulesFields({
         description={t("widget_admin_privacy_description")}
       >
         <RuleNumber
+          ref={retentionField}
           label={t("widget_admin_retention")}
           description={
             policy
@@ -320,7 +360,7 @@ export function WidgetRulesFields({
                 })
               : t("widget_admin_retention_description")
           }
-          value={widget.privacy.retention_days ?? 0}
+          value={shorterRetention ?? savedRetention}
           min={policy?.min_retention_days ?? 0}
           max={policy?.max_retention_days ?? 3650}
           problem={problem(
@@ -329,9 +369,30 @@ export function WidgetRulesFields({
             "retention_above_policy_maximum"
           )}
           disabledMessage={governedMessage}
-          onCommit={(value) => privacy({ retention_days: value })}
-          onRange={range("retention")}
+          onCommit={commitRetention}
+          onRange={(held) => {
+            range("retention")(held);
+            setRetentionHeld(held);
+          }}
         />
+        {asksRetention && (
+          <Banner
+            role="alert"
+            status="warning"
+            title={t("widget_admin_retention_shorter_warning")}
+            endContent={
+              <>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  label={t("widget_admin_retention_shorter_save")}
+                  onClick={() => settleRetention(true)}
+                />
+                <Button size="sm" label={t("cancel")} onClick={() => settleRetention(false)} />
+              </>
+            }
+          />
+        )}
         <Switch
           label={t("widget_admin_store_feedback_text")}
           description={t("widget_admin_store_feedback_text_description")}

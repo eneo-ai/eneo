@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@a610e2952125
+translationSource: guides/embed-widget.mdx@1ff48977ffe7
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -173,8 +173,8 @@ Du behöver behörigheten för webbwidgetar och rätt att redigera assistenten. 
 ```
 
 Installationskoden innehåller inget du kan ändra senare: widgetens sparade
-språk, placering och färger når alla webbplatser där den är installerad inom
-ungefär en minut. Adressen `v1` följer Eneo-utgåvorna. Webbplatser som kräver
+språk, placering och färger når alla webbplatser där den är installerad nästa
+gång en sida där laddas. Adressen `v1` följer Eneo-utgåvorna. Webbplatser som kräver
 Subresource Integrity (SRI) kan i stället använda den låsta varianten; den
 fortsätter att fungera efter Eneo-uppgraderingar. Byt till en ny version när ni
 vill ta del av ändringar i laddaren (se
@@ -625,7 +625,7 @@ kontaktar bara servrar med aktiverade verktyg.
 - **Laddaren** serveras från er Eneo-origin med `nosniff`, öppen CORS (krävs
   för `integrity`) och en ETag; den låsta varianten ändras aldrig. De sparade
   inställningar laddaren läser är widgetens publika visningsinställningar och
-  cachas i en minut.
+  cachas inte.
 - Chattsidan skickar `Referrer-Policy: strict-origin-when-cross-origin`, en
   restriktiv `Permissions-Policy` och en CSP utan `unsafe-inline`-skript.
 
@@ -713,7 +713,9 @@ För en widget med lagringstid `0`:
 ### Lagring av konversationer [#conversation-retention]
 
 Workern tar bort utgångna widgetkonversationer dagligen klockan 03:30 UTC,
-inklusive frågor, källreferenser, återkoppling och frågornas modelloggar. Widgetens lagringstid följer organisationens policy och samtalets ursprungliga gräns. Den
+inklusive frågor, källreferenser, återkoppling och frågornas modelloggar. Widgetens lagringstid följer organisationens policy och samtalets ursprungliga gräns.
+När du kortar tiden för en widget som har varit aktiv ber redigeraren dig bekräfta
+innan den sparar: nästa rensning tar permanent bort de samtal som då är för gamla. Den
 lagringstid som är inställd för assistenten, ytan eller organisationen tar
 aldrig bort widgetkonversationer. Kunskapskällor och granskningsloggar har egna
 livscykler. Med lagringstid `0` behålls inte konversationen efter avslutat svar.
