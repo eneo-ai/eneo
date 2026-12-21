@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
 import { Card } from "@astryxdesign/core/Card";
 
@@ -18,10 +19,12 @@ import { Card } from "@astryxdesign/core/Card";
  */
 export function PageSaveBar({
   label,
+  className,
   children
 }: {
   /** Names the bar as a region, for a bar that comes and goes with the changes. */
   label?: string;
+  className?: string;
   children: ReactNode;
 }) {
   const region = label ? { role: "region", "aria-label": label } : {};
@@ -30,7 +33,10 @@ export function PageSaveBar({
       {...region}
       elevation="med"
       padding={3}
-      className="sticky bottom-[max(1rem,env(safe-area-inset-bottom,0px))] z-20 [@media(height<31.25rem)]:static"
+      className={cn(
+        "sticky bottom-[max(1rem,env(safe-area-inset-bottom,0px))] z-20 [@media(height<31.25rem)]:static",
+        className
+      )}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">{children}</div>
     </Card>

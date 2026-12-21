@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Assistant } from "./use-assistant";
@@ -9,17 +11,10 @@ const templates = vi.hoisted(() =>
   vi.fn(async () => ({ data: { items: [] }, response: new Response() }))
 );
 vi.mock("@/lib/api/browser", () => ({ browserApi: { GET: templates } }));
-// The section's own mutation, saving through `update`.
-vi.mock("./use-assistant", () => ({
-  useUpdateAssistant: () => useMutation({ mutationFn: (body: unknown) => update(body) })
-}));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({
     space: { enabled_capabilities: ["web_search", "image_generation"], completion_models: [] }
   })
-}));
-vi.mock("@/components/composites/use-autosave", () => ({
-  useAutosave: () => (operation: () => Promise<unknown>) => operation()
 }));
 vi.mock("use-intl", () => ({ useTranslations: () => (key: string) => key }));
 
@@ -34,7 +29,10 @@ afterEach(() => {
 function show(value: Assistant) {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <CapabilitiesSection assistant={value} />
+      <ResourceEditor save={update}>
+        <CapabilitiesSection assistant={value} />
+        <EditorSaveBar />
+      </ResourceEditor>
     </QueryClientProvider>
   );
 }
@@ -59,6 +57,8 @@ describe("assistant capabilities", () => {
   it("saves the complete selection when enabling a function", async () => {
     show(assistant(["image_generation"], true));
     fireEvent.click(screen.getByRole("switch", { name: "web_search" }));
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         enabled_capabilities: ["image_generation", "web_search"]
@@ -73,6 +73,8 @@ describe("assistant capabilities", () => {
     expect(web.hasAttribute("disabled")).toBe(false);
     expect(image.hasAttribute("disabled")).toBe(true);
     fireEvent.click(web);
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith({ enabled_capabilities: [] }));
   });
 
@@ -86,7 +88,7 @@ describe("assistant capabilities", () => {
     expect(screen.queryByText("model_does_not_support_tools")).toBeNull();
   });
 
-  it("keeps focus on a switch while it saves, and ignores a toggle meanwhile", async () => {
+  it("keeps focus while editing and drops reverted changes", async () => {
     update.mockReturnValue(new Promise(() => {}));
     show(assistant([], true));
     const web = screen.getByRole("switch", { name: "web_search" });
@@ -94,16 +96,11 @@ describe("assistant capabilities", () => {
 
     fireEvent.click(web);
 
-    await waitFor(() => expect(web.getAttribute("aria-busy")).toBe("true"));
-    expect(web.hasAttribute("disabled")).toBe(false);
+    expect(web.getAttribute("aria-checked")).toBe("true");
     expect(document.activeElement).toBe(web);
-    // Only the switch being saved says so.
-    expect(
-      screen.getByRole("switch", { name: "image_generation" }).getAttribute("aria-busy")
-    ).toBeNull();
     fireEvent.click(web);
-    fireEvent.click(screen.getByRole("switch", { name: "image_generation" }));
-    expect(update).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "save" })).toBeNull();
+    expect(update).not.toHaveBeenCalled();
   });
 });
 
