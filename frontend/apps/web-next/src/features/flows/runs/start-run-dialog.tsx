@@ -358,6 +358,10 @@ function StartRunForm({
   }
   const [speakerLabels, setSpeakerLabels] = useState<boolean | null>(null);
   const [maxSpeakers, setMaxSpeakers] = useState<number | null>(null);
+  const maxSpeakerOption = contract.transcription?.max_speakers;
+  const speakerCountField = labelsSpeakers(contract, speakerLabels)
+    ? maxSpeakerOption?.form_field
+    : null;
   // Astryx keeps the last committed value while a rejected edit is visible.
   // Native date inputs can unmount without reporting that the rejected edit is gone.
   const [rejected, setRejected] = useState<ReadonlySet<string>>(() => new Set());
@@ -377,6 +381,7 @@ function StartRunForm({
     hasRejectedEntry: rejected.size > 0,
     values,
     freeText,
+    speakerCountField,
     hasName: !!runLabel.trim(),
     hasFiles: Object.values(uploads).some((entries) => entries.length > 0),
     recording: () => [...recorders.current.values()].some((recorder) => recorder.busy()),
@@ -467,13 +472,9 @@ function StartRunForm({
   }
   const freeTextAnchor = `${formId}-free-text`;
   const freeTextMissing = submitted && freeTextNeeded && !freeText.trim();
-  const maxSpeakerOption = contract.transcription?.max_speakers;
   const invalidSpeakerLimit =
     maxSpeakers != null && (!Number.isSafeInteger(maxSpeakers) || maxSpeakers < 1);
   const speakerError = rejected.has(speakerAnchor) || invalidSpeakerLimit;
-  const speakerCountField = labelsSpeakers(contract, speakerLabels)
-    ? maxSpeakerOption?.form_field
-    : null;
   const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : null;
   const inputIssues = submitted ? inputProblems(contract, uploads) : {};
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);

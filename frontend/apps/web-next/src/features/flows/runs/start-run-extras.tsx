@@ -139,6 +139,7 @@ export function useLastInput({
   hasRejectedEntry,
   values,
   freeText,
+  speakerCountField,
   hasName,
   hasFiles,
   recording,
@@ -150,6 +151,7 @@ export function useLastInput({
   hasRejectedEntry: boolean;
   values: FormValues;
   freeText: string;
+  speakerCountField: string | null | undefined;
   hasName: boolean;
   hasFiles: boolean;
   recording: () => boolean;
@@ -243,7 +245,13 @@ export function useLastInput({
         report(t("flow_run_more_reuse_failed"));
         return;
       }
-      const next = reuseProposal(contract, run.input_payload_json, values, freeText);
+      const next = reuseProposal(
+        contract,
+        run.input_payload_json,
+        values,
+        freeText,
+        speakerCountField
+      );
       if (!next.changes.length) {
         report(
           [t("flow_run_more_reuse_none"), next.skipped && t("flow_run_more_reuse_skipped")]

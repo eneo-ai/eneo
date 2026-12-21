@@ -1,7 +1,7 @@
 import {
   isMultiValue,
   fieldLabel,
-  fieldProblem,
+  fieldProblems,
   formEntry,
   labelsSpeakers,
   runRequest,
@@ -99,9 +99,12 @@ export function reuseProposal(
   contract: RunInputContract,
   payload: Record<string, unknown> | null | undefined,
   values: FormValues,
-  freeText: string
+  freeText: string,
+  speakerCountField?: string | null
 ) {
   const previous = reusedInput(contract, payload);
+  const fields = orderedFields(contract);
+  const problems = fieldProblems(fields, previous.values, speakerCountField);
   const changes: AnswerChange[] = [];
   const unmatched = new Set(
     Object.keys(payload ?? {}).filter((key) => {
@@ -110,11 +113,11 @@ export function reuseProposal(
     })
   );
   let replaces = false;
-  for (const field of orderedFields(contract)) {
+  for (const field of fields) {
     const current = formEntry(values, field.name);
     const empty = isMultiValue(field) ? [] : "";
     const answer = previous.values[field.name] ?? empty;
-    const valid = filled(answer) && !fieldProblem(field, answer);
+    const valid = filled(answer) && !problems[field.name];
     if (valid) unmatched.delete(field.name);
     const value = valid ? answer : empty;
     if (JSON.stringify(value) !== JSON.stringify(current ?? empty)) {

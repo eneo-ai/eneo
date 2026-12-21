@@ -1167,6 +1167,58 @@ describe("StartRunDialog", () => {
     }
   );
 
+  it("skips an unsafe speaker count until speaker labels are switched off", async () => {
+    const source = makeRunSummary({ flow_version: 3 });
+    const antal = 10_000_000_000_000_000;
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({ ...source, input_payload_json: { antal } })
+    });
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        published_flow_version: 4,
+        form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }],
+        transcription: {
+          live: { available: false },
+          speaker_labels: {
+            default: true,
+            selectable: true,
+            required: false,
+            unavailable_reason: null
+          },
+          max_speakers: { default: 6, form_field: "antal", participants_field: null }
+        }
+      })
+    );
+    const view = within(dialog);
+    const input = view.getByLabelText(/^Antal/) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2" } });
+    const reuse = await view.findByRole("button", { name: messages.flow_run_more_reuse });
+    fireEvent.click(reuse);
+    await view.findByText(
+      `${messages.flow_run_more_reuse_none} ${messages.flow_run_more_reuse_skipped}`
+    );
+    expect(input.value).toBe("2");
+    expect(screen.queryByRole("dialog", { name: /version 3/ })).toBeNull();
+
+    fireEvent.click(view.getByRole("checkbox"));
+    fireEvent.click(reuse);
+    const preview = await screen.findByRole("dialog", { name: /version 3/ });
+    expect(within(preview).getByText(String(antal))).toBeTruthy();
+    fireEvent.click(button(preview, messages.flow_run_more_reuse_replace));
+    await view.findByDisplayValue(String(antal));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+    expect(start?.init.body).toMatchObject({
+      speaker_labels: false,
+      input_payload_json: { antal }
+    });
+  });
+
   it("reuses an exact large number and starts with the same numeric answer", async () => {
     const source = makeRunSummary();
     const antal = 10_000_000_000_000_000;
