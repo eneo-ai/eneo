@@ -3,6 +3,7 @@
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -194,38 +195,91 @@ class TestAsyncExportJobCreation:
         for key in keys:
             await redis_client.delete(key)
 
-    async def test_request_export_with_filters(
-        self, client, auth_headers, sample_audit_logs, redis_client
+    @pytest.mark.parametrize(
+        ("filters", "stated"),
+        [
+            pytest.param(
+                {"actions": ["user_created", "user_deleted"]},
+                {"action_types": ["user_created", "user_deleted"]},
+                id="actions",
+            ),
+            pytest.param(
+                {"search": "AUDIT log 1"}, {"search": "AUDIT log 1"}, id="search"
+            ),
+            pytest.param(
+                {"actions": ["user_created", "space_created"], "search": "log 1"},
+                {
+                    "action_types": ["user_created", "space_created"],
+                    "search": "log 1",
+                },
+                id="actions-and-search",
+            ),
+            pytest.param(
+                {"action": "file_uploaded"}, {"action_type": "file_uploaded"}, id="one"
+            ),
+        ],
+    )
+    async def test_an_export_holds_what_the_list_shows_for_the_same_filters(
+        self,
+        client,
+        auth_headers,
+        sample_audit_logs,
+        redis_client,
+        db_session,
+        tmp_path,
+        monkeypatch,
+        filters,
+        stated,
     ):
-        """Verify async export accepts filter parameters."""
-        from_date = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        from eneo.audit.application import export_worker_task
+        from eneo.audit.application.audit_task_params import AuditExportTaskParams
+        from eneo.audit.infrastructure.export_job_manager import ExportJobManager
+        from eneo.jobs.job_manager import job_manager
+        from eneo.jobs.job_models import Task
+        from eneo.main.config import get_settings
 
-        response = await client.post(
-            "/api/v1/audit/logs/export/async",
-            json={
-                "format": "json",
-                "from_date": from_date,
-                "action": "user_created",
-            },
+        queued = {}
+
+        async def queue(task, job_id, params):
+            queued[task] = (job_id, params)
+
+        monkeypatch.setattr(job_manager, "enqueue", queue)
+        settings = get_settings().model_copy(update={"export_dir": tmp_path})
+        monkeypatch.setattr(export_worker_task, "get_settings", lambda: settings)
+
+        listed = await client.get(
+            "/api/v1/audit/logs",
+            params={**filters, "page_size": 1000},
             headers=auth_headers,
         )
+        requested = await client.post(
+            "/api/v1/audit/logs/export/async",
+            json={**filters, "format": "jsonl"},
+            headers=auth_headers,
+        )
+        assert requested.status_code == 200, requested.text
 
-        assert response.status_code == 200
-        data = response.json()
-        assert "job_id" in data
+        job_id, params = queued[Task.EXPORT_AUDIT_LOGS]
+        params = AuditExportTaskParams.model_validate(params)
+        try:
+            async with db_session() as session:
+                result = await export_worker_task.export_audit_logs_task(
+                    job_id=job_id, params=params, session=session, redis=redis_client
+                )
+            exported = [
+                json.loads(line)["id"]
+                for line in Path(result["file_path"]).read_text().splitlines()
+            ]
+            job = await ExportJobManager(redis_client).get_job(params.tenant_id, job_id)
+        finally:
+            await redis_client.delete(f"audit_export:{params.tenant_id}:{job_id}")
 
-        # Clean up
-        keys = []
-        cursor = 0
-        while True:
-            cursor, batch = await redis_client.scan(
-                cursor, match="audit_export:*", count=100
-            )
-            keys.extend(batch)
-            if cursor == 0:
-                break
-        for key in keys:
-            await redis_client.delete(key)
+        assert exported == [log["id"] for log in listed.json()["logs"]]
+        assert 0 < len(exported) < len(sample_audit_logs)
+        assert job.total_records == len(exported)
+
+        _, entry = queued[Task.LOG_AUDIT_EVENT]
+        assert entry["metadata"]["filters_applied"] == stated
 
     async def test_request_export_rejects_invalid_format(self, client, auth_headers):
         """Verify invalid format is rejected."""

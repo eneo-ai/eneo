@@ -8,14 +8,22 @@ import { replaceUrl } from "@/test/navigation";
 const state = vi.hoisted(() => ({
   failLogs: false,
   logsStatus: 500,
+  exportStarts: false,
   requested: [] as string[],
   searches: [] as unknown[]
 }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/api/browser", () => ({
   browserApi: {
+    POST: () =>
+      state.exportStarts
+        ? Promise.resolve({ data: { job_id: "job-1" }, response: new Response() })
+        : Promise.reject(new EneoApiError("Session ended", { status: 401 })),
     GET: (path: string, options?: { params?: { query?: { search?: string } } }) => {
       state.requested.push(path);
+      if (path.endsWith("/status")) {
+        return Promise.reject(new EneoApiError("Session ended", { status: 401 }));
+      }
       if (path === "/api/v1/audit/logs") {
         state.searches.push(options?.params?.query?.search);
         if (state.failLogs) {
@@ -68,6 +76,7 @@ import { AuditPage } from "./audit-page";
 beforeEach(() => {
   state.failLogs = false;
   state.logsStatus = 500;
+  state.exportStarts = false;
   state.requested = [];
   state.searches = [];
   window.history.replaceState(null, "", "/admin/audit");
@@ -141,6 +150,24 @@ describe("AuditPage", () => {
     await act(() => queryClient.invalidateQueries({ queryKey: ["audit-logs"] }));
     await screen.findByRole("button", { name: "Få åtkomst till loggar" });
     expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it.each([
+    ["before an export", false],
+    ["while an export runs", true]
+  ])("asks for a new reason when the audit session has ended %s", async (_when, exportStarts) => {
+    state.exportStarts = exportStarts;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    state.failLogs = true;
+    state.logsStatus = 401;
+    fireEvent.click(await screen.findByRole("button", { name: "Exportera" }));
+    const heading = await screen.findByRole("heading", {
+      name: "Åtkomst till granskningsloggar krävs"
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
   it("opens config from the URL, preserves filters when switching and follows history", async () => {

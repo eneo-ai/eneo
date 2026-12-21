@@ -1,6 +1,5 @@
 <script lang="ts">
   import { goto, replaceState } from "$app/navigation";
-  import { resolve } from "$app/paths";
   import { page } from "$app/stores";
   import { writable } from "svelte/store";
   import { SvelteDate, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
@@ -32,6 +31,7 @@
   import { fade, slide, scale } from "svelte/transition";
   import { onDestroy, untrack } from "svelte";
   import { getEneo } from "$lib/core/Eneo";
+  import { getErrorMessage, toastError } from "$lib/core/errors";
   import { createCopyState } from "$lib/core/helpers/clipboard.svelte";
   import { getLocale } from "$lib/paraglide/runtime";
   import AuditConfigTab from "./AuditConfigTab.svelte";
@@ -55,12 +55,16 @@
   let totalPages = $state(untrack(() => data.total_pages || 0));
   let hasSessionState = $state(untrack(() => data.hasSession));
   let isFiltering = $state(false);
+  // The filters behind the list being shown. The chips, paging and the export
+  // go by these; the toolbar's own choices count once they are applied.
+  let listFilters = $state.raw(untrack(() => data.filters));
 
   // Track if we're using client-side filtering (to avoid $effect overwriting state)
   let useClientSideData = $state(false);
 
-  // Abort controller for cancelling stale requests
-  let filterAbortController: AbortController | null = null;
+  // What the latest request for the list asks for, while it is on its way
+  let latestRequest = 0;
+  let askedFilters = untrack(() => data.filters);
 
   // Only sync from load function data when NOT using client-side filtering
   // This prevents the effect from overwriting state during manual filtering
@@ -72,6 +76,7 @@
       pageSize = data.page_size || 100;
       totalPages = data.total_pages || 0;
       hasSessionState = data.hasSession;
+      listFilters = data.filters;
     }
   });
 
@@ -94,7 +99,8 @@
   // Update URL when tab changes
   function switchTab(tab: "logs" | "config") {
     activeTab = tab;
-    const params = new SvelteURLSearchParams($page.url.search);
+    // replaceState leaves $page.url as it was; the address has the filters in use
+    const params = new SvelteURLSearchParams(window.location.search);
     if (tab === "config") {
       params.set("tab", "config");
     } else {
@@ -117,8 +123,11 @@
         description: justification.description
       });
 
-      // Reload page - session cookie is now set, grants access to audit logs
-      await goto(resolve("/admin/audit-logs"), { invalidateAll: true });
+      // Reload page - session cookie is now set, grants access to audit logs.
+      // The filters stay when the session ended while the log was open.
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own query string
+      await goto(`/admin/audit-logs${window.location.search}`, { invalidateAll: true });
+      useClientSideData = false;
     } catch (error) {
       console.error("Failed to create audit access session:", error);
       // Error will be shown by the form component
@@ -268,11 +277,11 @@
       actionStore.set({ value: "all", label: m.audit_all_actions() });
     }
 
-    // Set user from URL (if actor_id is present, we keep the selected user)
-    // Note: We rely on user selecting from search, not parsing from URL
-    // Only reset on actual page load to prevent race conditions when switching scopes
+    // The address only has the user's id. The entries in the list have the e-mail address.
     if (!actorId) {
       selectedUser = null;
+    } else if (untrack(() => selectedUser?.id) !== actorId) {
+      selectedUser = { id: actorId, email: actorEmail(data.logs) ?? actorId };
     }
 
     // Reset flag after the effect cycle completes
@@ -397,58 +406,52 @@
     if (await clipboard.copy(JSON.stringify(json, null, 2))) copiedRowId = logId;
   }
 
-  async function applyFilters() {
+  /** The choices in the toolbar, as the server takes them. */
+  function chosenFilters(): typeof listFilters {
+    const { start, end } = dateRange ?? {};
+    return {
+      from_date: start && end ? start.toString() : undefined,
+      // Add 1 day to end date to make it inclusive (include full selected day)
+      to_date: start && end ? end.add({ days: 1 }).toString() : undefined,
+      actions: selectedActions.length > 0 ? selectedActions : undefined,
+      actor_id: selectedUser?.id,
+      search: searchScope === "entity" && searchQuery.length >= 3 ? searchQuery : undefined
+    };
+  }
+
+  function applyFilters() {
+    return showLogs(chosenFilters(), 1);
+  }
+
+  // A cross takes one filter off the list. Choices not yet applied stay in the toolbar.
+  const filtersInUse = () => (isFiltering ? askedFilters : listFilters);
+  function removeFilter(removed: Partial<typeof listFilters>) {
+    return showLogs({ ...filtersInUse(), ...removed }, 1);
+  }
+  function removeAction(action: ActionType) {
+    const actions = filtersInUse().actions?.filter((a) => a !== action);
+    return removeFilter({ actions: actions?.length ? actions : undefined });
+  }
+
+  // The access session lasts an hour. Once it has ended, ask for a new reason.
+  function hasAccessEnded(error: unknown): boolean {
+    if ((error as { status?: number })?.status !== 401) return false;
+    useClientSideData = true; // keeps the answer the page loaded with from opening the log again
+    hasSessionState = false;
+    return true;
+  }
+
+  async function showLogs(filters: typeof listFilters, pageNumber: number) {
     // Mark that we're using client-side filtering (prevents $effect from overwriting state)
     useClientSideData = true;
 
-    // Cancel any pending request to prevent race conditions
-    if (filterAbortController) {
-      filterAbortController.abort();
-    }
-    filterAbortController = new AbortController();
+    const request = ++latestRequest;
+    askedFilters = filters;
 
+    const query = { page: pageNumber, page_size: pageSize, ...filters };
     const params = new SvelteURLSearchParams();
-
-    // Build filter params for API call
-    const filterParams: {
-      page?: number;
-      page_size?: number;
-      from_date?: string;
-      to_date?: string;
-      actions?: string[];
-      actor_id?: string;
-      search?: string;
-    } = {
-      page: currentPage,
-      page_size: pageSize
-    };
-
-    if (currentPage) params.set("page", currentPage.toString());
-    if (pageSize) params.set("page_size", pageSize.toString());
-
-    if (dateRange?.start && dateRange?.end) {
-      params.set("from_date", dateRange.start.toString());
-      // Add 1 day to end date to make it inclusive (include full selected day)
-      const inclusiveEndDate = dateRange.end.add({ days: 1 });
-      params.set("to_date", inclusiveEndDate.toString());
-      filterParams.from_date = dateRange.start.toString();
-      filterParams.to_date = inclusiveEndDate.toString();
-    }
-
-    // Multi-action filter support
-    if (selectedActions.length > 0) {
-      params.set("actions", selectedActions.join(","));
-      filterParams.actions = selectedActions;
-    }
-
-    if (selectedUser) {
-      params.set("actor_id", selectedUser.id);
-      filterParams.actor_id = selectedUser.id;
-    }
-
-    if (searchScope === "entity" && searchQuery.length >= 3) {
-      params.set("search", searchQuery);
-      filterParams.search = searchQuery;
+    for (const [name, value] of Object.entries(query)) {
+      if (value) params.set(name, String(value));
     }
 
     if (activeTab === "config") {
@@ -463,25 +466,17 @@
     // Fetch data directly without triggering load function
     try {
       isFiltering = true;
-      const response = await eneo.audit.list(filterParams);
+      const response = await eneo.audit.list(query);
+      if (request !== latestRequest) return;
       logs = response.logs || [];
       totalCount = response.total_count || 0;
       currentPage = response.page || 1;
       totalPages = response.total_pages || 0;
+      listFilters = filters;
     } catch (error: unknown) {
-      // Ignore abort errors (request was cancelled by a newer request)
-      if (error instanceof DOMException && error.name === "AbortError") return;
-
-      // If 401, session expired - show justification form
-      const apiError = error as { status?: number };
-      if (apiError?.status === 401) {
-        hasSessionState = false;
-        useClientSideData = false; // Reset to allow load function to take over
-      } else {
-        console.error("Failed to fetch audit logs:", error);
-      }
+      if (request === latestRequest && !hasAccessEnded(error)) toastError(error);
     } finally {
-      isFiltering = false;
+      if (request === latestRequest) isFiltering = false;
     }
   }
 
@@ -619,13 +614,11 @@
   }
 
   function nextPage() {
-    currentPage = currentPage + 1;
-    applyFilters();
+    showLogs(listFilters, currentPage + 1);
   }
 
   function prevPage() {
-    currentPage = Math.max(1, currentPage - 1);
-    applyFilters();
+    showLogs(listFilters, Math.max(1, currentPage - 1));
   }
 
   async function exportLogs(format: "csv" | "json") {
@@ -637,46 +630,27 @@
       exportProcessedRecords = 0;
       exportTotalRecords = 0;
 
-      // Build export request body with current filters
-      const params = $page.url.searchParams;
-      const requestBody: components["schemas"]["ExportJobRequest"] = {
-        format: format === "json" ? "jsonl" : "csv"
-      };
-
-      // Add filter parameters
-      const fromDate = params.get("from_date");
-      if (fromDate) {
-        requestBody.from_date = fromDate;
-      }
-      const toDate = params.get("to_date");
-      if (toDate) {
-        requestBody.to_date = toDate;
-      }
-      const actionParam = params.get("action");
-      if (actionParam && actionParam !== "all") {
-        requestBody.action = actionParam as components["schemas"]["ActionType"];
-      }
-      const actorId = params.get("actor_id");
-      if (actorId) {
-        requestBody.actor_id = actorId;
-      }
+      const extension = format === "json" ? "jsonl" : "csv";
+      const period = listFilters.from_date
+        ? `${listFilters.from_date}_to_${lastDay(listFilters.to_date)}`
+        : new Date().toISOString().split("T")[0];
 
       // 1. Request async export. The browser calls the backend itself, as it
       // does for the log list, so the audit access session cookie goes along.
-      const { job_id } = await eneo.audit.requestExport(requestBody);
+      const { job_id } = await eneo.audit.requestExport({ ...listFilters, format: extension });
       exportJobId = job_id;
       exportStatus = "pending";
 
       // 2. Poll for status
-      await pollExportStatus(job_id, format);
+      await pollExportStatus(job_id, `audit_logs_${period}.${extension}`);
     } catch (err) {
-      console.error("Export failed:", err);
-      exportError = err instanceof Error ? err.message : "Failed to export audit logs";
+      isExporting = false;
       exportStatus = "failed";
+      if (!hasAccessEnded(err)) exportError = getErrorMessage(err, m.audit_export_failed());
     }
   }
 
-  async function pollExportStatus(jobId: string, format: "csv" | "json") {
+  async function pollExportStatus(jobId: string, filename: string) {
     const poll = async () => {
       try {
         const status = await eneo.audit.exportStatus({ job_id: jobId });
@@ -689,14 +663,6 @@
           // 3. Trigger download
           clearTimeout(pollTimer);
           isExporting = false;
-
-          // Build filename
-          const dateStr =
-            dateRange?.start && dateRange?.end
-              ? `${dateRange.start.toString()}_to_${dateRange.end.toString()}`
-              : new Date().toISOString().split("T")[0];
-          const extension = format === "json" ? "jsonl" : "csv";
-          const filename = `audit_logs_${dateStr}.${extension}`;
 
           if (!status.signed_download_url) {
             throw new Error("Export finished without a download link");
@@ -717,22 +683,21 @@
           }, 1000);
         } else if (status.status === "failed") {
           clearTimeout(pollTimer);
-          exportError = status.error_message || "Export failed";
+          exportError = status.error_message || m.audit_export_failed();
           isExporting = false;
         } else if (status.status === "cancelled") {
           clearTimeout(pollTimer);
-          exportError = "Export was cancelled";
+          exportError = m.audit_export_cancelled();
           isExporting = false;
         } else {
           // Continue polling (pending or processing)
           pollTimer = setTimeout(poll, 2000);
         }
       } catch (err) {
-        console.error("Status poll failed:", err);
         clearTimeout(pollTimer);
-        exportError = "Failed to check export status";
-        exportStatus = "failed";
         isExporting = false;
+        exportStatus = "failed";
+        if (!hasAccessEnded(err)) exportError = m.audit_export_status_error();
       }
     };
 
@@ -747,10 +712,10 @@
       await eneo.audit.cancelExport({ job_id: exportJobId });
       clearTimeout(pollTimer);
       exportStatus = "cancelled";
-      exportError = "Export cancelled by user";
+      exportError = m.audit_export_cancelled();
       isExporting = false;
     } catch (err) {
-      console.error("Cancel failed:", err);
+      if (!hasAccessEnded(err)) toastError(err);
     }
   }
 
@@ -773,11 +738,33 @@
 
   // Count active filters
   let activeFilterCount = $derived(
-    (dateRange?.start && dateRange?.end ? 1 : 0) +
-      selectedActions.length + // Count each selected action as a filter
-      (selectedUser ? 1 : 0) +
-      (searchScope === "entity" && searchQuery.length >= 3 ? 1 : 0)
+    (listFilters.from_date || listFilters.to_date ? 1 : 0) +
+      (listFilters.actions?.length ?? 0) + // Count each action as a filter
+      (listFilters.actor_id ? 1 : 0) +
+      (listFilters.search ? 1 : 0)
   );
+
+  const dateFilterLabel = $derived(
+    `${listFilters.from_date ?? ""} – ${lastDay(listFilters.to_date)}`
+  );
+  // Every log in a list for one user names that user.
+  const userFilterLabel = $derived(
+    actorEmail(logs) ?? selectedUser?.email ?? listFilters.actor_id ?? ""
+  );
+
+  function actorEmail(entries: typeof logs): string | undefined {
+    return (entries[0]?.metadata.actor as { email?: string } | undefined)?.email;
+  }
+
+  /** The last day in the list: the server is given the day after it. */
+  function lastDay(toDate: string | undefined): string {
+    if (!toDate) return "";
+    try {
+      return parseDate(toDate).subtract({ days: 1 }).toString();
+    } catch {
+      return toDate;
+    }
+  }
 
   // Retention policy functions
   async function saveRetentionPolicy() {
@@ -787,7 +774,7 @@
 
       const retentionDaysNum = parseInt(retentionInputValue) || 0;
       if (retentionDaysNum < 1 || retentionDaysNum > 2555) {
-        retentionError = "Retention period must be between 1 and 2555 days";
+        retentionError = m.audit_retention_range();
         return;
       }
 
@@ -798,8 +785,7 @@
       retentionDays = updated.retention_days;
       isEditingRetention = false;
     } catch (err) {
-      console.error("Failed to save retention policy:", err);
-      retentionError = "Failed to update retention policy. Please try again.";
+      retentionError = getErrorMessage(err);
     } finally {
       isSavingRetention = false;
     }
@@ -869,6 +855,7 @@
         <!-- Export Error UI -->
         <div class="flex items-center gap-3">
           <div
+            role="alert"
             class="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
           >
             <IconInfo class="h-4 w-4" />
@@ -997,7 +984,9 @@
                     <div class="mb-1 flex items-baseline gap-2">
                       <span class="text-default text-lg font-semibold">{retentionDays}</span>
                       <span class="text-muted text-xs">
-                        {retentionDays === 1 ? "dag" : "dagar"}
+                        {retentionDays === 1
+                          ? m.audit_retention_day_unit()
+                          : m.audit_retention_days_unit()}
                         {retentionDays === 365
                           ? ` (1 ${m.audit_retention_year()})`
                           : retentionDays === 730
@@ -1269,8 +1258,8 @@
                     ? m.audit_search_placeholder_entity()
                     : m.audit_search_placeholder_user()}
                   aria-label={searchScope === "entity"
-                    ? "Search by entity name"
-                    : "Search by user email"}
+                    ? m.audit_search_placeholder_entity()
+                    : m.audit_search_placeholder_user()}
                   autocomplete="off"
                   class="border-default bg-primary text-default placeholder:text-muted focus:ring-accent-default/30 focus:border-accent-default h-11 w-full rounded-lg border pr-10
                   pl-32 text-sm transition-all duration-150 focus:ring-2 focus:outline-none"
@@ -1542,18 +1531,20 @@
           <!-- Active Filter Chips (OUTSIDE toolbar) -->
           {#if activeFilterCount > 0}
             <div class="mb-4 flex flex-wrap items-center gap-2">
-              {#if dateRange?.start && dateRange?.end && !activePreset}
+              {#if listFilters.from_date || listFilters.to_date}
                 <span
                   transition:scale={{ duration: 150, start: 0.9 }}
                   class="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-xs shadow-sm dark:bg-blue-950"
                 >
                   <span class="text-blue-800 dark:text-blue-300">
-                    {dateRange.start.toString()} – {dateRange.end.toString()}
+                    {dateFilterLabel}
                   </span>
                   <button
+                    aria-label={m.audit_remove_filter({ filter: dateFilterLabel })}
                     onclick={() => {
                       dateRange = { start: undefined, end: undefined };
                       activePreset = null;
+                      removeFilter({ from_date: undefined, to_date: undefined });
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-blue-100 dark:hover:bg-blue-900"
                   >
@@ -1562,17 +1553,19 @@
                 </span>
               {/if}
 
-              {#each selectedActions as action (action)}
+              {#each listFilters.actions ?? [] as action (action)}
                 <span
                   transition:scale={{ duration: 150, start: 0.9 }}
                   class="inline-flex items-center gap-1.5 rounded-full bg-purple-50 px-3 py-1 text-xs shadow-sm dark:bg-purple-950"
                 >
                   <span class="text-purple-800 dark:text-purple-300">
-                    {actionOptions.find((o) => o.value === action)?.label}
+                    {getActionLabel(action)}
                   </span>
                   <button
+                    aria-label={m.audit_remove_filter({ filter: getActionLabel(action) })}
                     onclick={() => {
                       selectedActions = selectedActions.filter((a) => a !== action);
+                      removeAction(action);
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-purple-100 dark:hover:bg-purple-900"
                   >
@@ -1581,16 +1574,20 @@
                 </span>
               {/each}
 
-              {#if selectedUser}
+              {#if listFilters.actor_id}
                 <span
                   transition:scale={{ duration: 150, start: 0.9 }}
                   class="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-3 py-1 text-xs shadow-sm dark:bg-green-950"
                 >
                   <span class="text-green-800 dark:text-green-300">
-                    {m.audit_filtering_by_user()}: {selectedUser.email}
+                    {m.audit_filtering_by_user()}: {userFilterLabel}
                   </span>
                   <button
-                    onclick={clearUserFilter}
+                    aria-label={m.audit_remove_filter({ filter: userFilterLabel })}
+                    onclick={() => {
+                      clearUserFilter();
+                      removeFilter({ actor_id: undefined });
+                    }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-green-100 dark:hover:bg-green-900"
                   >
                     <IconXMark class="h-3 w-3 text-green-700 dark:text-green-300" />
@@ -1598,16 +1595,20 @@
                 </span>
               {/if}
 
-              {#if searchScope === "entity" && searchQuery.length >= 3}
+              {#if listFilters.search}
                 <span
                   transition:scale={{ duration: 150, start: 0.9 }}
                   class="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs shadow-sm dark:bg-amber-950"
                 >
                   <span class="text-amber-800 dark:text-amber-300">
-                    {m.audit_filtering_by_entity()}: "{searchQuery}"
+                    {m.audit_filtering_by_entity()}: "{listFilters.search}"
                   </span>
                   <button
-                    onclick={clearSearch}
+                    aria-label={m.audit_remove_filter({ filter: listFilters.search })}
+                    onclick={() => {
+                      if (searchScope === "entity") clearSearch();
+                      removeFilter({ search: undefined });
+                    }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-amber-100 dark:hover:bg-amber-900"
                   >
                     <IconXMark class="h-3 w-3 text-amber-700 dark:text-amber-300" />

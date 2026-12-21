@@ -6117,7 +6117,6 @@
   "audit_outcome_failure": "Failure",
   "audit_last_purge": "Last purge removed {count} entries",
   "audit_export_hint": "Start an export to generate a downloadable CSV of the audit trail matching the current filters.",
-  "audit_export_filter_warning": "Exports can include the date range and one selected action. Search text and multiple selected actions are not applied to the exported file.",
   "audit_export_expired": "Export expired. Start a new export to download the file.",
   "mcp_authentication": "Authentication",
   "mcp_auth_none": "No authentication",

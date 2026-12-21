@@ -6117,7 +6117,6 @@
   "audit_outcome_failure": "Misslyckades",
   "audit_last_purge": "Senaste rensning tog bort {count} poster",
   "audit_export_hint": "Starta en export för att generera en nedladdningsbar CSV av spåret som matchar nuvarande filter.",
-  "audit_export_filter_warning": "Exporter kan ta med datumintervallet och en vald åtgärd. Söktext och flera valda åtgärder används inte i den exporterade filen.",
   "audit_export_expired": "Exporten har gått ut. Starta en ny export för att ladda ner filen.",
   "mcp_authentication": "Autentisering",
   "mcp_auth_none": "Ingen autentisering",

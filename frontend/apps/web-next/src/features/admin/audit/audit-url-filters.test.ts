@@ -82,49 +82,26 @@ describe("parseAuditFilters", () => {
 });
 
 describe("auditExportRequest", () => {
-  it("serializes the date range and one selected action for regular exports", () => {
+  it("exports by every filter of the list, without broadening to GDPR subject events", () => {
     const body = auditExportRequest(
       {
-        page: 1,
+        page: 3,
         from_date: "2026-01-01",
         to_date: "2026-01-31",
-        actions: [action("login")],
-        search: "ignored",
-        userId: undefined,
-        userLabel: undefined
-      },
-      "csv"
-    );
-
-    expect(body).toEqual({
-      from_date: "2026-01-01",
-      to_date: "2026-01-31",
-      actor_id: undefined,
-      action: "login",
-      format: "csv"
-    });
-  });
-
-  it("exports the selected actor and action without broadening to GDPR subject events", () => {
-    const body = auditExportRequest(
-      {
-        page: 1,
-        from_date: "2026-01-01",
-        to_date: "2026-01-31",
-        actions: [action("login")],
-        search: "ignored",
+        actions: [action("login"), action("logout")],
+        search: " invoice ",
         userId: "user-1",
         userLabel: "user@example.com"
       },
       "jsonl"
     );
 
-    expect(body).not.toHaveProperty("user_id");
     expect(body).toEqual({
       from_date: "2026-01-01",
       to_date: "2026-01-31",
       actor_id: "user-1",
-      action: "login",
+      actions: ["login", "logout"],
+      search: "invoice",
       format: "jsonl"
     });
   });
@@ -195,6 +172,13 @@ describe("auditLogsQueryOptions", () => {
         }
       }
     });
+  });
+  it("does not ask for a search shorter than the server takes", async () => {
+    const GET = vi.fn().mockResolvedValue({ data: { logs: [] }, response: new Response() });
+    const filters: AuditFilters = { page: 1, actions: [], search: "in " };
+    await auditLogsQueryOptions({ GET } as unknown as EneoClient, filters).queryFn!({} as never);
+    expect(GET.mock.calls[0]?.[1].params.query.search).toBeUndefined();
+    expect(auditExportRequest(filters, "csv").search).toBeUndefined();
   });
   it("keys on the trimmed search, so trailing whitespace reuses the cached logs", () => {
     const api = {} as EneoClient;

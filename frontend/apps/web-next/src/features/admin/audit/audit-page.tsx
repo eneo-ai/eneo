@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { useSearchDraft } from "@/lib/hooks/use-search-draft";
 import { showListTop } from "@/lib/show-list-top";
 import { cn } from "@/lib/utils";
@@ -49,10 +50,17 @@ function LogsTab() {
   });
   const { data, error, isPlaceholderData } = logsQuery;
 
-  // 401 = no active access session; show the justification gate instead.
-  if (error instanceof EneoApiError && error.status === 401) {
-    return <JustificationForm />;
-  }
+  // 401 = no active access session; show the justification gate instead. When
+  // the session ends while the log is open, focus follows to the gate.
+  const isGated = error instanceof EneoApiError && error.status === 401;
+  const gateRef = useRef<HTMLHeadingElement>(null);
+  const wasOpen = useRef(false);
+  const rescueFocus = useFocusRescue();
+  useEffect(() => {
+    if (!isGated) wasOpen.current ||= data !== undefined;
+    else if (wasOpen.current) rescueFocus(() => gateRef.current);
+  }, [isGated, data, rescueFocus]);
+  if (isGated) return <JustificationForm headingRef={gateRef} />;
 
   function patchFilters(next: Partial<AuditFilters>) {
     const query = auditFiltersSearchParams({

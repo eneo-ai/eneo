@@ -28,7 +28,12 @@ import { EneoApiError, unwrap } from "@/lib/api/errors";
 import { pollWhile } from "@/lib/api/query";
 import { toastApiError } from "@/lib/api/toast";
 import { saveUrl } from "@/features/files/signed-file-url";
-import { auditExportRequest, type AuditExportFormat, type AuditFilters } from "./audit";
+import {
+  AUDIT_LOGS_KEY,
+  auditExportRequest,
+  type AuditExportFormat,
+  type AuditFilters
+} from "./audit";
 
 const POLL_MS = 2000;
 const RUNNING = new Set(["pending", "processing"]);
@@ -50,7 +55,14 @@ export function ExportDialog({
   const queryClient = useQueryClient();
   const [jobId, setJobId] = useState<string | null>(null);
   const [format, setFormat] = useState<AuditExportFormat>("csv");
-  const filterWarning = filters.search.trim().length > 0 || filters.actions.length > 1;
+
+  function onRefusal(error: unknown) {
+    // The access session has ended: the list finds out too, and the page asks
+    // for a new reason.
+    if (error instanceof EneoApiError && error.status === 401)
+      void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+    else toastApiError(error, t);
+  }
 
   const start = useMutation({
     mutationFn: () =>
@@ -60,7 +72,7 @@ export function ExportDialog({
         })
       ),
     onSuccess: (job) => setJobId(job.job_id),
-    onError: (error) => toastApiError(error, t)
+    onError: onRefusal
   });
 
   const {
@@ -81,6 +93,12 @@ export function ExportDialog({
       )
   });
 
+  // The access session can also end while a long export runs.
+  const hasAccessEnded = statusError instanceof EneoApiError && statusError.status === 401;
+  useEffect(() => {
+    if (hasAccessEnded) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+  }, [hasAccessEnded, queryClient]);
+
   const cancel = useMutation({
     mutationFn: () =>
       unwrap(
@@ -91,7 +109,7 @@ export function ExportDialog({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["audit-export", jobId] });
     },
-    onError: (error) => toastApiError(error, t)
+    onError: onRefusal
   });
 
   const download = useMutation({
@@ -114,7 +132,7 @@ export function ExportDialog({
       return `${API_BASE}${url.pathname}${url.search}`;
     },
     onSuccess: (url) => saveUrl(url, ""),
-    onError: (error) => toastApiError(error, t)
+    onError: onRefusal
   });
 
   const running = status
@@ -184,11 +202,6 @@ export function ExportDialog({
         ) : (
           <div className="flex flex-col gap-3">
             <p className="text-muted-foreground text-sm">{t("audit_export_hint")}</p>
-            {filterWarning && (
-              <p className="border-warning/30 bg-warning/10 text-warning rounded-md border px-3 py-2 text-sm">
-                {t("audit_export_filter_warning")}
-              </p>
-            )}
             <div className="flex flex-col gap-2">
               <Label htmlFor="audit-export-format">{t("audit_export_format")}</Label>
               <Select
