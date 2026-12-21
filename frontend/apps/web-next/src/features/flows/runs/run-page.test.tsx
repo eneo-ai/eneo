@@ -5326,6 +5326,29 @@ describe("FlowRunPage on a phone", () => {
     expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
   });
 
+  it("suggests checking a document when an older run has no text marker", async () => {
+    failedWith("typed_io_empty_extraction", false, {
+      step_order: 2,
+      user_action: "Check the input."
+    });
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, {
+          status: "failed",
+          error_code: "typed_io_empty_extraction",
+          input_payload_json: { runtime_input: { input_format: "document" } }
+        })
+      ]
+    });
+    renderRun();
+
+    await screen.findByRole("button", { name: messages.flow_runs_retry });
+    expect(screen.getByText(/markera och kopiera texten/)).toBeTruthy();
+    expect(screen.queryByText(messages.flow_run_document_text_failure)).toBeNull();
+    expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
+  });
+
   it("leads with the retry when the error's code is not retryable: that says nothing about the same error", async () => {
     // A 503 from a service ends with retryable false, yet running again may well succeed.
     failedWith("typed_io_http_non_success", false, { step_order: 2 });

@@ -10315,7 +10315,7 @@
   "flow_error_typed_io_audio_too_many_files": "The audio step received too many files. Remove extra files and start the run again.",
   "flow_error_typed_io_audio_exceeds_limit": "The recording is longer than Eneo allows here, or becomes too large when decoded. Split the recording or ask an administrator to review the audio limits.",
   "flow_error_typed_io_document_source_unsupported": "The step gets documents from an unsupported source. A flow editor needs to set it to accept uploaded files, and publish the flow again. Then start a new run.",
-  "flow_error_typed_io_empty_extraction": "The step received no input it could use. Check what it received. To change a file, start a new run.",
+  "flow_error_typed_io_empty_extraction": "The step received no input it could use. If it received a document, check that you can select and copy the text. To change a file, start a new run.",
   "flow_error_typed_io_file_not_found": "A file the step needs no longer exists. Upload the file again and start a new run.",
   "flow_error_typed_io_file_source_unsupported": "The step gets files from an unsupported source. A flow editor needs to set it to accept uploaded files, and publish the flow again. Then start a new run.",
   "flow_error_typed_io_http_connection_error": "The step could not reach the service it fetches from or sends to. Try again later, or ask a flow editor to check the address.",
