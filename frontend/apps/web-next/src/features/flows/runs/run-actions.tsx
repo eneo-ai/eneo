@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@/lib/navigation";
@@ -6,7 +5,9 @@ import { useTranslations } from "use-intl";
 import { useRef, useState } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { EneoApiError } from "@/lib/api/errors";
+import { RunActionButton } from "./run-action-button";
 import { refusalText } from "./run-messages";
+import { runStepViews } from "./run-progress";
 import { runHref } from "./run-routes";
 import { startedByUser } from "./run-starter";
 import { isCancellable, runStatusView } from "./run-status";
@@ -16,6 +17,7 @@ import {
   retryRun,
   runKeys,
   type RunError,
+  type RunGraph,
   type RunRetry,
   type RunStep,
   type RunSummary
@@ -41,6 +43,18 @@ export type RunActionNotice = {
 
 /** Why an ended run cannot be run again (retried, or started anew) by this person now. */
 export type RunHeldBack = "unpublished" | "version_changed" | "starter_only";
+
+const EMPTY_EXTRACTION = "typed_io_empty_extraction";
+
+/** An extraction failure needs the failed step's result to tell whether a file must change. */
+export function retryFactsFromGraph(
+  graph: RunGraph | undefined,
+  error: RunError | null | undefined
+) {
+  if (!graph || !error?.code || error.code === EMPTY_EXTRACTION) return null;
+  const steps = runStepViews(graph, null);
+  return steps.find((step) => step.order === 1)?.status ? { steps, error } : null;
+}
 
 /**
  * Which actions a run offers the person. Retry needs the right to run
@@ -88,7 +102,7 @@ export function runActions(
   const failedStep = facts?.steps.find((step) => step.order === error?.step_order);
   const documentTextMissing =
     failed &&
-    error?.code === "typed_io_empty_extraction" &&
+    error?.code === EMPTY_EXTRACTION &&
     failedStep?.status === "failed" &&
     failedStep.result?.status === "failed" &&
     failedStep.result.error_code === error.code &&
@@ -175,7 +189,7 @@ export function RetryRunButton({
   const t = useTranslations();
   const retry = useRetryRun({ spaceRouteId, flowId, runId }, report);
   return (
-    <Button
+    <RunActionButton
       label={t("flow_runs_retry")}
       size={size}
       variant={variant}
@@ -252,7 +266,7 @@ export function CancelRunButton({
   });
   return (
     <>
-      <Button
+      <RunActionButton
         label={t("flow_runs_cancel")}
         variant={variant}
         size={size}

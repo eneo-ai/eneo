@@ -5229,6 +5229,47 @@ describe("FlowRunPage on a phone", () => {
     expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
   });
 
+  function failHttpWithUnavailableSteps(firstStatus: "completed" | null) {
+    failedWith("typed_io_http_non_success", false, { step_order: 2 });
+    state.routes[GRAPH] = () => ({
+      body: makeRunGraph([
+        { order: 1, label: "Hämta", status: firstStatus },
+        { order: 2, label: "Läs", status: "failed" }
+      ])
+    });
+    state.routes[STEPS] = () => ({ status: 503, body: { message: "Busy" } });
+  }
+
+  it("retries a later HTTP failure using the current graph when step results cannot refresh", async () => {
+    await showRunningReader();
+    failHttpWithUnavailableSteps("completed");
+    const release = holdAnswers(DETAIL);
+    const retryRoute = "POST /api/v1/flows/{id}/runs/{run_id}/retry/";
+    state.routes[retryRoute] = () => ({
+      status: 201,
+      body: { created: true, first_executed_step_order: 2, run: makeRunSummary({ id: "run-2" }) }
+    });
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByText(messages.query_error_refresh_title);
+    expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+
+    release();
+    const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
+    expect(retry.getAttribute("data-variant")).toBe("primary");
+    fireEvent.click(retry);
+    await waitFor(() => expect(calls(retryRoute)).toHaveLength(1));
+  });
+
+  it("does not infer a reusable first step from a previous result when the graph lacks a status", async () => {
+    await showRunningReader();
+    failHttpWithUnavailableSteps(null);
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByText(messages.query_error_refresh_title);
+    await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
   it("restores retry after a successful refresh for the same error without document evidence", async () => {
     await showRunningReader();
     failedWith("typed_io_empty_extraction", false, { step_order: 2 });

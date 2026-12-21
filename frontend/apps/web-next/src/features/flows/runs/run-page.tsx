@@ -40,6 +40,7 @@ import {
 } from "./run-webhooks";
 import { RunFiles } from "./run-files";
 import { JsonValue } from "./run-json";
+import { RunActionButton } from "./run-action-button";
 import { refusalText, runErrorText, stepWarningText, type Translator } from "./run-messages";
 import { outputText, progressSignature, runStepViews, type RunStepView } from "./run-progress";
 import { RunLiveProgress } from "./run-live-progress";
@@ -68,7 +69,13 @@ import {
   runStatusView,
   shouldPoll
 } from "./run-status";
-import { CancelRunButton, RetryRunButton, runActions, type RunActionNotice } from "./run-actions";
+import {
+  CancelRunButton,
+  RetryRunButton,
+  retryFactsFromGraph,
+  runActions,
+  type RunActionNotice
+} from "./run-actions";
 import { ReviewPanel } from "./review-panel";
 import { followsResultOnly, runProgressQueryOptions, type RunProgress } from "./run-progress-read";
 import {
@@ -598,26 +605,25 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
     run?.run_label?.trim() ||
     (time ? t("flow_runs_run_title", { time }) : t("flow_runs_run_title_plain"));
 
-  // Keep the previous results visible during a refresh, but only offer to
-  // reuse the inputs once both reads have answered for the current run state.
+  // Previous results can stay on screen, but must never qualify a step for reuse.
+  const currentDetail = readSignature === signature ? detailRead.data : undefined;
   const retryFacts =
-    readSignature === signature && detailRead.data && stepsRead.data
-      ? { steps: stepViews, error: detailRead.data.error }
-      : null;
+    currentDetail && stepsRead.data
+      ? { steps: stepViews, error: currentDetail.error }
+      : retryFactsFromGraph(progress.data?.graph, currentDetail?.error);
   const person = {
     canRun: can("flows_run") && flow.permissions.can_run,
     userId: user.id,
     publishedVersion: flow.published_version
   };
   const offers = summary ? runActions(summary, person, retryFacts) : null;
-  // Avoid swapping actions under the pointer. The graph can rule out a retry
-  // immediately, but only the current results can confirm it.
+  // Avoid swapping actions under the pointer while the decisive read is pending.
   const waitingForRetry =
     summary?.status === "failed" &&
     !retryFacts &&
-    !detail.failureCount &&
-    !steps.failureCount &&
-    (detail.isFetching || steps.isFetching) &&
+    (currentDetail
+      ? !steps.failureCount && steps.isFetching
+      : !detail.failureCount && detail.isFetching) &&
     runActions(summary, person, { steps: stepViews }).retry;
   const showNewRun = offers?.newRun && !waitingForRetry;
   const [starting, setStarting] = useState(false);
@@ -648,7 +654,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   const actions = summary ? (
     <div className="flex flex-wrap items-center gap-2">
       {offersRefresh ? (
-        <Button
+        <RunActionButton
           label={t("flow_run_more_refresh")}
           icon={<RefreshCw aria-hidden="true" />}
           onClick={() => void refreshNow()}
@@ -657,7 +663,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
         />
       ) : null}
       {offersRedispatch ? (
-        <Button
+        <RunActionButton
           label={t("flow_runs_redispatch")}
           onClick={() => {
             if (!redispatch.isPending) redispatch.mutate(summary);
@@ -676,7 +682,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
         />
       ) : null}
       {showNewRun ? (
-        <Button
+        <RunActionButton
           label={t("flow_runs_new_run")}
           variant={offers.primary === "new_run" ? "primary" : "secondary"}
           onClick={() => setStarting(true)}

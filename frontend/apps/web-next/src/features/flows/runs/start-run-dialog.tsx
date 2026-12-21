@@ -101,7 +101,8 @@ import {
   withRunLabel,
   type StartSummary
 } from "./start-run-checks";
-import { RunDialogLayout, RunFormAction, RunLabelField, useLastInput } from "./start-run-extras";
+import { RunActionButton } from "./run-action-button";
+import { RunDialogLayout, RunLabelField, useLastInput } from "./start-run-extras";
 import { RunInputDetails, StartRunSummary } from "./start-run-summary";
 import { reusableFiles, useRuntimeUploads } from "./use-runtime-uploads";
 
@@ -1506,11 +1507,11 @@ export function StartRunDialog({
   }
 
   const secondary = apiOnly ? (
-    <RunFormAction key="close" label={t("close")} onClick={() => requestOpenChange(false)} />
+    <RunActionButton key="close" label={t("close")} onClick={() => requestOpenChange(false)} />
   ) : reviewed ? (
-    <RunFormAction key="back" label={t("back")} isDisabled={pending} onClick={backToForm} />
+    <RunActionButton key="back" label={t("back")} isDisabled={pending} onClick={backToForm} />
   ) : (
-    <RunFormAction
+    <RunActionButton
       key="cancel"
       label={t(check ? "flow_runs_json_check_cancel" : "cancel")}
       onClick={check ? cancelCheck : () => requestOpenChange(false)}
@@ -1533,7 +1534,7 @@ export function StartRunDialog({
         : t("flow_runs_start_submit");
   const primary =
     contract.data && !apiOnly ? (
-      <RunFormAction
+      <RunActionButton
         key="next"
         ref={reviewButton}
         type="submit"
