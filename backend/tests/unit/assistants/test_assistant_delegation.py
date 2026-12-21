@@ -4,6 +4,7 @@ import asyncio
 import copy
 import dataclasses
 import json
+import logging
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from functools import partial
@@ -22,6 +23,7 @@ from eneo.ai_models.completion_models.completion_model import (
     ResponseType,
     ToolCallMetadata,
 )
+from eneo.assistants import delegation
 from eneo.assistants.assistant import AssistantSpecialist
 from eneo.assistants.assistant_service import AssistantCompletionFileInputs
 from eneo.assistants.delegation import (
@@ -43,6 +45,7 @@ from eneo.completion_models.domain.execution_budget import (
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     _acompletion_call as dispatch_completion,
 )
+from eneo.files.attachment_budget import assert_prompt_and_files_fit_context
 from eneo.files.file_content_loader import FileContentMissingError
 from eneo.files.file_models import File, FileMetadata, FileType
 from eneo.main.exceptions import (
@@ -56,6 +59,7 @@ from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session_service import SessionService
 from eneo.users.user import UserState
+from tests.log_capture import emitted
 from tests.unit.test_mcp_proxy_session_resilience import _FakeMCPClient
 
 if TYPE_CHECKING:
@@ -2332,6 +2336,66 @@ async def test_refused_consultation_costs_no_budget():
     assert events == []
     assert json.loads(runtime.result_for("one")) == {"outcome": "denied"}
     assert (budget.consultations, budget.tool_calls) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("too_large", "status", "result", "line"),
+    [
+        (
+            True,
+            "failed",
+            {"outcome": "failed", "reason": "attachments_too_large_for_specialist"},
+            "Attachments do not fit the specialist's model: "
+            "AttachmentsTooLargeException at ",
+        ),
+        (
+            False,
+            "denied",
+            {"outcome": "denied"},
+            "Specialist consultation withheld: BadRequestException at ",
+        ),
+    ],
+)
+async def test_attachments_that_do_not_fit_are_not_a_refused_access(
+    too_large: bool, status: str, result: dict[str, str], line: str
+):
+    """The model learns why, so its answer can say it; the log tells them apart."""
+    parent, child = uuid4(), uuid4()
+
+    async def execute(request: ConsultationRequest) -> AsyncGenerator[Completion, None]:
+        if too_large:
+            assert_prompt_and_files_fit_context(
+                max_input_tokens=10,
+                model_name="gpt-4",
+                prompt_text="Review the attached plan.",
+                files=[],
+            )
+        raise BadRequestException("Completion model Small is not in space.")
+        yield  # pragma: no cover
+
+    runtime = AssistantDelegation(
+        parent_assistant_id=parent,
+        candidates=(AssistantCandidate(child, "IT", "IT requirements"),),
+        attachment_ids=frozenset(),
+        budget=ExecutionBudget(),
+        execute=execute,
+        authorize=AsyncMock(return_value=frozenset({child})),
+    )
+    with runtime.bind(), emitted(delegation.logger) as records:
+        events = [
+            event
+            async for event in runtime.call(
+                call_id="one", arguments=_consultation_arguments(child)
+            )
+        ]
+
+    assert [event.consultations[0].status for event in events] == ["running", status]
+    told = json.loads(runtime.result_for("one"))
+    assert {key: told[key] for key in ("outcome", "reason") if key in told} == result
+    (logged,) = [r for r in records if r.name == delegation.logger.name]
+    assert logged.getMessage().startswith(line)
+    assert logged.levelno == logging.INFO
+    assert logged.__dict__["consultation_id"] == str(events[0].consultations[0].id)
 
 
 async def test_specialist_answering_after_an_approval_timeout_completes():

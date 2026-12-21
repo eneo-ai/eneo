@@ -150,6 +150,11 @@ Space, saving only draft specialists on an assistant that supports tools
 therefore stops ordinary chats. Publish at least one available specialist
 or remove all specialist links to let the assistant answer on its own.
 
+Files handed to a specialist must fit its model together with its instructions.
+When they do not, the step is shown as failed and the orchestrating assistant is
+told that the files were too large for that specialist, so its answer can say
+so. Attach less, or give the specialist a model with a larger context window.
+
 In either editor, the specialist picker marks drafts. When you change the
 list in the Svelte editor, the warning describes what will happen after you
 save. Before publishing, check which specialists ordinary chats will skip.
