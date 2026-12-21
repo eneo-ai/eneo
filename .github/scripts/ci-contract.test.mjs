@@ -247,7 +247,7 @@ test("web-next runs all browser cases on FastAPI and has no Next runtime job", (
   const parsed = cells.map((cell) => cell.match(/^(@[a-z0-9-]+)(?: @([a-z]+))?$/));
   assert.ok(parsed.every(Boolean), cells.join("|"));
   const tags = [...new Set(parsed.map(([, tag]) => tag))];
-  const unit = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-e2e:\n")[0];
+  const unit = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-web-next-tests:\n")[0];
   assert.match(unit, /^        run: node \.\.\/\.github\/scripts\/ci-web-next-e2e-legs\.mjs$/m);
   const testsDir = path.join(root, "frontend/apps/web-next/tests");
   const specs = fs.readdirSync(testsDir).filter((file) => file.endsWith(".spec.ts"))
@@ -297,9 +297,22 @@ test("web-next runs all browser cases on FastAPI and has no Next runtime job", (
   assert.match(compose("docker-compose.e2e.web-app.yml"), /^ {8}WEB_APP_STAGE: web-build$/m);
 });
 
+test("web-next needs both static checks and Vitest before the gate can pass", () => {
+  const plan = planCi(["frontend/apps/web-next/src/main.tsx"], "pull_request");
+  for (const job of ["frontend-web-next", "frontend-web-next-tests"]) {
+    assert.equal(plan.expected_jobs[job], true, job);
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      const needs = resultsFor(plan);
+      needs[job].result = result;
+      assert.ok(evaluateCi(plan.expected_jobs, needs).length, job + ": " + result);
+    }
+    assert.equal(planCi([appFile], "pull_request").expected_jobs[job], false, job);
+  }
+});
+
 test("web-next rejects route drift before type checking", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const job = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-e2e:\n")[0];
+  const job = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-web-next-tests:\n")[0];
   const step = (name) => job.split(`- name: ${name}\n`)[1]?.split(/\n      - name: /)[0];
   assert.match(job, /working-directory: frontend\n/);
   assert.match(step("Check route tree drift") ?? "", /routes:generate && git diff --exit-code -- apps\/web-next\/src\/routeTree\.gen\.ts/);
