@@ -18,6 +18,10 @@ def _empty_failed_list() -> list[dict[str, Any]]:
 class TenantSharePointAppCreate(BaseModel):
     """Request model for creating/updating tenant SharePoint app credentials."""
 
+    expected_revision: UUID | None = Field(
+        default=None,
+        description="Configuration revision from GET. Omit only when creating an app.",
+    )
     client_id: str = Field(
         ...,
         description="Microsoft Entra ID Application (Client) ID",
@@ -43,6 +47,9 @@ class TenantSharePointAppPublic(BaseModel):
     """Response model for tenant SharePoint app (secret masked)."""
 
     id: UUID
+    configuration_revision: UUID = Field(
+        description="Version to confirm on update, service account sign-in or deletion."
+    )
     tenant_id: UUID
     client_id: str
     client_secret_masked: str = Field(
@@ -195,6 +202,8 @@ class SubscriptionRenewalResult(BaseModel):
 class ServiceAccountAuthStart(BaseModel):
     """Request model to start service account OAuth flow."""
 
+    expected_revision: UUID | None = None
+
     redirect_uri: str | None = Field(
         default=None, description="An exact operator-registered OAuth callback URL."
     )
@@ -218,6 +227,8 @@ class ServiceAccountAuthStart(BaseModel):
 
 class ServiceAccountReauthStart(BaseModel):
     """Request model to restart the service account sign-in with stored credentials."""
+
+    expected_revision: UUID
 
     redirect_uri: str | None = Field(
         default=None, description="An exact operator-registered OAuth callback URL."

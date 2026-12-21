@@ -17,8 +17,17 @@ from eneo.jobs.job_models import (
     JobUpdate,
     Task,
 )
-from eneo.jobs.task_models import AppDispatchEnvelope, DispatchEnvelope
+from eneo.jobs.task_models import (
+    AppDispatchEnvelope,
+    DispatchEnvelope,
+    SharePointImport,
+    SharePointImportDispatchEnvelope,
+    validate_dispatch_envelope,
+)
+from eneo.main.logging import get_logger
 from eneo.main.models import Status
+
+logger = get_logger(__name__)
 
 KNOWLEDGE_REAPER_PAGE_SIZE = 50
 KNOWLEDGE_JOB_STALE_AFTER = timedelta(minutes=5)
@@ -58,6 +67,30 @@ def stale_in_progress_jobs_statement(stale_before: datetime):
             updated_at=sa.func.now(),
         )
         .returning(Jobs.id, Jobs.task)
+    )
+
+
+# SharePoint imports have no staged files. While their dispatch is pending,
+# they belong to the same partial index as other uncleaned terminal jobs.
+# Keep the constant status visible to PostgreSQL's generic prepared plans.
+_PENDING_IMPORT_TIMEOUT = (
+    Jobs.dispatch_envelope.is_not(None),
+    Jobs.staging_cleaned_at.is_(None),
+    Jobs.status == sa.literal_column("'failed'", type_=sa.String()),
+    Jobs.task == Task.PULL_SHAREPOINT_CONTENT,
+    Jobs.failure_code == JobFailureCode.TIMED_OUT,
+)
+
+
+def timed_out_sharepoint_imports_statement(
+    *, before: datetime, limit: int
+) -> sa.Select[tuple[UUID]]:
+    return (
+        sa.select(Jobs.id)
+        .where(*_PENDING_IMPORT_TIMEOUT, Jobs.updated_at < before)
+        .order_by(Jobs.updated_at, Jobs.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
     )
 
 
@@ -104,7 +137,11 @@ class JobRepository:
             # Knowledge jobs retain their envelope until staging cleanup.
             stmt = stmt.values(
                 dispatch_envelope=sa.case(
-                    (Jobs.task == Task.RUN_APP, sa.null()), else_=Jobs.dispatch_envelope
+                    (
+                        Jobs.task.in_((Task.RUN_APP, Task.PULL_SHAREPOINT_CONTENT)),
+                        sa.null(),
+                    ),
+                    else_=Jobs.dispatch_envelope,
                 )
             )
         if from_statuses:
@@ -114,6 +151,28 @@ class JobRepository:
         if updated is not None:
             publish_job_update_after_commit(self.delegate.session, updated)
         return updated
+
+    async def fail_job(
+        self,
+        job_id: UUID,
+        *,
+        failure_code: JobFailureCode,
+        only_if_queued: bool = False,
+    ):
+        """Fail an active job. Store only the code since an error can quote
+        the job's input. Use only_if_queued when the caller cannot confirm that
+        it owns an in-progress job."""
+        job_update = JobUpdate(
+            status=Status.FAILED,
+            finished_at=datetime.now(timezone.utc),
+            result_location=None,
+            failure_code=failure_code,
+        )
+        return await self.update_job(
+            job_id,
+            job_update,
+            from_statuses=(Status.QUEUED,) if only_if_queued else ACTIVE_JOB_STATUSES,
+        )
 
     async def announce(self, *ids: UUID) -> None:
         """Publish the current state of these jobs once the transaction commits.
@@ -257,7 +316,8 @@ class JobRepository:
         write until it commits, so a locked row is a job that is still running,
         and waiting for it would hold this worker slot for the rest of that run.
 
-        Returns the ids of the jobs that were failed.
+        Keep the dispatch until the task's cleanup has finished. Failed jobs
+        cannot be claimed by either redelivery or a late worker.
         """
         candidates = (
             sa.select(Jobs.id)
@@ -271,7 +331,7 @@ class JobRepository:
         )
         stmt = (
             sa.update(Jobs)
-            .where(Jobs.id.in_(sa.select(candidates.c.id)))
+            .where(Jobs.id == candidates.c.id)
             .where(Jobs.status.in_(_ACTIVE_JOB_STATUSES_SQL))
             .values(
                 status=Status.FAILED.value,
@@ -283,12 +343,62 @@ class JobRepository:
         if failure_code is not None:
             stmt = stmt.values(failure_code=failure_code.value, result_location=None)
         result = await self.delegate.session.execute(stmt)
-        failed_jobs = result.scalars().all()
-        for job in failed_jobs:
+        failed: list[UUID] = []
+        for job in result.scalars():
+            failed.append(job.id)
             publish_job_update_after_commit(
                 self.delegate.session, JobInDb.model_validate(job)
             )
-        return [job.id for job in failed_jobs]
+        return failed
+
+    async def claim_timed_out_sharepoint_imports(
+        self, *, before: datetime, limit: int
+    ) -> dict[UUID, SharePointImport | None]:
+        """Claim a page of terminal imports still awaiting a source outcome.
+
+        Move claimed rows past this sweep's cutoff. A locked source cannot
+        starve later pages, even if it stays locked across multiple sweeps.
+        An invalid envelope can only be discarded, never used to find a source.
+        """
+        candidates = timed_out_sharepoint_imports_statement(before=before, limit=limit)
+        stmt = (
+            sa.update(Jobs)
+            .where(Jobs.id.in_(candidates))
+            .values(updated_at=sa.func.clock_timestamp())
+            .returning(Jobs.id, Jobs.user_id, Jobs.dispatch_envelope)
+        )
+        page: dict[UUID, SharePointImport | None] = {}
+        for job_id, user_id, payload in (
+            await self.delegate.session.execute(stmt)
+        ).tuples():
+            page[job_id] = None
+            try:
+                envelope = validate_dispatch_envelope(
+                    payload, task=Task.PULL_SHAREPOINT_CONTENT, user_id=user_id
+                )
+            except ValueError:
+                logger.warning("Invalid dispatch on expired job %s", job_id)
+                continue
+            if isinstance(envelope, SharePointImportDispatchEnvelope):
+                page[job_id] = envelope.params
+        return page
+
+    async def clear_timed_out_sharepoint_imports(self, ids: list[UUID]) -> None:
+        """Acknowledge checked sources in the same transaction as the claim."""
+        if ids:
+            await self.delegate.session.execute(
+                sa.update(Jobs)
+                .where(Jobs.id.in_(ids), *_PENDING_IMPORT_TIMEOUT)
+                .values(dispatch_envelope=None)
+            )
+
+    async def pending_sharepoint_import_timeouts(self) -> tuple[int, datetime | None]:
+        """Include jobs beyond the page budget and jobs locked by other workers."""
+        stmt = sa.select(sa.func.count(Jobs.id), sa.func.min(Jobs.finished_at)).where(
+            *_PENDING_IMPORT_TIMEOUT
+        )
+        count, oldest = (await self.delegate.session.execute(stmt)).one()
+        return count, oldest
 
     async def mark_stale_in_progress_jobs_failed(
         self,

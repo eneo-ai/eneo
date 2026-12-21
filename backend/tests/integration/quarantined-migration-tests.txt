@@ -2,7 +2,6 @@
 # from head through a later migration that refuses to downgrade. Paths are
 # relative to backend/; tests/integration/conftest.py skips them and CI does not
 # start them. Remove a line once its module tests its own revision window.
-tests/integration/migrations/test_durable_job_dispatch.py
 tests/integration/migrations/test_global_to_tenant_models_migration.py
 tests/integration/migrations/test_grant_api_keys_permission_round_trip.py
 tests/integration/migrations/test_info_blob_versions.py

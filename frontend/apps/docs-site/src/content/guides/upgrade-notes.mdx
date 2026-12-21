@@ -167,7 +167,7 @@ flowchart TB
 | The backend needs Python 3.11.5 or a later 3.11 release (`>=3.11.5,<3.12`); 2.3 accepted any 3.11 release | Backends run outside the images | Move to Python 3.11.5 or a later 3.11 release; image-based installations need nothing |
 | `MCP_APP_CONTENT_BASE_URL` is validated at startup | Installations that set it | Nothing; typical values pass |
 | The date and year Eneo fills into a Word template are those of the new setting `DEFAULT_TIMEZONE` (an IANA name, default `Europe/Stockholm`) instead of UTC, so a document created just after midnight is no longer dated the day before. The backend refuses to start with a name it cannot resolve | Installations outside Swedish time | Set `DEFAULT_TIMEZONE`; others nothing |
-| [SharePoint](#sharepoint) | SharePoint installations | Let syncs finish; review Problems; re-import personal sources of deactivated owners |
+| [SharePoint](#sharepoint) | SharePoint installations and custom admin clients | Upgrade workers and clients with the backend, then review Problems and re-import personal sources of deactivated owners |
 | [Web widgets](#widgets) | Operators | Check session ownership before upgrading |
 | New permission Own Skills (`personal_skills`) for Owner roles | Administrators | Nothing; grant it to other roles if wanted |
 | [Every model request states today's date](#date-and-time-stated), and a chat message also the time | Everyone; installations with an MCP server for date and time | Set `DEFAULT_TIMEZONE` outside Swedish time; remove a time server used only for date and time |
@@ -446,9 +446,13 @@ The first nightly run empties the name and feedback text of every conversation o
 
 ### SharePoint [#sharepoint]
 
-**Do:** before, let syncs finish or stop workers. After, recreate subscriptions if the public address changed, review the Problems tab and convert legacy files. Personal connections stop syncing when their owner is deactivated; re-import those sources with an active account.
+**Before the upgrade**, pause new work, let syncs finish and stop the old workers and schedulers. Apply the database migrations through `202612201200` as part of the full upgrade. Start compatible consumers of the general queue before enabling the updated API and scheduled jobs. Older workers cannot read the new SharePoint import and retry jobs.
 
-**Rollback:** downgrading loses the health history.
+**After the upgrade**, recreate subscriptions if the public address changed, review the Problems tab and convert legacy files. Re-import personal sources of deactivated owners with an active account. Choose **Full Sync** for an old source still waiting without a recoverable job or already in error without a change token or a scheduled retry. If an old worker rejected a new first import, allow the next redelivery cycle to run before intervening.
+
+**API clients.** Read `configuration_revision` from `GET /api/v1/admin/sharepoint/app` and keep that value with the form. Pass it as `expected_revision` in the JSON body when updating the app or starting a service account sign-in for an existing app, including reauthentication. Omit it only for a new app. For `DELETE /api/v1/admin/sharepoint/app`, supply it as a query parameter. A missing deletion precondition returns HTTP 428. On HTTP 409 or 428, reload the settings and ask the administrator to confirm the new version before retrying. Update custom clients together with the backend.
+
+**Before rolling back**, pause new work and let compatible workers finish queued SharePoint imports and retries before starting older workers. Downgrading loses the health history.
 
 ### Web widgets [#widgets]
 

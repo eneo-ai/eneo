@@ -12,6 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional, cast
 
+import sqlalchemy as sa
 from dependency_injector import providers
 
 from eneo.database.database import sessionmanager
@@ -21,10 +22,14 @@ from eneo.integration.domain.entities.sharepoint_subscription import (
 from eneo.integration.infrastructure.content_service.sharepoint_content_service import (
     SimpleSharePointToken,
 )
+from eneo.integration.infrastructure.repo_impl.integration_knowledge_repo_impl import (
+    fail_unstarted_sharepoint_imports,
+)
 from eneo.integration.infrastructure.sharepoint_webhook_service import (
     LIFECYCLE_SUBSCRIPTION_REMOVED,
     SubscriptionMaintenance,
 )
+from eneo.jobs.job_models import JobFailureCode
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.logging import get_logger
@@ -505,7 +510,11 @@ SHAREPOINT_SYNC_TASKS = ["pull_sharepoint_content", "sync_sharepoint_delta"]
 SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES = 120
 
 
-@worker.cron_job(minute={15, 45})  # Every 30 minutes, offset from renewal
+_REAPER_PAGE_SIZE = 100
+_REAPER_MAX_PAGES = 20
+
+
+@worker.cron_job(minute={15, 45}, manages_own_session=True)
 async def fail_stale_sharepoint_sync_jobs(container: Container):
     """Fail SharePoint sync jobs stuck QUEUED/IN_PROGRESS past the stale timeout.
 
@@ -518,19 +527,59 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
         minutes=SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES
     )
     job_repo = container.job_repo()
-    failed_ids = await job_repo.mark_stale_jobs_failed(
-        tasks=SHAREPOINT_SYNC_TASKS,
-        stale_before=stale_before,
-    )
+    session = cast("AsyncSession", container.session())
+    failed = 0
+    for _ in range(_REAPER_MAX_PAGES):
+        async with session.begin():
+            ids = await job_repo.mark_stale_jobs_failed(
+                tasks=SHAREPOINT_SYNC_TASKS,
+                stale_before=stale_before,
+                limit=_REAPER_PAGE_SIZE,
+                failure_code=JobFailureCode.TIMED_OUT,
+            )
+        failed += len(ids)
+        if len(ids) < _REAPER_PAGE_SIZE:
+            break
 
-    if failed_ids:
+    # A crash between phases leaves a failed job with its original dispatch.
+    # Only reconciliation may consume it now, including on the next sweep.
+    async with session.begin():
+        cutoff = (
+            await session.execute(
+                sa.select(sa.func.clock_timestamp(type_=sa.DateTime(timezone=True)))
+            )
+        ).scalar_one()
+    for _ in range(_REAPER_MAX_PAGES):
+        async with session.begin():
+            page = await job_repo.claim_timed_out_sharepoint_imports(
+                before=cutoff, limit=_REAPER_PAGE_SIZE
+            )
+            waiting = await fail_unstarted_sharepoint_imports(
+                session,
+                [item for item in page.values() if item is not None],
+                error="The first SharePoint import timed out. Choose Full Sync to try again.",
+            )
+            await job_repo.clear_timed_out_sharepoint_imports(
+                [
+                    job_id
+                    for job_id, item in page.items()
+                    if item is None or item.integration_knowledge_id not in waiting
+                ]
+            )
+        if len(page) < _REAPER_PAGE_SIZE:
+            break
+
+    async with session.begin():
+        pending, oldest = await job_repo.pending_sharepoint_import_timeouts()
+    if failed or pending:
+        age = max(0, int((cutoff - oldest).total_seconds())) if oldest else 0
         logger.warning(
-            "Failed %d stale SharePoint sync job(s) (QUEUED/IN_PROGRESS): %s",
-            len(failed_ids),
-            [str(job_id) for job_id in failed_ids],
+            "Failed %d stale SharePoint jobs, %d source updates pending (oldest %ds)",
+            failed,
+            pending,
+            age,
         )
-
-    return {"failed_stale_jobs": len(failed_ids)}
+    return {"failed_stale_jobs": failed}
 
 
 @worker.cron_job(
@@ -539,19 +588,15 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
 async def catch_up_sharepoint_syncs(container: Container):
     """Queue the SharePoint syncs that notifications alone would have missed.
 
-    Graph notifications are the only other trigger. Graph drops them when it
-    throttles or the endpoint was unreachable, and a sync interrupted by a
-    worker crash leaves its markers unread. Every source with such a marker,
-    and every source with a delta token that no sync has touched for
-    SHAREPOINT_CATCH_UP_AFTER_HOURS, gets a sync here (a delta, or a full
-    sync when one was asked for), at most
+    Catch up unread markers, overdue delta syncs and explicitly scheduled
+    full-sync retries without requiring another file change. Queue at most
     SHAREPOINT_CATCH_UP_MAX_SYNCS_PER_RUN per run and never while a sync of
     it runs or is queued.
     """
     settings = get_settings()
     hours = settings.sharepoint_catch_up_after_hours
     if hours <= 0:
-        return {"queued": 0, "markers": 0, "stale": 0}
+        return {"queued": 0, "markers": 0, "stale": 0, "retries": 0}
     window = timedelta(hours=hours)
     summary = await container.sharepoint_webhook_service().queue_catch_up_syncs(
         stale_before=datetime.now(timezone.utc) - window,
@@ -561,10 +606,11 @@ async def catch_up_sharepoint_syncs(container: Container):
     if summary["queued"]:
         logger.info(
             "SharePoint catch-up queued %d sync(s): %d for unread markers, "
-            "%d for sources without a sync in %d hours",
+            "%d for sources without a sync in %d hours, %d full-sync retries",
             summary["queued"],
             summary["markers"],
             summary["stale"],
             hours,
+            summary["retries"],
         )
     return summary
