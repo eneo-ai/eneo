@@ -57,6 +57,37 @@ describe("formatted text pasted into the composer", () => {
     expect(htmlToMarkdown(html)).toBeNull();
   });
 
+  it("leaves code from an editor to the plain-text paste, whatever its theme marks", () => {
+    const line = (html: string) => `<div>${html}</div>`;
+    const html = (content: string) =>
+      `<div style="font-family: Menlo, monospace;font-weight: normal;white-space: pre;">${content}</div>`;
+
+    expect(
+      htmlToMarkdown(
+        `<!--StartFragment-->${html(
+          line('<span style="color: #c678dd;font-style: italic;">def</span><span> f(x):</span>') +
+            line('<span>    </span><span style="font-weight: bold;">return</span><span> x</span>')
+        )}<!--EndFragment-->`
+      )
+    ).toBeNull();
+    // Some word processors keep spaces too, on the text and not on one block around it.
+    expect(
+      htmlToMarkdown(
+        '<p><span style="white-space:pre;white-space:pre-wrap;font-weight:700">Viktigt</span></p>'
+      )
+    ).toBe("**Viktigt**");
+  });
+
+  it("keeps the lines and the indentation of a code block", () => {
+    const code = "```\ndef f(x):\n    return x\n```";
+
+    expect(htmlToMarkdown("<pre>def f(x):\n    return <b>x</b>\n</pre>")).toBe(code);
+    expect(htmlToMarkdown("<pre>def f(x):<br>&#32;&#32;&#32;&#32;return <b>x</b><br></pre>")).toBe(
+      code
+    );
+    expect(htmlToMarkdown("<pre><div>def f(x):</div><div>    return x</div></pre>")).toBe(code);
+  });
+
   it("tells copied text from a copied picture", () => {
     const clipboard = (html: string) => ({ getData: () => html });
 
