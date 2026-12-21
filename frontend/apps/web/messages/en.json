@@ -5110,6 +5110,8 @@
   "widget_admin_retention": "Retention in days",
   "widget_admin_retention_description": "How long conversations are kept. 0 means nothing is stored after the answer has been delivered.",
   "widget_admin_retention_description_policy": "How long conversations are kept. 0 means nothing is stored after the answer has been delivered. The organisation allows {min}–{max} days.",
+  "widget_admin_retention_shorter_warning": "Conversations older than the new period are permanently deleted at the next nightly cleanup. The period is saved once you confirm.",
+  "widget_admin_retention_shorter_save": "Save shorter period",
   "widget_admin_store_feedback_text": "Store free-text feedback",
   "widget_admin_store_feedback_text_description": "Off by default: only thumbs up or down are kept, never what the visitor wrote.",
   "widget_admin_protection": "Protection",
