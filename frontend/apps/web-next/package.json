@@ -88,7 +88,7 @@
     "@astryxdesign/cli": "0.7.17",
     "@axe-core/playwright": "4.13.0",
     "@eneo/eslint-plugin": "workspace:*",
-    "@playwright/test": "1.61.1",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/postcss": "^4",
     "@tanstack/react-query-devtools": "5.104.1",
     "@tanstack/router-cli": "1.167.45",
