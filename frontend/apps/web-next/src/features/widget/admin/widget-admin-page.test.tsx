@@ -471,7 +471,10 @@ describe("WidgetAdminPage", () => {
       );
       fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
       const detach = await screen.findByRole("button", { name: "Koppla loss från mallen" });
-      expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null);
+      // The button can render before the policy allows a delegated editor to detach.
+      await waitFor(() =>
+        expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null)
+      );
       expect(descriptionOf(detach)).toBe(
         locked
           ? "Bara en organisationsadministratör kan koppla loss mallen från en aktiv widget, eftersom mallens låsningar bara gäller medan widgeten följer den. Pausa widgeten för att koppla loss den själv."
