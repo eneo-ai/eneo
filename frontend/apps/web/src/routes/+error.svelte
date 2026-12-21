@@ -25,6 +25,8 @@
   const heading = $derived(m.error_status_message({ status: appError.status, message }));
   const redirectTo = $derived(recoveryRoute(appError));
   const expired = $derived(appError.status === 401 && redirectTo === undefined);
+  // The service works; neither waiting nor deleting cookies opens such a page.
+  const refusedOrMissing = $derived(appError.status === 403 || appError.status === 404);
   let expiredLogoutForm: HTMLFormElement | undefined = $state();
 
   const clipboard = createCopyState(4000);
@@ -67,7 +69,9 @@
            when this page replaces the one being loaded. -->
       <div role="alert">
         <h1 class="text-xl break-words sm:text-2xl">{heading}</h1>
-        <p class="pt-2 text-lg">{m.were_experiencing_difficulties()}</p>
+        {#if !refusedOrMissing}
+          <p class="pt-2 text-lg">{m.were_experiencing_difficulties()}</p>
+        {/if}
       </div>
 
       <!-- A link to the same URL, not a reload button: it retries with or
@@ -81,13 +85,19 @@
         class="min-h-12 px-6">{m.error_try_again()}</Button
       >
 
-      <!-- One sentence, so it wraps as prose instead of breaking at the link. -->
-      <form method="POST" action={localizeHref("/logout?/clearCookies")} class="text-lg">
-        {m.if_error_persists()}
-        <Button type="submit" variant="link" class="h-auto p-0 align-baseline text-lg underline"
-          >{m.delete_cookies()}</Button
+      {#if refusedOrMissing}
+        <Button href={localizeHref("/")} variant="link" size="lg" class="min-h-12 text-lg underline"
+          >{m.home()}</Button
         >
-      </form>
+      {:else}
+        <!-- One sentence, so it wraps as prose instead of breaking at the link. -->
+        <form method="POST" action={localizeHref("/logout?/clearCookies")} class="text-lg">
+          {m.if_error_persists()}
+          <Button type="submit" variant="link" class="h-auto p-0 align-baseline text-lg underline"
+            >{m.delete_cookies()}</Button
+          >
+        </form>
+      {/if}
 
       {#if appError.code}
         <p class="text-muted text-sm">{m.error_code({ code: appError.code })}</p>
