@@ -1395,9 +1395,7 @@ describe("WrapperDetail sync status", () => {
       `${WRAPPER_PAGE}?folder=i3`
     );
 
-    expect(
-      await screen.findByText("Dokumenten visas här i takt med att synken läser dem.")
-    ).toBeTruthy();
+    expect(await screen.findByText("Dokumenten visas här när synken är klar.")).toBeTruthy();
     expect(screen.queryByText("Inga dokument ännu. Första synken körs i bakgrunden.")).toBeNull();
   });
 
