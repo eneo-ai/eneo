@@ -2,7 +2,6 @@
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -41,14 +40,6 @@ class ProviderStub:
         return self.value()
 
 
-class FakeResult:
-    def __init__(self, row):
-        self._row = row
-
-    def scalar_one_or_none(self):  # noqa: D401
-        return self._row
-
-
 class FakeTransaction:
     async def __aenter__(self):
         return self
@@ -58,32 +49,13 @@ class FakeTransaction:
 
 
 class FakeSession:
-    def __init__(self, rows):
-        if rows is None:
-            rows = [None]
-        if not isinstance(rows, list):
-            rows = [rows]
-        self._rows = rows
-        self._calls = 0
-
-    async def execute(self, statement):  # noqa: ARG002
-        if self._calls < len(self._rows):
-            row = self._rows[self._calls]
-        else:
-            row = None
-        self._calls += 1
-        return FakeResult(row)
-
-    async def scalar(self, statement):  # noqa: ARG002
-        if self._calls < len(self._rows):
-            row = self._rows[self._calls]
-        else:
-            row = None
-        self._calls += 1
-        return getattr(row, "id", row)
-
     def begin(self):  # noqa: D401
         return FakeTransaction()
+
+
+@asynccontextmanager
+async def fake_session():
+    yield FakeSession()
 
 
 class FakeTenantRepo:
@@ -108,13 +80,11 @@ class FakeTenantRepo:
 
 
 class FakeUserRepo:
-    def __init__(self, users=None):
-        self._users = {}
-        for user in users or []:
-            self._users[user.id] = user
+    def __init__(self, users):
+        self._users = {user.tenant_id: user for user in users}
 
-    async def get_user_by_id(self, user_id):
-        return self._users.get(user_id)
+    async def get_oldest_user_in_tenant(self, tenant_id):
+        return self._users.get(tenant_id)
 
 
 class FakeJobService:
@@ -136,26 +106,13 @@ class FakeUsageService:
 
 
 class FakeContainer:
-    def __init__(
-        self,
-        *,
-        tenant,
-        user_row,
-        user_obj,
-        job_service,
-        tenant_list=None,
-        user_rows=None,
-        users=None,
-    ):
+    def __init__(self, *, tenant, users, job_service, tenant_list=None):
         self.user = ProviderStub()
         self.tenant = ProviderStub()
         self.session = ProviderStub()
 
         self._tenant_repo = FakeTenantRepo(tenant, tenant_list)
-        self._user_repo = FakeUserRepo(users or ([user_obj] if user_obj else []))
-        session_rows = user_rows if user_rows is not None else [user_row]
-        self._session = FakeSession(session_rows)
-        self.session.override(self._session)
+        self._user_repo = FakeUserRepo(users)
         self._job_service = job_service
         self._usage_service = FakeUsageService(self.user, self.tenant)
 
@@ -209,11 +166,8 @@ def build_user(tenant_id, tenant=None):
 async def test_recalculate_tenant_usage_stats_success():
     tenant = build_tenant()
     user = build_user(tenant.id, tenant)
-    user_row = SimpleNamespace(id=user.id)
     job_service = FakeJobService()
-    container = FakeContainer(
-        tenant=tenant, user_row=user_row, user_obj=user, job_service=job_service
-    )
+    container = FakeContainer(tenant=tenant, users=[user], job_service=job_service)
 
     result = await recalculate_tenant_usage_stats(container, tenant.id)
 
@@ -229,31 +183,10 @@ async def test_recalculate_tenant_usage_stats_success():
 
 
 @pytest.mark.asyncio
-async def test_recalculate_tenant_usage_stats_rejects_user_mismatch():
-    tenant = build_tenant()
-    wrong_tenant = build_tenant()  # different tenant
-    user = build_user(wrong_tenant.id, wrong_tenant)  # user from different tenant
-    user_row = SimpleNamespace(id=user.id)
-    job_service = FakeJobService()
-    container = FakeContainer(
-        tenant=tenant, user_row=user_row, user_obj=user, job_service=job_service
-    )
-
-    result = await recalculate_tenant_usage_stats(container, tenant.id)
-
-    assert result is False
-    assert container.user.value() is None
-    assert not job_service.calls
-
-
-@pytest.mark.asyncio
 async def test_recalculate_tenant_usage_stats_handles_missing_user():
     tenant = build_tenant()
-    user_row = None  # session will return no user rows
     job_service = FakeJobService()
-    container = FakeContainer(
-        tenant=tenant, user_row=user_row, user_obj=None, job_service=job_service
-    )
+    container = FakeContainer(tenant=tenant, users=[], job_service=job_service)
 
     result = await recalculate_tenant_usage_stats(container, tenant.id)
 
@@ -269,16 +202,13 @@ async def test_recalculate_tenant_usage_stats_isolated_between_tenants():
     user_a = build_user(tenant_a.id, tenant_a)
     user_b = build_user(tenant_b.id, tenant_b)
 
-    row_a = SimpleNamespace(id=user_a.id)
-    row_b = SimpleNamespace(id=user_b.id)
-
     job_service = FakeJobService()
 
     container_a = FakeContainer(
-        tenant=tenant_a, user_row=row_a, user_obj=user_a, job_service=job_service
+        tenant=tenant_a, users=[user_a], job_service=job_service
     )
     container_b = FakeContainer(
-        tenant=tenant_b, user_row=row_b, user_obj=user_b, job_service=job_service
+        tenant=tenant_b, users=[user_b], job_service=job_service
     )
 
     result_a = await recalculate_tenant_usage_stats(container_a, tenant_a.id)
@@ -316,39 +246,15 @@ async def test_recalculate_all_tenants_usage_stats_processes_active_tenants_only
     user_a = build_user(tenant_a.id, tenant_a)
     user_b = build_user(tenant_b.id, tenant_b)
 
-    user_rows = [SimpleNamespace(id=user_a.id), SimpleNamespace(id=user_b.id), None]
-
-    job_service = FakeJobService()
     container = FakeContainer(
         tenant=tenant_a,
-        user_row=None,
-        user_obj=None,
-        job_service=job_service,
-        tenant_list=[tenant_a, tenant_b, suspended_tenant],
-        user_rows=user_rows,
         users=[user_a, user_b],
+        job_service=FakeJobService(),
+        tenant_list=[tenant_a, tenant_b, suspended_tenant],
     )
 
-    # Create a mock sessionmanager that returns FakeSession with correct user per iteration
-    iteration = [0]
-
-    @asynccontextmanager
-    async def mock_session():
-        # First call is for getting tenant list, subsequent calls are per-tenant
-        if iteration[0] == 0:
-            # Initial tenant list fetch - doesn't query users
-            yield FakeSession([None])
-        else:
-            # Per-tenant iteration - return the correct user row
-            user_idx = iteration[0] - 1
-            if user_idx < len(user_rows):
-                yield FakeSession([user_rows[user_idx]])
-            else:
-                yield FakeSession([None])
-        iteration[0] += 1
-
     with patch("eneo.worker.usage_stats_tasks.sessionmanager") as mock_sm:
-        mock_sm.session = mock_session
+        mock_sm.session = fake_session
         result = await recalculate_all_tenants_usage_stats(container)
 
     assert result is True
@@ -369,39 +275,16 @@ async def test_recalculate_all_tenants_usage_stats_processes_active_tenants_only
 async def test_recalculate_all_tenants_usage_stats_balances_multiple_tenants():
     tenants = [build_tenant() for _ in range(5)]
     users = [build_user(t.id, t) for t in tenants]
-    user_rows = [SimpleNamespace(id=u.id) for u in users]
 
-    job_service = FakeJobService()
     container = FakeContainer(
         tenant=tenants[0],
-        user_row=None,
-        user_obj=None,
-        job_service=job_service,
-        tenant_list=tenants,
-        user_rows=user_rows,
         users=users,
+        job_service=FakeJobService(),
+        tenant_list=tenants,
     )
 
-    # Create a mock sessionmanager that returns FakeSession with correct user per iteration
-    iteration = [0]
-
-    @asynccontextmanager
-    async def mock_session():
-        # First call is for getting tenant list, subsequent calls are per-tenant
-        if iteration[0] == 0:
-            # Initial tenant list fetch - doesn't query users
-            yield FakeSession([None])
-        else:
-            # Per-tenant iteration - return the correct user row
-            user_idx = iteration[0] - 1
-            if user_idx < len(user_rows):
-                yield FakeSession([user_rows[user_idx]])
-            else:
-                yield FakeSession([None])
-        iteration[0] += 1
-
     with patch("eneo.worker.usage_stats_tasks.sessionmanager") as mock_sm:
-        mock_sm.session = mock_session
+        mock_sm.session = fake_session
         result = await recalculate_all_tenants_usage_stats(container)
 
     assert result is True

@@ -1195,29 +1195,14 @@ async def migrate_completion_model_for_tenant(
                 )
 
             # Get a user from this tenant to set the context (needed for domain repo)
-            from sqlalchemy import select
-
-            from eneo.database.tables.users_table import Users
-
-            stmt = select(Users.id).where(Users.tenant_id == tenant_id).limit(1)
-            user_result = await session.execute(stmt)
-            user_id = user_result.scalar_one_or_none()
-
-            if user_id is None:
+            user = await user_repo.get_oldest_user_in_tenant(tenant_id)
+            if user is None:
                 raise HTTPException(
                     status_code=400,
                     detail=(
                         f"No users found for tenant {tenant_id}, "
                         "cannot perform migration"
                     ),
-                )
-
-            # Get the user object
-            user = await user_repo.get_user_by_id(user_id)
-            if user is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"User {user_id} not found for tenant {tenant_id}",
                 )
 
             # Override container context with this user and tenant
@@ -1361,15 +1346,8 @@ async def migrate_completion_model_for_all_tenants(
                 migration_result: MigrationResult | None = None
                 async with session.begin():
                     # Get a user from this tenant to set the context
-                    from sqlalchemy import select
-
-                    from eneo.database.tables.users_table import Users
-
-                    stmt = select(Users.id).where(Users.tenant_id == tenant.id).limit(1)
-                    user_result = await session.execute(stmt)
-                    user_id = user_result.scalar_one_or_none()
-
-                    if user_id is None:
+                    user = await user_repo.get_oldest_user_in_tenant(tenant.id)
+                    if user is None:
                         logger.warning(
                             f"No users found for tenant {tenant.id}, skipping migration",
                             extra={
@@ -1383,28 +1361,6 @@ async def migrate_completion_model_for_all_tenants(
                                 "tenant_name": tenant.name,
                                 "success": False,
                                 "error": "No users found for tenant",
-                                "migrated_count": 0,
-                            }
-                        )
-                        failed_migrations += 1
-                        continue
-
-                    # Get the user object
-                    user = await user_repo.get_user_by_id(user_id)
-                    if user is None:
-                        logger.warning(
-                            f"User {user_id} not found for tenant {tenant.id}, skipping migration",
-                            extra={
-                                "tenant_id": str(tenant.id),
-                                "tenant_name": tenant.name,
-                            },
-                        )
-                        migration_results.append(
-                            {
-                                "tenant_id": str(tenant.id),
-                                "tenant_name": tenant.name,
-                                "success": False,
-                                "error": "User not found for tenant",
                                 "migrated_count": 0,
                             }
                         )

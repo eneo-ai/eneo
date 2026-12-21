@@ -1,0 +1,45 @@
+import pytest
+import sqlalchemy as sa
+
+from eneo.database.database import sessionmanager
+from eneo.database.tables.ai_models_table import CompletionModelUsageStats
+from eneo.database.tables.users_table import Users
+from eneo.main.container.container import Container
+from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_nightly_job_counts_a_tenant_whose_system_account_comes_first(
+    db_container,
+    completion_model_factory,
+    space_factory,
+    assistant_factory,
+    admin_user,
+):
+    async with db_container() as container:
+        session = container.session()
+        model = await completion_model_factory(session, "gpt-4", provider="openai")
+        model_id = model.id
+        space = await space_factory(session, "Space")
+        await assistant_factory(session, "Assistant", model_id, space_id=space.id)
+        await container.user_repo().get_or_create_system_user_id_for_tenant(
+            admin_user.tenant_id
+        )
+        # A rewritten row moves last, in the table and in the tenant's index, as
+        # every account did when the upgrade to 2.4 rewrote them.
+        await session.execute(
+            sa.update(Users).where(Users.id == admin_user.id).values(username="moved")
+        )
+
+    await recalculate_all_tenants_usage_stats(Container())
+
+    async with sessionmanager.session() as session, session.begin():
+        stats = await session.scalar(
+            sa.select(CompletionModelUsageStats).where(
+                CompletionModelUsageStats.tenant_id == admin_user.tenant_id,
+                CompletionModelUsageStats.model_id == model_id,
+            )
+        )
+        assert stats is not None
+        assert stats.assistants_count == 1

@@ -1,7 +1,7 @@
 """Background tasks for completion model usage statistics updates."""
 
 import logging
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 from dependency_injector import providers
@@ -171,37 +171,11 @@ async def recalculate_tenant_usage_stats(container: Container, tenant_id: UUID):
         return False
 
     # Ensure we have a user context for downstream services
-    user_repo = container.user_repo()
-    session = container.session()
-
-    from sqlalchemy import select
-
-    from eneo.database.tables.users_table import Users
-
-    user_id = cast(
-        UUID | None,
-        await session.scalar(  # type: ignore[union-attr]
-            select(Users.id).where(Users.tenant_id == tenant_id).limit(1)
-        ),
-    )
-
-    if user_id is None:
+    user = await container.user_repo().get_oldest_user_in_tenant(tenant_id)
+    if user is None:
         logger.error(
             f"No users found for tenant {tenant_id}, cannot queue usage stats recalculation",
             extra={"tenant_id": str(tenant_id)},
-        )
-        return False
-
-    user = await user_repo.get_user_by_id(user_id)
-
-    if not user or user.tenant_id != tenant_id:
-        logger.error(
-            "Resolved user does not belong to target tenant",
-            extra={
-                "tenant_id": str(tenant_id),
-                "resolved_user_id": str(user_id),
-                "resolved_user_tenant_id": str(user.tenant_id) if user else None,
-            },
         )
         return False
 
@@ -297,25 +271,13 @@ async def recalculate_tenant_usage_stats_direct(container: Container, tenant_id:
                     return False
 
                 # Get a user from this tenant to set the context (needed for domain repo)
-                from sqlalchemy import select
-
-                from eneo.database.tables.users_table import Users
-
-                stmt = select(Users).where(Users.tenant_id == tenant_id).limit(1)
-                user_id = cast(
-                    UUID | None,
-                    await session.scalar(stmt.with_only_columns(Users.id)),  # type: ignore[union-attr]
-                )
-
-                if user_id is None:
+                user = await user_repo.get_oldest_user_in_tenant(tenant_id)
+                if user is None:
                     logger.error(
                         f"No users found for tenant {tenant_id}, cannot perform recalculation",
                         extra={"tenant_id": str(tenant_id)},
                     )
                     return False
-
-                # Get the user object
-                user = await user_repo.get_user_by_id(user_id)
 
                 # Override container context with this user and tenant
                 user_provider: Any = container.user
@@ -422,21 +384,10 @@ async def recalculate_all_tenants_usage_stats(container: Container):
                 try:
                     async with session.begin():
                         # Get a user from this tenant to set the context
-                        from sqlalchemy import select
-
-                        from eneo.database.tables.users_table import Users
-
-                        stmt = (
-                            select(Users).where(Users.tenant_id == tenant.id).limit(1)
+                        user = await container.user_repo().get_oldest_user_in_tenant(
+                            tenant.id
                         )
-                        user_id = cast(
-                            UUID | None,
-                            await session.scalar(  # type: ignore[union-attr]
-                                stmt.with_only_columns(Users.id)
-                            ),
-                        )
-
-                        if user_id is None:
+                        if user is None:
                             logger.warning(
                                 f"No users found for tenant {tenant.id}, skipping usage stats recalculation",
                                 extra={
@@ -445,10 +396,6 @@ async def recalculate_all_tenants_usage_stats(container: Container):
                                 },
                             )
                             continue
-
-                        # Get the user repo with fresh session context
-                        user_repo = container.user_repo()
-                        user = await user_repo.get_user_by_id(user_id)
 
                         # Override container context with this user and tenant
                         user_provider: Any = container.user
