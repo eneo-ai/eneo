@@ -548,7 +548,7 @@
   "chat_rename_conversation": "Rename the conversation",
   "chat_retry": "Try again",
   "chat_show_activity": "Show activity",
-  "chat_sovereignty_hint_full": "Data is processed within your infrastructure. Check important facts against the sources.",
+  "chat_check_sources_hint": "Check important facts against the sources.",
   "chat_start_ask": "Ask {name} a question.",
   "chat_start_subtitle": "What can I help you with today?",
   "chat_tool_approval_hint": "The assistant wants to run tools. Approve or deny each call.",

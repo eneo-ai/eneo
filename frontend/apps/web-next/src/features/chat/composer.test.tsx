@@ -245,20 +245,17 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("shows the knowledge and attach pills and the data-sovereignty note", () => {
+  it("shows the knowledge and attach pills and only the reminder to check sources", () => {
     renderComposer();
     expect(screen.getByRole("button", { name: /Kunskap: Upphandling/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bifoga filer" })).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Data behandlas inom er infrastruktur. Kontrollera viktiga uppgifter mot källorna."
-      )
-    ).toBeTruthy();
+    expect(screen.getByText("Kontrollera viktiga uppgifter mot källorna.")).toBeTruthy();
+    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
   });
 
   it("hides the note before the first answer but keeps its room, so the docked field stays put", () => {
     renderComposer({ beforeAnswer: true });
-    const note = screen.getByText(/Data behandlas inom er infrastruktur/);
+    const note = screen.getByText(/Kontrollera viktiga uppgifter/);
     expect(note.className).toContain("invisible");
     expect(note.getAttribute("aria-hidden")).toBe("true");
   });
