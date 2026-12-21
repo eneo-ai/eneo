@@ -7653,6 +7653,7 @@
   "audit_config_server_unknown": "The server state could not be reloaded. Your changes are preserved.",
   "audit_event": "Event",
   "chat_composer_empty": "Write a question first.",
+  "chat_composer_empty_with_attachments": "Write a message or attach a file.",
   "chat_context_draft_preserved": "Your draft has been preserved. You can edit it or start a new conversation.",
   "chat_context_rejection_counts": "{used} / {limit} tokens ({excess} over the limit).",
   "chat_header_space_tail": "In {space}",
