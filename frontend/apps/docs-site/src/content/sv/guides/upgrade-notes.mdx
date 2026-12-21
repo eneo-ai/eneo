@@ -1,27 +1,27 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@01218a3ff7ed
+translationSource: guides/upgrade-notes.mdx@9e7a581d24d0
 ---
 
 import { Callout } from "nextra/components";
 
 # Uppgraderingsanteckningar
 
-Den här sidan är till för driftansvariga, administratörer och API-konsumenter som uppgraderar från 2.3 till nästa version. Gå igenom checklistan först och läs sedan tabellen för ditt område: "Inget" i kolumnen Gör kräver inget av dig, och en länkad ändring har ett detaljavsnitt längre ned.
+Den här sidan är till för driftansvariga, administratörer och API-konsumenter som uppgraderar från 2.3 till 2.4. Börja med checklistan och läs sedan tabellen för ditt område. Följ länkarna för detaljer. Om det står ”Inget” i kolumnen Gör behöver du inte göra något.
 
-Den allmänna uppdateringsrutinen finns i [Uppgradera och återställ](/guides/deployment#uppgradera-och-återställ). Ändringarna i 2.3.0–2.3.2 finns i deras [versionsanteckningar](https://github.com/eneo-ai/eneo/releases); ändringar fram till 2.2 finns i [Uppgradera till 2.2.0](/guides/upgrade-2-2-0) och [Uppgradera till 1.7.0](/guides/upgrade-1-7-0).
+Den allmänna uppdateringsrutinen finns i [Uppgradera och återställ](/guides/deployment#uppgradera-och-återställ). Ändringarna i 2.3-serien finns i [versionsanteckningarna](https://github.com/eneo-ai/eneo/releases). Ändringar fram till 2.2 finns i [Uppgradera till 2.2.0](/guides/upgrade-2-2-0) och [Uppgradera till 1.7.0](/guides/upgrade-1-7-0).
 
 Stoppa applikationen och dess workers före återställning från en version med utkasttester för specialister. En äldre backend kan visa sparade tester som vanliga samtal. Sessionsmigreringen stoppar en nedgradering om utkasttester finns kvar. Återställ den matchande säkerhetskopian från före uppgraderingen, eller kontrollera att databasen saknar utkasttester, innan den äldre backenden startas.
 
 ## Gör detta före uppgraderingen [#before-you-upgrade]
 
 <Callout type="warning">
-  Den här versionen tömmer det lagrade innehållet i varje befintlig frågelogg och tar bort de loggar som ingen fråga hänvisar till. Det går inte att ångra. Ta en databassäkerhetskopia och stoppa varje backend och worker av den tidigare versionen innan migreringarna körs.
+  Den här versionen tömmer det lagrade innehållet i varje befintlig frågelogg och tar bort de loggar som ingen fråga hänvisar till. Det går inte att ångra. Stoppa alla tjänster som skriver till databasen. Ta sedan en säkerhetskopia och verifiera att den går att återställa innan du kör migreringarna.
 </Callout>
 
-Varje punkt kan hindra backend från att starta, stoppa inloggningen eller förlora data:
+Kontrollera följande för att undvika startfel, inloggningsproblem och dataförlust.
 
-1. Ta en säkerhetskopia med `pg_dump` och stoppa varje gammal backend och worker. Se [Frågeloggar töms](#question-logs-emptied).
+1. Pausa nya jobb, låt pågående jobb bli klara och stoppa alla tjänster som skriver till databasen. Håll dem stoppade medan du tar och kontrollerar säkerhetskopian. Se [Frågeloggar töms](#question-logs-emptied).
 2. Objektlagringen ger de tre bucket-behörigheterna, har aldrig haft versionshantering (inte ens pausad) och Object Lock är avstängt. Se [Objektlagring](#object-storage-versioning).
 3. `UPLOAD_TMP_DIR` ligger på ett lokalt filsystem. Se [`UPLOAD_TMP_DIR`](#upload-tmp-dir-local).
 4. `BROWSER_SESSION_MAX_AGE`, om den är satt, är minst `JWT_EXPIRY_TIME`; utan den håller React-appen personer inloggade i upp till 30 dagar. Se [Sessioner](#server-side-sessions).
@@ -29,7 +29,7 @@ Varje punkt kan hindra backend från att starta, stoppa inloggningen eller förl
 6. Gå igenom [OIDC-checklistan](#oidc-checklist).
 7. `TRUSTED_PROXY_COUNT` stämmer med antalet proxyer. Se [`TRUSTED_PROXY_COUNT`](#trusted-proxy-count).
 8. [Välj Svelte, båda apparna eller React](#react-web-app-main-host) innan du byter Compose-fil. Innan du skickar React-trafik till backend, [kontrollera att den publika proxyn undantar `/internal-mcp` och alla undersökvägar](/guides/deployment#check-internal-mcp) på huvuddomänen och eventuell betadomän.
-9. Berätta för användarna att namn och feedbackkommentarer på konversationer som är äldre än sin gallringstid tas bort den första natten. Se [Namn och feedbacktext](#names-and-feedback-follow-retention).
+9. Informera användarna om att de första gallringarna kan ta bort även nyligen ändrade namn och kommentarer i äldre konversationer. Se [Namn och feedbacktext](#names-and-feedback-follow-retention).
 10. Planera driftstopp för `db-init`: migreringen `202611091200` låser `sessions` medan den skriver om varje rad, och flera migreringar bygger index samtidigt med drift. Om `db-init` avbryts, kör den igen. Se [Migreringen `202611091200`](#sessions-migration).
 11. Exportera granskningsloggen först om du behöver filnamnen: uppgraderingen tar bort dem för gott. Se [Exportera granskningsloggar](/guides/audit-logging#exporting-audit-logs).
 12. Kör kontrollen av sessioner mot databasen från 2.3: en session som har både användare och API-nyckel, eller ingen av dem, stoppar `db-init`. Se [Webbwidgetar](#widgets).
@@ -149,7 +149,7 @@ flowchart TB
 | [En gallringsmotor](#retention-engine) | Skript och larm på de gamla jobben | Uppdatera dem |
 | En ny Promptguide sätter inte längre 30 dagar; befintliga guider behåller sin period | Administratörer som vill ha en gallringstid | [Sätt den](/guides/data-retention#change-the-rules) uttryckligen |
 | Kopior av borttagna konversationer svarar `410`. Inget skapar kopior ännu, så inget `410` förekommer i dag. På PostgreSQL 13 kostar läsningar av konversationer mer | API-konsumenter; installationer på PostgreSQL 13 | Behandla `410` som borta. Töm jobbkön före en nedgradering. På PostgreSQL 13, planera en övergång till 16 |
-| [Frågeloggar töms](#question-logs-emptied) | Alla | Säkerhetskopiera, stoppa gamla skrivare |
+| [Frågeloggar töms](#question-logs-emptied) | Alla | Stoppa tjänsterna, säkerhetskopiera och prova återställningen |
 | [Filnamn försvinner ur granskningsloggen](#audit-names-removed) | Granskningslogg som sparas som bevis | Exportera först om du behöver namnen |
 | [Objektlagringen får inte behålla gamla versioner](#object-storage-versioning) | Installationer med objektlagring | Ge behörigheter; ingen versionshantering |
 | Den medföljande SeaweedFS-avbilden är `4.40-eneo.8` | Medföljande SeaweedFS | Sätt `ENEO_SEAWEEDFS_IMAGE` till digesten i `IMAGE-DIGESTS.txt` ([Lås versionens avbild](/guides/object-content-storage#pin-the-release-image)) |
@@ -342,9 +342,9 @@ Utanför utveckling får varje `/api/`-svar HSTS i ett år, om inte vägen sätt
 
 ### Lösenordens livscykel [#password-lifecycle]
 
-Lösenord som en administratör satt måste bytas vid första inloggningen (`403` kod 9070 tills dess). När db-init skapar standardanvändaren misslyckas den om `DEFAULT_USER_PASSWORD` är kortare än 12 tecken eller längre än 72 byte.
+Som standard behöver användaren byta ett lösenord som en administratör har valt vid nästa inloggning med lösenord (`403`, kod 9070 tills dess). Se [undantagen för tjänstekonton och standardanvändaren](/docs/authentication-architecture#local-password-lifecycle). När `db-init` skapar standardanvändaren avbryts körningen om `DEFAULT_USER_PASSWORD` är kortare än 12 tecken eller längre än 72 byte.
 
-**Gör:** kontrollera `DEFAULT_USER_PASSWORD`; integrationer hanterar 9070 eller använder API-nycklar.
+Kontrollera `DEFAULT_USER_PASSWORD`. Integrationer som använder lösenord behöver hantera kod 9070 eller byta till API-nycklar.
 
 ## Detaljer: API-kontrakt [#details-api-contract]
 
@@ -389,7 +389,7 @@ En körning tar högst 500 nycklar ur varje urval: nycklar efter sitt slutdatum,
 
 Migreringen `202611090600` tömmer varje frågelogg. Det går inte att ångra.
 
-**Gör:** ta en säkerhetskopia med `pg_dump`. Stoppa varje gammal backend och worker på varje värd: `docker compose --env-file .env --env-file release.env stop backend worker`, och kontrollera sedan att `docker compose --env-file .env --env-file release.env ps --status running backend worker` inte listar något. På stora tabeller: planera utrymme för transaktionsloggen; migreringen skriver om varje lagrad logg, i omgångar om 5000.
+**Före migreringen** följer du [Uppgradera och återställ](/guides/deployment#uppgradera-och-återställ) på varje värd. Kontrollera att `backend`, `worker` och `crawler-worker` har stannat. Håll tjänsterna stoppade medan du säkerhetskopierar databasen och provar återställningen. Ta samtidigt en matchande ögonblicksbild om du använder objektlagring. Kör `db-init` först när du har verifierat återställningen. Se till att transaktionsloggen har tillräckligt med utrymme. Migreringen skriver om 5 000 loggar åt gången.
 
 **Återställning:** läs tillbaka säkerhetskopian. Se [Uppgradera och återställ](/guides/deployment#uppgradera-och-återställ).
 
@@ -437,7 +437,7 @@ Uppladdningsgränserna ställs in i **Admin > Fillagring**. En fil som lagras i 
 
 ### Namn och feedbacktext följer gallringstiden [#names-and-feedback-follow-retention]
 
-Den första nattliga körningen tömmer namn och feedbacktext för varje konversation som är äldre än sin gallringstid, även långlivade konversationer vars namn någon valt nyligen. Konversations- och sessionsvägarna returnerar då `name: ""` och feedback med `text: null`. Se [Namn och feedbacktext](/docs/audit-logging#names-and-feedback-text).
+För befintliga konversationer räknas tiden för både namn och kommentarer från den dag konversationen skapades. Därför kan även ett nyligen ändrat namn eller en ny kommentar försvinna vid första gallringen. Efter uppgraderingen får namn och kommentarer som du skriver en egen tidsstämpel. För en automatiskt skapad rubrik räknas tiden från den äldsta fråga som rubriken kan återge. Konversations- och sessionsvägarna returnerar då `name: ""` och feedback med `text: null`. Se [Namn och feedbacktext](/docs/audit-logging#names-and-feedback-text).
 
 **Gör:** informera användarna före uppgraderingen.
 
