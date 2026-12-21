@@ -369,6 +369,51 @@ async def test_list_tenant_admins_is_oldest_first(db_container, admin_user):
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+async def test_oldest_user_is_a_person_who_has_not_been_removed(
+    db_container, admin_user
+):
+    async with db_container() as container:
+        session = container.session()
+        repo = container.user_repo()
+
+        system_user_id = await repo.get_or_create_system_user_id_for_tenant(
+            admin_user.tenant_id
+        )
+        removed_id, newer_id = uuid4(), uuid4()
+        for user_id in (removed_id, newer_id):
+            await session.execute(
+                sa.insert(Users).values(
+                    id=user_id,
+                    email=f"{user_id.hex}@example.com",
+                    username=user_id.hex,
+                    email_verified=False,
+                    state=UserState.ACTIVE.value,
+                    used_tokens=0,
+                    tenant_id=admin_user.tenant_id,
+                )
+            )
+        await repo.soft_delete(removed_id)
+        for year, user_id in (
+            (2021, system_user_id),
+            (2022, removed_id),
+            (2023, admin_user.id),
+            (2024, newer_id),
+        ):
+            await session.execute(
+                sa.update(Users)
+                .where(Users.id == user_id)
+                .values(created_at=datetime(year, 1, 1, tzinfo=timezone.utc))
+            )
+
+        oldest = await repo.get_oldest_user_in_tenant(admin_user.tenant_id)
+
+        assert oldest is not None
+        assert oldest.id == admin_user.id
+        assert await repo.get_oldest_user_in_tenant(uuid4()) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
 async def test_count_users_with_admin_permission_excludes_system_user(
     db_container, admin_user
 ):
