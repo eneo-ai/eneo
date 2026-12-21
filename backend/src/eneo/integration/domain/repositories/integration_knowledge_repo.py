@@ -48,6 +48,8 @@ class SyncStateFields(TypedDict, total=False):
     folder_path: str | None
     selected_item_type: str | None
     delta_token: str | None
+    full_sync_retry_at: datetime | None
+    full_sync_retry_count: int
     size: int
     last_sync_status: str
     last_sync_error: str | None

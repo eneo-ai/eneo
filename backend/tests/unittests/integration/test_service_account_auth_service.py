@@ -362,6 +362,7 @@ class TestAccessTokenCache:
 
         with patch("httpx.AsyncClient", return_value=client):
             first = await service.refresh_access_token(mock_tenant_app)
+            service.cache_accepted_token(mock_tenant_app, first)
             second = await service.refresh_access_token(mock_tenant_app)
 
         assert first["refresh_token"] == "new-refresh-token-abc"
@@ -370,7 +371,15 @@ class TestAccessTokenCache:
         assert client.post.call_count == 1
 
     @pytest.mark.parametrize(
-        "miss", ["secret-changed", "account-changed", "expiring", "forced"]
+        "miss",
+        [
+            "secret-changed",
+            "account-changed",
+            "same-account-reauth",
+            "different-grant-same-version",
+            "expiring",
+            "forced",
+        ],
     )
     async def test_the_cache_misses_when_it_must(
         self, service, mock_tenant_app, mock_token_response, miss
@@ -383,11 +392,16 @@ class TestAccessTokenCache:
         )
 
         with patch("httpx.AsyncClient", return_value=client):
-            await service.refresh_access_token(mock_tenant_app)
+            first = await service.refresh_access_token(mock_tenant_app)
+            service.cache_accepted_token(mock_tenant_app, first)
             if miss == "secret-changed":
                 mock_tenant_app.client_secret = "rotated-secret"
             elif miss == "account-changed":
                 mock_tenant_app.service_account_email = "other@contoso.com"
+            elif miss == "same-account-reauth":
+                mock_tenant_app.credential_revision = uuid4()
+            elif miss == "different-grant-same-version":
+                mock_tenant_app.service_account_refresh_token = "another-grant"
             second = await service.refresh_access_token(
                 mock_tenant_app, force_refresh=miss == "forced"
             )

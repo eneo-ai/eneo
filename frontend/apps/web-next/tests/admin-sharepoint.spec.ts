@@ -24,6 +24,7 @@ const app = {
   id: "fixture-app",
   tenant_id: "tenant",
   client_id: "fixture-client",
+  configuration_revision: "11111111-2222-4333-8444-555555555555",
   client_secret_masked: "****1234",
   tenant_domain: "example.onmicrosoft.com",
   is_active: true,
