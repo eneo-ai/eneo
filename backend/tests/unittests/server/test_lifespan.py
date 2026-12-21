@@ -49,9 +49,18 @@ async def test_connection_table_outage_does_not_stop_startup(
     lifespan_module.job_manager.init.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    ("object_store_error", "database_error"),
+    [
+        (ObjectContentConfigurationError("bucket 'eneo' has versioning enabled"), None),
+        (None, ConnectionRefusedError("Connect call failed ('db', 5432)")),
+    ],
+)
 @pytest.mark.asyncio
-async def test_a_refused_object_store_is_logged_with_its_reason(
+async def test_a_failed_startup_is_logged_with_its_reason(
     monkeypatch: pytest.MonkeyPatch,
+    object_store_error: Exception | None,
+    database_error: Exception | None,
 ) -> None:
     """The API server reports only that its worker failed to boot, so the
     reason must be in the application's own log before startup fails."""
@@ -61,7 +70,6 @@ async def test_a_refused_object_store_is_logged_with_its_reason(
         testing=True,
         encryption_key="unused",
     )
-    reason = "Object content storage bucket 'eneo-content' has versioning enabled"
     monkeypatch.setattr(lifespan_module, "get_settings", lambda: settings)
     monkeypatch.setattr(lifespan_module.sessionmanager, "init", MagicMock())
     monkeypatch.setattr(lifespan_module.sessionmanager, "close", AsyncMock())
@@ -69,20 +77,27 @@ async def test_a_refused_object_store_is_logged_with_its_reason(
     monkeypatch.setattr(
         lifespan_module.object_content_runtime,
         "validate_configuration",
-        AsyncMock(side_effect=ObjectContentConfigurationError(reason)),
+        AsyncMock(side_effect=object_store_error),
     )
     monkeypatch.setattr(lifespan_module.object_content_runtime, "stop", AsyncMock())
     monkeypatch.setattr(lifespan_module.aiohttp_client, "start", MagicMock())
     monkeypatch.setattr(lifespan_module.aiohttp_client, "stop", AsyncMock())
 
+    monkeypatch.setattr(lifespan_module.job_manager, "init", AsyncMock())
+    monkeypatch.setattr(
+        lifespan_module, "init_predefined_roles", AsyncMock(side_effect=database_error)
+    )
     logger = MagicMock()
     monkeypatch.setattr(lifespan_module, "logger", logger)
+    failure = object_store_error or database_error
+    assert failure is not None
 
-    with pytest.raises(ObjectContentConfigurationError):
-        await lifespan_module.startup()
+    with pytest.raises(type(failure)):
+        async with lifespan_module.lifespan(MagicMock()):
+            pass
 
     [(message, error)] = [call.args for call in logger.error.call_args_list]
-    assert reason in message % error
+    assert str(failure) in message % error
 
 
 @pytest.mark.asyncio
