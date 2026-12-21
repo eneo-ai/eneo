@@ -159,6 +159,14 @@ describe("What's new visible releases", () => {
     );
   });
 
+  it("shows a read marker when the first release has a version but no date yet", () => {
+    catalog.releases.splice(0, catalog.releases.length, { ...upcoming, version: "2.4.0" }, general);
+    renderNewsPage();
+
+    expect(screen.getByRole("heading", { name: "Version 2.4.0" })).toBeTruthy();
+    expect(screen.getByText("Läst")).toBeTruthy();
+  });
+
   it("opens on the unreleased block as the upcoming release, never read or new", async () => {
     catalog.releases.splice(0, catalog.releases.length, upcoming, general);
     const { container } = renderNewsPage();
@@ -173,7 +181,11 @@ describe("What's new visible releases", () => {
     expect(screen.queryByText(UNRELEASED)).toBeNull();
     await expectNoAxeViolations(container);
 
-    fireEvent.click(screen.getByRole("button", { name: "Visa mig de nya funktionerna" }));
+    // A wrapped tour button stays at the start of the row on small screens.
+    const tour = screen.getByRole("button", { name: "Visa mig de nya funktionerna" });
+    expect(tour.className.split(" ")).not.toContain("ml-auto");
+    expect(tour.className).toContain("sm:ml-auto");
+    fireEvent.click(tour);
     await waitFor(() =>
       expect(runTour).toHaveBeenCalledWith(
         upcoming.entries,
@@ -183,5 +195,8 @@ describe("What's new visible releases", () => {
         expect.any(AbortSignal)
       )
     );
+
+    fireEvent.click(screen.getByRole("button", { name: general.version }));
+    expect(screen.getByText("Läst").className).toContain("text-sm");
   });
 });

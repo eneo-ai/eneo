@@ -2,7 +2,7 @@
   "$schema": "./releases.schema.json",
   "releases": [
     {
-      "version": "next",
+      "version": "2.4.0",
       "entries": [
         {
           "id": "app-run-transcript-download",
