@@ -63,6 +63,7 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
     sync_lock_key,
     sync_pending_full_key,
     sync_pending_key,
+    sync_pending_retry_key,
     sync_queued_key,
 )
 from eneo.integration.tasks.integration_task import (
@@ -1093,6 +1094,60 @@ async def test_retry_handoff_rechecks_the_source_after_releasing_the_lease(
     assert not dispatches.calls
 
 
+async def test_refused_sign_in_cannot_requeue_a_deferred_retry(
+    db_container, app, dispatches, redis_client, retry_graph, monkeypatch
+):
+    """A skipped retry must not turn its own pending notification into a loop."""
+    monkeypatch.setattr(get_settings(), "sharepoint_catch_up_after_hours", 0)
+    async with db_container() as c:
+        app_id = await _tenant_app(c, active=True)
+        sid = await _source(c, auth_type="tenant_app", tenant_app_id=app_id)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        source.delta_token = None
+        source.full_sync_retry_at = STALE
+        source.full_sync_retry_count = 1
+        await c.session().flush()
+        assert await _queue_by_path(c, "notification", sid) == 1
+    await dispatches.wait_for(1)
+    job_id, retry = dispatches.deliveries[0]
+    assert isinstance(retry, SharePointSyncRetry)
+    async with db_container() as c:
+        tenant_app = await c.session().get(TenantSharePointApp, app_id)
+        tenant_app.last_auth_error_at = datetime.now(timezone.utc)
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, retry)
+    retry_graph.initialize_delta_token.assert_not_awaited()
+    assert not await redis_client.exists(sync_pending_retry_key(sid, retry.id, STALE))
+    assert await redis_client.exists(sync_pending_key(str(sid)))
+    async with db_container() as c:
+        assert await _queue_by_path(c, "follow-up", sid) == 0
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert (source.full_sync_retry_at, source.full_sync_retry_count) == (STALE, 1)
+        assert (
+            await c.session().scalar(sa.select(sa.func.count()).select_from(Jobs)) == 1
+        )
+
+
+async def _redeliver_after_busy_lease(
+    db_container, redis_client, dispatches: _Dispatches, retry_graph
+) -> UUID:
+    """Run the latest retry under contention, then deliver the holder's follow-up."""
+    count = len(dispatches.deliveries)
+    job_id, retry = dispatches.deliveries[-1]
+    assert isinstance(retry, SharePointSyncRetry)
+    sid = retry.integration_knowledge_id
+    await redis_client.set(sync_lock_key(str(sid)), "busy-again", ex=60)
+    assert await pull_sharepoint_content({"job_id": str(job_id)}, retry)
+    retry_graph.initialize_delta_token.assert_not_awaited()
+    assert await redis_client.exists(sync_pending_key(str(sid)))
+    await redis_client.delete(sync_lock_key(str(sid)))
+    async with db_container() as c:
+        assert await _queue_by_path(c, "follow-up", sid) == 1
+    await dispatches.wait_for(count + 1)
+    next_id, successor = dispatches.deliveries[count]
+    assert successor == retry
+    return next_id
+
+
 @pytest.mark.parametrize(
     "event", ["duplicate", "early", "rescheduled", "reconnected", "manual", "rollback"]
 )
@@ -1149,24 +1204,17 @@ async def test_deferred_notification_is_bound_to_the_due_attempt(
     assert queued is not None
     await dispatches.wait_for(1)
     assert len(dispatches.calls) == 1
-    job_id, params = dispatches.deliveries[0]
+    _, params = dispatches.deliveries[0]
     if event == "manual":
         assert isinstance(params, SharepointContentTaskParam)
         assert params.sync_trigger == "manual"
     else:
         assert isinstance(params, SharePointSyncRetry)
         assert params.expected_retry_at == due
-        # A second worker that loses the lease cannot consume the notification.
-        await redis_client.set(sync_lock_key(str(sid)), "busy-again", ex=60)
-        assert await pull_sharepoint_content({"job_id": str(job_id)}, params)
-        retry_graph.initialize_delta_token.assert_not_awaited()
-        await redis_client.delete(sync_lock_key(str(sid)))
-        async with db_container() as c:
-            assert await _queue_by_path(c, "follow-up", sid) == 1
-        await dispatches.wait_for(2)
-        next_id, successor = dispatches.deliveries[1]
-        assert successor == params
-        assert await pull_sharepoint_content({"job_id": str(next_id)}, successor)
+        next_id = await _redeliver_after_busy_lease(
+            db_container, redis_client, dispatches, retry_graph
+        )
+        assert await pull_sharepoint_content({"job_id": str(next_id)}, params)
         retry_graph.initialize_delta_token.assert_awaited_once()
 
 
@@ -1188,8 +1236,15 @@ async def _add_older_admin(c, admin_user) -> UUID:
     return old_admin
 
 
-@pytest.mark.parametrize("timing", ["free", "leased"])
-@pytest.mark.parametrize("state", ["due", "cursor", "future"])
+@pytest.mark.parametrize(
+    "timing,state",
+    [
+        (timing, state)
+        for timing in ("free", "leased", "queued")
+        for state in ("due", "cursor", "future")
+    ]
+    + [("overtaken", "due")],
+)
 async def test_notification_after_admin_change(
     db_container,
     admin_user,
@@ -1240,13 +1295,28 @@ async def test_notification_after_admin_change(
             )
             await _queue_by_path(c, "notification", sid)
 
-    # Deliver at the last point when the notification still sees the lease.
+    if timing == "queued":
+        assert await redis_client.exists(sync_queued_key(str(sid)))
+        await notify()
+    elif timing == "overtaken":
+        # A manual job submitted from the UI has no webhook queue reservation.
+        # The notification gets a job, but the manual worker takes the lease first.
+        await redis_client.delete(sync_queued_key(str(sid)))
+        await notify()
+        await dispatches.wait_for(2)
+
+    # Deliver the notification or its queued job just before lease release.
     callbacks: set[asyncio.Task[None]] = set()
 
     def after_commit(session, *, on_commit, on_rollback):
         async def release():
             if timing == "leased":
                 await notify()
+            elif timing == "overtaken":
+                retry_id, retry = dispatches.deliveries[1]
+                assert isinstance(retry, SharePointSyncRetry)
+                assert await redis_client.exists(sync_lock_key(str(sid)))
+                assert await pull_sharepoint_content({"job_id": str(retry_id)}, retry)
             await on_commit()
 
         after_outer_transaction(
@@ -1283,15 +1353,18 @@ async def test_notification_after_admin_change(
     assert queued == [
         "pull_sharepoint_content" if state == "due" else "sync_sharepoint_delta"
     ]
-    await dispatches.wait_for(2)
-    next_id, successor = dispatches.deliveries[1]
+    await dispatches.wait_for(3 if timing == "overtaken" else 2)
+    next_id, successor = dispatches.deliveries[-1]
     assert successor.user_id == admin_user.id
     if state == "due":
         assert isinstance(successor, SharePointSyncRetry)
         assert successor.expected_retry_at == deadline
         assert successor.id == manual.id
+        marker = sync_pending_retry_key(sid, successor.id, deadline)
+        assert await redis_client.exists(marker)
         assert await pull_sharepoint_content({"job_id": str(next_id)}, successor)
         retry_graph.initialize_delta_token.assert_awaited_once()
+        assert not await redis_client.exists(marker, sync_pending_key(str(sid)))
 
 
 @pytest.mark.parametrize(
@@ -1338,9 +1411,10 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
             )
         else:
             assert await _queue_by_path(c, "notification", sid) == 1
-            assert not await redis_client.exists(
-                marker, sync_pending_full_key(str(sid))
-            )
+            # A due notification remains pending even with a free lease.
+            # It must never request an unconditional manual sync.
+            assert bool(await redis_client.exists(marker)) == (path == "retry")
+            assert not await redis_client.exists(sync_pending_full_key(str(sid)))
     await dispatches.wait_for(1)
     job_id, first = dispatches.deliveries[0]
     assert first.user_id == old_admin
@@ -1362,24 +1436,21 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
     run = pull_sharepoint_content if run_full else sync_sharepoint_delta
     assert not await run({"job_id": str(job_id)}, first)
     token.assert_not_awaited()
-    if path != "retry":
-        assert await redis_client.exists(marker)
+    assert await redis_client.exists(marker)
     async with db_container() as c:
         assert (await c.session().get(Jobs, job_id)).status == "failed"
         if path == "retry":
             source = await c.session().get(IntegrationKnowledgeDB, sid)
             assert source.full_sync_retry_at == STALE
             assert source.full_sync_retry_count == 1
-            assert not await redis_client.exists(
-                marker, sync_pending_full_key(str(sid))
-            )
+            assert not await redis_client.exists(sync_pending_full_key(str(sid)))
     if change.endswith("no_admin"):
         # Neither the follow-up nor periodic selection may use a disabled admin.
         async with asyncio.timeout(5):
             while await redis_client.exists(sync_lock_key(str(sid))):
                 await asyncio.sleep(0.01)
         assert (await _catch_up_now())["queued"] == 0
-        assert bool(await redis_client.exists(marker)) == (path != "retry")
+        assert await redis_client.exists(marker)
         assert len(dispatches.calls) == 1
         assert not await redis_client.exists(sync_queued_key(str(sid)))
         return
@@ -1402,8 +1473,19 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
         == [("pull_sharepoint_content" if run_full else "sync_sharepoint_delta", sid)]
         * 2
     )
+    if path == "retry":
+        # A change of administrator need not be the last contention. A different
+        # worker can still take the lease before the successor starts.
+        job_id = await _redeliver_after_busy_lease(
+            db_container, redis_client, dispatches, retry_graph
+        )
     assert await run({"job_id": str(job_id)}, next_job)
     assert not await redis_client.exists(marker, sync_queued_key(str(sid)))
+    if path == "retry":
+        retry_graph.initialize_delta_token.assert_awaited_once()
+        assert not await redis_client.exists(
+            sync_pending_retry_key(sid, first.id, STALE)
+        )
     if run_full:
         assert retry_graph.get_drive_root_children.await_count
     else:

@@ -390,8 +390,6 @@ class SharepointWebhookService:
             knowledge_db,
             user_integration_db,
         ) in await self._fetch_knowledge_by_subscription(subscription.id):
-            if await self._deferred_to_running_sync(knowledge_db):
-                continue
             if await self._queue_sync(
                 knowledge_db,
                 user_integration_db,
@@ -444,7 +442,7 @@ class SharepointWebhookService:
             return
 
         context = _QueueContext()
-        queued_knowledge: set[str] = set()
+        handled_knowledge: set[str] = set()
 
         # Deduplicate per subscription: two subscriptions on the same site get
         # their own Graph notifications for one change, and each must still
@@ -493,9 +491,9 @@ class SharepointWebhookService:
             return
 
         for knowledge_db, user_integration_db in knowledge_records:
-            # Skip if we've already queued a job for this knowledge in this webhook
+            # A change can be delivered by a new job or a pending marker.
             knowledge_id_str = str(knowledge_db.id)
-            if knowledge_id_str in queued_knowledge:
+            if knowledge_id_str in handled_knowledge:
                 logger.info(
                     f"Skipping duplicate queue for integration knowledge {knowledge_id_str}"
                 )
@@ -526,17 +524,13 @@ class SharepointWebhookService:
                 )
                 continue
 
-            if await self._deferred_to_running_sync(knowledge_db):
-                queued_knowledge.add(knowledge_id_str)
-                continue
-
-            if await self._queue_sync(
+            await self._queue_sync(
                 knowledge_db,
                 user_integration_db,
                 context=context,
                 notification_resource=(resource_type, resource_id),
-            ):
-                queued_knowledge.add(knowledge_id_str)
+            )
+            handled_knowledge.add(knowledge_id_str)
 
     async def queue_sync_for_knowledge(
         self, knowledge_id: UUID, *, full: bool = False
@@ -674,6 +668,12 @@ class SharepointWebhookService:
         is the notified subscription's (kind, id), used when the row lacks
         its own site or drive id.
         """
+        due = self._notification_retry_at(knowledge_db)
+        # With catch-up off, handing the same verified retry to a new admin
+        # must preserve the notification if that worker also loses the lease.
+        if notification_resource is not None or (due is not None and retry_at == due):
+            if await self._deferred_to_running_sync(knowledge_db, due):
+                return None
         if (
             not full
             and retry_at is None
@@ -683,7 +683,6 @@ class SharepointWebhookService:
                 full_sync_retry_at=knowledge_db.full_sync_retry_at,
             )
         ):
-            due = self._notification_retry_at(knowledge_db)
             if due is None:
                 return None
             if notification_resource is None:
@@ -1121,7 +1120,7 @@ class SharepointWebhookService:
         )
 
     async def _deferred_to_running_sync(
-        self, knowledge: IntegrationKnowledgeDBModel
+        self, knowledge: IntegrationKnowledgeDBModel, due: datetime | None
     ) -> bool:
         """Leave the pending marker instead of a job while a sync holds the lease.
 
@@ -1131,10 +1130,19 @@ class SharepointWebhookService:
         pass before releasing, which is what the skipped job would have asked
         for. Without Redis the job is queued as before.
 
-        A marker that the holder may not read (``marker_then_recheck``) is
-        served by the job queued now.
+        Publish a due notification even when the lease is free. Another job
+        may own the queue slot or take the lease before our worker starts.
+        Only a worker holding the lease can acknowledge this attempt.
         """
         knowledge_id = str(knowledge.id)
+        if due is not None:
+            return await marker_then_recheck(
+                self.redis_client,
+                knowledge_id,
+                retry_key=sync_pending_retry_key(
+                    knowledge.id, knowledge.user_integration_id, due
+                ),
+            )
         try:
             if not await self.redis_client.exists(sync_lock_key(knowledge_id)):
                 return False
@@ -1145,15 +1153,7 @@ class SharepointWebhookService:
                 type(exc).__name__,
             )
             return False
-        due = self._notification_retry_at(knowledge)
-        retry_key = (
-            sync_pending_retry_key(knowledge.id, knowledge.user_integration_id, due)
-            if due is not None
-            else None
-        )
-        if not await marker_then_recheck(
-            self.redis_client, knowledge_id, retry_key=retry_key
-        ):
+        if not await marker_then_recheck(self.redis_client, knowledge_id):
             return False
         logger.info(
             "Knowledge %s is being synced; left a pending marker for the lease "

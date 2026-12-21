@@ -228,8 +228,8 @@ async def _queue_follow_up(
     knowledge_id_str = str(knowledge_id)
     full = bool(await redis_client.exists(_pending_full_key(knowledge_id_str)))
     if not full and unserved_retry is not None:
-        # A change marker cannot deliver a scheduled retry when catch-up is
-        # off. Recheck the exact attempt after releasing the old user's lease.
+        # A change marker alone cannot deliver a retry. Recheck the exact
+        # attempt after releasing the old user's lease.
         async with sessionmanager.session() as session, session.begin():
             container = Container(session=providers.Object(session))
             service = container.sharepoint_webhook_service()

@@ -148,8 +148,7 @@ async def marker_then_recheck(
 
     The lease is checked after the marker is set. The holder reads the
     markers after releasing, so a marker set before the release is served by
-    the holder. False (the lease was released in between, or Redis failed)
-    leaves the change to the caller.
+    the holder. If the lease is free or Redis fails, the caller queues it.
     """
     try:
         # Publish the exact attempt before the marker that wakes the holder.
@@ -160,7 +159,7 @@ async def marker_then_recheck(
             )
         if not await leave_marker(redis_client, knowledge_id, full=full):
             return False
-        held = bool(await redis_client.exists(sync_lock_key(knowledge_id)))
+        return bool(await redis_client.exists(sync_lock_key(knowledge_id)))
     except (RedisError, OSError) as exc:
         logger.warning(
             "Could not defer the notification for knowledge %s (%s)",
@@ -168,10 +167,3 @@ async def marker_then_recheck(
             type(exc).__name__,
         )
         return False
-    if not held:
-        logger.info(
-            "Sync lease for knowledge %s was released while the pending marker "
-            "was left",
-            knowledge_id,
-        )
-    return held
