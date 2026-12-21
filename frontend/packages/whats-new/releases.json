@@ -187,8 +187,8 @@
             "sv": "Kontrollera underlaget innan du startar ett flöde"
           },
           "body": {
-            "en": "In the new web app, combine form answers, text and JSON with documents or audio in the same flow. In forms that don’t require JSON, you can review any reusable answers from your last run before applying them. Select “Review inputs” to see which steps use the answers and the order in which files are sent.",
-            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud i samma flöde. I formulär som inte kräver JSON kan du granska vilka svar från förra körningen som går att återanvända. Välj ”Kontrollera uppgifter” för att se vilka steg som använder svaren och i vilken ordning filerna skickas."
+            "en": "In the new web app, check your answers, JSON and the order of your files before starting a flow. If the flow accepts form answers or free text and doesn’t require JSON, you can choose to reuse answers from your last run. These can fill in right away, but you see a comparison first if, for example, the flow version has changed or your answers would be replaced.",
+            "sv": "I den nya webbappen kan du kontrollera dina svar, JSON och filernas ordning innan du startar ett flöde. Om flödet tar emot formulärsvar eller fritext och inte kräver JSON kan du välja att återanvända svar från förra körningen. Svaren kan fyllas i direkt, men en jämförelse visas först om till exempel flödet har bytt version eller dina svar skulle ersättas."
           }
         },
         {
