@@ -11,7 +11,6 @@ import {
   Folder,
   Globe,
   Paperclip,
-  ShieldCheck,
   Square,
   TextQuote,
   TriangleAlert,
@@ -321,7 +320,7 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
  * a textarea, and a row with attach, the knowledge pill (accent tint, clearly
  * lighter than Send), tools, the model picker and send/stop. Files
  * can be dropped anywhere on it; the attach button is the non-drag
- * alternative (WCAG 2.5.7). Footer: data-sovereignty note.
+ * alternative (WCAG 2.5.7). Footer: reminder to check sources.
  */
 export function Composer({
   value,
@@ -529,13 +528,9 @@ export function Composer({
       {variant === "start" ? null : (
         <p
           aria-hidden={beforeAnswer || undefined}
-          className={cn(
-            "text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs",
-            beforeAnswer && "invisible"
-          )}
+          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
         >
-          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
-          {t("chat_sovereignty_hint_full")}
+          {t("chat_check_sources_hint")}
         </p>
       )}
     </div>

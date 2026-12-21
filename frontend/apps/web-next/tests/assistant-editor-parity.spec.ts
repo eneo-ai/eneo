@@ -129,8 +129,12 @@ test("edits, restores and deletes real prompt history and validates, previews an
     mimeType: "text/plain",
     buffer: Buffer.from("not an image")
   });
-  await expect(page.getByText(/Endast PNG, JPEG och WebP/)).toBeVisible();
+  const invalidType = page.getByRole("listitem").filter({ hasText: /Endast PNG, JPEG och WebP/ });
+  await expect(invalidType).toBeVisible();
   expect(uploads).toHaveLength(0);
+  // The error stays until dismissed and can cover Save on a phone.
+  await invalidType.getByRole("button", { name: "Stäng aviseringen" }).click();
+  await expect(invalidType).toHaveCount(0);
   const avatarSaved = page.waitForResponse(
     (r) =>
       r.url().includes(path) &&
