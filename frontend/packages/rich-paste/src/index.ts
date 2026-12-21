@@ -100,7 +100,7 @@ type Block = { text: string; listItem?: boolean };
 export function htmlToMarkdown(html: string): string | null {
   if (!html || html.length > MAX_HTML_CHARS) return null;
   const body = parse(html);
-  if (!body) return null;
+  if (!body || isEditorCopy(body)) return null;
   const context: Context = {
     rich: false,
     marks: true,
@@ -163,6 +163,18 @@ function isElement(node: Node): node is Element {
 
 function styleOf(element: Element): string {
   return element.getAttribute("style") ?? "";
+}
+
+/**
+ * Code as an editor copies it: one <div> that keeps its spaces. Bold and italic
+ * in it are the colour theme's, and only the plain text has the indentation.
+ */
+function isEditorCopy(body: HTMLElement): boolean {
+  const block = body.children.length === 1 ? body.children[0] : undefined;
+  if (block?.tagName !== "DIV") return false;
+  if (block.textContent?.trim() !== body.textContent?.trim()) return false;
+  const values = [...styleOf(block).matchAll(/white-space:\s*([a-z-]+)/gi)];
+  return values.at(-1)?.[1]?.toLowerCase() === "pre";
 }
 
 function hasBlockContent(element: Element): boolean {
@@ -229,7 +241,7 @@ function blocks(
         out.push({ text: text.replace(/^/gm, "> ").replace(/^> $/gm, ">") });
       }
     } else if (tag === "PRE") {
-      const text = (node.textContent ?? "").replace(/^\n+|\s+$/g, "");
+      const text = verbatim(node).replace(/^\n+|\s+$/g, "");
       if (text) {
         context.rich = true;
         out.push({ text: `\`\`\`\n${text}\n\`\`\`` });
@@ -244,6 +256,20 @@ function blocks(
   }
   flush();
   return out;
+}
+
+/** Code with every space as written, where a <br> or a block ends its line. */
+function verbatim(node: Node): string {
+  if (node.nodeType === 3) return node.nodeValue ?? "";
+  if (!isElement(node) || SKIPPED.has(node.tagName)) return "";
+  if (node.tagName === "BR") return "\n";
+  let text = "";
+  for (const child of node.childNodes) {
+    text += verbatim(child);
+    const ownLine = isElement(child) && BLOCKS.has(child.tagName);
+    if (ownLine && !text.endsWith("\n")) text += "\n";
+  }
+  return text;
 }
 
 function list(element: Element, context: Context, depth: number): string {
