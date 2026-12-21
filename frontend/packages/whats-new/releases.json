@@ -5,80 +5,35 @@
       "version": "2.4.0",
       "entries": [
         {
-          "id": "app-run-transcript-download",
-          "type": "fixed",
-          "area": "spaces",
-          "title": {
-            "en": "Download the transcript from an app result",
-            "sv": "Ladda ner transkriptet från en appkörning"
-          },
-          "body": {
-            "en": "You can download the recording while the app runs. Eneo saves the transcript before starting the summary. If the summary is interrupted, you can download the transcript or use the same recording in a new run.",
-            "sv": "Du kan ladda ner inspelningen medan appen körs. Eneo sparar transkriptet innan sammanfattningen börjar. Om sammanfattningen avbryts kan du ladda ner texten eller använda samma inspelning i en ny körning."
-          }
-        },
-        {
-          "id": "web-widgets",
-          "permissions": {
-            "anyOf": ["widgets", "admin"]
-          },
-          "type": "new",
-          "area": "assistants",
-          "title": {
-            "en": "Publish an assistant as a web widget",
-            "sv": "Publicera en assistent som webbwidget"
-          },
-          "body": {
-            "en": "With the widgets permission and edit rights in a shared space, you can set up a chat for a published assistant, test it in Eneo and copy the install snippet. By default you can publish it yourself. If an administrator pauses the widget or locks an existing pause, only an administrator can resume it.",
-            "sv": "Med widgetbehörighet och rätt att redigera i en delad yta kan du skapa en chatt för en publicerad assistent, testa den i Eneo och kopiera installationskoden. Som standard kan du publicera själv. Om en administratör pausar widgeten eller låser en befintlig paus får bara en administratör återuppta den."
-          }
-        },
-        {
-          "id": "web-widgets-external-tools",
-          "permissions": {
-            "anyOf": ["widgets", "admin"]
-          },
+          "id": "chat-formatted-paste",
           "type": "improved",
-          "area": "assistants",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
           "title": {
-            "en": "Review visitor access before activating a widget",
-            "sv": "Granska besökarnas åtkomst innan du aktiverar en widget"
+            "en": "Keep formatting when pasting into chat",
+            "sv": "Behåll formateringen när du klistrar in text"
           },
           "body": {
-            "en": "Before activating a widget, check what visitors can use, what they see and how many questions they can ask. Your organisation can restrict publication to administrators and require approval for new resources, with both settings off by default. Eneo asks you to confirm before limiting widgets to approved resources. Previously approved resources remain available.",
-            "sv": "Granska vad besökarna får använda och se och hur många frågor de får ställa innan du aktiverar widgeten. Organisationen kan begränsa publicering till administratörer och kräva godkännande av nya resurser, två krav som är avstängda från början. Eneo ber dig bekräfta innan åtkomsten begränsas till godkända resurser. Tidigare godkända resurser förblir tillgängliga."
+            "en": "Paste text with headings, lists, links or tables into chat. Eneo converts the formatting to Markdown for the assistant. Formulas in replies display fractions, exponents and other mathematical notation.",
+            "sv": "Klistra in text med rubriker, listor, länkar eller tabeller i chatten. Eneo gör om formateringen till Markdown som assistenten kan läsa. Matematiska formler i svaren visas med bråkstreck, exponenter och andra matematiska tecken."
           }
         },
         {
           "id": "assistant-specialists",
+          "type": "new",
+          "area": "assistants",
           "permissions": {
             "allOf": ["assistants"]
           },
-          "type": "new",
-          "area": "assistants",
           "title": {
-            "en": "Assistants that consult specialists",
-            "sv": "Assistenter som rådfrågar specialister"
+            "en": "Let an assistant consult specialists",
+            "sv": "Låt en assistent rådfråga specialister"
           },
           "body": {
-            "en": "Add assistants from the same space under Specialists, describe when to ask each one and expand the explanation in the main web app to read the instructions Eneo adds. Your assistant can compare source passages and ask follow-up questions, and you can open View steps in either web app to see each specialist’s questions, replies, sources and tools. As an editor, you can test drafts in a separate chat and see which assistants would lose a specialist before you unpublish or delete it.",
-            "sv": "Under Specialister kan du lägga till assistenter från samma yta, beskriva när de ska rådfrågas och i det ordinarie webbgränssnittet fälla ut en förklaring med Eneos exakta instruktioner. Assistenten kan jämföra källutdrag och ställa följdfrågor, och under Visa steg i båda webbgränssnitten ser du frågor, svar, källor och verktyg. Som redaktör kan du testa utkast i en separat chatt och se vilka assistenter som påverkas innan du avpublicerar eller tar bort en specialist."
-          }
-        },
-        {
-          "id": "group-chats-deprecated",
-          "permissions": {
-            "allOf": ["group_chats"]
-          },
-          "type": "improved",
-          "area": "assistants",
-          "title": {
-            "en": "Use assistants with specialists instead of group chats",
-            "sv": "Välj assistenter med specialister framför gruppchattar"
-          },
-          "body": {
-            "en": "Group chats keep working but get no new features, and your group chats and their conversations stay as they are. For something new, create an assistant and add the assistants it should ask under Specialists. It asks them and writes one answer itself.",
-            "sv": "Gruppchattar fungerar som tidigare men får inga nya funktioner, och dina gruppchattar och deras konversationer finns kvar. Vill du bygga något nytt skapar du en assistent och lägger till de assistenter den ska fråga under Specialister. Den frågar dem och skriver sedan ett samlat svar."
+            "en": "Under Specialists, select assistants from the same space and describe when to consult them. With a model that supports tools, your assistant can ask follow-up questions and compare sources before answering. Open View steps to review replies or, as an editor, test a draft in a separate chat.",
+            "sv": "Välj assistenter i samma yta under Specialister och beskriv när de ska rådfrågas. Med en modell som stöder verktyg kan assistenten ställa följdfrågor och jämföra källor innan den svarar. Granska svaren under Visa steg eller testa ett utkast i en separat chatt om du är redaktör."
           }
         },
         {
@@ -89,25 +44,137 @@
             "anyOf": ["personal_chat", "assistants"]
           },
           "title": {
-            "en": "Ask an assistant what day and time it is",
-            "sv": "Fråga en assistent vilken dag och tid det är"
+            "en": "Ask about the date and time",
+            "sv": "Fråga om dagens datum och klockslag"
           },
           "body": {
-            "en": "Assistants now know today's date, weekday and week number, and in a chat also the time, so a question such as what day it is or how many days are left until a date gets the right answer. You no longer need to connect a separate time tool for this. If an assistant has an MCP server only to tell it the date and time, you can remove it from the assistant.",
-            "sv": "Assistenter vet nu dagens datum, veckodag och veckonummer, och i en chatt också vad klockan är. Frågor som vilken dag det är eller hur många dagar det är kvar till ett datum får därför rätt svar. Du behöver inte längre koppla in ett separat tidsverktyg: har en assistent en MCP-server bara för datum och tid kan du ta bort den från assistenten."
+            "en": "Assistants receive the date, weekday and week number. In chat they also receive the time in the installation’s time zone. You no longer need a separate tool to provide this information.",
+            "sv": "Assistenter får dagens datum, veckodag och veckonummer. I chatten får de också klockslaget i installationens tidszon. Du behöver inget separat verktyg för att ge assistenten de uppgifterna."
+          }
+        },
+        {
+          "id": "personal-chat-own-skills",
+          "type": "new",
+          "area": "skills",
+          "permissions": {
+            "allOf": ["personal_chat", "personal_skills"]
+          },
+          "title": {
+            "en": "Choose your own Skills in Personal Chat",
+            "sv": "Välj egna skills i Personlig chatt"
+          },
+          "body": {
+            "en": "Create a Skill in your personal space and select it in Personal Chat. Under Your skills, choose Always or On demand when the model and settings allow it.",
+            "sv": "Skapa en skill i din personliga yta och välj den i Personlig chatt. Under Dina skills kan du välja Alltid eller Vid behov när modellen och inställningarna tillåter det."
           }
         },
         {
           "id": "sharepoint-sync-status",
+          "aliases": ["sharepoint-imported-documents", "sharepoint-file-formats"],
           "type": "improved",
           "area": "knowledge",
           "title": {
-            "en": "See how each SharePoint source is doing",
-            "sv": "Se hur varje SharePoint-källa mår"
+            "en": "Check your SharePoint sources and find problems",
+            "sv": "Följ dina SharePoint-källor och hitta problem"
           },
           "body": {
-            "en": "Each SharePoint source in a space's Knowledge list now has one status (up to date, syncing, needs attention, empty or waiting) and a live progress bar while it syncs, and you can filter the list by status. A banner tells you when sources stop updating because the SharePoint sign-in was refused, and the source's Activity tab shows its syncs with what changed and which files were skipped. When an answer used none of the assistant's knowledge, the chat says so.",
-            "sv": "Varje SharePoint-källa i ytans kunskapslista har nu en enda status (aktuell, synkar, behöver åtgärd, tom eller väntar) och ett förloppsfält medan den synkar, och du kan filtrera listan på status. En banner säger till när källor slutar uppdateras för att inloggningen till SharePoint nekats, och källans flik Aktivitet visar dess synkar med vad som ändrades och vilka filer som hoppades över. När ett svar inte använde något ur assistentens kunskap säger chatten det."
+            "en": "Open a SharePoint source under Knowledge to browse folders, search documents and preview text. Follow the sync under Activity. The Problems tab shows why a file was skipped, for example when a scanned PDF lacks a text layer, and what you can do.",
+            "sv": "Öppna en SharePoint-källa under Kunskap för att se mappar, söka efter dokument och förhandsgranska text. Följ synkroniseringen på fliken Aktivitet. På fliken Problem ser du varför en fil hoppades över, till exempel om en skannad PDF saknar text, och vad du kan göra."
+          }
+        },
+        {
+          "id": "extract-pictures-from-documents",
+          "type": "new",
+          "area": "chat",
+          "permissions": {
+            "allOf": ["file_analysis"],
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Extract pictures from an attachment",
+            "sv": "Ta ut bilder ur ett bifogat dokument"
+          },
+          "body": {
+            "en": "Use the built-in Ask a file function to extract pictures from a PDF, DOCX or PPTX file. If the assistant also has Create a file, it can reuse the pictures in a new document. Charts drawn as vector graphics cannot be extracted.",
+            "sv": "Med den inbyggda funktionen Fråga fil kan du hämta bilder ur en PDF-, DOCX- eller PPTX-fil. Om assistenten också har Skapa fil kan den använda bilderna i ett nytt dokument. Det går inte att ta ut diagram ritade som vektorgrafik."
+          }
+        },
+        {
+          "id": "web-widgets",
+          "aliases": ["web-widgets-external-tools"],
+          "type": "new",
+          "area": "assistants",
+          "permissions": {
+            "anyOf": ["widgets", "admin"]
+          },
+          "title": {
+            "en": "Publish an assistant as a web widget",
+            "sv": "Publicera en assistent som webbwidget"
+          },
+          "body": {
+            "en": "With widgets permission and edit access to a published assistant in a shared space, you can test it as a web widget and copy the installation code. Review visitor access and question limits before activating it. Your organisation can restrict publishing to administrators and require approval for new resources.",
+            "sv": "Med widgetbehörighet och rätt att redigera en publicerad assistent i en delad yta kan du testa den som webbwidget och kopiera installationskoden. Granska besökarnas åtkomst och frågegränser innan du aktiverar widgeten. Organisationen kan begränsa publiceringen till administratörer och kräva godkännande av nya resurser."
+          }
+        },
+        {
+          "id": "group-chats-deprecated",
+          "type": "improved",
+          "area": "assistants",
+          "permissions": {
+            "allOf": ["group_chats"]
+          },
+          "title": {
+            "en": "Use specialists for new collaborations",
+            "sv": "Använd specialister för nya samarbeten"
+          },
+          "body": {
+            "en": "Your group chats and conversations remain available. Group chats will receive no new features. If you can create assistants, choose specialists to help an assistant write a single answer.",
+            "sv": "Dina gruppchattar och konversationer finns kvar. Gruppchattar får inga nya funktioner. Om du kan skapa assistenter kan du i stället välja specialister som hjälper en assistent att skriva ett samlat svar."
+          }
+        },
+        {
+          "id": "skills-instruction-references",
+          "type": "new",
+          "area": "skills",
+          "permissions": {
+            "allOf": ["skills", "skills_management"]
+          },
+          "title": {
+            "en": "Refer to Skills and tools in instructions",
+            "sv": "Hänvisa till andra skills och verktyg"
+          },
+          "body": {
+            "en": "Type @ in a Skill’s instructions or choose Insert reference. Pick another Skill, a function, an MCP connection or a tool. For a Skill, review the version before inserting it.",
+            "sv": "Skriv @ i en skills instruktioner eller välj Infoga referens. Välj en annan skill, en funktion, en MCP-anslutning eller ett verktyg. För en skill kan du granska vilken version du lägger till."
+          }
+        },
+        {
+          "id": "assistant-result-ranking",
+          "type": "new",
+          "area": "assistants",
+          "permissions": {
+            "allOf": ["assistants"]
+          },
+          "title": {
+            "en": "Choose how an assistant ranks search results",
+            "sv": "Välj hur assistentens sökträffar ska rangordnas"
+          },
+          "body": {
+            "en": "If your space has a rerank model available, select it under Result ranking in the assistant’s settings. The model sorts search results by relevance before the assistant receives them.",
+            "sv": "Om ytan har en tillgänglig rerankmodell kan du välja den under Rankning av träffar i assistentens inställningar. Modellen sorterar sökträffarna efter relevans innan assistenten får dem."
+          }
+        },
+        {
+          "id": "website-source-browsing",
+          "type": "improved",
+          "area": "knowledge",
+          "title": {
+            "en": "Browse the contents of an indexed website",
+            "sv": "Utforska innehållet på en inläst webbplats"
+          },
+          "body": {
+            "en": "Open a website under Knowledge to browse pages and files, search a section and preview content. The Problems tab groups addresses that could not be read by cause.",
+            "sv": "Öppna en webbplats under Kunskap för att bläddra bland sidor och filer, söka i en del av webbplatsen och förhandsgranska innehållet. På fliken Problem kan du se vilka adresser som inte gick att läsa och varför."
           }
         },
         {
@@ -115,64 +182,28 @@
           "type": "fixed",
           "area": "knowledge",
           "title": {
-            "en": "Resume SharePoint imports after an interruption",
-            "sv": "Återuppta SharePoint-importer efter avbrott"
+            "en": "Retry an interrupted SharePoint import",
+            "sv": "Försök igen efter en avbruten SharePoint-import"
           },
           "body": {
-            "en": "Eneo tries again if a SharePoint import fails to start or is interrupted before the first sync is saved. If the first import times out, the source shows how to retry. If change tracking cannot start, Eneo can retry a full sync up to three times, and you can choose Full Sync to try sooner.",
-            "sv": "Eneo försöker igen om en SharePoint-import inte startar eller avbryts innan den första synkroniseringen har sparats. Om den första importen tar för lång tid kan du se på källan hur du startar om den. Om det inte går att börja följa ändringar kan Eneo göra upp till tre nya försök, och du kan välja Fullständig synk för att försöka direkt."
+            "en": "Eneo retries a first import that stalls in the queue or gets interrupted. If it times out, the source tells you how to proceed. With edit access, choose Full Sync for one item or Resync all items for a group.",
+            "sv": "Eneo försöker starta om en första import som fastnat i kön eller avbrutits. Om tiden går ut visar källan hur du går vidare. Med redigeringsrätt kan du välja Fullständig synk för ett enskilt objekt eller Synka om alla objekt för en grupp."
           }
         },
         {
-          "id": "sharepoint-imported-documents",
-          "type": "new",
-          "area": "knowledge",
-          "title": {
-            "en": "See what a SharePoint import contains",
-            "sv": "Se vad en SharePoint-import innehåller"
-          },
-          "body": {
-            "en": "Open a SharePoint source from a space's Knowledge list to see its folders and the documents in each, with search, sorting and a preview of the text. The Problems tab groups the files that did not become searchable by cause, says what to do about each and points out when only an administrator can fix it. When an import finishes its first sync, a notice tells you how many files were indexed and skipped.",
-            "sv": "Öppna en SharePoint-källa i ytans kunskapslista för att se dess mappar och dokumenten i varje mapp, med sökning, sortering och förhandsvisning av texten. Fliken Problem grupperar filerna som inte blev sökbara efter orsak, säger vad du kan göra åt dem och visar när bara en administratör kan åtgärda felet. När en imports första synkronisering är klar får du en notis om hur många filer som indexerades och hoppades över."
-          }
-        },
-        {
-          "id": "sharepoint-file-formats",
-          "type": "fixed",
-          "area": "knowledge",
-          "title": {
-            "en": "Read SharePoint files like uploads",
-            "sv": "Läs SharePoint-filer som uppladdningar"
-          },
-          "body": {
-            "en": "PDF, Word, Excel and PowerPoint files from SharePoint are now read with the same parsers as files you upload, so tables and spreadsheets come through correctly. Older formats such as .doc and .ppt, scanned PDFs without text and empty pages are skipped with a clear reason instead of producing unreadable text, and a failed download never removes a document Eneo already has.",
-            "sv": "PDF-, Word-, Excel- och PowerPoint-filer från SharePoint läses nu med samma tolkar som filer du laddar upp, så tabeller och kalkylblad kommer med korrekt. Äldre format som .doc och .ppt, skannade PDF:er utan text och tomma sidor hoppas över med en tydlig orsak i stället för att ge oläslig text, och en misslyckad nedladdning tar aldrig bort ett dokument som Eneo redan har."
-          }
-        },
-        {
-          "id": "beta-sign-in-reference-copy",
+          "id": "sharepoint-picker-keyboard",
           "type": "improved",
-          "area": "account",
+          "area": "knowledge",
+          "permissions": {
+            "allOf": ["integrations"]
+          },
           "title": {
-            "en": "Copy a sign-in reference for support",
-            "sv": "Kopiera inloggningens referens-ID till supporten"
+            "en": "Browse SharePoint folders with the keyboard",
+            "sv": "Bläddra i SharePoint-mappar med tangentbordet"
           },
           "body": {
-            "en": "In the beta web app, sign-in errors show the reference ID on its own line. Choose Copy to copy it for support. A check mark stays beside the ID you copied.",
-            "sv": "I webbappens beta visas referens-ID:t på en egen rad när inloggningen misslyckas. Välj Kopiera om du behöver skicka det till supporten. En bock visar vilket ID du har kopierat."
-          }
-        },
-        {
-          "id": "sso-sign-in-refusal-reasons",
-          "type": "improved",
-          "area": "platform",
-          "title": {
-            "en": "See why signing in through your organisation failed",
-            "sv": "Se varför inloggningen via din organisation misslyckades"
-          },
-          "body": {
-            "en": "When signing in through your organisation does not work, the login page now tells you why: the attempt has expired and must be started again, sign-in is temporarily unavailable, or the sign-in could not be verified. Before, most of these cases showed the same general message.",
-            "sv": "När inloggningen via din organisation inte fungerar visar inloggningssidan nu varför: försöket har gått ut och behöver startas om, inloggningen är tillfälligt otillgänglig eller så kunde inloggningen inte verifieras. Tidigare visades oftast samma allmänna meddelande."
+            "en": "In the import dialog, the folder tree follows the arrow keys, Home, End, Space and Enter. A folder with more items than the list shows says so, and the search still finds the rest.",
+            "sv": "I importdialogen styrs mappträdet med piltangenterna, Home, End, mellanslag och Enter. När en mapp innehåller fler objekt än listan visar får du veta det, och sökningen hittar ändå resten."
           }
         },
         {
@@ -180,12 +211,25 @@
           "type": "improved",
           "area": "account",
           "title": {
-            "en": "End your session when you sign out",
-            "sv": "Avsluta sessionen när du loggar ut"
+            "en": "End your current session when signing out",
+            "sv": "Avsluta den aktuella sessionen när du loggar ut"
           },
           "body": {
-            "en": "Signing out now also ends your session on the server, so your sign-in stops working everywhere at once, even in a copy of it. If Eneo cannot confirm that the sign-out went through, you see a message and can try again.",
-            "sv": "När du loggar ut avslutas nu också sessionen på servern, så att inloggningen slutar gälla överallt på en gång, även i en kopia av den. Om Eneo inte kan bekräfta att utloggningen gick igenom får du ett meddelande och kan försöka igen."
+            "en": "Signing out ends your current session on the server. Other sign-ins stay active. If Eneo cannot confirm that you have signed out, you see a message and can try again.",
+            "sv": "När du loggar ut avslutar Eneo den aktuella sessionen på servern. Andra separata inloggningar påverkas inte. Om Eneo inte kan bekräfta utloggningen får du ett meddelande och kan försöka igen."
+          }
+        },
+        {
+          "id": "password-change-on-sign-in",
+          "type": "improved",
+          "area": "account",
+          "title": {
+            "en": "Choose a new password at sign-in",
+            "sv": "Välj ett nytt lösenord när du loggar in"
+          },
+          "body": {
+            "en": "When an administrator sets your password, you normally need to change it the next time you sign in with a password. Eneo also asks you to choose a new password if yours has expired under your organisation’s policy.",
+            "sv": "När en administratör har satt ditt lösenord behöver du normalt byta det nästa gång du loggar in med lösenord. Du får också välja ett nytt om ditt lösenord har gått ut enligt organisationens inställningar."
           }
         },
         {
@@ -193,12 +237,26 @@
           "type": "improved",
           "area": "chat",
           "title": {
-            "en": "See old conversations as Untitled when their time ends",
-            "sv": "Se gamla konversationer som Namnlös när tiden gått ut"
+            "en": "See what happens to older names and comments",
+            "sv": "Se vad som händer med äldre namn och kommentarer"
           },
           "body": {
-            "en": "When an assistant, space or your organisation removes conversations after a set time, a conversation's name and feedback comment now follow that time too: a name or comment you write counts from when you wrote it, and a title Eneo made counts from the oldest question it could quote. Once it has passed, the conversation shows as Untitled and the comment is removed; your thumbs up or down stays.",
-            "sv": "När en assistent, en yta eller organisationen gallrar konversationer efter en viss tid följer nu också konversationens namn och feedbackkommentar den tiden: ett namn eller en kommentar du skriver räknas från när du skrev den, och en rubrik som Eneo skapat räknas från den äldsta frågan den kan återge. När tiden har gått ut visas konversationen som Namnlös och kommentaren tas bort; din tumme upp eller ner finns kvar."
+            "en": "A conversation appears as Untitled when its name reaches the retention limit. Removing a feedback comment leaves your thumbs up or down in place. For existing names and comments, the period starts when the conversation was created, even if you edited them recently.",
+            "sv": "När ett konversationsnamn gallras visas Namnlös. När en feedbackkommentar gallras finns din tumme upp eller ner kvar. För namn och kommentarer som fanns före uppgraderingen räknas tiden från när samtalet skapades, även om du nyligen ändrade dem."
+          }
+        },
+        {
+          "id": "sso-sign-in-refusal-reasons",
+          "aliases": ["beta-sign-in-reference-copy"],
+          "type": "improved",
+          "area": "platform",
+          "title": {
+            "en": "See why signing in through your organisation failed",
+            "sv": "Se varför organisationens inloggning misslyckades"
+          },
+          "body": {
+            "en": "The sign-in page tells you if your attempt expired, sign-in is temporarily unavailable or your sign-in could not be verified. In the beta web app you can also copy the reference ID if you need to contact support.",
+            "sv": "Inloggningssidan visar om ditt försök har gått ut, om tjänsten är tillfälligt otillgänglig eller om inloggningen inte kunde verifieras. I webbappens beta kan du också kopiera referens-ID:t om du behöver kontakta supporten."
           }
         },
         {
@@ -221,17 +279,21 @@
           "id": "react-skill-editor-actions",
           "type": "improved",
           "area": "skills",
+          "permissions": {
+            "anyOf": ["skills", "personal_skills"]
+          },
           "title": {
-            "en": "Manage skill versions in the React beta",
-            "sv": "Hantera skillversioner i React-betan"
+            "en": "Manage Skill versions in the beta web app",
+            "sv": "Hantera skillversioner i webbappens beta"
           },
           "body": {
-            "en": "Save a version in Content and choose which bindings to update in Publication. In an app or assistant, review a new version or detach a skill before saving your changes. Create a skill from Personal Chat to return to the same conversation and choose when to use it.",
-            "sv": "Spara en version under Innehåll och välj vilka kopplingar som ska uppdateras under Publicering. I en app eller assistent kan du granska en ny version eller koppla loss en skill innan du sparar. När du skapar en skill från Personlig chatt kommer du tillbaka till samma samtal och väljer själv när den ska användas."
+            "en": "When editing an app or assistant, review a new version or detach a Skill before saving. If you manage a Skill, save a version under Content and choose which bindings to update under Publication. Creating a Skill from Personal Chat returns you to the same conversation.",
+            "sv": "När du redigerar en app eller assistent kan du granska en ny version eller koppla loss en skill innan du sparar. Om du hanterar en skill sparar du versionen under Innehåll och väljer vilka kopplingar som ska uppdateras under Publicering. Skapar du en skill från Personlig chatt kommer du tillbaka till samma samtal."
           }
         },
         {
           "id": "sharepoint-credential-health",
+          "aliases": ["sharepoint-webhook-recovery"],
           "type": "new",
           "area": "admin",
           "audience": "admin",
@@ -240,56 +302,12 @@
             "sv": "Kontrollera SharePoint-inloggningen och logga in igen"
           },
           "body": {
-            "en": "Under Administration › Integrations, check the SharePoint sign-in, change notifications and connection. Sign in again with a service account to clear a sign-in error and keep your imported knowledge. If the connection changes while you have its settings open, Eneo asks you to review it again before saving or deleting it.",
-            "sv": "Under Administration › Integrationer kan du kontrollera SharePoint-inloggningen, ändringsaviseringarna och anslutningen. Logga in med tjänstekontot igen för att lösa ett inloggningsfel och behålla importerad kunskap. Om anslutningen ändras medan du har inställningarna öppna ber Eneo dig att kontrollera den igen innan du sparar eller tar bort den."
+            "en": "Under Admin › Integrations, check the SharePoint connection and its change notifications. If the sign-in has expired, sign in again with the service account to keep your imported content. If Eneo moves, subscriptions use the new address on renewal.",
+            "sv": "Under Administratör › Integrationer kan du kontrollera SharePoint-anslutningen och se om ändringsaviseringarna fungerar. Om inloggningen har gått ut kan du logga in med tjänstekontot igen och behålla det importerade innehållet. Om Eneo byter adress uppdateras prenumerationerna vid nästa förnyelse."
           },
           "showMe": {
             "href": "/admin/integrations",
             "anchor": "admin-integrations"
-          }
-        },
-        {
-          "id": "sharepoint-webhook-recovery",
-          "type": "fixed",
-          "area": "admin",
-          "audience": "admin",
-          "title": {
-            "en": "Keep SharePoint webhooks working after a move",
-            "sv": "Behåll SharePoint-webhooks efter ett adressbyte"
-          },
-          "body": {
-            "en": "If Eneo moves to a new address, its SharePoint webhook subscriptions are recreated with the new address at the next renewal instead of silently going quiet, and expired subscriptions are recreated automatically at the next sync. Your operator can also recreate all of them at once.",
-            "sv": "Om Eneo flyttar till en ny adress återskapas SharePoint-prenumerationerna med den nya adressen vid nästa förnyelse i stället för att tyst sluta fungera, och utgångna prenumerationer återskapas automatiskt vid nästa synkronisering. Driftansvarig kan också återskapa alla på en gång."
-          }
-        },
-        {
-          "id": "sharepoint-picker-keyboard",
-          "permissions": {
-            "allOf": ["integrations"]
-          },
-          "type": "improved",
-          "area": "knowledge",
-          "title": {
-            "en": "Browse SharePoint folders with the keyboard",
-            "sv": "Bläddra i SharePoint-mappar med tangentbordet"
-          },
-          "body": {
-            "en": "In the import dialog, the folder tree follows the arrow keys, Home, End, Space and Enter. A folder with more items than the list shows says so, and the search still finds the rest.",
-            "sv": "I importdialogen styrs mappträdet med piltangenterna, Home, End, mellanslag och Enter. När en mapp innehåller fler objekt än listan visar får du veta det, och sökningen hittar ändå resten."
-          }
-        },
-        {
-          "id": "retention-runs-in-audit-log",
-          "type": "improved",
-          "area": "admin",
-          "audience": "admin",
-          "title": {
-            "en": "Follow retention runs in the audit log",
-            "sv": "Följ gallringskörningar i granskningsloggen"
-          },
-          "body": {
-            "en": "Every nightly retention run writes to the audit log: how many questions, app runs, sessions and files were removed, what was kept and why, and whether the run finished or stopped at its limit. The log never contains the content itself. Your operator can pause each retention task and set its limits.",
-            "sv": "Varje nattlig gallringskörning skriver till granskningsloggen: hur många frågor, appkörningar, sessioner och filer som togs bort, vad som behölls och varför, och om körningen blev klar eller stoppade vid sin gräns. Loggen innehåller aldrig själva innehållet. Driftansvarig kan pausa varje gallringsuppgift och ställa in dess gränser."
           }
         },
         {
@@ -298,12 +316,12 @@
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "Change your organisation's sign-in settings",
+            "en": "Change your organisation’s sign-in settings",
             "sv": "Ändra organisationens inloggningsinställningar"
           },
           "body": {
-            "en": "Under Administration › Sign-in (SSO), you can replace the client ID, the client secret and the allowed email domains for single sign-on, and copy the redirect URIs to register at your identity provider. Every change is confirmed before it applies. While sign-in is still set in the server configuration, the page explains how your operator can move it into Eneo.",
-            "sv": "Under Administration › Inloggning (SSO) kan ni byta klient-ID, klienthemlighet och tillåtna e-postdomäner för enkel inloggning och kopiera omdirigerings-URI:erna som ska registreras hos identitetsleverantören. Varje ändring bekräftas innan den gäller. Så länge inloggningen är inställd i serverns konfiguration förklarar sidan hur er driftleverantör kan flytta den till Eneo."
+            "en": "Under Admin › Sign-in (SSO), change the client ID, client secret and allowed email domains. You can also copy the redirect URIs to register with the identity provider. If the server controls these settings, the page explains how your operator can move them into Eneo.",
+            "sv": "Under Administratör › Inloggning (SSO) kan du ändra klient-ID, klienthemlighet och tillåtna e-postdomäner. Här kan du också kopiera omdirigeringsadresserna till identitetsleverantören. Om inställningarna styrs från servern visar sidan hur driftansvarig kan flytta dem till Eneo."
           },
           "showMe": {
             "href": "/admin/federation",
@@ -311,17 +329,34 @@
           }
         },
         {
-          "id": "insights-question-logs-follow-retention",
+          "id": "retention-runs-in-audit-log",
           "type": "improved",
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "Keep removed questions out of question logs",
-            "sv": "Slipp gallrade frågor i frågeloggarna"
+            "en": "Track retention runs in the audit log",
+            "sv": "Följ gallringen i granskningsloggen"
           },
           "body": {
-            "en": "When retention removes a question or someone deletes it, Eneo empties every log that held it, also the logs of later questions in the same conversation. Questions asked before this version have no log, and the question details in Insights tell you so instead of offering to try again.",
-            "sv": "När gallringen tar bort en fråga eller någon raderar den tömmer Eneo varje logg som innehöll den, även loggarna för senare frågor i samma konversation. Frågor som ställdes före den här versionen har ingen logg, och frågedetaljerna under Insikter talar om det för dig i stället för att erbjuda ett nytt försök."
+            "en": "Check the audit log to see how many questions, app runs, sessions and files were removed and what was kept. You can see whether the run finished or reached its limit.",
+            "sv": "I granskningsloggen kan du se hur många frågor, appkörningar, sessioner och filer som togs bort och vad som behölls. Du ser om körningen blev klar eller nådde sin gräns."
+          }
+        },
+        {
+          "id": "insights-question-logs-follow-retention",
+          "type": "improved",
+          "area": "admin",
+          "audience": "admin",
+          "permissions": {
+            "allOf": ["insights"]
+          },
+          "title": {
+            "en": "See when a question log is unavailable in Insights",
+            "sv": "Se när en frågelogg saknas under Insikter"
+          },
+          "body": {
+            "en": "The upgrade clears the contents of existing question logs. Removing a question also clears any later logs that included it. In Insights, question details tell you when there is no log to display.",
+            "sv": "Uppgraderingen tömmer innehållet i befintliga frågeloggar. När en fråga sedan tas bort tömmer Eneo även loggar för senare frågor där den ingick. Under Insikter visar frågedetaljerna när det saknas en logg att visa."
           }
         },
         {
@@ -330,12 +365,12 @@
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "Keep file and conversation names out of the audit log",
-            "sv": "Slipp fil- och konversationsnamn i granskningsloggen"
+            "en": "Identify files and conversations by ID",
+            "sv": "Identifiera filer och konversationer med id"
           },
           "body": {
-            "en": "A file's name often says what the file is about, and a conversation's name copies text that retention removes. In the audit log you now see a file by its id, size and file type, and a conversation by its id. Entries from before this version were changed the same way, so a search for a file name finds none of them.",
-            "sv": "Ett filnamn säger ofta vad filen handlar om, och en konversations namn kopierar text som gallras. I granskningsloggen ser du nu en fil med id, storlek och filtyp, och en konversation med sitt id. Rader från före den här versionen ändrades på samma sätt, så du hittar dem inte genom att söka på ett filnamn."
+            "en": "The audit log shows IDs in place of file and conversation names. You can also see file size and type. The change applies to older entries too.",
+            "sv": "Granskningsloggen visar id i stället för filnamn och konversationsnamn. För filer kan du också se storlek och filtyp. Ändringen gäller även äldre loggposter."
           }
         },
         {
@@ -344,12 +379,73 @@
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "See what limits files stored in the database",
-            "sv": "Se vad som begränsar filer i databasen"
+            "en": "Check file size limits for database storage",
+            "sv": "Se vad som begränsar filstorleken i databasen"
           },
           "body": {
-            "en": "In Admin > File storage, the upload limits now explain the storage limit for files kept in the database and what large files cost there. Limits above 200 MB now apply, up to that storage limit, unless operations still sets a lower limit on the server.",
-            "sv": "Under Admin > Fillagring förklarar uppladdningsgränserna nu lagringsgränsen för filer som sparas i databasen och vad stora filer kostar där. Gränser över 200 MB gäller nu, upp till lagringsgränsen, om inte driften fortfarande sätter en lägre gräns på servern."
+            "en": "Under Admin › File storage, see how database storage affects uploads and backups. You can allow files larger than 200 MB if both the storage limit and your server settings permit it.",
+            "sv": "Under Administratör › Fillagring ser du hur lagringsgränsen påverkar uppladdningar och säkerhetskopior. Du kan tillåta filer över 200 MB om både lagringsgränsen och serverns inställningar tillåter det."
+          }
+        },
+        {
+          "id": "admin-rerank-models",
+          "type": "new",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Add models for ranking search results",
+            "sv": "Lägg till modeller som rangordnar sökträffar"
+          },
+          "body": {
+            "en": "Open Rerank models under Admin › Models. When adding or editing a model, you can choose how many results it evaluates per search.",
+            "sv": "Öppna Rerankmodeller under Administratör › Modeller. När du lägger till eller redigerar en modell kan du välja hur många träffar den ska bedöma per sökning."
+          }
+        },
+        {
+          "id": "model-reasoning-levels",
+          "type": "new",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Choose the reasoning levels a model offers",
+            "sv": "Välj vilka resonemangsnivåer en modell erbjuder"
+          },
+          "body": {
+            "en": "Open a model with reasoning support under Admin › Models and choose Own reasoning levels. Select the levels the model supports. If you leave all boxes unchecked, users see no level picker.",
+            "sv": "Öppna en modell med resonemangsstöd under Administratör › Modeller och välj Egna resonemangsnivåer. Markera de nivåer modellen stöder. Om du lämnar alla rutor tomma visas ingen nivåväljare för användarna."
+          }
+        },
+        {
+          "id": "admin-expired-api-keys",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Review API keys that may stop working",
+            "sv": "Kontrollera API-nycklar som kan sluta fungera"
+          },
+          "body": {
+            "en": "Under Admin › API keys, check for keys marked Expired that integrations still use. Replace them before nightly maintenance ends access. The unused-key policy also covers service keys used by modules.",
+            "sv": "Kontrollera under Administratör › API-nycklar om någon integration använder en nyckel med status Utgången. Ersätt den innan det nattliga underhållet stänger åtkomsten. Regeln för oanvända nycklar gäller även modulernas tjänstenycklar."
+          }
+        }
+      ]
+    },
+    {
+      "version": "2.3.3",
+      "date": "2026-11-23",
+      "entries": [
+        {
+          "id": "app-run-transcript-download",
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Download the transcript from an app result",
+            "sv": "Ladda ner transkriptet från en appkörning"
+          },
+          "body": {
+            "en": "You can download the recording while the app runs. Eneo saves the transcript before starting the summary. If the summary is interrupted, you can download the transcript or use the same recording in a new run.",
+            "sv": "Du kan ladda ner inspelningen medan appen körs. Eneo sparar transkriptet innan sammanfattningen börjar. Om sammanfattningen avbryts kan du ladda ner texten eller använda samma inspelning i en ny körning."
           }
         },
         {
@@ -363,33 +459,6 @@
           "body": {
             "en": "When you reopen an app result, you can see whether processing has started. If a new run loses its place in the queue, Eneo queues it again automatically. If processing is interrupted after it starts, the result shows the failure and you can start a new run.",
             "sv": "När du öppnar ett appresultat igen ser du om bearbetningen har börjat. Om en ny körning försvinner ur kön lägger Eneo tillbaka den automatiskt. Om bearbetningen avbryts efter start syns felet i resultatet och du kan starta en ny körning."
-          }
-        },
-        {
-          "id": "extract-pictures-from-documents",
-          "type": "new",
-          "area": "chat",
-          "title": {
-            "en": "Reuse the pictures in an attached document",
-            "sv": "Återanvänd bilderna i ett bifogat dokument"
-          },
-          "body": {
-            "en": "An assistant with the Ask a file function can take the pictures out of an attached PDF, Word or PowerPoint file and place them in a new document, for example when moving content into your organisation's template. Charts and diagrams drawn as vector graphics cannot be taken out.",
-            "sv": "En assistent med funktionen Fråga fil kan ta ut bilderna ur en bifogad PDF-, Word- eller PowerPoint-fil och placera dem i ett nytt dokument, till exempel när innehåll flyttas till organisationens mall. Diagram och figurer som är ritade som vektorgrafik kan inte tas ut."
-          }
-        },
-        {
-          "id": "model-reasoning-levels",
-          "type": "new",
-          "area": "admin",
-          "audience": "admin",
-          "title": {
-            "en": "Set a model's reasoning levels yourself",
-            "sv": "Ställ in en modells resonemangsnivåer själv"
-          },
-          "body": {
-            "en": "When you add or edit a model with Reasoning Support under Administration › Models, you can choose Own reasoning levels and tick the levels the model takes, from None to Maximum. Use it for a model on your own servers, whose levels Eneo cannot look up. With no level ticked, users get no level picker for the model.",
-            "sv": "När ni lägger till eller redigerar en modell med Resonemangsstöd under Administration › Modeller kan ni välja Egna resonemangsnivåer och kryssa i vilka nivåer modellen tar emot, från Ingen till Maximal. Det är till för modeller på egna servrar, vars nivåer Eneo inte kan slå upp. Utan någon ikryssad nivå får användarna ingen nivåväljare för modellen."
           }
         }
       ]
