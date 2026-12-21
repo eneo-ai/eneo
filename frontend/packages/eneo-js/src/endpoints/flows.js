@@ -142,15 +142,15 @@ export function initFlows(client) {
    * @typedef {FlowRunInputs & {flowId: string, expectedFlowVersion?: number}} FlowRunIntent
    */
 
-  /** @param {FlowRunInputs & {expected_flow_version?: number}} params */
-  const _buildRunRequestBody = ({
-    expected_flow_version,
-    input_payload_json,
-    step_inputs,
-    speaker_labels,
-    max_speakers,
-    run_label
-  }) => {
+  /**
+   * @param {FlowRunInputs} inputs
+   * @param {number | undefined} expected_flow_version
+   */
+  const _buildRunRequestBody = (inputs, expected_flow_version) => {
+    const { file_ids, input_payload_json, step_inputs, speaker_labels, max_speakers, run_label } =
+      inputs;
+    _rejectTopLevelFileIds(file_ids);
+    _rejectReservedInputPayloadKeys(input_payload_json);
     const normalizedStepInputs = _normalizeStepInputs(step_inputs);
     return {
       ...(expected_flow_version != null ? { expected_flow_version } : {}),
@@ -170,15 +170,14 @@ export function initFlows(client) {
    * @returns {Promise<string>}
    */
   const _deriveUploadIntentIdempotencyKey = async (params) => {
-    _rejectTopLevelFileIds(params.file_ids);
-    _rejectReservedInputPayloadKeys(params.input_payload_json);
+    const requestBody = _buildRunRequestBody(params, params.expectedFlowVersion);
     if (!globalThis.crypto?.subtle) {
       throw new Error("Web Crypto is required to derive Flow run idempotency keys.");
     }
 
     const normalizedPayload = {
       flow_id: params.flowId,
-      ..._buildRunRequestBody({ ...params, expected_flow_version: params.expectedFlowVersion })
+      ...requestBody
     };
     const digest = await globalThis.crypto.subtle.digest(
       "SHA-256",
@@ -789,10 +788,9 @@ export function initFlows(client) {
        * automatically. A `run_label` overrides the form's run name.
        * @throws {EneoError}
        */
-      create: async ({ flow, idempotencyKey, ...inputs }) => {
-        _rejectTopLevelFileIds(inputs.file_ids);
-        _rejectReservedInputPayloadKeys(inputs.input_payload_json);
-        const requestBody = _buildRunRequestBody(inputs);
+      create: async (params) => {
+        const { flow, idempotencyKey, expected_flow_version } = params;
+        const requestBody = _buildRunRequestBody(params, expected_flow_version);
         return _fetch("/api/v1/flows/{id}/runs/", {
           method: "post",
           params: {
