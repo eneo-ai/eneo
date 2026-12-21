@@ -134,7 +134,27 @@ test(
       .toBe("rgb(26, 111, 210)");
     await fitsTheWidth(page);
     await axeFindsNothing(page);
-    await dialog.getByRole("button", { name: "Kontrollera uppgifter", exact: true }).click();
+
+    // At the same landscape width, larger text needs the space used by the file actions.
+    await page.setViewportSize({ width: 844, height: 390 });
+    const status = dialog.getByRole("listitem").getByText(/^Uppladdad,/);
+    const remove = dialog.getByRole("button", { name: "Ta bort kort.wav", exact: true });
+    const actionPosition = async () => {
+      const [text, action] = await Promise.all([status.boundingBox(), remove.boundingBox()]);
+      if (!text || !action) return null;
+      if (text.x + text.width <= action.x) return "beside";
+      return text.y + text.height <= action.y ? "below" : "overlap";
+    };
+    await expect.poll(actionPosition).toBe("beside");
+    await page.evaluate(() =>
+      document.documentElement.style.setProperty("font-size", "200%", "important")
+    );
+    await expect.poll(actionPosition).toBe("below");
+    expect(await status.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await fitsTheWidth(page);
+    await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await next.click();
     await dialog.getByRole("button", { name: "Starta körningen", exact: true }).click();
 
     // The run: no breadcrumbs, the result before everything else, the rest folded.

@@ -201,7 +201,7 @@ function UploadRow({
     <li
       data-document-error={issue === "error" ? "" : undefined}
       tabIndex={issue === "error" ? -1 : undefined}
-      className="border-ax-border focus-visible:outline-ring grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-t py-2 first:border-t-0 focus-visible:outline-2 focus-visible:outline-offset-2"
+      className="border-ax-border focus-visible:outline-ring grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 border-t py-2 first:border-t-0 focus-visible:outline-2 focus-visible:outline-offset-2 @md:grid-cols-[auto_minmax(0,1fr)_auto]"
     >
       <span className="mt-0.5 w-4" aria-hidden="true">
         {issue ? (
@@ -214,8 +214,8 @@ function UploadRow({
           <CircleAlert className="text-ax-error size-4" />
         ) : null}
       </span>
-      <span className="flex min-w-0 flex-col gap-1">
-        <span className="text-ax-text text-sm wrap-anywhere">
+      <span className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+        <span className="text-ax-text text-sm">
           {order && (
             <span className="text-ax-text-secondary tabular-nums">{order.position}.&nbsp;</span>
           )}
@@ -263,14 +263,9 @@ function UploadRow({
           </span>
         ) : null}
       </span>
-      <HStack
-        align="center"
-        justify="end"
-        gap={2}
-        className={canMove || onRetry ? "phone:col-span-full" : undefined}
-      >
+      <HStack align="center" justify="end" gap={2} wrap="wrap" className="@max-md:col-span-full">
         {canMove && (
-          <HStack gap={2} className="phone:me-auto wide:me-2">
+          <HStack gap={2} className="me-auto @md:me-2">
             <IconButton
               label={t("flow_runs_file_earlier", { name: entry.name, position: order.position })}
               icon={<ArrowUp aria-hidden="true" />}
@@ -491,7 +486,10 @@ export function RunFileInput({
         </p>
       ) : null}
       {entries.length > 0 ? (
-        <ul aria-label={t("flow_runs_input_files_label", { input: label })} className="m-0 p-0">
+        <ul
+          aria-label={t("flow_runs_input_files_label", { input: label })}
+          className="@container m-0 p-0"
+        >
           {entries.map((entry, index) => (
             <UploadRow
               key={entry.key}
