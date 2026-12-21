@@ -1419,7 +1419,7 @@ describe("StartRunDialog", () => {
       expect(screen.queryByDisplayValue("Bygglov")).toBeNull();
       expect(screen.queryByRole("dialog", { name: /version/ })).toBeNull();
       if (change === "source" || change === "version")
-        expect(screen.getByText(messages.flow_run_more_reuse_updated)).toBeTruthy();
+        expect(within(dialog).getByText(messages.flow_run_more_reuse_updated)).toBeTruthy();
     }
   );
 
