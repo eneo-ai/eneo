@@ -8,7 +8,8 @@ import { ChatService, type ChatPartner } from "./ChatService.svelte";
 // between buffered text and a withheld "<inref" prefix matters.
 function chatService(
   ask: ReturnType<typeof vi.fn>,
-  options: { inlineStreamErrors?: boolean } = {}
+  options: { inlineStreamErrors?: boolean } = {},
+  savedConversations: { id: string }[] = []
 ) {
   return new ChatService({
     ...options,
@@ -18,7 +19,12 @@ function chatService(
         ask,
         get: vi.fn(),
         getTurnDiagnostics: vi.fn(),
-        list: vi.fn().mockResolvedValue({ items: [], count: 0, total_count: 0, next_cursor: null })
+        list: vi.fn().mockResolvedValue({
+          items: savedConversations,
+          count: savedConversations.length,
+          total_count: savedConversations.length,
+          next_cursor: null
+        })
       }
     } as never,
     chatPartner: {
@@ -135,8 +141,8 @@ describe("ChatService answers that break off mid-stream", () => {
 });
 
 describe("ChatService answers left behind", () => {
-  it("ends an answer that is still writing a tool call when another conversation opens", async () => {
-    const ask = vi.fn().mockImplementation(async ({ callbacks, abortController }) => {
+  const stillWriting = () =>
+    vi.fn().mockImplementation(async ({ callbacks, abortController }) => {
       await callbacks.onOpen();
       callbacks.onFirstChunk({
         id: "message-1",
@@ -151,7 +157,9 @@ describe("ChatService answers left behind", () => {
         );
       });
     });
-    const chat = chatService(ask);
+
+  it("ends an answer that is still writing a tool call when another conversation opens", async () => {
+    const chat = chatService(stillWriting());
     const abortController = new AbortController();
 
     const answer = chat.askQuestion("Skriv ett dokument", [], undefined, false, abortController);
@@ -162,5 +170,18 @@ describe("ChatService answers left behind", () => {
     expect(abortController.signal.aborted).toBe(true);
     expect(chat.askQuestion.isLoading).toBe(false);
     expect(chat.currentConversation.messages).toHaveLength(0);
+  });
+
+  it("lists the conversation that was left, which is saved", async () => {
+    const chat = chatService(stillWriting(), {}, [{ id: "session-1" }]);
+
+    const answer = chat.askQuestion("Hej", [], undefined, false, new AbortController());
+    await vi.waitFor(() => expect(chat.currentConversation.id).toBe("session-1"));
+    chat.newConversation();
+    await answer;
+
+    await vi.waitFor(() =>
+      expect(chat.loadedConversations.map(({ id }) => id)).toEqual(["session-1"])
+    );
   });
 });

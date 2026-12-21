@@ -1214,7 +1214,12 @@ export class ChatService {
           const index = this.currentConversation.messages.indexOf(ref);
           if (index !== -1) this.currentConversation.messages.splice(index, 1);
         }
-        if (isStale()) return;
+        if (isStale()) {
+          // Left while its answer was written, which ends the request. The
+          // conversation is saved, and belongs in the list from then on.
+          if (requestOpened) this.reloadHistory();
+          return;
+        }
         flushReceivedContent();
 
         if (!requestOpened) {
@@ -1285,8 +1290,6 @@ export class ChatService {
         }
       }
 
-      // Also for an answer whose conversation was left while it was written:
-      // that conversation is saved, and belongs in the list from then on.
       this.reloadHistory();
 
       // The $effect in constructor now handles automatic token calculation
