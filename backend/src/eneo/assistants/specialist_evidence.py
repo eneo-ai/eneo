@@ -206,6 +206,7 @@ def handoff(
     consultation: AssistantConsultation,
     published: list[McpToolReference],
     verification: list[dict[str, object]],
+    reason: str | None = None,
 ) -> EvidencePage:
     # Put cited IDs first. The model never needs raw URIs or private MCP metadata.
     cited = set(INLINE_REFERENCE_PATTERN.findall(consultation.answer))
@@ -220,6 +221,8 @@ def handoff(
         "outcome": consultation.status,
         "sources": sources[:MAX_SOURCE_DESCRIPTORS],
     }
+    if reason:
+        fields["reason"] = reason
     if verification:
         fields["verification"] = verification
     if len(sources) > MAX_SOURCE_DESCRIPTORS:

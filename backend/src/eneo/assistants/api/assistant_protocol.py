@@ -393,6 +393,47 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
     return ServerSentEvent(data.model_dump_json(), event=event_name)
 
 
+async def _drain_answer(
+    response: "AssistantResponse",
+) -> tuple[list[InfoBlobAskAssistantPublic], list[ConsultationInfo]]:
+    """Run a turn with specialists to its end for a client that does not stream.
+
+    Such a turn always answers as a stream. Its text, files and MCP references
+    end up on `response`; the cited knowledge and the consultations are returned.
+    """
+    if isinstance(response.answer, str):
+        return [], []
+    consultations: dict["UUID", ConsultationInfo] = {}
+    references: dict["UUID", InfoBlobAskAssistantPublic] = {}
+    answer_parts: list[str] = []
+    async with closing(response.answer, "answer stream") as answer:
+        async for chunk in answer:
+            if chunk.response_type == ResponseType.ERROR:
+                raise OpenAIException(
+                    chunk.error or "The assistant execution failed.",
+                    code=chunk.error_reason or "assistant_execution_failed",
+                )
+            if chunk.response_type == ResponseType.TEXT:
+                answer_parts.append(chunk.text or "")
+                for blob in chunk.reference_chunks or []:
+                    public = InfoBlobAskAssistantPublic(
+                        **blob.model_dump(),
+                        metadata=InfoBlobMetadata(**blob.model_dump()),
+                    )
+                    references[public.id] = public
+            if chunk.generated_file is not None:
+                response.generated_files.append(chunk.generated_file)
+            for reference in chunk.mcp_tool_references or []:
+                if all(ref.id != reference.id for ref in response.mcp_tool_references):
+                    response.mcp_tool_references.append(reference)
+            for consultation in chunk.consultations or []:
+                consultations[consultation.id] = ConsultationInfo.from_execution(
+                    consultation
+                ).public()
+    response.answer = "".join(answer_parts)
+    return list(references.values()), list(consultations.values())
+
+
 async def to_response(
     response: "AssistantResponse",
     stream: bool,
@@ -421,8 +462,9 @@ async def to_response(
             event_stream(), ping=15, closes=[response.answer]
         )
 
+    references, _ = await _drain_answer(response)
     assert isinstance(response.answer, str)
-    return to_ask_response(
+    public_response = to_ask_response(
         question=response.question,
         files=response.files,
         session=response.session,
@@ -434,6 +476,9 @@ async def to_response(
         mcp_tool_references=response.mcp_tool_references,
         generated_files=response.generated_files,
     )
+    if references:
+        public_response.references = references
+    return public_response
 
 
 async def to_conversation_response(
@@ -473,38 +518,8 @@ async def to_conversation_response(
             event_stream(), ping=15, closes=[response.answer]
         )
 
-    consultations: dict["UUID", ConsultationInfo] = {}
-    references: dict["UUID", InfoBlobAskAssistantPublic] = {}
-    if not isinstance(response.answer, str):
-        answer_parts: list[str] = []
-        async with closing(response.answer, "answer stream") as answer:
-            async for chunk in answer:
-                if chunk.response_type == ResponseType.ERROR:
-                    raise OpenAIException(
-                        chunk.error or "The assistant execution failed.",
-                        code=chunk.error_reason or "assistant_execution_failed",
-                    )
-                if chunk.response_type == ResponseType.TEXT:
-                    answer_parts.append(chunk.text or "")
-                    for blob in chunk.reference_chunks or []:
-                        public = InfoBlobAskAssistantPublic(
-                            **blob.model_dump(),
-                            metadata=InfoBlobMetadata(**blob.model_dump()),
-                        )
-                        references[public.id] = public
-                if chunk.generated_file is not None:
-                    response.generated_files.append(chunk.generated_file)
-                for reference in chunk.mcp_tool_references or []:
-                    if all(
-                        ref.id != reference.id for ref in response.mcp_tool_references
-                    ):
-                        response.mcp_tool_references.append(reference)
-                for consultation in chunk.consultations or []:
-                    consultations[consultation.id] = ConsultationInfo.from_execution(
-                        consultation
-                    ).public()
-        response.answer = "".join(answer_parts)
-
+    references, consultations = await _drain_answer(response)
+    assert isinstance(response.answer, str)
     public_response = to_ask_conversation_response(
         question=response.question,
         files=response.files,
@@ -520,7 +535,7 @@ async def to_conversation_response(
         mcp_tool_references=response.mcp_tool_references,
         generated_files=response.generated_files,
     )
-    public_response.consultations = list(consultations.values())
+    public_response.consultations = consultations
     if references:
-        public_response.references = list(references.values())
+        public_response.references = references
     return public_response
