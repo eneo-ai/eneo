@@ -70,7 +70,10 @@ it("keeps the ordinary chat warning after a failed model change until a retry sa
   expect(screen.getByText(warning)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Verktygsmodell/ }));
   fireEvent.click(await screen.findByRole("option", { name: /Textmodell/ }));
-  const retry = await screen.findByRole("button", { name: "Försök igen" });
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+  await screen.findByText("Kunde inte spara ändringarna", { selector: "a" });
+  const retry = screen.getByRole("button", { name: "Spara" });
   expect(screen.getByText(warning)).toBeTruthy();
   fireEvent.click(retry);
   await waitFor(() => expect(screen.queryByText(warning)).toBeNull());

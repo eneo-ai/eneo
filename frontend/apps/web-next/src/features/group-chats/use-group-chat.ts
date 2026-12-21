@@ -21,8 +21,6 @@ export function useUpdateGroupChat(groupChatId: string) {
   const { routeId } = useSpace();
   const queryClient = useQueryClient();
 
-  // Feedback is owned by the caller's autosave wrapper (useAutosave); this
-  // mutation only refreshes the cache.
   return useMutation({
     scope: { id: `group-chat:${groupChatId}` },
     mutationFn: (body: GroupChatUpdate) =>
@@ -33,7 +31,7 @@ export function useUpdateGroupChat(groupChatId: string) {
         })
       ),
     onSuccess: (groupChat) => {
-      queryClient.setQueryData(groupChatQueryOptions(browserApi, groupChatId).queryKey, groupChat);
+      queryClient.setQueryData(groupChatQueryOptions(browserApi, groupChat.id).queryKey, groupChat);
       void queryClient.invalidateQueries({ queryKey: ["spaces", routeId] });
     }
   });

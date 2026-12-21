@@ -7246,8 +7246,6 @@
   "showing": "Showing",
   "signup": "Sign up",
   "signup_same_email_note": "Please make sure they sign up with the same email address you have registered.",
-  "skills_bindings_save": "Save Skills",
-  "skills_bindings_saved": "Skill bindings saved.",
   "skills_library_deleted_success": "Skill deleted.",
   "skip": "Skip",
   "skip_to_main": "Skip to main content",
@@ -7757,7 +7755,6 @@
   "sharepoint_import_selection_limit": "Import at most {limit} items at a time. Remove selected files or folders to continue.",
   "sharepoint_subscription_time_remaining": "{time} remaining",
   "shell_back_to": "Back to {name}",
-  "skills_bindings_save_error": "The skill bindings could not be saved",
   "skills_library_delete_error": "The skill could not be deleted",
   "skills_reference_preview_ready": "The preview is ready.",
   "space_group_user_count": "{count, plural, one {# user} other {# users}}",
@@ -7940,5 +7937,11 @@
   "skills_apply_revision_to_draft": "Change version in draft",
   "skills_back_to_chat": "Back to chat",
   "skills_create_and_return": "Create and return to chat",
-  "widget_admin_mcp_autosave": "Changes to MCP servers and tools save automatically and apply to anonymous visitors on their next question, within your organisation’s widget policy. Check what a tool can read or change before enabling it."
+  "editor_mcp_save": "Once saved, changes to MCP servers and tools apply from the visitor’s next question, subject to your organisation’s widget policy. Check what a tool can read or change before enabling it.",
+  "editor_unsaved": "Unsaved changes",
+  "editor_save_hint": "Changes take effect when you save.",
+  "editor_saving_leave_title": "Save in progress",
+  "editor_saving_leave_description": "You can wait here for the save to finish. If you leave, the save will continue, but you will not see whether it succeeds. Changes you made after choosing Save will be lost.",
+  "editor_saving_leave_confirm": "Leave anyway",
+  "editor_name_required": "Enter a name."
 }
