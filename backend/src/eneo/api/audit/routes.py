@@ -149,6 +149,32 @@ def parse_action_list(
     return parsed_actions if parsed_actions else None
 
 
+def _applied_filters(
+    *,
+    actor_id: Optional[UUID],
+    action: Optional[ActionType],
+    actions: Optional[list[ActionType]],
+    from_date: Optional[datetime],
+    to_date: Optional[datetime],
+    search: Optional[str],
+) -> dict[str, object]:
+    """The filters in use, as the entry about reading or exporting the log states them."""
+    filters: dict[str, object] = {}
+    if actor_id:
+        filters["actor_id"] = str(actor_id)
+    if actions:
+        filters["action_types"] = [a.value for a in actions]
+    elif action:
+        filters["action_type"] = action.value
+    if from_date:
+        filters["from_date"] = from_date.isoformat()
+    if to_date:
+        filters["to_date"] = to_date.isoformat()
+    if search:
+        filters["search"] = search
+    return filters
+
+
 # Include config routes
 router.include_router(config_router)
 
@@ -484,19 +510,14 @@ async def list_audit_logs(
     }
 
     # Add applied filters (only non-default values to show intent)
-    filters_applied: dict[str, object] = {}
-    if actor_id:
-        filters_applied["actor_id"] = str(actor_id)
-    if actions:
-        filters_applied["action_types"] = [a.value for a in actions]
-    elif action:
-        filters_applied["action_type"] = action.value
-    if from_date:
-        filters_applied["from_date"] = from_date.isoformat()
-    if to_date:
-        filters_applied["to_date"] = to_date.isoformat()
-    if search:
-        filters_applied["search"] = search
+    filters_applied = _applied_filters(
+        actor_id=actor_id,
+        action=action,
+        actions=actions,
+        from_date=from_date,
+        to_date=to_date,
+        search=search,
+    )
 
     if filters_applied:
         metadata["filters_applied"] = filters_applied
@@ -998,8 +1019,10 @@ async def request_async_export(
         user_id=request.user_id,
         actor_id=request.actor_id,
         action=request.action,
+        actions=request.actions,
         from_date=request.from_date,
         to_date=request.to_date,
+        search=request.search,
         format=ExportFormat(export_format),
         max_records=request.max_records,
     )
@@ -1013,6 +1036,16 @@ async def request_async_export(
 
     # Log the export request
     audit_service = container.audit_service()
+    filters_applied = _applied_filters(
+        actor_id=request.actor_id,
+        action=request.action,
+        actions=request.actions,
+        from_date=request.from_date,
+        to_date=request.to_date,
+        search=request.search,
+    )
+    if request.user_id:
+        filters_applied["user_id"] = str(request.user_id)
 
     await audit_service.log_async(
         tenant_id=current_user.tenant_id,
@@ -1026,6 +1059,8 @@ async def request_async_export(
             "export_type": "GDPR_EXPORT" if request.user_id else "AUDIT_EXPORT",
             "job_id": str(job_id),
             "async": True,
+            "filtered_export": bool(filters_applied),
+            "filters_applied": filters_applied,
             "access_justification": access.justification(),
         },
     )

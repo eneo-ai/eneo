@@ -1,42 +1,39 @@
+import type { components } from "@eneo/eneo-js";
+
 // Disable SSR to ensure authentication cookies work reliably during browser refreshes
 // This forces the load function to run in the browser where credentials: 'include' is effective
 export const ssr = false;
 
+type ActionType = components["schemas"]["ActionType"];
+
 export const load = async (event) => {
   const { eneo } = await event.parent();
 
+  const params = event.url.searchParams;
+  const page = parseInt(params.get("page") || "1");
+  const page_size = parseInt(params.get("page_size") || "100");
+  // Older addresses name a single `action`.
+  const action = params.get("action");
+  const actions = params.get("actions") || (action !== "all" ? action : null);
+  // The page exports with these as well, so the file holds what the list shows.
+  const filters = {
+    from_date: params.get("from_date") || undefined,
+    to_date: params.get("to_date") || undefined,
+    actions: actions ? (actions.split(",") as ActionType[]) : undefined,
+    actor_id: params.get("actor_id") || undefined,
+    search: params.get("search") || undefined
+  };
+
   try {
-    // Read filter parameters from URL (aligned with backend API)
-    const page = parseInt(event.url.searchParams.get("page") || "1");
-    const page_size = parseInt(event.url.searchParams.get("page_size") || "100");
-    const from_date = event.url.searchParams.get("from_date") || undefined;
-    const to_date = event.url.searchParams.get("to_date") || undefined;
-    const action = event.url.searchParams.get("action") || undefined;
-    const actions = event.url.searchParams.get("actions") || undefined; // Multi-select support
-    const actor_id = event.url.searchParams.get("actor_id") || undefined;
-    const search = event.url.searchParams.get("search") || undefined;
-
-    // Parse actions string to array if present
-    const actionsArray = actions ? actions.split(",") : undefined;
-
     // Fetch audit logs and retention policy in parallel
     // Session cookie (if present) is automatically sent with request
     const [response, retentionPolicy] = await Promise.all([
-      eneo.audit.list({
-        page,
-        page_size,
-        from_date,
-        to_date,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        action: action !== "all" ? (action as any) : undefined, // Legacy single-action support
-        actions: actionsArray, // Multi-action support
-        actor_id,
-        search
-      }),
+      eneo.audit.list({ page, page_size, ...filters }),
       eneo.audit.getRetentionPolicy()
     ]);
 
     return {
+      filters,
       logs: response.logs || [],
       total_count: response.total_count || 0,
       page: response.page || 1,
@@ -65,6 +62,7 @@ export const load = async (event) => {
     }
 
     return {
+      filters,
       logs: [],
       total_count: 0,
       page: 1,

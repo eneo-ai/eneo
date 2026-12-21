@@ -1,0 +1,209 @@
+import { EneoError } from "@eneo/eneo-js";
+import { page, userEvent } from "@vitest/browser/context";
+import { render } from "vitest-browser-svelte";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import "../../../../app.css";
+import { m } from "$lib/paraglide/messages";
+
+const audit = vi.hoisted(() => ({
+  list: vi.fn(),
+  requestExport: vi.fn(),
+  exportStatus: vi.fn(),
+  createAccessSession: vi.fn()
+}));
+const goto = vi.hoisted(() => vi.fn());
+const opened = vi.hoisted(() => ({ search: "" }));
+
+vi.mock("$lib/core/Eneo", () => ({
+  getEneo: () => ({ audit, client: { baseUrl: "https://eneo.test" } })
+}));
+vi.mock("$app/navigation", () => ({
+  goto,
+  afterNavigate: vi.fn(),
+  beforeNavigate: vi.fn(),
+  replaceState: (url: string) => history.replaceState(history.state, "", url)
+}));
+vi.mock("$app/stores", async () => {
+  const { readable } = await import("svelte/store");
+  const page = readable<unknown>(undefined, (set) => {
+    set({ url: new URL(`https://eneo.test/admin/audit-logs${opened.search}`) });
+  });
+  return { page };
+});
+
+import AuditLogsPage from "./+page.svelte";
+import { getActionLabel } from "./audit-action-labels";
+
+const log = {
+  id: "log-1",
+  tenant_id: "tenant-1",
+  actor_id: "user-1",
+  actor_type: "user",
+  action: "user_created",
+  entity_type: "user",
+  entity_id: "user-2",
+  timestamp: "2026-12-01T08:00:00Z",
+  description: "Skapade användaren",
+  metadata: {},
+  outcome: "success",
+  created_at: "2026-12-01T08:00:00Z",
+  updated_at: "2026-12-01T08:00:00Z"
+};
+const noFilters = {
+  from_date: undefined,
+  to_date: undefined,
+  actions: undefined,
+  actor_id: undefined,
+  search: undefined
+};
+const address = location.href;
+
+function openPage(filters: object = noFilters, logs = [log]) {
+  const { container } = render(AuditLogsPage, {
+    data: {
+      filters,
+      logs,
+      total_count: 250,
+      page: 2,
+      page_size: 100,
+      total_pages: 3,
+      hasSession: true,
+      error: null,
+      retentionPolicy: { retention_days: 1 }
+    }
+  } as never);
+  container.style.cssText =
+    "position: relative; z-index: 10; display: flex; height: 100dvh; width: 100%;";
+}
+
+const searchField = () => page.getByRole("textbox", { name: m.audit_search_placeholder_entity() });
+const chip = (name: string) =>
+  page.getByRole("button", { name: m.audit_remove_filter({ filter: name }) });
+const searchChip = () => page.getByRole("button", { name: /faktura/ });
+const exportButton = () =>
+  page.getByRole("button", { name: m.audit_export_with_count({ count: 250 }) });
+const press = (name: string) => page.getByRole("button", { name, exact: true }).first().click();
+
+beforeEach(async () => {
+  await page.viewport(1280, 900);
+  audit.list.mockReset().mockResolvedValue({
+    logs: [log],
+    total_count: 250,
+    page: 1,
+    page_size: 100,
+    total_pages: 3
+  });
+  audit.requestExport.mockReset().mockResolvedValue({ job_id: "job-1", status: "pending" });
+  audit.exportStatus.mockReset().mockResolvedValue({ status: "processing", progress: 10 });
+  audit.createAccessSession.mockReset().mockResolvedValue({});
+  goto.mockReset().mockResolvedValue(undefined);
+  opened.search = "";
+});
+afterEach(() => history.replaceState(history.state, "", address));
+
+describe("the filters in use", () => {
+  test("choices count once they are applied, for the list, the chips and the export", async () => {
+    openPage();
+    await userEvent.fill(searchField(), "faktura");
+    await expect.element(searchChip()).not.toBeInTheDocument();
+
+    // Paging stays in the list that is shown.
+    await press(m.audit_next());
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 3, page_size: 100, ...noFilters });
+
+    await press(m.audit_apply_filters());
+    await expect.element(searchChip()).toBeVisible();
+    const applied = { ...noFilters, search: "faktura" };
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...applied });
+
+    await exportButton().click();
+    expect(audit.requestExport).toHaveBeenCalledExactlyOnceWith({ ...applied, format: "csv" });
+  });
+
+  test("removing a chip shows the list without that filter", async () => {
+    openPage();
+    await userEvent.fill(searchField(), "faktura");
+    await press(m.audit_apply_filters());
+    await searchChip().click();
+    await expect.element(searchChip()).not.toBeInTheDocument();
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
+  });
+
+  test("the user in the address stays when another filter goes or is added", async () => {
+    opened.search = "?actor_id=user-1&actions=user_created";
+    const filters = { ...noFilters, actor_id: "user-1", actions: ["user_created"] };
+    openPage(filters, [{ ...log, metadata: { actor: { email: "anna@example.com" } } }]);
+    await chip(getActionLabel("user_created")).click();
+    const onlyUser = { ...noFilters, actor_id: "user-1" };
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...onlyUser });
+
+    await userEvent.fill(searchField(), "faktura");
+    await press(m.audit_apply_filters());
+    expect(audit.list).toHaveBeenLastCalledWith({
+      page: 1,
+      page_size: 100,
+      ...onlyUser,
+      search: "faktura"
+    });
+  });
+
+  test("the latest of two quick changes decides, also when it is answered first", async () => {
+    opened.search = "?actions=user_created,user_deleted";
+    openPage({ ...noFilters, actions: ["user_created", "user_deleted"] });
+    const answer = { logs: [log], total_count: 250, page: 1, page_size: 100, total_pages: 3 };
+    let answerFirst = (_: typeof answer) => {};
+    audit.list.mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)));
+
+    await chip(getActionLabel("user_created")).click();
+    await chip(getActionLabel("user_deleted")).click();
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
+    await expect.element(chip(getActionLabel("user_deleted"))).not.toBeInTheDocument();
+
+    answerFirst(answer);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(chip(getActionLabel("user_deleted"))).not.toBeInTheDocument();
+  });
+});
+
+describe("an export that is refused", () => {
+  test("says so and can be tried again", async () => {
+    audit.requestExport.mockRejectedValueOnce(new Error("offline"));
+    openPage();
+    await exportButton().click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_failed());
+    await press(m.dismiss());
+    await exportButton().click();
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+  });
+
+  test.each(["export", "list"])(
+    "asks for a new reason when access has ended before the %s, and keeps the filters",
+    async (request) => {
+      const ended = new EneoError("Session ended", "SERVER", 401, 0);
+      openPage();
+      await userEvent.fill(searchField(), "faktura");
+      if (request === "export") {
+        await press(m.audit_apply_filters());
+        await expect.element(searchChip()).toBeVisible();
+        audit.requestExport.mockRejectedValueOnce(ended);
+        await exportButton().click();
+      } else {
+        audit.list.mockRejectedValueOnce(ended);
+        await press(m.audit_apply_filters());
+      }
+
+      await page.getByLabelText(m.audit_access_reason_label()).click();
+      await page.getByRole("option", { name: m.audit_reason_compliance_review() }).click();
+      await userEvent.fill(
+        page.getByRole("textbox", { name: m.audit_access_description_label() }),
+        "Kontrollerar en faktura"
+      );
+      await press(m.audit_access_submit());
+      await expect.element(exportButton()).toBeVisible();
+      expect(goto).toHaveBeenCalledExactlyOnceWith(
+        "/admin/audit-logs?page=1&page_size=100&search=faktura",
+        { invalidateAll: true }
+      );
+    }
+  );
+});

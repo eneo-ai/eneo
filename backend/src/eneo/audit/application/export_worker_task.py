@@ -105,8 +105,10 @@ async def export_audit_logs_task(
             user_id=task_params.user_id,
             actor_id=task_params.actor_id,
             action=task_params.action,
+            actions=task_params.actions,
             from_date=task_params.from_date,
             to_date=task_params.to_date,
+            search=task_params.search,
             max_records=task_params.max_records,
         )
 
