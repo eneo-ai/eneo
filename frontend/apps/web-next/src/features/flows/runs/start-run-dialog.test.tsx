@@ -558,7 +558,11 @@ describe("StartRunDialog", () => {
 
   it("drops only the hidden speaker limit rejection when reusing answers", async () => {
     setViewport("phone");
-    api.routes[LIST] = () => ({ body: { items: [makeRunSummary()] } });
+    const source = makeRunSummary();
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({ ...source, input_payload_json: { dag: "2026-03-16" } })
+    });
     const { dialog } = await openDialog(
       makeContract({
         form_fields: [{ name: "dag", label: "Dag", type: "date", required: false }],
@@ -576,6 +580,7 @@ describe("StartRunDialog", () => {
       expect(reuse.getAttribute("aria-disabled")).toBe("true");
     };
     rejectLimit();
+    // Astryx NumberInput reports onEntryErrorChange(null) when the switch unmounts it.
     fireEvent.click(labels);
     expect(view.queryByRole("spinbutton")).toBeNull();
     expect(reuse.getAttribute("aria-disabled")).not.toBe("true");
@@ -583,13 +588,17 @@ describe("StartRunDialog", () => {
     expect(view.getByRole("spinbutton").getAttribute("aria-invalid")).not.toBe("true");
 
     rejectLimit();
-    const day = view.getByLabelText(/^Dag/);
+    const day = view.getByLabelText(/^Dag/) as HTMLInputElement;
     const validity = rejectNativeDate(day);
     fireEvent.click(labels);
     expect(reuse.getAttribute("aria-disabled")).toBe("true");
     validity.badInput = false;
     fireEvent.blur(day);
     expect(reuse.getAttribute("aria-disabled")).not.toBe("true");
+    expect(day.value).toBe("");
+    fireEvent.click(reuse);
+    await waitFor(() => expect(day.value).toBe("2026-03-16"));
+    expect(view.queryByRole("spinbutton")).toBeNull();
   });
 
   it("shows the inherited speaker limit without turning it into a run override", async () => {
