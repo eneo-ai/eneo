@@ -372,11 +372,14 @@ describe("StartRunDialog", () => {
   });
 
   it.each([
-    { locale: "sv", copy: messages, invalid: "1.234,5", valid: "1,234" },
-    { locale: "en", copy: en, invalid: "1,234", valid: "1.234" }
+    { locale: "sv", copy: messages, invalid: "1.234,5", valid: "1,234", amount: 1.234 },
+    { locale: "sv", copy: messages, invalid: " 3.4,5 ", valid: " 3,5 ", amount: 3.5 },
+    { locale: "en", copy: en, invalid: "1,234", valid: "1.234", amount: 1.234 }
   ])(
-    "keeps the decimal place when editing in $locale",
-    async ({ locale, copy, invalid, valid }) => {
+    "keeps the decimal place when editing '$valid' in $locale",
+    async ({ locale, copy, invalid, valid, amount }) => {
+      const onStarted = vi.fn();
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
       api.routes[CONTRACT] = () => ({
         body: makeContract({
           form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }]
@@ -384,7 +387,7 @@ describe("StartRunDialog", () => {
       });
       renderInApp(
         <IntlProvider locale={locale} messages={copy}>
-          <Harness onStarted={vi.fn()} canEdit />
+          <Harness onStarted={onStarted} canEdit />
         </IntlProvider>
       );
       fireEvent.click(screen.getByRole("button", { name: "Kör" }));
@@ -396,9 +399,14 @@ describe("StartRunDialog", () => {
       expect(document.activeElement).toBe(input);
       expect(input.getAttribute("aria-invalid")).toBe("true");
       fireEvent.change(input, { target: { value: valid } });
+      expect((input as HTMLInputElement).value).toBe(valid);
       fireEvent.click(next);
       const summary = await screen.findByRole("region", { name: copy.flow_runs_summary_title });
-      expect(within(summary).getByText(valid)).toBeTruthy();
+      expect(within(summary).getByText(valid.trim())).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: copy.flow_runs_start_submit }));
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+      expect(start?.init.body).toMatchObject({ input_payload_json: { antal: amount } });
     }
   );
 
@@ -501,20 +509,22 @@ describe("StartRunDialog", () => {
     await within(dialog).findByRole("region", { name: messages.flow_runs_summary_title });
   });
 
+  const selectableSpeakers = {
+    live: { available: false },
+    speaker_labels: {
+      default: true,
+      selectable: true,
+      required: false,
+      unavailable_reason: null
+    },
+    max_speakers: { default: 6, form_field: null, participants_field: null }
+  };
+
   it("blocks rejected speaker limits until corrected or speaker labels are switched off", async () => {
     const { dialog, onStarted } = await openDialog(
       makeContract({
         uses_flow_input: false,
-        transcription: {
-          live: { available: false },
-          speaker_labels: {
-            default: true,
-            selectable: true,
-            required: false,
-            unavailable_reason: null
-          },
-          max_speakers: { default: 6, form_field: null, participants_field: null }
-        }
+        transcription: selectableSpeakers
       })
     );
     const view = within(dialog);
@@ -546,22 +556,49 @@ describe("StartRunDialog", () => {
     expect(start?.init.body).not.toHaveProperty("max_speakers");
   });
 
+  it("drops only the hidden speaker limit rejection when reusing answers", async () => {
+    setViewport("phone");
+    api.routes[LIST] = () => ({ body: { items: [makeRunSummary()] } });
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [{ name: "dag", label: "Dag", type: "date", required: false }],
+        transcription: selectableSpeakers
+      })
+    );
+    const view = within(dialog);
+    const reuse = await view.findByRole("button", { name: messages.flow_run_more_reuse });
+    const labels = view.getByRole("checkbox");
+    const rejectLimit = () => {
+      const limit = view.getByRole("spinbutton");
+      fireEvent.focus(limit);
+      fireEvent.change(limit, { target: { value: "1.5" } });
+      fireEvent.blur(limit);
+      expect(reuse.getAttribute("aria-disabled")).toBe("true");
+    };
+    rejectLimit();
+    fireEvent.click(labels);
+    expect(view.queryByRole("spinbutton")).toBeNull();
+    expect(reuse.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(labels);
+    expect(view.getByRole("spinbutton").getAttribute("aria-invalid")).not.toBe("true");
+
+    rejectLimit();
+    const day = view.getByLabelText(/^Dag/);
+    const validity = rejectNativeDate(day);
+    fireEvent.click(labels);
+    expect(reuse.getAttribute("aria-disabled")).toBe("true");
+    validity.badInput = false;
+    fireEvent.blur(day);
+    expect(reuse.getAttribute("aria-disabled")).not.toBe("true");
+  });
+
   it("shows the inherited speaker limit without turning it into a run override", async () => {
     const { dialog, onStarted } = await openDialog(
       makeContract({
         steps_requiring_input: [
           makeInput({ input_format: "audio", accepted_mimetypes: ["audio/wav"] })
         ],
-        transcription: {
-          live: { available: false },
-          speaker_labels: {
-            default: true,
-            selectable: true,
-            required: false,
-            unavailable_reason: null
-          },
-          max_speakers: { default: 6, form_field: null, participants_field: null }
-        }
+        transcription: selectableSpeakers
       })
     );
     pickFile(dialog, new File(["RIFF"], "möte.wav", { type: "audio/wav" }));

@@ -138,13 +138,13 @@ const NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
 
 /** Keep invalid drafts intact. Only translate an unambiguous decimal separator. */
 export function displayRunNumber(text: string, locale: string) {
-  return locale === "sv" && NUMBER.test(text) ? text.replace(".", ",") : text;
+  return locale === "sv" && NUMBER.test(text.trim()) ? text.replace(".", ",") : text;
 }
 
 export function readRunNumber(text: string, locale: string) {
   if (locale !== "sv") return text;
   const normalized = text.replace(",", ".");
-  return NUMBER.test(normalized) ? normalized : text;
+  return NUMBER.test(normalized.trim()) ? normalized : text;
 }
 
 export function isMultiValue(field: Pick<RunFormField, "type">): boolean {
