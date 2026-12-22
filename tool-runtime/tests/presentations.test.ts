@@ -484,3 +484,61 @@ run("PowerPoint: lists keep the template's own bullets, and a paragraph gets non
   expect(item).toContain('<a:buChar char="•"/>');
   expect(paragraph).not.toMatch(/<a:bu|marL=/);
 });
+
+run("PowerPoint: the template's line and paragraph spacing count towards what fits", async () => {
+  const spaced = (properties: string) =>
+    brand({
+      "ppt/slideMasters/slideMaster1.xml": (xml) =>
+        xml.replace(/(<p:bodyStyle>\s*<a:lvl1pPr[^>]*>)\s*<a:spcBef>[\s\S]*?<\/a:spcBef>/, `$1${properties}`),
+    });
+  const tight = await spaced('<a:spcBef><a:spcPts val="0"/></a:spcBef>');
+  const line = await spaced('<a:lnSpc><a:spcPct val="150000"/></a:lnSpc>');
+  const percent = await spaced('<a:lnSpc><a:spcPct val="150%"/></a:lnSpc>');
+  const fixed = await spaced('<a:lnSpc><a:spcPts val="4000"/></a:lnSpc>');
+  const after = await spaced('<a:spcAft><a:spcPts val="1200"/></a:spcAft>');
+  // The slot is 356 points high and its text 21 points: 13 lines of 25.
+  const bullets = (count: number) => [
+    { id: "one", layout: "1.2", fields: [{ slot: 1, bullets: Array(count).fill("Punkt") }] },
+  ];
+  for (const [template, fits] of [
+    [tight, 13],
+    [line, 9],
+    [percent, 9],
+    [fixed, 8],
+    [after, 9],
+  ] as const) {
+    await template.create(bullets(fits));
+    await expect(template.create(bullets(fits + 1))).rejects.toThrow("Text too long");
+  }
+});
+
+run("PowerPoint: an edit is not refused for a slide it leaves as it is", async () => {
+  // A deck from before the check measured as it does now holds a list that is
+  // too long today: here one that fits, made longer in the file itself.
+  const long = { id: "full", layout: "1.2", fields: [{ slot: 1, bullets: ["Punkt"] }] };
+  const zip = await JSZip.loadAsync(await runtime().create({ ...builtin, slides: [long, title] }));
+  const items = Array<string>(20).fill("Punkt");
+  const xml = await zip.file("customXml/eneo.xml")!.async("string");
+  zip.file("customXml/eneo.xml", xml.replace('["Punkt"]', JSON.stringify(items)));
+  const source = (await zip.generateAsync({ type: "nodebuffer" })).toString("base64");
+  const save = (bullets: string[]) =>
+    runtime().control(
+      Buffer.from(
+        JSON.stringify({
+          source,
+          changes: {
+            template_version: "eneo-v1",
+            slides: [
+              { ...long, fields: [{ slot: 1, bullets }] },
+              { ...title, fields: [{ slot: 0, text: "Ny rubrik" }] },
+            ],
+          },
+        }),
+      ),
+      true,
+    );
+  expect((await save(items)).status).toBe(200);
+  await expect(save([...items, "En till"])).rejects.toMatchObject({
+    details: [{ slide: 1, slot: 1, kind: "text_too_long" }],
+  });
+});

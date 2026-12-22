@@ -400,14 +400,29 @@ def bulleted(p):
     return mark is not None and mark.tag != qn("a:buNone")
 
 
+def spacing(p, pt):
+    """The height of a line and the gap between two paragraphs, in points."""
+    single = pt * 1.2
+
+    def points(name):
+        value = said(p, f"./a:{name}/*")
+        if value is None:
+            return None
+        # In points, or as a share of a line.
+        return value.val.pt if value.tag == qn("a:spcPts") else value.val * single
+
+    return points("lnSpc") or single, (points("spcBef") or 0) + (points("spcAft") or 0)
+
+
 def describe(p):
+    line, _ = spacing(p, size(p))
     return dict(
         name=p.name[:80],
         type=p.placeholder_format.type.name,
         accepts=allowed(p),
         box=[round(v / 12700) for v in (p.left, p.top, p.width, p.height)],
         approx_chars=max(
-            1, int(p.width.pt / size(p) * 1.8) * int(p.height.pt / (size(p) * 1.2))
+            1, int(p.width.pt / size(p) * 1.8) * int(p.height.pt / line)
         ),
     )
 
@@ -434,7 +449,9 @@ def lines(text, width, pt):
     return n
 
 
-def put(slide, ph, layout_ph, field, images, *, builtin_style):
+def put(slide, ph, layout_ph, field, images, *, builtin_style, settled):
+    """Fill one slot. ``settled`` content is in the revised presentation as it
+    is, and so is not refused for its length, whatever the check says today."""
     keys = [k for k in ("text", "bullets", "table", "image") if k in field]
     if len(keys) != 1 or keys[0] not in allowed(layout_ph):
         raise Invalid("Choose a compatible slot")
@@ -457,7 +474,9 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style):
             w.pt - ((tf.margin_left or 0) + (tf.margin_right or 0) + margin) / 12700,
         )
         height = h.pt - ((tf.margin_top or 0) + (tf.margin_bottom or 0)) / 12700
-        if sum(lines(t, width, pt) for t in items) * pt * 1.14 > height + 1:
+        line, gap = spacing(layout_ph, pt)
+        needed = sum(lines(t, width, pt) for t in items) * line
+        if not settled and needed + gap * (len(items) - 1) > height + 1:
             raise Invalid(
                 "Text too long: shorten, move detail to notes or split the slide",
                 kind="text_too_long",
@@ -508,7 +527,7 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style):
             max(lines(cell, max(1, w.pt / cols - 15), 16) for cell in row) * 20 + 10
             for row in value
         ]
-        if sum(heights) > h.pt:
+        if not settled and sum(heights) > h.pt:
             raise Invalid(
                 "Table too large: use a larger area or split with repeated headers",
                 kind="table_too_large",
@@ -657,6 +676,10 @@ def process(folder, job):
         if len(job["order"]) != len(slides) or set(job["order"]) != set(lookup):
             raise Invalid("Order must list every resulting slide exactly once")
         slides = [lookup[k] for k in job["order"]]
+    before = {
+        (s["id"], s["layout"]): s["fields"]
+        for s in (model["slides"] if revision else [])
+    }
     errors = []
     problems = []
     # An image that no slot holds would silently be missing from the slides.
@@ -700,6 +723,7 @@ def process(folder, job):
                     field,
                     images,
                     builtin_style=version == "eneo-v1",
+                    settled=field in before.get((s["id"], s["layout"]), []),
                 )
             except Invalid as exc:
                 errors.append(f"Slide {n}, slot {idx}: {exc}")
