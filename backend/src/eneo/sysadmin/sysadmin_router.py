@@ -1408,6 +1408,9 @@ async def migrate_completion_model_for_all_tenants(
                         "migrated_count": migration_result.migrated_count,
                         "duration": migration_result.duration,
                         "warnings": migration_result.warnings,
+                        "requires_manual_recalculation": (
+                            migration_result.requires_manual_recalculation
+                        ),
                     }
                 )
 
