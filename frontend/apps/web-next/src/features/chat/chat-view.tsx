@@ -2,6 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { ChatMessageList } from "@astryxdesign/core/Chat";
+import { Collapsible } from "@/components/astryx/collapsible";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useQueryClient } from "@tanstack/react-query";
@@ -1119,7 +1120,7 @@ function ConversationView({
     ) : null;
 
   // Generation failed: one sentence, a retry of the same question and, for
-  // support, the technical facts behind the banner's toggle. `onError` announces
+  // support, the technical facts behind "Visa detaljer". `onError` announces
   // the sentence, so the banner has no live region. Shown in both layouts: a
   // first question that fails before streaming starts puts the view back in the
   // start state.
@@ -1127,6 +1128,7 @@ function ConversationView({
     <Banner
       status="error"
       title={failure.message}
+      collapsible={false}
       description={
         failure.context ? (
           <>
@@ -1163,14 +1165,16 @@ function ConversationView({
       }
     >
       {failure.details.length > 0 ? (
-        <ul
-          aria-label={t("chat_error_details_label")}
-          className="text-ax-text-secondary flex flex-col gap-1 font-mono text-xs break-words"
-        >
-          {failure.details.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
+        <Collapsible trigger={t("chat_error_show_details")} defaultIsOpen={false}>
+          <ul
+            aria-label={t("chat_error_details_label")}
+            className="text-ax-text-secondary flex flex-col gap-1 font-mono text-xs break-words"
+          >
+            {failure.details.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Collapsible>
       ) : undefined}
     </Banner>
   ) : null;
