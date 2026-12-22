@@ -9,7 +9,8 @@ export type SavedDocumentVersion = Schema<"FilePublic">;
  * Why a save did not happen, in the terms the panel has words for:
  * - `content_too_long`: text or a table does not fit its slide, or the
  *   speaker notes are too long;
- * - `newer_version`: the presentation has moved on from the version edited;
+ * - `newer_version`: the presentation has moved on from the version edited,
+ *   which a save in another window can also have taken the place of;
  * - `unavailable`: nothing is wrong with the document (the network, the
  *   server or the service that builds the file), so saving again may work;
  * - `refused`: any other refusal, said in the server's own words.
@@ -38,8 +39,17 @@ function problemsOf(value: unknown): SlideProblem[] {
   );
 }
 
-/** Sorts a failed save by the reason the backend gave, else by its status. */
-export function saveFailureKindOf(error: unknown): SaveFailureKind {
+/**
+ * Sorts a failed save by the reason the backend gave, else by its status.
+ * `edited` is the version of a presentation the save was made from. One that the
+ * reader saved and that is gone has been replaced by a newer. A file the
+ * assistant made is never replaced: after an answer that was stopped, the server
+ * may only not have stored it yet.
+ */
+export function saveFailureKindOf(
+  error: unknown,
+  edited: "readers_version" | "assistants_file" | null = null
+): SaveFailureKind {
   // No answer at all: the request never reached the server.
   if (!(error instanceof EneoApiError)) return { kind: "unavailable" };
   const details =
@@ -51,6 +61,8 @@ export function saveFailureKindOf(error: unknown): SaveFailureKind {
     if (problems.length > 0) return { kind: "content_too_long", problems };
   }
   if (details.reason === "presentation_newer_version") return { kind: "newer_version" };
+  if (edited && error.status === 404)
+    return { kind: edited === "readers_version" ? "newer_version" : "unavailable" };
   if (details.reason === "presentation_rendering_unavailable") return { kind: "unavailable" };
   if (error.status >= 500 || error.status === 408 || error.status === 429)
     return { kind: "unavailable" };

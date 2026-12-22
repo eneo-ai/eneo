@@ -1,9 +1,11 @@
 import io
 import json
 import zipfile
+from contextlib import nullcontext
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import DEFAULT, AsyncMock
 from uuid import uuid4
 from xml.etree import ElementTree
 
@@ -239,11 +241,17 @@ async def test_runtime_refusals_keep_their_reason(monkeypatch, answer, reason, c
 
 @pytest.mark.asyncio
 async def test_manual_versions_only_from_generated_files(monkeypatch):
-    deck = SimpleNamespace(id=uuid4(), mimetype=PPTX_MIME_TYPE, name="report.pptx")
+    deck = SimpleNamespace(
+        id=uuid4(),
+        mimetype=PPTX_MIME_TYPE,
+        name="report.pptx",
+        revises_file_id=None,
+        created_at=None,
+    )
     turn = SimpleNamespace(id=uuid4(), generated_files=[], files=[deck])
     service, repo = AsyncMock(), AsyncMock()
     args = dict(
-        conversation=SimpleNamespace(questions=[turn]),
+        conversation=SimpleNamespace(id=uuid4(), questions=[turn]),
         file_id=deck.id,
         content=json.dumps(MODEL),
         user_id=uuid4(),
@@ -269,3 +277,85 @@ async def test_manual_versions_only_from_generated_files(monkeypatch):
     repo.add_generated_file.assert_awaited_once_with(
         question_id=turn.id, file=result.file
     )
+
+
+def _saved_deck(**facts):
+    return SimpleNamespace(
+        **{
+            "id": uuid4(),
+            "mimetype": PPTX_MIME_TYPE,
+            "name": "Plan.pptx",
+            "revises_file_id": ORIGINAL,
+            "user_id": READER,
+            "created_at": datetime.now(timezone.utc) - timedelta(minutes=1),
+            **facts,
+        }
+    )
+
+
+ORIGINAL, READER = uuid4(), uuid4()
+_AN_HOUR_AGO = datetime.now(timezone.utc) - timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("facts", "readers_save", "asked_since", "replaced"),
+    [
+        ({}, True, False, True),
+        # The reader's own edit of this very version is the first of a session.
+        ({"revises_file_id": None}, True, False, False),
+        ({"user_id": uuid4()}, True, False, False),
+        ({"created_at": _AN_HOUR_AGO}, True, False, False),
+        # A question may be about the version, or name it.
+        ({}, True, True, False),
+        # The assistant's revision points at an earlier version too.
+        ({}, False, False, False),
+    ],
+)
+async def test_a_save_takes_the_place_of_the_readers_last_one_only(
+    monkeypatch, facts, readers_save, asked_since, replaced
+):
+    deck = _saved_deck(**facts)
+    turn = SimpleNamespace(id=uuid4(), generated_files=[deck])
+    service, repo = AsyncMock(), AsyncMock()
+    repo.session.begin_nested = nullcontext
+    order = []
+    repo.lock_conversation.side_effect = lambda _: order.append("lock")
+    service.save_generated_document.side_effect = lambda *_, **__: (
+        order.append("save") or DEFAULT
+    )
+    repo.is_readers_save.return_value = readers_save
+    repo.asked_after.return_value = asked_since
+    monkeypatch.setattr(
+        "eneo.conversations.presentation_versions.render_edit",
+        AsyncMock(return_value=b"next"),
+    )
+
+    saved = await save_document_version(
+        conversation=SimpleNamespace(id=uuid4(), questions=[turn]),
+        file_id=deck.id,
+        content=json.dumps(MODEL),
+        user_id=READER,
+        file_service=service,
+        question_repo=repo,
+    )
+
+    # A question that comes in meanwhile waits, or has been seen.
+    assert order == ["lock", "save"]
+    # The save itself is always made from the version on show, which is what
+    # refuses it when somebody else has saved meanwhile.
+    made = service.save_generated_document
+    assert made.await_args.kwargs["revises_file_id"] == deck.id
+    if replaced:
+        service.link_version.assert_awaited_once_with(
+            made.return_value, revises_file_id=ORIGINAL
+        )
+        assert saved.file is service.link_version.return_value
+        repo.remove_generated_file.assert_awaited_once_with(
+            question_id=turn.id, file_id=deck.id
+        )
+        service.delete_file.assert_awaited_once_with(deck.id)
+    else:
+        assert saved.file is made.return_value
+        service.link_version.assert_not_awaited()
+        repo.remove_generated_file.assert_not_awaited()
+        service.delete_file.assert_not_awaited()

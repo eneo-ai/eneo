@@ -18,6 +18,8 @@ const probe = vi.hoisted(() => ({
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
   /** What saving a version answers with: the new version's id, or a failure. */
   save: null as null | ((fileId: string, content: string) => Promise<string>),
+  /** Whether a save takes the place of the version it was made from. */
+  replaces: false,
   /** Lets the upload of the attached file finish. */
   uploaded: null as null | (() => void),
   /** Fails the next question before its answer starts. */
@@ -27,6 +29,7 @@ const probe = vi.hoisted(() => ({
 const deckId = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b";
 const savedId = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const uploadId = "2b3c4d5e-6f70-4b8c-9d0e-1f2a3b4c5d6e";
+const originalId = "4d5e6f70-8192-4dae-9f10-3b4c5d6e7f80";
 const deck = {
   id: deckId,
   name: "Demo.pptx",
@@ -68,7 +71,11 @@ vi.mock("@/lib/api/browser", () => ({
         if (!path.endsWith("/versions/")) return { data: { name: "t" }, response: new Response() };
         const id = await probe.save!(init!.params!.path!.file_id!, init!.body!.content!);
         return {
-          data: { ...deck, id, revises_file_id: init!.params!.path!.file_id },
+          data: {
+            ...deck,
+            id,
+            revises_file_id: probe.replaces ? originalId : init!.params!.path!.file_id
+          },
           response: new Response()
         };
       }
@@ -112,6 +119,7 @@ beforeEach(() => {
   probe.width = 1400;
   probe.toast.error.mockReset();
   probe.save = null;
+  probe.replaces = false;
   probe.uploaded = null;
   probe.failSend = false;
   vi.mocked(saveUrl).mockReset();
@@ -138,7 +146,8 @@ const report = {
   name: "Rapport.docx",
   mimetype: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 };
-const history: EneoUIMessage[] = [
+/** The conversation; where saves replace, the deck in it is the reader's own last save. */
+const history = (): EneoUIMessage[] => [
   { id: "q0", role: "user", parts: [{ type: "text", text: "Gör en presentation" }] },
   {
     id: "a0",
@@ -147,17 +156,24 @@ const history: EneoUIMessage[] = [
     metadata: {
       feedback: null,
       createdAt: "2026-10-01T10:00:00Z",
-      generatedFiles: [deck, report]
+      generatedFiles: probe.replaces
+        ? [
+            { ...deck, id: originalId, created_at: "2026-10-01T09:00:00Z" },
+            { ...deck, revises_file_id: originalId },
+            report
+          ]
+        : [deck, report]
     } as never
   }
 ];
 
 function Harness() {
   const [activity, setActivity] = useState<ActivityState | null>(null);
+  const [initialMessages] = useState(history);
   return (
     <ChatView
       partner={partner}
-      initialMessages={history}
+      initialMessages={initialMessages}
       initialSessionId="session-1"
       activity={activity}
       onActivityChange={setActivity}
@@ -584,4 +600,32 @@ it("keeps the field open and the save going while the conversation catches up wi
   await waitFor(() => expect(watched.states.at(-1)).toBe("Sparat"));
   expect([...watched.editable]).toEqual([true]);
   expect(watched.states).not.toContain("");
+});
+
+// The version a save replaces is gone from the conversation before the panel
+// has moved on to the new one.
+it("keeps the field open when a save takes the place of the version on show", async () => {
+  probe.replaces = true;
+  const saves = [savedId, uploadId];
+  const save = vi.fn<NonNullable<typeof probe.save>>(async () => saves.shift()!);
+  probe.save = save;
+  await askAboutTitle();
+  await retitle("B");
+  const watched = watchField();
+  downloadInAnswer("Demo.pptx");
+  await waitFor(() => expect(saveUrl).toHaveBeenCalledWith(`/signed/${savedId}`, "Demo.pptx"));
+  const textbox = screen.getByRole("textbox", { name: "Fält 1" });
+  await act(async () => {
+    textbox.querySelector("p")!.textContent = "C";
+  });
+  ask("Korta ner");
+  await waitFor(() => expect(probe.sent).toHaveLength(1));
+
+  expect(save.mock.calls.map(([from]) => from)).toEqual([deckId, savedId]);
+  expect(probe.sent[0]).toContain(`> C\n> (Demo.pptx, file ${uploadId}; slide one, slot 0)`);
+  expect([...watched.editable]).toEqual([true]);
+  // One presentation to download, not one for each time the reader paused.
+  expect(
+    within(screen.getByRole("log")).getAllByRole("button", { name: "Ladda ner Demo.pptx" })
+  ).toHaveLength(1);
 });

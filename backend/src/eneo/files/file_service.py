@@ -580,6 +580,15 @@ class FileService:
                 )
                 return await self._generated_file(file_id, data)
 
+    async def link_version(self, file: File, *, revises_file_id: UUID | None) -> File:
+        """Record another version as the one ``file``, just saved, revises."""
+        await self.repo.set_revised_file(
+            file.id,
+            revises_file_id=revises_file_id,
+            tenant_id=self._authenticated_user().tenant_id,
+        )
+        return file.model_copy(update={"revises_file_id": revises_file_id})
+
     async def _persist_prepared_file(
         self,
         prepared: PreparedFileUpload,

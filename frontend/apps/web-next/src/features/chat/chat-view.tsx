@@ -585,15 +585,18 @@ function ConversationView({
   // joins the answer that holds the version it was edited from, as the
   // backend has stored it, so the documents update without a reload.
   // A version just saved is the conversation's before its messages, drawn at
-  // intervals, list it: the document stays editable in between.
+  // intervals, list it, and one just replaced is gone from them before the
+  // panel has moved on: the document stays editable in between.
   const saverOf = (file: PreviewFile): DocumentSaver | null =>
     sessionId &&
     (isExportableDocument(file) || generatedPreviewKind(file) === "pptx") &&
-    (documents.versionsOf(file.id).length > 0 || panel.savedContentOf(file) !== null)
+    (documents.versionsOf(file.id).length > 0 ||
+      panel.savedContentOf(file) !== null ||
+      (panel.saving && panel.file?.id === file.id))
       ? {
           save: async (content, from = file.id) => {
             const version = await saveDocumentVersion(sessionId, from, content);
-            setMessages((current) => addGeneratedFile(current, version));
+            setMessages((current) => addGeneratedFile(current, version, from));
             return version;
           }
         }

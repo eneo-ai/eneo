@@ -126,10 +126,15 @@ export function messageToolCalls(message: EneoUIMessage): ToolCallRecord[] {
  * the answer that holds the version it was edited from (the last answer when
  * none does), as the backend has stored it. The messages are unchanged when
  * the file is already there.
+ *
+ * `from` is the version it was saved from. A reader's save can take the place
+ * of their last one, which the backend then no longer has: the new version
+ * says so by revising an earlier version than that.
  */
 export function addGeneratedFile(
   messages: EneoUIMessage[],
-  file: EneoFileMetadata & { revises_file_id?: string | null }
+  file: EneoFileMetadata & { revises_file_id?: string | null },
+  from: string | null = null
 ): EneoUIMessage[] {
   const holds = (message: EneoUIMessage, id: string) =>
     messageGeneratedFiles(message).some((other) => other.id === id);
@@ -137,13 +142,17 @@ export function addGeneratedFile(
     messages.find((message) => !!file.revises_file_id && holds(message, file.revises_file_id)) ??
     messages.findLast((message) => message.role === "assistant");
   if (!holder || holds(holder, file.id)) return messages;
+  const replaced = from !== file.revises_file_id ? from : null;
   return messages.map((message) =>
     message === holder
       ? {
           ...message,
           metadata: {
             ...message.metadata,
-            generatedFiles: [...(message.metadata?.generatedFiles ?? []), file]
+            generatedFiles: [
+              ...(message.metadata?.generatedFiles ?? []).filter((other) => other.id !== replaced),
+              file
+            ]
           }
         }
       : message

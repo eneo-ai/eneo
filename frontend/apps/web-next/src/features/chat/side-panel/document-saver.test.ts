@@ -27,6 +27,11 @@ it("tells a newer version apart from a save that may work if tried again", () =>
   expect(saveFailureKindOf(refusal({ reason: "presentation_newer_version" }))).toEqual({
     kind: "newer_version"
   });
+  // Another window's save took the place of the version edited here.
+  expect(saveFailureKindOf(refusal({}, 404), "readers_version")).toEqual({ kind: "newer_version" });
+  // A file of an answer just stopped, which the server has not stored yet.
+  expect(saveFailureKindOf(refusal({}, 404), "assistants_file")).toEqual({ kind: "unavailable" });
+  expect(saveFailureKindOf(refusal({}, 404))).toEqual({ kind: "refused" });
   expect(saveFailureKindOf(refusal({ reason: "presentation_rendering_unavailable" }))).toEqual({
     kind: "unavailable"
   });

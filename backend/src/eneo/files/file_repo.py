@@ -610,6 +610,15 @@ class FileRepository:
         )
         return successor is None
 
+    async def set_revised_file(
+        self, file_id: UUID, *, revises_file_id: UUID | None, tenant_id: UUID
+    ) -> None:
+        await self.session.execute(
+            sa.update(Files)
+            .where(Files.id == file_id, Files.tenant_id == tenant_id)
+            .values(revises_file_id=revises_file_id)
+        )
+
     async def get_by_id_for_update(self, file_id: UUID) -> FileMetadata:
         row = await self.session.scalar(
             sa.select(Files)

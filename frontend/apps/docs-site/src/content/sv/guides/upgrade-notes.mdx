@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@01828cd517ad
+translationSource: guides/upgrade-notes.mdx@216ad61340cd
 ---
 
 import { Callout } from "nextra/components";
@@ -510,6 +510,8 @@ COMMIT;
 3. Kör nedgraderingen igen.
 
 Assistenter förlorar sitt val av PowerPoint-mall. Presentationer som redan har skapats ligger i konversationerna och påverkas inte. Word-mallar berörs inte.
+
+Migreringen `202612221900` lägger till `saved_by_reader` i `questions_files`, som märker de versioner en användare har sparat genom att redigera en fil. En nedgradering tar bort kolumnen och behåller filerna.
 
 ### Varje modellanrop anger dagens datum [#date-and-time-stated]
 

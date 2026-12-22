@@ -746,6 +746,7 @@ export class SidePanelStore {
     while (this.#autosave && this.#edits && this.file) {
       this.#cancelScheduledSave();
       const from = this.file.id;
+      const readers = !!this.file.revises_file_id;
       const content = this.#edits.text;
       const request = this.beginSave();
       let failure: SaveFailure | null = null;
@@ -753,7 +754,12 @@ export class SidePanelStore {
         const version = await this.#autosave(content, from);
         if (!request.apply(version, content)) left = true;
       } catch (error) {
-        failure = { ...saveFailureKindOf(error), error, content };
+        const edited = readers ? "readers_version" : "assistants_file";
+        failure = {
+          ...saveFailureKindOf(error, this.content?.kind === "pptx" ? edited : null),
+          error,
+          content
+        };
         if (!request.stands()) left = true;
         else if (this.editsOf({ id: from }) !== content) {
           // The reader has changed the text since: what was refused is not

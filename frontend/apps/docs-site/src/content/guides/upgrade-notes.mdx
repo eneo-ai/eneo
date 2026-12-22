@@ -501,6 +501,8 @@ COMMIT;
 
 Assistants lose their choice of PowerPoint template. Presentations already created are stored in the conversations and are not affected. Word templates are not touched.
 
+Migration `202612221900` adds `saved_by_reader` to `questions_files`, which marks the versions a user saved by editing a file. A downgrade drops the column and keeps the files.
+
 ### Every model request states today's date [#date-and-time-stated]
 
 Eneo now ends the instructions of every model request with one line that gives the weekday, the date, the ISO week and the time zone. A message in a chat or a web widget also carries the local time, and an earlier message from another day carries its date. Assistants therefore answer questions about the date and the time without a tool. Apps, services and a specialist consulted by another assistant get the date line alone.
