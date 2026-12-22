@@ -462,7 +462,7 @@ async def to_response(
             event_stream(), ping=15, closes=[response.answer]
         )
 
-    references, _ = await _drain_answer(response)
+    references, consultations = await _drain_answer(response)
     assert isinstance(response.answer, str)
     public_response = to_ask_response(
         question=response.question,
@@ -476,6 +476,7 @@ async def to_response(
         mcp_tool_references=response.mcp_tool_references,
         generated_files=response.generated_files,
     )
+    public_response.consultations = consultations
     if references:
         public_response.references = references
     return public_response
