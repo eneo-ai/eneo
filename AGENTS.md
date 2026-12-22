@@ -1,3 +1,15 @@
+# Project skills
+
+For Swedish and English requests, read the project skill that matches the
+requested outcome before answering, even for brief advice. Prefer it over a
+personal equivalent. Use a second project skill only for a separate
+requested outcome. Leave these skills unused for unrelated requests.
+
+- [Review a fix, assess quality or find a root cause](.agents/skills/eneo-engineering-quality/SKILL.md).
+- [Design boundaries or assign responsibility](.agents/skills/eneo-architecture/SKILL.md).
+- [Propose test cases or verify behaviour](.agents/skills/eneo-testing/SKILL.md).
+- [Plan or deliver a PR, stack or backport](.agents/skills/eneo-pr-workflow/SKILL.md).
+
 # Frontend development
 
 React/Vite with Astryx in `frontend/apps/web-next` is Eneo's primary frontend.
