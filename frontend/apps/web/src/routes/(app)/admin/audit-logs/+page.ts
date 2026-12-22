@@ -8,7 +8,7 @@ type ActionType = components["schemas"]["ActionType"];
 
 function actionNames(value: string | null): string[] {
   const names = value?.split(",").map((name) => name.trim()) ?? [];
-  return names.filter(Boolean);
+  return [...new Set(names.filter(Boolean))];
 }
 
 export const load = async (event) => {
